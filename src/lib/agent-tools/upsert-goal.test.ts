@@ -299,9 +299,10 @@ describe("upsert_goal (#565)", () => {
       expect(launchEdges).toHaveLength(2);
       expect(launchEdges.every((e) => e.srcType === "launch" && e.dstType === "goal" && e.dstId === goal.id)).toBe(true);
 
-      // The launch's own read already follows contributes_to edges to goals.
-      const launchDetail = await ok("query_launches", { id: a });
-      expect(JSON.stringify(launchDetail)).toContain(goal.id);
+      // The launch's own read already follows contributes_to edges to goals. query_launches has
+      // no id filter, so find launch A by name and check its row.
+      const { launches } = await ok("query_launches", { search: "Launch A" });
+      expect(launches).toEqual([expect.objectContaining({ id: a, goalIds: [goal.id] })]);
     });
 
     it("does not change progress: linking a niche with members leaves currentValue alone", async () => {
