@@ -46,6 +46,7 @@ import {
   recordSimulationAgentResults,
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
+import { findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
 import { logInteraction, countInteractionAttachments } from "@/lib/db/queries/interactions";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
@@ -465,6 +466,18 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
       input.edgeType === "published_as"
         ? "published_as edges are created only via upsert_variant publish flow"
         : `${input.edgeType} edges are created only by the Signals writing lifecycle`,
+    );
+  }
+
+  if (
+    input.edgeType === GOAL_NICHE_EDGE_TYPE &&
+    input.srcType === "goal" &&
+    input.dstType === "niche" &&
+    findOtherGoalNiche(input.srcId, input.dstId)
+  ) {
+    throw new AgentToolError(
+      "CONFLICT",
+      `Goal ${input.srcId} already targets another niche, and a goal targets at most one. Use upsert_goal with nicheId to replace the link.`,
     );
   }
 

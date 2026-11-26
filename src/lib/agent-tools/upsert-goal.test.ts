@@ -329,6 +329,28 @@ describe("upsert_goal (#565)", () => {
       await ok("upsert_goal", { id: goal.id, nicheId: null });
       expect(edgeRows()).toHaveLength(0);
     });
+
+    it("upsert_edge can't give a goal a second niche: at most one targets edge per goal", async () => {
+      const first = await niche("HackwithBay 4.0");
+      const second = await niche("HackwithBay 5.0");
+      const goal = await ok("upsert_goal", { ...customerGoal, nicheId: first });
+      const edge = { srcType: "goal", srcId: goal.id, dstType: "niche", edgeType: "targets" };
+
+      const { body } = await fails("upsert_edge", { ...edge, dstId: second }, "CONFLICT");
+      expect(body.error).toContain("upsert_goal");
+      expect(edgeRows()).toEqual([expect.objectContaining({ dstId: first })]);
+      expect((await ok("query_goals", {})).goals[0].nicheIds).toEqual([first]);
+
+      // Re-upserting the same link still works; a second niche is refused whatever its scope.
+      await ok("upsert_edge", { ...edge, dstId: first, weight: 0.5 });
+      await fails("upsert_edge", { ...edge, dstId: second, scope: "local_only" }, "CONFLICT");
+      // Other `targets` sources are unaffected: a launch can target several niches.
+      const launchId = await launch();
+      await ok("upsert_edge", { srcType: "launch", srcId: launchId, dstType: "niche", dstId: first, edgeType: "targets" });
+      await ok("upsert_edge", { srcType: "launch", srcId: launchId, dstType: "niche", dstId: second, edgeType: "targets" });
+      // upsert_goal is the way to move the link.
+      expect((await ok("upsert_goal", { id: goal.id, nicheId: second })).nicheIds).toEqual([second]);
+    });
   });
 
   describe("deleting a goal", () => {

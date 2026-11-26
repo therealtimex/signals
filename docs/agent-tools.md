@@ -379,7 +379,9 @@ and launch links go with it.
 - **Links are relationships only; they don't change how progress is counted.**
   - `nicheId` links the goal to the cohort it is about, with a `targets` edge goal → niche. A goal
     targets **at most one** niche: a different `nicheId` replaces the link, `null` removes it, and
-    leaving it out keeps it.
+    leaving it out keeps it. `upsert_edge` refuses a goal → niche `targets` edge when the goal
+    already targets another niche (`CONFLICT`). A goal given several before that check lists them
+    all in `nicheIds`, oldest first, until `upsert_goal` sets `nicheId`.
   - `launchId` adds a `contributes_to` edge launch → goal, the catalogued launch link. A goal can
     have **several** launches, so each call adds one, and there's no unlink through this tool.
   - Re-sending a link is a no-op. A missing niche or launch is `NOT_FOUND` before anything is

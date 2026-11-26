@@ -190,7 +190,8 @@ export function listGoalLinks(
         shared,
       ),
     )
-    .orderBy(graphEdges.createdAt)
+    // createdAt is whole seconds; rowid keeps links made in the same second in write order.
+    .orderBy(graphEdges.createdAt, sql`rowid`)
     .all();
   for (const row of niches) links.get(row.goalId)?.nicheIds.push(row.nicheId);
   const launches = db
@@ -205,10 +206,31 @@ export function listGoalLinks(
         shared,
       ),
     )
-    .orderBy(graphEdges.createdAt)
+    // createdAt is whole seconds; rowid keeps links made in the same second in write order.
+    .orderBy(graphEdges.createdAt, sql`rowid`)
     .all();
   for (const row of launches) links.get(row.goalId)?.launchIds.push(row.launchId);
   return links;
+}
+
+/**
+ * The niche the goal already targets other than `nicheId`, in any scope, if there is one. A goal
+ * targets at most one niche: `upsert_edge` refuses a second one and `upsert_goal` replaces it.
+ */
+export function findOtherGoalNiche(goalId: string, nicheId: string): string | undefined {
+  return db
+    .select({ nicheId: graphEdges.dstId })
+    .from(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+        eq(graphEdges.srcType, "goal"),
+        eq(graphEdges.srcId, goalId),
+        eq(graphEdges.dstType, "niche"),
+        ne(graphEdges.dstId, nicheId),
+      ),
+    )
+    .get()?.nicheId;
 }
 
 /**
