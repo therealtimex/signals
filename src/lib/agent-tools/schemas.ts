@@ -495,6 +495,9 @@ export const queryGoalsSchema = z.object({
     .optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: z.boolean().optional().describe(
+    "Include local_only niche and launch links in nicheIds and launchIds. Default false, as in query_launches.",
+  ),
 });
 
 export const queryAnalyticsSchema = z.object({});

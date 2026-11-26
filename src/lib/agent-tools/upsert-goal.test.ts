@@ -405,6 +405,22 @@ describe("upsert_goal (#565)", () => {
       expect((await ok("query_goals", {})).goals[0].progressPct).toBe(100);
     });
 
+    it("query_goals hides local_only links unless includeLocalOnly is true, like query_launches", async () => {
+      const nicheId = await niche();
+      const launchId = await launch();
+      const goal = await ok("upsert_goal", customerGoal);
+      await ok("upsert_edge", { srcType: "goal", srcId: goal.id, dstType: "niche", dstId: nicheId, edgeType: "targets", scope: "local_only" });
+      await ok("upsert_edge", { srcType: "launch", srcId: launchId, dstType: "goal", dstId: goal.id, edgeType: "contributes_to", scope: "local_only" });
+
+      expect((await ok("query_goals", {})).goals[0]).toMatchObject({ nicheIds: [], launchIds: [] });
+      // A write's own read-back follows the same default, so it can't be used to list them either.
+      expect(await ok("upsert_goal", { id: goal.id })).toMatchObject({ nicheIds: [], launchIds: [] });
+      expect((await ok("query_launches", {})).launches[0].goalIds).toEqual([]);
+
+      expect((await ok("query_goals", { includeLocalOnly: true })).goals[0]).toMatchObject({ nicheIds: [nicheId], launchIds: [launchId] });
+      expect((await ok("query_launches", { includeLocalOnly: true })).launches[0].goalIds).toEqual([goal.id]);
+    });
+
     it("query_goals gives unlinked goals empty link lists", async () => {
       await dashboardPost(customerGoal);
       expect((await ok("query_goals", {})).goals[0]).toMatchObject({ progressPct: 0, nicheIds: [], launchIds: [] });

@@ -2479,6 +2479,10 @@
                           },
                           "pageSize": {
                             "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include local_only niche and launch links in nicheIds and launchIds. Default false, as in query_launches."
                           }
                         },
                         "additionalProperties": false

@@ -167,7 +167,15 @@ export function findGoalsByNaturalKey(name: string, goalType: Goal["goalType"]):
 
 export type GoalLinks = { nicheIds: string[]; launchIds: string[] };
 
-export function listGoalLinks(goalIds: string[]): Map<string, GoalLinks> {
+/**
+ * The goals' niche and launch links. Like the other graph and launch reads, `local_only` edges are
+ * left out unless `includeLocalOnly` is set.
+ */
+export function listGoalLinks(
+  goalIds: string[],
+  opts?: { includeLocalOnly?: boolean },
+): Map<string, GoalLinks> {
+  const shared = opts?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
   const links = new Map<string, GoalLinks>(goalIds.map((id) => [id, { nicheIds: [], launchIds: [] }]));
   if (goalIds.length === 0) return links;
   const niches = db
@@ -179,6 +187,7 @@ export function listGoalLinks(goalIds: string[]): Map<string, GoalLinks> {
         eq(graphEdges.srcType, "goal"),
         inArray(graphEdges.srcId, goalIds),
         eq(graphEdges.dstType, "niche"),
+        shared,
       ),
     )
     .orderBy(graphEdges.createdAt)
@@ -193,6 +202,7 @@ export function listGoalLinks(goalIds: string[]): Map<string, GoalLinks> {
         eq(graphEdges.srcType, "launch"),
         eq(graphEdges.dstType, "goal"),
         inArray(graphEdges.dstId, goalIds),
+        shared,
       ),
     )
     .orderBy(graphEdges.createdAt)

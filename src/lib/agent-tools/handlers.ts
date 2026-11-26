@@ -1667,7 +1667,10 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
   return {
     total: result.total,
     goals: (() => {
-      const links = listGoalLinks(result.data.map((g) => g.id));
+      const links = listGoalLinks(
+        result.data.map((g) => g.id),
+        { includeLocalOnly: input.includeLocalOnly ?? false },
+      );
       return result.data.map((g) => ({
         id: g.id,
         name: g.name,

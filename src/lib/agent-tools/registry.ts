@@ -596,7 +596,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_goals: {
     name: "query_goals",
     description:
-      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds (targets) and launchIds (contributes_to).",
+      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds (targets) and launchIds (contributes_to). Private (local_only) links excluded unless includeLocalOnly is true.",
     category: "goals",
     schema: queryGoalsSchema,
     parameters: zodToParameters(queryGoalsSchema),

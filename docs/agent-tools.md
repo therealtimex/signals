@@ -384,7 +384,9 @@ and launch links go with it.
     have **several** launches, so each call adds one, and there's no unlink through this tool.
   - Re-sending a link is a no-op. A missing niche or launch is `NOT_FOUND` before anything is
     written, goal fields included.
-- **Reads.** `query_goals` adds `progressPct` and the links, and `query_analytics.goals` gives
+- **Reads.** `query_goals` adds `progressPct` and the links. Like `query_launches`, it leaves out
+  `local_only` links unless `includeLocalOnly: true`; `upsert_goal`'s result lists links the same
+  way. `query_analytics.goals` gives
   `{total, byStatus: {active, achieved, missed, paused}, active: [{id, name, goalType,
   currentValue, targetValue, unit, progressPct, deadline}]}`, with active goals soonest deadline
   first (no deadline last), up to 50. `progressPct` is the dashboard's figure:
