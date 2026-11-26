@@ -9,6 +9,8 @@ import { db } from "@/lib/db/client";
 import { goalProgress, goals, graphEdges } from "@/lib/db/schema";
 import { linkWorkflowToGoal, updateGoalProgressFromWorkflow } from "@/lib/db/queries/goals";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
+import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
+import { upsertGoalSchema } from "@/lib/agent-tools/schemas";
 import { resetCoreTables } from "@/test/db";
 
 // #565: upsert_goal creates or updates a goal with the existing fields, links it to a niche
@@ -409,6 +411,44 @@ describe("upsert_goal (#565)", () => {
       expect(byId.get(viaTool.id)).toMatchObject({ currentValue: 5, status: "active" });
       expect(db.select().from(goalProgress).where(eq(goalProgress.goalId, viaTool.id)).all()).toHaveLength(0);
       expect(db.select().from(goalProgress).where(eq(goalProgress.goalId, viaWorkflow.id)).all()).toHaveLength(1);
+    });
+  });
+
+  describe("manifest", () => {
+    const parameters = () =>
+      listAgentToolsManifest().tools.find((tool) => tool.name === "upsert_goal")!.parameters as {
+        anyOf: Array<{ required: string[] }>;
+        properties: Record<string, { type: unknown; enum?: unknown[] }>;
+      };
+
+    it("advertises the id-or-name+goalType rule, and it agrees with the runtime schema", () => {
+      const { anyOf } = parameters();
+      expect(anyOf).toEqual([{ required: ["id"] }, { required: ["name", "goalType"] }]);
+      const manifestAccepts = (input: object) => anyOf.some((branch) => branch.required.every((key) => key in input));
+      for (const input of [
+        {},
+        { name: "Book meetings" },
+        { goalType: "lead_generation" },
+        { currentValue: 3 },
+        { id: "g1" },
+        { id: "g1", currentValue: 3 },
+        { name: "Book meetings", goalType: "lead_generation" },
+        { name: "Book meetings", goalType: "lead_generation", targetValue: 10, unit: "meetings" },
+      ]) {
+        expect(manifestAccepts(input), JSON.stringify(input)).toBe(upsertGoalSchema.safeParse(input).success);
+      }
+    });
+
+    it("advertises null for the fields null clears: platform, deadline, nicheId", () => {
+      const { properties } = parameters();
+      expect(properties.platform).toMatchObject({ type: ["string", "null"], enum: ["x", "linkedin", null] });
+      expect(properties.deadline).toMatchObject({ type: ["number", "null"] });
+      expect(properties.nicheId).toMatchObject({ type: ["string", "null"] });
+      // launchId adds a link and has no clear, so it stays a plain string.
+      expect(properties.launchId).toMatchObject({ type: "string" });
+      for (const field of ["platform", "deadline", "nicheId"]) {
+        expect(upsertGoalSchema.safeParse({ id: "g1", [field]: null }).success, field).toBe(true);
+      }
     });
   });
 

@@ -370,6 +370,9 @@ and launch links go with it.
   keeps its stored value, and `null` clears `platform` or `deadline`. This differs from
   `score_contact_fit`, which overwrites every fit field on each row.
 - **Create needs** `targetValue` and `unit` as well (`VALIDATION_ERROR` naming what's missing).
+  The tool's manifest and OpenAPI schema state the `id` or `name` + `goalType` rule (`anyOf`) and
+  accept `null` for `platform`, `deadline` and `nicheId`. They can't state the create rule, since
+  whether a call creates depends on the goals already stored.
 - **Validation matches the dashboard:** `targetValue` is a positive integer, `currentValue` an
   integer ≥ 0, `unit` non-blank. A past `deadline` is allowed.
 - **Progress.** `currentValue` is the same mover as the dashboard's manual ±. Like the dashboard,

@@ -2533,15 +2533,22 @@
                             "description": "Required to create a goal, e.g. \"meetings\", \"contacts\", \"followers\"."
                           },
                           "platform": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "x",
-                              "linkedin"
+                              "linkedin",
+                              null
                             ],
                             "description": "Null means cross-platform."
                           },
                           "deadline": {
-                            "type": "number",
+                            "type": [
+                              "number",
+                              "null"
+                            ],
                             "description": "Unix seconds; null clears it. A past deadline is allowed."
                           },
                           "status": {
@@ -2555,7 +2562,10 @@
                             "description": "Defaults to active on create."
                           },
                           "nicheId": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "description": "Link the goal to this niche (a `targets` edge, goal → niche). A goal targets at most one niche: a different nicheId replaces the link, null removes it. The link does not change how progress is counted."
                           },
                           "launchId": {
@@ -2563,7 +2573,20 @@
                             "description": "Link a launch to the goal (a `contributes_to` edge, launch → goal). Adds to any existing launch links. The link does not change how progress is counted."
                           }
                         },
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "anyOf": [
+                          {
+                            "required": [
+                              "id"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "name",
+                              "goalType"
+                            ]
+                          }
+                        ]
                       }
                     },
                     "required": [
