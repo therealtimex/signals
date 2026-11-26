@@ -373,8 +373,11 @@ and launch links go with it.
   The tool's manifest and OpenAPI schema state the `id` or `name` + `goalType` rule (`anyOf`) and
   accept `null` for `platform`, `deadline` and `nicheId`. They can't state the create rule, since
   whether a call creates depends on the goals already stored.
-- **Validation matches the dashboard:** `targetValue` is a positive integer, `currentValue` an
-  integer ≥ 0, `unit` non-blank. A past `deadline` is allowed.
+- **Validation** (this tool): `targetValue` is a positive integer, `currentValue` an integer ≥ 0,
+  `unit` non-blank. A past `deadline` is allowed. The dashboard's forms check `targetValue` and
+  `unit` the same way, but its edit route (`PUT /api/goals/:id`, behind the manual ±) accepts any
+  integer `currentValue`, negatives included, so a goal edited there can hold a value this tool
+  would reject.
 - **Progress.** `currentValue` is the same mover as the dashboard's manual ±. Like the dashboard,
   it never changes `status`: reaching `targetValue` leaves an active goal active and writes no
   progress snapshot. Linked workflow templates are the other mover, and they do auto-achieve at
