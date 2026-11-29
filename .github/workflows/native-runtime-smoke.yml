@@ -1,0 +1,94 @@
+# Six-target native runtime smoke for pull requests that touch the Node runtime.
+#
+# release.yml builds and boots the per-target artifacts only on a publishing push
+# to main, so a runtime change (a Node re-pin, a native dependency, the artifact
+# build or entry) used to meet win32, darwin-x64 and linux-arm64 for the first time
+# in the release itself (#580). This builds and boots the extracted artifact on
+# every release target, with no upload, signing or publishing.
+#
+# It is its own workflow because `paths:` filters a whole workflow, not a job.
+# Keep the matrix in 1:1 parity with release.yml `standalone-artifacts`.
+
+name: Native runtime smoke
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".nvmrc"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.mjs"
+      - "scripts/node-runtime-contract.mjs"
+      - "scripts/build-standalone-artifact.sh"
+      - "scripts/standalone-entry.mjs"
+      - "scripts/test-standalone-artifact.mjs"
+      - "realtimex-plugin/marketplace/local-app.manifest.json"
+      - ".github/workflows/native-runtime-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-runtime-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native-runtime-smoke:
+    name: Runtime smoke (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: darwin-arm64
+            runner: macos-15
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: win32-x64
+            runner: windows-2025
+          - target: win32-arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Verify RealtimeX Node runtime
+        run: npm run verify:node-runtime
+
+      - name: Install dependencies
+        run: npm ci
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+
+      # The artifact stages the host signals-pp-cli binary, and the smoke checks it.
+      # Retried once for the same reason as pr-ci.yml: a dropped Go proxy fetch.
+      - name: Build native signals-pp-cli
+        shell: bash
+        run: |
+          npm run build:signals-pp-cli && exit 0
+          echo "::warning::build:signals-pp-cli failed once — retrying in case the Go module proxy dropped a fetch"
+          sleep 15
+          npm run build:signals-pp-cli
+
+      - name: Build native standalone artifact
+        run: npm run build:standalone-artifact
+        env:
+          SIGNALS_DATA_DIR: ${{ github.workspace }}/.ci/signals-data
+          SIGNALS_ARTIFACT_TARGET: ${{ matrix.target }}
+
+      # Extracts the tarball and boots it on this runner's Node against a fresh
+      # database: instrumentation hook, migrations, home page, guide assets.
+      - name: Test standalone runtime artifact
+        run: npm run test:standalone-artifact
