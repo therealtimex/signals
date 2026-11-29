@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_GOPROXY,
@@ -75,6 +76,42 @@ for (const [file, sha256] of Object.entries(expectedSha256)) {
   assert.equal(actual, sha256, file);
 }
 
+// Line endings. sum.golang.org hashes the .mod byte for byte, so a checkout that turns LF
+// into CRLF (core.autocrlf=true, the Windows default) fails the release with
+// "verifying go.mod: checksum mismatch". .gitattributes must mark the folder -text.
+const textFiles = ["list", "v1.0.7.info", "v1.0.7.mod"];
+for (const file of textFiles) {
+  assert.ok(!fs.readFileSync(path.join(moduleDir, file)).includes(0x0d), `${file} must have no CR in the checkout`);
+}
+// Go's go.mod hash (dirhash Hash1 over the single file "go.mod"), as sum.golang.org records it.
+const modSha256 = crypto.createHash("sha256").update(fs.readFileSync(path.join(moduleDir, "v1.0.7.mod"))).digest("hex");
+const modH1 = `h1:${crypto.createHash("sha256").update(`${modSha256}  go.mod\n`).digest("base64")}`;
+assert.equal(modH1, "h1:sqpVGZ9F1/wCiW6sjBUS2errKAh3SUYn6VlWE7LL6KM=", "go.mod h1 must match sum.golang.org");
+
+let gitAttributesChecked = false;
+const insideGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
+if (insideGit.status !== 0) {
+  console.log("skip: git attribute check (not a git checkout)");
+} else {
+  const relDir = path.relative(root, GOPROXY_FALLBACK_DIR).split(path.sep).join("/");
+  const tracked = spawnSync("git", ["ls-files", "-z", "--", relDir], { cwd: root, encoding: "utf8" })
+    .stdout.split("\0")
+    .filter(Boolean);
+  assert.ok(tracked.length >= 5, `expected the fallback files to be tracked, got ${tracked.length}`);
+  const attrs = spawnSync("git", ["check-attr", "-z", "text", "--", ...tracked], { cwd: root, encoding: "utf8" });
+  assert.equal(attrs.status, 0, attrs.stderr);
+  const fields = attrs.stdout.split("\0");
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    assert.equal(fields[i + 2], "unset", `${fields[i]} must be -text in .gitattributes, got text: ${fields[i + 2]}`);
+  }
+  for (const file of textFiles) {
+    const blob = spawnSync("git", ["cat-file", "blob", `:${relDir}/github.com/enetx/http3/@v/${file}`], { cwd: root });
+    assert.equal(blob.status, 0, String(blob.stderr));
+    assert.ok(!blob.stdout.includes(0x0d), `${file} must have no CR in the index`);
+  }
+  gitAttributesChecked = true;
+}
+
 // The build script must never switch checksum verification off.
 const buildScript = fs.readFileSync(path.join(root, "scripts", "build-signals-pp-cli.mjs"), "utf8");
 for (const forbidden of ["GONOSUMDB", "GONOSUMCHECK", "GOSUMDB", "-insecure", "GOINSECURE"]) {
@@ -82,4 +119,8 @@ for (const forbidden of ["GONOSUMDB", "GONOSUMCHECK", "GOSUMDB", "-insecure", "G
 }
 assert.ok(buildScript.includes("composeGoProxy("), "build-signals-pp-cli.mjs must compose GOPROXY");
 
-console.log(`signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions)`);
+console.log(
+  `signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions, LF and go.mod h1, git -text: ${
+    gitAttributesChecked ? "checked" : "skipped"
+  })`
+);
