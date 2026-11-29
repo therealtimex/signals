@@ -30,9 +30,14 @@ proxy.golang.org before it went missing. Nothing in them was rebuilt or edited.
 
 - The fallback joins your proxy list after the last proxy and before `direct`. It has to
   come before `direct`, because Go stops reading the list there.
-- It takes the separator that preceded its slot. With the default list, or after a comma,
-  Go consults it only after a 404 or 410 from the proxy before it. After a `|`, as in
-  `https://a.example|direct`, Go tries it after any error from that proxy.
+- When the list has no `direct`, the fallback is appended with a comma, so Go consults it
+  only after a 404 or 410 from the last proxy. This is the case for the build's default,
+  `https://proxy.golang.org`.
+- When the list has a `direct`, the fallback goes in just before it and takes over the
+  separator that preceded `direct`, and `direct` follows it with a comma. After a comma
+  (`https://a.example,direct`), Go consults the fallback only after a 404 or 410 from the
+  proxy before it. After a `|` (`https://a.example|direct`), Go tries it after any error
+  from that proxy.
 - `GOSUMDB` is left alone. Go checks the zip against the checksum database, which records
   `github.com/enetx/http3 v1.0.7 h1:daFhveKBtv8rRallCjaHErzzSHIrq07ovoSvVkvhcMM=`
   (<https://sum.golang.org/lookup/github.com/enetx/http3@v1.0.7>). A changed zip fails the
@@ -44,10 +49,18 @@ proxy.golang.org before it went missing. Nothing in them was rebuilt or edited.
 
 ## Which GOPROXY it extends
 
-- **A `GOPROXY` environment variable** is used as given, `direct` included.
-- **Otherwise, a `go env -w GOPROXY=…` setting** is used, read with
+The build takes a base list and inserts the fallback into it as described above. A base
+containing `off` is left unchanged, so nothing is downloaded.
+
+- **A `GOPROXY` environment variable** is the base list, `direct` included. go isn't
+  consulted.
+- **Otherwise, a `go env -w GOPROXY=…` setting** is the base list, read with
   `go env -changed -json GOPROXY`. That reports only values that differ from Go's
   default, so a setting equal to `https://proxy.golang.org,direct` counts as none.
+  - The read uses the installed go (`GOTOOLCHAIN=local`), which must be Go 1.23 or later.
+  - If the read fails, or `go` isn't on PATH, the build stops with an error before any
+    download. It doesn't guess, because a guess would turn a `go env -w GOPROXY=off` into
+    proxy.golang.org. Setting `GOPROXY` in the environment skips the read.
 - **Otherwise, `https://proxy.golang.org`, with no trailing `direct`.** The build script
   uses `https://proxy.golang.org,<fallback>` and not Go's default
   `https://proxy.golang.org,direct`. Every module this build needs is on proxy.golang.org

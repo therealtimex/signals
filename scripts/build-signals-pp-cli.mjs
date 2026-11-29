@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { patchSignalsCliSource } from "../tools/signals-pp-cli/patch/patchSignalsCliSource.mjs";
 import {
   GOPROXY_FALLBACK_DIR,
+  GoProxyReadError,
   composeGoProxy,
   readConfiguredGoProxy,
 } from "./lib/goproxy-fallback.mjs";
@@ -39,8 +40,18 @@ if (!process.env.GOTOOLCHAIN) {
 // happens on the next go command, through the composed GOPROXY. Set on process.env, not per
 // call, so it reaches every later go command: the toolchain switch, the generator install,
 // and the go mod tidy / vet / build / govulncheck the generator runs.
+// If that setting can't be read, stop: guessing would turn a `go env -w GOPROXY=off` into
+// proxy.golang.org and let modules download.
+let configuredGoProxy;
+try {
+  configuredGoProxy = readConfiguredGoProxy();
+} catch (error) {
+  if (!(error instanceof GoProxyReadError)) throw error;
+  console.error(`[signals-pp-cli] ${error.message}`);
+  process.exit(1);
+}
 process.env.GOPROXY = composeGoProxy({
-  existing: readConfiguredGoProxy(),
+  existing: configuredGoProxy,
   fallbackDir: GOPROXY_FALLBACK_DIR,
 });
 console.log(`[signals-pp-cli] GOPROXY=${process.env.GOPROXY}`);
