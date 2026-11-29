@@ -15,12 +15,12 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 
 | Tool | Use when |
 |------|----------|
-| `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first). Each row carries ICP fit fields |
+| `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first; `name` = same name after normalization, echoed as `nameKey`; `contactId` = that one contact, archived or not). Each row carries `tags`, `archived` and ICP fit fields |
 | `resolve_platform_claim` | Is a platform account already claimed, by a contact or an org? Use before creating a contact for an imported handle |
 | `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, and per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown) |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |
 | `create_contact` | New contact (requires `name`; optional `channels[]`, `employments[]`) |
-| `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past; clearing `company` ends it without deleting history. An ended stint gets `endedAt` = now unless it had one. Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones) |
+| `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past; clearing `company` ends it without deleting history. An ended stint gets `endedAt` = now unless it had one. Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones). `tags` takes a string array or the JSON-encoded string |
 | `upsert_contact_identity` | Create or update a platform identity for a contact; optional `provenance` `{kind: self_declared\|agent_verified\|inferred, sourceUrl?, observedAt?}`. A weaker kind never overwrites a stronger stored one (`provenanceWrite`: `applied` / `kept_existing` / `not_provided`) |
 | `attest_snowball_linkedin_identity` | Verify a LinkedIn identity in the run-bound browser; failures are quarantined automatically |
 | `list_snowball_candidates` | Read quarantined person/company proposals and gate failure reasons |
