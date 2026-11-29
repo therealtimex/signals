@@ -323,7 +323,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   enrich_contact: {
     name: "enrich_contact",
     description:
-      "Fill missing contact fields without overwriting existing data, append name aliases, add visible employment observations, and record explicitly self-published email addresses with source evidence. Recalculates enrichment score.",
+      "Fill missing contact fields without overwriting existing data, append name aliases, add visible employment observations, and record explicitly self-published email addresses with source evidence. Recalculates enrichment score. fieldsUpdated lists only fields that were stored: a title is stored only with company or on a current employment, and headline/location/website/bio only on a contact with a platform identity; anything not stored is explained in warnings[].",
     category: "contacts",
     schema: enrichContactSchema,
     parameters: zodToParameters(enrichContactSchema),

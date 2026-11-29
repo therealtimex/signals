@@ -24,7 +24,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `upsert_contact_identity` | Create or update a platform identity for a contact; optional `provenance` `{kind: self_declared\|agent_verified\|inferred, sourceUrl?, observedAt?}`. A weaker kind never overwrites a stronger stored one (`provenanceWrite`: `applied` / `kept_existing` / `not_provided`) |
 | `attest_snowball_linkedin_identity` | Verify a LinkedIn identity in the run-bound browser; failures are quarantined automatically |
 | `list_snowball_candidates` | Read quarantined person/company proposals and gate failure reasons |
-| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact) |
+| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact). `fieldsUpdated` lists only stored fields; a `title` needs `company` or a current employment, profile fields need a platform identity, and skips come back in `warnings[]` |
 | `score_contact_fit` | Write ICP fit for up to 200 contacts per call (`items[]` of `contactId`, `fitScore` 0–100, `fitTier` A/B/C/unknown, optional `fitProduct`, `fitConfidence` 0–1, `fitRationale`, `fitScoreVersion`); one result per row, rescoring overwrites. Use this, not `enrich_contact.metadata`, for fit |
 | `archive_contact` | Archive with `reason` |
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) with a suggested primary |
@@ -190,8 +190,10 @@ or a stronger kind replaces it; leaving `provenance` out never changes it.
 
 **enrich_contact** (fill-gaps — does not overwrite existing fields)
 ```json
-{ "contactId": "<id>", "title": "VP Sales", "headline": "Partnerships leader" }
+{ "contactId": "<id>", "company": "Acme", "title": "VP Sales", "headline": "Partnerships leader" }
 ```
+Send `company` with `title` unless the contact already has a current employment; otherwise the
+title isn't stored and `warnings[]` says so.
 Record a name difference as an alias (appended, never replaced):
 ```json
 { "contactId": "<id>", "aliases": ["Sasmita S"] }

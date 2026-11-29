@@ -135,6 +135,12 @@ describe("invokeAgentTool", () => {
       emailsObserved: 0,
       experiencesUpserted: 0,
     });
+    expect(enriched).not.toHaveProperty("warnings");
+    // #573: a title reported in fieldsUpdated reads back (it lands on the Acme employment).
+    expect(await invokeAgentTool("get_contact", { contactId })).toMatchObject({
+      company: "Acme",
+      title: "VP Sales",
+    });
   });
 
   it("records source-confirmed emails and additive LinkedIn experience without duplicates", async () => {
