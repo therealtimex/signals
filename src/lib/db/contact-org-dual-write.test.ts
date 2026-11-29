@@ -13,7 +13,7 @@ describe("contact company employment sync", () => {
     resetCoreTables();
   });
 
-  it("retires prior works_at edges when company changes", () => {
+  it("moves the current works_at edge to the new company and keeps the old one as past", () => {
     const contact = createContact({
       name: "Mover",
       company: "Acme Corp",
@@ -32,16 +32,22 @@ describe("contact company employment sync", () => {
       .from(graphEdges)
       .where(eq(graphEdges.edgeType, "works_at"))
       .all();
-    expect(worksAt).toHaveLength(1);
-    expect(worksAt[0]?.dstId).toBe(orgRows.find((o) => o.name === "Beta LLC")?.id);
-    expect(JSON.parse(worksAt[0]?.properties ?? "{}")).toMatchObject({
+    const current = worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true);
+    expect(current).toHaveLength(1);
+    expect(current[0]?.dstId).toBe(orgRows.find((o) => o.name === "Beta LLC")?.id);
+    expect(JSON.parse(current[0]?.properties ?? "{}")).toMatchObject({
       title: "CTO",
       is_current: true,
     });
-    expect(listContactEmployments(contact.id)).toHaveLength(1);
+    // History is kept (never deleted by a company write): Acme stays as a past employment.
+    const acme = worksAt.find((edge) => edge.dstId === orgRows.find((o) => o.name === "Acme Corp")?.id);
+    expect(JSON.parse(acme?.properties ?? "{}")).toMatchObject({ title: "CEO", is_current: false });
+    const employments = listContactEmployments(contact.id);
+    expect(employments).toHaveLength(2);
+    expect(employments.filter((row) => row.isCurrent)).toHaveLength(1);
   });
 
-  it("removes works_at edges when company is cleared", () => {
+  it("leaves no current works_at edge when company is cleared, keeping history", () => {
     const contact = createContact({
       name: "Leaver",
       company: "Acme Corp",
@@ -51,8 +57,12 @@ describe("contact company employment sync", () => {
 
     updateContact(contact.id, { company: "", orgId: "" }, "agent:update_contact");
 
-    expect(db.select().from(graphEdges).all()).toHaveLength(0);
-    expect(listContactEmployments(contact.id)).toHaveLength(0);
+    const worksAt = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
+    expect(worksAt).toHaveLength(1);
+    expect(worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true)).toHaveLength(0);
+    const employments = listContactEmployments(contact.id);
+    expect(employments).toHaveLength(1);
+    expect(employments[0]?.isCurrent).toBe(false);
   });
 
   it("update_contact keeps a single current employer via agent tool", async () => {
@@ -74,10 +84,13 @@ describe("contact company employment sync", () => {
       .from(graphEdges)
       .where(eq(graphEdges.edgeType, "works_at"))
       .all();
-    expect(worksAt).toHaveLength(1);
+    const current = worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true);
+    expect(current).toHaveLength(1);
     const beta = db.select().from(orgs).where(eq(orgs.name, "Beta LLC")).get();
-    expect(worksAt[0]?.dstId).toBe(beta?.id);
-    expect(listContactEmployments(contactId)).toHaveLength(1);
+    expect(current[0]?.dstId).toBe(beta?.id);
+    const employments = listContactEmployments(contactId);
+    expect(employments.filter((row) => row.isCurrent)).toHaveLength(1);
+    expect(employments).toHaveLength(2);
   });
 
   it("update_contact refreshes works_at title when only title changes", async () => {

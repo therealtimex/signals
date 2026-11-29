@@ -36,15 +36,19 @@ describe("contact-employment-writes", () => {
     expect(getContactById(contact.id)?.company).toBe("Acme Corp");
   });
 
-  it("clears employments and scalars when legacy company is cleared", () => {
+  it("ends the current employment, keeping it as history, when legacy company is cleared", () => {
     const contact = createContact({ name: "Ada", company: "Acme Corp", title: "CEO" });
     expect(listContactEmployments(contact.id)).toHaveLength(1);
 
     updateContact(contact.id, { company: "", orgId: "" });
 
-    expect(listContactEmployments(contact.id)).toHaveLength(0);
+    const employments = listContactEmployments(contact.id);
+    expect(employments).toHaveLength(1);
+    expect(employments[0]).toMatchObject({ title: "CEO", isCurrent: false });
     expect(getContactById(contact.id)?.company).toBeNull();
-    expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all()).toHaveLength(0);
+    expect(getContactById(contact.id)?.title).toBeNull();
+    const edges = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
+    expect(edges.map((edge) => JSON.parse(edge.properties ?? "{}").is_current)).toEqual([false]);
   });
 
   it("updates title on the current employment without changing org", () => {

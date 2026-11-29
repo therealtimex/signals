@@ -177,12 +177,13 @@ describe("graph backfills", () => {
       .from(graphEdges)
       .where(eq(graphEdges.edgeType, "works_at"))
       .all();
-    expect(worksAt).toHaveLength(1);
+    const current = worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true);
+    expect(current).toHaveLength(1);
     const beta = db.select().from(orgs).where(eq(orgs.name, "Beta LLC")).get();
-    expect(worksAt[0]?.dstId).toBe(beta?.id);
+    expect(current[0]?.dstId).toBe(beta?.id);
   });
 
-  it("backfillWorksAt retires works_at edges after company is cleared", () => {
+  it("backfillWorksAt leaves no current works_at edge after company is cleared", () => {
     const contact = createContact({
       name: "Clearer",
       company: "Alpha Corp",
@@ -194,6 +195,7 @@ describe("graph backfills", () => {
     updateContact(contact.id, { company: "" });
     backfillWorksAt();
 
-    expect(db.select().from(graphEdges).all()).toHaveLength(0);
+    const worksAt = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
+    expect(worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true)).toHaveLength(0);
   });
 });

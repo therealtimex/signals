@@ -115,7 +115,7 @@ describe("contact org linking API", () => {
     expect(worksAt[0]?.dstId).toBe(org?.id);
   });
 
-  it("PUT /api/contacts/[id] clears works_at when org is unlinked", async () => {
+  it("PUT /api/contacts/[id] leaves no current works_at when org is unlinked", async () => {
     const contact = createContact({
       name: "Leaver",
       company: "Acme Corp",
@@ -136,7 +136,10 @@ describe("contact org linking API", () => {
 
     const updated = await res.json();
     expect(updated.company).toBeNull();
-    expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all()).toHaveLength(0);
+    const worksAt = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
+    expect(worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true)).toHaveLength(0);
+    // The employment is ended, not deleted.
+    expect(listContactEmployments(contact.id).map((row) => row.isCurrent)).toEqual([false]);
   });
 
   it("PATCH /api/contacts/[id] refreshes works_at title when only title changes", async () => {

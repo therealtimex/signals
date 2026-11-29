@@ -204,42 +204,58 @@ export function syncEmploymentInputs(
   });
 }
 
+/**
+ * Point the contact's current employment at `orgId` without destroying history: a legacy
+ * `company` write ends every other current employment (`isCurrent: false`) and never deletes or
+ * otherwise edits a past row. A current row at the same org is reused; otherwise a new current
+ * row is created, even when a past stint at that org exists.
+ */
 function syncLegacySingleEmployment(
   contactId: string,
   orgId: string,
   title: string | null | undefined,
   source: string,
 ): void {
-  const employments = listContactEmployments(contactId);
-  for (const employment of employments) {
-    if (employment.orgId !== orgId) {
-      deleteContactEmployment(employment.id);
-    }
-  }
+  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
+  const currentAtOrg = current.find((employment) => employment.orgId === orgId);
 
-  const existingAtOrg = employments.find((employment) => employment.orgId === orgId);
-  if (existingAtOrg) {
-    updateContactEmployment(existingAtOrg.id, {
+  db.transaction(() => {
+    for (const employment of current) {
+      if (employment.orgId !== orgId) {
+        updateContactEmployment(employment.id, { isCurrent: false });
+      }
+    }
+
+    if (currentAtOrg) {
+      updateContactEmployment(currentAtOrg.id, { title: title ?? null });
+      return;
+    }
+
+    createContactEmployment({
+      contactId,
+      orgId,
       title: title ?? null,
       isCurrent: true,
+      source,
     });
-    return;
-  }
-
-  createContactEmployment({
-    contactId,
-    orgId,
-    title: title ?? null,
-    isCurrent: true,
-    source,
   });
 }
 
-function clearLegacyEmployments(contactId: string): void {
-  const employments = listContactEmployments(contactId);
-  for (const employment of employments) {
-    deleteContactEmployment(employment.id);
-  }
+/** Clearing a legacy `company` ends the current employments; past rows are kept as history. */
+function endCurrentLegacyEmployments(contactId: string): void {
+  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
+  if (current.length === 0) return;
+  db.transaction(() => {
+    for (const employment of current) {
+      updateContactEmployment(employment.id, { isCurrent: false });
+    }
+  });
+}
+
+/** A whitespace-only title is absent input, not a value to store. */
+function normalizeLegacyTitle(title: string | null | undefined): string | null | undefined {
+  if (typeof title !== "string") return title;
+  return title.trim() || null;
 }
 
 export function applyLegacyCompanyTitle(
@@ -258,7 +274,7 @@ export function applyLegacyCompanyTitle(
       fields.orgId === undefined || fields.orgId === null || fields.orgId === "";
 
     if (companyEmpty && orgEmpty) {
-      clearLegacyEmployments(contactId);
+      endCurrentLegacyEmployments(contactId);
       return;
     }
 
@@ -274,20 +290,16 @@ export function applyLegacyCompanyTitle(
       }
     }
 
-    syncLegacySingleEmployment(contactId, orgId, fields.title, source);
+    syncLegacySingleEmployment(contactId, orgId, normalizeLegacyTitle(fields.title), source);
     return;
   }
 
   if (fields.title !== undefined) {
+    // A title alone only ever lands on the current employment. With none, there is nothing to
+    // write it onto: a past row is history and is never edited by a legacy write.
     const current = resolveCurrentEmployment(contactId);
     if (current) {
-      updateContactEmployment(current.id, { title: fields.title ?? null });
-      return;
-    }
-
-    const row = db.select().from(contactEmployments).where(eq(contactEmployments.contactId, contactId)).get();
-    if (row) {
-      updateContactEmployment(row.id, { title: fields.title ?? null });
+      updateContactEmployment(current.id, { title: normalizeLegacyTitle(fields.title) ?? null });
     }
   }
 }
