@@ -62,7 +62,7 @@ npm run test:plugin-package
 | Workflow | When | What |
 |----------|------|------|
 | `.github/workflows/pr-ci.yml` | Pull request | React Doctor, Node/runtime contract verification, app quality gate, fresh-import verification, and integration smoke |
-| `.github/workflows/native-runtime-smoke.yml` | Pull request touching the runtime (`.nvmrc`, package manifests, `next.config.mjs`, the runtime contract, the artifact build, entry or smoke, the Local App manifest) | Build and boot the native artifact on all six targets; no upload, signing or publishing |
+| `.github/workflows/native-runtime-smoke.yml` | Pull request touching the runtime (`.nvmrc`, package manifests, `next.config.mjs`, the runtime contract, the artifact build, entry or smoke, the release and Local App manifests, the `signals-pp-cli` build, sources, spec or tests) | Build and test `signals-pp-cli` (`test:signals-pp-cli`, as in `release.yml`), then build and boot the native artifact on all six targets; no upload, signing or publishing |
 | `.github/workflows/release.yml` | Push to `main` or tag `v*` | For a new version, repeat every gate, build all native targets, sign and package the Marketplace bundle, then publish |
 
 **Release on merge (recommended):** bump `package.json` and `realtimex-plugin/realtimex.plugin.json` to the same version in your PR. After merge to `main`, the release plan checks whether that version already exists. New versions repeat React Doctor, the consolidated quality and integration gate, all native runtime tests, and Marketplace package validation before publishing. Existing versions stop after the release plan, so docs-only or CI-only merges do not spend time rebuilding artifacts.

@@ -14,16 +14,32 @@ name: Native runtime smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # Every file the steps below read, except the application source and its content assets
+    # (src/, guide/, public/, migrations), which are platform-independent and built and tested
+    # on every PR by pr-ci.yml.
     paths:
       - ".nvmrc"
       - "package.json"
       - "package-lock.json"
       - "next.config.mjs"
+      # Runtime contract, artifact build, entry and smoke.
       - "scripts/node-runtime-contract.mjs"
       - "scripts/build-standalone-artifact.sh"
       - "scripts/standalone-entry.mjs"
       - "scripts/test-standalone-artifact.mjs"
+      # Per-target release manifest and what it reads.
+      - "scripts/create-release-target-manifest.mjs"
+      - "rtx-manifest.json"
+      - "realtimex-plugin/realtimex.plugin.json"
       - "realtimex-plugin/marketplace/local-app.manifest.json"
+      # signals-pp-cli: build, its generated-from spec, Go sources and proxy fallback, and tests.
+      - "scripts/build-signals-pp-cli.mjs"
+      - "scripts/lib/goproxy-fallback.mjs"
+      - "scripts/publish-signals-pp-cli-npm.mjs"
+      - "scripts/test-signals-pp-cli-*.mjs"
+      - "openapi/agent-tools.json"
+      - "tools/signals-pp-cli/**"
+      - "test/fixtures/contacts-import.csv"
       - ".github/workflows/native-runtime-smoke.yml"
 
 permissions:
@@ -81,6 +97,10 @@ jobs:
           echo "::warning::build:signals-pp-cli failed once — retrying in case the Go module proxy dropped a fetch"
           sleep 15
           npm run build:signals-pp-cli
+
+      # Same as release.yml: the import golden, target, launcher and npm-package checks.
+      - name: Test signals-pp-cli import golden
+        run: npm run test:signals-pp-cli
 
       - name: Build native standalone artifact
         run: npm run build:standalone-artifact

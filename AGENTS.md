@@ -89,7 +89,9 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   and `test:integration` — each with `SIGNALS_DATA_DIR` pinned into the workspace.
 - `.github/workflows/native-runtime-smoke.yml` runs on PRs that touch the runtime (`.nvmrc`,
   package manifests, `next.config.mjs`, the runtime contract, the artifact build, entry or smoke,
-  the Local App manifest): it builds and boots the native artifact on all six release targets.
+  the release and Local App manifests, the `signals-pp-cli` build, sources, spec or tests): it
+  builds and tests `signals-pp-cli` and builds and boots the native artifact on all six release
+  targets.
 - `.github/workflows/release.yml` runs only on `main` pushes and `v*` tags. Never on PRs.
 - Coverage thresholds gate the build (`vitest.config.ts`: lines 80 / functions 75 / branches 48 /
   statements 80) over an explicit `COVERAGE_INCLUDE` file list. Adding a file to that list without
