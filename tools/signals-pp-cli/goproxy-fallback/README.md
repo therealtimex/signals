@@ -1,8 +1,9 @@
 # Go module fallback proxy
 
 A [module-proxy](https://go.dev/ref/mod#goproxy-protocol) directory holding one module:
-`github.com/enetx/http3@v1.0.7`. `scripts/build-signals-pp-cli.mjs` appends it to `GOPROXY`
-for every `go` command it runs, so CI, `release.yml` and local builds all use it.
+`github.com/enetx/http3@v1.0.7`. `scripts/build-signals-pp-cli.mjs` adds it to `GOPROXY`
+(after the last proxy, before `direct`) for every `go` command it runs, so CI,
+`release.yml` and local builds all use it.
 
 ## Why it exists
 
@@ -27,8 +28,11 @@ proxy.golang.org before it went missing. Nothing in them was rebuilt or edited.
 
 ## Why it is safe
 
-- The fallback comes after proxy.golang.org, separated by a comma, so Go consults it only
-  after a 404 or 410 there.
+- The fallback joins your proxy list after the last proxy and before `direct`. It has to
+  come before `direct`, because Go stops reading the list there.
+- It takes the separator that preceded its slot. With the default list, or after a comma,
+  Go consults it only after a 404 or 410 from the proxy before it. After a `|`, as in
+  `https://a.example|direct`, Go tries it after any error from that proxy.
 - `GOSUMDB` is left alone. Go checks the zip against the checksum database, which records
   `github.com/enetx/http3 v1.0.7 h1:daFhveKBtv8rRallCjaHErzzSHIrq07ovoSvVkvhcMM=`
   (<https://sum.golang.org/lookup/github.com/enetx/http3@v1.0.7>). A changed zip fails the
@@ -37,6 +41,19 @@ proxy.golang.org before it went missing. Nothing in them was rebuilt or edited.
   leaves `GOPROXY` alone when it contains `off`.
 - It ships nowhere. The npm package, the `@realtimex/signals-pp-cli` packages, the plugin zip
   and the standalone artifacts stage only `tools/signals-pp-cli/bin` or `npm/`.
+
+## Which GOPROXY it extends
+
+- **A `GOPROXY` environment variable** is used as given, `direct` included.
+- **Otherwise, a `go env -w GOPROXY=…` setting** is used, read with
+  `go env -changed -json GOPROXY`. That reports only values that differ from Go's
+  default, so a setting equal to `https://proxy.golang.org,direct` counts as none.
+- **Otherwise, `https://proxy.golang.org`, with no trailing `direct`.** The build script
+  uses `https://proxy.golang.org,<fallback>` and not Go's default
+  `https://proxy.golang.org,direct`. Every module this build needs is on proxy.golang.org
+  or in this directory. If one ever goes missing, the build should fail with a 404 naming
+  the module, rather than fall through to a git fetch that asks for credentials, which is
+  how the original breakage looked in CI.
 
 ## When to delete it
 
