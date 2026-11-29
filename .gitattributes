@@ -1,0 +1,2 @@
+# Go module-proxy files are hashed byte-for-byte by sum.golang.org; never convert line endings.
+tools/signals-pp-cli/goproxy-fallback/** -text
