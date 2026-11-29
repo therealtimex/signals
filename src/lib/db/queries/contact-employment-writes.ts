@@ -228,14 +228,18 @@ function syncLegacySingleEmployment(
     }
 
     if (currentAtOrg) {
-      updateContactEmployment(currentAtOrg.id, { title: title ?? null });
+      // The same employer again: a title that wasn't sent (or is whitespace) leaves the current
+      // one as it is; an explicit null or "" still clears it.
+      if (!isAbsentLegacyTitle(title)) {
+        updateContactEmployment(currentAtOrg.id, { title: normalizeLegacyTitle(title) ?? null });
+      }
       return;
     }
 
     createContactEmployment({
       contactId,
       orgId,
-      title: title ?? null,
+      title: normalizeLegacyTitle(title) ?? null,
       isCurrent: true,
       source,
     });
@@ -263,6 +267,14 @@ function endLegacyEmployment(employment: ContactEmployment, now: number): void {
     isCurrent: false,
     ...(employment.endedAt == null ? { endedAt: now } : {}),
   });
+}
+
+/**
+ * A title that wasn't sent, or is whitespace only such as "   ", is absent input. An explicit null
+ * or an exact "" clears ("" is the only way an agent can, since update_contact's title is a string).
+ */
+function isAbsentLegacyTitle(title: string | null | undefined): boolean {
+  return title === undefined || (typeof title === "string" && title !== "" && !title.trim());
 }
 
 /** A whitespace-only title is absent input, not a value to store. */
@@ -303,15 +315,11 @@ export function applyLegacyCompanyTitle(
       }
     }
 
-    syncLegacySingleEmployment(contactId, orgId, normalizeLegacyTitle(fields.title), source);
+    syncLegacySingleEmployment(contactId, orgId, fields.title, source);
     return;
   }
 
-  // An explicit null or an exact "" clears the current title ("" is the only way an agent can,
-  // since update_contact's title is a string). A whitespace-only title such as "   " is absent
-  // input and leaves the current title as it is.
-  if (fields.title === undefined) return;
-  if (typeof fields.title === "string" && fields.title !== "" && !fields.title.trim()) return;
+  if (isAbsentLegacyTitle(fields.title)) return;
   const title = normalizeLegacyTitle(fields.title) ?? null;
 
   // A title alone only ever lands on the current employment. With none, there is nothing to

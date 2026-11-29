@@ -228,6 +228,51 @@ describe("legacy company writes keep employment history", () => {
     expectInitechUntouched(history);
   });
 
+  it("keeps the current title when company names the current employer and title isn't sent", async () => {
+    const history = await contactWithHistory({ handle: "hist_same_ct", globexCurrent: true });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Globex" });
+
+    expect(rowsById(history.contactId).get(history.globexRow.id)).toMatchObject({
+      title: "CTO",
+      isCurrent: true,
+    });
+    const got = (await invokeAgentTool("get_contact", { contactId: history.contactId })) as {
+      company: string | null;
+      title: string | null;
+    };
+    expect([got.company, got.title]).toEqual(["Globex", "CTO"]);
+    expect(worksAtByOrg(history.contactId).get(history.globex.id)).toMatchObject({
+      is_current: true,
+      title: "CTO",
+    });
+    expectInitechUntouched(history);
+
+    // A whitespace-only title is absent input here too.
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Globex", title: "  " });
+    expect(rowsById(history.contactId).get(history.globexRow.id)?.title).toBe("CTO");
+  });
+
+  it("still clears the current title for an explicit empty title with the current employer", async () => {
+    const history = await contactWithHistory({ handle: "hist_same_clr", globexCurrent: true });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Globex", title: "" });
+
+    expect(rowsById(history.contactId).get(history.globexRow.id)).toMatchObject({
+      title: null,
+      isCurrent: true,
+    });
+  });
+
+  it("starts a new employer with no title when only company is sent", async () => {
+    const history = await contactWithHistory({ handle: "hist_new_nt", globexCurrent: true });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Acme" });
+
+    expectAcmeCurrentGlobexPast(history, null);
+    expect(rowsById(history.contactId).get(history.globexRow.id)?.title).toBe("CTO");
+  });
+
   it("starts a new current stint when company names a past employer, leaving the past stint", async () => {
     const history = await contactWithHistory({ handle: "hist_return", globexCurrent: true });
 
