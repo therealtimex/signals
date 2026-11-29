@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { worksAtIsCurrentSql } from "@/lib/db/employment-works-at-projection";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -157,6 +158,7 @@ function primarySharedOrg(contactId: string): { id: string; name: string; orgTyp
         eq(graphEdges.scope, "shared"),
       ),
     )
+    .orderBy(desc(worksAtIsCurrentSql))
     .get();
   if (!edge) return null;
 

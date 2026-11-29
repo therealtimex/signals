@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { graphEdges } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
@@ -49,6 +49,12 @@ function stintsForEdgeScope(
   }
   return stints.filter((stint) => !isSharedEmployment(stint));
 }
+
+/**
+ * 1 for a `works_at` edge to a current employer, else 0. Past employments keep their edge
+ * (`is_current: false`), so a reader picking "the" org for a contact orders by this first.
+ */
+export const worksAtIsCurrentSql = sql<number>`coalesce(json_extract(${graphEdges.properties}, '$.is_current'), 0)`;
 
 /** Project `works_at` edges from employment rows — employments are the source of truth (ADR-092-2). */
 export function projectWorksAtFromEmployments(

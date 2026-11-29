@@ -1,4 +1,5 @@
 import { and, count, desc, eq, inArray, SQL } from "drizzle-orm";
+import { worksAtIsCurrentSql } from "@/lib/db/employment-works-at-projection";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -209,6 +210,7 @@ function primaryOrgIdForContact(contactId: string): string | undefined {
         eq(graphEdges.scope, "shared"),
       ),
     )
+    .orderBy(desc(worksAtIsCurrentSql))
     .get();
   return edge?.orgId;
 }
