@@ -46,6 +46,7 @@ import {
   recordSimulationAgentResults,
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
+import { findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
 import { logInteraction, countInteractionAttachments } from "@/lib/db/queries/interactions";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
@@ -468,6 +469,18 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     );
   }
 
+  if (
+    input.edgeType === GOAL_NICHE_EDGE_TYPE &&
+    input.srcType === "goal" &&
+    input.dstType === "niche" &&
+    findOtherGoalNiche(input.srcId, input.dstId)
+  ) {
+    throw new AgentToolError(
+      "CONFLICT",
+      `Goal ${input.srcId} already targets another niche, and a goal targets at most one. Use upsert_goal with nicheId to replace the link.`,
+    );
+  }
+
   const edge = upsertGraphEdge({
     srcType: input.srcType,
     srcId: input.srcId,
@@ -524,6 +537,7 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
 
 export async function handleQueryNiches(input: z.infer<typeof queryNichesSchema>) {
   const result = listNiches({
+    id: input.id,
     search: input.search,
     status: input.status,
     page: input.page,

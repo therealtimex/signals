@@ -92,6 +92,7 @@ erDiagram
     CONTACTS ||..o{ GRAPH_EDGES : "belongs_to_niche → NICHES"
     ORGS ||..o{ GRAPH_EDGES : "belongs_to_niche → NICHES"
     LAUNCHES ||..o{ GRAPH_EDGES : "targets → niche|org|contact; contributes_to → goal"
+    GOALS ||..o| GRAPH_EDGES : "targets → niche (#565, at most one)"
     VARIANTS ||..o{ GRAPH_EDGES : "published_as → content"
 ```
 
@@ -111,11 +112,17 @@ erDiagram
 | edge_type | src → dst | Key properties | Scope default |
 |---|---|---|---|
 | `belongs_to_niche` | contact\|org → niche | `weight` = confidence 0–1 | shared *(catalogued in Phase 1, live now)* |
-| `targets` | launch\|variant → niche\|org\|contact | `priority` | shared |
+| `targets` | launch\|variant → niche\|org\|contact; goal → niche (#565: the cohort a goal is about, at most one per goal) | `priority` | shared |
 | `published_as` | variant → content | `platform`, `published_at` | shared |
 | `contributes_to` | launch → goal | `contribution`, `delta_rule` | shared *(src widened per Phase 1 catalog)* |
 
 Edge multiplicity rule unchanged: one edge per `(edge_type, src, dst)`; repeated events are `interactions`.
+
+*#565:* `upsert_goal` writes the goal → niche `targets` edge (`nicheId`) and the launch → goal
+`contributes_to` edge (`launchId`); `upsert_edge` can write both too, but refuses a goal → niche
+`targets` edge when the goal already targets another niche (`CONFLICT`). Neither edge moves goal
+progress yet: the `delta_rule` evaluation of `contributes_to` was never implemented, and goal
+progress still comes only from linked workflow templates and direct `currentValue` writes.
 
 ---
 
@@ -235,7 +242,7 @@ export const variants = sqliteTable("variants", {
 
 Design notes:
 
-- **Launch outcomes flow through existing pipes.** Publishing a selected variant creates a `content_items` row (existing pipeline) + `published_as` edge; real engagement arrives as `interactions` against that content; goal advancement uses `contributes_to` (launch → goal) edges evaluated by the existing goal-progress machinery. No new metrics tables — `engagement_metrics` already snapshots content performance.
+- **Launch outcomes flow through existing pipes.** Publishing a selected variant creates a `content_items` row (existing pipeline) + `published_as` edge; real engagement arrives as `interactions` against that content; goal advancement was to use `contributes_to` (launch → goal) edges evaluated by the existing goal-progress machinery. *(Superseded, #565: that evaluation was never built. `contributes_to` edges are links only and don't move goal progress; see the note under the §2 edge catalog.)* No new metrics tables — `engagement_metrics` already snapshots content performance.
 - **`workflow_templates` is not retired.** It remains the automation-config store; a launch may reference the template that executes it. The two concepts stop being conflated.
 - **Prediction fields live on the variant** as *latest-value* columns so "compare variants" is one indexed read. Full simulation-run history (per-agent transcripts, populations) is deliberately deferred (§9) — when it lands, runs will reference `variant_id` and these columns become a projection of the latest run, consistent with the `contacts` projection rule.
 

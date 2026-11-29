@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { completeSimulationRunObjectSchema } from "@/lib/agent-tools/graph-schemas";
+import { upsertGoalSchema } from "@/lib/agent-tools/schemas";
 
 /** Minimal Zod 3 → JSON Schema for agent tool manifests. */
 export function zodToParameters(schema: z.ZodTypeAny): Record<string, unknown> {
@@ -36,6 +37,29 @@ export function completeSimulationRunParameters(): Record<string, unknown> {
         },
       },
     ],
+  };
+}
+
+/**
+ * Manifest parameters for upsert_goal (#565). The converter drops the schema's `.refine` and
+ * every `.nullable()`, so this restores both for this tool:
+ * - `anyOf`: `id`, or `name` and `goalType` — exactly the refine. Creating also needs
+ *   `targetValue` and `unit`, but whether a call creates depends on stored goals, so that rule
+ *   stays in the field descriptions.
+ * - `platform`, `deadline` and `nicheId` accept `null`, which clears them.
+ */
+export function upsertGoalParameters(): Record<string, unknown> {
+  const base = convert(upsertGoalSchema) as { properties: Record<string, Record<string, unknown>> };
+  const { platform, deadline, nicheId } = base.properties;
+  return {
+    ...base,
+    properties: {
+      ...base.properties,
+      platform: { ...platform, type: ["string", "null"], enum: [...(platform!.enum as unknown[]), null] },
+      deadline: { ...deadline, type: ["number", "null"] },
+      nicheId: { ...nicheId, type: ["string", "null"] },
+    },
+    anyOf: [{ required: ["id"] }, { required: ["name", "goalType"] }],
   };
 }
 
