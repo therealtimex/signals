@@ -22,6 +22,10 @@ const (
 	rowOutcomeNew      = "new"
 	rowOutcomeMatch    = "match"
 	rowOutcomeConflict = "conflict"
+	// rowOutcomePossibleDuplicate is a row nothing else matches whose name is the same, after
+	// normalization, as an existing contact's (#582). It is skipped unless
+	// --allow-possible-duplicates is passed.
+	rowOutcomePossibleDuplicate = "possible_duplicate"
 	// rowOutcomeUnchecked is a row imported without --dedupe: no lookup ran.
 	rowOutcomeUnchecked = "unchecked"
 
@@ -115,6 +119,13 @@ type rowMatch struct {
 	Claims       []identityClaim
 	EmailMatches []string
 	Reason       string
+	// ForcedContactID is the row's own contactId (#582): the row matches that contact or
+	// nothing.
+	ForcedContactID string
+	// NameKey is the server's normalized form of the row's name, set when the name was looked
+	// up; NameMatches are the contacts with that name.
+	NameKey     string
+	NameMatches []string
 }
 
 // rowReport is the per-row line of `import contacts --dedupe` (real and dry run) and
@@ -128,8 +139,12 @@ type rowReport struct {
 	ContactID    string          `json:"contactId,omitempty"`
 	MatchedBy    []identityClaim `json:"matchedBy,omitempty"`
 	EmailMatches []string        `json:"emailMatches,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	Error        string          `json:"error,omitempty"`
+	// MatchedByContactID is set when the row's own contactId chose the contact (#582).
+	MatchedByContactID bool `json:"matchedByContactId,omitempty"`
+	// NameMatches are the existing contacts a possible_duplicate row shares its name with.
+	NameMatches []string `json:"nameMatches,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Error       string   `json:"error,omitempty"`
 	// RejectedIdentities are identities dropped before dedupe because their values fail the
 	// server's checks (#569).
 	RejectedIdentities []identityViolation `json:"rejectedIdentities,omitempty"`
@@ -145,6 +160,8 @@ func newRowReport(index int, row contactRow, match rowMatch, action string) rowR
 		ContactID:          match.ContactID,
 		MatchedBy:          match.Claims,
 		EmailMatches:       match.EmailMatches,
+		MatchedByContactID: match.ForcedContactID != "",
+		NameMatches:        match.NameMatches,
 		Reason:             match.Reason,
 		RejectedIdentities: row.RejectedIdentities,
 	}
@@ -152,11 +169,17 @@ func newRowReport(index int, row contactRow, match rowMatch, action string) rowR
 
 // plannedRowAction is what import does with a classified row. A match on an archived contact
 // is skipped (enriching a hidden contact would be invisible, and un-archiving would undo a
-// deliberate user action); a conflict is always skipped and never created.
-func plannedRowAction(match rowMatch) string {
+// deliberate user action); a conflict is always skipped and never created. A possible duplicate
+// is created only with --allow-possible-duplicates.
+func plannedRowAction(match rowMatch, allowPossibleDuplicates bool) string {
 	switch match.Outcome {
 	case rowOutcomeNew:
 		return rowActionCreate
+	case rowOutcomePossibleDuplicate:
+		if allowPossibleDuplicates {
+			return rowActionCreate
+		}
+		return rowActionSkip
 	case rowOutcomeMatch:
 		if match.Archived {
 			return rowActionSkip
@@ -175,8 +198,22 @@ func plannedRowAction(match rowMatch) string {
 //   - conflict: the matches point at two or more contacts (identities claimed by different
 //     contacts, or an identity and the email disagreeing), the email alone matches several
 //     contacts, or an org holds one of the row's accounts.
+//   - possible_duplicate: nothing above matches, but an existing contact has the same name
+//     after normalization (#582).
+//
+// A row with its own contactId (from an earlier run's mapping) matches that contact: it is a
+// match, or a conflict when an identity or the email points elsewhere, never new. A contactId
+// that names no contact is an error.
 func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, error) {
-	match := rowMatch{}
+	match := rowMatch{ForcedContactID: row.ContactID}
+	forcedArchived := false
+	if row.ContactID != "" {
+		archived, err := lookupForcedContact(row, invoke)
+		if err != nil {
+			return rowMatch{}, err
+		}
+		forcedArchived = archived
+	}
 	email := normalizeEmail(row.Email)
 	if email != "" {
 		// Exact normalized match, server-side. Trust the filter rather than re-checking
@@ -229,7 +266,7 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		match.Claims = append(match.Claims, claim)
 	}
 
-	if len(match.EmailMatches) > 1 {
+	if len(match.EmailMatches) > 1 && match.ForcedContactID == "" {
 		// Still a conflict, but only after every identity was looked up, so the report names
 		// every claimant too.
 		match.Outcome = rowOutcomeConflict
@@ -258,6 +295,15 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 			owners[match.EmailMatches[0]] = false
 		}
 	}
+	if match.ForcedContactID != "" {
+		// Every email match counts against the forced contact, so a second one is a conflict.
+		for _, id := range match.EmailMatches {
+			if _, exists := owners[id]; !exists {
+				owners[id] = false
+			}
+		}
+		owners[match.ForcedContactID] = owners[match.ForcedContactID] || forcedArchived
+	}
 
 	switch {
 	case len(owners) == 0 && len(orgs) == 0:
@@ -279,7 +325,11 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 			match.ContactID = id
 			match.Archived = archived
 		}
-		if match.Archived {
+		if match.Archived && match.ForcedContactID != "" {
+			match.Reason = fmt.Sprintf(
+				"contactId %s is an archived contact; restore it to import this row", match.ContactID,
+			)
+		} else if match.Archived {
 			claim := firstClaim(match.Claims, func(c identityClaim) bool { return c.ContactID == match.ContactID })
 			match.Reason = fmt.Sprintf(
 				"%s/%s is already claimed by archived contact %s; restore it to import this row",
@@ -287,7 +337,71 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 			)
 		}
 	}
+	if match.Outcome == rowOutcomeNew {
+		if err := checkSameName(row, &match, invoke); err != nil {
+			return rowMatch{}, err
+		}
+	}
 	return match, nil
+}
+
+// lookupForcedContact confirms the row's contactId names a contact and reports whether it is
+// archived. The check compares IDs, so a server that ignores the contactId filter (and lists
+// other contacts) still reads as "not found" rather than matching the wrong contact.
+func lookupForcedContact(row contactRow, invoke agentToolInvoker) (bool, error) {
+	result, err := invoke("query_contacts", map[string]any{"contactId": row.ContactID, "pageSize": 1})
+	if err != nil {
+		return false, err
+	}
+	contacts, _ := result["contacts"].([]any)
+	for _, item := range contacts {
+		contact, ok := item.(map[string]any)
+		if !ok || contact["id"] != row.ContactID {
+			continue
+		}
+		archived, _ := contact["archived"].(bool)
+		return archived, nil
+	}
+	return false, notFoundErr(fmt.Errorf(
+		"%s: contactId %s names no contact; fix or remove it, since the row would otherwise be created again",
+		row.Name, row.ContactID,
+	))
+}
+
+// checkSameName turns a new row into possible_duplicate when an existing contact has the same
+// name after the server's normalization (#582). The server's response carries the nameKey it
+// compared; a server without the filter sends none, and the row fails rather than being created
+// unchecked.
+func checkSameName(row contactRow, match *rowMatch, invoke agentToolInvoker) error {
+	if strings.TrimSpace(row.Name) == "" {
+		return nil
+	}
+	result, err := invoke("query_contacts", map[string]any{"name": row.Name, "pageSize": 20})
+	if err != nil {
+		return err
+	}
+	nameKey, _ := result["nameKey"].(string)
+	if nameKey == "" {
+		return apiErr(fmt.Errorf(
+			"%s: this Signals doesn't support the query_contacts name filter, so the row can't be checked for a same-name contact; update Signals",
+			row.Name,
+		))
+	}
+	match.NameKey = nameKey
+	ids, err := distinctContactIDs(result)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	match.Outcome = rowOutcomePossibleDuplicate
+	match.NameMatches = ids
+	match.Reason = fmt.Sprintf(
+		"name %q is the same as existing contact %s, and no email or identity tells them apart; add the contact's ID as the row's contactId to update it, or pass --allow-possible-duplicates to create a new contact",
+		row.Name, strings.Join(ids, ", "),
+	)
+	return nil
 }
 
 func firstClaim(claims []identityClaim, keep func(identityClaim) bool) identityClaim {
@@ -303,7 +417,12 @@ func firstClaim(claims []identityClaim, keep func(identityClaim) bool) identityC
 // "matches disagree: linkedin/jane → contact A; x/jane_x → contact B; email jane@x.com → contact C".
 func describeConflict(match rowMatch, email string) string {
 	parts := describeClaims(match.Claims)
-	if len(match.EmailMatches) == 1 {
+	if match.ForcedContactID != "" {
+		parts = append([]string{"contactId → contact " + match.ForcedContactID}, parts...)
+		for _, id := range match.EmailMatches {
+			parts = append(parts, fmt.Sprintf("email %s → contact %s", email, id))
+		}
+	} else if len(match.EmailMatches) == 1 {
 		parts = append(parts, fmt.Sprintf("email %s → contact %s", email, match.EmailMatches[0]))
 	}
 	return "matches disagree: " + strings.Join(parts, "; ")
@@ -331,12 +450,13 @@ func describeClaims(claims []identityClaim) []string {
 // plan.invoker see those planned writes, and a contact the file will create is named
 // "row:<n>", the row that creates it.
 type dryRunPlan struct {
-	claims map[string]string // platform + "\x00" + claim key → owner
-	emails map[string]string // normalized email → owner
+	claims map[string]string   // platform + "\x00" + claim key → owner
+	emails map[string]string   // normalized email → owner
+	names  map[string][]string // server nameKey → planned owners (#582)
 }
 
 func newDryRunPlan() *dryRunPlan {
-	return &dryRunPlan{claims: map[string]string{}, emails: map[string]string{}}
+	return &dryRunPlan{claims: map[string]string{}, emails: map[string]string{}, names: map[string][]string{}}
 }
 
 func plannedRowOwner(index int) string {
@@ -360,6 +480,9 @@ func (p *dryRunPlan) record(index int, row contactRow, match rowMatch, action st
 			if _, exists := p.emails[email]; !exists {
 				p.emails[email] = owner
 			}
+		}
+		if match.NameKey != "" {
+			p.names[match.NameKey] = append(p.names[match.NameKey], owner)
 		}
 	case rowActionUpdate:
 		owner = match.ContactID
@@ -397,10 +520,20 @@ func (p *dryRunPlan) invoker(next agentToolInvoker) agentToolInvoker {
 			}
 		case "query_contacts":
 			email, _ := input["email"].(string)
-			owner, planned := p.emails[normalizeEmail(email)]
+			owners := []string{}
+			if owner, planned := p.emails[normalizeEmail(email)]; planned && email != "" {
+				owners = append(owners, owner)
+			}
+			if _, byName := input["name"]; byName {
+				nameKey, _ := result["nameKey"].(string)
+				owners = append(owners, p.names[nameKey]...)
+			}
 			contacts, ok := result["contacts"].([]any)
-			if planned && ok {
-				merged := append(append([]any{}, contacts...), map[string]any{"id": owner})
+			if len(owners) > 0 && ok {
+				merged := append([]any{}, contacts...)
+				for _, owner := range owners {
+					merged = append(merged, map[string]any{"id": owner})
+				}
 				out := map[string]any{}
 				for k, v := range result {
 					out[k] = v

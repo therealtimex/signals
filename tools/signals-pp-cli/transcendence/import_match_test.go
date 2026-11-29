@@ -28,13 +28,43 @@ type fakeSignals struct {
 	niches   map[string]bool
 	edges    map[string]int // "contactId->nicheId" → upsert_edge calls
 	nextID   int
+	// names are contacts by fakeNameKey (#582); archived holds every known contact ID and
+	// whether it is archived, for the contactId filter.
+	names    map[string][]string
+	archived map[string]bool
+	// legacyQueryContacts answers query_contacts as a Signals without the #582 filters does:
+	// it drops the unknown name and contactId keys, lists contacts unfiltered, and sends no
+	// nameKey.
+	legacyQueryContacts bool
 }
 
 func newFakeSignals(t *testing.T) *fakeSignals {
 	return &fakeSignals{
 		t: t, emails: map[string][]string{}, claims: map[string]map[string]any{},
 		niches: map[string]bool{}, edges: map[string]int{},
+		names: map[string][]string{}, archived: map[string]bool{},
 	}
+}
+
+// fakeNameKey stands in for the server's exactPersonNameKey: case and spacing only.
+func fakeNameKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
+// namedContact records an existing contact by name, as the query_contacts name filter sees it.
+func (f *fakeSignals) namedContact(name, contactID string, archived bool) {
+	f.names[fakeNameKey(name)] = append(f.names[fakeNameKey(name)], contactID)
+	f.archived[contactID] = archived
+}
+
+// emptyNameLookup answers a query_contacts name lookup with no same-name contact, as a
+// server with the #582 filter does. Fakes that don't model names use it.
+func emptyNameLookup(input map[string]any) (map[string]any, bool) {
+	name, ok := input["name"].(string)
+	if !ok {
+		return nil, false
+	}
+	return map[string]any{"nameKey": fakeNameKey(name), "contacts": []any{}}, true
 }
 
 func claimKey(platform, platformUserID string) string {
@@ -60,6 +90,31 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 	}
 	switch tool {
 	case "query_contacts":
+		if _, email := input["email"]; f.legacyQueryContacts && !email {
+			contacts := []any{}
+			for id, archived := range f.archived {
+				if !archived {
+					contacts = append(contacts, map[string]any{"id": id})
+				}
+			}
+			return map[string]any{"contacts": contacts}, nil
+		}
+		if name, ok := input["name"].(string); ok {
+			contacts := []any{}
+			for _, id := range f.names[fakeNameKey(name)] {
+				if !f.archived[id] {
+					contacts = append(contacts, map[string]any{"id": id})
+				}
+			}
+			return map[string]any{"nameKey": fakeNameKey(name), "contacts": contacts}, nil
+		}
+		if id, ok := input["contactId"].(string); ok {
+			contacts := []any{}
+			if archived, known := f.archived[id]; known {
+				contacts = append(contacts, map[string]any{"id": id, "archived": archived})
+			}
+			return map[string]any{"contacts": contacts}, nil
+		}
 		email, _ := input["email"].(string)
 		contacts := []any{}
 		for _, id := range f.emails[email] {
@@ -77,6 +132,8 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 		f.creates = append(f.creates, input)
 		f.nextID++
 		id := fmt.Sprintf("contact-new-%d", f.nextID)
+		name, _ := input["name"].(string)
+		f.namedContact(name, id, false)
 		if platform, ok := input["platform"].(string); ok {
 			key, _ := input["platformUserId"].(string)
 			f.contactClaim(platform, key, id, false)

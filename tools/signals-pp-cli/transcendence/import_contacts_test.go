@@ -338,6 +338,9 @@ func TestImportContactChunkAttributesCreatedAndMatchedContacts(t *testing.T) {
 		calls = append(calls, tool)
 		switch tool {
 		case "query_contacts":
+			if result, ok := emptyNameLookup(input); ok {
+				return result, nil
+			}
 			if input["email"] == "existing@example.com" {
 				return map[string]any{"contacts": []any{map[string]any{"id": "contact-existing"}}}, nil
 			}
@@ -385,7 +388,8 @@ func TestImportContactChunkAttributesCreatedAndMatchedContacts(t *testing.T) {
 		t.Fatalf("attribution summary = %+v", summary.Attribution)
 	}
 	wantCalls := []string{
-		"query_contacts", "create_contact", "enrich_contact",
+		// A new row is looked up by name too (#582) before it is created.
+		"query_contacts", "query_contacts", "create_contact", "enrich_contact",
 		"query_contacts", "enrich_contact", "record_workflow_run_contacts",
 	}
 	if !reflect.DeepEqual(calls, wantCalls) {
@@ -495,6 +499,9 @@ func TestImportContactChunkEvidenceBackedRerunIsIdempotent(t *testing.T) {
 		calls = append(calls, tool)
 		switch tool {
 		case "query_contacts":
+			if result, ok := emptyNameLookup(input); ok {
+				return result, nil
+			}
 			if !contactExists {
 				return map[string]any{"contacts": []any{}}, nil
 			}
@@ -556,7 +563,7 @@ func TestImportContactChunkEvidenceBackedRerunIsIdempotent(t *testing.T) {
 		t.Fatalf("server identity acceptance calls = %d, want create plus idempotent replay", acceptanceCalls)
 	}
 	wantCalls := []string{
-		"query_contacts", "resolve_platform_claim", "create_contact", "enrich_contact", "record_workflow_run_contacts",
+		"query_contacts", "resolve_platform_claim", "query_contacts", "create_contact", "enrich_contact", "record_workflow_run_contacts",
 		"query_contacts", "resolve_platform_claim", "upsert_contact_identity", "enrich_contact", "record_workflow_run_contacts",
 	}
 	if !reflect.DeepEqual(calls, wantCalls) {
@@ -864,7 +871,7 @@ func TestImportContactChunkPreservesZeroAndSingleMatchBehavior(t *testing.T) {
 		{
 			name:         "zero IDs creates and enriches",
 			queryResult:  map[string]any{"contacts": []any{}},
-			wantCalls:    []string{"query_contacts", "create_contact", "enrich_contact"},
+			wantCalls:    []string{"query_contacts", "query_contacts", "create_contact", "enrich_contact"},
 			wantCreated:  1,
 			wantEnriched: 1,
 		},
@@ -890,10 +897,13 @@ func TestImportContactChunkPreservesZeroAndSingleMatchBehavior(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
-			invoke := func(tool string, _ map[string]any) (map[string]any, error) {
+			invoke := func(tool string, input map[string]any) (map[string]any, error) {
 				calls = append(calls, tool)
 				switch tool {
 				case "query_contacts":
+					if result, ok := emptyNameLookup(input); ok {
+						return result, nil
+					}
 					return tt.queryResult, nil
 				case "create_contact":
 					return map[string]any{"id": "contact-created"}, nil
@@ -955,12 +965,15 @@ func TestImportContactChunkDoesNotCountRejectedWrites(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			invoke := func(tool string, _ map[string]any) (map[string]any, error) {
+			invoke := func(tool string, input map[string]any) (map[string]any, error) {
 				if tool == tt.failureTool {
 					return nil, apiErr(fmt.Errorf("%s rejected", tool))
 				}
 				switch tool {
 				case "query_contacts":
+					if result, ok := emptyNameLookup(input); ok {
+						return result, nil
+					}
 					if tt.failureTool == "create_contact" {
 						return map[string]any{"contacts": []any{}}, nil
 					}

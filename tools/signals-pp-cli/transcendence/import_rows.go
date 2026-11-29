@@ -95,6 +95,42 @@ func readRowKey(item map[string]any) (string, error) {
 	}
 }
 
+// readRowContactID reads the row's own `contactId` (or `contact_id`), the contact an earlier run
+// mapped it to (#582). A dry run's "row:<n>" placeholder is refused: it names no contact.
+func readRowContactID(item map[string]any) (string, error) {
+	for _, key := range []string{"contactId", "contact_id"} {
+		switch v := item[key].(type) {
+		case nil:
+			continue
+		case string:
+			id := strings.TrimSpace(v)
+			if id == "" {
+				continue
+			}
+			if strings.HasPrefix(id, "row:") {
+				return "", usageErr(fmt.Errorf(
+					"contactId %q is a dry-run placeholder, not a contact; use the contact ID a real run mapped the row to", id,
+				))
+			}
+			return id, nil
+		default:
+			return "", usageErr(fmt.Errorf("contactId must be a string"))
+		}
+	}
+	return "", nil
+}
+
+// rejectForcedContactIDs stops an import without --dedupe that has rows with a contactId:
+// only dedupe looks a row's contact up, so the row would be created again.
+func rejectForcedContactIDs(rows []contactRow) error {
+	for _, row := range rows {
+		if row.ContactID != "" {
+			return usageErr(fmt.Errorf("%s: contactId needs --dedupe, which matches the row to that contact", row.Name))
+		}
+	}
+	return nil
+}
+
 // readRowTags reads `tags` as a JSON array, a JSON-array string (CSV) or a `;`-separated
 // string. Tags are trimmed, deduped in order, and bounded.
 func readRowTags(item map[string]any) ([]string, error) {

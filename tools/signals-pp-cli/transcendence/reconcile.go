@@ -20,6 +20,9 @@ type reconcileSummary struct {
 	// whose matches disagree. Both are subsets of WouldSkip, which keeps meaning "not created".
 	WouldMatch int `json:"wouldMatch"`
 	Conflicts  int `json:"conflicts"`
+	// PossibleDuplicates counts rows only a same-name contact matches (#582); a subset of
+	// WouldSkip unless --allow-possible-duplicates.
+	PossibleDuplicates int `json:"possibleDuplicates"`
 	// IdentitiesRejected counts identities dropped as import would drop them (#569).
 	IdentitiesRejected int         `json:"identitiesRejected,omitempty"`
 	Rows               []rowReport `json:"rows"`
@@ -53,6 +56,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 	var merge bool
 	var dryRun bool
 	var allowUnusualHandles bool
+	var allowPossibleDuplicates bool
 	var minConfidence float64
 
 	cmd := &cobra.Command{
@@ -107,10 +111,13 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				// The same classification and action import uses, so the preview never
 				// promises a create that import refuses (archived owner, org claim, or a
 				// conflict across contacts).
-				action := plannedRowAction(match)
+				action := plannedRowAction(match, allowPossibleDuplicates)
 				plan.record(index+1, row, match, action)
 				summary.Rows = append(summary.Rows, newRowReport(index+1, row, match, action))
 				summary.IdentitiesRejected += len(row.RejectedIdentities)
+				if match.Outcome == rowOutcomePossibleDuplicate {
+					summary.PossibleDuplicates++
+				}
 				switch action {
 				case rowActionCreate:
 					summary.WouldCreate++
@@ -137,6 +144,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 	cmd.Flags().StringVar(&filePath, "file", "", "Path to contacts.csv/.json, or dedup-candidates.json with --merge")
 	cmd.Flags().BoolVar(&merge, "merge", false, "Merge the duplicate groups staged in --file via merge_contacts")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview the merge without mutating Signals")
+	cmd.Flags().BoolVar(&allowPossibleDuplicates, "allow-possible-duplicates", false, "Preview possible_duplicate rows as created, as import --allow-possible-duplicates would")
 	cmd.Flags().BoolVar(&allowUnusualHandles, "allow-unusual-handles", false, "Classify very short and placeholder-looking handles instead of dropping them, as import --allow-unusual-handles does")
 	cmd.Flags().Float64Var(&minConfidence, "min-confidence", 0, "Skip groups below this confidence (0-1, requires --merge)")
 	return cmd
