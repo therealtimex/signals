@@ -196,15 +196,74 @@ const modSha256 = crypto.createHash("sha256").update(fs.readFileSync(path.join(m
 const modH1 = `h1:${crypto.createHash("sha256").update(`${modSha256}  go.mod\n`).digest("base64")}`;
 assert.equal(modH1, "h1:sqpVGZ9F1/wCiW6sjBUS2errKAh3SUYn6VlWE7LL6KM=", "go.mod h1 must match sum.golang.org");
 
+/**
+ * Reads `git rev-parse --is-inside-work-tree` (run with LC_ALL=C). Returns "inside" for a
+ * work tree and "not-a-repo" only for git's own "not a git repository (or any of the
+ * parent directories)" answer, which is the one case the git checks may skip: a source
+ * tarball. Anything else (git missing, a broken GIT_DIR, dubious ownership, running from
+ * inside .git) throws, so the attribute and index checks can't be skipped by accident.
+ */
+function classifyGitCheckout(result) {
+  if (result.error) throw new Error(`git rev-parse could not run: ${result.error.message}`);
+  const stderr = String(result.stderr ?? "");
+  if (result.status === 0) {
+    const answer = String(result.stdout ?? "").trim();
+    if (answer === "true") return "inside";
+    throw new Error(`git rev-parse --is-inside-work-tree answered ${JSON.stringify(answer)}, expected "true"`);
+  }
+  if (result.status === 128 && /^fatal: not a git repository \(or any of the parent directories\)/m.test(stderr)) {
+    return "not-a-repo";
+  }
+  throw new Error(`git rev-parse failed (${result.status}): ${stderr.trim()}`);
+}
+
+const gitEnv = { ...process.env, LC_ALL: "C" };
+assert.equal(classifyGitCheckout({ status: 0, stdout: "true\n", stderr: "" }), "inside");
+assert.equal(
+  classifyGitCheckout({
+    status: 128,
+    stdout: "",
+    stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+  }),
+  "not-a-repo"
+);
+for (const [name, result] of [
+  ["git missing", { error: Object.assign(new Error("spawnSync git ENOENT"), { code: "ENOENT" }), status: null }],
+  ["broken GIT_DIR", { status: 128, stdout: "", stderr: "fatal: not a git repository: '/nonexistent'\n" }],
+  [
+    "dubious ownership",
+    { status: 128, stdout: "", stderr: "fatal: detected dubious ownership in repository at '/w'\n" },
+  ],
+  ["inside .git", { status: 0, stdout: "false\n", stderr: "" }],
+  ["other exit code", { status: 1, stdout: "", stderr: "error: something else\n" }],
+]) {
+  assert.throws(() => classifyGitCheckout(result), undefined, `${name} must fail the test, not skip it`);
+}
+// The real git's answer outside any repository is the one the skip matches.
+{
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "signals-not-a-repo-"));
+  try {
+    const env = { ...gitEnv, GIT_CEILING_DIRECTORIES: path.dirname(outside) };
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    const result = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: outside, encoding: "utf8", env });
+    if (!result.error) assert.equal(classifyGitCheckout(result), "not-a-repo", "real git outside a repository");
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+}
+
 let gitAttributesChecked = false;
-const insideGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
-if (insideGit.status !== 0) {
+const gitCheckout = classifyGitCheckout(
+  spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8", env: gitEnv })
+);
+if (gitCheckout === "not-a-repo") {
   console.log("skip: git attribute check (not a git checkout)");
 } else {
   const relDir = path.relative(root, GOPROXY_FALLBACK_DIR).split(path.sep).join("/");
-  const tracked = spawnSync("git", ["ls-files", "-z", "--", relDir], { cwd: root, encoding: "utf8" })
-    .stdout.split("\0")
-    .filter(Boolean);
+  const listed = spawnSync("git", ["ls-files", "-z", "--", relDir], { cwd: root, encoding: "utf8", env: gitEnv });
+  assert.equal(listed.status, 0, listed.stderr);
+  const tracked = listed.stdout.split("\0").filter(Boolean);
   assert.ok(tracked.length >= 5, `expected the fallback files to be tracked, got ${tracked.length}`);
   const attrs = spawnSync("git", ["check-attr", "-z", "text", "--", ...tracked], { cwd: root, encoding: "utf8" });
   assert.equal(attrs.status, 0, attrs.stderr);
