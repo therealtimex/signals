@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import {
   DEFAULT_GOPROXY,
   GOPROXY_FALLBACK_DIR,
   composeGoProxy,
+  readConfiguredGoProxy,
 } from "./lib/goproxy-fallback.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,6 +61,112 @@ assert.equal(
   `${DEFAULT_GOPROXY},file:///C:/a/signals/tools/signals-pp-cli/goproxy-fallback`,
   "windows path"
 );
+
+// Which GOPROXY is the base: the env var, else a `go env -w` setting, else none.
+const goEnvReturning = (stdout) => {
+  const calls = [];
+  const read = (env) => {
+    calls.push(env);
+    return stdout;
+  };
+  return { calls, read };
+};
+{
+  const seam = goEnvReturning('{"GOPROXY": "https://mirror.example,direct"}');
+  assert.equal(
+    readConfiguredGoProxy({ env: { GOPROXY: "https://a.example" }, readGoEnvChanged: seam.read }),
+    "https://a.example",
+    "env var wins over go env -w"
+  );
+  assert.equal(seam.calls.length, 0, "go env is not consulted when the env var is set");
+}
+assert.equal(
+  readConfiguredGoProxy({
+    env: { GOPROXY: "https://proxy.golang.org,direct" },
+    readGoEnvChanged: goEnvReturning("{}").read,
+  }),
+  "https://proxy.golang.org,direct",
+  "an explicit env var keeps its direct, even when it equals Go's default"
+);
+assert.equal(
+  readConfiguredGoProxy({
+    env: { GOPROXY: "  " },
+    readGoEnvChanged: goEnvReturning('{"GOPROXY": "https://mirror.example,direct"}').read,
+  }),
+  "https://mirror.example,direct",
+  "go env -w applies when the env var is blank"
+);
+assert.equal(
+  readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvReturning('{"GOPROXY": "off"}').read }),
+  "off",
+  "go env -w off"
+);
+for (const [name, stdout] of [
+  ["go default (-changed reports nothing)", "{}"],
+  ["go missing or failing", ""],
+  ["unparseable output", "GOPROXY='x'"],
+  ["blank value", '{"GOPROXY": ""}'],
+]) {
+  assert.equal(readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvReturning(stdout).read }), undefined, name);
+}
+assert.equal(
+  composeGoProxy({
+    existing: readConfiguredGoProxy({
+      env: {},
+      readGoEnvChanged: goEnvReturning('{"GOPROXY": "https://mirror.example,direct"}').read,
+    }),
+    fallbackDir: posixDir,
+    windows: false,
+  }),
+  `https://mirror.example,${posixUrl},direct`,
+  "go env -w mirror keeps the mirror, fallback before direct"
+);
+assert.equal(
+  composeGoProxy({
+    existing: readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvReturning('{"GOPROXY": "off"}').read }),
+    fallbackDir: posixDir,
+    windows: false,
+  }),
+  "off",
+  "go env -w off stays off"
+);
+
+// The same against a real go, with a throwaway GOENV file so no user setting is read or
+// written. GOTOOLCHAIN=local keeps it offline; skipped without a go that has -changed.
+const goEnvProbe = spawnSync("go", ["env", "-changed", "-json", "GOPROXY"], {
+  encoding: "utf8",
+  env: { ...process.env, GOENV: "off", GOTOOLCHAIN: "local" },
+});
+let realGoChecked = false;
+if (goEnvProbe.error || goEnvProbe.status !== 0) {
+  console.log("skip: real go env -changed check (go missing or older than 1.23)");
+} else {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signals-goproxy-test-"));
+  try {
+    const goEnvFile = path.join(tmp, "env");
+    const baseEnv = { ...process.env, GOENV: goEnvFile, GOTOOLCHAIN: "local" };
+    delete baseEnv.GOPROXY;
+    assert.equal(readConfiguredGoProxy({ env: baseEnv }), undefined, "real go: default is not configured");
+    const write = spawnSync("go", ["env", "-w", "GOPROXY=https://mirror.example,direct"], {
+      encoding: "utf8",
+      env: baseEnv,
+    });
+    assert.equal(write.status, 0, `go env -w failed: ${write.stderr}`);
+    assert.equal(
+      readConfiguredGoProxy({ env: baseEnv }),
+      "https://mirror.example,direct",
+      "real go: go env -w is read"
+    );
+    assert.equal(
+      readConfiguredGoProxy({ env: { ...baseEnv, GOPROXY: "https://a.example" } }),
+      "https://a.example",
+      "real go: env var beats go env -w"
+    );
+    realGoChecked = true;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 // The default fallback directory is the committed one, and its bytes are the ones whose
 // zip hash matches sum.golang.org (see its README).
@@ -118,9 +226,13 @@ for (const forbidden of ["GONOSUMDB", "GONOSUMCHECK", "GOSUMDB", "-insecure", "G
   assert.ok(!buildScript.includes(forbidden), `build-signals-pp-cli.mjs must not mention ${forbidden}`);
 }
 assert.ok(buildScript.includes("composeGoProxy("), "build-signals-pp-cli.mjs must compose GOPROXY");
+assert.ok(
+  buildScript.includes("existing: readConfiguredGoProxy()"),
+  "build-signals-pp-cli.mjs must take the base from readConfiguredGoProxy (env var or go env -w)"
+);
 
 console.log(
-  `signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions, LF and go.mod h1, git -text: ${
-    gitAttributesChecked ? "checked" : "skipped"
-  })`
+  `signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions, configured-GOPROXY cases, real go env: ${
+    realGoChecked ? "checked" : "skipped"
+  }, LF and go.mod h1, git -text: ${gitAttributesChecked ? "checked" : "skipped"})`
 );

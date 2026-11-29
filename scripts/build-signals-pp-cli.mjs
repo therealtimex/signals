@@ -5,7 +5,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { patchSignalsCliSource } from "../tools/signals-pp-cli/patch/patchSignalsCliSource.mjs";
-import { GOPROXY_FALLBACK_DIR, composeGoProxy } from "./lib/goproxy-fallback.mjs";
+import {
+  GOPROXY_FALLBACK_DIR,
+  composeGoProxy,
+  readConfiguredGoProxy,
+} from "./lib/goproxy-fallback.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -29,11 +33,13 @@ if (!process.env.GOTOOLCHAIN) {
 
 // The generator's dependency github.com/enetx/http3@v1.0.7 vanished from GitHub, and
 // proxy.golang.org lists it but answers 404 for its files. The committed fallback proxy
-// serves it after that 404, and the checksum database still verifies the zip. Set on
-// process.env, not per call, so it reaches every go command: the toolchain switch, the
-// generator install, and the go mod tidy / vet / build / govulncheck the generator runs.
+// serves it after that 404, and the checksum database still verifies the zip. The base is
+// the caller's GOPROXY, from the environment or `go env -w` (reading it runs the first go
+// command, so a toolchain switch fetches through the caller's own proxy settings). Set on
+// process.env, not per call, so it reaches every later go command: the generator install,
+// and the go mod tidy / vet / build / govulncheck the generator runs.
 process.env.GOPROXY = composeGoProxy({
-  existing: process.env.GOPROXY,
+  existing: readConfiguredGoProxy(),
   fallbackDir: GOPROXY_FALLBACK_DIR,
 });
 console.log(`[signals-pp-cli] GOPROXY=${process.env.GOPROXY}`);
