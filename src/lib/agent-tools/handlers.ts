@@ -1,4 +1,5 @@
 import { listContacts, getContactById, createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
@@ -354,10 +355,16 @@ function serializeContactIdentity(identity: ContactIdentity) {
 }
 
 export async function handleQueryContacts(input: z.infer<typeof queryContactsSchema>) {
+  // The schema trims and requires a character, and exactPersonNameKey keeps any non-empty input.
+  const nameKey = input.name === undefined ? undefined : exactPersonNameKey(input.name);
   try {
     const result = listContacts({
       search: input.search,
       email: input.email,
+      nameKey,
+      ids: input.contactId === undefined ? undefined : [input.contactId],
+      // A forced match by id must see an archived contact, to report it rather than "missing".
+      includeArchived: input.contactId === undefined ? undefined : true,
       funnelStage: input.funnelStage,
       relationshipGoal: input.relationshipGoal,
       relationshipGoalStatus: input.relationshipGoalStatus,
@@ -381,9 +388,12 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
 
     return {
       total: result.total,
+      ...(nameKey === undefined ? {} : { nameKey }),
       contacts: result.data.map((c) => ({
         id: c.id,
         name: c.name,
+        tags: c.tags,
+        archived: isContactArchived(c),
         company: c.company,
         title: c.title,
         email: c.email,
@@ -880,6 +890,11 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     if (value === undefined) continue;
     if (key === "is_self") {
       updates.isSelf = value;
+      continue;
+    }
+    if (key === "tags" && Array.isArray(value)) {
+      // Stored as a JSON string array, the same shape the string form has always carried.
+      updates.tags = JSON.stringify([...new Set(value as string[])]);
       continue;
     }
     updates[key] = value;

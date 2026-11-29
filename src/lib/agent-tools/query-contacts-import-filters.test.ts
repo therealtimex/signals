@@ -1,0 +1,138 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { archiveContact, createContact } from "@/lib/db/queries/contacts";
+import { resetCoreTables } from "@/test/db";
+
+type QueryResult = {
+  total: number;
+  nameKey?: string;
+  contacts: Array<{ id: string; name: string; tags: string | null; archived: boolean }>;
+};
+
+async function query(input: Record<string, unknown>): Promise<QueryResult> {
+  return (await invokeAgentTool("query_contacts", input)) as QueryResult;
+}
+
+describe("query_contacts name and contactId filters (#582)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  it("matches a name exactly after normalization and returns the key it compared", async () => {
+    const jay = createContact({ name: "Jay Phạm" });
+    createContact({ name: "Jay Phamm" });
+    createContact({ name: "Pham Jay" });
+
+    for (const name of ["jay pham", "  JAY   PHAM ", "Jay Phạm", "Dr. Jay Pham"]) {
+      const result = await query({ name });
+      expect(result.nameKey, name).toBe("jay pham");
+      expect(result.contacts.map((c) => c.id), name).toEqual([jay.id]);
+    }
+  });
+
+  it("matches names in a non-Latin script", async () => {
+    const li = createContact({ name: "李明" });
+    createContact({ name: "李华" });
+
+    const result = await query({ name: " 李明 " });
+    expect(result.nameKey).toBe("李明");
+    expect(result.contacts.map((c) => c.id)).toEqual([li.id]);
+  });
+
+  it("leaves archived contacts out of a name match, as other filters do", async () => {
+    const archived = createContact({ name: "Sam Archived" });
+    archiveContact(archived.id, "test");
+
+    expect((await query({ name: "Sam Archived" })).total).toBe(0);
+  });
+
+  it("returns one contact by contactId, archived or not, and nothing for an unknown id", async () => {
+    const live = createContact({ name: "Live One" });
+    const archived = createContact({ name: "Gone One" });
+    archiveContact(archived.id, "test");
+
+    expect((await query({ contactId: live.id })).contacts).toEqual([
+      expect.objectContaining({ id: live.id, archived: false }),
+    ]);
+    expect((await query({ contactId: archived.id })).contacts).toEqual([
+      expect.objectContaining({ id: archived.id, archived: true }),
+    ]);
+    expect(await query({ contactId: "missing-contact" })).toMatchObject({ total: 0, contacts: [] });
+  });
+
+  it("omits nameKey when no name filter is sent", async () => {
+    createContact({ name: "Anyone" });
+    expect(await query({})).not.toHaveProperty("nameKey");
+  });
+});
+
+describe("query_contacts returns tags (#583)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  it("returns each row's tags as get_contact does, including when filtering by tags", async () => {
+    const tagged = createContact({ name: "Tagged", tags: JSON.stringify(["hackwithbay-4", "gtm"]) });
+    createContact({ name: "Untagged" });
+
+    const got = (await invokeAgentTool("get_contact", { contactId: tagged.id })) as { tags: string };
+    const byTag = await query({ tags: ["hackwithbay-4"] });
+    expect(byTag.contacts).toEqual([expect.objectContaining({ id: tagged.id, tags: got.tags })]);
+    expect(JSON.parse(byTag.contacts[0]!.tags!)).toEqual(["hackwithbay-4", "gtm"]);
+
+    const all = await query({});
+    expect(all.contacts.find((c) => c.name === "Untagged")).toHaveProperty("tags");
+  });
+});
+
+describe("update_contact tags shape (#583)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  async function tagsOf(contactId: string): Promise<unknown> {
+    const got = (await invokeAgentTool("get_contact", { contactId })) as { tags: string | null };
+    return got.tags === null ? null : JSON.parse(got.tags);
+  }
+
+  it("accepts an array and stores it as the JSON string array", async () => {
+    const contact = createContact({ name: "Array Tags" });
+
+    await invokeAgentTool("update_contact", {
+      contactId: contact.id,
+      tags: ["gtm", " cohort-4 ", "gtm"],
+    });
+
+    expect(await tagsOf(contact.id)).toEqual(["gtm", "cohort-4"]);
+    const listed = await query({ tags: ["cohort-4"] });
+    expect(listed.contacts.map((c) => c.id)).toEqual([contact.id]);
+  });
+
+  it("still accepts the JSON-encoded string", async () => {
+    const contact = createContact({ name: "String Tags" });
+
+    await invokeAgentTool("update_contact", { contactId: contact.id, tags: JSON.stringify(["a", "b"]) });
+
+    expect(await tagsOf(contact.id)).toEqual(["a", "b"]);
+  });
+
+  it.each([
+    [42, "got number"],
+    [{ a: 1 }, "got object"],
+    [["ok", 3], "got an array with a non-string or empty entry"],
+    [["ok", "  "], "got an array with a non-string or empty entry"],
+    [null, "got null"],
+  ])("names the accepted shapes for tags %j", async (tags, got) => {
+    const contact = createContact({ name: "Bad Tags" });
+
+    const error = await invokeAgentTool("update_contact", { contactId: contact.id, tags }).catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(AgentToolError);
+    expect((error as AgentToolError).code).toBe("VALIDATION_ERROR");
+    expect((error as AgentToolError).message).toContain("tags must be an array of non-empty strings");
+    expect((error as AgentToolError).message).toContain(got);
+  });
+});

@@ -141,6 +141,14 @@
                           "email": {
                             "type": "string"
                           },
+                          "name": {
+                            "type": "string",
+                            "description": "Contacts whose name is the same after normalization (case, accents, punctuation, honorifics and suffixes ignored). The response's nameKey is the key compared. Import uses it to flag possible duplicates."
+                          },
+                          "contactId": {
+                            "type": "string",
+                            "description": "Only this contact, archived or not; each row reports archived."
+                          },
                           "funnelStage": {
                             "type": "string",
                             "enum": [
@@ -790,7 +798,7 @@
                             ]
                           },
                           "tags": {
-                            "type": "string"
+                            "description": "Replaces the contact's tags: an array of strings ([\"gtm\",\"cohort-4\"]), or a JSON-encoded string array (\"[\\\"gtm\\\"]\") as before."
                           },
                           "is_self": {
                             "type": "boolean"

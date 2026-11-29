@@ -37,6 +37,18 @@ export function normalizePersonName(raw: string | null | undefined): string {
  * Single-token names are intentionally weak keys — Tier 2 always pairs this
  * with an org match before proposing a merge.
  */
+/**
+ * Key for "the same name" when an import row would otherwise be created (#582). It is the
+ * person-name normalization (case, accents, punctuation, honorifics and suffixes ignored), and
+ * falls back to an NFKC, case-folded form when that leaves nothing, as it does for names in a
+ * non-Latin script.
+ */
+export function exactPersonNameKey(raw: string | null | undefined): string {
+  const normalized = normalizePersonName(raw);
+  if (normalized) return normalized;
+  return (raw ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 export function personNameKey(raw: string | null | undefined): string {
   const normalized = normalizePersonName(raw);
   if (!normalized) return "";

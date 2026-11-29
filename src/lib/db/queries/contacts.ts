@@ -27,6 +27,7 @@ import {
   type EmploymentInput,
 } from "@/lib/db/queries/contact-employment-writes";
 import { attachContactDtos, getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 export { isContactArchived } from "@/lib/db/contact-archive";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
@@ -246,8 +247,27 @@ export function listContacts(opts?: {
   fitTier?: NonNullable<Contact["fitTier"]>;
   /** Inclusive; unscored contacts (null fitScore) never match. */
   minFitScore?: number;
+  /** Contacts whose name has this `exactPersonNameKey` (#582). */
+  nameKey?: string;
+  /** Only these contact IDs. */
+  ids?: string[];
 }): PaginatedResult<ContactDTO> {
   const conditions: SQL[] = defaultContactListVisibilityConditions(opts);
+
+  if (opts?.ids) {
+    conditions.push(opts.ids.length > 0 ? inArray(contacts.id, opts.ids) : sql`0`);
+  }
+  if (opts?.nameKey !== undefined) {
+    // Names are normalized in JS (NFKD, honorifics), which SQLite can't do, so match on the
+    // id/name pairs and filter by id.
+    const ids = db
+      .select({ id: contacts.id, name: contacts.name })
+      .from(contacts)
+      .all()
+      .filter((row) => exactPersonNameKey(row.name) === opts.nameKey)
+      .map((row) => row.id);
+    conditions.push(ids.length > 0 ? inArray(contacts.id, ids) : sql`0`);
+  }
 
   if (opts?.search) {
     const pattern = `%${opts.search}%`;

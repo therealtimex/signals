@@ -86,6 +86,20 @@ import { CREATED_SOURCES } from "@/lib/db/creation-sources";
 export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Contacts whose name is the same after normalization (case, accents, punctuation, honorifics and suffixes ignored). The response's nameKey is the key compared. Import uses it to flag possible duplicates.",
+    ),
+  contactId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("Only this contact, archived or not; each row reports archived."),
   funnelStage: funnelStage.optional(),
   relationshipGoal: relationshipGoal.optional(),
   relationshipGoalStatus: relationshipGoalStatus.optional(),
@@ -270,7 +284,12 @@ export const updateContactSchema = z.object({
   funnelStage: funnelStage.optional(),
   relationshipGoal: relationshipGoal.optional().nullable(),
   relationshipGoalStatus: relationshipGoalStatus.optional().nullable(),
-  tags: z.string().optional(),
+  tags: z
+    .union([z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH)), z.string()])
+    .optional()
+    .describe(
+      'Replaces the contact\'s tags: an array of strings (["gtm","cohort-4"]), or a JSON-encoded string array ("[\\"gtm\\"]") as before.',
+    ),
   is_self: z.boolean().optional(),
 });
 
