@@ -252,6 +252,18 @@ describe("legacy company writes keep employment history", () => {
     expect(getContactById(history.contactId)?.title).toBeNull();
   });
 
+  it("leaves the current title alone for a whitespace-only title without a company", async () => {
+    const history = await contactWithHistory({ handle: "hist_blank_only", globexCurrent: true });
+
+    updateContact(history.contactId, { title: "   " });
+    expect(rowsById(history.contactId).get(history.globexRow.id)?.title).toBe("CTO");
+
+    // An explicit null is still a request to clear the title.
+    updateContact(history.contactId, { title: null });
+    expect(rowsById(history.contactId).get(history.globexRow.id)?.title).toBeNull();
+    expectInitechUntouched(history);
+  });
+
   it("treats a whitespace-only title with a company as absent", async () => {
     const history = await contactWithHistory({ handle: "hist_blank", globexCurrent: false });
 

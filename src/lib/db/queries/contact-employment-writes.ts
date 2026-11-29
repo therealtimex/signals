@@ -294,12 +294,15 @@ export function applyLegacyCompanyTitle(
     return;
   }
 
-  if (fields.title !== undefined) {
-    // A title alone only ever lands on the current employment. With none, there is nothing to
-    // write it onto: a past row is history and is never edited by a legacy write.
-    const current = resolveCurrentEmployment(contactId);
-    if (current) {
-      updateContactEmployment(current.id, { title: normalizeLegacyTitle(fields.title) ?? null });
-    }
+  // A whitespace-only title is absent input: it leaves the current title as it is. An explicit
+  // null still clears it.
+  const title = normalizeLegacyTitle(fields.title);
+  if (title === undefined || (title === null && fields.title !== null)) return;
+
+  // A title alone only ever lands on the current employment. With none, there is nothing to
+  // write it onto: a past row is history and is never edited by a legacy write.
+  const current = resolveCurrentEmployment(contactId);
+  if (current) {
+    updateContactEmployment(current.id, { title });
   }
 }
