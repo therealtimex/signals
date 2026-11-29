@@ -264,6 +264,29 @@ describe("legacy company writes keep employment history", () => {
     expectInitechUntouched(history);
   });
 
+  it("update_contact {title: \"\"} still clears the current title (the agent's only way to)", async () => {
+    const history = await contactWithHistory({ handle: "hist_clr_title", globexCurrent: true });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, title: "" });
+
+    const got = (await invokeAgentTool("get_contact", { contactId: history.contactId })) as {
+      company: string | null;
+      title: string | null;
+    };
+    expect(got.company).toBe("Globex");
+    expect(got.title).toBeNull();
+    expect(rowsById(history.contactId).get(history.globexRow.id)).toMatchObject({
+      title: null,
+      isCurrent: true,
+    });
+    expectInitechUntouched(history);
+
+    // A whitespace-only title through the agent tool is absent input, not a clear.
+    await invokeAgentTool("update_contact", { contactId: history.contactId, title: "Head of X" });
+    await invokeAgentTool("update_contact", { contactId: history.contactId, title: "   " });
+    expect(rowsById(history.contactId).get(history.globexRow.id)?.title).toBe("Head of X");
+  });
+
   it("treats a whitespace-only title with a company as absent", async () => {
     const history = await contactWithHistory({ handle: "hist_blank", globexCurrent: false });
 

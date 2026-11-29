@@ -294,10 +294,12 @@ export function applyLegacyCompanyTitle(
     return;
   }
 
-  // A whitespace-only title is absent input: it leaves the current title as it is. An explicit
-  // null still clears it.
-  const title = normalizeLegacyTitle(fields.title);
-  if (title === undefined || (title === null && fields.title !== null)) return;
+  // An explicit null or an exact "" clears the current title ("" is the only way an agent can,
+  // since update_contact's title is a string). A whitespace-only title such as "   " is absent
+  // input and leaves the current title as it is.
+  if (fields.title === undefined) return;
+  if (typeof fields.title === "string" && fields.title !== "" && !fields.title.trim()) return;
+  const title = normalizeLegacyTitle(fields.title) ?? null;
 
   // A title alone only ever lands on the current employment. With none, there is nothing to
   // write it onto: a past row is history and is never edited by a legacy write.
