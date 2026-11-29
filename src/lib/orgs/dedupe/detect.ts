@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import { graphEdges, orgs } from "@/lib/db/schema";
 import { orgNameKey } from "@/lib/contacts/dedupe/normalize";
@@ -144,7 +145,8 @@ function loadOrgFacts(): Map<string, OrgFacts> {
     .from(graphEdges)
     .where(
       sql`${graphEdges.dstType} = 'org' AND ${graphEdges.srcType} = 'contact'
-          AND ${graphEdges.edgeType} = 'works_at' AND ${graphEdges.scope} = 'shared'`,
+          AND ${graphEdges.edgeType} = 'works_at' AND ${graphEdges.scope} = 'shared'
+          AND ${worksAtLinkedSql}`,
     )
     .groupBy(graphEdges.dstId)
     .all();

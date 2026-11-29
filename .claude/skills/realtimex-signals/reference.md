@@ -20,7 +20,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, and per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown) |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |
 | `create_contact` | New contact (requires `name`; optional `channels[]`, `employments[]`) |
-| `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past; clearing `company` ends it without deleting history |
+| `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past; clearing `company` ends it without deleting history. Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones) |
 | `upsert_contact_identity` | Create or update a platform identity for a contact; optional `provenance` `{kind: self_declared\|agent_verified\|inferred, sourceUrl?, observedAt?}`. A weaker kind never overwrites a stronger stored one (`provenanceWrite`: `applied` / `kept_existing` / `not_provided`) |
 | `attest_snowball_linkedin_identity` | Verify a LinkedIn identity in the run-bound browser; failures are quarantined automatically |
 | `list_snowball_candidates` | Read quarantined person/company proposals and gate failure reasons |

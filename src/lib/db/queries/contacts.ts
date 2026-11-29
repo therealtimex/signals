@@ -301,7 +301,12 @@ export function listContacts(opts?: {
             .from(contactEmployments)
             .innerJoin(orgs, eq(contactEmployments.orgId, orgs.id))
             .where(
-              and(eq(contactEmployments.contactId, contacts.id), like(orgs.name, pattern)),
+              // A company search finds current employees, as it did before history was kept.
+              and(
+                eq(contactEmployments.contactId, contacts.id),
+                eq(contactEmployments.isCurrent, true),
+                like(orgs.name, pattern),
+              ),
             ),
         ),
       )!,

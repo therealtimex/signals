@@ -1,4 +1,5 @@
 import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from "drizzle-orm";
+import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
@@ -166,6 +167,7 @@ export function listOrgs(opts?: {
     SELECT COUNT(*) FROM ${graphEdges}
      WHERE ${graphEdges.dstType} = 'org' AND ${graphEdges.dstId} = ${orgs.id}
        AND ${graphEdges.srcType} = 'contact' AND ${graphEdges.edgeType} = 'works_at'
+       AND ${worksAtLinkedSql}
        ${opts?.includeLocalOnly ? sql`` : sql`AND ${graphEdges.scope} = 'shared'`}
   )`;
   if (opts?.people === "multiple") conditions.push(sql`${linkedCount} > 1`);
@@ -508,6 +510,7 @@ function worksAtEdgeConditions(
     eq(graphEdges.dstId, orgId),
     eq(graphEdges.srcType, "contact"),
     eq(graphEdges.edgeType, "works_at"),
+    worksAtLinkedSql,
   ];
 
   if (!opts?.includeLocalOnly) {

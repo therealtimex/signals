@@ -1,5 +1,5 @@
 import { and, count, desc, eq, inArray, SQL } from "drizzle-orm";
-import { worksAtIsCurrentSql } from "@/lib/db/employment-works-at-projection";
+import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -179,6 +179,7 @@ function contactsForOrgs(orgIds: string[]): string[] {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, orgIds),
+        worksAtLinkedSql,
       ),
     )
     .all()
