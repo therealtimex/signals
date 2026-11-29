@@ -526,7 +526,7 @@ Branching: stacked draft PRs `issue-339` → `issue-338` → `issue-337` → `is
 
 ### 10.2 Validation plan (per PR; exact commands)
 ```bash
-nvm use && npm ci                                     # Node 22.16.0 / ABI 127
+nvm use && npm ci                                     # Node per .nvmrc
 export SIGNALS_DATA_DIR=/private/tmp/signals-335-$$   # BEFORE anything that migrates
 npx vitest run src/lib/orgs src/lib/graph src/lib/contacts/email-patterns src/lib/contacts/email-verification src/lib/db/queries/org-*.test.ts src/app/api/orgs   # focused (adjust per phase)
 npm run typecheck && npm run lint

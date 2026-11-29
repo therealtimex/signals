@@ -6,10 +6,10 @@ Signals is distributed as a **RealTimeX Local App**. Developers can also run it 
 
 | Item | Value |
 |------|-------|
-| **Runtime** | RealtimeX-managed Node 22.16.0 (module ABI 127) |
+| **Runtime** | RealtimeX-managed Node 24.22.2 (module ABI 137), the Node the host provisions for Local Apps |
 | **Command** | `{runtime.executable}` |
 | **Args** | `["server.js"]` |
-| **Health check** | `GET /api/health` → `{ status: "ok", app: "signals", rtx: { ... } }` |
+| **Health check** | `GET /api/health` → `{ status: "ok", app: "signals", rtx: { ... }, instance: { ..., node: { version, abi } } }` |
 | **Home URL** | `http://localhost:{port}/dashboard` |
 | **Default port** | `3000` (override with `--port`, `PORT`, or `RTX_PORT`) |
 | **Data directory** | `~/.signals/` (override with `SIGNALS_DATA_DIR`) |
@@ -141,12 +141,14 @@ Publish and engage browser flows still use Signals-managed sessions. See `docs/r
 
 ## Debugging
 
-- `GET /api/health` — lightweight probe (used by smoke tests + RTX health checks)
+- `GET /api/health` — lightweight probe (used by smoke tests + RTX health checks). `instance.node` reports the Node `version` and module `abi` the process runs on.
 - `GET /api/rtx/status` — manifest, permissions, and last bootstrap result
 
 ## Local development
 
-Use `nvm use` from the repository root before installing dependencies. The checked-in `.nvmrc`, release builders, and smoke tests require Node `22.16.0` / ABI `127`, matching the RealtimeX host and preventing native `better-sqlite3` ABI mismatches. The shipped runtime hard-fails on an incompatible ABI but permits later Node 22 patches with ABI `127`, logging a version-drift warning instead of blocking startup.
+Use `nvm use` from the repository root before installing dependencies. The checked-in `.nvmrc`, release builders, and smoke tests require Node `24.22.2` / ABI `137`, matching the RealtimeX host and preventing native `better-sqlite3` ABI mismatches. The shipped runtime hard-fails on an incompatible ABI, including Node 22 (ABI `127`), but permits later Node 24 patches with ABI `137`, logging a version-drift warning instead of blocking startup.
+
+**Upgrading an installed Local App from a Node 22 build (0.2.24 or earlier):** the Local App `command` must move to Node 24.22.2 at the same time as its arguments move to the new `server.js`. A Node 24 build refuses to start on Node 22, and an older build refuses to start on Node 24, both before opening the database. Rolling back means moving `command` back to Node 22.16.0 together with the arguments.
 
 ```bash
 # Standalone (default)
