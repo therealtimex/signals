@@ -110,6 +110,10 @@ The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLin
 workflow run result. It stops browser sessions, releases the exact research lease, then emits
 cascades. Only facts from visited, non-blocked pages may be written back.
 
+`GET /api/contacts/:id/web-research` returns the latest run's `identityProvenanceUsed` (or `null`),
+`aliasesAdded`, `profileSectionsInspected` and `experiencesUpserted` (or `null`) beside the other
+result fields, so a check need not read the run itself (#583).
+
 If no authenticated target is usable, the contact action remains failed and links directly to
 `/dashboard/settings?tab=platforms` (**Settings → Platform connections**). Connect or verify the
 intended LinkedIn profile there, then retry.
