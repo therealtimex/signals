@@ -2,10 +2,13 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const SIGNALS_NODE_VERSION = "22.16.0";
+// The Node the RealtimeX host provisions for Local Apps: `nodeVersion` in the
+// desktop app's runtime-versions.json (24.22.2 since its #2644, 2026-10-29).
+// Re-pin when the host does; the module ABI must match for better-sqlite3.
+export const SIGNALS_NODE_VERSION = "24.22.2";
 export const SIGNALS_NODE_VERSION_WITH_PREFIX = `v${SIGNALS_NODE_VERSION}`;
-export const SIGNALS_NODE_MODULE_ABI = "127";
-export const SIGNALS_NODE_ENGINE_RANGE = ">=22.16.0 <23";
+export const SIGNALS_NODE_MODULE_ABI = "137";
+export const SIGNALS_NODE_ENGINE_RANGE = ">=24.22.2 <25";
 
 export function assertSignalsNodeRuntime({
   label = "Signals",

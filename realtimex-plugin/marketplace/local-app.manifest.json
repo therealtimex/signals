@@ -6,7 +6,7 @@
   "app_type": "node",
   "runtime": {
     "kind": "node",
-    "version": "22.16.0",
+    "version": "24.22.2",
     "managedBy": "realtimex"
   },
   "artifactContract": {
