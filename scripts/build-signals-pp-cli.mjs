@@ -34,9 +34,10 @@ if (!process.env.GOTOOLCHAIN) {
 // The generator's dependency github.com/enetx/http3@v1.0.7 vanished from GitHub, and
 // proxy.golang.org lists it but answers 404 for its files. The committed fallback proxy
 // serves it after that 404, and the checksum database still verifies the zip. The base is
-// the caller's GOPROXY, from the environment or `go env -w` (reading it runs the first go
-// command, so a toolchain switch fetches through the caller's own proxy settings). Set on
-// process.env, not per call, so it reaches every later go command: the generator install,
+// the caller's GOPROXY, from the environment or `go env -w`. That read runs the installed go
+// with GOTOOLCHAIN=local, so it never downloads a toolchain; the switch to MIN_GO_TOOLCHAIN
+// happens on the next go command, through the composed GOPROXY. Set on process.env, not per
+// call, so it reaches every later go command: the toolchain switch, the generator install,
 // and the go mod tidy / vet / build / govulncheck the generator runs.
 process.env.GOPROXY = composeGoProxy({
   existing: readConfiguredGoProxy(),

@@ -162,6 +162,35 @@ if (goEnvProbe.error || goEnvProbe.status !== 0) {
       "https://a.example",
       "real go: env var beats go env -w"
     );
+    // The build sets GOTOOLCHAIN=<min>+auto before this read. An uncached toolchain must not
+    // be fetched to answer it: through `off` or an unreachable mirror that fetch fails, and
+    // the caller's setting would be lost. go1.999.0 is never cached, the module cache is
+    // empty, and both proxies below fail locally, so this stays offline.
+    const switchEnv = {
+      ...baseEnv,
+      GOTOOLCHAIN: "go1.999.0",
+      GOMODCACHE: path.join(tmp, "modcache"),
+      GOPATH: path.join(tmp, "gopath"),
+    };
+    for (const configured of ["off", `file://${path.join(tmp, "no-such-mirror").split(path.sep).join("/")}`]) {
+      fs.writeFileSync(goEnvFile, `GOPROXY=${configured}\n`);
+      assert.equal(
+        readConfiguredGoProxy({ env: switchEnv }),
+        configured,
+        `real go: go env -w ${configured} survives an uncached GOTOOLCHAIN`
+      );
+    }
+    assert.equal(
+      composeGoProxy({ existing: readConfiguredGoProxy({ env: switchEnv }), fallbackDir: posixDir, windows: false }),
+      `file://${path.join(tmp, "no-such-mirror").split(path.sep).join("/")},${posixUrl}`,
+      "real go: the mirror is extended, not replaced"
+    );
+    fs.writeFileSync(goEnvFile, "GOPROXY=off\n");
+    assert.equal(
+      composeGoProxy({ existing: readConfiguredGoProxy({ env: switchEnv }), fallbackDir: posixDir, windows: false }),
+      "off",
+      "real go: go env -w off stays off under an uncached GOTOOLCHAIN"
+    );
     realGoChecked = true;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

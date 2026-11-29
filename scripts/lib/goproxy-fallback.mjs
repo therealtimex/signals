@@ -22,14 +22,30 @@ export const GOPROXY_FALLBACK_DIR = path.resolve(
   "goproxy-fallback"
 );
 
-/** Runs `go env -changed -json GOPROXY` and returns its stdout, or "" on any failure. */
+/**
+ * Runs `go env -changed -json GOPROXY` and returns its stdout, or "" on any failure.
+ *
+ * GOTOOLCHAIN=local: reading a setting must not switch toolchains. The build sets
+ * GOTOOLCHAIN=<min>+auto first, and if that toolchain isn't cached, go would download it
+ * through the caller's proxy before answering. With `go env -w GOPROXY=off` or an
+ * unreachable mirror that download fails, and the setting we were asked to respect would
+ * be lost. The installed go reads the go env file just as well.
+ */
 function goEnvChangedGoProxy(env) {
   const result = spawnSync("go", ["env", "-changed", "-json", "GOPROXY"], {
     encoding: "utf8",
     shell: false,
-    env,
+    env: { ...env, GOTOOLCHAIN: "local" },
   });
-  if (result.error || result.status !== 0) return "";
+  if (result.error || result.status !== 0) {
+    const reason = result.error
+      ? result.error.message
+      : String(result.stderr || "").trim().split("\n")[0] || `exit ${result.status}`;
+    console.warn(
+      `[signals-pp-cli] could not read a go env -w GOPROXY (${reason}); using ${DEFAULT_GOPROXY} unless GOPROXY is set`
+    );
+    return "";
+  }
   return String(result.stdout || "");
 }
 
