@@ -26,6 +26,9 @@ import {
 import type { EnrichContactResult } from "@/lib/agents/types";
 import { CONTACT_ALIASES_MAX, mergeContactAliases } from "@/lib/contact-aliases";
 
+export const TITLE_NOT_STORED_WARNING =
+  "title not stored: contact has no current employment; pass company with title";
+
 type ResearchEvidence = {
   evidenceUrl: string;
   evidenceText?: string;
@@ -249,30 +252,49 @@ export function enrichContactSync(
 
   const previousScore = contact.enrichmentScore;
   const fieldsUpdated: string[] = [];
+  const warnings: string[] = [];
   const updates: Record<string, unknown> = {};
 
   // Fill gaps — only set if the contact field is currently empty
-  if (!contact.company && data.company) { updates.company = data.company; fieldsUpdated.push("company"); }
-  if (!contact.title && data.title) { updates.title = data.title; fieldsUpdated.push("title"); }
+  if (!contact.company && data.company?.trim()) { updates.company = data.company; fieldsUpdated.push("company"); }
+  if (!contact.title && data.title) {
+    // get_contact reads title from the current employment, and an employment needs an org
+    // (#573). A title lands there only alongside a company or on an existing current employment;
+    // otherwise updateContact would drop it or write it onto a past row.
+    if (updates.company !== undefined || contact.currentEmployment) {
+      updates.title = data.title;
+      fieldsUpdated.push("title");
+    } else {
+      warnings.push(TITLE_NOT_STORED_WARNING);
+    }
+  }
   if (!contact.primaryEmail && data.email) { updates.email = data.email; fieldsUpdated.push("email"); }
   if (!contact.primaryPhone && data.phone) { updates.phone = data.phone; fieldsUpdated.push("phone"); }
 
+  // Profile fields live on the primary identity; without one there is nowhere to write them.
+  const primaryIdentity =
+    contact.identities.find((identity) => identity.isPrimary) ?? contact.identities[0];
   const identityPatch: Record<string, string> = {};
-  if (!contact.profile.headline && data.headline) {
-    identityPatch.headline = data.headline;
-    fieldsUpdated.push("headline");
+  const profileNotStored: string[] = [];
+  const profileFields = [
+    ["headline", "headline", contact.profile.headline, data.headline],
+    ["location", "location", contact.profile.location, data.location],
+    ["website", "websiteUrl", contact.profile.website, data.website],
+    ["bio", "bio", contact.profile.bio, data.bio],
+  ] as const;
+  for (const [field, column, current, incoming] of profileFields) {
+    if (current || !incoming) continue;
+    if (primaryIdentity) {
+      identityPatch[column] = incoming;
+      fieldsUpdated.push(field);
+    } else {
+      profileNotStored.push(field);
+    }
   }
-  if (!contact.profile.location && data.location) {
-    identityPatch.location = data.location;
-    fieldsUpdated.push("location");
-  }
-  if (!contact.profile.website && data.website) {
-    identityPatch.websiteUrl = data.website;
-    fieldsUpdated.push("website");
-  }
-  if (!contact.profile.bio && data.bio) {
-    identityPatch.bio = data.bio;
-    fieldsUpdated.push("bio");
+  if (profileNotStored.length > 0) {
+    warnings.push(
+      `${profileNotStored.join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
+    );
   }
 
   // Merge tags additively
@@ -313,18 +335,14 @@ export function enrichContactSync(
 
   // Apply updates if any
   let newScore = previousScore;
-  if (Object.keys(identityPatch).length > 0) {
-    const primary =
-      contact.identities.find((identity) => identity.isPrimary) ?? contact.identities[0];
-    if (primary) {
-      db.update(contactIdentities)
-        .set({
-          ...identityPatch,
-          updatedAt: Math.floor(Date.now() / 1000),
-        })
-        .where(eq(contactIdentities.id, primary.id))
-        .run();
-    }
+  if (primaryIdentity && Object.keys(identityPatch).length > 0) {
+    db.update(contactIdentities)
+      .set({
+        ...identityPatch,
+        updatedAt: Math.floor(Date.now() / 1000),
+      })
+      .where(eq(contactIdentities.id, primaryIdentity.id))
+      .run();
   }
   if (Object.keys(updates).length > 0) {
     const updated = updateContact(contactId, updates);
@@ -365,6 +383,7 @@ export function enrichContactSync(
       input: JSON.stringify({ contactId, fieldsProvided: Object.keys(data) }),
       output: JSON.stringify({
         fieldsUpdated,
+        ...(warnings.length > 0 ? { warnings } : {}),
         previousScore,
         newScore,
         emailsObserved,
@@ -378,6 +397,7 @@ export function enrichContactSync(
     contactId,
     contactName: contact.name,
     fieldsUpdated,
+    ...(warnings.length > 0 ? { warnings } : {}),
     previousScore,
     newScore,
     emailsObserved,

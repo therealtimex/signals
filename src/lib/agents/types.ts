@@ -45,6 +45,8 @@ export interface EnrichContactResult {
   contactId: string;
   contactName: string;
   fieldsUpdated: string[];
+  /** Inputs that were not stored, with the reason. Absent when every input was handled. */
+  warnings?: string[];
   previousScore: number;
   newScore: number;
   emailsObserved: number;
