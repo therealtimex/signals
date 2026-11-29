@@ -30,6 +30,7 @@ describe("GET /api/health instance block (ADR-541-5)", () => {
       externalEffects: "denied",
       scheduler: "disabled",
       dataDir: "/private/tmp/signals-dev-health/slot-a",
+      node: { version: process.version, abi: process.versions.modules },
     });
   });
 
@@ -45,6 +46,7 @@ describe("GET /api/health instance block (ADR-541-5)", () => {
       externalEffects: "allowed",
       scheduler: "enabled",
       dataDir: resolve("relative-data"),
+      node: { version: process.version, abi: process.versions.modules },
     });
   });
 
@@ -55,5 +57,19 @@ describe("GET /api/health instance block (ADR-541-5)", () => {
     const body = await (await GET()).json();
 
     expect(body.instance).toMatchObject({ kind: "dev", externalEffects: "denied", scheduler: "disabled" });
+  });
+
+  it("reports the Node version and module ABI the process runs on (#580)", async () => {
+    const version = Object.getOwnPropertyDescriptor(process, "version");
+    const modules = Object.getOwnPropertyDescriptor(process.versions, "modules");
+    Object.defineProperty(process, "version", { value: "v24.22.2", configurable: true });
+    Object.defineProperty(process.versions, "modules", { value: "137", configurable: true });
+    try {
+      const body = await (await GET()).json();
+      expect(body.instance.node).toEqual({ version: "v24.22.2", abi: "137" });
+    } finally {
+      if (version) Object.defineProperty(process, "version", version);
+      if (modules) Object.defineProperty(process.versions, "modules", modules);
+    }
   });
 });

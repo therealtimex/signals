@@ -28,6 +28,8 @@ export async function GET() {
       externalEffects: externalEffectsDenied() ? "denied" : "allowed",
       scheduler: isSchedulerEnabled() ? "enabled" : "disabled",
       dataDir: resolveInstanceDataDir(),
+      // #580: which Node runs this process, so a Local App command switch can be verified.
+      node: { version: process.version, abi: process.versions.modules },
     },
   });
 }
