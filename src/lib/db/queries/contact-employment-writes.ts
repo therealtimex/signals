@@ -220,9 +220,10 @@ function syncLegacySingleEmployment(
   const currentAtOrg = current.find((employment) => employment.orgId === orgId);
 
   db.transaction(() => {
+    const now = Math.floor(Date.now() / 1000);
     for (const employment of current) {
       if (employment.orgId !== orgId) {
-        updateContactEmployment(employment.id, { isCurrent: false });
+        endLegacyEmployment(employment, now);
       }
     }
 
@@ -245,10 +246,22 @@ function syncLegacySingleEmployment(
 function endCurrentLegacyEmployments(contactId: string): void {
   const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
   if (current.length === 0) return;
+  const now = Math.floor(Date.now() / 1000);
   db.transaction(() => {
     for (const employment of current) {
-      updateContactEmployment(employment.id, { isCurrent: false });
+      endLegacyEmployment(employment, now);
     }
+  });
+}
+
+/**
+ * Ends a current employment: it becomes past, and gets `endedAt = now` unless it already has an
+ * end date, so the stint's end is kept (the org timeline bounds a former member by it).
+ */
+function endLegacyEmployment(employment: ContactEmployment, now: number): void {
+  updateContactEmployment(employment.id, {
+    isCurrent: false,
+    ...(employment.endedAt == null ? { endedAt: now } : {}),
   });
 }
 

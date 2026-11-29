@@ -7,6 +7,7 @@ import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import {
   createContactEmployment,
   listContactEmployments,
+  updateContactEmployment,
 } from "@/lib/db/queries/contact-employments";
 import { createOrg } from "@/lib/db/queries/orgs";
 import type { ContactEmployment, Org } from "@/lib/db/types";
@@ -304,5 +305,64 @@ describe("legacy company writes keep employment history", () => {
     const current = listContactEmployments(history.contactId).filter((row) => row.isCurrent);
     expect(current).toHaveLength(1);
     expect(current[0]?.title).toBeNull();
+  });
+});
+
+describe("a legacy company write records when it ended a stint", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+  it("sets endedAt on the employment a company change ends, and leaves past rows as they were", async () => {
+    const history = await contactWithHistory({ handle: "hist_end_move", globexCurrent: true });
+
+    const before = nowSeconds();
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Acme", title: "VP" });
+    const after = nowSeconds();
+
+    const globex = rowsById(history.contactId).get(history.globexRow.id)!;
+    expect(globex.isCurrent).toBe(false);
+    expect(globex.endedAt).toBeGreaterThanOrEqual(before);
+    expect(globex.endedAt).toBeLessThanOrEqual(after);
+    expect(globex.startedAt).toBe(1_600_000_000);
+    expectInitechUntouched(history);
+    const acme = listContactEmployments(history.contactId).find((row) => row.isCurrent)!;
+    expect(acme.endedAt).toBeNull();
+  });
+
+  it("sets endedAt on the employment clearing company ends", async () => {
+    const history = await contactWithHistory({ handle: "hist_end_clear", globexCurrent: true });
+
+    const before = nowSeconds();
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "" });
+
+    const globex = rowsById(history.contactId).get(history.globexRow.id)!;
+    expect(globex.isCurrent).toBe(false);
+    expect(globex.endedAt).toBeGreaterThanOrEqual(before);
+    expectInitechUntouched(history);
+  });
+
+  it("keeps an endedAt the ended employment already had", async () => {
+    const history = await contactWithHistory({ handle: "hist_end_keep", globexCurrent: true });
+    updateContactEmployment(history.globexRow.id, { endedAt: 1_650_000_000 });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Acme" });
+
+    expect(rowsById(history.contactId).get(history.globexRow.id)).toMatchObject({
+      isCurrent: false,
+      endedAt: 1_650_000_000,
+    });
+  });
+
+  it("gives a past employment with no end date none, since it didn't end it", async () => {
+    const history = await contactWithHistory({ handle: "hist_end_past", globexCurrent: false });
+
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Acme" });
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "" });
+
+    expect(rowsById(history.contactId).get(history.globexRow.id)).toEqual(history.globexRow);
+    expectInitechUntouched(history);
   });
 });
