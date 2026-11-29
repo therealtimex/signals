@@ -90,7 +90,19 @@ Dashboard endpoints:
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/contacts/:id/web-research` | Poll the latest run state and structured result |
-| `POST` | `/api/contacts/:id/web-research` | Launch Contact Web Research (`202`), reject duplicate work, or return actionable `RESEARCH_TARGET_UNAVAILABLE` (`409`) |
+| `POST` | `/api/contacts/:id/web-research` | Launch Contact Web Research (`202`), reject duplicate work (`409 ENRICHMENT_IN_PROGRESS` with `details.workflowRunId`), or return actionable `RESEARCH_TARGET_UNAVAILABLE` (`409`) |
+
+**Unconfirmed handoffs (#581).** RealTimeX sometimes cannot confirm that the terminal took the
+handoff (`SEND_MESSAGE_OUTCOME_UNKNOWN`, a relay 5xx), although the agent often has it and reports
+back minutes later. `POST` then still answers `202`, with `dispatchState: "uncertain"`, a `message`
+and a `pollPath`. The run stays `pending` and keeps its research lease and browser session.
+
+- **Poll, do not re-POST.** A re-POST while the run is live answers `409 ENRICHMENT_IN_PROGRESS`
+  with the live `workflowRunId`; it never starts a second run.
+- **A late completion settles the run normally**, with no `launch_failed` left on it.
+- **If the agent never reports**, the dispatch-liveness watchdog (#572, 15 min by default) fails the
+  run as `dispatch_lost`. A new `POST` is accepted then, and only then moves the template to a new
+  thread.
 
 The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLinked`,
 `visitedUrls`, `blockedUrls`, `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`

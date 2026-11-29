@@ -134,6 +134,12 @@ export type RunTemplateViaRtxInput = {
   existingRunId?: string;
 };
 
+/** What a caller is told when RealTimeX could not confirm a Contact Web Research handoff (#581). */
+export const UNCERTAIN_DISPATCH_MESSAGE =
+  "RealTimeX did not confirm the handoff in time, but the research agent may already have it. " +
+  "The run stays pending: poll it instead of dispatching again. If the agent never reports back, " +
+  "Signals fails the run as dispatch_lost after the liveness window, and a new request is allowed then.";
+
 export type RunTemplateViaRtxResult =
   | {
       success: true;
@@ -143,6 +149,14 @@ export type RunTemplateViaRtxResult =
       threadPath: string;
       threadResolution: TemplateThreadResolution;
       workflowRun: WorkflowRun;
+      /**
+       * `uncertain` (#581): RealTimeX could not confirm the handoff, but the terminal may have
+       * received it. The run stays live under the dispatch-liveness watchdog; callers must poll
+       * the run, not dispatch it again. Absent when the terminal accepted the dispatch.
+       */
+      dispatchState?: "uncertain";
+      /** Human-readable instruction for an `uncertain` dispatch: wait and poll, do not re-send. */
+      dispatchMessage?: string;
       eventReportCapability?: NonNullable<SnowballSourcePreparation["eventReportCapability"]>;
     }
   | {
@@ -944,6 +958,68 @@ export async function runTemplateViaRtx(
       env,
       fetchImpl
     );
+
+    // #581: RTX could not confirm the handoff, but the terminal may well have it (a cold-starting
+    // thread can hold the turn at `capturing` for a while and still run it). For Contact Web
+    // Research, failing the run here sent callers to re-POST while the agent was already working,
+    // and stopped the browser session and released the research lease under it. Keep the run live
+    // instead: the dispatch-liveness watchdog (#572) fails it as `dispatch_lost` if nothing is
+    // heard within its window, and a completion from the agent settles it normally. Templates the
+    // watchdog does not cover keep failing fast below, since nothing else would bound the hold.
+    if (
+      !launch.success &&
+      launch.dispatchState === "uncertain" &&
+      isContactWebResearchTemplateConfig(runtimeConfig)
+    ) {
+      // From here the agent may own the run's resources; a bookkeeping failure must not take
+      // them away (see the catch block).
+      dispatchAccepted = true;
+      const uncertainLifecycle = settleWorkflowTerminalDispatch(
+        readWorkflowTerminalLifecycle(getWorkflowRun(run.id)?.config) ??
+          dispatchLifecycle,
+        { state: "uncertain", error: launch.error },
+      );
+      const updatedRun = updateWorkflowRun(run.id, {
+        config: writeWorkflowTerminalLifecycle(
+          getWorkflowRun(run.id)?.config,
+          uncertainLifecycle,
+        ),
+      });
+      createWorkflowStep({
+        workflowRunId: run.id,
+        stepIndex: nextStepIndex(run.id),
+        stepType: "tool_call",
+        status: "pending",
+        tool: "rtx_terminal_agent",
+        input: JSON.stringify({ templateId: template.id, threadSlug }),
+        output: JSON.stringify({
+          dispatchState: "uncertain",
+          threadResolution,
+          threadName: thread.threadName,
+          ...(launch.httpStatus !== undefined ? { rtxHttpStatus: launch.httpStatus } : {}),
+          rtxError: launch.error,
+        }),
+        durationMs: 0,
+      });
+      updateTemplate(template.id, {
+        totalRuns: template.totalRuns + 1,
+        lastRunAt: now,
+      });
+      return {
+        success: true,
+        workflowRunId: run.id,
+        workspaceSlug,
+        threadSlug,
+        threadPath: `/workspace/${workspaceSlug}/t/${threadSlug}`,
+        threadResolution,
+        workflowRun: updatedRun ?? run,
+        dispatchState: "uncertain",
+        dispatchMessage: UNCERTAIN_DISPATCH_MESSAGE,
+        ...(sourcePreparation?.eventReportCapability
+          ? { eventReportCapability: sourcePreparation.eventReportCapability }
+          : {}),
+      };
+    }
 
     if (!launch.success) {
       let errorMessage = launch.error;

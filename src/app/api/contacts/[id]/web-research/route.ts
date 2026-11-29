@@ -93,8 +93,20 @@ export async function POST(
     );
   }
 
+  // #581: an unconfirmed handoff is still a live run. Tell the caller to poll it, not to POST again:
+  // a re-POST is refused with ENRICHMENT_IN_PROGRESS until the run settles or is failed as lost.
   return NextResponse.json(
-    { workflowRunId: result.workflowRunId, threadPath: result.threadPath },
+    {
+      workflowRunId: result.workflowRunId,
+      threadPath: result.threadPath,
+      ...(result.dispatchState === "uncertain"
+        ? {
+            dispatchState: "uncertain",
+            message: result.dispatchMessage,
+            pollPath: `/api/contacts/${id}/web-research`,
+          }
+        : {}),
+    },
     { status: 202 },
   );
 }

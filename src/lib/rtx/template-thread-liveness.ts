@@ -12,7 +12,8 @@ import {
  *
  * - `previous_dispatch_unconfirmed`: the last handoff into the thread was never confirmed by the
  *   terminal (RTX `SEND_MESSAGE_OUTCOME_UNKNOWN`, relay timeout, or a process that died mid-send).
- *   The terminal may still hold that turn, so new turns queue behind it and never run.
+ *   The terminal may still hold that turn, so new turns queue behind it and never run. Not while
+ *   that run is still live, nor once its agent has reported back (#581).
  * - `previous_dispatch_failed`: the last handoff was refused by the terminal for a non-configuration
  *   reason (`launch_failed`, relay error).
  * - `previous_dispatch_lost`: the last run that was accepted never reported back and was failed by
@@ -65,6 +66,23 @@ function readSessionAliases(run: Pick<WorkflowRun, "config">): string[] {
   ].flatMap((alias) => (alias.trim() ? [alias.trim()] : []));
 }
 
+/**
+ * Whether an unconfirmed handoff is still in play or has been answered (#581).
+ *
+ * - `pending`/`running`: the run is still live under the dispatch-liveness watchdog, which fails
+ *   it as `dispatch_lost` (and so marks the thread lost) if nothing is heard in its window.
+ *   Replacing the thread meanwhile would strand an agent that may be working on it.
+ * - `completed`: only the agent's `complete_workflow_run` completes a run, so the handoff did
+ *   arrive and the thread is fine. This holds for a run failed at dispatch whose agent reported
+ *   later, too (it keeps `errorCode: "launch_failed"` in its result).
+ *
+ * A `failed` or `cancelled` run proves no delivery: whether it was failed at dispatch (what every
+ * uncertain handoff got before #581) or later, the thread stays suspect.
+ */
+function uncertainDispatchLiveOrReported(run: Pick<WorkflowRun, "status">): boolean {
+  return run.status === "pending" || run.status === "running" || run.status === "completed";
+}
+
 function reachedDispatch(run: Pick<WorkflowRun, "config">): boolean {
   return Boolean(readWorkflowTerminalLifecycle(run.config)) || readSessionAliases(run).length > 0;
 }
@@ -110,7 +128,9 @@ export async function assessTemplateThreadLiveness(
       return dead("previous_dispatch_lost");
     }
     const dispatchState = lifecycle?.dispatch.state;
-    if (dispatchState === "uncertain") return dead("previous_dispatch_unconfirmed");
+    if (dispatchState === "uncertain" && !uncertainDispatchLiveOrReported(lastDispatched)) {
+      return dead("previous_dispatch_unconfirmed");
+    }
     if (
       dispatchState === "dispatching" &&
       lastDispatched.status !== "pending" &&

@@ -44,7 +44,7 @@ describe("assessTemplateThreadLiveness: which handoff is the last one", () => {
   /** A run created at `createdAtSec`; with `dispatch`, handed to the thread at `dispatchedAtMs`. */
   function runOnThread(options: {
     createdAtSec: number;
-    status: "completed" | "failed";
+    status: "running" | "completed" | "failed" | "cancelled";
     dispatch?: { atMs: number; state: "accepted" | "uncertain" };
   }) {
     const contact = createContact({ name: `Run ${options.createdAtSec}` });
@@ -153,5 +153,35 @@ describe("assessTemplateThreadLiveness: which handoff is the last one", () => {
       reason: "previous_dispatch_unconfirmed",
       previousRunId: unconfirmed.id,
     });
+  });
+  describe("an unconfirmed handoff (#581)", () => {
+    const unconfirmed = (status: "running" | "completed" | "failed" | "cancelled") =>
+      runOnThread({
+        createdAtSec: nowSec - 120,
+        status,
+        dispatch: { atMs: (nowSec - 120) * 1000, state: "uncertain" },
+      });
+
+    it("keeps the thread while its run is still live under the watchdog", async () => {
+      unconfirmed("running");
+      await expect(assess()).resolves.toEqual({ alive: true, inspectedSessions: false });
+    });
+
+    it("keeps the thread once its agent has reported back", async () => {
+      unconfirmed("completed");
+      await expect(assess()).resolves.toEqual({ alive: true, inspectedSessions: false });
+    });
+
+    it.each(["failed", "cancelled"] as const)(
+      "treats the thread as suspect when the run ended %s without a report",
+      async (status) => {
+        const run = unconfirmed(status);
+        await expect(assess()).resolves.toMatchObject({
+          alive: false,
+          reason: "previous_dispatch_unconfirmed",
+          previousRunId: run.id,
+        });
+      },
+    );
   });
 });
