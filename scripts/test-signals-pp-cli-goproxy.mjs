@@ -11,6 +11,7 @@ import {
   DEFAULT_GOPROXY,
   GOPROXY_FALLBACK_DIR,
   composeGoProxy,
+  GoProxyReadError,
   readConfiguredGoProxy,
 } from "./lib/goproxy-fallback.mjs";
 
@@ -101,14 +102,40 @@ assert.equal(
   "off",
   "go env -w off"
 );
+// A successful read that finds nothing changed means "not configured".
 for (const [name, stdout] of [
   ["go default (-changed reports nothing)", "{}"],
-  ["go missing or failing", ""],
-  ["unparseable output", "GOPROXY='x'"],
   ["blank value", '{"GOPROXY": ""}'],
 ]) {
   assert.equal(readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvReturning(stdout).read }), undefined, name);
 }
+// A read that fails, or can't be parsed, must fail closed: guessing would turn a
+// `go env -w GOPROXY=off` into proxy.golang.org.
+const goEnvThrowing = () => {
+  throw new GoProxyReadError("simulated go env failure");
+};
+assert.throws(
+  () => readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvThrowing }),
+  GoProxyReadError,
+  "a failed go env read propagates"
+);
+for (const [name, stdout] of [
+  ["empty output", ""],
+  ["unparseable output", "GOPROXY='x'"],
+  ["null", "null"],
+  ["array", "[]"],
+]) {
+  assert.throws(
+    () => readConfiguredGoProxy({ env: {}, readGoEnvChanged: goEnvReturning(stdout).read }),
+    GoProxyReadError,
+    `${name} must fail, not count as unconfigured`
+  );
+}
+assert.equal(
+  readConfiguredGoProxy({ env: { GOPROXY: "https://a.example" }, readGoEnvChanged: goEnvThrowing }),
+  "https://a.example",
+  "an explicit env var needs no go env read, so a failing go doesn't matter"
+);
 assert.equal(
   composeGoProxy({
     existing: readConfiguredGoProxy({
@@ -130,6 +157,65 @@ assert.equal(
   "off",
   "go env -w off stays off"
 );
+
+// Through the real build script, with a fake `go` first on PATH. The fake answers
+// `go version` so the build would carry on, and answers anything that isn't `go env` or
+// `go version` with a marker and a failure, so no real install or download can happen.
+// POSIX only (the fake is a sh script); Windows has no CI job for this test.
+let buildScriptChecked = false;
+if (process.platform !== "win32") {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signals-goproxy-build-"));
+  try {
+    const fakeGo = (dir, envAnswer) => {
+      fs.mkdirSync(dir, { recursive: true });
+      const goPath = path.join(dir, "go");
+      fs.writeFileSync(
+        goPath,
+        `#!/bin/sh\ncase "$1" in\n  env) ${envAnswer} ;;\n  version) echo "go version go1.26.11 fake"; exit 0 ;;\n  *) echo "FAKE GO REACHED $*" >&2; exit 3 ;;\nesac\n`
+      );
+      fs.chmodSync(goPath, 0o755);
+      return dir;
+    };
+    const runBuild = (pathDir) => {
+      const env = { ...process.env, PATH: pathDir, GOENV: "off" };
+      delete env.GOPROXY;
+      delete env.GOTOOLCHAIN;
+      const result = spawnSync(process.execPath, [path.join(root, "scripts", "build-signals-pp-cli.mjs")], {
+        cwd: root,
+        encoding: "utf8",
+        env,
+        timeout: 60_000,
+      });
+      return { status: result.status, out: `${result.stdout}\n${result.stderr}` };
+    };
+
+    // go env fails: the build stops before composing GOPROXY or running any other go command.
+    const failing = runBuild(fakeGo(path.join(tmp, "failing"), 'echo "go: simulated go env failure" >&2; exit 2'));
+    assert.equal(failing.status, 1, `failed go env read must stop the build:\n${failing.out}`);
+    assert.match(failing.out, /could not read the go env GOPROXY setting .*simulated go env failure/);
+    assert.doesNotMatch(failing.out, /GOPROXY=/, "no GOPROXY may be composed after a failed read");
+    assert.doesNotMatch(failing.out, /FAKE GO REACHED/, "no go command may run after a failed read");
+
+    // go not on PATH: the same early stop, with a plain message.
+    const missing = runBuild(path.join(tmp, "empty-path"));
+    assert.equal(missing.status, 1, `missing go must stop the build:\n${missing.out}`);
+    assert.match(missing.out, /`go` was not found on PATH/);
+    assert.doesNotMatch(missing.out, /GOPROXY=/);
+
+    // Controls: when the read succeeds the build composes GOPROXY and carries on (to the
+    // fake's install, which fails on purpose).
+    const unconfigured = runBuild(fakeGo(path.join(tmp, "unconfigured"), "echo '{}'; exit 0"));
+    assert.match(unconfigured.out, /\[signals-pp-cli\] GOPROXY=https:\/\/proxy\.golang\.org,file:\/\//);
+    assert.match(unconfigured.out, /FAKE GO REACHED install/);
+    const off = runBuild(fakeGo(path.join(tmp, "off"), `echo '{"GOPROXY": "off"}'; exit 0`));
+    assert.match(off.out, /\[signals-pp-cli\] GOPROXY=off\n/);
+    buildScriptChecked = true;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+} else {
+  console.log("skip: build-script GOPROXY read check (POSIX fake go)");
+}
 
 // The same against a real go, with a throwaway GOENV file so no user setting is read or
 // written. GOTOOLCHAIN=local keeps it offline; skipped without a go that has -changed.
@@ -315,12 +401,14 @@ for (const forbidden of ["GONOSUMDB", "GONOSUMCHECK", "GOSUMDB", "-insecure", "G
 }
 assert.ok(buildScript.includes("composeGoProxy("), "build-signals-pp-cli.mjs must compose GOPROXY");
 assert.ok(
-  buildScript.includes("existing: readConfiguredGoProxy()"),
+  buildScript.includes("readConfiguredGoProxy()"),
   "build-signals-pp-cli.mjs must take the base from readConfiguredGoProxy (env var or go env -w)"
 );
 
 console.log(
   `signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions, configured-GOPROXY cases, real go env: ${
     realGoChecked ? "checked" : "skipped"
-  }, LF and go.mod h1, git -text: ${gitAttributesChecked ? "checked" : "skipped"})`
+  }, build-script read: ${buildScriptChecked ? "checked" : "skipped"}, LF and go.mod h1, git -text: ${
+    gitAttributesChecked ? "checked" : "skipped"
+  })`
 );

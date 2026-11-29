@@ -5,8 +5,9 @@
 // but no longer serves (see tools/signals-pp-cli/goproxy-fallback/README.md). It joins the
 // caller's proxy list after the last proxy and before `direct`. Go reads a proxy's
 // separator to decide when to move on: after `,` only on a 404 or 410, after `|` on any
-// error. The fallback inherits the separator that preceded its slot, so after `A|direct`
-// it is tried after any error from A. GOSUMDB still verifies every zip it hands out.
+// error. With no `direct` the fallback is appended with `,`. With `direct` it goes in just
+// before it and inherits the separator that preceded `direct`, so after `A|direct` it is
+// tried after any error from A. GOSUMDB still verifies every zip it hands out.
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,14 +23,24 @@ export const GOPROXY_FALLBACK_DIR = path.resolve(
   "goproxy-fallback"
 );
 
+/** Thrown when the caller's GOPROXY can't be determined; the build must stop. */
+export class GoProxyReadError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "GoProxyReadError";
+  }
+}
+
 /**
- * Runs `go env -changed -json GOPROXY` and returns its stdout, or "" on any failure.
+ * Runs `go env -changed -json GOPROXY` and returns its stdout. Throws GoProxyReadError
+ * when go can't run or the command fails.
  *
  * GOTOOLCHAIN=local: reading a setting must not switch toolchains. The build sets
  * GOTOOLCHAIN=<min>+auto first, and if that toolchain isn't cached, go would download it
  * through the caller's proxy before answering. With `go env -w GOPROXY=off` or an
  * unreachable mirror that download fails, and the setting we were asked to respect would
- * be lost. The installed go reads the go env file just as well.
+ * be lost. The installed go reads the go env file just as well, but it must be Go 1.23 or
+ * later, the first release with `go env -changed`.
  */
 function goEnvChangedGoProxy(env) {
   const result = spawnSync("go", ["env", "-changed", "-json", "GOPROXY"], {
@@ -37,14 +48,17 @@ function goEnvChangedGoProxy(env) {
     shell: false,
     env: { ...env, GOTOOLCHAIN: "local" },
   });
+  if (result.error?.code === "ENOENT") {
+    throw new GoProxyReadError("Go is required to build signals-pp-cli: `go` was not found on PATH.");
+  }
   if (result.error || result.status !== 0) {
     const reason = result.error
       ? result.error.message
       : String(result.stderr || "").trim().split("\n")[0] || `exit ${result.status}`;
-    console.warn(
-      `[signals-pp-cli] could not read a go env -w GOPROXY (${reason}); using ${DEFAULT_GOPROXY} unless GOPROXY is set`
+    throw new GoProxyReadError(
+      `could not read the go env GOPROXY setting with \`go env -changed -json GOPROXY\` (${reason}). ` +
+        "That needs Go 1.23 or later. To build anyway, set GOPROXY in the environment."
     );
-    return "";
   }
   return String(result.stdout || "");
 }
@@ -52,14 +66,19 @@ function goEnvChangedGoProxy(env) {
 /**
  * The GOPROXY the caller configured, or undefined when they configured none.
  *
- * An explicit GOPROXY environment variable wins, as it does for go itself. Otherwise a
- * `go env -w GOPROXY=…` setting counts, read with `go env -changed`, which reports nothing
- * when GOPROXY is Go's built-in default. Go's default (`https://proxy.golang.org,direct`)
- * deliberately does not count, so composeGoProxy can use DEFAULT_GOPROXY without `direct`.
+ * An explicit GOPROXY environment variable wins, as it does for go itself, and go isn't
+ * consulted. Otherwise a `go env -w GOPROXY=…` setting counts, read with `go env -changed`,
+ * which reports nothing when GOPROXY is Go's built-in default. Go's default
+ * (`https://proxy.golang.org,direct`) deliberately does not count, so composeGoProxy can
+ * use DEFAULT_GOPROXY without `direct`.
+ *
+ * Fails closed: if that read fails or its output can't be parsed, this throws
+ * GoProxyReadError rather than guess. Guessing would replace a `go env -w GOPROXY=off`
+ * with proxy.golang.org and let modules download.
  *
  * @param {object} [options]
  * @param {NodeJS.ProcessEnv} [options.env]
- * @param {(env: NodeJS.ProcessEnv) => string} [options.readGoEnvChanged]  test seam
+ * @param {(env: NodeJS.ProcessEnv) => string} [options.readGoEnvChanged]  test seam; throws on failure
  * @returns {string | undefined}
  */
 export function readConfiguredGoProxy({
@@ -68,13 +87,21 @@ export function readConfiguredGoProxy({
 } = {}) {
   const fromEnv = String(env.GOPROXY ?? "").trim();
   if (fromEnv) return fromEnv;
+  const stdout = readGoEnvChanged(env);
   let changed;
   try {
-    changed = JSON.parse(readGoEnvChanged(env) || "{}");
+    changed = JSON.parse(stdout);
   } catch {
-    return undefined;
+    throw new GoProxyReadError(
+      `could not parse \`go env -changed -json GOPROXY\` output: ${JSON.stringify(String(stdout).slice(0, 200))}`
+    );
   }
-  const fromGoEnv = String(changed?.GOPROXY ?? "").trim();
+  if (changed === null || typeof changed !== "object" || Array.isArray(changed)) {
+    throw new GoProxyReadError(
+      `unexpected \`go env -changed -json GOPROXY\` output: ${JSON.stringify(String(stdout).slice(0, 200))}`
+    );
+  }
+  const fromGoEnv = String(changed.GOPROXY ?? "").trim();
   return fromGoEnv || undefined;
 }
 
