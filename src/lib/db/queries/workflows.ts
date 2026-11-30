@@ -83,6 +83,8 @@ export function getWorkflowRun(id: string): WorkflowRunWithSteps | undefined {
 }
 
 export function listWorkflowRuns(opts?: {
+  /** Exact run ID: the run, or nothing. */
+  id?: string;
   status?: WorkflowRun["status"];
   workflowType?: WorkflowRun["workflowType"];
   templateId?: string;
@@ -93,6 +95,9 @@ export function listWorkflowRuns(opts?: {
 }): PaginatedResult<WorkflowRun> {
   const conditions: SQL[] = [];
 
+  if (opts?.id) {
+    conditions.push(eq(workflowRuns.id, opts.id));
+  }
   if (opts?.topLevelOnly) {
     conditions.push(isNull(workflowRuns.parentWorkflowId));
   }

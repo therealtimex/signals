@@ -52,6 +52,40 @@ describe("/api/contacts/[id]/web-research", () => {
     await expect(response.json()).resolves.toMatchObject({ status: "idle", workflowRunId: null });
   });
 
+  it("returns the #571 completion fields from the run result on GET (#583)", async () => {
+    const contact = createContact({ name: "Researched Contact" });
+    seedTemplates();
+    const template = getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;
+    const run = createWorkflowRun({
+      templateId: template.id,
+      workflowType: "enrich",
+      status: "completed",
+      trigger: "template",
+      config: JSON.stringify({ contactId: contact.id }),
+      result: JSON.stringify({
+        fieldsUpdated: ["headline"],
+        identityProvenanceUsed: "self_declared",
+        aliasesAdded: ["Alias One", "Alias Two"],
+        profileSectionsInspected: ["linkedin_experience"],
+        experiencesUpserted: 6,
+      }),
+      errors: "[]",
+    });
+    const response = await GET(
+      new NextRequest(`http://127.0.0.1:3000/api/contacts/${contact.id}/web-research`),
+      { params: Promise.resolve({ id: contact.id }) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      workflowRunId: run.id,
+      identityProvenanceUsed: "self_declared",
+      aliasesAdded: ["Alias One", "Alias Two"],
+      profileSectionsInspected: ["linkedin_experience"],
+      experiencesUpserted: 6,
+    });
+  });
+
   it("dispatches the seeded template with the contact id", async () => {
     const contact = createContact({ name: "Sparse Contact" });
     const req = new NextRequest(

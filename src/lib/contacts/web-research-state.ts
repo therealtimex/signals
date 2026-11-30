@@ -16,6 +16,16 @@ export type ContactWebResearchState = {
   message: string | null;
   /** Machine-readable failure cause when the run failed, e.g. `dispatch_lost` (#572). */
   errorCode?: string | null;
+  // #571 completion fields, read from the run result (#583). Always present in the route's
+  // answer; optional only so client-side placeholders need not repeat them.
+  /** Which identity provenance the research trusted: `self_declared`, `agent_verified`, `inferred` or `unknown`. */
+  identityProvenanceUsed?: string | null;
+  /** Name variants the research recorded as aliases. */
+  aliasesAdded?: string[];
+  /** LinkedIn profile sections the agent read, e.g. `linkedin_experience`. */
+  profileSectionsInspected?: string[];
+  /** Experience rows the agent wrote or updated; null when the run did not report it. */
+  experiencesUpserted?: number | null;
 };
 
 const IDLE_STATE: ContactWebResearchState = {
@@ -30,6 +40,11 @@ const IDLE_STATE: ContactWebResearchState = {
   ambiguous: false,
   serpCandidates: [],
   message: null,
+  errorCode: null,
+  identityProvenanceUsed: null,
+  aliasesAdded: [],
+  profileSectionsInspected: [],
+  experiencesUpserted: null,
 };
 
 function parseObject(value: string | null): Record<string, unknown> {
@@ -117,6 +132,14 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
     message: typeof result.message === "string" ? result.message : null,
     errorCode:
       status === "failed" && typeof result.errorCode === "string" ? result.errorCode : null,
+    identityProvenanceUsed:
+      typeof result.identityProvenanceUsed === "string" ? result.identityProvenanceUsed : null,
+    aliasesAdded: stringArray(result.aliasesAdded),
+    profileSectionsInspected: stringArray(result.profileSectionsInspected),
+    experiencesUpserted:
+      typeof result.experiencesUpserted === "number" && Number.isFinite(result.experiencesUpserted)
+        ? result.experiencesUpserted
+        : null,
   };
 }
 

@@ -1461,6 +1461,7 @@ export async function handleQueryAnalytics(_input: z.infer<typeof queryAnalytics
 
 export async function handleQueryWorkflows(input: z.infer<typeof queryWorkflowsSchema>) {
   const result = listWorkflowRuns({
+    id: input.runId,
     workflowType: input.workflowType as WorkflowType | undefined,
     status: input.status,
     page: input.page,

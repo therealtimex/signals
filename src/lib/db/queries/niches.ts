@@ -1,11 +1,17 @@
-import { and, eq, like, desc, count, SQL } from "drizzle-orm";
+import { and, eq, or, desc, count, sql, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
+import { foldForSearch, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
 
 export type NicheWithMemberCount = Niche & { memberCount: number };
+
+/** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
 
 export function listNiches(opts?: {
   id?: string;
@@ -28,8 +34,19 @@ export function listNiches(opts?: {
   if (opts?.status) {
     conditions.push(eq(niches.status, opts.status));
   }
-  if (opts?.search) {
-    conditions.push(like(niches.name, `%${opts.search}%`));
+  const search = opts?.search?.trim();
+  if (search) {
+    // The name, or the slug a caller may know the niche by (#583). `search` is a literal
+    // substring: `%`, `_` and the escape character are escaped, so they match only themselves.
+    // Both sides are folded in JS (`foldForSearch`), because SQLite's LIKE folds only ASCII.
+    const pattern = `%${escapeLikePattern(foldForSearch(search))}%`;
+    const fold = sql.raw(SEARCH_FOLD_SQL_FUNCTION);
+    conditions.push(
+      or(
+        sql`${fold}(${niches.name}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`${fold}(${niches.slug}) LIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    );
   }
 
   const where = conditions.length ? and(...conditions) : undefined;

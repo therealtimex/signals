@@ -107,6 +107,56 @@ describe("contact web research state", () => {
     });
   });
 
+  it("returns the #571 result fields the run recorded (#583)", () => {
+    seedTemplates();
+    const template = getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;
+    createWorkflowRun({
+      templateId: template.id,
+      workflowType: "enrich",
+      status: "completed",
+      trigger: "template",
+      config: JSON.stringify({ contactId: "contact-1" }),
+      result: JSON.stringify({
+        fieldsUpdated: ["headline"],
+        identityProvenanceUsed: "self_declared",
+        aliasesAdded: ["Nguyen Van A", "Van A Nguyen"],
+        profileSectionsInspected: ["linkedin_experience"],
+        experiencesUpserted: 6,
+      }),
+      errors: "[]",
+    });
+
+    expect(getContactWebResearchState("contact-1")).toMatchObject({
+      status: "succeeded",
+      identityProvenanceUsed: "self_declared",
+      aliasesAdded: ["Nguyen Van A", "Van A Nguyen"],
+      profileSectionsInspected: ["linkedin_experience"],
+      experiencesUpserted: 6,
+    });
+  });
+
+  it("answers the #571 fields as empty, not missing, when a run or the result lacks them", () => {
+    seedTemplates();
+    const empty = {
+      identityProvenanceUsed: null,
+      aliasesAdded: [],
+      profileSectionsInspected: [],
+      experiencesUpserted: null,
+    };
+    expect(getContactWebResearchState("contact-1")).toMatchObject({ status: "idle", ...empty });
+
+    const template = getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;
+    createWorkflowRun({
+      templateId: template.id,
+      workflowType: "enrich",
+      status: "running",
+      trigger: "template",
+      config: JSON.stringify({ contactId: "contact-1" }),
+      result: JSON.stringify({ experiencesUpserted: "6", aliasesAdded: "Nguyen" }),
+    });
+    expect(getContactWebResearchState("contact-1")).toMatchObject({ status: "pending", ...empty });
+  });
+
   it("reports a completed run with serialized workflow errors as partial", () => {
     seedTemplates();
     const template = getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;

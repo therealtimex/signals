@@ -396,7 +396,7 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
     expect(result).toMatchObject({ success: true, threadSlug: SHARED_THREAD });
   });
 
-  it("records an unconfirmed send as an uncertain launch_failed, and the next run avoids the thread", async () => {
+  it("keeps an unconfirmed send live, and the next run keeps the thread while it is (#581)", async () => {
     const template = researchTemplateOnSharedThread();
     const unconfirmed = rtxFetch({
       send: () =>
@@ -415,35 +415,26 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
 
     const first = await dispatchResearch(template.id, unconfirmed);
 
-    expect(first).toMatchObject({
-      success: false,
-      errorCode: "launch_failed",
-      httpStatus: 502,
-      details: { dispatchState: "uncertain" },
-    });
-    if (first.success || !first.workflowRunId) throw new Error("expected failed dispatch");
+    expect(first).toMatchObject({ success: true, dispatchState: "uncertain", threadSlug: SHARED_THREAD });
+    if (!first.success) throw new Error(first.error);
     const firstRun = getWorkflowRun(first.workflowRunId);
-    expect(JSON.parse(firstRun?.result ?? "{}")).toMatchObject({ errorCode: "launch_failed" });
+    expect(firstRun?.status).toBe("running");
+    expect(JSON.parse(firstRun?.result ?? "{}")).not.toHaveProperty("errorCode");
     expect(readWorkflowTerminalLifecycle(firstRun?.config)).toMatchObject({
       dispatch: { state: "uncertain", routing: { threadSlug: SHARED_THREAD } },
-      cleanup: { requested: true },
     });
+    expect(researchTargetMocks.releaseContactWebResearchTarget).not.toHaveBeenCalled();
 
-    // The issue's 23:58 run: same shared thread, RTX still up.
+    // The issue's 23:58 run: same shared thread, RTX still up, the first run still live.
     const healthy = rtxFetch();
     const second = await dispatchResearch(template.id, healthy);
 
-    expect(second).toMatchObject({ success: true, threadSlug: FRESH_THREAD });
-    expect(sendTargets(healthy)).toEqual([FRESH_THREAD]);
+    expect(second).toMatchObject({ success: true, threadSlug: SHARED_THREAD, threadResolution: "reused" });
+    expect(sendTargets(healthy)).toEqual([SHARED_THREAD]);
   });
 
-  it("reports a relay 5xx as launch_failed with the previous bad handoff, never rtx_unavailable", async () => {
+  it("keeps a research run live through a relay 5xx too, since the send may have landed", async () => {
     const template = researchTemplateOnSharedThread();
-    const previous = previousRunOnSharedThread(template.id, {
-      status: "failed",
-      dispatch: { state: "uncertain", error: "terminal did not confirm" },
-      result: { errorCode: "launch_failed" },
-    });
     const fetchImpl = rtxFetch({
       send: () =>
         new Response(
@@ -454,13 +445,44 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
 
     const result = await dispatchResearch(template.id, fetchImpl);
 
+    expect(result).toMatchObject({ success: true, dispatchState: "uncertain" });
+    if (!result.success) throw new Error(result.error);
+    expect(getWorkflowRun(result.workflowRunId)?.status).toBe("running");
+    const step = listWorkflowSteps(result.workflowRunId).find(
+      (candidate) => candidate.tool === "rtx_terminal_agent",
+    );
+    expect(step?.status).toBe("pending");
+    expect(JSON.parse(step?.output ?? "{}")).toMatchObject({
+      dispatchState: "uncertain",
+      rtxHttpStatus: 500,
+      rtxError: "desktop relay error",
+    });
+  });
+
+  it("reports a refused send as launch_failed with the previous bad handoff, never rtx_unavailable", async () => {
+    const template = researchTemplateOnSharedThread();
+    const previous = previousRunOnSharedThread(template.id, {
+      status: "failed",
+      dispatch: { state: "uncertain", error: "terminal did not confirm" },
+      result: { errorCode: "launch_failed" },
+    });
+    const fetchImpl = rtxFetch({
+      send: () =>
+        new Response(
+          JSON.stringify({ success: false, error: "terminal refused the turn" }),
+          { status: 400 },
+        ),
+    });
+
+    const result = await dispatchResearch(template.id, fetchImpl);
+
     expect(result).toMatchObject({
       success: false,
       errorCode: "launch_failed",
       httpStatus: 502,
       details: {
-        rtxErrorCode: "rtx_unavailable",
-        rtxHttpStatus: 500,
+        dispatchState: "failed",
+        rtxHttpStatus: 400,
         previousDispatch: {
           workflowRunId: previous.id,
           errorCode: "launch_failed",
@@ -468,6 +490,9 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
         },
       },
     });
+    if (result.success || !result.workflowRunId) throw new Error("expected failed dispatch");
+    expect(getWorkflowRun(result.workflowRunId)?.status).toBe("failed");
+    expect(researchTargetMocks.releaseContactWebResearchTarget).toHaveBeenCalled();
   });
 
   it("still reports rtx_unavailable when RTX has no runtime-sessions surface (404)", async () => {

@@ -30,7 +30,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) with a suggested primary |
 | `merge_contacts` | Merge duplicates into `primaryContactId`; idempotent, `options.dryRun` previews |
 | `query_analytics` | Dashboard metrics, plus `goals` (counts by status, active goals' progress) |
-| `query_workflows` | List workflow runs |
+| `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`) or `status`. Unknown filters are rejected |
 | `list_workflow_templates` | Templates available to start |
 | `start_workflow` | Start an RTX template run from `templateId`; optional `config`, `systemPrompt`, and `freshThread` are forwarded, while internal launcher fields remain server-owned |
 | `query_content` | List content items |
