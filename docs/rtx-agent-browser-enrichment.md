@@ -101,9 +101,19 @@ research lease and browser session.
 - **Poll, do not re-POST.** A re-POST while the run is live answers `409 ENRICHMENT_IN_PROGRESS`
   with the live `workflowRunId`; it never starts a second run.
 - **A late completion settles the run normally**, with no `launch_failed` left on it.
-- **If the agent never reports**, the dispatch-liveness watchdog (#572, 15 min by default) fails the
-  run as `dispatch_lost`. A new `POST` is accepted then, and only then moves the template to a new
-  thread.
+- **If the agent never reports**, the dispatch-liveness watchdog (#572) fails the run as
+  `dispatch_lost`, but not on a fixed clock. It counts from the run's last heartbeat (a write to the
+  run row, a recorded step, or the dispatch settling), not from the `POST`, and it checks every 60 s
+  and on each `GET` or `POST` of this endpoint. After 15 minutes without a heartbeat
+  (`WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS`), it asks RealTimeX what the run's terminal is doing:
+  - **idle**, or Signals has no RealTimeX API configured: the run fails;
+  - **busy on this run**: the run is kept and checked again on the next pass;
+  - **no answer** (an error, or nothing within 15 s, `WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS`): the
+    run is kept until it has had no heartbeat for the terminal-run timeout, 4 hours by default
+    (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), and then fails. So if RealTimeX is down, the contact stays
+    in research for up to 4 hours.
+- **A new `POST` is accepted once the run has failed**, and only then moves the template to a new
+  thread. Poll for that instead of re-POSTing on a timer.
 
 The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLinked`,
 `visitedUrls`, `blockedUrls`, `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`
