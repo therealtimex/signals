@@ -17,7 +17,7 @@ to fetch them from Google Fonts at build time, and a failed fetch broke release-
 - `ofl/jetbrainsmono/JetBrainsMono[wght].ttf` (upstream: <https://github.com/JetBrains/JetBrainsMono>)
 
 `scripts/build-local-fonts.py` downloads them, checks each file's git blob SHA, and builds these files
-the way Google Fonts served them to `next/font/google`:
+the way Google Fonts served them to Next.js's Google Fonts loader:
 - the same axes;
 - no hinting;
 - the same OpenType features;
@@ -26,7 +26,7 @@ the way Google Fonts served them to `next/font/google`:
 
 Rerunning it reproduces these files byte for byte. Nothing in the build or the gates runs it.
 
-**Checked against what Google served** (`next/font/google` output for this app, 17 subset files):
+**Checked against what Google served** (Next.js's Google Fonts loader output for this app, 17 subset files):
 - **Glyphs:** every glyph matches outline for outline and advance for advance, at the minimum, 400,
   700 and maximum weights (12 308 code point × weight pairs).
 - **Metrics:** the same vertical metrics.

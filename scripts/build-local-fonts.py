@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild the self-hosted fonts in src/app/fonts/ (WP-F1).
 
-`next build` used to fetch these three families from Google Fonts (`next/font/google`), and that
+`next build` used to fetch these three families from Google Fonts (Next.js's Google Fonts loader), and that
 fetch failed release-target builds in CI. The app now loads them with `next/font/local`. This script
 records exactly how the committed files were made, so they can be checked or rebuilt. Nothing in the
 build or the gates runs it.
@@ -11,13 +11,13 @@ build or the gates runs it.
 
 Each font comes from the google/fonts repository at a pinned commit, the source Google Fonts serves
 from, and is checked against its git blob SHA. It is then made the way Google serves it to
-`next/font/google`:
+Next.js's Google Fonts loader:
 - the same variable axes: the full `wght` axis; Inter's `opsz` axis pinned at its default, 14,
   because the app never asked Google for `opsz`;
 - no hinting (Google's served files drop `prep`) and no `DSIG`;
-- every subset Google serves for the family, not only `latin`: `subsets` in `next/font/google` only
+- every subset Google serves for the family, not only `latin`: `subsets` in Next.js's Google Fonts loader only
   chose what to preload, and the other subsets (Vietnamese among them) still loaded on demand. The
-  ranges below are the union of the `unicode-range`s in the `@font-face` rules `next/font/google`
+  ranges below are the union of the `unicode-range`s in the `@font-face` rules Next.js's Google Fonts loader
   emitted for this app (latin, latin-ext, vietnamese, cyrillic(-ext), greek(-ext) where the family
   has them).
 """
