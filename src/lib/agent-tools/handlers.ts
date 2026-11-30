@@ -499,6 +499,8 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
       orgName: employment.orgName,
       title: employment.title,
       isCurrent: employment.isCurrent,
+      startedAt: employment.startedAt,
+      endedAt: employment.endedAt,
     })),
     currentEmployment: contact.currentEmployment,
     company: contact.company,

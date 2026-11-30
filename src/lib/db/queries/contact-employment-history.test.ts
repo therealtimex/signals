@@ -401,6 +401,22 @@ describe("a legacy company write records when it ended a stint", () => {
     });
   });
 
+  it("get_contact returns each employment's startedAt and endedAt", async () => {
+    const history = await contactWithHistory({ handle: "hist_end_read", globexCurrent: true });
+
+    const before = nowSeconds();
+    await invokeAgentTool("update_contact", { contactId: history.contactId, company: "Acme" });
+
+    const got = (await invokeAgentTool("get_contact", { contactId: history.contactId })) as {
+      employments: Array<{ orgName: string; isCurrent: boolean; startedAt: number | null; endedAt: number | null }>;
+    };
+    const byOrg = new Map(got.employments.map((row) => [row.orgName, row]));
+    expect(byOrg.get("Initech")).toMatchObject({ isCurrent: false, startedAt: 1_500_000_000, endedAt: 1_600_000_000 });
+    expect(byOrg.get("Globex")).toMatchObject({ isCurrent: false, startedAt: 1_600_000_000 });
+    expect(byOrg.get("Globex")?.endedAt).toBeGreaterThanOrEqual(before);
+    expect(byOrg.get("Acme")).toMatchObject({ isCurrent: true, startedAt: null, endedAt: null });
+  });
+
   it("gives a past employment with no end date none, since it didn't end it", async () => {
     const history = await contactWithHistory({ handle: "hist_end_past", globexCurrent: false });
 
