@@ -28,6 +28,7 @@ import {
   releaseLostWorkflowDispatch,
   releaseLostWorkflowDispatches,
   releaseStaleWorkflowTerminalRuns,
+  releaseTimedOutWorkflowTerminalRun,
   resolveWorkflowDispatchLivenessTimeoutMs,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
 import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
@@ -39,6 +40,26 @@ import {
 } from "@/lib/db/queries/platform-targets";
 import { acquireSessionLease, getSessionLeaseById } from "@/lib/leases/session-lease";
 import { resetCoreTables } from "@/test/db";
+
+// Run writes pass through, but one test can run code just before the next one: the barrier that
+// lets a second release read a run before the first release writes it.
+const barrier = vi.hoisted(() => ({ beforeRunWrite: null as null | (() => void) }));
+vi.mock("@/lib/db/queries/workflows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/db/queries/workflows")>();
+  const hooked =
+    <A extends unknown[], R>(write: (...args: A) => R) =>
+    (...args: A): R => {
+      const before = barrier.beforeRunWrite;
+      barrier.beforeRunWrite = null;
+      before?.();
+      return write(...args);
+    };
+  return {
+    ...actual,
+    updateWorkflowRun: hooked(actual.updateWorkflowRun),
+    failActiveWorkflowRunIfUnchanged: hooked(actual.failActiveWorkflowRunIfUnchanged),
+  };
+});
 
 /**
  * #572: a Contact Web Research run that never calls `complete_workflow_run` and shows no heartbeat
@@ -556,20 +577,29 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       expect(scheduler).not.toContain("releaseStaleWorkflowTerminalRuns");
     });
 
-    it("releases a run once when two sweeps overlap", async () => {
+    it("releases a run once when two releases read the same running snapshot", async () => {
       const contact = createContact({ name: "Swept Twice" });
       const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:twice");
-      const fetchImpl = busyFetch("cli-agent:twice");
       const post = vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage);
       post.mockClear();
+      // Two processes on one database: the first release has read the run as running and is about
+      // to write it when the second release reads it (still running) and writes first. Order: read 1,
+      // read 2, write 2, write 1. Only a guarded write 1 notices.
+      let second: ReturnType<typeof releaseTimedOutWorkflowTerminalRun> | undefined;
+      barrier.beforeRunWrite = () => {
+        expect(getWorkflowRun(run.id)?.status).toBe("running");
+        second = releaseTimedOutWorkflowTerminalRun(run.id, RTX_ENV, busyFetch("cli-agent:twice"));
+      };
 
-      const [first, second] = await Promise.all([
-        releaseStaleWorkflowTerminalRuns(RTX_ENV, fetchImpl),
-        releaseStaleWorkflowTerminalRuns(RTX_ENV, fetchImpl),
-      ]);
+      const first = await releaseTimedOutWorkflowTerminalRun(run.id, RTX_ENV, busyFetch("cli-agent:twice"));
+      barrier.beforeRunWrite = null;
+      expect(second).toBeDefined();
+      const outcomes = [first, await second!];
 
-      expect([...first.released, ...second.released]).toEqual([run.id]);
+      expect(outcomes.map((outcome) => outcome.released)).toEqual([false, true]);
+      expect(first.reason).toBe("changed_concurrently");
       expect(post).toHaveBeenCalledTimes(1);
+      expect(getWorkflowRun(run.id)?.status).toBe("failed");
     });
 
     it("still reaches cleanup when RTX hangs during the timeout release", async () => {

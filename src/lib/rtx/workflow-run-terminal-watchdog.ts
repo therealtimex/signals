@@ -9,7 +9,6 @@ import {
   listActiveContactWebResearchRuns,
   listRunningTerminalAgentWorkflowRuns,
   nextStepIndex,
-  updateWorkflowRun,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
 import type { EnvLike } from "@/lib/rtx/env";
@@ -105,14 +104,15 @@ export async function releaseTimedOutWorkflowTerminalRun(
   }
 
   const completedAt = Math.floor(Date.now() / 1000);
-  const updated = updateWorkflowRun(run.id, {
-    status: "failed",
+  // Only if the run is still as read: another release (another process, or the dispatch-liveness
+  // sweep in the same pass) may have failed it, or the run may have finished, since.
+  const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
     errors: JSON.stringify([TIMEOUT_SUMMARY]),
     result: JSON.stringify({ summary: TIMEOUT_SUMMARY, timedOut: true }),
   });
-  if (!updated || updated.status !== "failed") {
-    return { released: false, runId, reason: "update_failed" };
+  if (!updated) {
+    return { released: false, runId, reason: "changed_concurrently" };
   }
 
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
