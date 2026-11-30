@@ -3,6 +3,8 @@
  * "istanbul" never matched "İstanbul"; it folds to a plain i instead. The dotless ı is unchanged.
  */
 const DOTTED_CAPITAL_I = /\u0130/g;
+/** i + U+0307, what `"İ".toLowerCase()` gives, so text another tool lowercased folds the same. */
+const I_WITH_COMBINING_DOT = /i\u0307/g;
 /** The ʻokina (U+02BB), dropped so "hawaii" finds "Hawaiʻi". */
 const OKINA = /\u02bb/g;
 
@@ -17,7 +19,12 @@ const OKINA = /\u02bb/g;
  * needle and, through the `signals_casefold` SQL function, the stored name and slug.
  */
 export function foldForSearch(value: string): string {
-  return value.normalize("NFC").replace(DOTTED_CAPITAL_I, "i").toLowerCase().replace(OKINA, "");
+  return value
+    .normalize("NFC")
+    .replace(DOTTED_CAPITAL_I, "i")
+    .toLowerCase()
+    .replace(I_WITH_COMBINING_DOT, "i")
+    .replace(OKINA, "");
 }
 
 /** The SQL name `foldForSearch` is registered under on the app's SQLite connection (`client.ts`). */

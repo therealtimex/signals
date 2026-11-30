@@ -79,9 +79,7 @@ function foldLatinLetters(raw: string): string {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter)
-    // The ʻokina (U+02BB) is part of the word: "Kaʻiulani" keys as "kaiulani", not "ka iulani".
-    .replace(/\u02bb/g, "");
+    .replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter);
 }
 
 /**

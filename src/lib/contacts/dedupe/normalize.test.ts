@@ -71,10 +71,13 @@ describe("personNameKey", () => {
 });
 
 describe("the ʻokina (U+02BB)", () => {
-  it("is dropped from the name keys instead of splitting the word", () => {
-    expect(normalizePersonName("Kaʻiulani Kahananui")).toBe("kaiulani kahananui");
-    expect(personNameKey("Kaʻiulani Kahananui")).toBe(personNameKey("Kaiulani Kahananui"));
-    expect(exactPersonNameKey("Kaʻiulani Kahananui")).toBe(exactPersonNameKey("Kaiulani Kahananui"));
+  // Like an apostrophe, it separates the parts of the name in both keys, so "Kaʻiulani" still
+  // matches the usual ASCII spelling "Ka'iulani" (and ‘ ’ ʼ). Only the search fold drops it.
+  it("keys the same as an apostrophe in both name keys", () => {
+    for (const spelling of ["Ka'iulani Lee", "Ka\u2018iulani Lee", "Ka\u2019iulani Lee", "Ka\u02bciulani Lee"]) {
+      expect(personNameKey("Kaʻiulani Lee")).toBe(personNameKey(spelling));
+      expect(exactPersonNameKey("Kaʻiulani Lee")).toBe(exactPersonNameKey(spelling));
+    }
   });
 });
 

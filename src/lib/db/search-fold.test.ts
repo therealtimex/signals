@@ -6,6 +6,8 @@ describe("foldForSearch", () => {
     expect(foldForSearch("İstanbul")).toBe("istanbul");
     expect(foldForSearch("İstanbul")).toBe("istanbul");
     expect(foldForSearch("İSTANBUL")).toBe(foldForSearch("Istanbul"));
+    // Already lowercased elsewhere: "İ".toLowerCase() is i + U+0307.
+    expect(foldForSearch("i\u0307stanbul")).toBe("istanbul");
   });
 
   it("drops the ʻokina", () => {

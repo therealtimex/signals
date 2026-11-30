@@ -155,6 +155,7 @@ describe("agent-tool query filters (#583)", () => {
       ["istanbul", "İstanbul founders"],
       ["İSTANBUL", "istanbul founders"],
       ["I\u0307stanbul", "Istanbul founders"],
+      ["İstanbul", "i\u0307stanbul founders"],
       // The ʻokina (U+02BB) is dropped, so a search typed without it still finds the name.
       ["hawaii", "Hawaiʻi builders"],
       ["hawaiʻi", "Hawaii builders"],
