@@ -7,6 +7,7 @@ import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { queryWorkflowsSchema } from "@/lib/agent-tools/schemas";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { workflowRuns } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 // #583.3: a filter on query_workflows / query_niches either narrows the answer or is refused. It is
@@ -60,6 +61,19 @@ describe("agent-tool query filters (#583)", () => {
       await expect(
         ok("query_workflows", { runId: completed.id, status: "failed" }),
       ).resolves.toMatchObject({ total: 0, runs: [] });
+    });
+
+    it("filters by every workflow type the database stores, persona runs included", async () => {
+      expect([...queryWorkflowsSchema.shape.workflowType.unwrap().options].sort()).toEqual(
+        [...workflowRuns.workflowType.enumValues].sort(),
+      );
+      runs();
+      const persona = createWorkflowRun({ workflowType: "persona", status: "completed", trigger: "template" });
+
+      const result = await ok("query_workflows", { workflowType: "persona" });
+
+      expect(result.total).toBe(1);
+      expect(result.runs).toEqual([expect.objectContaining({ id: persona.id, type: "persona" })]);
     });
 
     it("still lists every run without filters", async () => {

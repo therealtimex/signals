@@ -1540,7 +1540,8 @@
                               "sequence",
                               "agent",
                               "simulate",
-                              "calibrate"
+                              "calibrate",
+                              "persona"
                             ]
                           },
                           "status": {
