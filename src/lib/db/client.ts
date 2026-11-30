@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import Database from "better-sqlite3";
 import * as schema from "./schema";
+import { foldForSearch, SEARCH_FOLD_SQL_FUNCTION } from "./search-fold";
 
 // A Dev instance (SIGNALS_INSTANCE=dev) must never open the canonical ~/.signals database
 // (ADR-541-5): refuse before the data directory is created or SQLite is opened.
@@ -29,6 +30,10 @@ const sqlite = new Database(dbPath);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 sqlite.pragma("busy_timeout = 10000");
+// Unicode-aware case-insensitive search (`query_niches`), which SQLite's ASCII-only LIKE lacks.
+sqlite.function(SEARCH_FOLD_SQL_FUNCTION, { deterministic: true }, (value: unknown) =>
+  typeof value === "string" ? foldForSearch(value) : value,
+);
 
 let migrationsApplied = false;
 function applyMigrationsOnce(): void {

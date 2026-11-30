@@ -129,6 +129,24 @@ describe("agent-tool query filters (#583)", () => {
       expect(result.niches).toEqual([expect.objectContaining({ id: event.id, slug: event.slug })]);
     });
 
+    // Case-insensitive beyond ASCII (SQLite's own LIKE folds only A-Z), and in either Unicode
+    // normalization form, since macOS input often arrives decomposed.
+    it.each([
+      ["CAFÉ", "Café owners"],
+      ["café", "CAFÉ OWNERS"],
+      ["đinh", "Đinh family office"],
+      ["ĐINH", "đinh family office"],
+      ["cafe\u0301", "Café owners"],
+    ])("matches search %j against %j case-insensitively", async (search, name) => {
+      niches();
+      const wanted = upsertNiche({ name, scope: "shared" });
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(1);
+      expect(result.niches).toEqual([expect.objectContaining({ id: wanted.id })]);
+    });
+
     // search is a literal substring: LIKE's wildcards and the escape character match themselves.
     it.each([
       ["%", "50% growth club"],

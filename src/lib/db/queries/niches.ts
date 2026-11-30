@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
+import { foldForSearch, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
 
 export type NicheWithMemberCount = Niche & { memberCount: number };
@@ -37,12 +38,13 @@ export function listNiches(opts?: {
   if (search) {
     // The name, or the slug a caller may know the niche by (#583). `search` is a literal
     // substring: `%`, `_` and the escape character are escaped, so they match only themselves.
-    // SQLite LIKE is ASCII case-insensitive.
-    const pattern = `%${escapeLikePattern(search)}%`;
+    // Both sides are folded in JS (`foldForSearch`), because SQLite's LIKE folds only ASCII.
+    const pattern = `%${escapeLikePattern(foldForSearch(search))}%`;
+    const fold = sql.raw(SEARCH_FOLD_SQL_FUNCTION);
     conditions.push(
       or(
-        sql`${niches.name} LIKE ${pattern} ESCAPE '\\'`,
-        sql`${niches.slug} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${fold}(${niches.name}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`${fold}(${niches.slug}) LIKE ${pattern} ESCAPE '\\'`,
       )!,
     );
   }
