@@ -8,14 +8,23 @@
  * first). Retrying is safe: once one connection has switched the file, the others find it in WAL
  * and the pragma no longer needs the lock.
  *
+ * The deadline covers the whole call. A held lock can also make SQLite run the busy handler, which
+ * then blocks one attempt for the full `busy_timeout`; each attempt's busy wait and each backoff
+ * sleep are therefore cut to the time left, and the connection's own `busy_timeout` is restored.
+ *
  * Self-contained (no imports) so that scripts can load it directly with Node's type stripping.
  */
 
-type PragmaConnection = { pragma(source: string): unknown };
+type PragmaConnection = { pragma(source: string, options?: { simple?: boolean }): unknown };
 
 const sleepSync = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
+
+function readBusyTimeoutMs(connection: PragmaConnection): number {
+  const value = connection.pragma("busy_timeout", { simple: true });
+  return typeof value === "number" && value > 0 ? value : 0;
+}
 
 export function enableWalJournalMode(
   connection: PragmaConnection,
@@ -23,14 +32,22 @@ export function enableWalJournalMode(
 ): void {
   const { timeoutMs = 10_000, sleep = sleepSync, now = Date.now } = options;
   const deadline = now() + timeoutMs;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      connection.pragma("journal_mode = WAL");
-      return;
-    } catch (error) {
-      const busy = (error as { code?: unknown } | null)?.code === "SQLITE_BUSY";
-      if (!busy || now() >= deadline) throw error;
-      sleep(Math.min(5 * 2 ** attempt, 100));
+  const configuredBusyMs = readBusyTimeoutMs(connection);
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const attemptBusyMs = Math.max(0, Math.min(configuredBusyMs, Math.ceil(deadline - now())));
+      connection.pragma(`busy_timeout = ${attemptBusyMs}`);
+      try {
+        connection.pragma("journal_mode = WAL");
+        return;
+      } catch (error) {
+        const busy = (error as { code?: unknown } | null)?.code === "SQLITE_BUSY";
+        const remainingMs = deadline - now();
+        if (!busy || remainingMs <= 0) throw error;
+        sleep(Math.min(5 * 2 ** attempt, remainingMs));
+      }
     }
+  } finally {
+    connection.pragma(`busy_timeout = ${configuredBusyMs}`);
   }
 }
