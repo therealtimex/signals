@@ -488,7 +488,10 @@
                                   "type": "string"
                                 },
                                 "label": {
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "isPrimary": {
                                   "type": "boolean"
@@ -519,13 +522,22 @@
                                   "type": "string"
                                 },
                                 "title": {
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "startedAt": {
-                                  "type": "number"
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
                                 },
                                 "endedAt": {
-                                  "type": "number"
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
                                 },
                                 "isCurrent": {
                                   "type": "boolean"
@@ -707,7 +719,10 @@
                                   "type": "string"
                                 },
                                 "label": {
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "isPrimary": {
                                   "type": "boolean"
@@ -738,13 +753,22 @@
                                   "type": "string"
                                 },
                                 "title": {
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "startedAt": {
-                                  "type": "number"
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
                                 },
                                 "endedAt": {
-                                  "type": "number"
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
                                 },
                                 "isCurrent": {
                                   "type": "boolean"
@@ -783,22 +807,30 @@
                             ]
                           },
                           "relationshipGoal": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "follow_back",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
-                              "partnership"
+                              "partnership",
+                              null
                             ]
                           },
                           "relationshipGoalStatus": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "not_started",
                               "in_progress",
                               "achieved",
-                              "paused"
+                              "paused",
+                              null
                             ]
                           },
                           "tags": {
@@ -859,19 +891,31 @@
                                   ]
                                 },
                                 "fitProduct": {
-                                  "type": "string",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "description": "Product slug the contact fits (e.g. from the workspace PRODUCTS.md); free-form, not validated, up to 120 characters."
                                 },
                                 "fitConfidence": {
-                                  "type": "number",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
                                   "description": "Scorer confidence, 0–1 (same scale as persona confidence)."
                                 },
                                 "fitRationale": {
-                                  "type": "string",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "description": "Why the contact fits, up to 2,000 characters."
                                 },
                                 "fitScoreVersion": {
-                                  "type": "string",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "description": "Scoring-rubric version, up to 64 characters; overrides the batch-level fitScoreVersion for this row. Omitted, the row inherits the batch-level version; null clears it."
                                 }
                               },
@@ -1004,14 +1048,23 @@
                                   "type": "string"
                                 },
                                 "title": {
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "startedAt": {
-                                  "type": "number",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
                                   "description": "UTC Unix seconds; omit when the profile date is too vague to normalize"
                                 },
                                 "endedAt": {
-                                  "type": "number",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
                                   "description": "UTC Unix seconds; omit for current roles or vague profile dates"
                                 },
                                 "isCurrent": {
@@ -2594,7 +2647,10 @@
                             "description": "Link the goal to this niche (a `targets` edge, goal → niche). A goal targets at most one niche: a different nicheId replaces the link, null removes it. The link does not change how progress is counted."
                           },
                           "eventId": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "description": "Link the goal to this event (a `targets` edge, goal → event). A goal targets at most one event, separately from its niche: a different eventId replaces the link, null removes it. The link does not change how progress is counted."
                           },
                           "launchId": {
@@ -3011,25 +3067,46 @@
                             ]
                           },
                           "domain": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "website": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "description": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "location": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "avatarUrl": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "industry": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "companySize": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "1-10",
                               "11-50",
@@ -3038,7 +3115,8 @@
                               "501-1000",
                               "1001-5000",
                               "5001-10000",
-                              "10001+"
+                              "10001+",
+                              null
                             ]
                           },
                           "tags": {
@@ -3048,17 +3126,24 @@
                             }
                           },
                           "ownerContactId": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "accountStage": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "prospect",
                               "engaged",
                               "qualified",
                               "opportunity",
                               "customer",
-                              "advocate"
+                              "advocate",
+                              null
                             ]
                           },
                           "workflowRunId": {
@@ -3105,25 +3190,46 @@
                             ]
                           },
                           "domain": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "website": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "description": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "location": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "avatarUrl": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "industry": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "companySize": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "1-10",
                               "11-50",
@@ -3132,7 +3238,8 @@
                               "501-1000",
                               "1001-5000",
                               "5001-10000",
-                              "10001+"
+                              "10001+",
+                              null
                             ]
                           },
                           "tags": {
@@ -3142,17 +3249,24 @@
                             }
                           },
                           "ownerContactId": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "accountStage": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "prospect",
                               "engaged",
                               "qualified",
                               "opportunity",
                               "customer",
-                              "advocate"
+                              "advocate",
+                              null
                             ]
                           },
                           "orgId": {
@@ -3297,13 +3411,19 @@
                             "type": "string"
                           },
                           "title": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "isCurrent": {
                             "type": "boolean"
                           },
                           "startedAt": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -3588,7 +3708,10 @@
                             "type": "string"
                           },
                           "contactId": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "activityType": {
                             "type": "string",
@@ -3617,10 +3740,16 @@
                             "type": "string"
                           },
                           "summary": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "whyItMatters": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "recommendedAction": {
                             "type": "object",
@@ -3629,13 +3758,19 @@
                             }
                           },
                           "url": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "occurredAt": {
                             "type": "number"
                           },
                           "workflowRunId": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "dedupeKey": {
                             "type": "string"
@@ -4209,32 +4344,51 @@
                             "description": "Required to create an event."
                           },
                           "startsAt": {
-                            "type": "number",
+                            "type": [
+                              "number",
+                              "null"
+                            ],
                             "description": "Unix seconds; null clears it."
                           },
                           "endsAt": {
-                            "type": "number",
+                            "type": [
+                              "number",
+                              "null"
+                            ],
                             "description": "Unix seconds; null clears it. Must not be before startsAt. Without it the event counts as live for 24 hours from startsAt."
                           },
                           "timezone": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "description": "IANA zone for display, e.g. \"America/Los_Angeles\"."
                           },
                           "venue": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "description": "Free text, e.g. \"Fort Mason, San Francisco\" or \"Online\"."
                           },
                           "provider": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "enum": [
                               "luma",
                               "eventbrite",
                               "meetup",
-                              "other"
+                              "other",
+                              null
                             ]
                           },
                           "sourceUrl": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "description": "The event page (http or https). Normalized: scheme and host lower-cased; fragment, trailing slash and utm_* parameters dropped. One event per URL: a URL another event holds is refused."
                           },
                           "status": {
@@ -4246,7 +4400,10 @@
                             "description": "Defaults to active. Reported beside the phase, which comes from the dates."
                           },
                           "description": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "scope": {
                             "type": "string",
@@ -4611,7 +4768,10 @@
                                     }
                                   },
                                   "voiceProfile": {
-                                    "type": "object",
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
                                     "properties": {
                                       "id": {
                                         "type": "string"
