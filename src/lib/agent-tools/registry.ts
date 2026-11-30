@@ -911,7 +911,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_events: {
     name: "query_events",
     description:
-      "List events newest first, each with its phase, status, organizers (orgs with an organized edge) and member counts per role (shared edges only unless includeLocalOnly, as for the events themselves). Filter by exact id, search (name or venue), phase, provider or status.",
+      "List events newest first, each with its phase, status, organizers (orgs with an organized edge) and member counts per role (shared edges only unless includeLocalOnly, as for the events themselves). Filter by exact id, search (name or venue), phase, provider or status. Private (local_only) events excluded unless includeLocalOnly is true.",
     category: "graph",
     schema: queryEventsSchema,
     parameters: zodToParameters(queryEventsSchema),
@@ -920,7 +920,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_event_members: {
     name: "query_event_members",
     description:
-      "List an event's members in one call: one row per contact or org with every role it holds (registered_for, attended, spoke_at, judged; sponsored, organized), strongest role first, then by name. Filter by roles and memberType. orgId + employment answers \"people at the event who work or worked at org Y\": current = a current employment at the org or a legacy works_at edge; past = an ended employment there and no current one; any = either (default). Each such contact carries its employmentAtOrg. Paged like query_contacts (page, pageSize ≤ 100, total). local_only role edges, employments and works_at edges are left out unless includeLocalOnly, and the event's roleCounts use the same filter.",
+      "List an event's members in one call: one row per contact or org with every role it holds (registered_for, attended, spoke_at, judged; sponsored, organized), strongest role first, then by name. Filter by roles and memberType. orgId + employment answers \"people at the event who work or worked at org Y\": current = a current employment at the org or a legacy works_at edge; past = an ended employment there and no current one; any = either (default). Each such contact carries its employmentAtOrg. Paged like query_contacts (page, pageSize ≤ 100, total). local_only role edges, employments and works_at edges are left out unless includeLocalOnly, and the event's roleCounts use the same filter. A local_only event is NOT_FOUND unless includeLocalOnly, as in query_events.",
     category: "graph",
     schema: queryEventMembersSchema,
     parameters: zodToParameters(queryEventMembersSchema),

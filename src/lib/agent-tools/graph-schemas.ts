@@ -6,6 +6,12 @@ import {
   orgTypeSchema,
   orgUpdateFieldsSchema,
 } from "@/lib/orgs/schemas";
+import {
+  EVENT_PHASES,
+  EVENT_PROVIDERS,
+  EVENT_ROLES,
+  EVENT_STATUSES,
+} from "@/lib/db/schema";
 
 const graphNodeType = z.enum([
   "contact",
@@ -241,16 +247,15 @@ export const upsertNicheSchema = z.object({
 
 // --- Events (#564) ---
 
-const EVENT_PROVIDER_VALUES = ["luma", "eventbrite", "meetup", "other"] as const;
-const eventProvider = z.enum(EVENT_PROVIDER_VALUES, {
+// The value lists live beside the table in `@/lib/db/schema`, so adding a role or provider is one edit.
+const eventProvider = z.enum(EVENT_PROVIDERS, {
   errorMap: () => ({
-    message: `provider must be one of ${EVENT_PROVIDER_VALUES.join(", ")}; use "other" for any other listing site.`,
+    message: `provider must be one of ${EVENT_PROVIDERS.join(", ")}; use "other" for any other listing site.`,
   }),
 });
-const eventPhase = z.enum(["unscheduled", "upcoming", "live", "past"]);
-const eventContactRole = z.enum(["registered_for", "attended", "spoke_at", "judged"]);
-const eventRole = z.enum(["registered_for", "attended", "spoke_at", "judged", "sponsored", "organized"]);
-export const EVENT_CONTACT_ROLE_VALUES = eventContactRole.options;
+const eventPhase = z.enum(EVENT_PHASES);
+const eventStatus = z.enum(EVENT_STATUSES);
+const eventRole = z.enum(EVENT_ROLES);
 
 export const upsertEventSchema = z.object({
   id: z.string().min(1).optional().describe("Update this event. Without it, an event with the same sourceUrl is updated, else one is created."),
@@ -265,7 +270,7 @@ export const upsertEventSchema = z.object({
   sourceUrl: z.string().nullable().optional().describe(
     "The event page (http or https). Normalized: scheme and host lower-cased; fragment, trailing slash and utm_* parameters dropped. One event per URL: a URL another event holds is refused.",
   ),
-  status: z.enum(["active", "cancelled"]).optional().describe("Defaults to active. Reported beside the phase, which comes from the dates."),
+  status: eventStatus.optional().describe("Defaults to active. Reported beside the phase, which comes from the dates."),
   description: z.string().nullable().optional(),
   scope: z.enum(["shared", "local_only"]).optional(),
   metadata: z.record(z.unknown()).optional(),
@@ -278,7 +283,7 @@ export const queryEventsSchema = z.object({
     "unscheduled = no startsAt; upcoming = before startsAt; live = from startsAt until endsAt (or 24 h); past = after.",
   ),
   provider: eventProvider.optional(),
-  status: z.enum(["active", "cancelled"]).optional(),
+  status: eventStatus.optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional(),
@@ -297,7 +302,7 @@ export const queryEventMembersSchema = z.object({
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional().describe(
-    "Include local_only role edges, and with orgId local_only employments and works_at edges. Default false, as in list_org_contacts. The event's roleCounts follow the same filter.",
+    "Include local_only role edges, and with orgId local_only employments and works_at edges. Default false, as in list_org_contacts. The event's roleCounts follow the same filter. Required to read a local_only event at all.",
   ),
 }).strict();
 

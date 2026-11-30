@@ -1,7 +1,7 @@
-import { listEvents, type EventPhase } from "@/lib/db/queries/events";
+import { EVENT_PHASES, listEvents, type EventPhase } from "@/lib/db/queries/events";
 import { EventsListClient } from "./events-list-client";
 
-const PHASES: EventPhase[] = ["upcoming", "live", "past", "unscheduled"];
+const PHASES: readonly EventPhase[] = EVENT_PHASES;
 
 export default async function EventsPage({
   searchParams,

@@ -7,6 +7,10 @@ import {
   events,
   graphEdges,
   orgs,
+  EVENT_CONTACT_ROLES,
+  EVENT_ORG_ROLES,
+  EVENT_PHASES,
+  EVENT_ROLES,
   type EVENT_PROVIDERS,
   type EVENT_STATUSES,
 } from "@/lib/db/schema";
@@ -23,9 +27,7 @@ export type EventRow = typeof events.$inferSelect;
 export type EventProvider = (typeof EVENT_PROVIDERS)[number];
 export type EventStatus = (typeof EVENT_STATUSES)[number];
 
-export const EVENT_CONTACT_ROLES = ["registered_for", "attended", "spoke_at", "judged"] as const;
-export const EVENT_ORG_ROLES = ["sponsored", "organized"] as const;
-export const EVENT_ROLES = [...EVENT_CONTACT_ROLES, ...EVENT_ORG_ROLES] as const;
+export { EVENT_CONTACT_ROLES, EVENT_ORG_ROLES, EVENT_ROLES, EVENT_PHASES };
 export type EventContactRole = (typeof EVENT_CONTACT_ROLES)[number];
 export type EventOrgRole = (typeof EVENT_ORG_ROLES)[number];
 export type EventRole = (typeof EVENT_ROLES)[number];
@@ -61,7 +63,7 @@ export class EventValidationError extends Error {
 
 // --- Phase ------------------------------------------------------------------------------------
 
-export type EventPhase = "unscheduled" | "upcoming" | "live" | "past";
+export type EventPhase = (typeof EVENT_PHASES)[number];
 
 /** How long an event without an end time counts as live after it starts. */
 export const EVENT_DEFAULT_LIVE_SECONDS = 24 * 60 * 60;

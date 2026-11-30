@@ -619,6 +619,13 @@ export async function handleQueryEvents(input: z.infer<typeof queryEventsSchema>
 export async function handleQueryEventMembers(input: z.infer<typeof queryEventMembersSchema>) {
   const event = getEventById(input.eventId);
   if (!event) throw new AgentToolError("NOT_FOUND", `Event ${input.eventId} not found.`);
+  // A local_only event is hidden from query_events unless includeLocalOnly; the same holds here.
+  if (event.scope === "local_only" && !input.includeLocalOnly) {
+    throw new AgentToolError(
+      "NOT_FOUND",
+      `Event ${input.eventId} not found among shared events; it is local_only, so pass includeLocalOnly: true.`,
+    );
+  }
   if (input.employment && !input.orgId) {
     throw new AgentToolError("VALIDATION_ERROR", "employment filters by the employment at orgId; pass orgId with it.");
   }

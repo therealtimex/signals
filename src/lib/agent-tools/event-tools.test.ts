@@ -8,6 +8,8 @@ import { createOrg } from "@/lib/db/queries/orgs";
 import { upsertEvent } from "@/lib/db/queries/events";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { getContactArppSchema } from "@/lib/agent-tools/schemas";
+import { queryEventMembersSchema, queryEventsSchema } from "@/lib/agent-tools/graph-schemas";
+import { EVENT_PHASES, EVENT_PROVIDERS, EVENT_ROLES, EVENT_STATUSES } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 // #564 acceptance: an agent can create an event, link contacts and orgs to it with typed edges, and
@@ -30,10 +32,12 @@ async function ok(tool: string, input: object) {
   return body.result;
 }
 
-async function fails(tool: string, input: object, code: string) {
-  const { body } = await invoke(tool, input);
+/** An error response: the HTTP status and the error code are both part of the contract. */
+async function fails(tool: string, input: object, code: string, status: number) {
+  const { status: actual, body } = await invoke(tool, input);
   expect(body.success, JSON.stringify(body)).toBe(false);
   expect(body.code, JSON.stringify(body)).toBe(code);
+  expect(actual, `${tool} ${code}: ${JSON.stringify(body)}`).toBe(status);
   return body as { error: string };
 }
 
@@ -84,20 +88,20 @@ describe("event agent tools (#564)", () => {
       expect(again).toMatchObject({ id: first.id, created: false, name: "Summit 2026" });
 
       const other = await ok("upsert_event", { name: "Other" });
-      const refused = await fails("upsert_event", { id: other.id, sourceUrl: "https://lu.ma/summit" }, "VALIDATION_ERROR");
+      const refused = await fails("upsert_event", { id: other.id, sourceUrl: "https://lu.ma/summit" }, "VALIDATION_ERROR", 400);
       expect(refused.error).toContain(first.id);
     });
 
     it("refuses an unknown provider, naming the allowed values and 'other'", async () => {
-      const refused = await fails("upsert_event", { name: "Summit", provider: "tito" }, "VALIDATION_ERROR");
+      const refused = await fails("upsert_event", { name: "Summit", provider: "tito" }, "VALIDATION_ERROR", 400);
       // Schema errors carry the field's message in details.fieldErrors, as for every tool.
       expect(JSON.stringify(refused)).toContain('provider must be one of luma, eventbrite, meetup, other; use \\"other\\"');
     });
 
     it("refuses an end before the start, and an unknown id", async () => {
-      await fails("upsert_event", { name: "Summit", startsAt: 100, endsAt: 99 }, "VALIDATION_ERROR");
-      await fails("upsert_event", { id: "no-such-event", name: "X" }, "NOT_FOUND");
-      await fails("upsert_event", {}, "VALIDATION_ERROR");
+      await fails("upsert_event", { name: "Summit", startsAt: 100, endsAt: 99 }, "VALIDATION_ERROR", 400);
+      await fails("upsert_event", { id: "no-such-event", name: "X" }, "NOT_FOUND", 404);
+      await fails("upsert_event", {}, "VALIDATION_ERROR", 400);
     });
   });
 
@@ -109,6 +113,7 @@ describe("event agent tools (#564)", () => {
         "upsert_edge",
         { srcType: "event", srcId: event.id, dstType: "contact", dstId: ann.id, edgeType: "attended" },
         "VALIDATION_ERROR",
+        400,
       );
       expect(refused.error).toMatch(/No edge starts at an event/);
     });
@@ -126,7 +131,7 @@ describe("event agent tools (#564)", () => {
           : srcType === "org"
             ? createOrg({ name: "Acme", source: "test" }).id
             : upsertNiche({ name: "Cohort" }).id;
-      const refused = await fails("upsert_edge", { srcType, srcId, dstType: "event", dstId: event.id, edgeType }, "VALIDATION_ERROR");
+      const refused = await fails("upsert_edge", { srcType, srcId, dstType: "event", dstId: event.id, edgeType }, "VALIDATION_ERROR", 400);
       expect(refused.error).toMatch(message);
     });
 
@@ -140,6 +145,7 @@ describe("event agent tools (#564)", () => {
         "upsert_edge",
         { srcType: "goal", srcId: goal.id, dstType: "event", dstId: second.id, edgeType: "targets" },
         "CONFLICT",
+        409,
       );
       expect(refused.error).toMatch(/already targets another event/);
       expect((await ok("query_goals", {})).goals[0]).toMatchObject({ id: goal.id, eventIds: [first.id], nicheIds: [] });
@@ -167,7 +173,7 @@ describe("event agent tools (#564)", () => {
         eventIds: [second.id],
       });
       expect(await ok("upsert_goal", { id: goal.id, eventId: null })).toMatchObject({ nicheIds: [niche.id], eventIds: [] });
-      await fails("upsert_goal", { id: goal.id, eventId: "no-such-event" }, "NOT_FOUND");
+      await fails("upsert_goal", { id: goal.id, eventId: "no-such-event" }, "NOT_FOUND", 404);
     });
   });
 
@@ -191,9 +197,9 @@ describe("event agent tools (#564)", () => {
     expect(await names("past")).toEqual(["Was at Acme"]);
     expect(await names()).toEqual(["Now at Acme", "Was at Acme"]);
 
-    await fails("query_event_members", { eventId: event.id, employment: "current" }, "VALIDATION_ERROR");
-    await fails("query_event_members", { eventId: event.id, orgId: acme.id, memberType: "org" }, "VALIDATION_ERROR");
-    await fails("query_event_members", { eventId: "no-such-event" }, "NOT_FOUND");
+    await fails("query_event_members", { eventId: event.id, employment: "current" }, "VALIDATION_ERROR", 400);
+    await fails("query_event_members", { eventId: event.id, orgId: acme.id, memberType: "org" }, "VALIDATION_ERROR", 400);
+    await fails("query_event_members", { eventId: "no-such-event" }, "NOT_FOUND", 404);
   });
 
   it("delete_event removes the event and its links, and says so", async () => {
@@ -204,7 +210,7 @@ describe("event agent tools (#564)", () => {
     expect(await ok("delete_event", { id: event.id })).toMatchObject({ deleted: true, edgesRemoved: 1 });
     expect(await ok("query_events", { id: event.id })).toMatchObject({ total: 0 });
     expect(await ok("get_contact", { contactId: ann.id })).toMatchObject({ events: [], eventsTotal: 0 });
-    await fails("delete_event", { id: event.id }, "NOT_FOUND");
+    await fails("delete_event", { id: event.id }, "NOT_FOUND", 404);
   });
 
   it("get_contact lists at most 50 events, newest first, with the full count", async () => {
@@ -243,6 +249,27 @@ describe("event agent tools (#564)", () => {
     expect(annAll.events).toHaveLength(2);
     // get_contact_arpp derives from get_contact's schema but doesn't list events, so it doesn't take the flag.
     expect(Object.keys(getContactArppSchema.shape)).not.toContain("includeLocalOnly");
+  });
+
+  it("treats a local_only event like query_events does: query_event_members needs includeLocalOnly", async () => {
+    const privateEvent = upsertEvent({ name: "Private", scope: "local_only" }).event;
+    const ann = createContact({ name: "Ann" });
+    upsertGraphEdge({ srcType: "contact", srcId: ann.id, dstType: "event", dstId: privateEvent.id, edgeType: "attended", scope: "local_only" });
+
+    expect(await ok("query_events", { id: privateEvent.id })).toMatchObject({ total: 0 });
+    const hidden = await fails("query_event_members", { eventId: privateEvent.id }, "NOT_FOUND", 404);
+    expect(hidden.error).toMatch(/includeLocalOnly/);
+    expect(await ok("query_event_members", { eventId: privateEvent.id, includeLocalOnly: true })).toMatchObject({
+      total: 1,
+      event: { id: privateEvent.id, scope: "local_only", roleCounts: expect.objectContaining({ attended: 1 }) },
+    });
+  });
+
+  it("takes its role, phase, provider and status values from the lists beside the events table", () => {
+    expect(queryEventMembersSchema.shape.roles.unwrap().element.options).toEqual([...EVENT_ROLES]);
+    expect(queryEventsSchema.shape.phase.unwrap().options).toEqual([...EVENT_PHASES]);
+    expect(queryEventsSchema.shape.provider.unwrap().options).toEqual([...EVENT_PROVIDERS]);
+    expect(queryEventsSchema.shape.status.unwrap().options).toEqual([...EVENT_STATUSES]);
   });
 
   it("query_graph walks from a contact to its events", async () => {

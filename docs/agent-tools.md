@@ -396,7 +396,8 @@ was added. There's no agent-tool for removing aliases yet.
 - **Private records.** Like `list_org_contacts`, the event tools read only `shared` records unless
   `includeLocalOnly: true`: `query_events` the events and the role edges behind `roleCounts` and
   `organizers`; `query_event_members` the role edges, and with `orgId` the employments and
-  `works_at` edges (its `event.roleCounts` use the same filter, so they match `total`);
+  `works_at` edges (its `event.roleCounts` use the same filter, so they match `total`), and a
+  `local_only` event itself is `NOT_FOUND`, as `query_events { id }` returns nothing for it;
   `get_contact` the events and roles behind `events` and `eventsTotal`.
 - **Merges and archives.** Merging contacts or orgs moves their event roles to the survivor (an
   exact duplicate role is dropped). Archiving a contact deletes all its edges, event roles

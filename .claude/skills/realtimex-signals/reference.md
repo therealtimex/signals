@@ -57,7 +57,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `upsert_goal` | Create/update a goal; natural-key retry-safe; optional `nicheId` / `eventId` / `launchId` links |
 | `upsert_event` | Create/update an event (#564); without `id`, matches by normalized `sourceUrl`; `provider` luma \| eventbrite \| meetup \| other |
 | `query_events` | List events with `phase`, `status`, `organizers`, member counts per role |
-| `query_event_members` | One call for an event's members and their roles; `orgId` + `employment` (`current` \| `past` \| `any`) = people at the event who work/worked at that org; `includeLocalOnly` adds private roles |
+| `query_event_members` | One call for an event's members and their roles; `orgId` + `employment` (`current` \| `past` \| `any`) = people at the event who work/worked at that org; `includeLocalOnly` adds private roles and is needed for a private event |
 | `delete_event` | Delete an event and all its links (roles, goal targets); irreversible |
 | `create_task` | Follow-up task |
 | `create_simulation_run` | Wind Tunnel: create + start a simulation run for a variant |

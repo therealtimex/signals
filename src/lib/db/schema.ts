@@ -1294,6 +1294,12 @@ export const niches = sqliteTable("niches", {
 export const EVENT_PROVIDERS = ["luma", "eventbrite", "meetup", "other"] as const;
 /** Operator facts the dates can't tell. The phase (upcoming/live/past) is derived on read. */
 export const EVENT_STATUSES = ["active", "cancelled"] as const;
+/** Derived on read from the dates (see `eventPhase`), never stored. */
+export const EVENT_PHASES = ["unscheduled", "upcoming", "live", "past"] as const;
+/** Roles are edges into the event: contact roles, then org roles. One list, read by the tool schemas too. */
+export const EVENT_CONTACT_ROLES = ["registered_for", "attended", "spoke_at", "judged"] as const;
+export const EVENT_ORG_ROLES = ["sponsored", "organized"] as const;
+export const EVENT_ROLES = [...EVENT_CONTACT_ROLES, ...EVENT_ORG_ROLES] as const;
 
 export const events = sqliteTable("events", {
   id: text("id").primaryKey(),
