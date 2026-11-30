@@ -172,6 +172,7 @@ import {
   getNetworkSnowballTargetFromRunConfig,
   releaseNetworkSnowballTargetForRun,
 } from "@/lib/workflows/network-snowball-target";
+import { readTagsString } from "@/lib/agent-tools/update-contact-tags";
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -895,6 +896,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   }
 
   const updates: Record<string, unknown> = {};
+  const warnings: string[] = [];
   for (const [key, value] of Object.entries(fields)) {
     if (value === undefined) continue;
     if (key === "is_self") {
@@ -904,6 +906,12 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     if (key === "tags" && Array.isArray(value)) {
       // Stored as a JSON string array, the same shape the string form has always carried.
       updates.tags = JSON.stringify([...new Set(value as string[])]);
+      continue;
+    }
+    if (key === "tags" && typeof value === "string") {
+      const { tags, warning } = readTagsString(value);
+      updates.tags = JSON.stringify(tags);
+      if (warning) warnings.push(warning);
       continue;
     }
     updates[key] = value;
@@ -926,6 +934,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     relationshipGoalStatus: updated.relationshipGoalStatus,
     enrichmentScore: updated.enrichmentScore,
     message: `Contact "${updated.name}" updated successfully.`,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

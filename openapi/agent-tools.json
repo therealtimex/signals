@@ -798,7 +798,7 @@
                             ]
                           },
                           "tags": {
-                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or the JSON-encoded string of one (\"[\\\"gtm\\\"]\") as before; [] clears. Any other string is a VALIDATION_ERROR.",
+                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or a string. A JSON-encoded array string (\"[\\\"gtm\\\"]\") is stored as the array (entries trimmed; empty and non-string ones dropped; \"[]\" clears), \"\" clears, and any other plain string is stored as one tag, with a warning.",
                             "type": [
                               "array",
                               "string"

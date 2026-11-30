@@ -174,16 +174,81 @@ describe("update_contact tags shape (#583)", () => {
       type: ["array", "string"],
       items: { type: "string", minLength: 1, maxLength: 200 },
     });
-    expect(tags!.description).toContain("JSON-encoded string of one");
+    expect(tags!.description).toContain("plain string is stored as one tag");
   });
 
-  it("leaves a contact's tags untouched when the tags string is malformed", async () => {
-    const contact = createContact({ name: "Kept Tags", tags: JSON.stringify(["keep"]) });
+  // Main accepted any string for tags, so no string may be rejected now (L7); each one is stored
+  // readably instead (#588 review).
+  type UpdateResult = { warnings?: string[] };
+  async function updateTags(contactId: string, tags: string): Promise<UpdateResult> {
+    return (await invokeAgentTool("update_contact", { contactId, tags })) as UpdateResult;
+  }
 
-    await expect(invokeAgentTool("update_contact", { contactId: contact.id, tags: "not json" })).rejects.toThrow(
-      AgentToolError,
+  it("stores a plain string as one tag that query_contacts finds, with a warning", async () => {
+    const contact = createContact({ name: "Plain Tag", tags: JSON.stringify(["old"]) });
+
+    const result = await updateTags(contact.id, " gtm ");
+
+    expect(await tagsOf(contact.id)).toEqual(["gtm"]);
+    expect((await query({ tags: ["gtm"] })).contacts.map((c) => c.id)).toEqual([contact.id]);
+    expect(result.warnings).toEqual([
+      "tags was a plain string, stored as one tag; send an array to set several.",
+    ]);
+  });
+
+  it.each([
+    ["not json", ["not json"]],
+    ['"gtm"', ['"gtm"']],
+    ['{"a":1}', ['{"a":1}']],
+    ["42", ["42"]],
+    ["[not json", ["[not json"]],
+  ])("stores the string %j that isn't a JSON array as one tag", async (tags, stored) => {
+    const contact = createContact({ name: "One Tag" });
+
+    const result = await updateTags(contact.id, tags);
+
+    expect(await tagsOf(contact.id)).toEqual(stored);
+    expect(result.warnings).toEqual([
+      "tags was a plain string, stored as one tag; send an array to set several.",
+    ]);
+  });
+
+  it.each(["", "   "])("clears the tags for the empty string %j", async (tags) => {
+    const contact = createContact({ name: "Clear Tags", tags: JSON.stringify(["old"]) });
+
+    const result = await updateTags(contact.id, tags);
+
+    expect(await tagsOf(contact.id)).toEqual([]);
+    expect((await query({ tags: ["old"] })).total).toBe(0);
+    expect(result.warnings).toEqual(["tags was an empty string, so the contact's tags were cleared; send [] to clear."]);
+  });
+
+  it("drops empty and non-string entries of a JSON array string, with a warning for the non-strings", async () => {
+    const contact = createContact({ name: "Mixed Array" });
+
+    const result = await updateTags(contact.id, '["ok", " ", 3, null, "ok", "x"]');
+
+    expect(await tagsOf(contact.id)).toEqual(["ok", "x"]);
+    expect(result.warnings).toEqual(["tags dropped 2 entries that weren't strings."]);
+  });
+
+  it("adds no length or count limit on the string path", async () => {
+    const contact = createContact({ name: "Long Tags" });
+    const long = "t".repeat(300);
+    const many = Array.from({ length: 120 }, (_, i) => `tag-${i}`);
+
+    expect((await updateTags(contact.id, long)).warnings).toHaveLength(1);
+    expect(await tagsOf(contact.id)).toEqual([long]);
+    expect(await updateTags(contact.id, JSON.stringify([long, ...many]))).not.toHaveProperty("warnings");
+    expect(await tagsOf(contact.id)).toEqual([long, ...many]);
+  });
+
+  it("sends no warnings for a JSON array string or an array", async () => {
+    const contact = createContact({ name: "No Warnings" });
+    expect(await updateTags(contact.id, '["a"]')).not.toHaveProperty("warnings");
+    expect(await invokeAgentTool("update_contact", { contactId: contact.id, tags: ["a"] })).not.toHaveProperty(
+      "warnings",
     );
-    expect(await tagsOf(contact.id)).toEqual(["keep"]);
   });
 
   it.each([
@@ -192,12 +257,6 @@ describe("update_contact tags shape (#583)", () => {
     [["ok", 3], "got an array with a non-string or empty entry"],
     [["ok", "  "], "got an array with a non-string or empty entry"],
     [null, "got null"],
-    ["not json", "got a string that isn't a JSON array of non-empty strings"],
-    ["", "got a string that isn't a JSON array of non-empty strings"],
-    ['"gtm"', "got a string that isn't a JSON array of non-empty strings"],
-    ['{"a":1}', "got a string that isn't a JSON array of non-empty strings"],
-    ['["ok",3]', "got a string that isn't a JSON array of non-empty strings"],
-    ['["ok"," "]', "got a string that isn't a JSON array of non-empty strings"],
   ])("names the accepted shapes for tags %j", async (tags, got) => {
     const contact = createContact({ name: "Bad Tags" });
 

@@ -271,14 +271,6 @@ export const createContactSchema = z.object({
 
 const contactTagArraySchema = z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH));
 
-function parseJsonOrNull(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
 export const updateContactSchema = z.object({
   contactId: z.string().min(1),
   email: z.string().email().optional().or(z.literal("")),
@@ -297,12 +289,12 @@ export const updateContactSchema = z.object({
   tags: z
     .union([
       contactTagArraySchema,
-      // The JSON-encoded form parses to the same array, so both store the same way.
-      z.string().transform(parseJsonOrNull).pipe(contactTagArraySchema),
+      // Any string main accepted; update_contact stores it readably (readTagsString).
+      z.string(),
     ])
     .optional()
     .describe(
-      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or the JSON-encoded string of one ("[\\"gtm\\"]") as before; [] clears. Any other string is a VALIDATION_ERROR.',
+      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or a string. A JSON-encoded array string ("[\\"gtm\\"]") is stored as the array (entries trimmed; empty and non-string ones dropped; "[]" clears), "" clears, and any other plain string is stored as one tag, with a warning.',
     ),
   is_self: z.boolean().optional(),
 });
