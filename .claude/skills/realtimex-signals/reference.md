@@ -84,6 +84,10 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `query_org_identities` | List company social identities |
 | `upsert_org_identity` | Create or update a verified company social identity |
 
+An edge written into a `local_only` event without `scope` gets its edge type's default scope
+(`shared`), so `query_graph` and `query_goals.eventIds` can show that event's id, never its name
+or fields; pass `scope: "local_only"` to keep the link private (the CLI import does).
+
 For an automated PersonaAgentJob, follow the brief exactly: do not call
 `get_persona_evidence` or `upsert_persona`. Submit the final JSON through
 `complete_persona_job`; one validation failure permits one corrected retry.
@@ -94,11 +98,8 @@ Use `get_org` before researching a company. Write only cited facts with `update_
 `workflowRunId` and `fieldSources.<field>.evidenceUrl` during enrichment. Use
 `upsert_org_identity` only for profiles you verified belong to the company. Company domains are
 normalized to lowercase hostnames such as `acme.com`; invalid local or IP hosts are rejected.
-Use `link_contact_to_org`, not `upsert_edge`, for employment. An edge written into a `local_only`
-event without `scope` gets its edge type's default scope (`shared`), so `query_graph` and
-`query_goals.eventIds` can show that event's id, never its name or fields; pass
-`scope: "local_only"` to keep the link private (the CLI import does). Predicted email candidates
-are never contact channels and must not be used for outreach until explicit verification promotes
+Use `link_contact_to_org`, not `upsert_edge`, for employment. Predicted email candidates are
+never contact channels and must not be used for outreach until explicit verification promotes
 them. Catch-all and inconclusive probe results remain uncertain.
 
 ## Wind Tunnel simulation flow

@@ -247,7 +247,9 @@ export const upsertNicheSchema = z.object({
 
 // --- Events (#564) ---
 
-// The value lists live beside the table in `@/lib/db/schema`, so adding a role or provider is one edit.
+// The value lists live beside the table in `@/lib/db/schema`; the tool schemas derive from them.
+// Display maps (`EVENT_ROLE_LABELS`, `EVENT_ROLE_ORDER`, `PROVIDER_LABELS`) and the Go CLI's
+// `eventContactRoles` keep their own lists, so a new role or provider must be added there too.
 const eventProvider = z.enum(EVENT_PROVIDERS, {
   errorMap: () => ({
     message: `provider must be one of ${EVENT_PROVIDERS.join(", ")}; use "other" for any other listing site.`,

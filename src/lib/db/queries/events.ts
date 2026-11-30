@@ -299,8 +299,7 @@ function describeEvent(event: EventRow): string {
  * event with the same normalized `sourceUrl` is updated instead of a duplicate being created.
  * Omitted fields keep their value and `null` clears an optional one. A `sourceUrl` that belongs to
  * another event is refused, never moved or overwritten.
- */
-/**
+ *
  * The sourceUrl lookup and the write run in one IMMEDIATE transaction, so a second writer (another
  * process) waits for this one and then finds the URL taken, instead of racing it to the insert.
  */

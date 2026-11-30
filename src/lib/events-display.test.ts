@@ -12,8 +12,16 @@ import { EVENT_ROLES } from "@/lib/db/queries/events";
 const START = Date.UTC(2027, 2, 4, 17, 0) / 1000;
 
 describe("events display (#564)", () => {
-  it("labels every role", () => {
+  it("labels every role, each with its own label", () => {
     expect(Object.keys(EVENT_ROLE_LABELS).sort()).toEqual([...EVENT_ROLES].sort());
+    expect(EVENT_ROLE_LABELS).toEqual({
+      registered_for: "Registered",
+      attended: "Attended",
+      spoke_at: "Speaker",
+      judged: "Judge",
+      sponsored: "Sponsor",
+      organized: "Organizer",
+    });
   });
 
   it("formats the date in the event's own timezone, with the zone named", () => {
@@ -26,6 +34,19 @@ describe("events display (#564)", () => {
     expect(
       formatEventWhen({ startsAt: START, endsAt: START + 8 * 3600, timezone: "America/Los_Angeles" }),
     ).toBe("Mar 4, 2027, 9:00 AM – 5:00 PM PST");
+  });
+
+  it("names both zones when a same-day event crosses a daylight-saving change (PR #594 review)", () => {
+    // 2027-03-14, Los Angeles: 1:00 AM PST (09:00Z) until 5:00 PM PDT (00:00Z on the 15th).
+    const dstDay = Date.UTC(2027, 2, 14, 9, 0) / 1000;
+    expect(formatEventWhen({ startsAt: dstDay, endsAt: dstDay + 15 * 3600, timezone: "America/Los_Angeles" })).toBe(
+      "Mar 14, 2027, 1:00 AM PST – 5:00 PM PDT",
+    );
+    // 2027-11-07, the change back: 12:30 AM PDT (07:30Z) until 3:00 AM PST (11:00Z).
+    const backDay = Date.UTC(2027, 10, 7, 7, 30) / 1000;
+    expect(formatEventWhen({ startsAt: backDay, endsAt: backDay + 3.5 * 3600, timezone: "America/Los_Angeles" })).toBe(
+      "Nov 7, 2027, 12:30 AM PDT – 3:00 AM PST",
+    );
   });
 
   it("shows both dates when it spans days", () => {
