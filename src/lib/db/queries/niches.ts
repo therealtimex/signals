@@ -1,4 +1,4 @@
-import { and, eq, like, or, desc, count, SQL } from "drizzle-orm";
+import { and, eq, or, desc, count, sql, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
@@ -6,6 +6,11 @@ import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
 
 export type NicheWithMemberCount = Niche & { memberCount: number };
+
+/** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
 
 export function listNiches(opts?: {
   id?: string;
@@ -30,9 +35,16 @@ export function listNiches(opts?: {
   }
   const search = opts?.search?.trim();
   if (search) {
-    // The name, or the slug a caller may know the niche by (#583). SQLite LIKE is ASCII
-    // case-insensitive.
-    conditions.push(or(like(niches.name, `%${search}%`), like(niches.slug, `%${search}%`))!);
+    // The name, or the slug a caller may know the niche by (#583). `search` is a literal
+    // substring: `%`, `_` and the escape character are escaped, so they match only themselves.
+    // SQLite LIKE is ASCII case-insensitive.
+    const pattern = `%${escapeLikePattern(search)}%`;
+    conditions.push(
+      or(
+        sql`${niches.name} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${niches.slug} LIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    );
   }
 
   const where = conditions.length ? and(...conditions) : undefined;

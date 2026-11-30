@@ -129,6 +129,21 @@ describe("agent-tool query filters (#583)", () => {
       expect(result.niches).toEqual([expect.objectContaining({ id: event.id, slug: event.slug })]);
     });
 
+    // search is a literal substring: LIKE's wildcards and the escape character match themselves.
+    it.each([
+      ["%", "50% growth club"],
+      ["_", "dev_ops guild"],
+      ["\\", "back\\slash crew"],
+    ])("treats %j in search as a literal character", async (search, name) => {
+      niches();
+      const literal = upsertNiche({ name, scope: "shared" });
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(1);
+      expect(result.niches).toEqual([expect.objectContaining({ id: literal.id, name })]);
+    });
+
     it("returns nothing when search matches no niche", async () => {
       niches();
       await expect(ok("query_niches", { search: "no-such-niche" })).resolves.toMatchObject({
