@@ -20,11 +20,11 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, and per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown) |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |
 | `create_contact` | New contact (requires `name`; optional `channels[]`, `employments[]`) |
-| `update_contact` | Overwrite fields on existing contact |
+| `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past; clearing `company` ends it without deleting history. An ended stint gets `endedAt` = now unless it had one. Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones) |
 | `upsert_contact_identity` | Create or update a platform identity for a contact; optional `provenance` `{kind: self_declared\|agent_verified\|inferred, sourceUrl?, observedAt?}`. A weaker kind never overwrites a stronger stored one (`provenanceWrite`: `applied` / `kept_existing` / `not_provided`) |
 | `attest_snowball_linkedin_identity` | Verify a LinkedIn identity in the run-bound browser; failures are quarantined automatically |
 | `list_snowball_candidates` | Read quarantined person/company proposals and gate failure reasons |
-| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact). `fieldsUpdated` lists only stored fields; a `title` needs `company` or a current employment, profile fields need a platform identity, and skips come back in `warnings[]` |
+| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact). `fieldsUpdated` lists only stored fields; a field that already has a value is skipped silently. A `title` needs `company` or a current employment and profile fields need a platform identity; those skips come back in `warnings[]`. `get_contact` doesn't return `metadata` |
 | `score_contact_fit` | Write ICP fit for up to 200 contacts per call (`items[]` of `contactId`, `fitScore` 0–100, `fitTier` A/B/C/unknown, optional `fitProduct`, `fitConfidence` 0–1, `fitRationale`, `fitScoreVersion`); one result per row, rescoring overwrites. Use this, not `enrich_contact.metadata`, for fit |
 | `archive_contact` | Archive with `reason` |
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) with a suggested primary |

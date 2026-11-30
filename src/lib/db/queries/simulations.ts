@@ -1,4 +1,5 @@
-import { and, count, desc, eq, inArray, SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, SQL } from "drizzle-orm";
+import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -178,6 +179,7 @@ function contactsForOrgs(orgIds: string[]): string[] {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, orgIds),
+        worksAtLinkedSql,
       ),
     )
     .all()
@@ -207,8 +209,12 @@ function primaryOrgIdForContact(contactId: string): string | undefined {
         eq(graphEdges.srcId, contactId),
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
+        // Only a current employer grounds the agent; a former one is history, not a fallback.
+        worksAtLinkedSql,
       ),
     )
+    // Among several current employers, the most recently seen, then a stable id order.
+    .orderBy(desc(worksAtIsCurrentSql), desc(graphEdges.lastSeenAt), asc(graphEdges.id))
     .get();
   return edge?.orgId;
 }

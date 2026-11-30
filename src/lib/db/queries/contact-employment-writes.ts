@@ -204,42 +204,71 @@ export function syncEmploymentInputs(
   });
 }
 
+/**
+ * Point the contact's current employment at `orgId` without destroying history: a legacy
+ * `company` write ends every other current employment (`isCurrent: false`) and never deletes or
+ * otherwise edits a past row. A current row at the same org is reused; otherwise a new current
+ * row is created, even when a past stint at that org exists.
+ */
 function syncLegacySingleEmployment(
   contactId: string,
   orgId: string,
   title: string | null | undefined,
   source: string,
 ): void {
-  const employments = listContactEmployments(contactId);
-  for (const employment of employments) {
-    if (employment.orgId !== orgId) {
-      deleteContactEmployment(employment.id);
-    }
-  }
+  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
+  const currentAtOrg = current.find((employment) => employment.orgId === orgId);
 
-  const existingAtOrg = employments.find((employment) => employment.orgId === orgId);
-  if (existingAtOrg) {
-    updateContactEmployment(existingAtOrg.id, {
+  db.transaction(() => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const employment of current) {
+      if (employment.orgId !== orgId) {
+        endLegacyEmployment(employment, now);
+      }
+    }
+
+    if (currentAtOrg) {
+      updateContactEmployment(currentAtOrg.id, { title: title ?? null });
+      return;
+    }
+
+    createContactEmployment({
+      contactId,
+      orgId,
       title: title ?? null,
       isCurrent: true,
+      source,
     });
-    return;
-  }
-
-  createContactEmployment({
-    contactId,
-    orgId,
-    title: title ?? null,
-    isCurrent: true,
-    source,
   });
 }
 
-function clearLegacyEmployments(contactId: string): void {
-  const employments = listContactEmployments(contactId);
-  for (const employment of employments) {
-    deleteContactEmployment(employment.id);
-  }
+/** Clearing a legacy `company` ends the current employments; past rows are kept as history. */
+function endCurrentLegacyEmployments(contactId: string): void {
+  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
+  if (current.length === 0) return;
+  const now = Math.floor(Date.now() / 1000);
+  db.transaction(() => {
+    for (const employment of current) {
+      endLegacyEmployment(employment, now);
+    }
+  });
+}
+
+/**
+ * Ends a current employment: it becomes past, and gets `endedAt = now` unless it already has an
+ * end date, so the stint's end is kept (the org timeline bounds a former member by it).
+ */
+function endLegacyEmployment(employment: ContactEmployment, now: number): void {
+  updateContactEmployment(employment.id, {
+    isCurrent: false,
+    ...(employment.endedAt == null ? { endedAt: now } : {}),
+  });
+}
+
+/** A whitespace-only title is absent input, not a value to store. */
+function normalizeLegacyTitle(title: string | null | undefined): string | null | undefined {
+  if (typeof title !== "string") return title;
+  return title.trim() || null;
 }
 
 export function applyLegacyCompanyTitle(
@@ -258,7 +287,7 @@ export function applyLegacyCompanyTitle(
       fields.orgId === undefined || fields.orgId === null || fields.orgId === "";
 
     if (companyEmpty && orgEmpty) {
-      clearLegacyEmployments(contactId);
+      endCurrentLegacyEmployments(contactId);
       return;
     }
 
@@ -274,20 +303,21 @@ export function applyLegacyCompanyTitle(
       }
     }
 
-    syncLegacySingleEmployment(contactId, orgId, fields.title, source);
+    syncLegacySingleEmployment(contactId, orgId, normalizeLegacyTitle(fields.title), source);
     return;
   }
 
-  if (fields.title !== undefined) {
-    const current = resolveCurrentEmployment(contactId);
-    if (current) {
-      updateContactEmployment(current.id, { title: fields.title ?? null });
-      return;
-    }
+  // An explicit null or an exact "" clears the current title ("" is the only way an agent can,
+  // since update_contact's title is a string). A whitespace-only title such as "   " is absent
+  // input and leaves the current title as it is.
+  if (fields.title === undefined) return;
+  if (typeof fields.title === "string" && fields.title !== "" && !fields.title.trim()) return;
+  const title = normalizeLegacyTitle(fields.title) ?? null;
 
-    const row = db.select().from(contactEmployments).where(eq(contactEmployments.contactId, contactId)).get();
-    if (row) {
-      updateContactEmployment(row.id, { title: fields.title ?? null });
-    }
+  // A title alone only ever lands on the current employment. With none, there is nothing to
+  // write it onto: a past row is history and is never edited by a legacy write.
+  const current = resolveCurrentEmployment(contactId);
+  if (current) {
+    updateContactEmployment(current.id, { title });
   }
 }

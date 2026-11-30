@@ -257,7 +257,7 @@ export function enrichContactSync(
 
   // Fill gaps — only set if the contact field is currently empty
   if (!contact.company && data.company?.trim()) { updates.company = data.company; fieldsUpdated.push("company"); }
-  if (!contact.title && data.title) {
+  if (!contact.title && data.title?.trim()) {
     // get_contact reads title from the current employment, and an employment needs an org
     // (#573). A title lands there only alongside a company or on an existing current employment;
     // otherwise updateContact would drop it or write it onto a past row.

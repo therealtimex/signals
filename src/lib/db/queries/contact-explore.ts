@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
+import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -354,6 +355,7 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
       avatarUrl: orgs.avatarUrl,
       lastSeenAt: graphEdges.lastSeenAt,
       weight: graphEdges.weight,
+      isCurrent: worksAtIsCurrentSql,
     })
     .from(graphEdges)
     .innerJoin(orgs, eq(graphEdges.dstId, orgs.id))
@@ -365,6 +367,8 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         eq(orgs.scope, "shared"),
+        // Only a current employer is the contact's org; a former one is history, not a fallback.
+        worksAtLinkedSql,
       ),
     )
     .all();
@@ -372,6 +376,8 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
   if (rows.length === 0) return null;
 
   const sorted = [...rows].sort((a, b) => {
+    // A current employer wins over a past one, however recently the past edge was seen.
+    if (b.isCurrent !== a.isCurrent) return Number(b.isCurrent) - Number(a.isCurrent);
     const aSeen = a.lastSeenAt ?? 0;
     const bSeen = b.lastSeenAt ?? 0;
     if (bSeen !== aSeen) return bSeen - aSeen;

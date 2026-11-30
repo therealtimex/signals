@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { graphEdges } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
@@ -49,6 +49,9 @@ function stintsForEdgeScope(
   }
   return stints.filter((stint) => !isSharedEmployment(stint));
 }
+
+/** A reader picking "the" org for a contact orders by this first. */
+export { worksAtIsCurrentSql } from "@/lib/db/works-at-current";
 
 /** Project `works_at` edges from employment rows — employments are the source of truth (ADR-092-2). */
 export function projectWorksAtFromEmployments(
