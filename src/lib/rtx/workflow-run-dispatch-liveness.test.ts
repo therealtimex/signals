@@ -641,6 +641,43 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       expect(getWorkflowRun(run.id)?.status).toBe("failed");
     });
 
+    // Each RTX call of the timeout release has its own deadline, so one hung call never reports
+    // the other as failed (PR #595 review).
+    it("reports the completion post as posted when only the browser teardown hangs", async () => {
+      const contact = createContact({ name: "Teardown Hangs" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:teardown-hangs");
+      const fetchImpl = vi.fn((input: RequestInfo | URL) =>
+        String(input).includes("/cli/list-browser-sessions")
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(new Response(JSON.stringify({ success: false }), { status: 500 })),
+      ) as unknown as typeof fetch;
+      const env = { ...RTX_ENV, WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS: "25" };
+
+      const outcome = await releaseTimedOutWorkflowTerminalRun(run.id, env, fetchImpl);
+
+      expect(outcome.released).toBe(true);
+      expect(outcome.message).toContain("Browser session teardown issues: * (RTX did not answer within 25 ms).");
+      expect(outcome.message).toContain("Completion summary posted to thread.");
+    });
+
+    it("reports the browser teardown as clean when only the completion post hangs", async () => {
+      vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage).mockRestore();
+      const contact = createContact({ name: "Post Hangs" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:post-hangs");
+      const fetchImpl = vi.fn((input: RequestInfo | URL) =>
+        String(input).includes("/cli/list-browser-sessions")
+          ? Promise.resolve(new Response(JSON.stringify({ success: true, sessions: [] }), { status: 200 }))
+          : new Promise<Response>(() => {}),
+      ) as unknown as typeof fetch;
+      const env = { ...RTX_ENV, WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS: "25" };
+
+      const outcome = await releaseTimedOutWorkflowTerminalRun(run.id, env, fetchImpl);
+
+      expect(outcome.released).toBe(true);
+      expect(outcome.message).not.toContain("Browser session teardown issues");
+      expect(outcome.message).not.toContain("posted to thread");
+    });
+
     it("still reaches cleanup when RTX hangs during the timeout release", async () => {
       vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage).mockRestore();
       const contact = createContact({ name: "Busy While RTX Hangs" });

@@ -123,22 +123,30 @@ export async function releaseTimedOutWorkflowTerminalRun(
   );
   // Bounded like the dispatch-liveness release: this runs inside the always-on maintenance pass,
   // and a hung RTX must not keep that pass from reaching cleanup replay. The run is already failed.
-  const [browserSessionTeardown, completionThreadMessage] = await withRtxDeadline(
-    (boundedFetch) =>
-      Promise.all([
-        stopRunningRtxBrowserSessions({ stopAllRunning: true }, env, boundedFetch),
-        postWorkflowCompletionThreadMessage(updated, {
-          status: "failed",
-          summary: TIMEOUT_SUMMARY,
-        }, env, boundedFetch),
-      ]),
-    (deadlineMs): [BrowserSessionTeardownResult, Awaited<ReturnType<typeof postWorkflowCompletionThreadMessage>>] => [
-      { stopped: [], failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }] },
-      { posted: false },
-    ],
-    env,
-    fetchImpl,
-  );
+  // Each call has its own deadline, so one that hangs never reports the other as failed.
+  const [browserSessionTeardown, completionThreadMessage] = await Promise.all([
+    withRtxDeadline(
+      (boundedFetch) => stopRunningRtxBrowserSessions({ stopAllRunning: true }, env, boundedFetch),
+      (deadlineMs): BrowserSessionTeardownResult => ({
+        stopped: [],
+        failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],
+      }),
+      env,
+      fetchImpl,
+    ),
+    withRtxDeadline(
+      (boundedFetch) =>
+        postWorkflowCompletionThreadMessage(
+          updated,
+          { status: "failed", summary: TIMEOUT_SUMMARY },
+          env,
+          boundedFetch,
+        ),
+      () => ({ posted: false }),
+      env,
+      fetchImpl,
+    ),
+  ]);
   releaseContactWebResearchTargetFromRunConfig(run.config);
   releaseNetworkSnowballTargetForRun(run.id);
 
