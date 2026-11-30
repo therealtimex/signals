@@ -174,7 +174,7 @@ describe("update_contact tags shape (#583)", () => {
       type: ["array", "string"],
       items: { type: "string", minLength: 1, maxLength: 200 },
     });
-    expect(tags!.description).toContain("plain string is stored as one tag");
+    expect(tags!.description).toContain("read as comma-separated tags");
   });
 
   // Main accepted any string for tags, so no string may be rejected now (L7); each one is stored
@@ -192,13 +192,12 @@ describe("update_contact tags shape (#583)", () => {
     expect(await tagsOf(contact.id)).toEqual(["gtm"]);
     expect((await query({ tags: ["gtm"] })).contacts.map((c) => c.id)).toEqual([contact.id]);
     expect(result.warnings).toEqual([
-      "tags was a plain string, stored as one tag; send an array to set several.",
+      "tags was a plain string, read as one tag; send an array to set tags exactly.",
     ]);
   });
 
   it.each([
     ["not json", ["not json"]],
-    ['"gtm"', ['"gtm"']],
     ['{"a":1}', ['{"a":1}']],
     ["42", ["42"]],
     ["[not json", ["[not json"]],
@@ -209,8 +208,25 @@ describe("update_contact tags shape (#583)", () => {
 
     expect(await tagsOf(contact.id)).toEqual(stored);
     expect(result.warnings).toEqual([
-      "tags was a plain string, stored as one tag; send an array to set several.",
+      "tags was a plain string, read as one tag; send an array to set tags exactly.",
     ]);
+  });
+
+  it.each([
+    ["gtm, cohort-4", ["gtm", "cohort-4"], "cohort-4", "read as 2 comma-separated tags"],
+    ['"gtm"', ["gtm"], "gtm", "read as one tag"],
+    ['"gtm, ops"', ["gtm", "ops"], "ops", "read as 2 comma-separated tags"],
+    ["a,,b, a", ["a", "b"], "b", "read as 2 comma-separated tags"],
+  ])("reads the plain string %j as main's legacy tag reader does", async (tags, stored, filter, said) => {
+    // enrich_contact's parseStoredContactTags: a JSON-encoded string is unwrapped, and a plain
+    // string is comma-separated.
+    const contact = createContact({ name: "Legacy Tags" });
+
+    const result = await updateTags(contact.id, tags);
+
+    expect(await tagsOf(contact.id)).toEqual(stored);
+    expect((await query({ tags: [filter] })).contacts.map((c) => c.id)).toEqual([contact.id]);
+    expect(result.warnings).toEqual([`tags was a plain string, ${said}; send an array to set tags exactly.`]);
   });
 
   it.each(["", "   "])("clears the tags for the empty string %j", async (tags) => {
