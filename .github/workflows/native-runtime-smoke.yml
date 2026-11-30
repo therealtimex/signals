@@ -14,19 +14,30 @@ name: Native runtime smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    # Every file the steps below read, except the application source and its content assets
-    # (src/, guide/, public/, migrations), which are platform-independent and built and tested
-    # on every PR by pr-ci.yml.
+    # Every file the steps below read, traced from the commands they run, except:
+    # - the application source and its content assets (src/, guide/, public/, migrations): they
+    #   are platform-independent, and pr-ci.yml builds and tests them on every PR;
+    # - release.yml: no step reads it. Its matrix is copied above by hand (keep them 1:1), and a
+    #   change to it alone would rerun this unchanged matrix, proving nothing about release.
     paths:
+      # Runtime pin, install (npm ci reads .npmrc) and the runtime contract check.
       - ".nvmrc"
+      - ".npmrc"
       - "package.json"
       - "package-lock.json"
-      - "next.config.mjs"
-      # Runtime contract, artifact build, entry and smoke.
       - "scripts/node-runtime-contract.mjs"
+      - "scripts/test-node-runtime-contract.mjs"
+      # next build, and the db:migrate the artifact build runs first.
+      - "next.config.mjs"
+      - "tsconfig.json"
+      - "postcss.config.mjs"
+      - "drizzle.config.ts"
+      - "scripts/ensure-signals-data-dir.mjs"
+      # Artifact build, entry and smoke, and the LICENSE it ships and checks.
       - "scripts/build-standalone-artifact.sh"
       - "scripts/standalone-entry.mjs"
       - "scripts/test-standalone-artifact.mjs"
+      - "LICENSE"
       # Per-target release manifest and what it reads.
       - "scripts/create-release-target-manifest.mjs"
       - "rtx-manifest.json"
@@ -35,6 +46,7 @@ on:
       # signals-pp-cli: build, its generated-from spec, Go sources and proxy fallback, and tests.
       - "scripts/build-signals-pp-cli.mjs"
       - "scripts/lib/goproxy-fallback.mjs"
+      - "scripts/lib/signals-pp-cli-binary.mjs"
       - "scripts/publish-signals-pp-cli-npm.mjs"
       - "scripts/test-signals-pp-cli-*.mjs"
       - "openapi/agent-tools.json"
