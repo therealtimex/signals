@@ -13,14 +13,21 @@ SQLite via better-sqlite3 + Drizzle, Tailwind 4 / shadcn-ui, Vitest.
 nvm use && npm ci
 ```
 
-The repo pins Node **22.16.0** (`.nvmrc`, `engines: >=22.16.0 <23`) because `better-sqlite3` must
-match the RealtimeX host's module ABI **127**. On any other Node:
+The repo pins Node **24.22.2** (`.nvmrc`, `engines: >=24.22.2 <25`) because `better-sqlite3` must
+match the module ABI **137** of the Node the RealtimeX host provisions for Local Apps (`nodeVersion`
+in the desktop app's `runtime-versions.json`). What each layer checks:
 
-- `npm ci` / `npm install` aborts in `preinstall` (`scripts/node-runtime-contract.mjs`).
-- Anything importing `src/lib/db/client.ts` throws `NODE_MODULE_VERSION 127 … requires <n>`.
+- **Install:** `npm ci` / `npm install` aborts in `preinstall` (`scripts/node-runtime-contract.mjs`)
+  on anything but exactly Node 24.22.2 with ABI 137.
+- **Runtime:** only the module ABI matters. On a Node whose ABI is not 137, anything importing
+  `src/lib/db/client.ts` throws `NODE_MODULE_VERSION 137 … requires <n>` when better-sqlite3 loads,
+  and the packaged `server.js` refuses to start before the database opens. A later Node 24 patch
+  with ABI 137 runs; `server.js` logs a warning that it was built and tested on 24.22.2.
 
-An ABI error means the wrong runtime, not a stale dependency. Do **not** "fix" it by upgrading
-Node, `better-sqlite3`, or Next.js, and do not `npm rebuild` — run `nvm use` instead.
+An ABI error means the wrong runtime, not a stale dependency. Do **not** "fix" it by changing
+Node, `better-sqlite3`, or Next.js, and do not `npm rebuild` — run `nvm use` instead. When the host
+re-pins its Node, Signals re-pins too, as a planned change (#580); `native-runtime-smoke.yml` then
+proves it on all six targets.
 
 ## 2) Data-directory safety
 
@@ -84,6 +91,14 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
 - `.github/workflows/pr-ci.yml` runs on every PR: **react-doctor** (`blocking: error`),
   `verify:node-runtime`, `verify:marketplace-versions`, `npm run check:all`, `verify:fresh-import`,
   and `test:integration` — each with `SIGNALS_DATA_DIR` pinned into the workspace.
+- `.github/workflows/native-runtime-smoke.yml` runs on PRs that touch a file its steps read
+  (`.nvmrc`, `.npmrc`, package manifests, the build and migrate config, the runtime contract, the
+  artifact build, entry, smoke and `LICENSE`, the release and Local App manifests, the
+  `signals-pp-cli` build, sources, spec or tests), **except** the app source, content and
+  migrations (`src/`, `guide/`, `public/`, migrations). Its steps read those too, but `pr-ci.yml`
+  builds and tests them on every PR, so a change only there does not rerun this matrix. It
+  builds and tests `signals-pp-cli` and builds and boots the native artifact on all six release
+  targets.
 - `.github/workflows/release.yml` runs only on `main` pushes and `v*` tags. Never on PRs.
 - Coverage thresholds gate the build (`vitest.config.ts`: lines 80 / functions 75 / branches 48 /
   statements 80) over an explicit `COVERAGE_INCLUDE` file list. Adding a file to that list without

@@ -8,20 +8,18 @@
  * the sibling scripts exec the platform binary directly — so the break was
  * invisible. This closes that gap.
  *
- * Skips when the native binary is not built for this host.
+ * Skips when the native binary is not built for this host; fails instead when CI is set.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { exitIfBinaryMissing, signalsPpCliBinaryPath } from "./lib/signals-pp-cli-binary.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const binDir = path.join(root, "tools/signals-pp-cli/bin");
-const platform = process.platform === "win32" ? "win32" : process.platform;
-const arch = process.arch === "x64" ? "x64" : process.arch;
-const binaryName = process.platform === "win32" ? "signals-pp-cli.exe" : "signals-pp-cli";
-const binary = path.join(binDir, `${platform}-${arch}`, binaryName);
+const binary = signalsPpCliBinaryPath(root);
 const launcher = path.join(binDir, "signals-pp-cli.cjs");
 
 // Checked before the binary-skip below, deliberately. A stray signals-pp-cli.js
@@ -41,10 +39,7 @@ if (fs.existsSync(staleJsLauncher)) {
   process.exit(1);
 }
 
-if (!fs.existsSync(binary)) {
-  console.log(`skip: signals-pp-cli binary missing at ${binary}`);
-  process.exit(0);
-}
+exitIfBinaryMissing(binary);
 
 if (!fs.existsSync(launcher)) {
   console.error(`expected launcher at ${launcher}`);

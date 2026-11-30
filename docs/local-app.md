@@ -6,10 +6,10 @@ Signals is distributed as a **RealTimeX Local App**. Developers can also run it 
 
 | Item | Value |
 |------|-------|
-| **Runtime** | RealtimeX-managed Node 22.16.0 (module ABI 127) |
+| **Runtime** | RealtimeX-managed Node 24.22.2 (module ABI 137), the Node the host provisions for Local Apps |
 | **Command** | `{runtime.executable}` |
 | **Args** | `["server.js"]` |
-| **Health check** | `GET /api/health` → `{ status: "ok", app: "signals", rtx: { ... } }` |
+| **Health check** | `GET /api/health` → `{ status: "ok", app: "signals", rtx: { ... }, instance: { ..., node: { version, abi } } }` |
 | **Home URL** | `http://localhost:{port}/dashboard` |
 | **Default port** | `3000` (override with `--port`, `PORT`, or `RTX_PORT`) |
 | **Data directory** | `~/.signals/` (override with `SIGNALS_DATA_DIR`) |
@@ -18,6 +18,23 @@ See [`rtx-local-app.example.json`](../rtx-local-app.example.json) for the market
 contract. For source-checkout QA, run the checkout as a **Signals Dev** app on the RealTimeX Dev
 host with `scripts/qa/qa-local-app.mjs up` (see [Signals Dev apps](#signals-dev-apps-541)); never
 repoint the canonical **Signals** app.
+
+### Upgrading an installed app from a Node 22 build (0.2.24 or earlier)
+
+The manifest's `args` stay `["server.js"]`; what changes is the artifact that `server.js` belongs
+to and the Node that runs it. Move the Local App `command` to Node 24.22.2 **together with** the new
+artifact:
+
+- A Node 24 build refuses to start on Node 22, and a Node 22 build refuses to start on Node 24. Both
+  refuse at the ABI check in `server.js`, before the database opens, so a mismatch never touches
+  data.
+- Rolling back is the same move in reverse: the previous artifact, with `command` back on
+  Node 22.16.0.
+- `GET /api/health` reports the running Node in `instance.node` (`version`, `abi`); check it after
+  the switch.
+
+A hand-deployed app whose arguments hold an absolute path to a versioned `server.js` updates that
+path in its own deploy steps. That is a detail of the deployment, not of the manifest.
 
 Back up the entire data directory, not only `data.db`: approved voice-evidence profiles are
 immutable files under `writing/voice-profiles/`, with lifecycle state in that directory's
@@ -141,12 +158,12 @@ Publish and engage browser flows still use Signals-managed sessions. See `docs/r
 
 ## Debugging
 
-- `GET /api/health` — lightweight probe (used by smoke tests + RTX health checks)
+- `GET /api/health` — lightweight probe (used by smoke tests + RTX health checks). `instance.node` reports the Node `version` and module `abi` the process runs on.
 - `GET /api/rtx/status` — manifest, permissions, and last bootstrap result
 
 ## Local development
 
-Use `nvm use` from the repository root before installing dependencies. The checked-in `.nvmrc`, release builders, and smoke tests require Node `22.16.0` / ABI `127`, matching the RealtimeX host and preventing native `better-sqlite3` ABI mismatches. The shipped runtime hard-fails on an incompatible ABI but permits later Node 22 patches with ABI `127`, logging a version-drift warning instead of blocking startup.
+Use `nvm use` from the repository root before installing dependencies. The checked-in `.nvmrc`, release builders, and smoke tests require Node `24.22.2` / ABI `137`, matching the RealtimeX host and preventing native `better-sqlite3` ABI mismatches. The shipped runtime hard-fails on an incompatible ABI, including Node 22 (ABI `127`), but permits later Node 24 patches with ABI `137`, logging a version-drift warning instead of blocking startup.
 
 ```bash
 # Standalone (default)

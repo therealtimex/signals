@@ -37,7 +37,9 @@ RealtimeX permissions. `signals-writing` stays at 1.1.0.
 
 ## Build
 
-Dependency installation, release builds, and smoke tests require exact Node `22.16.0` (module ABI `127`), matching the RealtimeX plugin host. The installed runtime hard-fails on ABI mismatch but warns and continues on compatible Node 22 patch drift. This prevents native dependencies such as `better-sqlite3` from being published for the wrong ABI without making an otherwise compatible host patch a startup blocker.
+Dependency installation, release builds, and smoke tests require exact Node `24.22.2` (module ABI `137`), matching the Node the RealtimeX host provisions for Local Apps (`nodeVersion` in the desktop app's `runtime-versions.json`). The installed runtime hard-fails on ABI mismatch, including Node 22 (ABI `127`), but warns and continues on compatible Node 24 patch drift. This prevents native dependencies such as `better-sqlite3` from being published for the wrong ABI without making an otherwise compatible host patch a startup blocker.
+
+**Upgrading an installed Local App from a Node 22 build (0.2.24 or earlier):** the manifest's `args` stay `["server.js"]`. The Local App `command` must move to Node 24.22.2 together with the new artifact whose `server.js` it runs. A Node 24 build refuses to start on Node 22, and a Node 22 build refuses to start on Node 24, in both cases at the ABI check before the database opens. A rollback restores the previous artifact with `command` back on Node 22.16.0. `/api/health` `instance.node` reports the Node `version` and `abi` that are running. See [Upgrading an installed app](./local-app.md#upgrading-an-installed-app-from-a-node-22-build-0224-or-earlier); a hand-deployed app's absolute `server.js` path is a deployment detail, not a manifest change.
 
 The release manifest and signature are generated release outputs and are not tracked. A native artifact build creates a one-target manifest; release CI merges all six target manifests before signing and packaging.
 
@@ -60,13 +62,14 @@ npm run test:plugin-package
 | Workflow | When | What |
 |----------|------|------|
 | `.github/workflows/pr-ci.yml` | Pull request | React Doctor, Node/runtime contract verification, app quality gate, fresh-import verification, and integration smoke |
+| `.github/workflows/native-runtime-smoke.yml` | Pull request touching a file its steps read (`.nvmrc`, `.npmrc`, package manifests, the build and migrate config, the runtime contract, the artifact build, entry, smoke and `LICENSE`, the release and Local App manifests, the `signals-pp-cli` build, sources, spec or tests), **except** the app source, content and migrations (`src/`, `guide/`, `public/`, migrations): its steps read those too, but `pr-ci.yml` builds and tests them on every PR, so a change only there does not run this workflow | Build and test `signals-pp-cli` (`test:signals-pp-cli`, as in `release.yml`), then build and boot the native artifact on all six targets; no upload, signing or publishing |
 | `.github/workflows/release.yml` | Push to `main` or tag `v*` | For a new version, repeat every gate, build all native targets, sign and package the Marketplace bundle, then publish |
 
 **Release on merge (recommended):** bump `package.json` and `realtimex-plugin/realtimex.plugin.json` to the same version in your PR. After merge to `main`, the release plan checks whether that version already exists. New versions repeat React Doctor, the consolidated quality and integration gate, all native runtime tests, and Marketplace package validation before publishing. Existing versions stop after the release plan, so docs-only or CI-only merges do not spend time rebuilding artifacts.
 
 Each target archive is a production-runtime allowlist: compiled Next.js output, traced runtime dependencies, public and guide assets, and database migration data. CI rejects raw application source, tests, coverage reports, build scripts, source maps, and nested archives, then boots the extracted artifact against a fresh database on the same operating system and architecture. The boot must run the instrumentation hook (migrations, backfills, template seeding) and must not start the in-app scheduler: `scripts/standalone-entry.mjs` sets `SIGNALS_SCHEDULER_ENABLED=0`, because RealTimeX owns scheduling for installed Local Apps.
 
-Pull requests do not build Marketplace artifacts. Publishable `main` and tag releases build and smoke-test `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, and `win32-arm64`, then merge their target manifests. This target set maps 1:1 to the host packages published by `realtimex-sdk`. The marketplace selects exactly one artifact using `${process.platform}-${process.arch}`.
+Pull requests do not package or publish Marketplace artifacts; only runtime-touching pull requests build and boot them, through `native-runtime-smoke.yml`. Publishable `main` and tag releases build and smoke-test `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, and `win32-arm64`, then merge their target manifests. This target set maps 1:1 to the host packages published by `realtimex-sdk`. The marketplace selects exactly one artifact using `${process.platform}-${process.arch}`.
 
 Release pushes require these repository settings:
 

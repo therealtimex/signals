@@ -30,7 +30,7 @@
     "test:coverage": "vitest run --coverage --project unit && vitest run --project latency",
     "test:skill-package": "node scripts/test-signals-publish-skill-package.mjs && node scripts/test-publish-job-guard.mjs",
     "test:signals-skill-resolver": "node scripts/test-signals-skill-resolver.mjs",
-    "test:signals-pp-cli": "node scripts/test-signals-pp-cli-goproxy.mjs && node scripts/test-signals-pp-cli-import.mjs && node scripts/test-signals-pp-cli-targets.mjs && node scripts/test-signals-pp-cli-launcher.mjs && node scripts/test-signals-pp-cli-npm-package.mjs && node scripts/test-signals-pp-cli-npm-publish.mjs",
+    "test:signals-pp-cli": "node scripts/test-signals-pp-cli-binary.mjs && node scripts/test-signals-pp-cli-goproxy.mjs && node scripts/test-signals-pp-cli-import.mjs && node scripts/test-signals-pp-cli-targets.mjs && node scripts/test-signals-pp-cli-launcher.mjs && node scripts/test-signals-pp-cli-npm-package.mjs && node scripts/test-signals-pp-cli-npm-publish.mjs",
     "test:standalone-artifact": "node scripts/test-standalone-artifact.mjs",
     "test:plugin-package": "node scripts/test-verify-signals-plugin-provision.mjs && node scripts/test-release-signature.mjs && node scripts/test-realtimex-plugin-package.mjs && node scripts/test-x-compose-text.mjs && node scripts/test-x-publish-agent-browser.mjs",
     "test:provision-verifier": "node scripts/test-verify-signals-plugin-provision.mjs",
@@ -91,7 +91,7 @@
     "package.json"
   ],
   "engines": {
-    "node": ">=22.16.0 <23"
+    "node": ">=24.22.2 <25"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -100,7 +100,7 @@
     "@tailwindcss/typography": "^0.5.19",
     "@tiptap/react": "^3.19.0",
     "@tiptap/starter-kit": "^3.19.0",
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "better-sqlite3": "^12.6.2",
     "cheerio": "^1.2.0",
