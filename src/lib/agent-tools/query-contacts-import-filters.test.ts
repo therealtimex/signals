@@ -155,12 +155,38 @@ describe("update_contact tags shape (#583)", () => {
     expect(await tagsOf(contact.id)).toEqual(["a", "b"]);
   });
 
+  it("stores a JSON-encoded string as the array form stores it, and [] clears", async () => {
+    const contact = createContact({ name: "String Tags Normalized", tags: JSON.stringify(["old"]) });
+
+    await invokeAgentTool("update_contact", { contactId: contact.id, tags: '[" gtm ", "cohort-4", "gtm"]' });
+    expect(await tagsOf(contact.id)).toEqual(["gtm", "cohort-4"]);
+    expect((await query({ tags: ["cohort-4"] })).contacts.map((c) => c.id)).toEqual([contact.id]);
+
+    await invokeAgentTool("update_contact", { contactId: contact.id, tags: "[]" });
+    expect(await tagsOf(contact.id)).toEqual([]);
+  });
+
+  it("leaves a contact's tags untouched when the tags string is malformed", async () => {
+    const contact = createContact({ name: "Kept Tags", tags: JSON.stringify(["keep"]) });
+
+    await expect(invokeAgentTool("update_contact", { contactId: contact.id, tags: "not json" })).rejects.toThrow(
+      AgentToolError,
+    );
+    expect(await tagsOf(contact.id)).toEqual(["keep"]);
+  });
+
   it.each([
     [42, "got number"],
     [{ a: 1 }, "got object"],
     [["ok", 3], "got an array with a non-string or empty entry"],
     [["ok", "  "], "got an array with a non-string or empty entry"],
     [null, "got null"],
+    ["not json", "got a string that isn't a JSON array of non-empty strings"],
+    ["", "got a string that isn't a JSON array of non-empty strings"],
+    ['"gtm"', "got a string that isn't a JSON array of non-empty strings"],
+    ['{"a":1}', "got a string that isn't a JSON array of non-empty strings"],
+    ['["ok",3]', "got a string that isn't a JSON array of non-empty strings"],
+    ['["ok"," "]', "got a string that isn't a JSON array of non-empty strings"],
   ])("names the accepted shapes for tags %j", async (tags, got) => {
     const contact = createContact({ name: "Bad Tags" });
 

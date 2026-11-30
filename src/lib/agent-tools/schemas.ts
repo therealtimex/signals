@@ -269,6 +269,16 @@ export const createContactSchema = z.object({
   templateId: z.string().min(1).optional(),
 });
 
+const contactTagArraySchema = z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH));
+
+function parseJsonOrNull(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
 export const updateContactSchema = z.object({
   contactId: z.string().min(1),
   email: z.string().email().optional().or(z.literal("")),
@@ -285,7 +295,11 @@ export const updateContactSchema = z.object({
   relationshipGoal: relationshipGoal.optional().nullable(),
   relationshipGoalStatus: relationshipGoalStatus.optional().nullable(),
   tags: z
-    .union([z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH)), z.string()])
+    .union([
+      contactTagArraySchema,
+      // The JSON-encoded form parses to the same array, so both store the same way.
+      z.string().transform(parseJsonOrNull).pipe(contactTagArraySchema),
+    ])
     .optional()
     .describe(
       'Replaces the contact\'s tags: an array of strings (["gtm","cohort-4"]), or a JSON-encoded string array ("[\\"gtm\\"]") as before.',

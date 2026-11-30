@@ -18,11 +18,32 @@ const CONTACT_IMPORT_TOOLS = new Set<string>(CONTACT_IMPORT_TOOL_NAMES);
 function updateContactTagsShapeError(input: unknown): string | null {
   if (!input || typeof input !== "object" || !("tags" in input)) return null;
   const tags = (input as { tags: unknown }).tags;
-  if (tags === undefined || typeof tags === "string") return null;
-  if (Array.isArray(tags) && tags.every((tag) => typeof tag === "string" && tag.trim() !== "")) {
-    return null;
+  if (tags === undefined) return null;
+  if (typeof tags === "string") {
+    // A string must be the JSON-encoded array: anything else would be stored as a tag value
+    // tag filters can't read.
+    if (isNonEmptyStringArray(parseJsonOrUndefined(tags))) return null;
+    return tagsShapeMessage("a string that isn't a JSON array of non-empty strings");
   }
-  const got = Array.isArray(tags) ? "an array with a non-string or empty entry" : tags === null ? "null" : typeof tags;
+  if (isNonEmptyStringArray(tags)) return null;
+  return tagsShapeMessage(
+    Array.isArray(tags) ? "an array with a non-string or empty entry" : tags === null ? "null" : typeof tags,
+  );
+}
+
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((tag) => typeof tag === "string" && tag.trim() !== "");
+}
+
+function parseJsonOrUndefined(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function tagsShapeMessage(got: string): string {
   return `tags must be an array of non-empty strings, e.g. ["gtm","cohort-4"], or a JSON-encoded string array such as "[\"gtm\"]"; got ${got}`;
 }
 
