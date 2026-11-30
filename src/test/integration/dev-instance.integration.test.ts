@@ -139,11 +139,14 @@ describe("Signals Dev instance on the production build (ADR-541-5)", () => {
   it("reports the instance block the launcher verifies", async () => {
     const body = await (await fetch(`${baseUrl}/api/health`)).json();
     expect(body).toMatchObject({ status: "ok", app: "signals", rtx: { mode: "standalone" } });
+    // Exact on purpose: a new instance field must be added here deliberately. The server is
+    // spawned with this process's Node (`process.execPath`), so it reports the same runtime (#580).
     expect(body.instance).toEqual({
       kind: "dev",
       externalEffects: "denied",
       scheduler: "disabled",
       dataDir,
+      node: { version: process.version, abi: process.versions.modules },
     });
   });
 
