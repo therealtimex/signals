@@ -96,9 +96,10 @@ func readRowKey(item map[string]any) (string, error) {
 }
 
 // readRowContactID reads the row's own `contactId` (or `contact_id`), the contact an earlier run
-// mapped it to (#582). A dry run's "row:<n>" placeholder is refused: it names no contact.
+// mapped it to (#582). A dry run's "row:<n>" placeholder is refused: it names no contact. CSV
+// headers arrive lowercased (normalizeColumn), so a `contactId` column is `contactid`.
 func readRowContactID(item map[string]any) (string, error) {
-	for _, key := range []string{"contactId", "contact_id"} {
+	for _, key := range []string{"contactId", "contact_id", "contactid"} {
 		switch v := item[key].(type) {
 		case nil:
 			continue

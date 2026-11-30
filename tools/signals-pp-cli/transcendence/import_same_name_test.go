@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -421,5 +423,57 @@ func TestReconcileReportsPossibleDuplicatesAsImportWould(t *testing.T) {
 	allowed := run(t, "--allow-possible-duplicates")
 	if allowed.PossibleDuplicates != 27 || allowed.WouldCreate != 28 {
 		t.Fatalf("with --allow-possible-duplicates: %+v", allowed)
+	}
+}
+
+// A CSV's contactId column forces the match like the JSON key does (#582). CSV headers are
+// lowercased, so `contactId` arrives as `contactid`; every spelling of the column must count,
+// or the row loses its forced match and, without --dedupe, is created again.
+func TestImportCSVContactIDColumnForcesTheMatch(t *testing.T) {
+	writeCSV := func(t *testing.T, header string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "contacts.csv")
+		body := "key,name," + header + "\na,New Name,contact-7\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, header := range []string{"contactId", "ContactID", "contact_id", "Contact-Id"} {
+		for _, mode := range []struct {
+			name string
+			args []string
+		}{
+			{"dry run", []string{"--dedupe", "--dry-run"}},
+			{"real run", []string{"--dedupe"}},
+		} {
+			t.Run(header+"/"+mode.name, func(t *testing.T) {
+				f := newFakeSignals(t)
+				f.namedContact("Old Name", "contact-7", false)
+				summary, err := runSameNameImport(t, f, writeCSV(t, header), mode.args...)
+				if err != nil {
+					t.Fatalf("import: %v", err)
+				}
+				if got, want := rowShapes(summary.Rows), []string{"New Name match/update contact-7 []"}; !reflect.DeepEqual(got, want) {
+					t.Fatalf("rows = %v, want %v", got, want)
+				}
+				if !summary.Rows[0].MatchedByContactID {
+					t.Fatalf("row doesn't say contactId matched it: %+v", summary.Rows[0])
+				}
+				if len(f.creates) != 0 || summary.Created != 0 {
+					t.Fatalf("created %d (%d calls), want none", summary.Created, len(f.creates))
+				}
+			})
+		}
+		t.Run(header+"/without --dedupe", func(t *testing.T) {
+			f := newFakeSignals(t)
+			_, err := runSameNameImport(t, f, writeCSV(t, header))
+			if err == nil || !strings.Contains(err.Error(), "contactId needs --dedupe") {
+				t.Fatalf("error = %v, want contactId needs --dedupe", err)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("calls = %v, want none", f.calls)
+			}
+		})
 	}
 }
