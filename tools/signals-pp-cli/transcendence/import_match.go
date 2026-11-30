@@ -398,11 +398,10 @@ func lookupForcedContact(row contactRow, invoke agentToolInvoker) (forcedContact
 }
 
 // sameNamePageSize is query_contacts' largest page. sameNameMaxPages bounds the lookup for a
-// name thousands of contacts share.
-const (
-	sameNamePageSize = 100
-	sameNameMaxPages = 50
-)
+// name thousands of contacts share; a var only so a test can lower the cap.
+const sameNamePageSize = 100
+
+var sameNameMaxPages = 50
 
 // hasNextPage says whether query_contacts has rows after this page: by its total, or, from a
 // server that sends none, by a full page.

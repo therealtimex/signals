@@ -39,6 +39,8 @@ type fakeSignals struct {
 	// it drops the unknown name and contactId keys, lists contacts unfiltered, and sends no
 	// nameKey.
 	legacyQueryContacts bool
+	// namePages records the page of each query_contacts name call, to check paging.
+	namePages []int
 }
 
 func newFakeSignals(t *testing.T) *fakeSignals {
@@ -111,6 +113,7 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 			}
 			// Paged as the server pages: pageSize (default 20) from page (default 1), with total.
 			page, pageSize := fakeIntInput(input["page"], 1), fakeIntInput(input["pageSize"], 20)
+			f.namePages = append(f.namePages, page)
 			start := min((page-1)*pageSize, len(matches))
 			end := min(start+pageSize, len(matches))
 			return map[string]any{"nameKey": fakeNameKey(name), "total": len(matches), "contacts": matches[start:end]}, nil

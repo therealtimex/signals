@@ -478,8 +478,8 @@ func TestImportCSVContactIDColumnForcesTheMatch(t *testing.T) {
 	}
 }
 
-// A name shared by more contacts than one query_contacts page holds lists them all, so the
-// contact the operator needs to pick is never hidden (#588 review).
+// A name shared by more contacts than one query_contacts page holds (100) lists them all, so the
+// contact the operator needs to pick is never hidden (#588 review): 150 contacts need page 2.
 func TestImportPossibleDuplicateListsEverySameNameContact(t *testing.T) {
 	for _, mode := range []struct {
 		name string
@@ -491,8 +491,9 @@ func TestImportPossibleDuplicateListsEverySameNameContact(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			f := newFakeSignals(t)
 			want := []string{}
-			for i := 1; i <= 25; i++ {
-				id := fmt.Sprintf("contact-nguyen-%02d", i)
+			for i := 1; i <= 150; i++ {
+				// Zero-padded, so the sorted nameMatches is the insertion order.
+				id := fmt.Sprintf("contact-nguyen-%03d", i)
 				f.namedContact("Nguyen Van An", id, false)
 				want = append(want, id)
 			}
@@ -505,10 +506,65 @@ func TestImportPossibleDuplicateListsEverySameNameContact(t *testing.T) {
 				t.Fatalf("row = %+v, want possible_duplicate/skip", row)
 			}
 			if !reflect.DeepEqual(row.NameMatches, want) {
-				t.Fatalf("nameMatches has %d contacts, want all 25: %v", len(row.NameMatches), row.NameMatches)
+				t.Fatalf("nameMatches has %d contacts, want all 150 in order: %v", len(row.NameMatches), row.NameMatches)
+			}
+			if !reflect.DeepEqual(f.namePages, []int{1, 2}) {
+				t.Fatalf("name query pages = %v, want [1 2]", f.namePages)
 			}
 			if len(f.creates) != 0 {
 				t.Fatalf("created %d", len(f.creates))
+			}
+		})
+	}
+}
+
+// The lookup stops at sameNameMaxPages pages: a name more contacts share fails the row rather
+// than listing part of them, and a name that exactly fills the last page is listed in full. The
+// cap is lowered to 2 pages (200 contacts) so the fixtures stay small; the boundary logic is the
+// production code's.
+func TestImportSameNameLookupCap(t *testing.T) {
+	saved := sameNameMaxPages
+	sameNameMaxPages = 2
+	t.Cleanup(func() { sameNameMaxPages = saved })
+	seed := func(f *fakeSignals, n int) {
+		for i := 1; i <= n; i++ {
+			f.namedContact("Tran Thi Mai", fmt.Sprintf("contact-tran-%03d", i), false)
+		}
+	}
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"dry run", []string{"--dedupe", "--dry-run"}},
+		{"real run", []string{"--dedupe"}},
+	} {
+		t.Run(mode.name+"/over the cap fails the row", func(t *testing.T) {
+			f := newFakeSignals(t)
+			seed(f, 201)
+			summary, err := runSameNameImport(t, f, writeRowsFile(t, []map[string]any{{"name": "Tran Thi Mai"}}), mode.args...)
+			if err == nil {
+				t.Fatal("import succeeded; a name over the cap should fail its row")
+			}
+			row := summary.Rows[0]
+			if row.Action != "failed" || !strings.Contains(row.Error, "more than 200 contacts share this name") {
+				t.Fatalf("row = %+v, want failed with the cap error", row)
+			}
+			if summary.Failed != 1 || len(f.creates) != 0 || len(row.NameMatches) != 0 {
+				t.Fatalf("failed %d, created %d, nameMatches %d; want 1, 0, 0", summary.Failed, len(f.creates), len(row.NameMatches))
+			}
+			if !reflect.DeepEqual(f.namePages, []int{1, 2}) {
+				t.Fatalf("name query pages = %v, want [1 2]: stop at the cap", f.namePages)
+			}
+		})
+		t.Run(mode.name+"/exactly at the cap is listed", func(t *testing.T) {
+			f := newFakeSignals(t)
+			seed(f, 200)
+			summary, err := runSameNameImport(t, f, writeRowsFile(t, []map[string]any{{"name": "Tran Thi Mai"}}), mode.args...)
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if row := summary.Rows[0]; row.Outcome != "possible_duplicate" || len(row.NameMatches) != 200 {
+				t.Fatalf("row = %s/%s with %d nameMatches, want possible_duplicate with 200", row.Outcome, row.Action, len(row.NameMatches))
 			}
 		})
 	}
