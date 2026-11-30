@@ -239,11 +239,15 @@ function listen(port) {
   });
 }
 
-const devSql = (statement) => execFileSync("sqlite3", [devDb, statement], { encoding: "utf8" }).trim();
-const packagedSql = (statement) => execFileSync("sqlite3", [packagedDb, statement], { encoding: "utf8" }).trim();
+// The test, the mock CLI and the mock app's process all open the Dev database with the sqlite3 CLI,
+// whose busy timeout is 0: a write that meets another process's lock failed at once with
+// "database is locked" (the PR CI flake). Wait up to 5 s, as the launcher's own reads do.
+const SQLITE_WAIT = ["-cmd", ".timeout 5000"];
+const devSql = (statement) => execFileSync("sqlite3", [...SQLITE_WAIT, devDb, statement], { encoding: "utf8" }).trim();
+const packagedSql = (statement) => execFileSync("sqlite3", [...SQLITE_WAIT, packagedDb, statement], { encoding: "utf8" }).trim();
 const mockState = () => JSON.parse(readFileSync(statePath, "utf8"));
 const writeMockState = (state) => writeFileSync(statePath, JSON.stringify(state));
-const devRow = (id) => JSON.parse(execFileSync("sqlite3", ["-json", devDb, `select * from local_apps where id = ${sql(id)};`], { encoding: "utf8" }) || "[]")[0];
+const devRow = (id) => JSON.parse(execFileSync("sqlite3", [...SQLITE_WAIT, "-json", devDb, `select * from local_apps where id = ${sql(id)};`], { encoding: "utf8" }) || "[]")[0];
 const receiptFor = (slot) => JSON.parse(readFileSync(join(devRoot, slot, ".launcher", "receipt.json"), "utf8"));
 const sessionPath = (slot) => join(devRoot, slot, ".launcher", "session.json");
 const lockPath = (slot) => join(devRoot, ".locks", `${slot}.lock`);
@@ -406,7 +410,7 @@ try {
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const statePath = process.env.MOCK_LOCAL_APPS_STATE;
-const sqlite = (statement) => execFileSync("sqlite3", [process.env.MOCK_DEV_DB, statement]);
+const sqlite = (statement) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", process.env.MOCK_DEV_DB, statement]);
 const quote = (text) => "'" + String(text).replace(/'/g, "''") + "'";
 const state = JSON.parse(readFileSync(statePath, "utf8"));
 const args = process.argv.slice(2);
@@ -468,7 +472,7 @@ if (command === "list-local-apps") {
         const registered = Array.isArray(needs) ? needs : [];
         let decided = {};
         try {
-          const row = require("node:child_process").execFileSync("sqlite3", [env.MOCK_DEV_DB, "select metadata from local_apps where id = '" + env.MOCK_APP_ID + "';"], { encoding: "utf8" });
+          const row = require("node:child_process").execFileSync("sqlite3", ["-cmd", ".timeout 5000", env.MOCK_DEV_DB, "select metadata from local_apps where id = '" + env.MOCK_APP_ID + "';"], { encoding: "utf8" });
           decided = JSON.parse(row || "{}").permissions || {};
         } catch {}
         const known = [].concat(decided.granted || [], decided.denied || []);
