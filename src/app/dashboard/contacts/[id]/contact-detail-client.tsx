@@ -63,6 +63,8 @@ import { ContactAvatarUpload } from "@/components/contact-avatar-upload";
 import { ContactRelationshipSection } from "@/components/contact-relationship-section";
 import { ContactSourceLine } from "@/components/contact-source-line";
 import { ContactProfileSection } from "@/components/contact-profile-section";
+import { ContactEventsSection } from "@/components/contact-events-section";
+import type { ContactEvent } from "@/lib/db/queries/events";
 import { AgentProfileView } from "@/components/agent-profile-view";
 import { SnowballDialog } from "@/components/snowball-dialog";
 import { formatWebsiteLabel, hrefForWebsite, isRedundantHeadline } from "@/lib/contact-detail-format";
@@ -86,6 +88,7 @@ interface ContactDetailClientProps {
   createdWorkflowRunHref?: string | null;
   profilePipelineTemplateId?: string | null;
   agentProfile?: ArppPersonDocument;
+  contactEvents?: { events: ContactEvent[]; total: number };
 }
 
 function MetaLink({ href, children }: { href: string; children: ReactNode }) {
@@ -109,6 +112,7 @@ export function ContactDetailClient({
   createdWorkflowRunHref,
   profilePipelineTemplateId = null,
   agentProfile,
+  contactEvents,
 }: ContactDetailClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState("details");
@@ -477,6 +481,7 @@ export function ContactDetailClient({
             contact={contact}
             onEdit={() => setEditOpen(true)}
           />
+          {contactEvents ? <ContactEventsSection events={contactEvents.events} total={contactEvents.total} /> : null}
           {agentProfile ? <AgentProfileView profile={agentProfile} /> : null}
         </TabsContent>
 
