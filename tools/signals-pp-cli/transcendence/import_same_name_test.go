@@ -477,3 +477,39 @@ func TestImportCSVContactIDColumnForcesTheMatch(t *testing.T) {
 		})
 	}
 }
+
+// A name shared by more contacts than one query_contacts page holds lists them all, so the
+// contact the operator needs to pick is never hidden (#588 review).
+func TestImportPossibleDuplicateListsEverySameNameContact(t *testing.T) {
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"dry run", []string{"--dedupe", "--dry-run"}},
+		{"real run", []string{"--dedupe"}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			f := newFakeSignals(t)
+			want := []string{}
+			for i := 1; i <= 25; i++ {
+				id := fmt.Sprintf("contact-nguyen-%02d", i)
+				f.namedContact("Nguyen Van An", id, false)
+				want = append(want, id)
+			}
+			summary, err := runSameNameImport(t, f, writeRowsFile(t, []map[string]any{{"name": "Nguyen Van An"}}), mode.args...)
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			row := summary.Rows[0]
+			if row.Outcome != "possible_duplicate" || row.Action != "skip" {
+				t.Fatalf("row = %+v, want possible_duplicate/skip", row)
+			}
+			if !reflect.DeepEqual(row.NameMatches, want) {
+				t.Fatalf("nameMatches has %d contacts, want all 25: %v", len(row.NameMatches), row.NameMatches)
+			}
+			if len(f.creates) != 0 {
+				t.Fatalf("created %d", len(f.creates))
+			}
+		})
+	}
+}

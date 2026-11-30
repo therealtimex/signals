@@ -103,13 +103,17 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 			return map[string]any{"contacts": contacts}, nil
 		}
 		if name, ok := input["name"].(string); ok {
-			contacts := []any{}
+			matches := []any{}
 			for _, id := range f.names[fakeNameKey(name)] {
 				if !f.archived[id] {
-					contacts = append(contacts, map[string]any{"id": id})
+					matches = append(matches, map[string]any{"id": id})
 				}
 			}
-			return map[string]any{"nameKey": fakeNameKey(name), "contacts": contacts}, nil
+			// Paged as the server pages: pageSize (default 20) from page (default 1), with total.
+			page, pageSize := fakeIntInput(input["page"], 1), fakeIntInput(input["pageSize"], 20)
+			start := min((page-1)*pageSize, len(matches))
+			end := min(start+pageSize, len(matches))
+			return map[string]any{"nameKey": fakeNameKey(name), "total": len(matches), "contacts": matches[start:end]}, nil
 		}
 		if id, ok := input["contactId"].(string); ok {
 			contacts := []any{}
@@ -788,4 +792,15 @@ func TestClassifyAmbiguousEmailRowStillReportsEveryIdentityClaimant(t *testing.T
 			t.Errorf("reason %q is missing %q", match.Reason, want)
 		}
 	}
+}
+
+// fakeIntInput reads a JSON number input (float64 over HTTP, int in-process), or def.
+func fakeIntInput(v any, def int) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return def
 }

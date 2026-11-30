@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -396,6 +397,26 @@ func lookupForcedContact(row contactRow, invoke agentToolInvoker) (forcedContact
 	))
 }
 
+// sameNamePageSize is query_contacts' largest page. sameNameMaxPages bounds the lookup for a
+// name thousands of contacts share.
+const (
+	sameNamePageSize = 100
+	sameNameMaxPages = 50
+)
+
+// hasNextPage says whether query_contacts has rows after this page: by its total, or, from a
+// server that sends none, by a full page.
+func hasNextPage(result map[string]any, page, pageSize int) bool {
+	if total, ok := result["total"].(float64); ok {
+		return page*pageSize < int(total)
+	}
+	if total, ok := result["total"].(int); ok {
+		return page*pageSize < total
+	}
+	contacts, _ := result["contacts"].([]any)
+	return len(contacts) >= pageSize
+}
+
 // checkSameName turns a new row into possible_duplicate when an existing contact has the same
 // name after the server's normalization (#582). The server's response carries the nameKey it
 // compared; a server without the filter sends none, and the row fails rather than being created
@@ -404,25 +425,48 @@ func checkSameName(row contactRow, match *rowMatch, invoke agentToolInvoker) err
 	if strings.TrimSpace(row.Name) == "" {
 		return nil
 	}
-	result, err := invoke("query_contacts", map[string]any{"name": row.Name, "pageSize": 20})
-	if err != nil {
-		return err
+	// Every same-name contact is listed, not just the first page, so the one the operator needs
+	// to pick is never hidden.
+	seen := map[string]struct{}{}
+	for page := 1; ; page++ {
+		result, err := invoke("query_contacts", map[string]any{
+			"name": row.Name, "page": page, "pageSize": sameNamePageSize,
+		})
+		if err != nil {
+			return err
+		}
+		nameKey, _ := result["nameKey"].(string)
+		if nameKey == "" {
+			return apiErr(fmt.Errorf(
+				"%s: this Signals doesn't support the query_contacts name filter, so the row can't be checked for a same-name contact; update Signals",
+				row.Name,
+			))
+		}
+		match.NameKey = nameKey
+		pageIDs, err := distinctContactIDs(result)
+		if err != nil {
+			return err
+		}
+		for _, id := range pageIDs {
+			seen[id] = struct{}{}
+		}
+		if !hasNextPage(result, page, sameNamePageSize) {
+			break
+		}
+		if page >= sameNameMaxPages {
+			return apiErr(fmt.Errorf(
+				"%s: more than %d contacts share this name; the row can't be checked", row.Name, sameNamePageSize*sameNameMaxPages,
+			))
+		}
 	}
-	nameKey, _ := result["nameKey"].(string)
-	if nameKey == "" {
-		return apiErr(fmt.Errorf(
-			"%s: this Signals doesn't support the query_contacts name filter, so the row can't be checked for a same-name contact; update Signals",
-			row.Name,
-		))
-	}
-	match.NameKey = nameKey
-	ids, err := distinctContactIDs(result)
-	if err != nil {
-		return err
-	}
-	if len(ids) == 0 {
+	if len(seen) == 0 {
 		return nil
 	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
 	match.Outcome = rowOutcomePossibleDuplicate
 	match.NameMatches = ids
 	match.Reason = fmt.Sprintf(
