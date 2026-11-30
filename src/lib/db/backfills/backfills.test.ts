@@ -177,10 +177,13 @@ describe("graph backfills", () => {
       .from(graphEdges)
       .where(eq(graphEdges.edgeType, "works_at"))
       .all();
-    const current = worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true);
-    expect(current).toHaveLength(1);
+    // Both edges remain: Alpha is history (an explicit is_current: false), Beta is current.
+    const alpha = db.select().from(orgs).where(eq(orgs.name, "Alpha Corp")).get();
     const beta = db.select().from(orgs).where(eq(orgs.name, "Beta LLC")).get();
-    expect(current[0]?.dstId).toBe(beta?.id);
+    const currentByOrg = new Map(worksAt.map((edge) => [edge.dstId, JSON.parse(edge.properties ?? "{}").is_current]));
+    expect(worksAt).toHaveLength(2);
+    expect(currentByOrg.get(alpha?.id ?? "")).toBe(false);
+    expect(currentByOrg.get(beta?.id ?? "")).not.toBe(false);
   });
 
   it("backfillWorksAt leaves no current works_at edge after company is cleared", () => {
@@ -196,6 +199,8 @@ describe("graph backfills", () => {
     backfillWorksAt();
 
     const worksAt = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
-    expect(worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true)).toHaveLength(0);
+    // The Alpha edge remains as history, explicitly not current.
+    const alpha = db.select().from(orgs).where(eq(orgs.name, "Alpha Corp")).get();
+    expect(worksAt.map((edge) => [edge.dstId, JSON.parse(edge.properties ?? "{}").is_current])).toEqual([[alpha?.id, false]]);
   });
 });
