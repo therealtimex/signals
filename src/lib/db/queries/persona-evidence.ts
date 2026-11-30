@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { and, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
-import { worksAtIsCurrentSql } from "@/lib/db/employment-works-at-projection";
+import { and, asc, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -156,9 +156,12 @@ function primarySharedOrg(contactId: string): { id: string; name: string; orgTyp
         eq(graphEdges.srcId, contactId),
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
+        // Only a current employer grounds the persona; a former one is history, not a fallback.
+        worksAtLinkedSql,
       ),
     )
-    .orderBy(desc(worksAtIsCurrentSql))
+    // Among several current employers, the most recently seen, then a stable id order.
+    .orderBy(desc(worksAtIsCurrentSql), desc(graphEdges.lastSeenAt), asc(graphEdges.id))
     .get();
   if (!edge) return null;
 

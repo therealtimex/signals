@@ -4,7 +4,9 @@ import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges } from "@/lib/db/schema";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
-import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { logInteraction } from "@/lib/db/queries/interactions";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
@@ -75,5 +77,37 @@ describe("primary org readers prefer the current works_at edge", () => {
   it("the explore card shows the current employer", () => {
     const contactId = contactWithPastEdgeFirst("primary_explore");
     expect(getContactExploreCard(contactId)?.org?.name).toBe("Acme");
+  });
+
+  it("no reader falls back to a former employer once the contact has no current one", async () => {
+    const contact = createContact({ name: "Primary Cleared", platform: "x", platformUserId: "primary_cleared" });
+    const globex = createOrg({ name: "Globex", source: "test" });
+    const initech = createOrg({ name: "Initech", source: "test" });
+    createContactEmployment({
+      contactId: contact.id,
+      orgId: initech.id,
+      title: "Engineer",
+      isCurrent: false,
+      source: "test",
+    });
+    createContactEmployment({
+      contactId: contact.id,
+      orgId: globex.id,
+      title: "CTO",
+      isCurrent: true,
+      source: "test",
+    });
+    await invokeAgentTool("update_contact", { contactId: contact.id, company: "Acme" });
+    await invokeAgentTool("update_contact", { contactId: contact.id, company: "" });
+    // Persona evidence needs evidence besides an org: three shared interactions are enough.
+    for (const summary of ["Met at a meetup", "Followed up", "Intro call"]) {
+      logInteraction({ contactId: contact.id, interactionType: "note", summary, scope: "shared", source: "test" });
+    }
+
+    // History is kept, and nothing is current.
+    expect(listContactEmployments(contact.id).map((row) => row.isCurrent)).toEqual([false, false, false]);
+    expect.soft(getContactExploreCard(contact.id)?.org).toBeNull();
+    expect.soft((assembleAgentGrounding(contact.id) as { org: unknown }).org).toBeNull();
+    expect.soft(assemblePersonaEvidence(contact.id).evidence.org).toBeNull();
   });
 });

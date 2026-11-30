@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
-import { worksAtIsCurrentSql } from "@/lib/db/employment-works-at-projection";
+import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -367,6 +367,8 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         eq(orgs.scope, "shared"),
+        // Only a current employer is the contact's org; a former one is history, not a fallback.
+        worksAtLinkedSql,
       ),
     )
     .all();
