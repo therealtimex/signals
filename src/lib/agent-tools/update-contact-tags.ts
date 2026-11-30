@@ -30,9 +30,17 @@ export function readTagsString(value: string): { tags: string[]; warning?: strin
     const read = tags.length === 1 ? "one tag" : `${tags.length} comma-separated tags`;
     return { tags, warning: `tags was a plain string, read as ${read}; send an array to set tags exactly.` };
   }
-  const strings = parsed.filter((entry): entry is string => typeof entry === "string");
-  const tags = [...new Set(strings.map((tag) => tag.trim()).filter((tag) => tag !== ""))];
-  const dropped = parsed.length - strings.length;
+  const kept = new Set<string>();
+  let dropped = 0;
+  for (const entry of parsed) {
+    if (typeof entry !== "string") {
+      dropped++;
+      continue;
+    }
+    const tag = entry.trim();
+    if (tag !== "") kept.add(tag);
+  }
+  const tags = [...kept];
   return dropped > 0
     ? { tags, warning: `tags dropped ${dropped} ${dropped === 1 ? "entry that wasn't a string" : "entries that weren't strings"}.` }
     : { tags };
