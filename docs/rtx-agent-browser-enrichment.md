@@ -111,11 +111,13 @@ research lease and browser session.
   - **no answer** (an error, or nothing within 15 s, `WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS`): the
     run is kept, as long as it has had a heartbeat within the terminal-run timeout below.
 - **No run stays in research past the terminal-run timeout**, 4 hours from the run's start by
-  default (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), whatever its terminal reports. The same 60 s pass
-  fails such a run, also in an installed app, where the scheduler is off. It then fails with the
-  timeout message and no `errorCode`, rather than as `dispatch_lost`, and its terminal session is
-  released. So a terminal that stays busy, or a RealTimeX that stays down, keeps the contact in
-  research for at most 4 hours plus one pass.
+  default (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), whatever its terminal reports. The same pass fails
+  such a run, also in an installed app, where the scheduler is off, and needs no answer from
+  RealTimeX to do it. The run fails with the timeout message and no `errorCode`, rather than as
+  `dispatch_lost`; cleanup of its terminal session is scheduled, and retried while the terminal is
+  still busy. So a terminal that stays busy, or a RealTimeX that stays down, keeps the contact in
+  research for at most 4 hours plus one pass. Passes start every 60 s; one that is still running
+  when the next is due (RealTimeX slow to answer) delays it until it ends.
 - **A new `POST` is accepted once the run has failed**, and only then moves the template to a new
   thread. Poll for that instead of re-POSTing on a timer.
 
