@@ -502,7 +502,13 @@ export const queryGoalsSchema = z.object({
 
 export const queryAnalyticsSchema = z.object({});
 
+// Strict (#583): an unknown filter is rejected rather than ignored, which used to return every run.
 export const queryWorkflowsSchema = z.object({
+  runId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Exact workflow run ID. Returns that run or nothing; other filters still apply."),
   workflowType: z
     .enum(["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate"])
     .optional(),
@@ -511,7 +517,7 @@ export const queryWorkflowsSchema = z.object({
     .optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
-});
+}).strict();
 
 export const queryContentSchema = z.object({
   contentType: z.enum(["post", "thread", "article", "newsletter", "dm", "reply"]).optional(),

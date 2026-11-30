@@ -1451,6 +1451,10 @@
                       "input": {
                         "type": "object",
                         "properties": {
+                          "runId": {
+                            "type": "string",
+                            "description": "Exact workflow run ID. Returns that run or nothing; other filters still apply."
+                          },
                           "workflowType": {
                             "type": "string",
                             "enum": [
@@ -4068,7 +4072,8 @@
                             "description": "Exact niche ID. Returns that niche or nothing, e.g. to check a niche exists before attaching members."
                           },
                           "search": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Case-insensitive substring of the niche name or slug, e.g. \"fintech\" or \"event-2026\"."
                           },
                           "status": {
                             "type": "string",

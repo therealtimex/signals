@@ -403,7 +403,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_workflows: {
     name: "query_workflows",
     description:
-      "List automation runs. Filter by type (sync, enrich, search, prune, sequence, agent) or status.",
+      "List automation runs. Filter by exact runId, type (sync, enrich, search, prune, sequence, agent) or status. Unknown filters are rejected.",
     category: "workflows",
     schema: queryWorkflowsSchema,
     parameters: zodToParameters(queryWorkflowsSchema),
@@ -870,7 +870,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_niches: {
     name: "query_niches",
-    description: "List or search niche clusters with member counts. Private niches excluded unless includeLocalOnly is true.",
+    description: "List or search niche clusters with member counts. search matches the name or slug; unknown filters are rejected. Private niches excluded unless includeLocalOnly is true.",
     category: "graph",
     schema: queryNichesSchema,
     parameters: zodToParameters(queryNichesSchema),

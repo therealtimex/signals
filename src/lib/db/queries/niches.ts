@@ -1,4 +1,4 @@
-import { and, eq, like, desc, count, SQL } from "drizzle-orm";
+import { and, eq, like, or, desc, count, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
@@ -28,8 +28,11 @@ export function listNiches(opts?: {
   if (opts?.status) {
     conditions.push(eq(niches.status, opts.status));
   }
-  if (opts?.search) {
-    conditions.push(like(niches.name, `%${opts.search}%`));
+  const search = opts?.search?.trim();
+  if (search) {
+    // The name, or the slug a caller may know the niche by (#583). SQLite LIKE is ASCII
+    // case-insensitive.
+    conditions.push(or(like(niches.name, `%${search}%`), like(niches.slug, `%${search}%`))!);
   }
 
   const where = conditions.length ? and(...conditions) : undefined;

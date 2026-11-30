@@ -211,18 +211,22 @@ export const logInteractionSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 
+// Strict (#583): an unknown filter is rejected rather than ignored, which used to return every niche.
 export const queryNichesSchema = z.object({
   id: z
     .string()
     .min(1)
     .optional()
     .describe("Exact niche ID. Returns that niche or nothing, e.g. to check a niche exists before attaching members."),
-  search: z.string().optional(),
+  search: z
+    .string()
+    .optional()
+    .describe("Case-insensitive substring of the niche name or slug, e.g. \"fintech\" or \"event-2026\"."),
   status: z.enum(["candidate", "active", "merged", "archived"]).optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional(),
-});
+}).strict();
 
 export const upsertNicheSchema = z.object({
   id: z.string().optional(),
