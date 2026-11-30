@@ -40,8 +40,12 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
  *    stayed busy had no upper bound there;
  * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested.
- * A failed sweep never blocks the next step. This pass is the only driver of steps 1 and 2, and
- * `runCleanupPass` never overlaps two passes, so no run is released twice.
+ *
+ * Steps 1 and 2 run side by side: with RealTimeX down, step 1 can spend 15 s on each thread it
+ * inspects, and step 2 needs nothing from RealTimeX to fail a run, so it must not wait for that.
+ * Both fail a run only if it is still as they read it, so a run both pick is failed once. A failed
+ * sweep is logged and never blocks the other or step 3. This pass is the only driver of steps 1 and
+ * 2, and `runCleanupPass` never overlaps two passes.
  */
 export async function runWorkflowTerminalMaintenancePass(
   deps: {
@@ -50,15 +54,15 @@ export async function runWorkflowTerminalMaintenancePass(
     reconcileCleanups?: () => Promise<unknown>;
   } = {},
 ): Promise<void> {
-  try {
-    await (deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches()))();
-  } catch (error) {
-    console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", error);
+  const [lostDispatches, staleRuns] = await Promise.allSettled([
+    Promise.resolve().then(deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches())),
+    Promise.resolve().then(deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns())),
+  ]);
+  if (lostDispatches.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", lostDispatches.reason);
   }
-  try {
-    await (deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns()))();
-  } catch (error) {
-    console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", error);
+  if (staleRuns.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
   }
   await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
 }

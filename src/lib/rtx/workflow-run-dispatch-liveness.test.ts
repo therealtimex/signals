@@ -471,6 +471,9 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
           const sweep = await releaseLostWorkflowDispatches(env, hung);
           order.push(`dispatch-liveness:${sweep.released.length}`);
         },
+        // This test is about the liveness sweep alone; the run is also past the terminal-run
+        // timeout, and the next test covers both sweeps picking it.
+        releaseStaleRuns: async () => undefined,
         reconcileCleanups: async () => {
           order.push("cleanup");
         },
@@ -491,6 +494,42 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
         "/cli/send-message/signals/contact-enrich-profile",
       ]);
       expect(calls.every((call) => call.signal?.aborted === true)).toBe(true);
+    });
+
+    it("fails a run both sweeps pick once, as timed out, while RTX hangs", async () => {
+      vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage).mockRestore();
+      const contact = createContact({ name: "Lost And Timed Out" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5);
+      const paths: string[] = [];
+      const hung = vi.fn((input: RequestInfo | URL) => {
+        paths.push(new URL(String(input)).pathname);
+        return new Promise<Response>(() => {});
+      }) as unknown as typeof fetch;
+      const env = { ...RTX_ENV, WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS: "25" };
+      const sweeps: Record<string, unknown> = {};
+
+      await runWorkflowTerminalMaintenancePass({
+        releaseLostDispatches: async () => {
+          sweeps.liveness = await releaseLostWorkflowDispatches(env, hung);
+        },
+        releaseStaleRuns: async () => {
+          sweeps.timeout = await releaseStaleWorkflowTerminalRuns(env, hung);
+        },
+        reconcileCleanups: async () => undefined,
+      });
+
+      // The timeout sweep needs no answer from RTX, so it fails the run while the liveness sweep
+      // is still waiting on its listing; the liveness write then finds the run changed.
+      expect(sweeps.timeout).toMatchObject({ released: [run.id] });
+      expect(sweeps.liveness).toMatchObject({
+        released: [],
+        skipped: [{ runId: run.id, reason: "changed_concurrently" }],
+      });
+      const failed = getWorkflowRun(run.id)!;
+      expect(failed.status).toBe("failed");
+      expect(JSON.parse(failed.result ?? "{}")).toMatchObject({ timedOut: true });
+      expect(JSON.parse(failed.result ?? "{}").errorCode).toBeUndefined();
+      expect(paths.filter((path) => path.startsWith("/cli/send-message/"))).toHaveLength(1);
     });
 
     it("answers the web-research route path when the release post hangs", async () => {
@@ -635,6 +674,59 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       expect(signals.length).toBeGreaterThan(0);
       expect(signals.every((signal) => signal.aborted)).toBe(true);
     });
+  });
+
+  it("runs the timeout sweep without waiting for a slow dispatch-liveness sweep", async () => {
+    const order: string[] = [];
+    let finishLiveness = () => {};
+    const pass = runWorkflowTerminalMaintenancePass({
+      // RTX down: the liveness sweep spends up to 15 s per thread, one thread after another.
+      releaseLostDispatches: () =>
+        new Promise<void>((resolve) => {
+          finishLiveness = () => {
+            order.push("dispatch-liveness");
+            resolve();
+          };
+        }),
+      releaseStaleRuns: async () => {
+        order.push("timeout");
+      },
+      reconcileCleanups: async () => {
+        order.push("cleanup");
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(order).toEqual(["timeout"]), { timeout: 500 });
+    } finally {
+      finishLiveness();
+      await pass;
+    }
+    expect(order).toEqual(["timeout", "dispatch-liveness", "cleanup"]);
+  });
+
+  it("logs each failed sweep and still replays cleanup", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const order: string[] = [];
+    await runWorkflowTerminalMaintenancePass({
+      releaseLostDispatches: () => {
+        throw new Error("liveness broke");
+      },
+      releaseStaleRuns: async () => {
+        throw new Error("timeout broke");
+      },
+      reconcileCleanups: async () => {
+        order.push("cleanup");
+      },
+    });
+    expect(order).toEqual(["cleanup"]);
+    expect(warn).toHaveBeenCalledWith(
+      "[workflow-terminal-cleanup] Dispatch-liveness sweep failed:",
+      expect.objectContaining({ message: "liveness broke" }),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      "[workflow-terminal-cleanup] Stale terminal-run sweep failed:",
+      expect.objectContaining({ message: "timeout broke" }),
+    );
   });
 
   it("runs in the always-on maintenance pass, before cleanup replay, even when it throws", async () => {
