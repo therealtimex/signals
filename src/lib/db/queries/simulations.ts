@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, inArray, SQL } from "drizzle-orm";
-import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
+import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -214,7 +214,7 @@ function primaryOrgIdForContact(contactId: string): string | undefined {
       ),
     )
     // Among several current employers, the most recently seen, then a stable id order.
-    .orderBy(desc(worksAtIsCurrentSql), desc(graphEdges.lastSeenAt), asc(graphEdges.id))
+    .orderBy(desc(graphEdges.lastSeenAt), asc(graphEdges.id))
     .get();
   return edge?.orgId;
 }

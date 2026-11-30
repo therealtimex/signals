@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
-import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
+import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -161,7 +161,7 @@ function primarySharedOrg(contactId: string): { id: string; name: string; orgTyp
       ),
     )
     // Among several current employers, the most recently seen, then a stable id order.
-    .orderBy(desc(worksAtIsCurrentSql), desc(graphEdges.lastSeenAt), asc(graphEdges.id))
+    .orderBy(desc(graphEdges.lastSeenAt), asc(graphEdges.id))
     .get();
   if (!edge) return null;
 
