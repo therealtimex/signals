@@ -252,6 +252,7 @@ jobs:
           cp dist/signals-${VERSION}-*.tar.gz release-upload/
           cp marketplace/release-manifest.json release-upload/
           cp marketplace/release-manifest.sig.json release-upload/
+          cp marketplace/release-manifest.pub.pem release-upload/
 
       - name: Upload verified release artifacts
         uses: actions/upload-artifact@v4

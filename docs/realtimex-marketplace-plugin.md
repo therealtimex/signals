@@ -86,10 +86,21 @@ One-time publisher setup (store the private file outside the repository):
 openssl genpkey -algorithm Ed25519 -out signals-release-private.pem
 openssl pkey -in signals-release-private.pem -pubout -out signals-release-public.pem
 base64 < signals-release-private.pem | tr -d '\n' | gh secret set SIGNALS_RELEASE_SIGNING_PRIVATE_KEY_B64
-gh variable set SIGNALS_RELEASE_SIGNING_KEY_ID --body signals-2026-01
+gh variable set SIGNALS_RELEASE_SIGNING_KEY_ID --body signals-2026-08-01
 ```
 
 Give `signals-release-public.pem` and the matching key id to the marketplace trust-store owner. Rotate by adding the new public key before changing the repository secret and key-id variable.
+
+**Verifying a release yourself.** `npm run verify:release-signature -- <release-manifest.json> <release-manifest.sig.json>` checks the envelope's version, algorithm, key id, file name and manifest SHA-256, then the Ed25519 signature, against the public key pinned in this repository at `marketplace/release-signing/<key id>.pub.pem`. The key id defaults to `PINNED_KEY_ID`; `--key-id <id>` picks another pinned key, and only a plain identifier (lowercase letters, digits and hyphens) is accepted. No option names a key file, so the command line cannot swap the trust root. A pinned key must be a regular file: a link there, to a release's own key or anywhere else, is refused. It prints one JSON line and exits 1 on any failure, with an `errorCode`: `PUBLIC_KEY_NOT_PINNED`, `KEY_ID_MISMATCH`, `KEY_ID_INVALID`, `PUBLIC_KEY_OVERRIDE_REFUSED`, `MANIFEST_DIGEST_MISMATCH`, `SIGNATURE_INVALID` and others. It never trusts a key shipped beside the release.
+
+**Pinning a key.** Take its public half from whoever holds it: the `signals-release-public.pem` made at setup (above), or the trust-store owner's copy. Commit it as `marketplace/release-signing/<key id>.pub.pem`. The id the verifier expects is `PINNED_KEY_ID` in `scripts/verify-release-signature.mjs`; change both together when the key rotates.
+
+Each release also publishes `release-manifest.pub.pem` and logs `Release signing public key <key id>: sha256 <hex> (SPKI DER)` in its "Sign release manifest" step. Compare the pinned file against both. They come from the same workflow run and the same secret, so they confirm the pin; they don't replace it. Anyone who could change the secret or the workflow controls both.
+
+```bash
+# The fingerprint of a pinned or published key, to compare with the workflow log line
+openssl pkey -pubin -in marketplace/release-signing/<key id>.pub.pem -outform DER | shasum -a 256
+```
 
 **Manual tag (optional):** pushing `vX.Y.Z` still triggers the same `release` job when the tag matches `package.json` and the release does not already exist.
 

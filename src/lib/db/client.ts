@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import Database from "better-sqlite3";
 import * as schema from "./schema";
+import { enableWalJournalMode } from "./journal-mode";
 import { foldForSearch, SEARCH_FOLD_SQL_FUNCTION } from "./search-fold";
 
 // A Dev instance (SIGNALS_INSTANCE=dev) must never open the canonical ~/.signals database
@@ -27,9 +28,12 @@ if (!isStandaloneBuild && !existsSync(dataDir)) {
 const dbPath = isStandaloneBuild ? ":memory:" : join(dataDir, "data.db");
 const sqlite = new Database(dbPath);
 
-sqlite.pragma("journal_mode = WAL");
-sqlite.pragma("foreign_keys = ON");
+// busy_timeout first, so every statement after it waits for a lock instead of failing at once.
+// The WAL switch needs its own retry: SQLite answers it SQLITE_BUSY without the busy handler when
+// several connections open a fresh file at once (next build's page-data workers).
 sqlite.pragma("busy_timeout = 10000");
+enableWalJournalMode(sqlite);
+sqlite.pragma("foreign_keys = ON");
 // Unicode-aware case-insensitive search (`query_niches`), which SQLite's ASCII-only LIKE lacks.
 sqlite.function(SEARCH_FOLD_SQL_FUNCTION, { deterministic: true }, (value: unknown) =>
   typeof value === "string" ? foldForSearch(value) : value,

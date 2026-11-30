@@ -1,5 +1,8 @@
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
-import { releaseLostWorkflowDispatches } from "@/lib/rtx/workflow-run-terminal-watchdog";
+import {
+  releaseLostWorkflowDispatches,
+  releaseStaleWorkflowTerminalRuns,
+} from "@/lib/rtx/workflow-run-terminal-watchdog";
 
 export const WORKFLOW_TERMINAL_CLEANUP_INTERVAL_MS = 60_000;
 
@@ -30,20 +33,36 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
 }
 
 /**
- * One always-on maintenance pass: fail lost Contact Web Research dispatches (#572), then replay
- * durable terminal cleanup — which picks up the cleanup each `dispatch_lost` run just requested.
- * A failed liveness sweep never blocks cleanup.
+ * One always-on maintenance pass:
+ * 1. fail lost Contact Web Research dispatches (#572);
+ * 2. fail terminal-agent runs still `running` past `WORKFLOW_TERMINAL_RUN_TIMEOUT_MS` (default 4 h
+ *    from `startedAt`), whatever their terminal reports. This used to run only from the scheduler,
+ *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
+ *    stayed busy had no upper bound there;
+ * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested.
+ *
+ * Steps 1 and 2 run side by side: with RealTimeX down, step 1 can spend 15 s on each thread it
+ * inspects, and step 2 needs nothing from RealTimeX to fail a run, so it must not wait for that.
+ * Both fail a run only if it is still as they read it, so a run both pick is failed once. A failed
+ * sweep is logged and never blocks the other or step 3. This pass is the only driver of steps 1 and
+ * 2, and `runCleanupPass` never overlaps two passes.
  */
 export async function runWorkflowTerminalMaintenancePass(
   deps: {
     releaseLostDispatches?: () => Promise<unknown>;
+    releaseStaleRuns?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
   } = {},
 ): Promise<void> {
-  try {
-    await (deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches()))();
-  } catch (error) {
-    console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", error);
+  const [lostDispatches, staleRuns] = await Promise.allSettled([
+    Promise.resolve().then(deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches())),
+    Promise.resolve().then(deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns())),
+  ]);
+  if (lostDispatches.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", lostDispatches.reason);
+  }
+  if (staleRuns.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
   }
   await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
 }

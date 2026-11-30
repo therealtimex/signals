@@ -109,9 +109,15 @@ research lease and browser session.
   - **idle**, or Signals has no RealTimeX API configured: the run fails;
   - **busy on this run**: the run is kept and checked again on the next pass;
   - **no answer** (an error, or nothing within 15 s, `WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS`): the
-    run is kept until it has had no heartbeat for the terminal-run timeout, 4 hours by default
-    (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), and then fails. So if RealTimeX is down, the contact stays
-    in research for up to 4 hours.
+    run is kept, as long as it has had a heartbeat within the terminal-run timeout below.
+- **No run stays in research past the terminal-run timeout**, 4 hours from the run's start by
+  default (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), whatever its terminal reports. The same pass fails
+  such a run, also in an installed app, where the scheduler is off, and needs no answer from
+  RealTimeX to do it. The run fails with the timeout message and no `errorCode`, rather than as
+  `dispatch_lost`; cleanup of its terminal session is scheduled, and retried while the terminal is
+  still busy. So a terminal that stays busy, or a RealTimeX that stays down, keeps the contact in
+  research for at most 4 hours plus one pass. Passes start every 60 s; one that is still running
+  when the next is due (RealTimeX slow to answer) delays it until it ends.
 - **A new `POST` is accepted once the run has failed**, and only then moves the template to a new
   thread. Poll for that instead of re-POSTing on a timer.
 
