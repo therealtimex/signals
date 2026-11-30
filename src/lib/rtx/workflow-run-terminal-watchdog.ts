@@ -16,6 +16,7 @@ import type { EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
   stopRunningRtxBrowserSessions,
+  type BrowserSessionTeardownResult,
 } from "@/lib/rtx/resource-teardown";
 import {
   inspectTerminalRuntimeSessions,
@@ -120,13 +121,24 @@ export async function releaseTimedOutWorkflowTerminalRun(
     env,
     fetchImpl,
   );
-  const [browserSessionTeardown, completionThreadMessage] = await Promise.all([
-    stopRunningRtxBrowserSessions({ stopAllRunning: true }, env, fetchImpl),
-    postWorkflowCompletionThreadMessage(updated, {
-      status: "failed",
-      summary: TIMEOUT_SUMMARY,
-    }, env, fetchImpl),
-  ]);
+  // Bounded like the dispatch-liveness release: this runs inside the always-on maintenance pass,
+  // and a hung RTX must not keep that pass from reaching cleanup replay. The run is already failed.
+  const [browserSessionTeardown, completionThreadMessage] = await withRtxDeadline(
+    (boundedFetch) =>
+      Promise.all([
+        stopRunningRtxBrowserSessions({ stopAllRunning: true }, env, boundedFetch),
+        postWorkflowCompletionThreadMessage(updated, {
+          status: "failed",
+          summary: TIMEOUT_SUMMARY,
+        }, env, boundedFetch),
+      ]),
+    (deadlineMs): [BrowserSessionTeardownResult, Awaited<ReturnType<typeof postWorkflowCompletionThreadMessage>>] => [
+      { stopped: [], failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }] },
+      { posted: false },
+    ],
+    env,
+    fetchImpl,
+  );
   releaseContactWebResearchTargetFromRunConfig(run.config);
   releaseNetworkSnowballTargetForRun(run.id);
 

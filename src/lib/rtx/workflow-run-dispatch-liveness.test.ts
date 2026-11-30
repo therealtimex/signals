@@ -27,6 +27,7 @@ import {
   isWorkflowRunDispatchLivenessExpired,
   releaseLostWorkflowDispatch,
   releaseLostWorkflowDispatches,
+  releaseStaleWorkflowTerminalRuns,
   resolveWorkflowDispatchLivenessTimeoutMs,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
 import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
@@ -485,6 +486,124 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
 
       expect(outcome).toMatchObject({ released: true, runId: run.id });
       expect((outcome as { message?: string }).message).not.toContain("posted to thread");
+    });
+  });
+
+  // W2: a run whose terminal stays busy is never `dispatch_lost`, and the 4 h terminal-run timeout
+  // used to run only from the scheduler, which installed apps disable. The always-on maintenance
+  // pass now enforces it.
+  describe("busy terminal, scheduler off (installed app)", () => {
+    function busyFetch(sessionId: string) {
+      return sessionsFetch([
+        {
+          id: sessionId,
+          status: "running",
+          workspaceSlug: "signals",
+          threadSlug: "contact-enrich-profile",
+          chatLinkedTurnStateKnown: true,
+          chatLinkedPendingTurn: { id: "turn-1", state: "capturing" },
+        },
+      ]);
+    }
+
+    async function defaultPassWithSchedulerOff(fetchImpl: typeof fetch) {
+      vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+      vi.stubEnv("RTX_APP_ID", RTX_ENV.RTX_APP_ID);
+      vi.stubEnv("RTX_API_BASE_URL", RTX_ENV.RTX_API_BASE_URL);
+      vi.stubGlobal("fetch", fetchImpl);
+      const order: string[] = [];
+      try {
+        await runWorkflowTerminalMaintenancePass({
+          reconcileCleanups: async () => {
+            order.push("cleanup");
+          },
+        });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+      }
+      return order;
+    }
+
+    it("releases a run still busy past the 4 h terminal-run timeout, from the default pass", async () => {
+      const contact = createContact({ name: "Busy For Hours" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:busy-long");
+
+      const order = await defaultPassWithSchedulerOff(busyFetch("cli-agent:busy-long"));
+
+      expect(order).toEqual(["cleanup"]);
+      const released = getWorkflowRun(run.id)!;
+      expect(released.status).toBe("failed");
+      expect(JSON.parse(released.result ?? "{}")).toMatchObject({ timedOut: true });
+      // The terminal was busy, so this is the timeout, not the dispatch-liveness release.
+      expect(JSON.parse(released.result ?? "{}").errorCode).toBeUndefined();
+      expect(readWorkflowTerminalLifecycle(released.config)?.cleanup).toMatchObject({ requested: true });
+      expect(getContactWebResearchState(contact.id).status).toBe("failed");
+    });
+
+    it("keeps a busy run inside the bound", async () => {
+      const contact = createContact({ name: "Busy, Not Yet Long" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 - 5, "cli-agent:busy-short");
+
+      await defaultPassWithSchedulerOff(busyFetch("cli-agent:busy-short"));
+
+      expect(getWorkflowRun(run.id)?.status).toBe("running");
+    });
+
+    it("is no longer driven by the scheduler", async () => {
+      const { readFileSync } = await import("node:fs");
+      const scheduler = readFileSync("src/lib/scheduler/runner.ts", "utf8");
+      expect(scheduler).not.toContain("releaseStaleWorkflowTerminalRuns");
+    });
+
+    it("releases a run once when two sweeps overlap", async () => {
+      const contact = createContact({ name: "Swept Twice" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:twice");
+      const fetchImpl = busyFetch("cli-agent:twice");
+      const post = vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage);
+      post.mockClear();
+
+      const [first, second] = await Promise.all([
+        releaseStaleWorkflowTerminalRuns(RTX_ENV, fetchImpl),
+        releaseStaleWorkflowTerminalRuns(RTX_ENV, fetchImpl),
+      ]);
+
+      expect([...first.released, ...second.released]).toEqual([run.id]);
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("still reaches cleanup when RTX hangs during the timeout release", async () => {
+      vi.mocked(workflowCompletionThread.postWorkflowCompletionThreadMessage).mockRestore();
+      const contact = createContact({ name: "Busy While RTX Hangs" });
+      const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:hung");
+      const signals: AbortSignal[] = [];
+      const hung = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>(() => {});
+      }) as unknown as typeof fetch;
+      const env = { ...RTX_ENV, WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS: "25" };
+      const order: string[] = [];
+
+      const pass = runWorkflowTerminalMaintenancePass({
+        releaseLostDispatches: async () => undefined,
+        releaseStaleRuns: async () => {
+          const sweep = await releaseStaleWorkflowTerminalRuns(env, hung);
+          order.push(`stale:${sweep.released.length}`);
+        },
+        reconcileCleanups: async () => {
+          order.push("cleanup");
+        },
+      });
+      const outcome = await Promise.race([
+        pass.then(() => "settled"),
+        new Promise((resolve) => setTimeout(() => resolve("still-hung-after-3s"), 3_000)),
+      ]);
+
+      expect(outcome).toBe("settled");
+      expect(order).toEqual(["stale:1", "cleanup"]);
+      expect(getWorkflowRun(run.id)?.status).toBe("failed");
+      expect(signals.length).toBeGreaterThan(0);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
     });
   });
 

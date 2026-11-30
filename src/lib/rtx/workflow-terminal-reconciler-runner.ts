@@ -1,5 +1,8 @@
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
-import { releaseLostWorkflowDispatches } from "@/lib/rtx/workflow-run-terminal-watchdog";
+import {
+  releaseLostWorkflowDispatches,
+  releaseStaleWorkflowTerminalRuns,
+} from "@/lib/rtx/workflow-run-terminal-watchdog";
 
 export const WORKFLOW_TERMINAL_CLEANUP_INTERVAL_MS = 60_000;
 
@@ -30,13 +33,20 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
 }
 
 /**
- * One always-on maintenance pass: fail lost Contact Web Research dispatches (#572), then replay
- * durable terminal cleanup — which picks up the cleanup each `dispatch_lost` run just requested.
- * A failed liveness sweep never blocks cleanup.
+ * One always-on maintenance pass:
+ * 1. fail lost Contact Web Research dispatches (#572);
+ * 2. fail terminal-agent runs still `running` past `WORKFLOW_TERMINAL_RUN_TIMEOUT_MS` (default 4 h
+ *    from `startedAt`), whatever their terminal reports. This used to run only from the scheduler,
+ *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
+ *    stayed busy had no upper bound there;
+ * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested.
+ * A failed sweep never blocks the next step. This pass is the only driver of steps 1 and 2, and
+ * `runCleanupPass` never overlaps two passes, so no run is released twice.
  */
 export async function runWorkflowTerminalMaintenancePass(
   deps: {
     releaseLostDispatches?: () => Promise<unknown>;
+    releaseStaleRuns?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
   } = {},
 ): Promise<void> {
@@ -44,6 +54,11 @@ export async function runWorkflowTerminalMaintenancePass(
     await (deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches()))();
   } catch (error) {
     console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", error);
+  }
+  try {
+    await (deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns()))();
+  } catch (error) {
+    console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", error);
   }
   await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
 }
