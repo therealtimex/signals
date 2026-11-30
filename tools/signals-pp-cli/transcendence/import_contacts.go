@@ -42,8 +42,11 @@ var contactImportTools = map[string]struct{}{
 type contactRow struct {
 	// Key is the row's own `key` field; RowKey is Key or, without one, the 1-based row number.
 	// The import result's mapping is keyed by RowKey.
-	Key                   string
-	RowKey                string
+	Key    string
+	RowKey string
+	// ContactID, when the row carries one (e.g. from an earlier run's mapping), forces the
+	// match to that contact (#582).
+	ContactID             string
 	Name                  string
 	Company               string
 	Title                 string
@@ -129,6 +132,11 @@ type importContactsSummary struct {
 	NicheMembers int `json:"nicheMembers,omitempty"`
 	// nicheID, when set, gets a belongs_to_niche edge from every created or matched contact.
 	nicheID string
+	// PossibleDuplicates counts rows whose name matches an existing contact when nothing else
+	// does (#582). They are a subset of Skipped unless --allow-possible-duplicates created them.
+	PossibleDuplicates int `json:"possibleDuplicates"`
+	// allowPossibleDuplicates is --allow-possible-duplicates.
+	allowPossibleDuplicates bool
 }
 
 // rowMapping is one entry of the import result's rowKey → contactId mapping. ContactID is
@@ -221,6 +229,7 @@ func newImportContactsCmd(flags *rootFlags) *cobra.Command {
 	var templateID string
 	var nicheID string
 	var allowUnusualHandles bool
+	var allowPossibleDuplicates bool
 
 	cmd := &cobra.Command{
 		Use:   "contacts",
@@ -238,6 +247,17 @@ classification, writing nothing; a row that repeats an earlier row's
 identity or email matches that row, named "row:<n>", as the real run would
 match the contact it creates. Conflicts are skipped, not failed: they do
 not change the exit code, so read "conflicts".
+
+A row nothing above matches, but whose name is the same as an existing
+contact's (case, accents, punctuation, honorifics and suffixes ignored), is
+a possible_duplicate (#582): skipped and counted in "possibleDuplicates",
+with the contacts it shares the name with in "nameMatches". Pass
+--allow-possible-duplicates to create such rows anyway. A row may carry
+contactId (JSON key or CSV column, e.g. from an earlier run's mapping):
+it then matches that contact, archived or not, and is never created; a
+contactId that names no contact fails the row. One that names a contact
+merged into another is skipped, with that contact in "mergedIntoContactId":
+use it instead. contactId needs --dedupe.
 
 Rows may carry several identities, profile fields and tags (#567): JSON keys
 (or CSV columns) key, bio, headline, website, location, tags and
@@ -305,6 +325,11 @@ already stored on the identity.`,
 				return usageErr(err)
 			}
 			dropInvalidRowIdentities(rows, allowUnusualHandles)
+			if !dedupe {
+				if err := rejectForcedContactIDs(rows); err != nil {
+					return err
+				}
+			}
 
 			c, err := flags.newClient()
 			if err != nil {
@@ -321,6 +346,8 @@ already stored on the identity.`,
 				Errors:  []string{},
 				Notes:   []string{},
 				nicheID: nicheID,
+
+				allowPossibleDuplicates: allowPossibleDuplicates,
 			}
 			preflightFailed, terminalErr := runContactImportWithInvoker(
 				rows,
@@ -362,6 +389,7 @@ already stored on the identity.`,
 	cmd.Flags().IntVar(&limit, "limit", 0, fmt.Sprintf("Max rows to process (default and hard cap %d)", maxImportRows))
 	cmd.Flags().StringVar(&nicheID, "niche", "", "Add every created or matched contact to this niche (belongs_to_niche)")
 	cmd.Flags().BoolVar(&allowUnusualHandles, "allow-unusual-handles", false, "Keep very short and placeholder-looking handles (x, hi, none) instead of dropping them; URLs from another platform and invalid syntax are still dropped")
+	cmd.Flags().BoolVar(&allowPossibleDuplicates, "allow-possible-duplicates", false, "With --dedupe, create rows whose name matches an existing contact when no email or identity does (possible_duplicate); by default they are skipped")
 	cmd.Flags().StringVar(&workflowRunID, "workflow-run-id", "", "Attribute imported contacts to this workflow run")
 	cmd.Flags().StringVar(&templateID, "template-id", "", "Template for --workflow-run-id")
 
@@ -561,6 +589,10 @@ func mapContactRow(item map[string]any) (contactRow, error) {
 		Headline:              get("headline"),
 		Website:               get("website"),
 		Location:              get("location"),
+	}
+	var err error
+	if row.ContactID, err = readRowContactID(item); err != nil {
+		return contactRow{}, err
 	}
 	if row.Email != "" && !strings.Contains(row.Email, "@") {
 		return contactRow{}, usageErr(fmt.Errorf("invalid email %q", row.Email))
@@ -827,7 +859,10 @@ func importRow(
 			return report
 		}
 		match = classified
-		action = plannedRowAction(match)
+		action = plannedRowAction(match, summary.allowPossibleDuplicates)
+	}
+	if match.Outcome == rowOutcomePossibleDuplicate {
+		summary.PossibleDuplicates++
 	}
 	report := newRowReport(index, row, match, action)
 	if summary.plan != nil {

@@ -27,6 +27,7 @@ import {
   type EmploymentInput,
 } from "@/lib/db/queries/contact-employment-writes";
 import { attachContactDtos, getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 export { isContactArchived } from "@/lib/db/contact-archive";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
@@ -219,6 +220,20 @@ function recalcEnrichment(contactId: string): void {
   recalcContactEnrichment(contactId);
 }
 
+// exactPersonNameKey is pure, and a cohort import asks for one name per row, which would
+// normalize every contact's name again each time. Bounded: cleared when it grows past the cap.
+const NAME_KEY_MEMO_CAP = 50_000;
+const nameKeyMemo = new Map<string, string>();
+function memoizedExactPersonNameKey(name: string): string {
+  let key = nameKeyMemo.get(name);
+  if (key === undefined) {
+    if (nameKeyMemo.size >= NAME_KEY_MEMO_CAP) nameKeyMemo.clear();
+    key = exactPersonNameKey(name);
+    nameKeyMemo.set(name, key);
+  }
+  return key;
+}
+
 export function listContacts(opts?: {
   search?: string;
   email?: string;
@@ -246,8 +261,31 @@ export function listContacts(opts?: {
   fitTier?: NonNullable<Contact["fitTier"]>;
   /** Inclusive; unscored contacts (null fitScore) never match. */
   minFitScore?: number;
+  /** Contacts whose name has this `exactPersonNameKey` (#582). */
+  nameKey?: string;
+  /** Only these contact IDs. */
+  ids?: string[];
 }): PaginatedResult<ContactDTO> {
   const conditions: SQL[] = defaultContactListVisibilityConditions(opts);
+
+  if (opts?.ids) {
+    conditions.push(opts.ids.length > 0 ? inArray(contacts.id, opts.ids) : sql`0`);
+  }
+  if (opts?.nameKey !== undefined) {
+    // Names are normalized in JS (NFKD, honorifics), which SQLite can't do, so match on the
+    // id/name pairs and filter by id. Only the population this query lists is scanned, so
+    // archived and platform-actor rows aren't normalized; an import asks once per row, so each
+    // name's key is memoized.
+    const ids: string[] = [];
+    for (const row of db
+      .select({ id: contacts.id, name: contacts.name })
+      .from(contacts)
+      .where(and(...conditions))
+      .all()) {
+      if (memoizedExactPersonNameKey(row.name) === opts.nameKey) ids.push(row.id);
+    }
+    conditions.push(ids.length > 0 ? inArray(contacts.id, ids) : sql`0`);
+  }
 
   if (opts?.search) {
     const pattern = `%${opts.search}%`;

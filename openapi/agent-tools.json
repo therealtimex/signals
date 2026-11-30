@@ -141,6 +141,14 @@
                           "email": {
                             "type": "string"
                           },
+                          "name": {
+                            "type": "string",
+                            "description": "Contacts whose name is the same after normalization (case, accents, punctuation, honorifics and suffixes ignored). The response's nameKey is the key compared. Import uses it to flag possible duplicates."
+                          },
+                          "contactId": {
+                            "type": "string",
+                            "description": "Only this contact, archived or not; each row reports archived."
+                          },
                           "funnelStage": {
                             "type": "string",
                             "enum": [
@@ -790,7 +798,16 @@
                             ]
                           },
                           "tags": {
-                            "type": "string"
+                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or a string. A JSON-encoded array string (\"[\\\"gtm\\\"]\") is stored as the array (entries trimmed; empty and non-string ones dropped; \"[]\" clears), \"\" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first (\"\\\"gtm\\\"\" → gtm; \"gtm, ops\" → gtm and ops), with a warning. Send an array for a tag that contains a comma.",
+                            "type": [
+                              "array",
+                              "string"
+                            ],
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
                           },
                           "is_self": {
                             "type": "boolean"

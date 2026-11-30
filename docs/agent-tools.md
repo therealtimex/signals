@@ -38,14 +38,14 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 
 | Tool | Category | Description |
 |------|----------|-------------|
-| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. Results list their identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim` |
+| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim` |
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}` |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
-| `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, and each identity's `provenance` |
+| `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null) |
 | `get_contact_arpp` | contacts | Project a contact as ARPP with internal or public visibility |
 | `create_contact` | contacts | Create a contact (`channels[]`, `employments[]` supported); optional `provenance` for its platform identity |
-| `update_contact` | contacts | Update contact fields. `channels[]` is a full replace: a channel left out of the list is deleted, so send every channel to keep (or add one with `enrich_contact`'s `email` / `phone`). `company` sets the current employer and keeps the previous one as a past employment; clearing `company` ends the current employment without deleting it. An employment either ends gets `endedAt` = the time of the write, unless it already had one. A past employment doesn't link the contact to that org: org people counts and filters, org dedupe, simulation populations by org and company search count current employees only, and `list_org_contacts { employment: "former" }` lists the former ones. `employments[]` stays a full replace |
+| `update_contact` | contacts | Update contact fields. `channels[]` is a full replace: a channel left out of the list is deleted, so send every channel to keep (or add one with `enrich_contact`'s `email` / `phone`). `company` sets the current employer and keeps the previous one as a past employment; naming the current employer again without `title` keeps its title (`title: ""` clears it); clearing `company` ends the current employment without deleting it. An employment that ends gets `endedAt` = the time of the write, unless it already had one. `title` on its own updates only the current employment's title: a whitespace-only title is ignored, `""` clears it, and with no current employment the title is dropped (a past employment is never edited). A past employment doesn't link the contact to that org: org people counts and filters, org dedupe, simulation populations by org and company search count current employees only, and `list_org_contacts { employment: "former" }` lists the former ones. `employments[]` stays a full replace. `tags` replaces the contact's tags: an array of non-empty strings (`["gtm","cohort-4"]`, each ≤200 characters), or any string, as before. A JSON-encoded array string is stored as the array (string entries trimmed, empty ones and duplicates dropped; `"[]"` clears); entries that aren't strings are dropped, with a warning. `""` or a whitespace-only string clears the tags, with a warning. Any other string, invalid JSON or a JSON value that isn't an array, is read as `enrich_contact` reads a legacy tags value: a JSON-encoded string is unwrapped, then the string is split on commas, trimmed and deduped (`"gtm"` → `["gtm"]`, `"gtm, ops"` → `["gtm","ops"]`, `"\"gtm\""` → `["gtm"]`), with a warning; send the array form for a tag that contains a comma. Warnings come back in the optional `warnings[]`. A non-string, non-array `tags`, or an array with a non-string or empty entry, is a `VALIDATION_ERROR` naming the accepted shapes |
 | `upsert_contact_identity` | contacts | Create or update a platform identity for a contact; optional `provenance` (`self_declared` / `agent_verified` / `inferred`). Account values are checked per platform; see "Identity values" below |
 | `remove_contact_identity` | contacts | Remove one identity from a contact (`contactId` + `identityId`). Releases its claim and drops it from every lookup; see "Removing an identity" below |
 | `enrich_contact` | contacts | Fill gaps without overwriting; appends name `aliases[]`. `fieldsUpdated` lists only the fields actually stored. A field that already has a value is skipped without a warning (fill gaps). A `title` is stored only with `company` or onto a current employment, and `headline`/`location`/`website`/`bio` only on a contact with a platform identity; these storage-prerequisite skips are explained in the optional `warnings[]`. `get_contact` reads back the stored profile, employment, channel, tag and alias fields, not `metadata` |
@@ -103,7 +103,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `update_email_candidate` | graph | Verify, invalidate, correct, or probe a prediction |
 | `add_org_domain_alias` | graph | Add a normalized company domain alias |
 | `log_org_activity` | graph | Write an idempotent company signal or workspace event |
-| `list_org_activity` | graph | Read the unified company signal/activity feed |
+| `list_org_activity` | graph | Read the unified company signal/activity feed. It includes interactions with the org's people; a former employee's show only up to the stint's `endedAt` (a former row without one is unbounded), and interactions logged on the org always show |
 | `follow_org` | graph | Follow or unfollow a company for signal tracking |
 | `query_org_identities` | graph | List org platform identities with profile/stat fields |
 | `upsert_org_identity` | graph | Create or update an org platform identity |
@@ -215,6 +215,19 @@ resolution the `upsert_contact_identity` guard enforces), not just the primary o
 | `new` | Nothing matches | Creates the contact (`action: create`) |
 | `match` | Exactly one existing contact, and every claimed identity and the email agree on it | Updates it and attaches the row's identities, each with its provenance (`action: update`); an archived owner is skipped (`action: skip`) |
 | `conflict` | Claimed identities point at two or more contacts, an identity and the email disagree, the email alone matches several contacts, or an org holds one of the accounts | Skips the row and never creates it (`action: skip`); counted in `conflicts` and explained in `notes` |
+| `possible_duplicate` | Nothing above matches, but an existing contact has the same name (`query_contacts.name`) (#582) | Skips the row (`action: skip`), unless `--allow-possible-duplicates` creates it (`action: create`); counted in `possibleDuplicates`, with the same-name contacts in `nameMatches[]` |
+
+**A row's own `contactId`** (#582), e.g. copied from an earlier run's `mapping`, forces the match:
+the row is a `match` on that contact (`matchedByContactId: true`; `action: skip` when it is
+archived), or a `conflict` when one of its identities or its email belongs to another contact. It
+is never `new`. A `contactId` that names no contact fails the row, and a dry run's `"row:<n>"` is a
+usage error. A `contactId` that names a contact merged into another is skipped (`match`, `action:
+skip`) with that contact in `mergedIntoContactId`; put it in the row instead. Restoring the merged
+contact would bring the duplicate back. `contactId` needs `--dedupe`. Rows with no identity, only junk identities, or only an
+account the contact doesn't hold yet are the ones dedupe can't otherwise tell apart: re-import them
+with their `contactId`, or review the `possible_duplicate` rows the preview lists. The name and
+contactId lookups need a Signals with those `query_contacts` filters; against an older one the row
+fails, saying so, rather than being created unchecked.
 
 Each row reports `contactId`, `matchedBy[]` (`platform`, `platformUserId`, `primary`,
 `claimantKind`, `contactId` / `orgId`, `archived`) and `emailMatches[]`. `--dry-run` and
@@ -232,6 +245,7 @@ identity columns, a row can carry:
 | Field | JSON | CSV cell |
 |---|---|---|
 | `key` | string, or a whole number up to 2^53−1 (quote a larger one); keys the result's `mapping` | text |
+| `contactId` | string; forces the match to that contact (see above) | text (`contactId` or `contact_id`) |
 | `bio`, `headline`, `website`, `location` | strings | text |
 | `tags` | string array (≤50, each ≤100 characters) | a JSON array, or a `;`-separated list |
 | `identities` | array (≤20) of `{platform, platformUserId \| handle, url?, provenance?}`; `provenance` is the identity provenance object above | the same JSON array |

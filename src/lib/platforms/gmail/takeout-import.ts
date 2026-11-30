@@ -15,8 +15,10 @@ function mapTakeoutRowToContact(row: TakeoutContactRow) {
     lastName: row.lastName || null,
     email: row.email,
     phone: row.phone,
-    company: row.company,
-    title: row.title,
+    // Takeout parses an empty company or title cell as null. That is no value, not "clear it":
+    // a re-import never ends the current employment or clears its title (#584).
+    company: row.company ?? undefined,
+    title: row.title ?? undefined,
     location: row.location,
     bio: row.notes,
   };
@@ -64,7 +66,7 @@ function processTakeoutRow(
     if (row.company) {
       applyLegacyCompanyTitle(
         existingIdentity.contactId,
-        { company: row.company, title: row.title },
+        { company: row.company, title: row.title ?? undefined },
         "import:gmail_takeout"
       );
     }
@@ -81,7 +83,7 @@ function processTakeoutRow(
       if (row.company) {
         applyLegacyCompanyTitle(
           existingContact.id,
-          { company: row.company, title: row.title },
+          { company: row.company, title: row.title ?? undefined },
           "import:gmail_takeout"
         );
       }
@@ -99,7 +101,7 @@ function processTakeoutRow(
   if (row.company) {
     applyLegacyCompanyTitle(
       contact.id,
-      { company: row.company, title: row.title },
+      { company: row.company, title: row.title ?? undefined },
       "import:gmail_takeout"
     );
   }

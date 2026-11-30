@@ -141,6 +141,7 @@ import {
 } from "@/lib/agent-tools/arpp-handlers";
 import {
   completeSimulationRunParameters,
+  updateContactParameters,
   upsertGoalParameters,
   zodToParameters,
 } from "@/lib/agent-tools/json-schema";
@@ -232,6 +233,9 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Search and filter active contacts by name, company, funnel stage, or platform. " +
       "Pass email for an exact normalized email match (including non-primary email " +
       "channels), or platformUserId for an exact platform-identity match. " +
+      "Pass name for contacts with the same name after normalization (the response's nameKey), " +
+      "or contactId for that one contact, archived or not. Each row includes tags and archived, " +
+      "and mergedIntoContactId when the contact was merged into another. " +
       "Filter by tags (all must match), nicheId (belongs_to_niche membership), fitTier " +
       "and minFitScore, and sort by fitScore (best first, unscored last); each contact " +
       "carries its ICP fit fields. " +
@@ -277,7 +281,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, and ICP fit fields.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), and ICP fit fields.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
@@ -306,7 +310,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     description: "Update fields on an existing contact by ID.",
     category: "contacts",
     schema: updateContactSchema,
-    parameters: zodToParameters(updateContactSchema),
+    parameters: updateContactParameters(),
     execute: handleUpdateContact,
   },
   score_contact_fit: {

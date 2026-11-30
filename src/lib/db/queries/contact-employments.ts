@@ -110,6 +110,22 @@ export function resolveCurrentEmployment(
   return { ...employment, orgName: org?.name ?? "" };
 }
 
+/**
+ * Among a contact's current `works_at` candidates, the one whose org is the current employment
+ * by the career-summary rule (latest startedAt, then createdAt, shared scope), so a reader's org
+ * agrees with `contact.company`. Falls back to the first candidate, in the caller's order, when
+ * that employment has no candidate edge (a legacy edge without an employment row, say).
+ */
+export function pickCurrentEmployerCandidate<T>(
+  contactId: string,
+  candidates: T[],
+  orgIdOf: (candidate: T) => string,
+): T | undefined {
+  if (candidates.length <= 1) return candidates[0];
+  const preferred = resolveCurrentEmployment(contactId, { visibility: "shared" })?.orgId;
+  return candidates.find((candidate) => orgIdOf(candidate) === preferred) ?? candidates[0];
+}
+
 export function createContactEmployment(input: CreateContactEmploymentInput): ContactEmployment {
   const contact = db.select().from(contacts).where(eq(contacts.id, input.contactId)).get();
   if (!contact) {

@@ -33,6 +33,62 @@ export function normalizePersonName(raw: string | null | undefined): string {
 }
 
 /**
+ * Latin letters that NFKD leaves whole, so stripping combining marks doesn't reach them and
+ * `normalizePersonName` would drop them: "Đinh" would become "inh", not "dinh". Keys are lower
+ * case (the input is lowercased first, so Đ, Ə, Ħ ... fold too), and a letter NFKD splits into
+ * one of these plus a mark (ǽ, ǿ, ǯ) folds once the mark is stripped.
+ *
+ * It covers the letters of living Latin orthographies, which is where names come from, and the
+ * stroked or hooked forms of a plain letter. Left whole, on purpose: the phonetic letters (small
+ * capitals, turned and modifier letters), the medievalist and Americanist letters of Latin
+ * Extended-D and -E, clicks (ǀ ǁ ǂ ǃ), the glottal stops (ʔ ɂ) and the tone letters (ƨ ƽ ƅ).
+ * A name holding one of those keys exactly, rather than losing the letter (see
+ * `exactPersonNameKey`).
+ */
+const UNDECOMPOSED_LATIN: Record<string, string> = {
+  // Western and Northern European.
+  ð: "d", đ: "d", ł: "l", ø: "o", ı: "i", ß: "ss", æ: "ae", œ: "oe", þ: "th", ƿ: "w",
+  // Azerbaijani (Əli Həsənov → Ali Hasanov); Pan-Nigerian ǝ.
+  ə: "a", ǝ: "e",
+  // Maltese, Sámi, Greenlandic.
+  ħ: "h", ŧ: "t", ŋ: "ng", ǥ: "g", ʒ: "z", ĸ: "q",
+  // The African reference alphabet: Ewe, Akan, Hausa, Fula, Lingala, Wolof, Bambara, ...
+  ɛ: "e", ɔ: "o", ɓ: "b", ɗ: "d", ɖ: "d", ƙ: "k", ƴ: "y", ƒ: "f", ɣ: "g", ʋ: "v", ɲ: "ny",
+  ɨ: "i", ʉ: "u", ʃ: "sh", ɩ: "i", ʊ: "u", ɑ: "a", ɡ: "g", ɠ: "g", ƭ: "t", ƈ: "c", ƥ: "p",
+  // Uyghur and older Turkic Latin; Tatar ɵ.
+  ƣ: "gh", ɵ: "o",
+  // A plain letter with a stroke, bar, hook or curl.
+  ƀ: "b", ƃ: "b", ƌ: "d", ȡ: "d", ɇ: "e", ɉ: "j", ȷ: "j", ȴ: "l", ƚ: "l", ɫ: "l", ɬ: "l",
+  ȵ: "n", ƞ: "n", ɳ: "n", ɋ: "q", ɍ: "r", ɽ: "r", ɾ: "r", ȶ: "t", ʈ: "t", ⱦ: "t", ɏ: "y",
+  ƶ: "z", ȥ: "z", ʐ: "z", ɀ: "z", ⱥ: "a", ȼ: "c", ȿ: "s", ʂ: "s", ẜ: "s", ẝ: "s", ɦ: "h",
+  ɱ: "m", ƕ: "hv", ȣ: "ou", ỻ: "ll", ỿ: "y",
+};
+const UNDECOMPOSED_LATIN_PATTERN = new RegExp(`[${Object.keys(UNDECOMPOSED_LATIN).join("")}]`, "gu");
+/** A Latin letter still outside a-z after folding: `normalizePersonName` would delete it. */
+const UNFOLDED_LATIN_LETTER = /[^\P{Script=Latin}a-z]/u;
+
+/**
+ * Key for "the same name" when an import row would otherwise be created (#582). It is the
+ * person-name normalization (case, accents, punctuation, honorifics and suffixes ignored), with
+ * the Latin letters NFKD leaves whole folded first (Đ → d, ø → o, ß → ss, Ə → a, Ħ → h, ...),
+ * so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov". A name that
+ * still holds a Latin letter the table doesn't fold keys exactly instead (NFKC, case-folded), so
+ * the letter is never dropped and "Ħamid"-style names can't collide with the rest of the name.
+ * That exact form is also the fallback when the normalization leaves nothing, as it does for
+ * names in a non-Latin script. Contact dedupe's keys don't fold these letters.
+ */
+export function exactPersonNameKey(raw: string | null | undefined): string {
+  const exact = (raw ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  const folded = (raw ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter);
+  if (UNFOLDED_LATIN_LETTER.test(folded)) return exact;
+  return normalizePersonName(folded) || exact;
+}
+
+/**
  * Order-insensitive name key so "Linxi Fan" and "Fan Linxi" collide.
  * Single-token names are intentionally weak keys — Tier 2 always pairs this
  * with an org match before proposing a merge.

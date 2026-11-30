@@ -137,8 +137,12 @@ describe("contact org linking API", () => {
     const updated = await res.json();
     expect(updated.company).toBeNull();
     const worksAt = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all();
-    expect(worksAt.filter((edge) => JSON.parse(edge.properties ?? "{}").is_current === true)).toHaveLength(0);
-    // The employment is ended, not deleted.
+    // As the app reads it, only an explicit is_current: false is not current; a missing flag is.
+    const isCurrentEdge = (edge: (typeof worksAt)[number]) => JSON.parse(edge.properties ?? "{}").is_current !== false;
+    expect(worksAt.filter(isCurrentEdge)).toHaveLength(0);
+    // The edge and the employment are ended, not deleted.
+    const acme = db.select().from(orgs).where(eq(orgs.name, "Acme Corp")).get();
+    expect(worksAt.map((edge) => [edge.dstId, JSON.parse(edge.properties ?? "{}").is_current])).toEqual([[acme?.id, false]]);
     expect(listContactEmployments(contact.id).map((row) => row.isCurrent)).toEqual([false]);
   });
 

@@ -392,7 +392,7 @@ func TestImportCreatesContactWithProfileTagsAndSecondaryIdentities(t *testing.T)
 		t.Fatalf("enrich = %#v", f.enriches)
 	}
 	// Write order: the contact, then its identities, then the other fields.
-	wantCalls := []string{"query_contacts", "resolve_platform_claim", "resolve_platform_claim", "create_contact", "upsert_contact_identity", "enrich_contact"}
+	wantCalls := []string{"query_contacts", "resolve_platform_claim", "resolve_platform_claim", "query_contacts", "create_contact", "upsert_contact_identity", "enrich_contact"}
 	if !reflect.DeepEqual(f.calls, wantCalls) {
 		t.Fatalf("calls = %v", f.calls)
 	}

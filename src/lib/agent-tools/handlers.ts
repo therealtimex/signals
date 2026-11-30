@@ -1,4 +1,5 @@
 import { listContacts, getContactById, createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
@@ -42,7 +43,7 @@ import {
 import { enrichContact, enrichContactSync } from "@/lib/agents/tools/enrich-contact";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { findDuplicateContacts } from "@/lib/contacts/dedupe/detect";
-import { MergeContactsError, mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
 import { personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
 import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
@@ -171,6 +172,7 @@ import {
   getNetworkSnowballTargetFromRunConfig,
   releaseNetworkSnowballTargetForRun,
 } from "@/lib/workflows/network-snowball-target";
+import { readTagsString } from "@/lib/agent-tools/update-contact-tags";
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -353,11 +355,23 @@ function serializeContactIdentity(identity: ContactIdentity) {
   };
 }
 
+/** A merged-away contact's row says which contact it was merged into (#582). */
+function mergedIntoField(metadata: string | null): { mergedIntoContactId?: string } {
+  const into = mergedIntoContactId(metadata);
+  return into ? { mergedIntoContactId: into } : {};
+}
+
 export async function handleQueryContacts(input: z.infer<typeof queryContactsSchema>) {
+  // The schema trims and requires a character, and exactPersonNameKey keeps any non-empty input.
+  const nameKey = input.name === undefined ? undefined : exactPersonNameKey(input.name);
   try {
     const result = listContacts({
       search: input.search,
       email: input.email,
+      nameKey,
+      ids: input.contactId === undefined ? undefined : [input.contactId],
+      // A forced match by id must see an archived contact, to report it rather than "missing".
+      includeArchived: input.contactId === undefined ? undefined : true,
       funnelStage: input.funnelStage,
       relationshipGoal: input.relationshipGoal,
       relationshipGoalStatus: input.relationshipGoalStatus,
@@ -381,9 +395,13 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
 
     return {
       total: result.total,
+      ...(nameKey === undefined ? {} : { nameKey }),
       contacts: result.data.map((c) => ({
         id: c.id,
         name: c.name,
+        tags: c.tags,
+        archived: isContactArchived(c),
+        ...mergedIntoField(c.metadata),
         company: c.company,
         title: c.title,
         email: c.email,
@@ -489,6 +507,8 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
       orgName: employment.orgName,
       title: employment.title,
       isCurrent: employment.isCurrent,
+      startedAt: employment.startedAt,
+      endedAt: employment.endedAt,
     })),
     currentEmployment: contact.currentEmployment,
     company: contact.company,
@@ -876,10 +896,22 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   }
 
   const updates: Record<string, unknown> = {};
+  const warnings: string[] = [];
   for (const [key, value] of Object.entries(fields)) {
     if (value === undefined) continue;
     if (key === "is_self") {
       updates.isSelf = value;
+      continue;
+    }
+    if (key === "tags" && Array.isArray(value)) {
+      // Stored as a JSON string array, the same shape the string form has always carried.
+      updates.tags = JSON.stringify([...new Set(value as string[])]);
+      continue;
+    }
+    if (key === "tags" && typeof value === "string") {
+      const { tags, warning } = readTagsString(value);
+      updates.tags = JSON.stringify(tags);
+      if (warning) warnings.push(warning);
       continue;
     }
     updates[key] = value;
@@ -902,6 +934,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     relationshipGoalStatus: updated.relationshipGoalStatus,
     enrichmentScore: updated.enrichmentScore,
     message: `Contact "${updated.name}" updated successfully.`,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

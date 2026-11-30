@@ -32,7 +32,7 @@ const platform = z.enum(PLATFORMS as unknown as [string, ...string[]]);
 
 const contactFitTier = z.enum(CONTACT_FIT_TIER_ENUM);
 
-const CONTACT_TAG_MAX_LENGTH = 200;
+export const CONTACT_TAG_MAX_LENGTH = 200;
 
 /** Where an identity came from (#571). kind is required whenever provenance is sent. */
 export const identityProvenanceInputSchema = z
@@ -86,6 +86,20 @@ import { CREATED_SOURCES } from "@/lib/db/creation-sources";
 export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Contacts whose name is the same after normalization (case, accents, punctuation, honorifics and suffixes ignored). The response's nameKey is the key compared. Import uses it to flag possible duplicates.",
+    ),
+  contactId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("Only this contact, archived or not; each row reports archived."),
   funnelStage: funnelStage.optional(),
   relationshipGoal: relationshipGoal.optional(),
   relationshipGoalStatus: relationshipGoalStatus.optional(),
@@ -255,6 +269,8 @@ export const createContactSchema = z.object({
   templateId: z.string().min(1).optional(),
 });
 
+const contactTagArraySchema = z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH));
+
 export const updateContactSchema = z.object({
   contactId: z.string().min(1),
   email: z.string().email().optional().or(z.literal("")),
@@ -270,7 +286,16 @@ export const updateContactSchema = z.object({
   funnelStage: funnelStage.optional(),
   relationshipGoal: relationshipGoal.optional().nullable(),
   relationshipGoalStatus: relationshipGoalStatus.optional().nullable(),
-  tags: z.string().optional(),
+  tags: z
+    .union([
+      contactTagArraySchema,
+      // Any string main accepted; update_contact stores it readably (readTagsString).
+      z.string(),
+    ])
+    .optional()
+    .describe(
+      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or a string. A JSON-encoded array string ("[\\"gtm\\"]") is stored as the array (entries trimmed; empty and non-string ones dropped; "[]" clears), "" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first ("\\"gtm\\"" → gtm; "gtm, ops" → gtm and ops), with a warning. Send an array for a tag that contains a comma.',
+    ),
   is_self: z.boolean().optional(),
 });
 

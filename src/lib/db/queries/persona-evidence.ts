@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
-import { worksAtIsCurrentSql, worksAtLinkedSql } from "@/lib/db/works-at-current";
+import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -14,7 +14,7 @@ import {
   orgs,
 } from "@/lib/db/schema";
 import type { IdentityMetric } from "@/lib/db/types";
-import { resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
+import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { PersonaEvidenceError } from "@/lib/db/queries/persona-errors";
 
@@ -146,7 +146,7 @@ function latestMetricsForIdentities(identityIds: string[]): Map<string, Identity
 }
 
 function primarySharedOrg(contactId: string): { id: string; name: string; orgType: string; domain: string | null; description: string | null } | null {
-  const edge = db
+  const edges = db
     .select({ orgId: graphEdges.dstId })
     .from(graphEdges)
     .where(
@@ -160,9 +160,11 @@ function primarySharedOrg(contactId: string): { id: string; name: string; orgTyp
         worksAtLinkedSql,
       ),
     )
-    // Among several current employers, the most recently seen, then a stable id order.
-    .orderBy(desc(worksAtIsCurrentSql), desc(graphEdges.lastSeenAt), asc(graphEdges.id))
-    .get();
+    // Among several current employers, the one contact.company names; then the most recently
+    // seen, then a stable id order.
+    .orderBy(desc(graphEdges.lastSeenAt), asc(graphEdges.id))
+    .all();
+  const edge = pickCurrentEmployerCandidate(contactId, edges, (row) => row.orgId);
   if (!edge) return null;
 
   const org = db.select().from(orgs).where(eq(orgs.id, edge.orgId)).get();

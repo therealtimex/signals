@@ -14,6 +14,26 @@ export const CONTACT_IMPORT_TOOL_NAMES = [
 
 const CONTACT_IMPORT_TOOLS = new Set<string>(CONTACT_IMPORT_TOOL_NAMES);
 
+/** Name the accepted shapes for update_contact.tags (#583), instead of a bare schema error. */
+function updateContactTagsShapeError(input: unknown): string | null {
+  if (!input || typeof input !== "object" || !("tags" in input)) return null;
+  const tags = (input as { tags: unknown }).tags;
+  // Any string is accepted, as on main; update_contact stores it readably (readTagsString).
+  if (tags === undefined || typeof tags === "string") return null;
+  if (isNonEmptyStringArray(tags)) return null;
+  return tagsShapeMessage(
+    Array.isArray(tags) ? "an array with a non-string or empty entry" : tags === null ? "null" : typeof tags,
+  );
+}
+
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((tag) => typeof tag === "string" && tag.trim() !== "");
+}
+
+function tagsShapeMessage(got: string): string {
+  return `tags must be an array of non-empty strings, e.g. ["gtm","cohort-4"], or a JSON-encoded string array such as "[\"gtm\"]"; got ${got}`;
+}
+
 function hasLegacyErrorResult(result: unknown): result is { error: unknown } {
   return (
     typeof result === "object" &&
@@ -33,6 +53,10 @@ export async function invokeAgentTool(tool: string, input: unknown) {
     const birthError = getImmutableBirthFieldsError(input);
     if (birthError) {
       throw new AgentToolError("VALIDATION_ERROR", birthError);
+    }
+    const tagsError = updateContactTagsShapeError(input);
+    if (tagsError) {
+      throw new AgentToolError("VALIDATION_ERROR", tagsError, { field: "tags" });
     }
   }
 
