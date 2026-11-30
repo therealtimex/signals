@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldForSearch } from "./search-fold";
+import { foldForSearch, foldSearchNeedle } from "./search-fold";
 
 describe("foldForSearch", () => {
   it("folds İ to a plain i, not i + U+0307", () => {
@@ -22,5 +22,18 @@ describe("foldForSearch", () => {
 
   it("leaves the dotless ı alone", () => {
     expect(foldForSearch("Işık")).toBe("işık");
+  });
+});
+
+describe("foldSearchNeedle", () => {
+  it("is null when folding leaves only spaces, so the search matches nothing (PR #597 review)", () => {
+    for (const search of ["\u02bb", "\u02bb\u02bb", "\u02bb \u02bb"]) {
+      expect(foldSearchNeedle(search), JSON.stringify(search)).toBeNull();
+    }
+  });
+
+  it("is the folded search otherwise", () => {
+    expect(foldSearchNeedle("Hawaiʻi")).toBe("hawaii");
+    expect(foldSearchNeedle("ʻa")).toBe("a");
   });
 });

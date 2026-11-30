@@ -15,8 +15,9 @@ const OKINA = /\u02bb/g;
  * mapping. That is simple case mapping, not full case folding: `ß` does not match `SS`. Two
  * exceptions: İ folds to i, and the ʻokina is dropped.
  *
- * Used by the niche search (`listNiches`: `query_niches.search` and the niches list), on both the
- * needle and, through the `signals_casefold` SQL function, the stored name and slug.
+ * Used by the niche search (`listNiches`: `query_niches.search` and the niches list) and the event
+ * search (`listEvents`: `query_events.search` and the events list), on the needle through
+ * `foldSearchNeedle` and, through the `signals_casefold` SQL function, on the stored text.
  */
 export function foldForSearch(value: string): string {
   return value
@@ -25,6 +26,15 @@ export function foldForSearch(value: string): string {
     .toLowerCase()
     .replace(I_WITH_COMBINING_DOT, "i")
     .replace(OKINA, "");
+}
+
+/**
+ * The folded needle for a non-blank search, or `null` when folding leaves only spaces, as it does
+ * for a search of only ʻokina. The caller then matches nothing: a `%%` pattern would match every row.
+ */
+export function foldSearchNeedle(search: string): string | null {
+  const folded = foldForSearch(search);
+  return folded.trim() ? folded : null;
 }
 
 /** The SQL name `foldForSearch` is registered under on the app's SQLite connection (`client.ts`). */

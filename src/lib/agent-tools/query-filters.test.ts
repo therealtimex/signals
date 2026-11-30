@@ -169,6 +169,26 @@ describe("agent-tool query filters (#583)", () => {
       expect(result.niches).toEqual([expect.objectContaining({ id: wanted.id })]);
     });
 
+    // Folding drops the ʻokina, so a search of only ʻokina (and spaces) folds to nothing. It must
+    // match nothing, not every niche (PR #597 review). An empty or blank search is still no filter.
+    it.each(["\u02bb", "\u02bb\u02bb", "\u02bb \u02bb", " \u02bb "])("matches nothing for search %j, which folds to blank", async (search) => {
+      niches();
+      upsertNiche({ name: "Hawaiʻi builders", scope: "shared" });
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(0);
+      expect(result.niches).toEqual([]);
+    });
+
+    it.each(["", "   "])("does not filter for an empty or blank search %j", async (search) => {
+      niches();
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(2);
+    });
+
     // search is a literal substring: LIKE's wildcards and the escape character match themselves.
     it.each([
       ["%", "50% growth club"],
