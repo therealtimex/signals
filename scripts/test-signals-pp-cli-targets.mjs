@@ -1,20 +1,17 @@
 #!/usr/bin/env node
-/** Golden smoke test for the hand-written `signals-pp-cli targets` command group. */
-import fs from "node:fs";
+/**
+ * Golden smoke test for the hand-written `signals-pp-cli targets` command group.
+ * Skips when the native binary is not built for this host; fails instead when CI is set.
+ */
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { exitIfBinaryMissing, signalsPpCliBinaryPath } from "./lib/signals-pp-cli-binary.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const platform = process.platform === "win32" ? "win32" : process.platform;
-const arch = process.arch === "x64" ? "x64" : process.arch;
-const binaryName = process.platform === "win32" ? "signals-pp-cli.exe" : "signals-pp-cli";
-const binary = path.join(root, "tools/signals-pp-cli/bin", `${platform}-${arch}`, binaryName);
+const binary = signalsPpCliBinaryPath(root);
 
-if (!fs.existsSync(binary)) {
-  console.log(`skip: signals-pp-cli binary missing at ${binary}`);
-  process.exit(0);
-}
+exitIfBinaryMissing(binary);
 
 const output = execFileSync(binary, ["targets", "--help"], { encoding: "utf8" });
 for (const command of ["list", "show", "prepare", "release"]) {

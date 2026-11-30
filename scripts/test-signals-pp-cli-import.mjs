@@ -1,24 +1,20 @@
 #!/usr/bin/env node
 /**
  * Golden test: signals-pp-cli import contacts reads CSV and emits summary JSON.
- * Skips when the native binary is not built for this host.
+ * Skips when the native binary is not built for this host; fails instead when CI is set.
  */
-import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { exitIfBinaryMissing, signalsPpCliBinaryPath } from "./lib/signals-pp-cli-binary.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const platform = process.platform === "win32" ? "win32" : process.platform;
-const arch = process.arch === "x64" ? "x64" : process.arch;
-const binary = path.join(root, "tools/signals-pp-cli/bin", `${platform}-${arch}`, "signals-pp-cli");
+// With `.exe` on Windows: the bare name made this test skip on both Windows runners (#580).
+const binary = signalsPpCliBinaryPath(root);
 const fixture = path.join(root, "test/fixtures/contacts-import.csv");
 
-if (!fs.existsSync(binary)) {
-  console.log(`skip: signals-pp-cli binary missing at ${binary}`);
-  process.exit(0);
-}
+exitIfBinaryMissing(binary);
 
 const output = execFileSync(
   binary,
