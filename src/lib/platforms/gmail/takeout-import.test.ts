@@ -1,0 +1,54 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { findContactByChannel } from "@/lib/db/queries/contact-channels";
+import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
+import type { TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
+import { resetCoreTables } from "@/test/db";
+
+const EMAIL = "takeout.person@example.com";
+
+function row(overrides: Partial<TakeoutContactRow> = {}): TakeoutContactRow {
+  return {
+    resourceId: "people/c1",
+    firstName: "Takeout",
+    lastName: "Person",
+    displayName: "Takeout Person",
+    email: EMAIL,
+    phone: null,
+    company: "Acme",
+    title: "CTO",
+    location: null,
+    notes: null,
+    ...overrides,
+  };
+}
+
+function employments(): Array<{ isCurrent: boolean; title: string | null }> {
+  const contact = findContactByChannel("email", EMAIL);
+  expect(contact).toBeDefined();
+  return listContactEmployments(contact!.id).map((e) => ({ isCurrent: e.isCurrent, title: e.title }));
+}
+
+describe("a Takeout re-import keeps the current title when the row has none (#584)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  for (const path of [
+    { name: "matched by its Takeout resource", resourceId: "people/c1" },
+    { name: "matched by email", resourceId: "people/c1-again" },
+  ]) {
+    it(`${path.name}: an empty title cell leaves the title, a new one replaces it`, () => {
+      expect(importTakeoutContacts([row()]).errors).toEqual([]);
+      expect(employments()).toEqual([{ isCurrent: true, title: "CTO" }]);
+
+      // Takeout parses an empty title cell as null; that is no title, not "clear it".
+      const again = importTakeoutContacts([row({ resourceId: path.resourceId, title: null })]);
+      expect(again).toMatchObject({ updated: 1, errors: [] });
+      expect(employments()).toEqual([{ isCurrent: true, title: "CTO" }]);
+
+      importTakeoutContacts([row({ resourceId: path.resourceId, title: "VP Engineering" })]);
+      expect(employments()).toEqual([{ isCurrent: true, title: "VP Engineering" }]);
+    });
+  }
+});
