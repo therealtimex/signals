@@ -15,9 +15,9 @@ function mapTakeoutRowToContact(row: TakeoutContactRow) {
     lastName: row.lastName || null,
     email: row.email,
     phone: row.phone,
-    company: row.company,
-    // Takeout parses an empty title cell as null. That is no title, not "clear it": a
-    // re-import keeps the current employment's title (#584).
+    // Takeout parses an empty company or title cell as null. That is no value, not "clear it":
+    // a re-import never ends the current employment or clears its title (#584).
+    company: row.company ?? undefined,
     title: row.title ?? undefined,
     location: row.location,
     bio: row.notes,
