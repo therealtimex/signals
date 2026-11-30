@@ -31,7 +31,12 @@ import {
   releaseTimedOutWorkflowTerminalRun,
   resolveWorkflowDispatchLivenessTimeoutMs,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
-import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import {
+  initWorkflowTerminalCleanupReconciler,
+  runWorkflowTerminalMaintenancePass,
+  stopWorkflowTerminalCleanupReconciler,
+} from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import { resetRtxBootstrapState } from "@/lib/rtx/bootstrap";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
 import { buildNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
 import {
@@ -566,34 +571,44 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       ]);
     }
 
-    async function defaultPassWithSchedulerOff(fetchImpl: typeof fetch) {
+    /**
+     * Boot as an installed app does: the real instrumentation hook, with the scheduler off. Waits
+     * for `until`, then drains the startup maintenance pass and stops everything it started.
+     */
+    async function bootInstalledApp(fetchImpl: typeof fetch, until: () => void) {
+      vi.stubEnv("NEXT_RUNTIME", "nodejs");
       vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
       vi.stubEnv("RTX_APP_ID", RTX_ENV.RTX_APP_ID);
       vi.stubEnv("RTX_API_BASE_URL", RTX_ENV.RTX_API_BASE_URL);
       vi.stubGlobal("fetch", fetchImpl);
-      const order: string[] = [];
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      stopWorkflowTerminalCleanupReconciler();
       try {
-        await runWorkflowTerminalMaintenancePass({
-          reconcileCleanups: async () => {
-            order.push("cleanup");
-          },
-        });
+        const { register } = await import("@/instrumentation");
+        await register();
+        // The hook does not await its maintenance pass; nothing else here starts one.
+        await vi.waitFor(until, { timeout: 10_000, interval: 20 });
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("[scheduler] Disabled"));
       } finally {
+        // Already started by the hook, so this returns its startup pass instead of starting one.
+        await initWorkflowTerminalCleanupReconciler();
+        stopWorkflowTerminalCleanupReconciler();
+        resetRtxBootstrapState();
         vi.unstubAllGlobals();
         vi.unstubAllEnvs();
       }
-      return order;
     }
 
-    it("releases a run still busy past the 4 h terminal-run timeout, from the default pass", async () => {
+    it("releases a run still busy past the 4 h terminal-run timeout, from installed-app startup", async () => {
       const contact = createContact({ name: "Busy For Hours" });
       const run = acceptedResearchRun(contact.id, 4 * 60 + 5, "cli-agent:busy-long");
 
-      const order = await defaultPassWithSchedulerOff(busyFetch("cli-agent:busy-long"));
+      await bootInstalledApp(busyFetch("cli-agent:busy-long"), () =>
+        expect(getWorkflowRun(run.id)?.status).toBe("failed"),
+      );
 
-      expect(order).toEqual(["cleanup"]);
       const released = getWorkflowRun(run.id)!;
-      expect(released.status).toBe("failed");
       expect(JSON.parse(released.result ?? "{}")).toMatchObject({ timedOut: true });
       // The terminal was busy, so this is the timeout, not the dispatch-liveness release.
       expect(JSON.parse(released.result ?? "{}").errorCode).toBeUndefined();
@@ -601,11 +616,18 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       expect(getContactWebResearchState(contact.id).status).toBe("failed");
     });
 
-    it("keeps a busy run inside the bound", async () => {
+    it("keeps a busy run inside the bound, from installed-app startup", async () => {
       const contact = createContact({ name: "Busy, Not Yet Long" });
       const run = acceptedResearchRun(contact.id, 4 * 60 - 5, "cli-agent:busy-short");
+      const fetchImpl = busyFetch("cli-agent:busy-short");
 
-      await defaultPassWithSchedulerOff(busyFetch("cli-agent:busy-short"));
+      // The startup pass has inspected the busy terminal by the time it lists sessions.
+      await bootInstalledApp(fetchImpl, () =>
+        expect(fetchImpl).toHaveBeenCalledWith(
+          expect.stringContaining("/cli/list-terminal-sessions"),
+          expect.anything(),
+        ),
+      );
 
       expect(getWorkflowRun(run.id)?.status).toBe("running");
     });
