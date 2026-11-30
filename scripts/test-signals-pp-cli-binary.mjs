@@ -6,6 +6,8 @@
  */
 import assert from "node:assert/strict";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isCi,
   missingBinaryOutcome,
@@ -53,4 +55,40 @@ const ciMissing = missingBinaryOutcome(bin("win32-x64", "signals-pp-cli"), {
 assert.equal(ciMissing.action, "fail");
 assert.match(ciMissing.message, /must not skip/);
 
-console.log("ok: signals-pp-cli binary path (.exe on win32) and CI fails on a missing binary");
+// exitIfBinaryMissing itself, which is what the import, launcher and targets tests call: run it in
+// a child process against a path that does not exist and check the exit code it really produces.
+const helperUrl = pathToFileURL(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "lib", "signals-pp-cli-binary.mjs"),
+).href;
+const absent = path.join(root, "no-such-dir", signalsPpCliBinaryName());
+function runExitIfBinaryMissing(ci) {
+  const env = { ...process.env };
+  delete env.CI; // this test itself runs under CI=true in CI; each case sets its own
+  if (ci !== undefined) env.CI = ci;
+  return spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { exitIfBinaryMissing } from ${JSON.stringify(helperUrl)};
+       exitIfBinaryMissing(${JSON.stringify(absent)});
+       console.log("reached: did not exit");`,
+    ],
+    { encoding: "utf8", env },
+  );
+}
+const ciRun = runExitIfBinaryMissing("true");
+assert.equal(ciRun.status, 1, `CI=true must exit 1: ${ciRun.stdout}${ciRun.stderr}`);
+assert.match(ciRun.stderr, /binary missing at .* with CI set/);
+assert.doesNotMatch(ciRun.stdout, /skip:|reached:/);
+const localRun = runExitIfBinaryMissing(undefined);
+assert.equal(localRun.status, 0, `without CI must exit 0: ${localRun.stdout}${localRun.stderr}`);
+assert.match(localRun.stdout, /^skip: signals-pp-cli binary missing at /m);
+assert.doesNotMatch(localRun.stdout, /reached:/);
+const offRun = runExitIfBinaryMissing("false");
+assert.equal(offRun.status, 0, "CI=false is off: exit 0");
+assert.match(offRun.stdout, /^skip: /m);
+
+console.log(
+  "ok: signals-pp-cli binary path (.exe on win32); exitIfBinaryMissing exits 1 in CI, 0 with skip: otherwise",
+);

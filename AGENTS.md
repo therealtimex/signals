@@ -91,10 +91,12 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
 - `.github/workflows/pr-ci.yml` runs on every PR: **react-doctor** (`blocking: error`),
   `verify:node-runtime`, `verify:marketplace-versions`, `npm run check:all`, `verify:fresh-import`,
   and `test:integration` — each with `SIGNALS_DATA_DIR` pinned into the workspace.
-- `.github/workflows/native-runtime-smoke.yml` runs on PRs that touch any file its steps read
+- `.github/workflows/native-runtime-smoke.yml` runs on PRs that touch a file its steps read
   (`.nvmrc`, `.npmrc`, package manifests, the build and migrate config, the runtime contract, the
   artifact build, entry, smoke and `LICENSE`, the release and Local App manifests, the
-  `signals-pp-cli` build, sources, spec or tests; its `paths:` comment says what is left out): it
+  `signals-pp-cli` build, sources, spec or tests), **except** the app source, content and
+  migrations (`src/`, `guide/`, `public/`, migrations). Its steps read those too, but `pr-ci.yml`
+  builds and tests them on every PR, so a change only there does not rerun this matrix. It
   builds and tests `signals-pp-cli` and builds and boots the native artifact on all six release
   targets.
 - `.github/workflows/release.yml` runs only on `main` pushes and `v*` tags. Never on PRs.
