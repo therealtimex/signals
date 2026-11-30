@@ -326,15 +326,36 @@ export function upsertEvent(input: UpsertEventInput): { event: EventRow; created
     ...(input.metadata !== undefined ? { metadata: JSON.stringify(input.metadata) } : {}),
   };
 
-  if (existing) {
-    db.update(events).set({ ...fields, updatedAt: now }).where(eq(events.id, existing.id)).run();
-    return { event: getEventById(existing.id)!, created: false };
-  }
+  try {
+    if (existing) {
+      db.update(events).set({ ...fields, updatedAt: now }).where(eq(events.id, existing.id)).run();
+      return { event: getEventById(existing.id)!, created: false };
+    }
 
-  if (!name) throw new EventValidationError("name is required to create an event.");
-  const id = nanoid();
-  db.insert(events).values({ ...fields, id, name, createdAt: now, updatedAt: now }).run();
-  return { event: getEventById(id)!, created: true };
+    if (!name) throw new EventValidationError("name is required to create an event.");
+    const id = nanoid();
+    db.insert(events).values({ ...fields, id, name, createdAt: now, updatedAt: now }).run();
+    return { event: getEventById(id)!, created: true };
+  } catch (error) {
+    // Another writer stored the same sourceUrl after the lookup above: report it like the lookup
+    // would have, instead of a raw UNIQUE error.
+    if (sourceUrl && isSourceUrlConflict(error)) {
+      const holder = getEventBySourceUrl(sourceUrl);
+      throw new EventValidationError(
+        holder
+          ? `sourceUrl ${sourceUrl} already belongs to event ${describeEvent(holder)}.`
+          : `sourceUrl ${sourceUrl} was just taken by another event; retry to update that event.`,
+      );
+    }
+    throw error;
+  }
+}
+
+function isSourceUrlConflict(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return (
+    code === "SQLITE_CONSTRAINT_UNIQUE" && typeof message === "string" && message.includes("events.source_url")
+  );
 }
 
 export class EventNotFoundError extends Error {
@@ -533,6 +554,7 @@ export type ContactEvent = {
   name: string;
   startsAt: number | null;
   endsAt: number | null;
+  timezone: string | null;
   phase: EventPhase;
   status: EventStatus;
   roles: EventContactRole[];
@@ -571,6 +593,7 @@ export function listContactEvents(
       name: event.name,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
+      timezone: event.timezone,
       phase: eventPhase(event, opts.now),
       status: event.status,
       roles: [role as EventContactRole],

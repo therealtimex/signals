@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, goals, graphEdges, orgs } from "@/lib/db/schema";
 import { createContact } from "@/lib/db/queries/contacts";
@@ -77,6 +77,22 @@ describe("events", () => {
   beforeEach(() => resetCoreTables());
 
   describe("upsertEvent", () => {
+    it("reports a sourceUrl another writer took between the check and the insert as a validation error", () => {
+      // Another process inserting the same URL at the same moment: a temp trigger plays that writer,
+      // so the insert hits the partial UNIQUE index after the lookup found nothing.
+      db.run(sql.raw(`CREATE TEMP TRIGGER events_race BEFORE INSERT ON events WHEN NEW.id <> 'racer'
+        BEGIN INSERT INTO events (id, name, source_url) VALUES ('racer', 'Racer', NEW.source_url); END`));
+      try {
+        expect(() => upsertEvent({ name: "Summit", sourceUrl: "https://lu.ma/race" })).toThrow(EventValidationError);
+        expect(() => upsertEvent({ name: "Summit", sourceUrl: "https://lu.ma/race" })).toThrow(
+          /sourceUrl https:\/\/lu\.ma\/race was just taken by another event; retry/,
+        );
+      } finally {
+        db.run(sql.raw("DROP TRIGGER IF EXISTS events_race"));
+      }
+      expect(upsertEvent({ name: "Summit", sourceUrl: "https://lu.ma/race" }).created).toBe(true);
+    });
+
     it("creates an event, then updates the same one when its sourceUrl comes again", () => {
       const first = upsertEvent({ name: "HackwithBay 4.0", sourceUrl: "https://lu.ma/hwb4?utm_source=x", provider: "luma" });
       expect(first.created).toBe(true);
@@ -182,7 +198,7 @@ describe("events", () => {
       expect(listEventMembers({ eventId: event.id, page: 2, pageSize: 3 }).members.map((m) => m.name)).toEqual(["Zed"]);
     });
 
-    it("answers 'people at the event who work, or worked, at org Y' by the list_org_contacts rule", () => {
+    it("answers 'people at the event who work, or worked, at org Y': current = a current employment or a legacy works_at edge; past = ended and none current", () => {
       const event = upsertEvent({ name: "Summit" }).event;
       const acme = createOrg({ name: "Acme", source: "test" });
       const other = createOrg({ name: "Other", source: "test" });
