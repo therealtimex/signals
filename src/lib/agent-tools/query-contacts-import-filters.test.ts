@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
-import { archiveContact, createContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, updateContact } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
 type QueryResult = {
@@ -84,6 +84,19 @@ describe("query_contacts name and contactId filters (#582)", () => {
       expect.objectContaining({ id: merged.id, archived: true, mergedIntoContactId: survivor.id }),
     ]);
     expect((await query({ contactId: survivor.id })).contacts[0]).not.toHaveProperty("mergedIntoContactId");
+  });
+
+  it("leaves platform-actor rows out of a name match and follows a rename", async () => {
+    const actor = createContact({ name: "Signals Bot", metadata: JSON.stringify({ platformActor: 1 }) });
+    const person = createContact({ name: "Old Guest Name" });
+    expect((await query({ name: "Signals Bot" })).contacts.map((c) => c.id)).not.toContain(actor.id);
+
+    // The name keys are memoized by name, so a renamed contact must still be found by its new
+    // name and no longer by its old one.
+    expect((await query({ name: "Old Guest Name" })).contacts.map((c) => c.id)).toEqual([person.id]);
+    updateContact(person.id, { name: "New Guest Name" });
+    expect((await query({ name: "New Guest Name" })).contacts.map((c) => c.id)).toEqual([person.id]);
+    expect((await query({ name: "Old Guest Name" })).total).toBe(0);
   });
 
   it("omits nameKey when no name filter is sent", async () => {
