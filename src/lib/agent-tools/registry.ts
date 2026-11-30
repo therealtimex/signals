@@ -64,6 +64,10 @@ import {
   upsertEdgeSchema,
   upsertLaunchSchema,
   upsertNicheSchema,
+  upsertEventSchema,
+  queryEventsSchema,
+  queryEventMembersSchema,
+  deleteEventSchema,
   upsertOrgIdentitySchema,
   upsertVariantSchema,
   semanticSearchSchema,
@@ -127,6 +131,10 @@ import {
   handleUpsertEdge,
   handleUpsertLaunch,
   handleUpsertNiche,
+  handleUpsertEvent,
+  handleQueryEvents,
+  handleQueryEventMembers,
+  handleDeleteEvent,
   handleUpsertOrgIdentity,
   handleUpsertVariant,
   handleCreateSimulationRun,
@@ -281,7 +289,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), and ICP fit fields.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; local_only events and roles only with includeLocalOnly.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
@@ -603,7 +611,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_goals: {
     name: "query_goals",
     description:
-      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds (targets) and launchIds (contributes_to). Private (local_only) links excluded unless includeLocalOnly is true.",
+      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds and eventIds (targets) and launchIds (contributes_to). Private (local_only) links excluded unless includeLocalOnly is true.",
     category: "goals",
     schema: queryGoalsSchema,
     parameters: zodToParameters(queryGoalsSchema),
@@ -612,7 +620,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_goal: {
     name: "upsert_goal",
     description:
-      "Create or update a goal with the existing goal fields (#565). With id: update it (unknown id → NOT_FOUND). Without id: an open (active or paused) goal with the same name (trimmed, case-insensitive) and goalType is updated instead of creating a second one, so a retry is safe; matchedBy says which happened. That match keeps the stored name (only an update by id renames). Omitted fields keep their stored values. currentValue is the same progress mover as the dashboard's manual ± and does not change status. Optional nicheId links the goal to one niche (targets) and launchId adds a launch link (contributes_to); links don't change how progress is counted, and a missing niche or launch is NOT_FOUND before any write.",
+      "Create or update a goal with the existing goal fields (#565). With id: update it (unknown id → NOT_FOUND). Without id: an open (active or paused) goal with the same name (trimmed, case-insensitive) and goalType is updated instead of creating a second one, so a retry is safe; matchedBy says which happened. That match keeps the stored name (only an update by id renames). Omitted fields keep their stored values. currentValue is the same progress mover as the dashboard's manual ± and does not change status. Optional nicheId links the goal to one niche (targets), eventId to one event (targets) and launchId adds a launch link (contributes_to); links don't change how progress is counted, and a missing niche, event or launch is NOT_FOUND before any write.",
     category: "goals",
     schema: upsertGoalSchema,
     parameters: upsertGoalParameters(),
@@ -860,7 +868,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   upsert_edge: {
     name: "upsert_edge",
-    description: "Create or update a typed graph edge between two nodes.",
+    description:
+      "Create or update a typed graph edge between two nodes. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
     category: "graph",
     schema: upsertEdgeSchema,
     parameters: zodToParameters(upsertEdgeSchema),
@@ -889,6 +898,42 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: upsertNicheSchema,
     parameters: zodToParameters(upsertNicheSchema),
     execute: handleUpsertNiche,
+  },
+  upsert_event: {
+    name: "upsert_event",
+    description:
+      "Create or update an event (#564): a conference, hackathon or meetup. With id: update it (unknown id → NOT_FOUND). Without id: the event with the same sourceUrl (normalized) is updated, else a new one is created; created says which. A sourceUrl another event holds is a VALIDATION_ERROR naming that event. Omitted fields keep their values, null clears one. provider is luma, eventbrite, meetup or other. The phase (unscheduled, upcoming, live, past) comes from startsAt/endsAt; without endsAt an event is live for 24 h from startsAt; status cancelled is reported beside it. Link members with upsert_edge (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) or signals-pp-cli import contacts --event.",
+    category: "graph",
+    schema: upsertEventSchema,
+    parameters: zodToParameters(upsertEventSchema),
+    execute: handleUpsertEvent,
+  },
+  query_events: {
+    name: "query_events",
+    description:
+      "List events newest first, each with its phase, status, organizers (orgs with an organized edge) and member counts per role (shared edges only unless includeLocalOnly, as for the events themselves). Filter by exact id, search (name or venue), phase, provider or status. Private (local_only) events excluded unless includeLocalOnly is true.",
+    category: "graph",
+    schema: queryEventsSchema,
+    parameters: zodToParameters(queryEventsSchema),
+    execute: handleQueryEvents,
+  },
+  query_event_members: {
+    name: "query_event_members",
+    description:
+      "List an event's members in one call: one row per contact or org with every role it holds (registered_for, attended, spoke_at, judged; sponsored, organized), strongest role first, then by name. Filter by roles and memberType. orgId + employment answers \"people at the event who work or worked at org Y\": current = a current employment at the org or a legacy works_at edge; past = an ended employment there and no current one; any = either (default). Each such contact carries its employmentAtOrg. Paged like query_contacts (page, pageSize ≤ 100, total). local_only role edges, employments and works_at edges are left out unless includeLocalOnly, and the event's roleCounts use the same filter. A local_only event is NOT_FOUND unless includeLocalOnly, as in query_events.",
+    category: "graph",
+    schema: queryEventMembersSchema,
+    parameters: zodToParameters(queryEventMembersSchema),
+    execute: handleQueryEventMembers,
+  },
+  delete_event: {
+    name: "delete_event",
+    description:
+      "Delete an event and every link to it in one transaction: its member roles and goal targets links. The contacts, orgs and goals themselves are unchanged. It can't be undone.",
+    category: "graph",
+    schema: deleteEventSchema,
+    parameters: zodToParameters(deleteEventSchema),
+    execute: handleDeleteEvent,
   },
   query_launches: {
     name: "query_launches",

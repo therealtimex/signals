@@ -46,7 +46,19 @@ import {
   recordSimulationAgentResults,
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
-import { findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
+import { findOtherGoalEvent, findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
+import {
+  EventNotFoundError,
+  EventValidationError,
+  deleteEvent,
+  eventRolesFor,
+  getEventById,
+  listEventMembers,
+  listEvents,
+  summarizeEvent,
+  upsertEvent,
+  type EventSummary,
+} from "@/lib/db/queries/events";
 import { logInteraction, countInteractionAttachments } from "@/lib/db/queries/interactions";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
@@ -86,6 +98,10 @@ import type {
   recordSimulationResultsSchema,
   completeSimulationRunSchema,
   calibrateSimulationRunSchema,
+  upsertEventSchema,
+  queryEventsSchema,
+  queryEventMembersSchema,
+  deleteEventSchema,
 } from "@/lib/agent-tools/graph-schemas";
 import { calibrateSimulationRun, serializeCalibration } from "@/lib/db/queries/calibrations";
 import { serializeSimulationRun } from "@/lib/serializers/gtm";
@@ -469,6 +485,19 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     );
   }
 
+  assertEventEdgeAllowed(input);
+  if (
+    input.edgeType === GOAL_NICHE_EDGE_TYPE &&
+    input.srcType === "goal" &&
+    input.dstType === "event" &&
+    findOtherGoalEvent(input.srcId, input.dstId)
+  ) {
+    throw new AgentToolError(
+      "CONFLICT",
+      `Goal ${input.srcId} already targets another event, and a goal targets at most one. Use upsert_goal with eventId to replace the link.`,
+    );
+  }
+
   if (
     input.edgeType === GOAL_NICHE_EDGE_TYPE &&
     input.srcType === "goal" &&
@@ -505,6 +534,125 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     dstId: edge.dstId,
     scope: edge.scope,
     message: "Graph edge upserted.",
+  };
+}
+
+/**
+ * Edges and events (#564): into an event go only the member roles (contact registered_for |
+ * attended | spoke_at | judged, org sponsored | organized) and a goal's `targets`. Nothing leaves
+ * an event.
+ */
+function assertEventEdgeAllowed(input: Pick<z.infer<typeof upsertEdgeSchema>, "srcType" | "dstType" | "edgeType">) {
+  if (input.srcType === "event") {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      "No edge starts at an event. Link members to the event instead: contact or org → event with its role.",
+    );
+  }
+  if (input.dstType !== "event") return;
+  if (input.srcType === "goal" && input.edgeType === GOAL_NICHE_EDGE_TYPE) return;
+  const roles = eventRolesFor(input.srcType);
+  if (roles.includes(input.edgeType as never)) return;
+  throw new AgentToolError(
+    "VALIDATION_ERROR",
+    roles.length
+      ? `A ${input.srcType} → event edge must be one of ${roles.join(", ")}, not "${input.edgeType}".`
+      : `A ${input.srcType} can't link to an event. Into an event go contact roles (registered_for, attended, spoke_at, judged), org roles (sponsored, organized) and goal targets.`,
+  );
+}
+
+function eventError(error: unknown): never {
+  if (error instanceof EventValidationError) throw new AgentToolError("VALIDATION_ERROR", error.message);
+  if (error instanceof EventNotFoundError) throw new AgentToolError("NOT_FOUND", error.message);
+  throw error;
+}
+
+function serializeEvent(event: EventSummary) {
+  return {
+    id: event.id,
+    name: event.name,
+    startsAt: event.startsAt,
+    endsAt: event.endsAt,
+    timezone: event.timezone,
+    phase: event.phase,
+    status: event.status,
+    venue: event.venue,
+    provider: event.provider,
+    sourceUrl: event.sourceUrl,
+    description: event.description,
+    scope: event.scope,
+    organizers: event.organizers,
+    roleCounts: event.roleCounts,
+    createdAt: event.createdAt,
+    updatedAt: event.updatedAt,
+  };
+}
+
+export async function handleUpsertEvent(input: z.infer<typeof upsertEventSchema>) {
+  let result;
+  try {
+    result = upsertEvent({ ...input });
+  } catch (error) {
+    eventError(error);
+  }
+  return {
+    ...serializeEvent(summarizeEvent(result.event)),
+    created: result.created,
+    message: result.created ? `Event "${result.event.name}" created.` : `Event "${result.event.name}" updated.`,
+  };
+}
+
+export async function handleQueryEvents(input: z.infer<typeof queryEventsSchema>) {
+  const result = listEvents({
+    id: input.id,
+    search: input.search,
+    phase: input.phase,
+    provider: input.provider,
+    status: input.status,
+    page: input.page,
+    pageSize: input.pageSize,
+    includeLocalOnly: input.includeLocalOnly ?? false,
+  });
+  return { total: result.total, events: result.data.map(serializeEvent) };
+}
+
+export async function handleQueryEventMembers(input: z.infer<typeof queryEventMembersSchema>) {
+  const event = getEventById(input.eventId);
+  if (!event) throw new AgentToolError("NOT_FOUND", `Event ${input.eventId} not found.`);
+  // A local_only event is hidden from query_events unless includeLocalOnly; the same holds here.
+  if (event.scope === "local_only" && !input.includeLocalOnly) {
+    throw new AgentToolError(
+      "NOT_FOUND",
+      `Event ${input.eventId} not found among shared events; it is local_only, so pass includeLocalOnly: true.`,
+    );
+  }
+  if (input.employment && !input.orgId) {
+    throw new AgentToolError("VALIDATION_ERROR", "employment filters by the employment at orgId; pass orgId with it.");
+  }
+  if (input.orgId && !getOrgById(input.orgId)) {
+    throw new AgentToolError("NOT_FOUND", `Organization ${input.orgId} not found.`);
+  }
+  let result;
+  try {
+    result = listEventMembers({ ...input });
+  } catch (error) {
+    eventError(error);
+  }
+  return {
+    total: result.total,
+    event: serializeEvent(summarizeEvent(event, undefined, { includeLocalOnly: input.includeLocalOnly ?? false })),
+    members: result.members,
+  };
+}
+
+export async function handleDeleteEvent(input: z.infer<typeof deleteEventSchema>) {
+  const event = getEventById(input.id);
+  if (!event) throw new AgentToolError("NOT_FOUND", `Event ${input.id} not found.`);
+  const result = deleteEvent(input.id);
+  return {
+    ...result,
+    id: input.id,
+    message: `Event "${event.name}" deleted with ${result.edgesRemoved} link(s). Its contacts, orgs and goals are unchanged.`,
   };
 }
 

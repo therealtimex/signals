@@ -153,6 +153,14 @@ Deduplication works best as two habits rather than one big cleanup:
    is the one signal strong enough to act on with nobody watching; tier 2 and 3 stay in the panel
    where you confirm each group, because merging cannot be undone.
 
+## Events
+
+**Events** in the sidebar lists the conferences, hackathons and meetups your agent has recorded, newest first. Filter by **Upcoming**, **Live**, **Past** or **Date not set**, search by name or venue, and switch on **Include private** to show private events. Each row shows when the event happens (in the event's own timezone), its venue, its organizers and how many people registered, attended, spoke or judged.
+
+An event's page shows its details and link, the organizations that organized or sponsored it, and the people grouped by role, each linked to their page. A contact who attended or spoke at events has an **Events** card on the Details tab with their roles there.
+
+Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, import it with `signals-pp-cli import contacts --file guests.csv --dedupe --event <eventId> --event-role attended`. Run it once per role (the default role is `registered_for`).
+
 ## Multi-Platform Golden Record
 
 The real power of Signals's contact system is the unified view. A founder you follow on X, connected with on LinkedIn, and emailed through Gmail shows up as **one contact** with three identities. Agents can enrich from any platform and the score reflects the combined data.

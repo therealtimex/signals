@@ -90,7 +90,7 @@ Examples: `query-contacts`, `create-contact`, `enrich-contact`, `get-publish-job
 | Command | Purpose |
 |---------|---------|
 | `signals-pp-cli doctor` | Resolve base URL; `GET /api/health`; report auth token status |
-| `signals-pp-cli import contacts --file <path> [--dedupe] [--dry-run] [--workflow-run-id <id> [--template-id <id>]]` | Read staged CSV/JSON; dedupe; batch create/enrich; optionally attribute the cohort to a workflow run; emit summary JSON |
+| `signals-pp-cli import contacts --file <path> [--dedupe] [--dry-run] [--niche <id>] [--event <id> [--event-role <role>]] [--workflow-run-id <id> [--template-id <id>]]` | Read staged CSV/JSON; dedupe; batch create/enrich; optionally attribute the cohort to a workflow run; emit summary JSON |
 | `signals-pp-cli reconcile --file <path>` | Preview dedupe / conflicts without mutating |
 | `signals-pp-cli health` | Compact pipeline snapshot for thread summary |
 
@@ -117,6 +117,14 @@ neither the preflight request nor cohort writes.
   `upsert_contact_identity` enforces. It sees archived contact owners **and** org-held
   claims, neither of which a `query_contacts` search can report.
 
+**Niche and event links:** `--niche <id>` adds every created or matched contact to the niche
+(`belongs_to_niche`, counted in `nicheMembers`). `--event <id>` links each to the event with
+`--event-role` (`registered_for` default, `attended`, `spoke_at`, `judged`; counted in
+`eventMembers`; #564). For a private (`local_only`) event the role edges are written
+`local_only` too. Both are idempotent, and a niche or event that doesn't exist stops the import
+with exit 3 before any row is written. An org role (`sponsored`, `organized`), an unknown role, or
+`--event-role` without `--event` is a usage error (exit 2).
+
 **Stdout (last line, JSON):**
 
 ```json
@@ -128,6 +136,8 @@ neither the preflight request nor cohort writes.
   "failed": 0,
   "errors": [],
   "notes": [],
+  "nicheMembers": 20,
+  "eventMembers": 20,
   "attribution": {
     "workflowRunId": "run_1",
     "templateId": "tpl_1",
@@ -137,7 +147,8 @@ neither the preflight request nor cohort writes.
 }
 ```
 
-The additive `attribution` object is present only with `--workflow-run-id`. `attributed` is the
+`nicheMembers` and `eventMembers` are present only with `--niche` and `--event`, and are left out
+when no row was linked. The additive `attribution` object is present only with `--workflow-run-id`. `attributed` is the
 number of distinct contact IDs sent during this invocation; `cohortSize` is the durable server
 total after the last successful chunk.
 
@@ -156,7 +167,8 @@ So the same org-held platform account is a **skip with a note** when the row is 
 handle, and a **failure with exit 5** when the row is matched by email. Neither creates a
 duplicate contact.
 
-**Exit codes:** `0` all succeeded or skipped cleanly · `3` file not found · `4` auth / `SIGNALS_NOT_RUNNING` · `5` partial row failure · `7` rate limited.
+**Exit codes:** `0` all succeeded or skipped cleanly · `2` usage error (a bad flag or flag
+combination) · `3` file not found, or the `--niche` or `--event` doesn't exist · `4` auth / `SIGNALS_NOT_RUNNING` · `5` partial row failure · `7` rate limited.
 
 **Idempotency:** re-running import with the same file should skip or enrich existing contacts
 (dedupe), not duplicate them. For an evidence-backed row whose exact platform identity is already

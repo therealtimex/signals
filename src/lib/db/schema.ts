@@ -1288,6 +1288,46 @@ export const niches = sqliteTable("niches", {
   index("idx_niches_status").on(table.status),
 ]);
 
+// --- Events (#564: a conference, hackathon or meetup as a first-class CRM node) ---
+
+/** Where an event is listed. An open list: a new provider is a code change, not a migration. */
+export const EVENT_PROVIDERS = ["luma", "eventbrite", "meetup", "other"] as const;
+/** Operator facts the dates can't tell. The phase (upcoming/live/past) is derived on read. */
+export const EVENT_STATUSES = ["active", "cancelled"] as const;
+/** Derived on read from the dates (see `eventPhase`), never stored. */
+export const EVENT_PHASES = ["unscheduled", "upcoming", "live", "past"] as const;
+/** Roles are edges into the event: contact roles, then org roles. One list, read by the tool schemas too. */
+export const EVENT_CONTACT_ROLES = ["registered_for", "attended", "spoke_at", "judged"] as const;
+export const EVENT_ORG_ROLES = ["sponsored", "organized"] as const;
+export const EVENT_ROLES = [...EVENT_CONTACT_ROLES, ...EVENT_ORG_ROLES] as const;
+
+export const events = sqliteTable("events", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  /** Unix seconds; null while the date is not known. */
+  startsAt: integer("starts_at"),
+  endsAt: integer("ends_at"),
+  /** IANA zone, for display only; the timestamps are absolute. */
+  timezone: text("timezone"),
+  venue: text("venue"),
+  provider: text("provider", { enum: EVENT_PROVIDERS }),
+  /** The event page, normalized (`normalizeEventSourceUrl`); one event per URL. */
+  sourceUrl: text("source_url"),
+  status: text("status", { enum: EVENT_STATUSES }).notNull().default("active"),
+  description: text("description"),
+  // Organizers and sponsors are `organized` / `sponsored` edges from orgs, not columns.
+  scope: text("scope", { enum: ["shared", "local_only"] })
+    .notNull()
+    .default("shared"),
+  metadata: text("metadata").default("{}"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("idx_events_source_url")
+    .on(table.sourceUrl)
+    .where(sql`${table.sourceUrl} IS NOT NULL`),
+  index("idx_events_starts_at").on(table.startsAt),
+]);
+
 // --- Launches (GTM campaign node; spec §3 Launch) ---
 
 export const launches = sqliteTable("launches", {
@@ -1503,6 +1543,7 @@ export const graphEdges = sqliteTable("graph_edges", {
       "workflow_run",
       "platform_identity",
       "org_identity",
+      "event",
     ],
   }).notNull(),
   srcId: text("src_id").notNull(),
@@ -1519,6 +1560,7 @@ export const graphEdges = sqliteTable("graph_edges", {
       "workflow_run",
       "platform_identity",
       "org_identity",
+      "event",
     ],
   }).notNull(),
   dstId: text("dst_id").notNull(),

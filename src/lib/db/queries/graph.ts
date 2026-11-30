@@ -5,6 +5,7 @@ import {
   contacts,
   contentItems,
   contactIdentities,
+  events,
   goals,
   graphEdges,
   interactions,
@@ -92,6 +93,10 @@ function nodeTable(type: GraphNodeType) {
       return orgIdentities;
     case "interaction":
       return interactions;
+    case "event":
+      // Without this case `nodeExists` is false for every event, and the boot integrity repair
+      // deletes each event edge as a missing endpoint.
+      return events;
     default:
       return null;
   }

@@ -441,6 +441,107 @@ func TestImportNicheAttachesIdempotentlyAndFailsFastWhenMissing(t *testing.T) {
 	}
 }
 
+func TestImportEventAttachesRoleIdempotentlyAndFailsFastWhenMissing(t *testing.T) {
+	rows := []contactRow{
+		{Name: "Brand New", Platform: "x", PlatformUserID: "brand_new", RowKey: "1"},
+		{Name: "Known", Platform: "linkedin", PlatformUserID: "known", RowKey: "2"},
+		{Name: "Conflict", Platform: "linkedin", PlatformUserID: "jane-doe", RowKey: "3",
+			SecondaryIdentities: []rowIdentity{{Platform: "x", PlatformUserID: "jane_x"}}},
+	}
+	f := newFakeSignals(t)
+	f.events["event-hwb4"] = true
+	f.niches["niche-hwb4"] = true
+	f.contactClaim("linkedin", "known", "contact-known", false)
+	f.contactClaim("linkedin", "jane-doe", "contact-a", false)
+	f.contactClaim("x", "jane_x", "contact-b", false)
+
+	for pass := 1; pass <= 2; pass++ {
+		summary := newSummary()
+		summary.eventID = "event-hwb4"
+		summary.eventRole = "attended"
+		summary.nicheID = "niche-hwb4"
+		preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "", "", &summary, f.invoke)
+		if preflightFailed || err != nil {
+			t.Fatalf("pass %d: preflightFailed = %v, err = %v", pass, preflightFailed, err)
+		}
+		if summary.EventMembers != 2 || summary.NicheMembers != 2 {
+			t.Fatalf("pass %d: eventMembers = %d, nicheMembers = %d", pass, summary.EventMembers, summary.NicheMembers)
+		}
+	}
+	// The created and the matched contact each get the role edge once per pass (upsert_edge is
+	// idempotent server-side); the conflict row gets none. --niche still works beside --event.
+	wantEdges := map[string]int{
+		"contact-new-1-attended->event-hwb4": 2,
+		"contact-known-attended->event-hwb4": 2,
+		"contact-new-1->niche-hwb4":          2,
+		"contact-known->niche-hwb4":          2,
+	}
+	if !reflect.DeepEqual(f.edges, wantEdges) || len(f.creates) != 1 {
+		t.Fatalf("edges = %v, creates = %d", f.edges, len(f.creates))
+	}
+
+	missing := newFakeSignals(t)
+	summary := newSummary()
+	summary.eventID = "event-typo"
+	summary.eventRole = "registered_for"
+	preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "run-1", "", &summary, missing.invoke)
+	if !preflightFailed || err == nil || ExitCode(err) != 3 || !strings.Contains(err.Error(), "event event-typo not found") {
+		t.Fatalf("preflightFailed = %v, err = %v (exit %d)", preflightFailed, err, ExitCode(err))
+	}
+	if !reflect.DeepEqual(missing.calls, []string{"query_events"}) {
+		t.Fatalf("calls after missing event = %v, want the lookup only", missing.calls)
+	}
+}
+
+func TestImportEventFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.csv")
+	if err := os.WriteFile(path, []byte("name,platform,platform_user_id\nBrand New,x,brand_new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty event", []string{"--event", " "}, "--event needs an event ID"},
+		{"role without event", []string{"--event-role", "attended"}, "--event-role needs --event"},
+		{"org role", []string{"--event", "event-1", "--event-role", "sponsored"}, `--event-role "sponsored" is not a contact role`},
+		{"unknown role", []string{"--event", "event-1", "--event-role", "speaker"}, "registered_for, attended, spoke_at, judged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSignals(t)
+			_, err := runSameNameImport(t, f, path, tc.args...)
+			if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v (exit %d), want usage error containing %q", err, ExitCode(err), tc.want)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("calls = %v, want none", f.calls)
+			}
+		})
+	}
+
+	t.Run("default role is registered_for, in a dry run too", func(t *testing.T) {
+		for _, dry := range []bool{false, true} {
+			f := newFakeSignals(t)
+			f.events["event-1"] = true
+			args := []string{"--event", "event-1"}
+			if dry {
+				args = append(args, "--dry-run")
+			}
+			if _, err := runSameNameImport(t, f, path, args...); err != nil {
+				t.Fatalf("dry=%v: %v", dry, err)
+			}
+			want := map[string]int{"contact-new-1-registered_for->event-1": 1}
+			if dry {
+				want = map[string]int{}
+			}
+			if !reflect.DeepEqual(f.edges, want) {
+				t.Fatalf("dry=%v: edges = %v, want %v", dry, f.edges, want)
+			}
+		}
+	})
+}
+
 func TestImportMappingInRealAndDryRuns(t *testing.T) {
 	rows := func() []contactRow {
 		r := []contactRow{
@@ -601,5 +702,81 @@ func TestReadContactJSONRowKeysRoundTripExactly(t *testing.T) {
 	}
 	if rows[0].RowKey != "9007199254740991" || rows[1].RowKey != "9007199254740993" {
 		t.Fatalf("keys = %q, %q", rows[0].RowKey, rows[1].RowKey)
+	}
+}
+
+// PR #594 review: an import into a private (local_only) event writes local_only role edges, so
+// the membership stays as private as the event; a shared event leaves the scope to the server.
+func TestImportEventEdgeScopeFollowsTheEvent(t *testing.T) {
+	rows := []contactRow{{Name: "Brand New", Platform: "x", PlatformUserID: "brand_new", RowKey: "1"}}
+	for _, tc := range []struct {
+		name      string
+		private   bool
+		wantScope string
+	}{
+		{"shared event", false, ""},
+		{"local_only event", true, "local_only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSignals(t)
+			f.events["event-1"] = true
+			f.privateEvents["event-1"] = tc.private
+			summary := newSummary()
+			summary.eventID = "event-1"
+			summary.eventRole = "attended"
+			if preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "", "", &summary, f.invoke); preflightFailed || err != nil {
+				t.Fatalf("preflightFailed = %v, err = %v", preflightFailed, err)
+			}
+			key := "contact-new-1-attended->event-1"
+			if got, ok := f.edgeScopes[key]; !ok || got != tc.wantScope {
+				t.Fatalf("edge %s scope = %q (written %v), want %q", key, got, ok, tc.wantScope)
+			}
+		})
+	}
+}
+
+// PR #594 review: the fake refuses what the real upsert_edge refuses, so a CLI that sent an org
+// role for a contact would fail here as it would against Signals.
+func TestFakeRefusesOrgRoleOnContactEventEdge(t *testing.T) {
+	f := newFakeSignals(t)
+	f.events["event-1"] = true
+	for _, role := range []string{"sponsored", "organized", "works_at"} {
+		_, err := f.invoke("upsert_edge", map[string]any{
+			"srcType": "contact", "srcId": "contact-1", "dstType": "event", "dstId": "event-1", "edgeType": role,
+		})
+		if err == nil || !strings.Contains(err.Error(), "VALIDATION_ERROR") {
+			t.Fatalf("role %s: err = %v, want VALIDATION_ERROR", role, err)
+		}
+	}
+	if len(f.edges) != 0 {
+		t.Fatalf("edges = %v, want none", f.edges)
+	}
+	if _, err := f.invoke("upsert_edge", map[string]any{
+		"srcType": "contact", "srcId": "contact-1", "dstType": "event", "dstId": "event-1", "edgeType": "spoke_at",
+	}); err != nil {
+		t.Fatalf("spoke_at: %v", err)
+	}
+}
+
+// PR #594 review: the fake hides a local_only event from query_events unless includeLocalOnly is
+// true, as Signals does, so an importer that dropped the flag would call a private event missing.
+func TestImportFindsAPrivateEventOnlyWithIncludeLocalOnly(t *testing.T) {
+	f := newFakeSignals(t)
+	f.events["event-private"] = true
+	f.privateEvents["event-private"] = true
+	hidden, err := f.invoke("query_events", map[string]any{"id": "event-private", "pageSize": 1})
+	if err != nil || hidden["total"] != float64(0) {
+		t.Fatalf("without includeLocalOnly: result = %v, err = %v; want the private event hidden", hidden, err)
+	}
+
+	rows := []contactRow{{Name: "Brand New", Platform: "x", PlatformUserID: "brand_new", RowKey: "1"}}
+	summary := newSummary()
+	summary.eventID = "event-private"
+	summary.eventRole = "attended"
+	if preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "", "", &summary, f.invoke); preflightFailed || err != nil {
+		t.Fatalf("import into a private event: preflightFailed = %v, err = %v (exit %d); the preflight must send includeLocalOnly", preflightFailed, err, ExitCode(err))
+	}
+	if summary.EventMembers != 1 || summary.eventScope != "local_only" {
+		t.Fatalf("eventMembers = %d, eventScope = %q", summary.EventMembers, summary.eventScope)
 	}
 }

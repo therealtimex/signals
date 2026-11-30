@@ -41,24 +41,15 @@ export function completeSimulationRunParameters(): Record<string, unknown> {
 }
 
 /**
- * Manifest parameters for upsert_goal (#565). The converter drops the schema's `.refine` and
- * every `.nullable()`, so this restores both for this tool:
- * - `anyOf`: `id`, or `name` and `goalType` — exactly the refine. Creating also needs
- *   `targetValue` and `unit`, but whether a call creates depends on stored goals, so that rule
- *   stays in the field descriptions.
- * - `platform`, `deadline` and `nicheId` accept `null`, which clears them.
+ * Manifest parameters for upsert_goal (#565). The converter drops the schema's `.refine`, so
+ * this restores it as `anyOf`: `id`, or `name` and `goalType`. Creating also needs `targetValue`
+ * and `unit`, but whether a call creates depends on stored goals, so that rule stays in the field
+ * descriptions. (`null` for `platform`, `deadline`, `nicheId` and `eventId` comes from the
+ * converter's `.nullable()` handling.)
  */
 export function upsertGoalParameters(): Record<string, unknown> {
-  const base = convert(upsertGoalSchema) as { properties: Record<string, Record<string, unknown>> };
-  const { platform, deadline, nicheId } = base.properties;
   return {
-    ...base,
-    properties: {
-      ...base.properties,
-      platform: { ...platform, type: ["string", "null"], enum: [...(platform!.enum as unknown[]), null] },
-      deadline: { ...deadline, type: ["number", "null"] },
-      nicheId: { ...nicheId, type: ["string", "null"] },
-    },
+    ...convert(upsertGoalSchema),
     anyOf: [{ required: ["id"] }, { required: ["name", "goalType"] }],
   };
 }
@@ -83,6 +74,21 @@ export function updateContactParameters(): Record<string, unknown> {
   };
 }
 
+/** Widen a converted schema to accept null: add it to `type` and to `enum` when present. */
+function allowNull(converted: Record<string, unknown>): Record<string, unknown> {
+  const { type } = converted;
+  if (type === undefined) return converted; // no type constraint: null already passes
+  const types = Array.isArray(type) ? type : [type];
+  const widened: Record<string, unknown> = {
+    ...converted,
+    type: types.includes("null") ? types : [...types, "null"],
+  };
+  if (Array.isArray(converted.enum) && !converted.enum.includes(null)) {
+    widened.enum = [...converted.enum, null];
+  }
+  return widened;
+}
+
 function convert(schema: z.ZodTypeAny): Record<string, unknown> {
   const def = schema._def as {
     typeName?: string;
@@ -101,10 +107,15 @@ function convert(schema: z.ZodTypeAny): Record<string, unknown> {
     // `.optional().describe(...)` hangs the description on the wrapper, so unwrapping blind
     // silently drops it — and the tool schema is the only place an agent reads field guidance.
     case "ZodOptional":
-    case "ZodNullable":
     case "ZodDefault":
       return {
         ...convert(def.innerType!),
+        ...(def.description ? { description: def.description } : {}),
+      };
+    case "ZodNullable":
+      // `.nullable()` means null is accepted (it usually clears the field), so say so.
+      return {
+        ...allowNull(convert(def.innerType!)),
         ...(def.description ? { description: def.description } : {}),
       };
     case "ZodObject": {

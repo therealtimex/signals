@@ -288,6 +288,13 @@
       "when": 1795517636363,
       "tag": "0040_identity_provenance_aliases",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796040710798,
+      "tag": "0041_events",
+      "breakpoints": true
     }
   ]
 }
