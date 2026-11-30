@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,8 +28,12 @@ type fakeSignals struct {
 	enriches []map[string]any
 	niches   map[string]bool
 	events   map[string]bool
-	edges    map[string]int // "contactId->nicheId" → upsert_edge calls
-	nextID   int
+	// privateEvents are the events query_events reports as local_only.
+	privateEvents map[string]bool
+	// edgeScopes records the scope each event edge was written with ("" when none was sent).
+	edgeScopes map[string]string
+	edges      map[string]int // "contactId->nicheId" → upsert_edge calls
+	nextID     int
 	// names are contacts by fakeNameKey (#582); archived holds every known contact ID and
 	// whether it is archived, for the contactId filter.
 	names    map[string][]string
@@ -47,7 +52,7 @@ type fakeSignals struct {
 func newFakeSignals(t *testing.T) *fakeSignals {
 	return &fakeSignals{
 		t: t, emails: map[string][]string{}, claims: map[string]map[string]any{},
-		niches: map[string]bool{}, events: map[string]bool{}, edges: map[string]int{},
+		niches: map[string]bool{}, events: map[string]bool{}, privateEvents: map[string]bool{}, edgeScopes: map[string]string{}, edges: map[string]int{},
 		names: map[string][]string{}, archived: map[string]bool{}, merged: map[string]string{},
 	}
 }
@@ -200,7 +205,11 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 		id, _ := input["id"].(string)
 		events := []any{}
 		if f.events[id] {
-			events = append(events, map[string]any{"id": id, "name": "Event " + id})
+			scope := "shared"
+			if f.privateEvents[id] {
+				scope = "local_only"
+			}
+			events = append(events, map[string]any{"id": id, "name": "Event " + id, "scope": scope})
 		}
 		return map[string]any{"total": float64(len(events)), "events": events}, nil
 	case "upsert_edge":
@@ -208,7 +217,15 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 		case input["edgeType"] == "belongs_to_niche" && input["srcType"] == "contact" && input["dstType"] == "niche":
 			f.edges[fmt.Sprintf("%v->%v", input["srcId"], input["dstId"])]++
 		case input["srcType"] == "contact" && input["dstType"] == "event":
-			f.edges[fmt.Sprintf("%v-%v->%v", input["srcId"], input["edgeType"], input["dstId"])]++
+			// As the real handler: a contact holds only the contact roles at an event.
+			role, _ := input["edgeType"].(string)
+			if !slices.Contains(eventContactRoles, role) {
+				return nil, apiErr(fmt.Errorf("upsert_edge (VALIDATION_ERROR): A contact → event edge must be one of %s, not %q", strings.Join(eventContactRoles, ", "), role))
+			}
+			key := fmt.Sprintf("%v-%v->%v", input["srcId"], role, input["dstId"])
+			f.edges[key]++
+			scope, _ := input["scope"].(string)
+			f.edgeScopes[key] = scope
 		default:
 			f.t.Fatalf("unexpected edge %#v", input)
 		}

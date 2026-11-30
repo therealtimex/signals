@@ -141,6 +141,9 @@ type importContactsSummary struct {
 	// eventID, when set, gets an eventRole edge from every created or matched contact.
 	eventID   string
 	eventRole string
+	// eventScope is the event's own scope from the preflight; a local_only event gets
+	// local_only role edges so the membership is as private as the event.
+	eventScope string
 	// PossibleDuplicates counts rows whose name matches an existing contact when nothing else
 	// does (#582). They are a subset of Skipped unless --allow-possible-duplicates created them.
 	PossibleDuplicates int `json:"possibleDuplicates"`
@@ -453,7 +456,7 @@ func runContactImportWithInvoker(
 	}
 	if summary.eventID != "" {
 		// Fail fast, as for --niche: a missing event stops the import before any row is written.
-		if err := assertEventExists(summary.eventID, invoke); err != nil {
+		if err := assertEventExists(summary, invoke); err != nil {
 			return true, err
 		}
 	}
@@ -1560,7 +1563,8 @@ func validateEventRole(role string) error {
 }
 
 // assertEventExists stops the import before any row when --event names no event.
-func assertEventExists(eventID string, invoke agentToolInvoker) error {
+func assertEventExists(summary *importContactsSummary, invoke agentToolInvoker) error {
+	eventID := summary.eventID
 	result, err := invoke("query_events", map[string]any{
 		"id":               eventID,
 		"includeLocalOnly": true,
@@ -1572,6 +1576,7 @@ func assertEventExists(eventID string, invoke agentToolInvoker) error {
 	events, _ := result["events"].([]any)
 	for _, item := range events {
 		if event, ok := item.(map[string]any); ok && event["id"] == eventID {
+			summary.eventScope, _ = event["scope"].(string)
 			return nil
 		}
 	}
@@ -1588,14 +1593,18 @@ func attachToEvent(contactID string, summary *importContactsSummary, invoke agen
 	if role == "" {
 		role = "registered_for"
 	}
-	if _, err := invoke("upsert_edge", map[string]any{
+	edge := map[string]any{
 		"srcType":  "contact",
 		"srcId":    contactID,
 		"dstType":  "event",
 		"dstId":    summary.eventID,
 		"edgeType": role,
 		"source":   "import",
-	}); err != nil {
+	}
+	if summary.eventScope == "local_only" {
+		edge["scope"] = "local_only"
+	}
+	if _, err := invoke("upsert_edge", edge); err != nil {
 		return err
 	}
 	summary.EventMembers++

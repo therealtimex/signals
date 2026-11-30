@@ -704,3 +704,56 @@ func TestReadContactJSONRowKeysRoundTripExactly(t *testing.T) {
 		t.Fatalf("keys = %q, %q", rows[0].RowKey, rows[1].RowKey)
 	}
 }
+
+// PR #594 review: an import into a private (local_only) event writes local_only role edges, so
+// the membership stays as private as the event; a shared event leaves the scope to the server.
+func TestImportEventEdgeScopeFollowsTheEvent(t *testing.T) {
+	rows := []contactRow{{Name: "Brand New", Platform: "x", PlatformUserID: "brand_new", RowKey: "1"}}
+	for _, tc := range []struct {
+		name      string
+		private   bool
+		wantScope string
+	}{
+		{"shared event", false, ""},
+		{"local_only event", true, "local_only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSignals(t)
+			f.events["event-1"] = true
+			f.privateEvents["event-1"] = tc.private
+			summary := newSummary()
+			summary.eventID = "event-1"
+			summary.eventRole = "attended"
+			if preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "", "", &summary, f.invoke); preflightFailed || err != nil {
+				t.Fatalf("preflightFailed = %v, err = %v", preflightFailed, err)
+			}
+			key := "contact-new-1-attended->event-1"
+			if got, ok := f.edgeScopes[key]; !ok || got != tc.wantScope {
+				t.Fatalf("edge %s scope = %q (written %v), want %q", key, got, ok, tc.wantScope)
+			}
+		})
+	}
+}
+
+// PR #594 review: the fake refuses what the real upsert_edge refuses, so a CLI that sent an org
+// role for a contact would fail here as it would against Signals.
+func TestFakeRefusesOrgRoleOnContactEventEdge(t *testing.T) {
+	f := newFakeSignals(t)
+	f.events["event-1"] = true
+	for _, role := range []string{"sponsored", "organized", "works_at"} {
+		_, err := f.invoke("upsert_edge", map[string]any{
+			"srcType": "contact", "srcId": "contact-1", "dstType": "event", "dstId": "event-1", "edgeType": role,
+		})
+		if err == nil || !strings.Contains(err.Error(), "VALIDATION_ERROR") {
+			t.Fatalf("role %s: err = %v, want VALIDATION_ERROR", role, err)
+		}
+	}
+	if len(f.edges) != 0 {
+		t.Fatalf("edges = %v, want none", f.edges)
+	}
+	if _, err := f.invoke("upsert_edge", map[string]any{
+		"srcType": "contact", "srcId": "contact-1", "dstType": "event", "dstId": "event-1", "edgeType": "spoke_at",
+	}); err != nil {
+		t.Fatalf("spoke_at: %v", err)
+	}
+}
