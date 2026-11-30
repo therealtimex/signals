@@ -400,6 +400,9 @@ was added. There's no agent-tool for removing aliases yet.
   `works_at` edges (its `event.roleCounts` use the same filter, so they match `total`), and a
   `local_only` event itself is `NOT_FOUND`, as `query_events { id }` returns nothing for it;
   `get_contact` the events and roles behind `events` and `eventsTotal`.
+  An edge written into a `local_only` event without `scope` gets its edge type's default scope
+  (`shared`), so `query_graph` and `query_goals.eventIds` can show that event's id, never its
+  name or fields; pass `scope: "local_only"` to keep the link private (the CLI import does).
 - **Merges and archives.** Merging contacts or orgs moves their event roles to the survivor (an
   exact duplicate role is dropped). Archiving a contact deletes all its edges, event roles
   included, as it does niche memberships; unarchiving does not restore them.
