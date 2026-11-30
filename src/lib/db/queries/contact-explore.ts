@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
+import { pickCurrentEmployerCandidate } from "@/lib/db/queries/contact-employments";
 import { db } from "@/lib/db/client";
 import {
   contactIdentities,
@@ -374,7 +375,8 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
 
   if (rows.length === 0) return null;
 
-  // Every row is a current employer (worksAtLinkedSql), so only recency and weight order them.
+  // Every row is a current employer (worksAtLinkedSql). Among several, the one contact.company
+  // names wins; the rest of the order is the fallback.
   const sorted = [...rows].sort((a, b) => {
     const aSeen = a.lastSeenAt ?? 0;
     const bSeen = b.lastSeenAt ?? 0;
@@ -385,7 +387,7 @@ function primaryOrgForContact(contactId: string): ContactExploreOrg | null {
     return a.name.localeCompare(b.name);
   });
 
-  const top = sorted[0];
+  const top = pickCurrentEmployerCandidate(contactId, sorted, (row) => row.id);
   if (!top) return null;
   return {
     id: top.id,

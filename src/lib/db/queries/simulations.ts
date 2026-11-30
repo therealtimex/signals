@@ -15,7 +15,7 @@ import {
   variants,
 } from "@/lib/db/schema";
 import { getActivePersona } from "@/lib/db/queries/personas";
-import { resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
+import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
@@ -199,7 +199,7 @@ export function resolvePopulationContactIds(
 }
 
 function primaryOrgIdForContact(contactId: string): string | undefined {
-  const edge = db
+  const edges = db
     .select({ orgId: graphEdges.dstId })
     .from(graphEdges)
     .where(
@@ -213,9 +213,11 @@ function primaryOrgIdForContact(contactId: string): string | undefined {
         worksAtLinkedSql,
       ),
     )
-    // Among several current employers, the most recently seen, then a stable id order.
+    // Among several current employers, the one contact.company names; then the most recently
+    // seen, then a stable id order.
     .orderBy(desc(graphEdges.lastSeenAt), asc(graphEdges.id))
-    .get();
+    .all();
+  const edge = pickCurrentEmployerCandidate(contactId, edges, (row) => row.orgId);
   return edge?.orgId;
 }
 

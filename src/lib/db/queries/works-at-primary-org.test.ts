@@ -110,4 +110,33 @@ describe("primary org readers prefer the current works_at edge", () => {
     expect.soft((assembleAgentGrounding(contact.id) as { org: unknown }).org).toBeNull();
     expect.soft(assemblePersonaEvidence(contact.id).evidence.org).toBeNull();
   });
+
+  it("with two current employers, every reader picks the one contact.company names", () => {
+    const contact = createContact({ name: "Two Jobs", platform: "x", platformUserId: "primary_two_jobs" });
+    createIdentity({ contactId: contact.id, platform: "x", platformUserId: nanoid(), platformHandle: "@two_jobs2" });
+    const initech = createOrg({ name: "Initech", source: "test" });
+    const globex = createOrg({ name: "Globex", source: "test" });
+    // Initech started later, so it is the current employer by the career-summary rule
+    // (latest startedAt, then createdAt) and is what contact.company reports.
+    createContactEmployment({ contactId: contact.id, orgId: initech.id, title: "CTO", isCurrent: true, startedAt: 2_000, source: "test" });
+    createContactEmployment({ contactId: contact.id, orgId: globex.id, title: "Advisor", isCurrent: true, startedAt: 1_000, source: "test" });
+    // Globex's edge was seen most recently, which a lastSeenAt order would prefer.
+    db.update(graphEdges)
+      .set({ lastSeenAt: Math.floor(Date.now() / 1000) + 86_400 })
+      .where(and(eq(graphEdges.srcId, contact.id), eq(graphEdges.edgeType, "works_at"), eq(graphEdges.dstId, globex.id)))
+      .run();
+
+    const grounding = assembleAgentGrounding(contact.id) as {
+      org: { name: string } | null;
+      contact: { company: string | null };
+    };
+    expect.soft(grounding.contact.company).toBe("Initech");
+    expect.soft(grounding.org?.name).toBe("Initech");
+    const persona = assemblePersonaEvidence(contact.id).evidence;
+    expect.soft(persona.contact.company).toBe("Initech");
+    expect.soft(persona.org?.name).toBe("Initech");
+    const card = getContactExploreCard(contact.id);
+    expect.soft(card?.org?.name).toBe("Initech");
+    expect.soft(card?.contact.company).toBe("Initech");
+  });
 });
