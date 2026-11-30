@@ -40,6 +40,40 @@ describe("personNameKey", () => {
   it("separates genuinely different names", () => {
     expect(personNameKey("Jim Fan")).not.toBe(personNameKey("Jim Chen"));
   });
+
+  it("folds Đ/đ to d like the import key, so a name typed without diacritics matches", () => {
+    expect(normalizePersonName("Đinh Văn An")).toBe("dinh van an");
+    expect(personNameKey("Dinh Van An")).toBe(personNameKey("Đinh Văn An"));
+    expect(personNameKey("DINH VAN AN")).toBe(personNameKey("đinh văn an"));
+    expect(personNameKey("Nguyễn Thị Ưng Ơn")).toBe(personNameKey("Nguyen Thi Ung On"));
+    expect(personNameKey("Trần Đức Thắng")).toBe(personNameKey("Thang Tran Duc"));
+    expect(personNameKey("Đỗ Hùng")).toBe(personNameKey("Do Hung"));
+  });
+
+  it("keeps the d, so a Đ name no longer collides with the name minus that letter", () => {
+    // Before the fold, "Đinh Văn An" keyed as "an inh van", the same as "Inh Van An".
+    expect(personNameKey("Đinh Văn An")).not.toBe(personNameKey("Inh Van An"));
+    expect(personNameKey("Đào Minh")).not.toBe(personNameKey("Ao Minh"));
+    expect(personNameKey("Đinh Văn An")).not.toBe(personNameKey("Dinh Van Anh"));
+  });
+
+  it("folds the Latin letters of a mixed-script name and still drops the other script", () => {
+    expect(personNameKey("Đinh Văn An 丁文安")).toBe(personNameKey("Dinh Van An"));
+    expect(personNameKey("Øyvind Ødegård")).toBe(personNameKey("Oyvind Odegard"));
+    expect(personNameKey("丁文安")).toBe("");
+  });
+
+  it("agrees with exactPersonNameKey on every name the import key folds", () => {
+    for (const name of ["Đinh Văn An", "Nguyễn Thị Ưng Ơn", "Əli Həsənov", "Łukasz Żółw", "Ħamrun Ŋaro"]) {
+      expect(normalizePersonName(name)).toBe(exactPersonNameKey(name));
+    }
+  });
+});
+
+describe("nameSimilarity with Vietnamese names", () => {
+  it("scores Đinh Văn An and Dinh Van An as the same name", () => {
+    expect(nameSimilarity("Đinh Văn An", "Dinh Van An")).toBe(1);
+  });
 });
 
 describe("orgNameKey", () => {
