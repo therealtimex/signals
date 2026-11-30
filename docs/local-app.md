@@ -19,6 +19,23 @@ contract. For source-checkout QA, run the checkout as a **Signals Dev** app on t
 host with `scripts/qa/qa-local-app.mjs up` (see [Signals Dev apps](#signals-dev-apps-541)); never
 repoint the canonical **Signals** app.
 
+### Upgrading an installed app from a Node 22 build (0.2.24 or earlier)
+
+The manifest's `args` stay `["server.js"]`; what changes is the artifact that `server.js` belongs
+to and the Node that runs it. Move the Local App `command` to Node 24.22.2 **together with** the new
+artifact:
+
+- A Node 24 build refuses to start on Node 22, and a Node 22 build refuses to start on Node 24. Both
+  refuse at the ABI check in `server.js`, before the database opens, so a mismatch never touches
+  data.
+- Rolling back is the same move in reverse: the previous artifact, with `command` back on
+  Node 22.16.0.
+- `GET /api/health` reports the running Node in `instance.node` (`version`, `abi`); check it after
+  the switch.
+
+A hand-deployed app whose arguments hold an absolute path to a versioned `server.js` updates that
+path in its own deploy steps. That is a detail of the deployment, not of the manifest.
+
 Back up the entire data directory, not only `data.db`: approved voice-evidence profiles are
 immutable files under `writing/voice-profiles/`, with lifecycle state in that directory's
 `index.json`; Personality statements, exact proposals (including unmanaged workspace prose),
@@ -147,8 +164,6 @@ Publish and engage browser flows still use Signals-managed sessions. See `docs/r
 ## Local development
 
 Use `nvm use` from the repository root before installing dependencies. The checked-in `.nvmrc`, release builders, and smoke tests require Node `24.22.2` / ABI `137`, matching the RealtimeX host and preventing native `better-sqlite3` ABI mismatches. The shipped runtime hard-fails on an incompatible ABI, including Node 22 (ABI `127`), but permits later Node 24 patches with ABI `137`, logging a version-drift warning instead of blocking startup.
-
-**Upgrading an installed Local App from a Node 22 build (0.2.24 or earlier):** the Local App `command` must move to Node 24.22.2 at the same time as its arguments move to the new `server.js`. A Node 24 build refuses to start on Node 22, and an older build refuses to start on Node 24, both before opening the database. Rolling back means moving `command` back to Node 22.16.0 together with the arguments.
 
 ```bash
 # Standalone (default)
