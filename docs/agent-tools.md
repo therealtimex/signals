@@ -103,7 +103,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `update_email_candidate` | graph | Verify, invalidate, correct, or probe a prediction |
 | `add_org_domain_alias` | graph | Add a normalized company domain alias |
 | `log_org_activity` | graph | Write an idempotent company signal or workspace event |
-| `list_org_activity` | graph | Read the unified company signal/activity feed |
+| `list_org_activity` | graph | Read the unified company signal/activity feed. It includes interactions with the org's people; a former employee's show only up to the stint's `endedAt` (a former row without one is unbounded), and interactions logged on the org always show |
 | `follow_org` | graph | Follow or unfollow a company for signal tracking |
 | `query_org_identities` | graph | List org platform identities with profile/stat fields |
 | `upsert_org_identity` | graph | Create or update an org platform identity |

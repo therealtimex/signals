@@ -91,13 +91,24 @@ export function listOrgTimeline(
   if (!org || (!options.includeLocalOnly && org.scope === "local_only")) {
     return { data: [], total: 0 };
   }
-  const employmentRows = db.select({ contactId: contactEmployments.contactId }).from(contactEmployments)
+  const employmentRows = db.select({
+    contactId: contactEmployments.contactId,
+    isCurrent: contactEmployments.isCurrent,
+    endedAt: contactEmployments.endedAt,
+  }).from(contactEmployments)
     .where(and(
       eq(contactEmployments.orgId, orgId),
       options.includeLocalOnly ? undefined : eq(contactEmployments.scope, "shared"),
     )).all();
   const memberIds = [...new Set(employmentRows.map((row) => row.contactId))];
   const memberIdSet = new Set(memberIds);
+  // A former member's interactions show up to the end of their stint there. A current member, or
+  // a former row without endedAt (written before ends were recorded), is unbounded.
+  const memberUntil = new Map<string, number>();
+  for (const row of employmentRows) {
+    const until = row.isCurrent || row.endedAt == null ? Number.POSITIVE_INFINITY : row.endedAt;
+    memberUntil.set(row.contactId, Math.max(memberUntil.get(row.contactId) ?? -Infinity, until));
+  }
   const people = memberIds.length
     ? db.select({ id: contacts.id, name: contacts.name }).from(contacts).where(inArray(contacts.id, memberIds)).all()
     : [];
@@ -153,7 +164,10 @@ export function listOrgTimeline(
     attachments: never[];
   }[] = [];
   for (const interaction of availableInteractions) {
-    if (interaction.orgId !== orgId && !memberIdSet.has(interaction.contactId)) continue;
+    if (interaction.orgId !== orgId) {
+      if (!memberIdSet.has(interaction.contactId)) continue;
+      if (interaction.occurredAt > (memberUntil.get(interaction.contactId) ?? Number.POSITIVE_INFINITY)) continue;
+    }
     interactionRows.push({
       id: interaction.id,
       kind: "interaction" as const,
