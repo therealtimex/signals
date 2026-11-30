@@ -93,11 +93,13 @@ Give `signals-release-public.pem` and the matching key id to the marketplace tru
 
 **Verifying a release yourself.** `npm run verify:release-signature -- <release-manifest.json> <release-manifest.sig.json>` checks the envelope's version, algorithm, key id, file name and manifest SHA-256, then the Ed25519 signature, against the public key pinned in this repository at `marketplace/release-signing/<key id>.pub.pem`. It prints one JSON line and exits 1 on any failure, with an `errorCode`: `PUBLIC_KEY_NOT_PINNED`, `KEY_ID_MISMATCH`, `MANIFEST_DIGEST_MISMATCH`, `SIGNATURE_INVALID` and others. It never trusts a key shipped beside the release.
 
-Each release also publishes the signing key's public half as `release-manifest.pub.pem`, and the release workflow's "Sign release manifest" step logs `Release signing public key <key id>: sha256 <hex> (SPKI DER)`. To pin a key, compare the published file's fingerprint with that log line, and with the trust-store owner's copy where one exists, then commit it as `marketplace/release-signing/<key id>.pub.pem`. The id the verifier expects is `PINNED_KEY_ID` in `scripts/verify-release-signature.mjs`; change both together when the key rotates.
+**Pinning a key.** Take its public half from whoever holds it: the `signals-release-public.pem` made at setup (above), or the trust-store owner's copy. Commit it as `marketplace/release-signing/<key id>.pub.pem`. The id the verifier expects is `PINNED_KEY_ID` in `scripts/verify-release-signature.mjs`; change both together when the key rotates.
+
+Each release also publishes `release-manifest.pub.pem` and logs `Release signing public key <key id>: sha256 <hex> (SPKI DER)` in its "Sign release manifest" step. Compare the pinned file against both. They come from the same workflow run and the same secret, so they confirm the pin; they don't replace it. Anyone who could change the secret or the workflow controls both.
 
 ```bash
-# The fingerprint of a published or pinned key, to compare with the workflow log
-openssl pkey -pubin -in release-manifest.pub.pem -outform DER | shasum -a 256
+# The fingerprint of a pinned or published key, to compare with the workflow log line
+openssl pkey -pubin -in marketplace/release-signing/<key id>.pub.pem -outform DER | shasum -a 256
 ```
 
 **Manual tag (optional):** pushing `vX.Y.Z` still triggers the same `release` job when the tag matches `package.json` and the release does not already exist.

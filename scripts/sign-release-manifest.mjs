@@ -11,8 +11,8 @@ const manifestPath = path.resolve(
 const signaturePath = path.resolve(
   process.argv[3] ?? path.join(root, "marketplace", "release-manifest.sig.json"),
 );
-// The public half of the signing key, published beside the signature so that it can be pinned in
-// the repo (marketplace/release-signing/<keyId>.pub.pem) for verify:release-signature.
+// The public half of the signing key, published beside the signature so that a key pinned in the
+// repo (marketplace/release-signing/<keyId>.pub.pem) can be checked against what the release used.
 const publicKeyPath = path.resolve(
   process.argv[4] ?? path.join(path.dirname(signaturePath), "release-manifest.pub.pem"),
 );
@@ -76,6 +76,6 @@ const publicKeySha256 = createHash("sha256")
 fs.writeFileSync(signaturePath, `${JSON.stringify(envelope, null, 2)}\n`);
 fs.writeFileSync(publicKeyPath, publicKey.export({ type: "spki", format: "pem" }));
 console.log(`Signed ${path.basename(manifestPath)} with key ${keyId}`);
-// A second channel for the same fact: whoever pins the published .pub.pem compares its sha256 with
-// this line in the workflow log before trusting it.
+// A cross-check for the key pinned from its holder's copy (see docs/realtimex-marketplace-plugin.md).
+// This line and the .pub.pem come from the same run and secret, so they confirm a pin, never source it.
 console.log(`Release signing public key ${keyId}: sha256 ${publicKeySha256} (SPKI DER), written to ${path.basename(publicKeyPath)}`);

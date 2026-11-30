@@ -36,8 +36,8 @@ export function verifyReleaseSignature({ manifestPath, signaturePath, publicKeyP
     throw new VerifyError(
       "PUBLIC_KEY_NOT_PINNED",
       `No public key pinned for ${keyId} at ${path.relative(root, publicKeyPath)}. ` +
-        "Releases publish it as release-manifest.pub.pem; pin it only after checking its sha256 " +
-        "against the release workflow's log line.",
+        "Pin the key holder's copy (see docs/realtimex-marketplace-plugin.md); a release's " +
+        "release-manifest.pub.pem is only a cross-check, never the source.",
     );
   }
   let publicKey;
