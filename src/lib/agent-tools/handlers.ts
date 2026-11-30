@@ -43,7 +43,7 @@ import {
 import { enrichContact, enrichContactSync } from "@/lib/agents/tools/enrich-contact";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { findDuplicateContacts } from "@/lib/contacts/dedupe/detect";
-import { MergeContactsError, mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
 import { personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
 import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
@@ -354,6 +354,12 @@ function serializeContactIdentity(identity: ContactIdentity) {
   };
 }
 
+/** A merged-away contact's row says which contact it was merged into (#582). */
+function mergedIntoField(metadata: string | null): { mergedIntoContactId?: string } {
+  const into = mergedIntoContactId(metadata);
+  return into ? { mergedIntoContactId: into } : {};
+}
+
 export async function handleQueryContacts(input: z.infer<typeof queryContactsSchema>) {
   // The schema trims and requires a character, and exactPersonNameKey keeps any non-empty input.
   const nameKey = input.name === undefined ? undefined : exactPersonNameKey(input.name);
@@ -394,6 +400,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
         name: c.name,
         tags: c.tags,
         archived: isContactArchived(c),
+        ...mergedIntoField(c.metadata),
         company: c.company,
         title: c.title,
         email: c.email,

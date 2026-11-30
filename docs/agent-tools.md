@@ -38,7 +38,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 
 | Tool | Category | Description |
 |------|----------|-------------|
-| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored; a non-Latin name by case only) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim` |
+| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß` folded, so "Dinh Van An" matches "Đinh Văn An"; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim` |
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}` |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
@@ -221,7 +221,9 @@ resolution the `upsert_contact_identity` guard enforces), not just the primary o
 the row is a `match` on that contact (`matchedByContactId: true`; `action: skip` when it is
 archived), or a `conflict` when one of its identities or its email belongs to another contact. It
 is never `new`. A `contactId` that names no contact fails the row, and a dry run's `"row:<n>"` is a
-usage error. `contactId` needs `--dedupe`. Rows with no identity, only junk identities, or only an
+usage error. A `contactId` that names a contact merged into another is skipped (`match`, `action:
+skip`) with that contact in `mergedIntoContactId`; put it in the row instead. Restoring the merged
+contact would bring the duplicate back. `contactId` needs `--dedupe`. Rows with no identity, only junk identities, or only an
 account the contact doesn't hold yet are the ones dedupe can't otherwise tell apart: re-import them
 with their `contactId`, or review the `possible_duplicate` rows the preview lists. The name and
 contactId lookups need a Signals with those `query_contacts` filters; against an older one the row

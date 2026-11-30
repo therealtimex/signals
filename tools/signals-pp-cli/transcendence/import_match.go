@@ -126,6 +126,9 @@ type rowMatch struct {
 	// up; NameMatches are the contacts with that name.
 	NameKey     string
 	NameMatches []string
+	// MergedIntoContactID is set when the row's contactId names a contact that was merged into
+	// another one.
+	MergedIntoContactID string
 }
 
 // rowReport is the per-row line of `import contacts --dedupe` (real and dry run) and
@@ -143,8 +146,11 @@ type rowReport struct {
 	MatchedByContactID bool `json:"matchedByContactId,omitempty"`
 	// NameMatches are the existing contacts a possible_duplicate row shares its name with.
 	NameMatches []string `json:"nameMatches,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Error       string   `json:"error,omitempty"`
+	// MergedIntoContactID is the contact a row's merged-away contactId was merged into; the row
+	// should name that one instead.
+	MergedIntoContactID string `json:"mergedIntoContactId,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	Error               string `json:"error,omitempty"`
 	// RejectedIdentities are identities dropped before dedupe because their values fail the
 	// server's checks (#569).
 	RejectedIdentities []identityViolation `json:"rejectedIdentities,omitempty"`
@@ -152,18 +158,19 @@ type rowReport struct {
 
 func newRowReport(index int, row contactRow, match rowMatch, action string) rowReport {
 	return rowReport{
-		Row:                index,
-		Key:                row.Key,
-		Name:               row.Name,
-		Outcome:            match.Outcome,
-		Action:             action,
-		ContactID:          match.ContactID,
-		MatchedBy:          match.Claims,
-		EmailMatches:       match.EmailMatches,
-		MatchedByContactID: match.ForcedContactID != "",
-		NameMatches:        match.NameMatches,
-		Reason:             match.Reason,
-		RejectedIdentities: row.RejectedIdentities,
+		Row:                 index,
+		Key:                 row.Key,
+		Name:                row.Name,
+		Outcome:             match.Outcome,
+		Action:              action,
+		ContactID:           match.ContactID,
+		MatchedBy:           match.Claims,
+		EmailMatches:        match.EmailMatches,
+		MatchedByContactID:  match.ForcedContactID != "",
+		NameMatches:         match.NameMatches,
+		MergedIntoContactID: match.MergedIntoContactID,
+		Reason:              match.Reason,
+		RejectedIdentities:  row.RejectedIdentities,
 	}
 }
 
@@ -203,16 +210,30 @@ func plannedRowAction(match rowMatch, allowPossibleDuplicates bool) string {
 //
 // A row with its own contactId (from an earlier run's mapping) matches that contact: it is a
 // match, or a conflict when an identity or the email points elsewhere, never new. A contactId
-// that names no contact is an error.
+// that names no contact is an error. One that names a merged-away contact is skipped and names
+// the contact it was merged into: restoring it would bring the duplicate back.
 func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, error) {
 	match := rowMatch{ForcedContactID: row.ContactID}
 	forcedArchived := false
 	if row.ContactID != "" {
-		archived, err := lookupForcedContact(row, invoke)
+		forced, err := lookupForcedContact(row, invoke)
 		if err != nil {
 			return rowMatch{}, err
 		}
-		forcedArchived = archived
+		if forced.mergedInto != "" {
+			// Checked before the email and identities, which the merge moved to the survivor:
+			// they would only make this a conflict between the two.
+			match.Outcome = rowOutcomeMatch
+			match.ContactID = row.ContactID
+			match.Archived = true
+			match.MergedIntoContactID = forced.mergedInto
+			match.Reason = fmt.Sprintf(
+				"contactId %s was merged into %s; use %s as this row's contactId",
+				row.ContactID, forced.mergedInto, forced.mergedInto,
+			)
+			return match, nil
+		}
+		forcedArchived = forced.archived
 	}
 	email := normalizeEmail(row.Email)
 	if email != "" {
@@ -348,10 +369,16 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 // lookupForcedContact confirms the row's contactId names a contact and reports whether it is
 // archived. The check compares IDs, so a server that ignores the contactId filter (and lists
 // other contacts) still reads as "not found" rather than matching the wrong contact.
-func lookupForcedContact(row contactRow, invoke agentToolInvoker) (bool, error) {
+// forcedContact is what query_contacts says about a row's own contactId.
+type forcedContact struct {
+	archived   bool
+	mergedInto string
+}
+
+func lookupForcedContact(row contactRow, invoke agentToolInvoker) (forcedContact, error) {
 	result, err := invoke("query_contacts", map[string]any{"contactId": row.ContactID, "pageSize": 1})
 	if err != nil {
-		return false, err
+		return forcedContact{}, err
 	}
 	contacts, _ := result["contacts"].([]any)
 	for _, item := range contacts {
@@ -360,9 +387,10 @@ func lookupForcedContact(row contactRow, invoke agentToolInvoker) (bool, error) 
 			continue
 		}
 		archived, _ := contact["archived"].(bool)
-		return archived, nil
+		mergedInto, _ := contact["mergedIntoContactId"].(string)
+		return forcedContact{archived: archived, mergedInto: strings.TrimSpace(mergedInto)}, nil
 	}
-	return false, notFoundErr(fmt.Errorf(
+	return forcedContact{}, notFoundErr(fmt.Errorf(
 		"%s: contactId %s names no contact; fix or remove it, since the row would otherwise be created again",
 		row.Name, row.ContactID,
 	))
@@ -398,7 +426,7 @@ func checkSameName(row contactRow, match *rowMatch, invoke agentToolInvoker) err
 	match.Outcome = rowOutcomePossibleDuplicate
 	match.NameMatches = ids
 	match.Reason = fmt.Sprintf(
-		"name %q is the same as existing contact %s, and no email or identity tells them apart; add the contact's ID as the row's contactId to update it, or pass --allow-possible-duplicates to create a new contact",
+		"name %q is the same as existing contact %s, and no email or identity matched; add the contact's ID as the row's contactId to update it, or pass --allow-possible-duplicates to create a new contact",
 		row.Name, strings.Join(ids, ", "),
 	)
 	return nil

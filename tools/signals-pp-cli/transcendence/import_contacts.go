@@ -255,7 +255,9 @@ with the contacts it shares the name with in "nameMatches". Pass
 --allow-possible-duplicates to create such rows anyway. A row may carry
 contactId (JSON key or CSV column, e.g. from an earlier run's mapping):
 it then matches that contact, archived or not, and is never created; a
-contactId that names no contact fails the row. contactId needs --dedupe.
+contactId that names no contact fails the row. One that names a contact
+merged into another is skipped, with that contact in "mergedIntoContactId":
+use it instead. contactId needs --dedupe.
 
 Rows may carry several identities, profile fields and tags (#567): JSON keys
 (or CSV columns) key, bio, headline, website, location, tags and

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  exactPersonNameKey,
   identityClaimKey,
   isRoleAccountEmail,
   nameSimilarity,
@@ -118,5 +119,26 @@ describe("isRoleAccountEmail", () => {
   it("handles empty input", () => {
     expect(isRoleAccountEmail(null)).toBe(false);
     expect(isRoleAccountEmail("")).toBe(false);
+  });
+});
+
+describe("exactPersonNameKey", () => {
+  it("folds Vietnamese Đ/đ to d, so a name typed without diacritics matches", () => {
+    expect(exactPersonNameKey("Đinh Văn An")).toBe("dinh van an");
+    expect(exactPersonNameKey("Dinh Van An")).toBe("dinh van an");
+    expect(exactPersonNameKey("Đặng Thu Hà")).toBe(exactPersonNameKey("dang thu ha"));
+    expect(exactPersonNameKey("ĐỖ ĐOÀN")).toBe("do doan");
+  });
+
+  it("folds the other Latin letters NFKD leaves whole", () => {
+    expect(exactPersonNameKey("Søren Kierkegaard")).toBe("soren kierkegaard");
+    expect(exactPersonNameKey("Łukasz Żuławski")).toBe("lukasz zulawski");
+    expect(exactPersonNameKey("Jürgen Straße")).toBe("jurgen strasse");
+    expect(exactPersonNameKey("Æsa Ðórr Þórsdóttir")).toBe("aesa dorr thorsdottir");
+    expect(exactPersonNameKey("Işıl Œuvre")).toBe("isil oeuvre");
+  });
+
+  it("still keeps a non-Latin name whole", () => {
+    expect(exactPersonNameKey(" 李明 ")).toBe("李明");
   });
 });

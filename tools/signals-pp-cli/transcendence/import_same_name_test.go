@@ -14,17 +14,18 @@ import (
 // forces the match. They drive the commands and read their JSON output only.
 
 type sameNameRow struct {
-	Row                int      `json:"row"`
-	Key                string   `json:"key"`
-	Name               string   `json:"name"`
-	Outcome            string   `json:"outcome"`
-	Action             string   `json:"action"`
-	ContactID          string   `json:"contactId"`
-	MatchedByContactID bool     `json:"matchedByContactId"`
-	NameMatches        []string `json:"nameMatches"`
-	Reason             string   `json:"reason"`
-	Error              string   `json:"error"`
-	RejectedIdentities []any    `json:"rejectedIdentities"`
+	Row                 int      `json:"row"`
+	Key                 string   `json:"key"`
+	Name                string   `json:"name"`
+	Outcome             string   `json:"outcome"`
+	Action              string   `json:"action"`
+	ContactID           string   `json:"contactId"`
+	MatchedByContactID  bool     `json:"matchedByContactId"`
+	NameMatches         []string `json:"nameMatches"`
+	MergedIntoContactID string   `json:"mergedIntoContactId"`
+	Reason              string   `json:"reason"`
+	Error               string   `json:"error"`
+	RejectedIdentities  []any    `json:"rejectedIdentities"`
 }
 
 type sameNameImport struct {
@@ -291,6 +292,49 @@ func TestImportRowContactIDForcesTheMatch(t *testing.T) {
 				if !reflect.DeepEqual(enriched, []string{"contact-7", "contact-7"}) {
 					t.Fatalf("enriched %v, want contact-7 twice", enriched)
 				}
+			}
+		})
+	}
+}
+
+// After the customer merges the duplicates, a re-import with the first run's mapping can name a
+// merged-away contact. That contact is archived, but restoring it would bring the duplicate
+// back, so the row is skipped and points at the contact it was merged into (#582).
+func TestImportRowContactIDOfAMergedContactPointsAtTheSurvivor(t *testing.T) {
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"dry run", []string{"--dedupe", "--dry-run"}},
+		{"real run", []string{"--dedupe"}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			f := newFakeSignals(t)
+			f.namedContact("Merged Guest", "contact-survivor", false)
+			f.namedContact("Merged Guest", "contact-merged", true)
+			f.merged["contact-merged"] = "contact-survivor"
+			// The merge moved the email to the survivor.
+			f.emails["merged@example.com"] = []string{"contact-survivor"}
+			file := writeRowsFile(t, []map[string]any{
+				{"key": "a", "name": "Merged Guest", "email": "merged@example.com", "contactId": "contact-merged"},
+			})
+			summary, err := runSameNameImport(t, f, file, mode.args...)
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if got, want := rowShapes(summary.Rows), []string{"Merged Guest match/skip contact-merged []"}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("rows = %v, want %v", got, want)
+			}
+			reason := summary.Rows[0].Reason
+			if !strings.Contains(reason, "contactId contact-merged was merged into contact-survivor") ||
+				!strings.Contains(reason, "use contact-survivor") || strings.Contains(reason, "restore") {
+				t.Fatalf("reason = %q, want it to point at the survivor and not say restore", reason)
+			}
+			if summary.Rows[0].MergedIntoContactID != "contact-survivor" {
+				t.Fatalf("mergedIntoContactId = %q, want contact-survivor", summary.Rows[0].MergedIntoContactID)
+			}
+			if len(f.creates) != 0 || len(f.enriches) != 0 || summary.Created != 0 {
+				t.Fatalf("created %d, enriched %d; want neither", len(f.creates), len(f.enriches))
 			}
 		})
 	}

@@ -32,6 +32,9 @@ type fakeSignals struct {
 	// whether it is archived, for the contactId filter.
 	names    map[string][]string
 	archived map[string]bool
+	// merged maps a merged-away contact ID to the contact it was merged into, as
+	// query_contacts reports it (mergedIntoContactId).
+	merged map[string]string
 	// legacyQueryContacts answers query_contacts as a Signals without the #582 filters does:
 	// it drops the unknown name and contactId keys, lists contacts unfiltered, and sends no
 	// nameKey.
@@ -42,7 +45,7 @@ func newFakeSignals(t *testing.T) *fakeSignals {
 	return &fakeSignals{
 		t: t, emails: map[string][]string{}, claims: map[string]map[string]any{},
 		niches: map[string]bool{}, edges: map[string]int{},
-		names: map[string][]string{}, archived: map[string]bool{},
+		names: map[string][]string{}, archived: map[string]bool{}, merged: map[string]string{},
 	}
 }
 
@@ -111,7 +114,11 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 		if id, ok := input["contactId"].(string); ok {
 			contacts := []any{}
 			if archived, known := f.archived[id]; known {
-				contacts = append(contacts, map[string]any{"id": id, "archived": archived})
+				contact := map[string]any{"id": id, "archived": archived}
+				if into, ok := f.merged[id]; ok {
+					contact["mergedIntoContactId"] = into
+				}
+				contacts = append(contacts, contact)
 			}
 			return map[string]any{"contacts": contacts}, nil
 		}

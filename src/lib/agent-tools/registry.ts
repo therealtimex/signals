@@ -230,7 +230,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Pass email for an exact normalized email match (including non-primary email " +
       "channels), or platformUserId for an exact platform-identity match. " +
       "Pass name for contacts with the same name after normalization (the response's nameKey), " +
-      "or contactId for that one contact, archived or not. Each row includes tags and archived. " +
+      "or contactId for that one contact, archived or not. Each row includes tags and archived, " +
+      "and mergedIntoContactId when the contact was merged into another. " +
       "Filter by tags (all must match), nicheId (belongs_to_niche membership), fitTier " +
       "and minFitScore, and sort by fitScore (best first, unscored last); each contact " +
       "carries its ICP fit fields. " +

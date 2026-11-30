@@ -15,7 +15,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 
 | Tool | Use when |
 |------|----------|
-| `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first; `name` = same name after normalization, echoed as `nameKey`; `contactId` = that one contact, archived or not). Each row carries `tags`, `archived` and ICP fit fields |
+| `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first; `name` = same name after normalization, `Đ`/`ø`/`ß` folded, echoed as `nameKey`; `contactId` = that one contact, archived or not). Each row carries `tags`, `archived`, `mergedIntoContactId` when merged, and ICP fit fields |
 | `resolve_platform_claim` | Is a platform account already claimed, by a contact or an org? Use before creating a contact for an imported handle |
 | `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown), and `employments[]` with `isCurrent`, `startedAt`, `endedAt` (unix seconds or `null`) |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |

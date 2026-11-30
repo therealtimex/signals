@@ -33,22 +33,40 @@ export function normalizePersonName(raw: string | null | undefined): string {
 }
 
 /**
- * Order-insensitive name key so "Linxi Fan" and "Fan Linxi" collide.
- * Single-token names are intentionally weak keys — Tier 2 always pairs this
- * with an org match before proposing a merge.
+ * Latin letters that NFKD leaves whole, so stripping combining marks doesn't reach them and
+ * `normalizePersonName` would drop them: "Đinh" would become "inh", not "dinh".
  */
+const UNDECOMPOSED_LATIN: Record<string, string> = {
+  đ: "d", Đ: "d", ð: "d", Ð: "d",
+  ł: "l", Ł: "l",
+  ø: "o", Ø: "o",
+  ı: "i",
+  ß: "ss", ẞ: "ss",
+  æ: "ae", Æ: "ae",
+  œ: "oe", Œ: "oe",
+  þ: "th", Þ: "th",
+};
+const UNDECOMPOSED_LATIN_PATTERN = new RegExp(`[${Object.keys(UNDECOMPOSED_LATIN).join("")}]`, "g");
+
 /**
  * Key for "the same name" when an import row would otherwise be created (#582). It is the
- * person-name normalization (case, accents, punctuation, honorifics and suffixes ignored), and
- * falls back to an NFKC, case-folded form when that leaves nothing, as it does for names in a
- * non-Latin script.
+ * person-name normalization (case, accents, punctuation, honorifics and suffixes ignored), with
+ * the Latin letters NFKD leaves whole folded first (Đ → d, ø → o, ß → ss, ...), so "Dinh Van An"
+ * matches "Đinh Văn An". It falls back to an NFKC, case-folded form when that leaves nothing, as
+ * it does for names in a non-Latin script. Contact dedupe's keys don't fold these letters.
  */
 export function exactPersonNameKey(raw: string | null | undefined): string {
-  const normalized = normalizePersonName(raw);
+  const folded = (raw ?? "").replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter);
+  const normalized = normalizePersonName(folded);
   if (normalized) return normalized;
   return (raw ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Order-insensitive name key so "Linxi Fan" and "Fan Linxi" collide.
+ * Single-token names are intentionally weak keys — Tier 2 always pairs this
+ * with an org match before proposing a merge.
+ */
 export function personNameKey(raw: string | null | undefined): string {
   const normalized = normalizePersonName(raw);
   if (!normalized) return "";

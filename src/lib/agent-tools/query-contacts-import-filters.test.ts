@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { archiveContact, createContact } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
@@ -31,6 +32,19 @@ describe("query_contacts name and contactId filters (#582)", () => {
     }
   });
 
+  it("matches a Vietnamese name with Đ when the row spells it without diacritics", async () => {
+    const dinh = createContact({ name: "Đinh Văn An" });
+    const dang = createContact({ name: "Đặng Thu Hà" });
+    createContact({ name: "Dinh Van Anh" });
+
+    for (const name of ["Dinh Van An", "Đinh Văn An", "DINH VAN AN"]) {
+      const result = await query({ name });
+      expect(result.nameKey, name).toBe("dinh van an");
+      expect(result.contacts.map((c) => c.id), name).toEqual([dinh.id]);
+    }
+    expect((await query({ name: "Dang Thu Ha" })).contacts.map((c) => c.id)).toEqual([dang.id]);
+  });
+
   it("matches names in a non-Latin script", async () => {
     const li = createContact({ name: "李明" });
     createContact({ name: "李华" });
@@ -59,6 +73,17 @@ describe("query_contacts name and contactId filters (#582)", () => {
       expect.objectContaining({ id: archived.id, archived: true }),
     ]);
     expect(await query({ contactId: "missing-contact" })).toMatchObject({ total: 0, contacts: [] });
+  });
+
+  it("says which contact a merged-away contactId was merged into", async () => {
+    const survivor = createContact({ name: "Kept Guest" });
+    const merged = createContact({ name: "Kept Guest" });
+    mergeContacts({ primaryContactId: survivor.id, secondaryContactIds: [merged.id] });
+
+    expect((await query({ contactId: merged.id })).contacts).toEqual([
+      expect.objectContaining({ id: merged.id, archived: true, mergedIntoContactId: survivor.id }),
+    ]);
+    expect((await query({ contactId: survivor.id })).contacts[0]).not.toHaveProperty("mergedIntoContactId");
   });
 
   it("omits nameKey when no name filter is sent", async () => {
