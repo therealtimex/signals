@@ -69,10 +69,10 @@ const UNDECOMPOSED_LATIN_PATTERN = new RegExp(`[${Object.keys(UNDECOMPOSED_LATIN
 const UNFOLDED_LATIN_LETTER = /[^\P{Script=Latin}a-z]/u;
 
 /**
- * The one fold both name keys share: NFKD, combining marks stripped, lower case, then the letters
+ * The one fold the name keys share: NFKD, combining marks stripped, lower case, then the letters
  * NFKD leaves whole (`UNDECOMPOSED_LATIN`). Contact dedupe (`normalizePersonName`, so
- * `personNameKey` and `nameSimilarity`) and the import's same-name key (`exactPersonNameKey`)
- * therefore agree on every letter the table folds.
+ * `personNameKey` and `nameSimilarity`), the import's same-name key (`exactPersonNameKey`) and
+ * the org dedupe key (`orgNameKey`) therefore agree on every letter the table folds.
  */
 function foldLatinLetters(raw: string): string {
   return raw
@@ -132,13 +132,14 @@ const CORPORATE_SUFFIXES = new Set([
   "pvt",
 ]);
 
-/** Case-folded, suffix-stripped org key. Mirrors `orgDedupeKey` but tolerates null. */
+/**
+ * Case-folded, suffix-stripped org key for dedupe, computed on read and never stored. Accents and
+ * the Latin letters NFKD leaves whole fold through `foldLatinLetters`, as in the person keys.
+ */
 export function orgNameKey(raw: string | null | undefined): string {
   if (!raw) return "";
-  const folded = raw
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
+  // The same fold as the person keys, so "Đông Á" keys as "dong a", not "ong a".
+  const folded = foldLatinLetters(raw)
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

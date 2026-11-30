@@ -115,6 +115,20 @@ describe("orgNameKey", () => {
   it("returns empty for missing names", () => {
     expect(orgNameKey(undefined)).toBe("");
   });
+
+  it("folds Đ and the other undecomposed Latin letters like the person keys", () => {
+    expect(orgNameKey("Đông Á")).toBe("dong a");
+    expect(orgNameKey("Đông Á Bank")).toBe(orgNameKey("Dong A Bank"));
+    expect(orgNameKey("ĐẠI VIỆT GROUP")).toBe(orgNameKey("Dai Viet Group"));
+    expect(orgNameKey("Strauß GmbH")).toBe(orgNameKey("Strauss"));
+    expect(orgNameKey("Øresund Labs")).toBe(orgNameKey("Oresund Labs"));
+  });
+
+  it("keeps the d, so a Đ org no longer collides with the name minus that letter", () => {
+    // Before the fold, "Đông Á" keyed as "ong a", the same as "Ông A".
+    expect(orgNameKey("Đông Á")).not.toBe(orgNameKey("Ông A"));
+    expect(orgNameKey("Đất Xanh")).not.toBe(orgNameKey("Ất Xanh"));
+  });
 });
 
 describe("identityClaimKey", () => {
