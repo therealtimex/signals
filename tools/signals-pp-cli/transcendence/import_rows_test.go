@@ -757,3 +757,26 @@ func TestFakeRefusesOrgRoleOnContactEventEdge(t *testing.T) {
 		t.Fatalf("spoke_at: %v", err)
 	}
 }
+
+// PR #594 review: the fake hides a local_only event from query_events unless includeLocalOnly is
+// true, as Signals does, so an importer that dropped the flag would call a private event missing.
+func TestImportFindsAPrivateEventOnlyWithIncludeLocalOnly(t *testing.T) {
+	f := newFakeSignals(t)
+	f.events["event-private"] = true
+	f.privateEvents["event-private"] = true
+	hidden, err := f.invoke("query_events", map[string]any{"id": "event-private", "pageSize": 1})
+	if err != nil || hidden["total"] != float64(0) {
+		t.Fatalf("without includeLocalOnly: result = %v, err = %v; want the private event hidden", hidden, err)
+	}
+
+	rows := []contactRow{{Name: "Brand New", Platform: "x", PlatformUserID: "brand_new", RowKey: "1"}}
+	summary := newSummary()
+	summary.eventID = "event-private"
+	summary.eventRole = "attended"
+	if preflightFailed, err := runContactImportWithInvoker(rows, 50, true, false, "", "", &summary, f.invoke); preflightFailed || err != nil {
+		t.Fatalf("import into a private event: preflightFailed = %v, err = %v (exit %d); the preflight must send includeLocalOnly", preflightFailed, err, ExitCode(err))
+	}
+	if summary.EventMembers != 1 || summary.eventScope != "local_only" {
+		t.Fatalf("eventMembers = %d, eventScope = %q", summary.EventMembers, summary.eventScope)
+	}
+}

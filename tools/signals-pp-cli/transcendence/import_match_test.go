@@ -204,7 +204,8 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 	case "query_events":
 		id, _ := input["id"].(string)
 		events := []any{}
-		if f.events[id] {
+		// As the real query_events: a local_only event is hidden unless includeLocalOnly is true.
+		if f.events[id] && (!f.privateEvents[id] || input["includeLocalOnly"] == true) {
 			scope := "shared"
 			if f.privateEvents[id] {
 				scope = "local_only"
