@@ -1,22 +1,28 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
+// Self-hosted, so `next build` never fetches Google Fonts: that fetch failed release-target builds
+// in CI. These match the files Google Fonts served this app, glyph for glyph, with every subset it
+// served (Vietnamese included); scripts/build-local-fonts.py records how they were made.
+// The weight ranges match what the app asked Google for; `display` stays next/font's "swap".
+const plusJakarta = localFont({
+  src: "./fonts/PlusJakartaSans-Variable.woff2",
   variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: "400 800",
 });
 
-const inter = Inter({
+const inter = localFont({
+  src: "./fonts/Inter-Variable.woff2",
   variable: "--font-body",
-  subsets: ["latin"],
+  weight: "100 900",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono-Variable.woff2",
   variable: "--font-mono",
-  subsets: ["latin"],
+  weight: "100 800",
 });
 
 export const metadata: Metadata = {

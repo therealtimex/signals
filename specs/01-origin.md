@@ -575,8 +575,9 @@ Single task operations. Auto-sets `completedAt` on `status=done`.
 
 **File:** `src/app/layout.tsx`
 
-- **Fonts:** Geist Sans (`--font-geist-sans`) and Geist Mono (`--font-geist-mono`) via
-  `next/font/google`. Applied to `<body>` via CSS variable classnames with `font-sans
+- **Fonts:** Plus Jakarta Sans (`--font-display`), Inter (`--font-body`) and JetBrains Mono
+  (`--font-mono`), self-hosted from `src/app/fonts/` via `next/font/local`, so the build never
+  fetches fonts (WP-F1). Applied to `<body>` via CSS variable classnames with `font-sans
   antialiased`.
 - **Metadata:** Title is `"OpenVolo — AI-Native Social CRM"`, description is
   `"Manage X/Twitter and LinkedIn with Claude-powered agents"`.
