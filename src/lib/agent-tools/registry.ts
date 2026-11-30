@@ -220,6 +220,9 @@ import {
   upsertPersonalityStatementsSchema,
 } from "@/lib/agent-tools/personality-handlers";
 
+// Built from the schema, so the prose can never name a value (or a key) the strict schema refuses.
+const QUERY_WORKFLOW_TYPES = queryWorkflowsSchema.shape.workflowType.unwrap().options.join(", ");
+
 export const AGENT_TOOL_VERSION = "1";
 
 export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
@@ -402,8 +405,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_workflows: {
     name: "query_workflows",
-    description:
-      "List automation runs. Filter by exact runId, type (sync, enrich, search, prune, sequence, agent) or status. Unknown filters are rejected.",
+    description: `List automation runs. Filter by exact runId, workflowType (${QUERY_WORKFLOW_TYPES}) or status. Unknown filters are rejected.`,
     category: "workflows",
     schema: queryWorkflowsSchema,
     parameters: zodToParameters(queryWorkflowsSchema),

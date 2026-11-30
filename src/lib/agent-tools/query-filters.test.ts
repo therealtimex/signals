@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/agent-tools/invoke/route";
+import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
+import { queryWorkflowsSchema } from "@/lib/agent-tools/schemas";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
@@ -62,6 +66,31 @@ describe("agent-tool query filters (#583)", () => {
       runs();
       await expect(ok("query_workflows", {})).resolves.toMatchObject({ total: 3 });
     });
+
+    // The schema is strict, so a filter named only in prose (`type`) is a 400 for any agent that
+    // follows the prose. The text must name the real key and every value its enum accepts.
+    const workflowTypes = queryWorkflowsSchema.shape.workflowType.unwrap().options;
+
+    it("describes the workflowType filter with every value it accepts", () => {
+      const { description } = AGENT_TOOLS.query_workflows;
+
+      expect(description).toContain("workflowType");
+      expect(description).not.toMatch(/\btype \(/);
+      for (const type of workflowTypes) expect(description).toContain(type);
+    });
+
+    it.each(["docs/agent-tools.md", ".claude/skills/realtimex-signals/reference.md"])(
+      "%s names workflowType and every value it accepts",
+      (path) => {
+        const row = readFileSync(join(process.cwd(), path), "utf8")
+          .split("\n")
+          .find((line) => line.startsWith("| `query_workflows` |"));
+
+        expect(row).toBeDefined();
+        expect(row).toContain("`workflowType`");
+        for (const type of workflowTypes) expect(row).toContain(`\`${type}\``);
+      },
+    );
 
     it("rejects an unknown filter instead of ignoring it", async () => {
       runs();
