@@ -247,12 +247,10 @@ const memoizedOrgNameKey = memoizeNameKey(orgNameKey);
  */
 export function listContactIdsByNameAndCompanyKey(personKey: string, companyKey: string): string[] {
   if (!personKey || !companyKey) return [];
-  const orgIds = db
-    .select({ id: orgs.id, name: orgs.name })
-    .from(orgs)
-    .all()
-    .filter((org) => memoizedOrgNameKey(org.name) === companyKey)
-    .map((org) => org.id);
+  const orgIds: string[] = [];
+  for (const org of db.select({ id: orgs.id, name: orgs.name }).from(orgs).all()) {
+    if (memoizedOrgNameKey(org.name) === companyKey) orgIds.push(org.id);
+  }
   if (orgIds.length === 0) return [];
   const employeeIds = [
     ...new Set(
@@ -265,13 +263,16 @@ export function listContactIdsByNameAndCompanyKey(personKey: string, companyKey:
     ),
   ];
   if (employeeIds.length === 0) return [];
-  return db
+  const matches: string[] = [];
+  const employees = db
     .select({ id: contacts.id, name: contacts.name })
     .from(contacts)
     .where(inArray(contacts.id, employeeIds))
-    .all()
-    .filter((contact) => personNameKey(contact.name) === personKey)
-    .map((contact) => contact.id);
+    .all();
+  for (const contact of employees) {
+    if (personNameKey(contact.name) === personKey) matches.push(contact.id);
+  }
+  return matches;
 }
 
 export function listContacts(opts?: {
