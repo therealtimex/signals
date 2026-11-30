@@ -183,7 +183,7 @@ describe("graph backfills", () => {
     const currentByOrg = new Map(worksAt.map((edge) => [edge.dstId, JSON.parse(edge.properties ?? "{}").is_current]));
     expect(worksAt).toHaveLength(2);
     expect(currentByOrg.get(alpha?.id ?? "")).toBe(false);
-    expect(currentByOrg.get(beta?.id ?? "")).not.toBe(false);
+    expect(currentByOrg.get(beta?.id ?? "")).toBe(true);
   });
 
   it("backfillWorksAt leaves no current works_at edge after company is cleared", () => {
