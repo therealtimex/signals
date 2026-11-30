@@ -260,12 +260,10 @@ export function listContacts(opts?: {
   if (opts?.nameKey !== undefined) {
     // Names are normalized in JS (NFKD, honorifics), which SQLite can't do, so match on the
     // id/name pairs and filter by id.
-    const ids = db
-      .select({ id: contacts.id, name: contacts.name })
-      .from(contacts)
-      .all()
-      .filter((row) => exactPersonNameKey(row.name) === opts.nameKey)
-      .map((row) => row.id);
+    const ids: string[] = [];
+    for (const row of db.select({ id: contacts.id, name: contacts.name }).from(contacts).all()) {
+      if (exactPersonNameKey(row.name) === opts.nameKey) ids.push(row.id);
+    }
     conditions.push(ids.length > 0 ? inArray(contacts.id, ids) : sql`0`);
   }
 
