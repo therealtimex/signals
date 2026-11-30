@@ -513,3 +513,19 @@ func TestImportPossibleDuplicateListsEverySameNameContact(t *testing.T) {
 		})
 	}
 }
+
+// --allow-possible-duplicates shapes the import preview; a merge of staged duplicate groups never
+// reads it, so the combination is a usage error, as --min-confidence without --merge is.
+func TestReconcileMergeRejectsAllowPossibleDuplicates(t *testing.T) {
+	f := newFakeSignals(t)
+	pointCLIAt(t, fakeSignalsServer(t, f))
+	cmd := newReconcileCmd(&rootFlags{})
+	cmd.SetArgs([]string{"--merge", "--file", writeRowsFile(t, []map[string]any{}), "--allow-possible-duplicates"})
+	_, err := runCommandCapturingStdout(t, cmd.Execute)
+	if err == nil || !strings.Contains(err.Error(), "--allow-possible-duplicates doesn't apply with --merge") {
+		t.Fatalf("error = %v, want the usage error", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("calls = %v, want none", f.calls)
+	}
+}

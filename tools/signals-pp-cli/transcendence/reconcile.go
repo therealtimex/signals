@@ -68,6 +68,9 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 			if filePath == "" {
 				return usageErr(fmt.Errorf("required flag \"file\" not set"))
 			}
+			if merge && allowPossibleDuplicates {
+				return usageErr(fmt.Errorf("--allow-possible-duplicates doesn't apply with --merge; it only shapes the import preview"))
+			}
 			if merge {
 				return runReconcileMerge(cmd, flags, filePath, dryRun, minConfidence)
 			}
@@ -144,7 +147,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 	cmd.Flags().StringVar(&filePath, "file", "", "Path to contacts.csv/.json, or dedup-candidates.json with --merge")
 	cmd.Flags().BoolVar(&merge, "merge", false, "Merge the duplicate groups staged in --file via merge_contacts")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview the merge without mutating Signals")
-	cmd.Flags().BoolVar(&allowPossibleDuplicates, "allow-possible-duplicates", false, "Preview possible_duplicate rows as created, as import --allow-possible-duplicates would")
+	cmd.Flags().BoolVar(&allowPossibleDuplicates, "allow-possible-duplicates", false, "Preview possible_duplicate rows as created, as import --allow-possible-duplicates would (not with --merge)")
 	cmd.Flags().BoolVar(&allowUnusualHandles, "allow-unusual-handles", false, "Classify very short and placeholder-looking handles instead of dropping them, as import --allow-unusual-handles does")
 	cmd.Flags().Float64Var(&minConfidence, "min-confidence", 0, "Skip groups below this confidence (0-1, requires --merge)")
 	return cmd
