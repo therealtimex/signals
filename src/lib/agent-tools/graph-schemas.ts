@@ -19,6 +19,7 @@ const graphNodeType = z.enum([
   "workflow_run",
   "platform_identity",
   "org_identity",
+  "event",
 ]);
 
 export const NODE_TYPES = graphNodeType.options;
@@ -237,6 +238,69 @@ export const upsertNicheSchema = z.object({
   scope: z.enum(["shared", "local_only"]).optional(),
   metadata: z.record(z.unknown()).optional(),
 });
+
+// --- Events (#564) ---
+
+const EVENT_PROVIDER_VALUES = ["luma", "eventbrite", "meetup", "other"] as const;
+const eventProvider = z.enum(EVENT_PROVIDER_VALUES, {
+  errorMap: () => ({
+    message: `provider must be one of ${EVENT_PROVIDER_VALUES.join(", ")}; use "other" for any other listing site.`,
+  }),
+});
+const eventPhase = z.enum(["unscheduled", "upcoming", "live", "past"]);
+const eventContactRole = z.enum(["registered_for", "attended", "spoke_at", "judged"]);
+const eventRole = z.enum(["registered_for", "attended", "spoke_at", "judged", "sponsored", "organized"]);
+export const EVENT_CONTACT_ROLE_VALUES = eventContactRole.options;
+
+export const upsertEventSchema = z.object({
+  id: z.string().min(1).optional().describe("Update this event. Without it, an event with the same sourceUrl is updated, else one is created."),
+  name: z.string().trim().min(1).optional().describe("Required to create an event."),
+  startsAt: z.number().int().nullable().optional().describe("Unix seconds; null clears it."),
+  endsAt: z.number().int().nullable().optional().describe(
+    "Unix seconds; null clears it. Must not be before startsAt. Without it the event counts as live for 24 hours from startsAt.",
+  ),
+  timezone: z.string().nullable().optional().describe("IANA zone for display, e.g. \"America/Los_Angeles\"."),
+  venue: z.string().nullable().optional().describe("Free text, e.g. \"Fort Mason, San Francisco\" or \"Online\"."),
+  provider: eventProvider.nullable().optional(),
+  sourceUrl: z.string().nullable().optional().describe(
+    "The event page (http or https). Normalized: scheme and host lower-cased; fragment, trailing slash and utm_* parameters dropped. One event per URL: a URL another event holds is refused.",
+  ),
+  status: z.enum(["active", "cancelled"]).optional().describe("Defaults to active. Reported beside the phase, which comes from the dates."),
+  description: z.string().nullable().optional(),
+  scope: z.enum(["shared", "local_only"]).optional(),
+  metadata: z.record(z.unknown()).optional(),
+}).strict();
+
+export const queryEventsSchema = z.object({
+  id: z.string().min(1).optional().describe("Exact event ID. Returns that event or nothing, e.g. to check an event exists."),
+  search: z.string().optional().describe("Case-insensitive substring of the event name or venue."),
+  phase: eventPhase.optional().describe(
+    "unscheduled = no startsAt; upcoming = before startsAt; live = from startsAt until endsAt (or 24 h); past = after.",
+  ),
+  provider: eventProvider.optional(),
+  status: z.enum(["active", "cancelled"]).optional(),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: z.boolean().optional(),
+}).strict();
+
+export const queryEventMembersSchema = z.object({
+  eventId: z.string().min(1),
+  roles: z.array(eventRole).min(1).optional().describe("Only members holding any of these roles. Default: every role."),
+  memberType: z.enum(["contact", "org"]).optional().describe("Only contacts or only orgs. Default: both."),
+  orgId: z.string().min(1).optional().describe(
+    "Only contacts with the given employment at this org (\"people at the event who work or worked at org Y\"). Not combinable with memberType org.",
+  ),
+  employment: z.enum(["current", "past", "any"]).optional().describe(
+    "With orgId. current = a current employment there or a legacy works_at edge (as list_org_contacts counts it); past = an ended employment there and no current one; any = either (default).",
+  ),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+}).strict();
+
+export const deleteEventSchema = z.object({
+  id: z.string().min(1),
+}).strict();
 
 export const queryLaunchesSchema = z.object({
   search: z.string().optional(),

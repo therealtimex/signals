@@ -2503,7 +2503,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include local_only niche and launch links in nicheIds and launchIds. Default false, as in query_launches."
+                            "description": "Include local_only niche, event and launch links in nicheIds, eventIds and launchIds. Default false, as in query_launches."
                           }
                         },
                         "additionalProperties": false
@@ -2588,6 +2588,10 @@
                               "null"
                             ],
                             "description": "Link the goal to this niche (a `targets` edge, goal → niche). A goal targets at most one niche: a different nicheId replaces the link, null removes it. The link does not change how progress is counted."
+                          },
+                          "eventId": {
+                            "type": "string",
+                            "description": "Link the goal to this event (a `targets` edge, goal → event). A goal targets at most one event, separately from its niche: a different eventId replaces the link, null removes it. The link does not change how progress is counted."
                           },
                           "launchId": {
                             "type": "string",
@@ -3878,7 +3882,8 @@
                               "interaction",
                               "workflow_run",
                               "platform_identity",
-                              "org_identity"
+                              "org_identity",
+                              "event"
                             ]
                           },
                           "nodeId": {
@@ -3936,7 +3941,8 @@
                               "interaction",
                               "workflow_run",
                               "platform_identity",
-                              "org_identity"
+                              "org_identity",
+                              "event"
                             ]
                           },
                           "srcId": {
@@ -3955,7 +3961,8 @@
                               "interaction",
                               "workflow_run",
                               "platform_identity",
-                              "org_identity"
+                              "org_identity",
+                              "event"
                             ]
                           },
                           "dstId": {
@@ -4171,6 +4178,236 @@
                         },
                         "required": [
                           "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "upsert_event"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Update this event. Without it, an event with the same sourceUrl is updated, else one is created."
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "Required to create an event."
+                          },
+                          "startsAt": {
+                            "type": "number",
+                            "description": "Unix seconds; null clears it."
+                          },
+                          "endsAt": {
+                            "type": "number",
+                            "description": "Unix seconds; null clears it. Must not be before startsAt. Without it the event counts as live for 24 hours from startsAt."
+                          },
+                          "timezone": {
+                            "type": "string",
+                            "description": "IANA zone for display, e.g. \"America/Los_Angeles\"."
+                          },
+                          "venue": {
+                            "type": "string",
+                            "description": "Free text, e.g. \"Fort Mason, San Francisco\" or \"Online\"."
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "luma",
+                              "eventbrite",
+                              "meetup",
+                              "other"
+                            ]
+                          },
+                          "sourceUrl": {
+                            "type": "string",
+                            "description": "The event page (http or https). Normalized: scheme and host lower-cased; fragment, trailing slash and utm_* parameters dropped. One event per URL: a URL another event holds is refused."
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "cancelled"
+                            ],
+                            "description": "Defaults to active. Reported beside the phase, which comes from the dates."
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "shared",
+                              "local_only"
+                            ]
+                          },
+                          "metadata": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object"
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "query_events"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Exact event ID. Returns that event or nothing, e.g. to check an event exists."
+                          },
+                          "search": {
+                            "type": "string",
+                            "description": "Case-insensitive substring of the event name or venue."
+                          },
+                          "phase": {
+                            "type": "string",
+                            "enum": [
+                              "unscheduled",
+                              "upcoming",
+                              "live",
+                              "past"
+                            ],
+                            "description": "unscheduled = no startsAt; upcoming = before startsAt; live = from startsAt until endsAt (or 24 h); past = after."
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "luma",
+                              "eventbrite",
+                              "meetup",
+                              "other"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "cancelled"
+                            ]
+                          },
+                          "page": {
+                            "type": "number"
+                          },
+                          "pageSize": {
+                            "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "query_event_members"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "eventId": {
+                            "type": "string"
+                          },
+                          "roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "registered_for",
+                                "attended",
+                                "spoke_at",
+                                "judged",
+                                "sponsored",
+                                "organized"
+                              ]
+                            },
+                            "description": "Only members holding any of these roles. Default: every role."
+                          },
+                          "memberType": {
+                            "type": "string",
+                            "enum": [
+                              "contact",
+                              "org"
+                            ],
+                            "description": "Only contacts or only orgs. Default: both."
+                          },
+                          "orgId": {
+                            "type": "string",
+                            "description": "Only contacts with the given employment at this org (\"people at the event who work or worked at org Y\"). Not combinable with memberType org."
+                          },
+                          "employment": {
+                            "type": "string",
+                            "enum": [
+                              "current",
+                              "past",
+                              "any"
+                            ],
+                            "description": "With orgId. current = a current employment there or a legacy works_at edge (as list_org_contacts counts it); past = an ended employment there and no current one; any = either (default)."
+                          },
+                          "page": {
+                            "type": "number"
+                          },
+                          "pageSize": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "eventId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "delete_event"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
                         ],
                         "additionalProperties": false
                       }
@@ -4651,7 +4888,8 @@
                                 "interaction",
                                 "workflow_run",
                                 "platform_identity",
-                                "org_identity"
+                                "org_identity",
+                                "event"
                               ]
                             }
                           },
@@ -5404,6 +5642,10 @@
                       "log_interaction",
                       "query_niches",
                       "upsert_niche",
+                      "upsert_event",
+                      "query_events",
+                      "query_event_members",
+                      "delete_event",
                       "query_launches",
                       "upsert_launch",
                       "upsert_variant",
@@ -5570,6 +5812,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 96
+    "toolCount": 100
   }
 }

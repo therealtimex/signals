@@ -27,10 +27,12 @@ import {
   linkLaunchToGoal,
   listGoalLinks,
   listGoals,
+  setGoalEvent,
   setGoalNiche,
   summarizeGoals,
   updateGoal,
 } from "@/lib/db/queries/goals";
+import { listContactEvents } from "@/lib/db/queries/events";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { createTask } from "@/lib/db/queries/tasks";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
@@ -530,7 +532,14 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     emailCandidates: listContactEmailCandidates(contact.id),
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
+    ...serializeContactEvents(contact.id),
   };
+}
+
+/** The contact's events (#564), newest first, at most `CONTACT_EVENTS_LIMIT`, with the full count. */
+function serializeContactEvents(contactId: string) {
+  const { events, total } = listContactEvents(contactId);
+  return { events, eventsTotal: total };
 }
 
 function isContactArchived(contact: { metadata?: string | null }): boolean {
@@ -1716,6 +1725,7 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
         deadline: g.deadline,
         progressPct: goalProgressPct(g.currentValue, g.targetValue),
         nicheIds: links.get(g.id)?.nicheIds ?? [],
+        eventIds: links.get(g.id)?.eventIds ?? [],
         launchIds: links.get(g.id)?.launchIds ?? [],
       }));
     })(),
@@ -1734,6 +1744,9 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
   }
   if (input.launchId && !nodeExists("launch", input.launchId)) {
     throw new AgentToolError("NOT_FOUND", `Launch not found: ${input.launchId}`);
+  }
+  if (input.eventId && !nodeExists("event", input.eventId)) {
+    throw new AgentToolError("NOT_FOUND", `Event not found: ${input.eventId}`);
   }
 
   return db.transaction(() => {
@@ -1793,6 +1806,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     }
 
     if (input.nicheId !== undefined) setGoalNiche(goal.id, input.nicheId);
+    if (input.eventId !== undefined) setGoalEvent(goal.id, input.eventId);
     if (input.launchId) linkLaunchToGoal(goal.id, input.launchId);
     const links = listGoalLinks([goal.id]).get(goal.id)!;
 
@@ -1808,6 +1822,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       status: goal.status,
       progressPct: goalProgressPct(goal.currentValue, goal.targetValue),
       nicheIds: links.nicheIds,
+      eventIds: links.eventIds,
       launchIds: links.launchIds,
       created: !existing,
       matchedBy,

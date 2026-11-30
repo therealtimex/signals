@@ -42,7 +42,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}` |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
-| `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null) |
+| `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null), and `events[]` (at most 50, newest first: `eventId`, `name`, `startsAt`, `endsAt`, `phase`, `status`, `roles`) with `eventsTotal`; see "Events" below |
 | `get_contact_arpp` | contacts | Project a contact as ARPP with internal or public visibility |
 | `create_contact` | contacts | Create a contact (`channels[]`, `employments[]` supported); optional `provenance` for its platform identity |
 | `update_contact` | contacts | Update contact fields. `channels[]` is a full replace: a channel left out of the list is deleted, so send every channel to keep (or add one with `enrich_contact`'s `email` / `phone`). `company` sets the current employer and keeps the previous one as a past employment; naming the current employer again without `title` keeps its title (`title: ""` clears it); clearing `company` ends the current employment without deleting it. An employment that ends gets `endedAt` = the time of the write, unless it already had one. `title` on its own updates only the current employment's title: a whitespace-only title is ignored, `""` clears it, and with no current employment the title is dropped (a past employment is never edited). A past employment doesn't link the contact to that org: org people counts and filters, org dedupe, simulation populations by org and company search count current employees only, and `list_org_contacts { employment: "former" }` lists the former ones. `employments[]` stays a full replace. `tags` replaces the contact's tags: an array of non-empty strings (`["gtm","cohort-4"]`, each ≤200 characters), or any string, as before. A JSON-encoded array string is stored as the array (string entries trimmed, empty ones and duplicates dropped; `"[]"` clears); entries that aren't strings are dropped, with a warning. `""` or a whitespace-only string clears the tags, with a warning. Any other string, invalid JSON or a JSON value that isn't an array, is read as `enrich_contact` reads a legacy tags value: a JSON-encoded string is unwrapped, then the string is split on commas, trimmed and deduped (`"gtm"` → `["gtm"]`, `"gtm, ops"` → `["gtm","ops"]`, `"\"gtm\""` → `["gtm"]`), with a warning; send the array form for a tag that contains a comma. Warnings come back in the optional `warnings[]`. A non-string, non-array `tags`, or an array with a non-string or empty entry, is a `VALIDATION_ERROR` naming the accepted shapes |
@@ -77,8 +77,8 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `retry_personality_projection` | content | Inspect, recover, resume, or explicitly retry a durable host attempt |
 | `rollback_personality_projection` | content | Propose retained historical managed blocks over current unmanaged prose |
 | `unbind_personality_projection` | content | Propose removal of Signals-managed blocks while preserving unmanaged prose |
-| `query_goals` | goals | List goals, each with the dashboard's `progressPct` and its links (`nicheIds`, `launchIds`) |
-| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche and any number of launches; see "Goals" below |
+| `query_goals` | goals | List goals, each with the dashboard's `progressPct` and its links (`nicheIds`, `eventIds`, `launchIds`) |
+| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event and any number of launches; see "Goals" below |
 | `create_task` | tasks | Create a follow-up task |
 | `get_persona` | contacts | Get active AI persona for a contact |
 | `upsert_persona` | contacts | Save versioned persona (supersedes prior active) |
@@ -108,10 +108,14 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `query_org_identities` | graph | List org platform identities with profile/stat fields |
 | `upsert_org_identity` | graph | Create or update an org platform identity |
 | `query_graph` | graph | 1-hop graph traversal from a node |
-| `upsert_edge` | graph | Create/update typed graph edge |
+| `upsert_edge` | graph | Create/update typed graph edge. Into an event go only member roles and a goal's `targets`; nothing starts at an event (see "Events") |
 | `log_interaction` | graph | Append interaction event for a contact |
 | `query_niches` | graph | List/search niche clusters with member counts; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `upsert_niche` | graph | Create or update a niche cluster |
+| `upsert_event` | graph | Create or update an event; without `id`, the event with the same normalized `sourceUrl` is updated; see "Events" below |
+| `query_events` | graph | List events newest first with `phase`, `status`, `organizers` and member counts per role; filter by `id`, `search` (name or venue), `phase`, `provider`, `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
+| `query_event_members` | graph | An event's members in one call, one row per contact or org with all its `roles`; filter by `roles`, `memberType`, or `orgId` + `employment` (`current` \| `past` \| `any`) for "people at the event who work or worked at org Y"; paged |
+| `delete_event` | graph | Delete an event and every link to it (member roles, goal `targets`) in one transaction; contacts, orgs and goals are unchanged; can't be undone |
 | `query_launches` | graph | List GTM launches with variant summaries (`variantType`, `predictionConfidence`, `simulatedAt`, `contentItemId` additive fields) and goal links |
 | `upsert_launch` | graph | Create or update a GTM launch |
 | `upsert_variant` | graph | Create/update a launch variant; writing variants derive audit, approval, capability, and lineage server-side |
@@ -360,12 +364,44 @@ A contact holds at most 50 aliases, and a write that would exceed the cap fails 
 `VALIDATION_ERROR` before anything is written. `fieldsUpdated` includes `aliases` only when one
 was added. There's no agent-tool for removing aliases yet.
 
+**Events** (#564). An event (a conference, hackathon or meetup) is its own graph node, `event`.
+- **Fields.** `name`, `startsAt` and `endsAt` (unix seconds), `timezone` (IANA, display only),
+  `venue`, `provider` (`luma` | `eventbrite` | `meetup` | `other`; anything else is a
+  `VALIDATION_ERROR` that says to use `other`), `sourceUrl`, `status` (`active` | `cancelled`),
+  `description`, `scope`, `metadata`.
+- **Which event.** With `id`, that event is updated (unknown → `NOT_FOUND`). Without `id`, the
+  event with the same `sourceUrl` is updated, else a new one is created (`created` says which).
+  `sourceUrl` is normalized one way: scheme and host lower-cased, the fragment, a trailing slash and
+  `utm_*` parameters dropped, the path's case and other parameters kept. A URL another event
+  holds is refused with a `VALIDATION_ERROR` naming that event; it is never moved or overwritten.
+- **Phase**, derived from the dates on every read: `unscheduled` without `startsAt`, `upcoming`
+  before it, `live` from `startsAt` until `endsAt` (or for 24 hours from `startsAt` when there is no
+  `endsAt`), then `past`. `endsAt` before `startsAt` is a `VALIDATION_ERROR`. `status: cancelled` is
+  reported beside the phase, not instead of it.
+- **Members are edges into the event, one per role**, so one person can register, attend and
+  speak: contact → event `registered_for` | `attended` | `spoke_at` | `judged`, org → event
+  `sponsored` | `organized`. Organizers are only `organized` edges (several are fine). A goal links
+  with `targets` (at most one event per goal; `upsert_goal.eventId`). `upsert_edge` refuses any
+  other edge into an event, and any edge out of one.
+- **Members in one call.** `query_event_members` returns one row per member with all its roles,
+  the strongest first (organized, sponsored, spoke_at, judged, attended, registered_for), then by
+  name. With `orgId`, it keeps contacts by their employment at that org, the way
+  `list_org_contacts` counts it: `current` = a current employment there or a legacy `works_at`
+  edge; `past` = an ended employment there and no current one; `any` (default) = either. Each
+  carries `employmentAtOrg`.
+- **Merges and archives.** Merging contacts or orgs moves their event roles to the survivor (an
+  exact duplicate role is dropped). Archiving a contact deletes all its edges, event roles
+  included, as it does niche memberships; unarchiving does not restore them.
+- **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
+  edge for every created or matched row (default `registered_for`).
+
 **Goals** (#565). `upsert_goal` writes the same goal fields as the dashboard's goal form:
 `name`, `goalType` (`audience_growth` | `lead_generation` | `content_engagement` |
 `pipeline_progression`), `targetValue`, `currentValue`, `unit`, `platform` (`x` | `linkedin` | null),
 `deadline` (unix seconds) and `status` (`active` | `achieved` | `missed` | `paused`).
-Deleting a goal (`DELETE /api/goals/:id`) also deletes every graph edge touching it, so its niche
-and launch links go with it.
+Deleting a goal (`DELETE /api/goals/:id`) also deletes every graph edge touching it, so its niche,
+event and launch links go with it. `eventId` links one event the same way `nicheId` links one niche
+(a different id replaces it, `null` removes it).
 - **Which goal.** With `id`, that goal is updated; an unknown `id` is `NOT_FOUND` and nothing is
   written. Without `id`, `name` and `goalType` are required, and an open (`active` or `paused`)
   goal with the same `goalType` and the same `name` (trimmed, ignoring case) is updated instead of

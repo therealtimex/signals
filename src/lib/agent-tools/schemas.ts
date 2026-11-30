@@ -505,6 +505,9 @@ export const upsertGoalSchema = z
     nicheId: z.string().min(1).nullable().optional().describe(
       "Link the goal to this niche (a `targets` edge, goal → niche). A goal targets at most one niche: a different nicheId replaces the link, null removes it. The link does not change how progress is counted.",
     ),
+    eventId: z.string().min(1).nullable().optional().describe(
+      "Link the goal to this event (a `targets` edge, goal → event). A goal targets at most one event, separately from its niche: a different eventId replaces the link, null removes it. The link does not change how progress is counted.",
+    ),
     launchId: z.string().min(1).optional().describe(
       "Link a launch to the goal (a `contributes_to` edge, launch → goal). Adds to any existing launch links. The link does not change how progress is counted.",
     ),
@@ -521,7 +524,7 @@ export const queryGoalsSchema = z.object({
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional().describe(
-    "Include local_only niche and launch links in nicheIds and launchIds. Default false, as in query_launches.",
+    "Include local_only niche, event and launch links in nicheIds, eventIds and launchIds. Default false, as in query_launches.",
   ),
 });
 

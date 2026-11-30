@@ -33,6 +33,8 @@ export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const
  *
  * - `targets` goal → niche: the cohort the goal is about. The spec catalogues `targets` for
  *   launch|variant sources; #565 widens it to goals. A goal targets at most one niche.
+ * - `targets` goal → event (#564): the event the goal is about. At most one event, independent of
+ *   the niche link.
  * - `contributes_to` launch → goal: the catalogued launch link. A goal can have several.
  */
 export const GOAL_NICHE_EDGE_TYPE = "targets";
@@ -165,7 +167,7 @@ export function findGoalsByNaturalKey(name: string, goalType: Goal["goalType"]):
     .filter((goal) => goal.name.trim().toLowerCase() === key);
 }
 
-export type GoalLinks = { nicheIds: string[]; launchIds: string[] };
+export type GoalLinks = { nicheIds: string[]; eventIds: string[]; launchIds: string[] };
 
 /**
  * The goals' niche and launch links. Like the other graph and launch reads, `local_only` edges are
@@ -176,24 +178,30 @@ export function listGoalLinks(
   opts?: { includeLocalOnly?: boolean },
 ): Map<string, GoalLinks> {
   const shared = opts?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
-  const links = new Map<string, GoalLinks>(goalIds.map((id) => [id, { nicheIds: [], launchIds: [] }]));
+  const links = new Map<string, GoalLinks>(
+    goalIds.map((id) => [id, { nicheIds: [], eventIds: [], launchIds: [] }]),
+  );
   if (goalIds.length === 0) return links;
-  const niches = db
-    .select({ goalId: graphEdges.srcId, nicheId: graphEdges.dstId })
+  const targets = db
+    .select({ goalId: graphEdges.srcId, dstType: graphEdges.dstType, dstId: graphEdges.dstId })
     .from(graphEdges)
     .where(
       and(
         eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
         eq(graphEdges.srcType, "goal"),
         inArray(graphEdges.srcId, goalIds),
-        eq(graphEdges.dstType, "niche"),
+        inArray(graphEdges.dstType, ["niche", "event"]),
         shared,
       ),
     )
     // createdAt is whole seconds; rowid keeps links made in the same second in write order.
     .orderBy(graphEdges.createdAt, sql`rowid`)
     .all();
-  for (const row of niches) links.get(row.goalId)?.nicheIds.push(row.nicheId);
+  for (const row of targets) {
+    const goalLinks = links.get(row.goalId);
+    if (!goalLinks) continue;
+    (row.dstType === "event" ? goalLinks.eventIds : goalLinks.nicheIds).push(row.dstId);
+  }
   const launches = db
     .select({ goalId: graphEdges.dstId, launchId: graphEdges.srcId })
     .from(graphEdges)
@@ -218,19 +226,28 @@ export function listGoalLinks(
  * targets at most one niche: `upsert_edge` refuses a second one and `upsert_goal` replaces it.
  */
 export function findOtherGoalNiche(goalId: string, nicheId: string): string | undefined {
+  return findOtherGoalTarget(goalId, "niche", nicheId);
+}
+
+/** The event the goal already targets other than `eventId`, in any scope, if there is one. */
+export function findOtherGoalEvent(goalId: string, eventId: string): string | undefined {
+  return findOtherGoalTarget(goalId, "event", eventId);
+}
+
+function findOtherGoalTarget(goalId: string, dstType: "niche" | "event", dstId: string): string | undefined {
   return db
-    .select({ nicheId: graphEdges.dstId })
+    .select({ dstId: graphEdges.dstId })
     .from(graphEdges)
     .where(
       and(
         eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
         eq(graphEdges.srcType, "goal"),
         eq(graphEdges.srcId, goalId),
-        eq(graphEdges.dstType, "niche"),
-        ne(graphEdges.dstId, nicheId),
+        eq(graphEdges.dstType, dstType),
+        ne(graphEdges.dstId, dstId),
       ),
     )
-    .get()?.nicheId;
+    .get()?.dstId;
 }
 
 /**
@@ -238,21 +255,30 @@ export function findOtherGoalNiche(goalId: string, nicheId: string): string | un
  * when `nicheId` is null. Re-linking the same niche keeps the existing edge.
  */
 export function setGoalNiche(goalId: string, nicheId: string | null): void {
+  setGoalTarget(goalId, "niche", nicheId);
+}
+
+/** The same for the goal's event: one `targets` edge to `eventId`, or none when it is null. */
+export function setGoalEvent(goalId: string, eventId: string | null): void {
+  setGoalTarget(goalId, "event", eventId);
+}
+
+function setGoalTarget(goalId: string, dstType: "niche" | "event", dstId: string | null): void {
   const others = and(
     eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
     eq(graphEdges.srcType, "goal"),
     eq(graphEdges.srcId, goalId),
-    eq(graphEdges.dstType, "niche"),
+    eq(graphEdges.dstType, dstType),
   );
   db.delete(graphEdges)
-    .where(nicheId === null ? others : and(others, ne(graphEdges.dstId, nicheId)))
+    .where(dstId === null ? others : and(others, ne(graphEdges.dstId, dstId)))
     .run();
-  if (nicheId !== null) {
+  if (dstId !== null) {
     upsertGraphEdge({
       srcType: "goal",
       srcId: goalId,
-      dstType: "niche",
-      dstId: nicheId,
+      dstType,
+      dstId,
       edgeType: GOAL_NICHE_EDGE_TYPE,
       source: "agent",
     });

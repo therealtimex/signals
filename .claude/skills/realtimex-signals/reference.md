@@ -17,7 +17,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 |------|----------|
 | `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first; `name` = same name after normalization, echoed as `nameKey`: compared on Latin letters and digits only (`Đ`/`ø`/`ß`/`Ə`/`Ħ`/`ŋ` folded; a Latin letter it can't fold makes the name match only as typed), so a mixed-script name keys on its Latin part ("张伟 David" matches "David") and a wholly non-Latin name matches by case only; `contactId` = that one contact, archived or not). Each row carries `tags`, `archived`, `mergedIntoContactId` when merged, and ICP fit fields |
 | `resolve_platform_claim` | Is a platform account already claimed, by a contact or an org? Use before creating a contact for an imported handle |
-| `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown), and `employments[]` with `isCurrent`, `startedAt`, `endedAt` (unix seconds or `null`) |
+| `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown), `employments[]` with `isCurrent`, `startedAt`, `endedAt` (unix seconds or `null`), and `events[]` (≤50, newest first, with `roles`) plus `eventsTotal` |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |
 | `create_contact` | New contact (requires `name`; optional `channels[]`, `employments[]`) |
 | `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past (the same employer without `title` keeps its title); clearing `company` ends it without deleting history. An ended stint gets `endedAt` = now unless it had one. `title` alone edits only the current employment (whitespace-only is ignored, `""` clears; no current employment = dropped). Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones). `tags` takes a string array, or a string: a JSON array string is stored as that array (`"[]"` clears), `""` clears, any other string is read as `enrich_contact` reads it: a JSON-encoded string is unwrapped first (`"\"gtm\""` → `gtm`), then split on commas (`"gtm, ops"` → two; use an array for a tag with a comma); the string cases that aren't a JSON array are explained in `warnings[]` |
@@ -53,8 +53,12 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `materialize_variant` | Create or refresh one approved content artifact from a current audited writing variant |
 | `revoke_variant_approval` | Revoke approval and return an unqueued writing artifact to draft |
 | `set_target_representation` | Bind/unbind one acting target to the exact active self/org identity with thread-message evidence |
-| `query_goals` | List goals with `progressPct`, `nicheIds`, `launchIds` |
-| `upsert_goal` | Create/update a goal; natural-key retry-safe; optional `nicheId` / `launchId` links |
+| `query_goals` | List goals with `progressPct`, `nicheIds`, `eventIds`, `launchIds` |
+| `upsert_goal` | Create/update a goal; natural-key retry-safe; optional `nicheId` / `eventId` / `launchId` links |
+| `upsert_event` | Create/update an event (#564); without `id`, matches by normalized `sourceUrl`; `provider` luma \| eventbrite \| meetup \| other |
+| `query_events` | List events with `phase`, `status`, `organizers`, member counts per role |
+| `query_event_members` | One call for an event's members and their roles; `orgId` + `employment` (`current` \| `past` \| `any`) = people at the event who work/worked at that org |
+| `delete_event` | Delete an event and all its links (roles, goal targets); irreversible |
 | `create_task` | Follow-up task |
 | `create_simulation_run` | Wind Tunnel: create + start a simulation run for a variant |
 | `query_simulations` | List runs; `includeAgents: true` returns public grounding |
