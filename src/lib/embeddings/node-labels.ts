@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { contacts, contentItems, launches, niches, orgs, variants } from "@/lib/db/schema";
+import { contacts, contentItems, events, launches, niches, orgs, variants } from "@/lib/db/schema";
 import type { GraphNodeType } from "@/lib/db/types";
 
 export function getNodeDisplayLabel(nodeType: GraphNodeType, nodeId: string): string | null {
@@ -29,6 +29,10 @@ export function getNodeDisplayLabel(nodeType: GraphNodeType, nodeId: string): st
         .get();
       if (!row) return null;
       return row.title?.trim() || row.body?.trim()?.slice(0, 80) || null;
+    }
+    case "event": {
+      const row = db.select({ name: events.name }).from(events).where(eq(events.id, nodeId)).get();
+      return row?.name ?? null;
     }
     case "variant": {
       const row = db.select({ label: variants.label }).from(variants).where(eq(variants.id, nodeId)).get();

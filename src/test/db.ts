@@ -23,6 +23,7 @@ import {
   contactPersonas,
   personaJobs,
   niches,
+  events,
   launches,
   variants,
   embeddings,
@@ -96,6 +97,7 @@ export function resetCoreTables(): void {
   db.delete(contentItems).run();
   db.delete(launches).run();
   db.delete(niches).run();
+  db.delete(events).run();
   db.delete(orgIdentities).run();
   db.delete(contactEmployments).run();
   db.delete(orgs).run();
