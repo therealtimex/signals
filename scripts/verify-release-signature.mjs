@@ -5,8 +5,9 @@
 //   npm run verify:release-signature -- [release-manifest.json] [release-manifest.sig.json] [--key-id <id>]
 //
 // Defaults: marketplace/release-manifest.json and .sig.json, and the key id PINNED_KEY_ID. The key is
-// always marketplace/release-signing/<key id>.pub.pem: the command line cannot name another key file,
-// and a key id that is not a plain identifier is refused, so the caller never chooses the trust root.
+// always marketplace/release-signing/<key id>.pub.pem, as a regular file: the command line cannot name
+// another key file, a key id that is not a plain identifier is refused, and a link there is refused, so
+// neither the caller nor a release chooses the trust root.
 // Prints one JSON line; exits 0 only when every check passes, otherwise 1 with an `errorCode`.
 import { createHash, createPublicKey, verify } from "node:crypto";
 import fs from "node:fs";
@@ -33,6 +34,27 @@ export function pinnedPublicKeyPath(keyId) {
   const resolved = path.resolve(pinnedKeyDirectory, `${keyId}.pub.pem`);
   if (path.dirname(resolved) !== pinnedKeyDirectory) {
     throw new VerifyError("KEY_ID_INVALID", `Key id ${JSON.stringify(keyId)} resolves outside the pinned keys`);
+  }
+  // Only a regular file committed in this directory is a pinned key: a link (to a release's own
+  // release-manifest.pub.pem, or anywhere) would let the release choose its trust root again.
+  const expectedDirectory = path.join(fs.realpathSync(root), "marketplace", "release-signing");
+  if (fs.existsSync(pinnedKeyDirectory) && fs.realpathSync(pinnedKeyDirectory) !== expectedDirectory) {
+    throw new VerifyError(
+      "PUBLIC_KEY_NOT_PINNED",
+      "marketplace/release-signing/ is a link; pinned keys must be committed files",
+    );
+  }
+  let stat = null;
+  try {
+    stat = fs.lstatSync(resolved);
+  } catch {
+    // Missing: verifyReleaseSignature reports PUBLIC_KEY_NOT_PINNED.
+  }
+  if (stat && !stat.isFile()) {
+    throw new VerifyError(
+      "PUBLIC_KEY_NOT_PINNED",
+      `${path.relative(root, resolved)} is not a regular file; a pinned key must be committed as a file, not a link`,
+    );
   }
   return resolved;
 }
@@ -125,6 +147,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--key-id") {
+      if (i + 1 >= argv.length) throw new VerifyError("KEY_ID_INVALID", "--key-id needs a value");
       keyId = argv[++i];
     } else if (arg === "--public-key" || arg.startsWith("--public-key=")) {
       throw new VerifyError(
