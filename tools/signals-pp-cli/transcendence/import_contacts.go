@@ -306,7 +306,12 @@ Optional identity provenance per row: CSV columns provenance_kind
 (self_declared | agent_verified | inferred), provenance_source_url and
 provenance_observed_at (unix seconds), or a JSON "provenance" object with
 kind, sourceUrl and observedAt. A weaker kind never replaces a stronger one
-already stored on the identity.`,
+already stored on the identity.
+
+CSV headers are case-insensitive, and the camelCase spellings JSON rows use
+(platformUserId, platformHandle, profileUrl, avatarUrl,
+identityEvidenceToken, provenanceKind, ...) are read as the snake_case
+columns.`,
 		Example: `  signals-pp-cli import contacts --file workflow-runs/run_1/contacts.csv --dedupe
   signals-pp-cli import contacts --file cohort.json --dedupe --niche <nicheId> --dry-run
   signals-pp-cli import contacts --file attendees.csv --dedupe --event <eventId> --event-role attended`,
@@ -600,8 +605,25 @@ func readContactCSV(path string, limit int) ([]contactRow, error) {
 func normalizeColumn(name string) string {
 	key := strings.ToLower(strings.TrimSpace(name))
 	key = strings.ReplaceAll(key, "-", "_")
+	if snake, ok := csvCamelCaseColumns[key]; ok {
+		return snake
+	}
 	return key
 }
+
+// csvCamelCaseColumns maps a lowercased camelCase header (platformUserId arrives as
+// platformuserid) to the snake_case column the row reader looks up, so a CSV can use the
+// spellings a JSON row uses. The snake_case headers are unchanged.
+var csvCamelCaseColumns = func() map[string]string {
+	aliases := map[string]string{}
+	for _, snake := range []string{
+		"platform_user_id", "platform_handle", "profile_url", "avatar_url", "identity_evidence_token",
+		"provenance_kind", "provenance_source_url", "provenance_observed_at",
+	} {
+		aliases[strings.ReplaceAll(snake, "_", "")] = snake
+	}
+	return aliases
+}()
 
 func mapContactRow(item map[string]any) (contactRow, error) {
 	get := func(keys ...string) string {

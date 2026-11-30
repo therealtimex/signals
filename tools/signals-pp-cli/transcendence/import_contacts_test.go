@@ -1268,3 +1268,37 @@ func TestImportContactChunkForwardsProvenanceToCreateAndExistingUpsert(t *testin
 		}
 	})
 }
+
+// CSV headers are lowercased, so the camelCase spellings JSON rows use (platformUserId, ...)
+// used to arrive as platformuserid and match nothing. They are aliases of the snake_case forms.
+func TestReadContactCSVAcceptsCamelCaseHeaders(t *testing.T) {
+	for _, header := range []string{
+		"name,platform,platformUserId,platformHandle,profileUrl,avatarUrl,identityEvidenceToken,provenanceKind,provenanceSourceUrl,provenanceObservedAt",
+		"name,platform,platform_user_id,platform_handle,profile_url,avatar_url,identity_evidence_token,provenance_kind,provenance_source_url,provenance_observed_at",
+		"Name,Platform,Platform-User-Id,PLATFORM_HANDLE,Profile_URL,AvatarURL,IdentityEvidenceToken,ProvenanceKind,ProvenanceSourceURL,ProvenanceObservedAt",
+	} {
+		t.Run(header, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "contacts.csv")
+			body := header + "\nAn Nguyen,x,12345,annguyen,https://x.com/annguyen,https://pbs.twimg.com/a.jpg,run.evidence.secret,self_declared,https://x.com/annguyen,1700000000\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := readContactCSV(path, 10)
+			if err != nil {
+				t.Fatalf("readContactCSV: %v", err)
+			}
+			if len(rows) != 1 {
+				t.Fatalf("rows = %d, want 1", len(rows))
+			}
+			row := rows[0]
+			got := []string{row.PlatformUserID, row.PlatformHandle, row.ProfileURL, row.AvatarURL, row.IdentityEvidenceToken}
+			want := []string{"12345", "annguyen", "https://x.com/annguyen", "https://pbs.twimg.com/a.jpg", "run.evidence.secret"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("identity fields = %q, want %q", got, want)
+			}
+			if row.Provenance == nil || *row.Provenance != (identityProvenance{Kind: "self_declared", SourceURL: "https://x.com/annguyen", ObservedAt: 1700000000}) {
+				t.Fatalf("provenance = %+v, want self_declared from the CSV columns", row.Provenance)
+			}
+		})
+	}
+}

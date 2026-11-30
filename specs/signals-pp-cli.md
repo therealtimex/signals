@@ -195,7 +195,7 @@ Agents stage `contacts.csv` or `contacts.json` under `workflow-runs/<runId>/`. B
 | `identity_evidence_token` | no | `create_contact.identityEvidenceToken` / `upsert_contact_identity.identityEvidenceToken`; required for Network Snowball LinkedIn identities |
 | `notes` | no | `enrich_contact.notes` (fill-gaps) |
 
-**JSON:** array of objects with the same keys (camelCase aliases accepted: `platformUserId`, `platformHandle`, `profileUrl`, `identityEvidenceToken`).
+**JSON:** array of objects with the same keys (camelCase aliases accepted: `platformUserId`, `platformHandle`, `profileUrl`, `identityEvidenceToken`). CSV headers are case-insensitive and accept the same camelCase aliases (`platformUserId`, `platformHandle`, `profileUrl`, `avatarUrl`, `identityEvidenceToken`, `provenanceKind`, `provenanceSourceUrl`, `provenanceObservedAt`), read as the snake_case column.
 
 Dedupe before create: exact normalized `email` (any email channel, not just primary), else `(platform, platformUserId)` via `resolve_platform_claim`.
 

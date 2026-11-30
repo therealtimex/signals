@@ -204,7 +204,9 @@ fields are null for identities written before #571 or without provenance, which 
   `provenanceWrite` as `applied`, `kept_existing` or `not_provided`. `create_contact` returns
   `identityProvenanceWrite` (`applied` or `kept_existing`) only when `provenance` is supplied.
   `signals-pp-cli import contacts` forwards CSV columns `provenance_kind`,
-  `provenance_source_url`, `provenance_observed_at`, or a JSON `provenance` object.
+  `provenance_source_url`, `provenance_observed_at`, or a JSON `provenance` object. CSV headers
+  may also use the camelCase spellings (`provenanceKind`, `platformUserId`, `platformHandle`,
+  `profileUrl`, `avatarUrl`, `identityEvidenceToken`, ...).
 - **Reads.** Every identity in `get_contact.identities[]` and `query_contacts.contacts[].identities[]`
   carries `provenance: {kind, sourceUrl, observedAt} | null`. The contacts REST payloads expose
   the raw columns `provenanceKind`, `provenanceSourceUrl` and `provenanceObservedAt`.
