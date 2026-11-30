@@ -86,7 +86,7 @@ One-time publisher setup (store the private file outside the repository):
 openssl genpkey -algorithm Ed25519 -out signals-release-private.pem
 openssl pkey -in signals-release-private.pem -pubout -out signals-release-public.pem
 base64 < signals-release-private.pem | tr -d '\n' | gh secret set SIGNALS_RELEASE_SIGNING_PRIVATE_KEY_B64
-gh variable set SIGNALS_RELEASE_SIGNING_KEY_ID --body signals-2026-01
+gh variable set SIGNALS_RELEASE_SIGNING_KEY_ID --body signals-2026-08-01
 ```
 
 Give `signals-release-public.pem` and the matching key id to the marketplace trust-store owner. Rotate by adding the new public key before changing the repository secret and key-id variable.
