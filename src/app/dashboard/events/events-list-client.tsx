@@ -42,6 +42,29 @@ interface EventsListClientProps {
   hasAnyEvents: boolean;
 }
 
+function EventSearchForm({ initialSearch, onSearch }: { initialSearch: string; onSearch: (search: string) => void }) {
+  const [search, setSearch] = useState(initialSearch);
+  return (
+    <form
+      className="flex gap-2 max-w-md w-full"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSearch(search.trim());
+      }}
+    >
+      <Input
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="Search by name or venue..."
+        aria-label="Search events"
+      />
+      <Button type="submit" variant="secondary">
+        Search
+      </Button>
+    </form>
+  );
+}
+
 function EventsListInner({
   events,
   total,
@@ -54,7 +77,6 @@ function EventsListInner({
 }: EventsListClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState(currentSearch ?? "");
 
   const pushParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
@@ -81,7 +103,7 @@ function EventsListInner({
       <EmptyState
         icon={CalendarDays}
         title="No events yet"
-        description="Your terminal agent adds events with upsert_event and links people with their roles, or imports a guest list with signals-pp-cli import contacts --event."
+        description="Your terminal agent adds events with upsert_event and links people with their roles, or imports a guest list with signals-pp-cli import contacts --file guests.csv --event <event-id>."
       />
     );
   }
@@ -119,27 +141,19 @@ function EventsListInner({
         </div>
       </div>
 
-      <form
-        className="flex gap-2 max-w-md w-full"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = search.trim();
-          pushParams((params) => (trimmed ? params.set("search", trimmed) : params.delete("search")));
-        }}
-      >
-        <Input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search by name or venue..."
-          aria-label="Search events"
-        />
-        <Button type="submit" variant="secondary">
-          Search
-        </Button>
-      </form>
+      {/* Keyed by the URL's search, so back/forward and other navigation reset the box to it. */}
+      <EventSearchForm
+        key={currentSearch ?? ""}
+        initialSearch={currentSearch ?? ""}
+        onSearch={(trimmed) =>
+          pushParams((params) => (trimmed ? params.set("search", trimmed) : params.delete("search")))
+        }
+      />
 
       {events.length === 0 ? (
-        <p className="text-muted-foreground text-center py-8">No events match the current filters.</p>
+        <p className="text-muted-foreground text-center py-8">
+          {filtersActive ? "No events match the current filters." : "No shared events. Turn on Include private to see private events."}
+        </p>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">

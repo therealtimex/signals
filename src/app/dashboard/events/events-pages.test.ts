@@ -22,7 +22,7 @@ const { default: EventDetailPage } = await import("@/app/dashboard/events/[id]/p
 // 2027-03-04T17:00:00Z: well in the future, so the phase is "upcoming" whenever this runs.
 const START = Date.UTC(2027, 2, 4, 17, 0) / 1000;
 
-async function renderList(searchParams: Record<string, string> = {}) {
+async function renderList(searchParams: Record<string, string | string[]> = {}) {
   return renderToStaticMarkup(await EventsPage({ searchParams: Promise.resolve(searchParams) }));
 }
 
@@ -40,7 +40,30 @@ describe("events UI (#564)", () => {
   it("shows an empty state that says how events get in", async () => {
     const html = await renderList();
     expect(html).toContain("No events yet");
-    expect(html).toContain("import contacts --event");
+    expect(html).toContain("signals-pp-cli import contacts --file guests.csv --event &lt;event-id&gt;");
+  });
+
+  it("renders when a query parameter is repeated, using the first value (PR #594 review)", async () => {
+    upsertEvent({ name: "Alpha Summit", startsAt: START });
+    upsertEvent({ name: "Beta Meetup", startsAt: START });
+    // A URL like ?search=alpha&search=beta reaches the page as an array.
+    const html = await renderList({
+      search: ["alpha", "beta"],
+      phase: ["upcoming", "past"],
+      page: ["1", "2"],
+      includeLocalOnly: ["true", "false"],
+    });
+    expect(html).toContain("Alpha Summit");
+    expect(html).not.toContain("Beta Meetup");
+    expect(html).toContain('value="alpha"');
+  });
+
+  it("points to Include private when only private events exist and no filter is on (PR #594 review)", async () => {
+    upsertEvent({ name: "Private dinner", scope: "local_only" });
+    const html = await renderList();
+    expect(html).toContain("No shared events. Turn on Include private to see private events.");
+    expect(html).not.toContain("No events match the current filters.");
+    expect(await renderList({ search: "nothing-like-this" })).toContain("No events match the current filters.");
   });
 
   it("lists events with phase, date, venue, organizers from edges and member counts", async () => {
@@ -121,7 +144,8 @@ describe("events UI (#564)", () => {
     const event = upsertEvent({ name: "Empty" }).event;
     const html = await renderDetail(event.id);
     expect(html).toContain("No sponsors or organizers linked yet.");
-    expect(html).toContain(`import contacts --event ${event.id}`);
+    // A runnable command: --file is required by the CLI (PR #594 review).
+    expect(html).toContain(`signals-pp-cli import contacts --file guests.csv --event ${event.id}`);
     await expect(renderDetail("no-such-event")).rejects.toThrow("NEXT_NOT_FOUND");
   });
 

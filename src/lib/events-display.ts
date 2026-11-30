@@ -76,7 +76,11 @@ export function formatEventWhen(event: {
   const full = (unix: number) => format(unix, { ...day, ...time, timeZoneName: "short" });
   if (event.endsAt == null) return full(event.startsAt);
   if (format(event.startsAt, day) === format(event.endsAt, day)) {
-    return `${format(event.startsAt, { ...day, ...time })} – ${format(event.endsAt, { ...time, timeZoneName: "short" })}`;
+    const endTime = format(event.endsAt, { ...time, timeZoneName: "short" });
+    // A same-day event can cross a daylight-saving change (PST → PDT); then name both zones.
+    const zone = (unix: number) => format(unix, { timeZone, timeZoneName: "short" }).split(" ").pop();
+    const start = zone(event.startsAt) === zone(event.endsAt) ? format(event.startsAt, { ...day, ...time }) : full(event.startsAt);
+    return `${start} – ${endTime}`;
   }
   return `${full(event.startsAt)} – ${full(event.endsAt)}`;
 }

@@ -153,7 +153,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         <CardContent className="space-y-4">
           {contactCount === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No one linked yet. Import a guest list with signals-pp-cli import contacts --event {event.id}.
+              No one linked yet. Import a guest list with signals-pp-cli import contacts --file guests.csv --event {event.id}.
             </p>
           ) : (
             CONTACT_ROLE_ORDER.map((role) => (
