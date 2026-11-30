@@ -155,48 +155,82 @@ try {
   assert.equal(verifyCli([manifestPath, signaturePath, "--key-id"]).errorCode, "KEY_ID_INVALID");
 
   // (c) a pinned key that is a link, here to the key a forged release ships with, is refused, and so
-  // is a pinned-key directory that is a link. Skipped only where symlinks need a privilege (Windows).
-  const linkId = `test-link-${process.pid}`;
+  // is a pinned-key directory that is a link. Each case runs against an isolated copy of the
+  // verifier (it resolves its root from its own location), so the repository's own
+  // marketplace/release-signing/ is never touched and keys committed there change nothing. Each
+  // runs twice: with no pinned-key directory, and with one already holding a committed key.
+  // Skipped only where symlinks need a privilege (Windows).
+  const linkId = "test-link";
   const linked = forgedRelease(path.join(tempDir, "linked"), linkId);
-  const linkPath = path.join(pinnedKeyDirectory, `${linkId}.pub.pem`);
-  const createdDirectory = !fs.existsSync(pinnedKeyDirectory);
+  const isolatedBase = fs.realpathSync(tempDir); // Node runs the CLI by its real path
+  let canLink = true;
   try {
-    fs.mkdirSync(pinnedKeyDirectory, { recursive: true });
-    let canLink = true;
-    try {
-      fs.symlinkSync(linked.key, linkPath);
-    } catch (error) {
-      if (error.code !== "EPERM") throw error;
-      canLink = false;
-      console.log("skipped the linked pinned-key cases: symlinks need a privilege here");
-    }
-    if (canLink) {
-      const viaLink = verifyCli([linked.manifest, linked.signature, "--key-id", linkId]);
-      assert.equal(viaLink.ok, false, "forged release accepted through a linked pinned key");
-      assert.equal(viaLink.errorCode, "PUBLIC_KEY_NOT_PINNED");
+    fs.symlinkSync(linked.key, path.join(isolatedBase, "symlink-probe"));
+  } catch (error) {
+    if (error.code !== "EPERM") throw error;
+    canLink = false;
+    console.log("skipped the linked pinned-key cases: symlinks need a privilege here");
+  }
+  if (canLink) {
+    /** A repository root holding only the verifier and, optionally, an already-pinned key. */
+    const isolatedRoot = (name, { committedKey }) => {
+      const isolated = path.join(isolatedBase, name);
+      fs.mkdirSync(path.join(isolated, "scripts"), { recursive: true });
+      fs.copyFileSync(
+        path.join(root, "scripts", "verify-release-signature.mjs"),
+        path.join(isolated, "scripts", "verify-release-signature.mjs"),
+      );
+      const keys = path.join(isolated, "marketplace", "release-signing");
+      if (committedKey) {
+        fs.mkdirSync(keys, { recursive: true });
+        fs.writeFileSync(path.join(keys, `${PINNED_KEY_ID}.pub.pem`), committedKey);
+      }
+      return { isolated, keys };
+    };
+    const verifyIsolated = (isolated) => {
+      const result = spawnSync(
+        process.execPath,
+        [path.join(isolated, "scripts", "verify-release-signature.mjs"), linked.manifest, linked.signature, "--key-id", linkId],
+        { cwd: isolated, encoding: "utf8" },
+      );
+      const json = JSON.parse(result.stdout.trim().split("\n").at(-1));
+      assert.equal(result.status, json.ok ? 0 : 1, `exit code matches ok for ${result.stdout}`);
+      return json;
+    };
+    const pinnedElsewhere = publicKey.export({ type: "spki", format: "pem" });
+    let ran = 0;
+    for (const committedKey of [null, pinnedElsewhere]) {
+      const state = committedKey ? "with a committed key" : "with no pinned-key directory";
 
-      // Control: the same key committed as a regular file verifies, so the refusal above is the link's.
+      // A linked key file.
+      const fileCase = isolatedRoot(`file-${ran}`, { committedKey });
+      fs.mkdirSync(fileCase.keys, { recursive: true });
+      const linkPath = path.join(fileCase.keys, `${linkId}.pub.pem`);
+      fs.symlinkSync(linked.key, linkPath);
+      const viaLink = verifyIsolated(fileCase.isolated);
+      assert.equal(viaLink.ok, false, `forged release accepted through a linked pinned key, ${state}`);
+      assert.equal(viaLink.errorCode, "PUBLIC_KEY_NOT_PINNED");
+      // Control: the same key committed as a regular file verifies, so the refusal is the link's.
       fs.rmSync(linkPath);
       fs.copyFileSync(linked.key, linkPath);
-      assert.equal(verifyCli([linked.manifest, linked.signature, "--key-id", linkId]).ok, true);
+      assert.equal(verifyIsolated(fileCase.isolated).ok, true, `control, ${state}`);
+      ran++;
 
-      if (createdDirectory) {
-        const elsewhere = path.join(tempDir, "linked-directory");
-        fs.mkdirSync(elsewhere);
-        fs.copyFileSync(linked.key, path.join(elsewhere, `${linkId}.pub.pem`));
-        fs.rmSync(pinnedKeyDirectory, { recursive: true, force: true });
-        fs.symlinkSync(elsewhere, pinnedKeyDirectory);
-        const viaDirectory = verifyCli([linked.manifest, linked.signature, "--key-id", linkId]);
-        assert.equal(viaDirectory.ok, false, "forged release accepted through a linked pinned-key directory");
-        assert.equal(viaDirectory.errorCode, "PUBLIC_KEY_NOT_PINNED");
-      }
+      // A linked pinned-key directory, holding the attacker key (and the committed one, if any).
+      const directoryCase = isolatedRoot(`directory-${ran}`, { committedKey: null });
+      const elsewhere = path.join(isolatedBase, `linked-directory-${ran}`);
+      fs.mkdirSync(elsewhere);
+      fs.copyFileSync(linked.key, path.join(elsewhere, `${linkId}.pub.pem`));
+      if (committedKey) fs.writeFileSync(path.join(elsewhere, `${PINNED_KEY_ID}.pub.pem`), committedKey);
+      fs.mkdirSync(path.dirname(directoryCase.keys), { recursive: true });
+      fs.symlinkSync(elsewhere, directoryCase.keys);
+      const viaDirectory = verifyIsolated(directoryCase.isolated);
+      assert.equal(viaDirectory.ok, false, `forged release accepted through a linked pinned-key directory, ${state}`);
+      assert.equal(viaDirectory.errorCode, "PUBLIC_KEY_NOT_PINNED");
+      ran++;
     }
-  } finally {
-    if (createdDirectory) {
-      fs.rmSync(pinnedKeyDirectory, { recursive: true, force: true });
-    } else {
-      fs.rmSync(linkPath, { force: true });
-    }
+    // Both cases, in both states: a case skipped for any reason fails here.
+    assert.equal(ran, 4, `ran ${ran} of 4 linked pinned-key cases`);
   }
 
   // A valid id resolves directly inside the pinned-key directory; the pinned id itself is valid.
@@ -204,9 +238,11 @@ try {
   assert.equal(pinnedPublicKeyPath(PINNED_KEY_ID), path.join(pinnedKeyDirectory, `${PINNED_KEY_ID}.pub.pem`));
 
   // With nothing pinned for an id, the command refuses rather than trusting the published copy.
-  if (!fs.existsSync(pinnedPublicKeyPath(PINNED_KEY_ID))) {
-    assert.equal(verifyCli([manifestPath, signaturePath]).errorCode, "PUBLIC_KEY_NOT_PINNED");
-  }
+  // Once the key is pinned, the same command still refuses this throwaway release, by its key id.
+  assert.equal(
+    verifyCli([manifestPath, signaturePath]).errorCode,
+    fs.existsSync(pinnedPublicKeyPath(PINNED_KEY_ID)) ? "KEY_ID_MISMATCH" : "PUBLIC_KEY_NOT_PINNED",
+  );
   assert.equal(
     verifyCli([manifestPath, signaturePath, "--key-id", "signals-2027-01-01"]).errorCode,
     "PUBLIC_KEY_NOT_PINNED",
