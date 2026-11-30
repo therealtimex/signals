@@ -141,6 +141,7 @@ import {
 } from "@/lib/agent-tools/arpp-handlers";
 import {
   completeSimulationRunParameters,
+  updateContactParameters,
   upsertGoalParameters,
   zodToParameters,
 } from "@/lib/agent-tools/json-schema";
@@ -306,7 +307,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     description: "Update fields on an existing contact by ID.",
     category: "contacts",
     schema: updateContactSchema,
-    parameters: zodToParameters(updateContactSchema),
+    parameters: updateContactParameters(),
     execute: handleUpdateContact,
   },
   score_contact_fit: {

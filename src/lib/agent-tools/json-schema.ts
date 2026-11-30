@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { completeSimulationRunObjectSchema } from "@/lib/agent-tools/graph-schemas";
-import { upsertGoalSchema } from "@/lib/agent-tools/schemas";
+import { CONTACT_TAG_MAX_LENGTH, updateContactSchema, upsertGoalSchema } from "@/lib/agent-tools/schemas";
 
 /** Minimal Zod 3 → JSON Schema for agent tool manifests. */
 export function zodToParameters(schema: z.ZodTypeAny): Record<string, unknown> {
@@ -60,6 +60,26 @@ export function upsertGoalParameters(): Record<string, unknown> {
       nicheId: { ...nicheId, type: ["string", "null"] },
     },
     anyOf: [{ required: ["id"] }, { required: ["name", "goalType"] }],
+  };
+}
+
+/**
+ * Manifest parameters for update_contact (#583). `tags` is a union of a string array and a
+ * string, which the converter can't express, so it would reach agents with no type at all.
+ * Declare both: an array of non-empty strings, or the JSON-encoded string of one.
+ */
+export function updateContactParameters(): Record<string, unknown> {
+  const base = convert(updateContactSchema) as { properties: Record<string, Record<string, unknown>> };
+  return {
+    ...base,
+    properties: {
+      ...base.properties,
+      tags: {
+        ...base.properties.tags,
+        type: ["array", "string"],
+        items: { type: "string", minLength: 1, maxLength: CONTACT_TAG_MAX_LENGTH },
+      },
+    },
   };
 }
 

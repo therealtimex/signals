@@ -32,7 +32,7 @@ const platform = z.enum(PLATFORMS as unknown as [string, ...string[]]);
 
 const contactFitTier = z.enum(CONTACT_FIT_TIER_ENUM);
 
-const CONTACT_TAG_MAX_LENGTH = 200;
+export const CONTACT_TAG_MAX_LENGTH = 200;
 
 /** Where an identity came from (#571). kind is required whenever provenance is sent. */
 export const identityProvenanceInputSchema = z
@@ -302,7 +302,7 @@ export const updateContactSchema = z.object({
     ])
     .optional()
     .describe(
-      'Replaces the contact\'s tags: an array of strings (["gtm","cohort-4"]), or a JSON-encoded string array ("[\\"gtm\\"]") as before.',
+      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or the JSON-encoded string of one ("[\\"gtm\\"]") as before; [] clears. Any other string is a VALIDATION_ERROR.',
     ),
   is_self: z.boolean().optional(),
 });

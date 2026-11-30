@@ -798,7 +798,16 @@
                             ]
                           },
                           "tags": {
-                            "description": "Replaces the contact's tags: an array of strings ([\"gtm\",\"cohort-4\"]), or a JSON-encoded string array (\"[\\\"gtm\\\"]\") as before."
+                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or the JSON-encoded string of one (\"[\\\"gtm\\\"]\") as before; [] clears. Any other string is a VALIDATION_ERROR.",
+                            "type": [
+                              "array",
+                              "string"
+                            ],
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
                           },
                           "is_self": {
                             "type": "boolean"

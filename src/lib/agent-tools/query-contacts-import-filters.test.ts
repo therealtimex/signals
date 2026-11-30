@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { archiveContact, createContact, updateContact } from "@/lib/db/queries/contacts";
@@ -164,6 +165,16 @@ describe("update_contact tags shape (#583)", () => {
 
     await invokeAgentTool("update_contact", { contactId: contact.id, tags: "[]" });
     expect(await tagsOf(contact.id)).toEqual([]);
+  });
+
+  it("declares tags' type in the manifest: an array of non-empty strings, or a string", () => {
+    const tool = listAgentToolsManifest().tools.find((t) => t.name === "update_contact")!;
+    const { tags } = (tool.parameters as { properties: Record<string, Record<string, unknown>> }).properties;
+    expect(tags).toMatchObject({
+      type: ["array", "string"],
+      items: { type: "string", minLength: 1, maxLength: 200 },
+    });
+    expect(tags!.description).toContain("JSON-encoded string of one");
   });
 
   it("leaves a contact's tags untouched when the tags string is malformed", async () => {
