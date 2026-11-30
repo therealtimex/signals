@@ -289,7 +289,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; local_only events and roles only with includeLocalOnly.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
@@ -911,7 +911,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_events: {
     name: "query_events",
     description:
-      "List events newest first, each with its phase, status, organizers (orgs with an organized edge) and member counts per role. Filter by exact id, search (name or venue), phase, provider or status.",
+      "List events newest first, each with its phase, status, organizers (orgs with an organized edge) and member counts per role (shared edges only unless includeLocalOnly, as for the events themselves). Filter by exact id, search (name or venue), phase, provider or status.",
     category: "graph",
     schema: queryEventsSchema,
     parameters: zodToParameters(queryEventsSchema),
@@ -920,7 +920,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_event_members: {
     name: "query_event_members",
     description:
-      "List an event's members in one call: one row per contact or org with every role it holds (registered_for, attended, spoke_at, judged; sponsored, organized), strongest role first, then by name. Filter by roles and memberType. orgId + employment answers \"people at the event who work or worked at org Y\": current = a current employment at the org or a legacy works_at edge; past = an ended employment there and no current one; any = either (default). Each such contact carries its employmentAtOrg. Paged like query_contacts (page, pageSize ≤ 100, total).",
+      "List an event's members in one call: one row per contact or org with every role it holds (registered_for, attended, spoke_at, judged; sponsored, organized), strongest role first, then by name. Filter by roles and memberType. orgId + employment answers \"people at the event who work or worked at org Y\": current = a current employment at the org or a legacy works_at edge; past = an ended employment there and no current one; any = either (default). Each such contact carries its employmentAtOrg. Paged like query_contacts (page, pageSize ≤ 100, total). local_only role edges, employments and works_at edges are left out unless includeLocalOnly, and the event's roleCounts use the same filter.",
     category: "graph",
     schema: queryEventMembersSchema,
     parameters: zodToParameters(queryEventMembersSchema),

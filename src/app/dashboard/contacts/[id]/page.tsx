@@ -36,7 +36,7 @@ export default async function ContactDetailPage({
       : null;
   const profilePipelineTemplate = getSystemTemplateByName(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME);
   const agentProfile = loadAndProjectContactToArpp(id, { visibility: "internal" });
-  const contactEvents = listContactEvents(id);
+  const contactEvents = listContactEvents(id, { includeLocalOnly: true });
 
   return (
     <ContactDetailClient

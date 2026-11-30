@@ -25,7 +25,13 @@ function memberHref(member: EventMember): string {
 }
 
 function RoleGroup({ eventId, role, memberType }: { eventId: string; role: EventRole; memberType: "contact" | "org" }) {
-  const { total, members } = listEventMembers({ eventId, roles: [role], memberType, pageSize: MEMBERS_PER_ROLE });
+  const { total, members } = listEventMembers({
+    eventId,
+    roles: [role],
+    memberType,
+    pageSize: MEMBERS_PER_ROLE,
+    includeLocalOnly: true,
+  });
   if (total === 0) return null;
   return (
     <section data-event-role-group={role} className="space-y-2">
@@ -66,7 +72,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
   const { id } = await params;
   const row = getEventById(id);
   if (!row) notFound();
-  const event = summarizeEvent(row);
+  // Like the launch page, the event page shows private records too; counts and lists use the same filter.
+  const event = summarizeEvent(row, undefined, { includeLocalOnly: true });
   const contactCount = EVENT_CONTACT_ROLES.reduce((sum, role) => sum + event.roleCounts[role], 0);
   const orgCount = EVENT_ORG_ROLES.reduce((sum, role) => sum + event.roleCounts[role], 0);
 

@@ -223,9 +223,12 @@ export const resolvePlatformClaimSchema = z.object({
 
 export const getContactSchema = z.object({
   contactId: z.string().min(1),
+  includeLocalOnly: z.boolean().optional().describe(
+    "Include local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
+  ),
 });
 
-export const getContactArppSchema = getContactSchema.extend({
+export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true }).extend({
   visibility: z.enum(["internal", "public"]).optional(),
 });
 

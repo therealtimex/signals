@@ -407,6 +407,10 @@
                         "properties": {
                           "contactId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include local_only events and event roles in events and eventsTotal. Default false, as in query_events."
                           }
                         },
                         "required": [
@@ -4380,6 +4384,10 @@
                           },
                           "pageSize": {
                             "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include local_only role edges, and with orgId local_only employments and works_at edges. Default false, as in list_org_contacts. The event's roleCounts follow the same filter."
                           }
                         },
                         "required": [

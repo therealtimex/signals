@@ -21,6 +21,7 @@ import {
   listEventMembers,
   listEvents,
   normalizeEventSourceUrl,
+  summarizeEvent,
   upsertEvent,
 } from "./events";
 
@@ -246,6 +247,63 @@ describe("events", () => {
         ],
       });
       expect(listContactEvents(ann.id, { limit: 1 })).toMatchObject({ total: 2, events: [{ eventId: newer.id }] });
+    });
+  });
+
+  describe("local_only records stay out unless includeLocalOnly (lead r11)", () => {
+    it("filters role edges in members, counts and organizers alike, so totals match the list", () => {
+      const event = upsertEvent({ name: "Summit" }).event;
+      const shared = createContact({ name: "Shared" });
+      const hidden = createContact({ name: "Hidden" });
+      const acme = createOrg({ name: "Acme", source: "test" });
+      role("contact", shared.id, event.id, "attended");
+      upsertGraphEdge({ srcType: "contact", srcId: hidden.id, dstType: "event", dstId: event.id, edgeType: "attended", scope: "local_only" });
+      upsertGraphEdge({ srcType: "org", srcId: acme.id, dstType: "event", dstId: event.id, edgeType: "organized", scope: "local_only" });
+
+      const byDefault = listEventMembers({ eventId: event.id });
+      expect(byDefault).toMatchObject({ total: 1, members: [expect.objectContaining({ name: "Shared" })] });
+      const [listed] = listEvents().data;
+      expect(listed.roleCounts).toMatchObject({ attended: 1, organized: 0 });
+      expect(listed.organizers).toEqual([]);
+      expect(summarizeEvent(event).roleCounts.attended).toBe(byDefault.total);
+
+      const all = listEventMembers({ eventId: event.id, includeLocalOnly: true });
+      expect(all.total).toBe(3);
+      const [listedAll] = listEvents({ includeLocalOnly: true }).data;
+      expect(listedAll.roleCounts).toMatchObject({ attended: 2, organized: 1 });
+      expect(listedAll.organizers).toEqual([{ id: acme.id, name: "Acme" }]);
+      expect(summarizeEvent(event, undefined, { includeLocalOnly: true }).roleCounts.attended).toBe(2);
+    });
+
+    it("judges employment at orgId by shared employments and works_at edges only, by default", () => {
+      const event = upsertEvent({ name: "Summit" }).event;
+      const acme = createOrg({ name: "Acme", source: "test" });
+      const privateJob = createContact({ name: "Private job" });
+      const privateEdge = createContact({ name: "Private works_at" });
+      createContactEmployment({ contactId: privateJob.id, orgId: acme.id, isCurrent: true, scope: "local_only", source: "test" });
+      upsertGraphEdge({ srcType: "contact", srcId: privateEdge.id, dstType: "org", dstId: acme.id, edgeType: "works_at", scope: "local_only" });
+      for (const c of [privateJob, privateEdge]) role("contact", c.id, event.id, "attended");
+
+      expect(listEventMembers({ eventId: event.id, orgId: acme.id }).total).toBe(0);
+      const all = listEventMembers({ eventId: event.id, orgId: acme.id, includeLocalOnly: true });
+      expect(all.members.map((m) => m.name).sort()).toEqual(["Private job", "Private works_at"]);
+    });
+
+    it("leaves a contact's local_only events and roles out of events and eventsTotal by default", () => {
+      const ann = createContact({ name: "Ann" });
+      const open = upsertEvent({ name: "Open", startsAt: T }).event;
+      const privateEvent = upsertEvent({ name: "Private event", startsAt: T, scope: "local_only" }).event;
+      const privateRoleEvent = upsertEvent({ name: "Private role", startsAt: T }).event;
+      role("contact", ann.id, open.id, "attended");
+      role("contact", ann.id, privateEvent.id, "attended");
+      upsertGraphEdge({ srcType: "contact", srcId: ann.id, dstType: "event", dstId: privateRoleEvent.id, edgeType: "attended", scope: "local_only" });
+
+      const byDefault = listContactEvents(ann.id);
+      expect(byDefault.total).toBe(1);
+      expect(byDefault.events.map((e) => e.name)).toEqual(["Open"]);
+      const all = listContactEvents(ann.id, { includeLocalOnly: true });
+      expect(all.total).toBe(3);
+      expect(all.events).toHaveLength(3);
     });
   });
 

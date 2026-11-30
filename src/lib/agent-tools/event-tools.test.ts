@@ -7,6 +7,7 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { upsertEvent } from "@/lib/db/queries/events";
 import { upsertNiche } from "@/lib/db/queries/niches";
+import { getContactArppSchema } from "@/lib/agent-tools/schemas";
 import { resetCoreTables } from "@/test/db";
 
 // #564 acceptance: an agent can create an event, link contacts and orgs to it with typed edges, and
@@ -218,6 +219,30 @@ describe("event agent tools (#564)", () => {
     expect(contact.events).toHaveLength(50);
     expect(contact.events[0]).toMatchObject({ name: "Event 51", roles: ["attended"], phase: "past" });
     expect(contact.events[49].name).toBe("Event 2");
+  });
+
+  it("leaves local_only roles out of query_event_members, its event's roleCounts and get_contact unless includeLocalOnly", async () => {
+    const event = upsertEvent({ name: "Summit" }).event;
+    const privateEvent = upsertEvent({ name: "Private", scope: "local_only" }).event;
+    const ann = createContact({ name: "Ann" });
+    const bob = createContact({ name: "Bob" });
+    upsertGraphEdge({ srcType: "contact", srcId: ann.id, dstType: "event", dstId: event.id, edgeType: "attended" });
+    upsertGraphEdge({ srcType: "contact", srcId: bob.id, dstType: "event", dstId: event.id, edgeType: "attended", scope: "local_only" });
+    upsertGraphEdge({ srcType: "contact", srcId: ann.id, dstType: "event", dstId: privateEvent.id, edgeType: "attended" });
+
+    const shared = await ok("query_event_members", { eventId: event.id });
+    expect(shared.total).toBe(1);
+    expect(shared.event.roleCounts.attended).toBe(shared.total);
+    const all = await ok("query_event_members", { eventId: event.id, includeLocalOnly: true });
+    expect(all.total).toBe(2);
+    expect(all.event.roleCounts.attended).toBe(all.total);
+
+    expect(await ok("get_contact", { contactId: ann.id })).toMatchObject({ eventsTotal: 1, events: [{ name: "Summit" }] });
+    const annAll = await ok("get_contact", { contactId: ann.id, includeLocalOnly: true });
+    expect(annAll.eventsTotal).toBe(2);
+    expect(annAll.events).toHaveLength(2);
+    // get_contact_arpp derives from get_contact's schema but doesn't list events, so it doesn't take the flag.
+    expect(Object.keys(getContactArppSchema.shape)).not.toContain("includeLocalOnly");
   });
 
   it("query_graph walks from a contact to its events", async () => {

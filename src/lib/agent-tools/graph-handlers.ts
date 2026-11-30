@@ -633,7 +633,7 @@ export async function handleQueryEventMembers(input: z.infer<typeof queryEventMe
   }
   return {
     total: result.total,
-    event: serializeEvent(summarizeEvent(event)),
+    event: serializeEvent(summarizeEvent(event, undefined, { includeLocalOnly: input.includeLocalOnly ?? false })),
     members: result.members,
   };
 }

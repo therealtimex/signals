@@ -296,6 +296,9 @@ export const queryEventMembersSchema = z.object({
   ),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: z.boolean().optional().describe(
+    "Include local_only role edges, and with orgId local_only employments and works_at edges. Default false, as in list_org_contacts. The event's roleCounts follow the same filter.",
+  ),
 }).strict();
 
 export const deleteEventSchema = z.object({

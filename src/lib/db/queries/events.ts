@@ -133,12 +133,26 @@ export function getEventBySourceUrl(sourceUrl: string): EventRow | undefined {
 
 export type EventRoleCounts = Record<EventRole, number>;
 
+/**
+ * Role edges, and the employments behind an `orgId` filter, are read like `list_org_contacts`
+ * reads its records: only `shared` ones unless `includeLocalOnly` (lead r11).
+ */
+function sharedEdges(includeLocalOnly: boolean | undefined): SQL | undefined {
+  return includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
+}
+
 function emptyRoleCounts(): EventRoleCounts {
   return { registered_for: 0, attended: 0, spoke_at: 0, judged: 0, sponsored: 0, organized: 0 };
 }
 
-/** Member counts per role for each event, and the organizer orgs (from `organized` edges). */
-function eventSummaries(eventIds: string[]): Map<string, { roleCounts: EventRoleCounts; organizers: { id: string; name: string }[] }> {
+/**
+ * Member counts per role for each event, and the organizer orgs (from `organized` edges), under
+ * the same scope filter as the member list, so the counts match what it lists.
+ */
+function eventSummaries(
+  eventIds: string[],
+  includeLocalOnly?: boolean,
+): Map<string, { roleCounts: EventRoleCounts; organizers: { id: string; name: string }[] }> {
   const summaries = new Map(
     eventIds.map((id) => [id, { roleCounts: emptyRoleCounts(), organizers: [] as { id: string; name: string }[] }]),
   );
@@ -152,6 +166,7 @@ function eventSummaries(eventIds: string[]): Map<string, { roleCounts: EventRole
         eq(graphEdges.dstType, "event"),
         inArray(graphEdges.dstId, eventIds),
         inArray(graphEdges.edgeType, [...EVENT_ROLES]),
+        sharedEdges(includeLocalOnly),
       ),
     )
     .groupBy(graphEdges.dstId, graphEdges.edgeType)
@@ -171,6 +186,7 @@ function eventSummaries(eventIds: string[]): Map<string, { roleCounts: EventRole
         inArray(graphEdges.dstId, eventIds),
         eq(graphEdges.srcType, "org"),
         eq(graphEdges.edgeType, "organized"),
+        sharedEdges(includeLocalOnly),
       ),
     )
     .orderBy(orgs.name)
@@ -186,8 +202,12 @@ export type EventSummary = EventRow & {
   organizers: { id: string; name: string }[];
 };
 
-export function summarizeEvent(event: EventRow, now?: number): EventSummary {
-  const summary = eventSummaries([event.id]).get(event.id)!;
+export function summarizeEvent(
+  event: EventRow,
+  now?: number,
+  opts: { includeLocalOnly?: boolean } = {},
+): EventSummary {
+  const summary = eventSummaries([event.id], opts.includeLocalOnly).get(event.id)!;
   return { ...event, phase: eventPhase(event, now), ...summary };
 }
 
@@ -244,7 +264,7 @@ export function listEvents(opts: ListEventsOptions = {}): { data: EventSummary[]
     .offset((page - 1) * pageSize)
     .all();
 
-  const summaries = eventSummaries(rows.map((row) => row.id));
+  const summaries = eventSummaries(rows.map((row) => row.id), opts.includeLocalOnly);
   return {
     data: rows.map((row) => ({ ...row, phase: eventPhase(row, now), ...summaries.get(row.id)! })),
     total: Number(total),
@@ -278,7 +298,15 @@ function describeEvent(event: EventRow): string {
  * Omitted fields keep their value and `null` clears an optional one. A `sourceUrl` that belongs to
  * another event is refused, never moved or overwritten.
  */
+/**
+ * The sourceUrl lookup and the write run in one IMMEDIATE transaction, so a second writer (another
+ * process) waits for this one and then finds the URL taken, instead of racing it to the insert.
+ */
 export function upsertEvent(input: UpsertEventInput): { event: EventRow; created: boolean } {
+  return db.transaction(() => upsertEventLocked(input), { behavior: "immediate" });
+}
+
+function upsertEventLocked(input: UpsertEventInput): { event: EventRow; created: boolean } {
   const sourceUrl =
     input.sourceUrl === undefined || input.sourceUrl === null || input.sourceUrl.trim() === ""
       ? input.sourceUrl === undefined
@@ -337,8 +365,8 @@ export function upsertEvent(input: UpsertEventInput): { event: EventRow; created
     db.insert(events).values({ ...fields, id, name, createdAt: now, updatedAt: now }).run();
     return { event: getEventById(id)!, created: true };
   } catch (error) {
-    // Another writer stored the same sourceUrl after the lookup above: report it like the lookup
-    // would have, instead of a raw UNIQUE error.
+    // The transaction keeps other writers out, so this is a backstop: if the same sourceUrl still
+    // reached the UNIQUE index, report it like the lookup would have, not as a raw SQLite error.
     if (sourceUrl && isSourceUrlConflict(error)) {
       const holder = getEventBySourceUrl(sourceUrl);
       throw new EventValidationError(
@@ -410,6 +438,7 @@ export type ListEventMembersOptions = {
   employment?: EventEmploymentFilter;
   page?: number;
   pageSize?: number;
+  includeLocalOnly?: boolean;
 };
 
 type OrgEmployment = { title: string | null; isCurrent: boolean; startedAt: number | null; endedAt: number | null };
@@ -419,13 +448,23 @@ type OrgEmployment = { title: string | null; isCurrent: boolean; startedAt: numb
  * there (current or ended), or else a legacy `works_at` edge, which counts as current.
  * `current` = a current employment; `past` = an ended one and no current one; `any` = either.
  */
-function employmentsAtOrg(contactIds: string[], orgId: string): Map<string, OrgEmployment> {
+function employmentsAtOrg(
+  contactIds: string[],
+  orgId: string,
+  includeLocalOnly: boolean | undefined,
+): Map<string, OrgEmployment> {
   const result = new Map<string, OrgEmployment>();
   if (contactIds.length === 0) return result;
   const rows = db
     .select()
     .from(contactEmployments)
-    .where(and(eq(contactEmployments.orgId, orgId), inArray(contactEmployments.contactId, contactIds)))
+    .where(
+      and(
+        eq(contactEmployments.orgId, orgId),
+        inArray(contactEmployments.contactId, contactIds),
+        includeLocalOnly ? undefined : eq(contactEmployments.scope, "shared"),
+      ),
+    )
     .all();
   for (const row of rows) {
     const held = result.get(row.contactId);
@@ -444,6 +483,7 @@ function employmentsAtOrg(contactIds: string[], orgId: string): Map<string, OrgE
         inArray(graphEdges.srcId, contactIds),
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.dstId, orgId),
+        sharedEdges(includeLocalOnly),
       ),
     )
     .all();
@@ -482,6 +522,7 @@ export function listEventMembers(opts: ListEventMembersOptions): { total: number
         eq(graphEdges.dstId, opts.eventId),
         inArray(graphEdges.edgeType, roles),
         memberType ? eq(graphEdges.srcType, memberType) : inArray(graphEdges.srcType, ["contact", "org"]),
+        sharedEdges(opts.includeLocalOnly),
       ),
     )
     .all();
@@ -499,7 +540,7 @@ export function listEventMembers(opts: ListEventMembersOptions): { total: number
   let contactIds = [...contactRoles.keys()];
   let atOrg: Map<string, OrgEmployment> | undefined;
   if (opts.orgId) {
-    atOrg = employmentsAtOrg(contactIds, opts.orgId);
+    atOrg = employmentsAtOrg(contactIds, opts.orgId, opts.includeLocalOnly);
     const employment = opts.employment ?? "any";
     contactIds = contactIds.filter((id) => {
       const held = atOrg!.get(id);
@@ -563,7 +604,7 @@ export type ContactEvent = {
 /** The events a contact holds a role in, newest first (by start, else by creation). */
 export function listContactEvents(
   contactId: string,
-  opts: { limit?: number; now?: number } = {},
+  opts: { limit?: number; now?: number; includeLocalOnly?: boolean } = {},
 ): { events: ContactEvent[]; total: number } {
   const limit = opts.limit ?? CONTACT_EVENTS_LIMIT;
   const rows = db
@@ -576,6 +617,8 @@ export function listContactEvents(
         eq(graphEdges.srcId, contactId),
         eq(graphEdges.dstType, "event"),
         inArray(graphEdges.edgeType, [...EVENT_CONTACT_ROLES]),
+        sharedEdges(opts.includeLocalOnly),
+        opts.includeLocalOnly ? undefined : eq(events.scope, "shared"),
       ),
     )
     .orderBy(desc(sql`COALESCE(${events.startsAt}, ${events.createdAt})`), events.id)

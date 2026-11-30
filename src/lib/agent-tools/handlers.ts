@@ -532,13 +532,13 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     emailCandidates: listContactEmailCandidates(contact.id),
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
-    ...serializeContactEvents(contact.id),
+    ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
   };
 }
 
 /** The contact's events (#564), newest first, at most `CONTACT_EVENTS_LIMIT`, with the full count. */
-function serializeContactEvents(contactId: string) {
-  const { events, total } = listContactEvents(contactId);
+function serializeContactEvents(contactId: string, includeLocalOnly: boolean) {
+  const { events, total } = listContactEvents(contactId, { includeLocalOnly });
   return { events, eventsTotal: total };
 }
 
