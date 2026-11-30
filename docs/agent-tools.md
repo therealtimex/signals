@@ -296,6 +296,10 @@ identity columns, a row can carry:
 - **`--niche <id>`** adds every created or matched contact to the niche with a `belongs_to_niche`
   edge (`nicheMembers` counts them). A rerun updates the same edge. A niche that doesn't exist
   stops the import with exit 3 before any row is written.
+- **`--event <id> [--event-role <role>]`** links every created or matched contact to the event with
+  the role edge (`registered_for` by default, or `attended`, `spoke_at`, `judged`; `eventMembers`
+  counts them; #564). Like `--niche`, a rerun updates the same edge and a missing event stops the
+  import with exit 3 before any row is written. Import once per role.
 - **`mapping`** has one entry per row, keyed by the row's `key` (else its 1-based row number), with
   `{contactId, outcome, action}`. `contactId` is null for a skipped row (a conflict or an archived
   owner) and for a row that failed before reaching a contact. In a dry run, a contact the file will

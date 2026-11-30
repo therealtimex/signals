@@ -42,6 +42,7 @@ var readOnlyImportTools = map[string]struct{}{
 	"query_contacts":         {},
 	"resolve_platform_claim": {},
 	"query_niches":           {},
+	"query_events":           {},
 }
 
 // rowIdentity is one platform identity on an import row.

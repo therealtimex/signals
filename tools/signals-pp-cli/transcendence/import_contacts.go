@@ -36,8 +36,12 @@ var contactImportTools = map[string]struct{}{
 	"upsert_contact_identity":      {},
 	"record_workflow_run_contacts": {},
 	"query_niches":                 {},
+	"query_events":                 {},
 	"upsert_edge":                  {},
 }
+
+// eventContactRoles are the roles a contact can hold at an event (#564); --event-role takes one.
+var eventContactRoles = []string{"registered_for", "attended", "spoke_at", "judged"}
 
 type contactRow struct {
 	// Key is the row's own `key` field; RowKey is Key or, without one, the 1-based row number.
@@ -132,6 +136,11 @@ type importContactsSummary struct {
 	NicheMembers int `json:"nicheMembers,omitempty"`
 	// nicheID, when set, gets a belongs_to_niche edge from every created or matched contact.
 	nicheID string
+	// EventMembers counts the rows linked to --event (each created or matched contact).
+	EventMembers int `json:"eventMembers,omitempty"`
+	// eventID, when set, gets an eventRole edge from every created or matched contact.
+	eventID   string
+	eventRole string
 	// PossibleDuplicates counts rows whose name matches an existing contact when nothing else
 	// does (#582). They are a subset of Skipped unless --allow-possible-duplicates created them.
 	PossibleDuplicates int `json:"possibleDuplicates"`
@@ -228,6 +237,8 @@ func newImportContactsCmd(flags *rootFlags) *cobra.Command {
 	var workflowRunID string
 	var templateID string
 	var nicheID string
+	var eventID string
+	var eventRole string
 	var allowUnusualHandles bool
 	var allowPossibleDuplicates bool
 
@@ -273,6 +284,11 @@ by another contact makes the row a conflict.
 (belongs_to_niche; rerunning is a no-op). A niche that does not exist stops
 the import before any row is written.
 
+--event <id> links every created or matched contact to that event with
+--event-role (registered_for, attended, spoke_at or judged; default
+registered_for). Rerunning is a no-op, and an event that does not exist stops
+the import before any row is written. Run it once per role.
+
 The result's "mapping" has one entry per row, keyed by the row's key (else
 its row number): the contact it created or matched, or null when skipped.
 One invocation takes up to 5000 rows and sends them in --batch-size chunks.
@@ -289,7 +305,8 @@ provenance_observed_at (unix seconds), or a JSON "provenance" object with
 kind, sourceUrl and observedAt. A weaker kind never replaces a stronger one
 already stored on the identity.`,
 		Example: `  signals-pp-cli import contacts --file workflow-runs/run_1/contacts.csv --dedupe
-  signals-pp-cli import contacts --file cohort.json --dedupe --niche <nicheId> --dry-run`,
+  signals-pp-cli import contacts --file cohort.json --dedupe --niche <nicheId> --dry-run
+  signals-pp-cli import contacts --file attendees.csv --dedupe --event <eventId> --event-role attended`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if filePath == "" {
 				return usageErr(fmt.Errorf("required flag \"file\" not set"))
@@ -300,6 +317,17 @@ already stored on the identity.`,
 			nicheID = strings.TrimSpace(nicheID)
 			if cmd.Flags().Changed("niche") && nicheID == "" {
 				return usageErr(fmt.Errorf("--niche needs a niche ID"))
+			}
+			eventID = strings.TrimSpace(eventID)
+			eventRole = strings.TrimSpace(eventRole)
+			if cmd.Flags().Changed("event") && eventID == "" {
+				return usageErr(fmt.Errorf("--event needs an event ID"))
+			}
+			if cmd.Flags().Changed("event-role") && eventID == "" {
+				return usageErr(fmt.Errorf("--event-role needs --event"))
+			}
+			if err := validateEventRole(eventRole); err != nil {
+				return err
 			}
 			if batchSize <= 0 {
 				batchSize = defaultImportBatchSize
@@ -342,10 +370,12 @@ already stored on the identity.`,
 			}
 
 			summary := importContactsSummary{
-				Success: true,
-				Errors:  []string{},
-				Notes:   []string{},
-				nicheID: nicheID,
+				Success:   true,
+				Errors:    []string{},
+				Notes:     []string{},
+				nicheID:   nicheID,
+				eventID:   eventID,
+				eventRole: eventRole,
 
 				allowPossibleDuplicates: allowPossibleDuplicates,
 			}
@@ -388,6 +418,8 @@ already stored on the identity.`,
 	cmd.Flags().IntVar(&batchSize, "batch-size", defaultImportBatchSize, "Rows per invoke chunk (max 50)")
 	cmd.Flags().IntVar(&limit, "limit", 0, fmt.Sprintf("Max rows to process (default and hard cap %d)", maxImportRows))
 	cmd.Flags().StringVar(&nicheID, "niche", "", "Add every created or matched contact to this niche (belongs_to_niche)")
+	cmd.Flags().StringVar(&eventID, "event", "", "Link every created or matched contact to this event with --event-role")
+	cmd.Flags().StringVar(&eventRole, "event-role", "registered_for", "Role for --event: registered_for, attended, spoke_at or judged")
 	cmd.Flags().BoolVar(&allowUnusualHandles, "allow-unusual-handles", false, "Keep very short and placeholder-looking handles (x, hi, none) instead of dropping them; URLs from another platform and invalid syntax are still dropped")
 	cmd.Flags().BoolVar(&allowPossibleDuplicates, "allow-possible-duplicates", false, "With --dedupe, create rows whose name matches an existing contact when no email or identity does (possible_duplicate); by default they are skipped")
 	cmd.Flags().StringVar(&workflowRunID, "workflow-run-id", "", "Attribute imported contacts to this workflow run")
@@ -416,6 +448,12 @@ func runContactImportWithInvoker(
 	if summary.nicheID != "" {
 		// Fail fast: a missing niche must stop the import before any row is written.
 		if err := assertNicheExists(summary.nicheID, invoke); err != nil {
+			return true, err
+		}
+	}
+	if summary.eventID != "" {
+		// Fail fast, as for --niche: a missing event stops the import before any row is written.
+		if err := assertEventExists(summary.eventID, invoke); err != nil {
 			return true, err
 		}
 	}
@@ -905,6 +943,9 @@ func importRow(
 		if err := attachToNiche(contactID, summary, invoke); err != nil {
 			return fail(contactID, err)
 		}
+		if err := attachToEvent(contactID, summary, invoke); err != nil {
+			return fail(contactID, err)
+		}
 		return report
 	default:
 		contactID, err := createContactFromRow(row, dryRun, workflowRunID, templateID, invoke)
@@ -926,6 +967,9 @@ func importRow(
 			summary.Enriched++
 		}
 		if err := attachToNiche(contactID, summary, invoke); err != nil {
+			return fail(contactID, err)
+		}
+		if err := attachToEvent(contactID, summary, invoke); err != nil {
 			return fail(contactID, err)
 		}
 		return report
@@ -1499,4 +1543,61 @@ func writeSecondaryIdentities(
 		written = true
 	}
 	return written, nil
+}
+
+// validateEventRole accepts the contact roles only; org roles (sponsored, organized) don't apply to
+// a contact import.
+func validateEventRole(role string) error {
+	for _, allowed := range eventContactRoles {
+		if role == allowed {
+			return nil
+		}
+	}
+	if role == "sponsored" || role == "organized" {
+		return usageErr(fmt.Errorf("--event-role %q is not a contact role; use one of %s (orgs sponsor or organize via upsert_edge)", role, strings.Join(eventContactRoles, ", ")))
+	}
+	return usageErr(fmt.Errorf("--event-role %q: use one of %s", role, strings.Join(eventContactRoles, ", ")))
+}
+
+// assertEventExists stops the import before any row when --event names no event.
+func assertEventExists(eventID string, invoke agentToolInvoker) error {
+	result, err := invoke("query_events", map[string]any{
+		"id":               eventID,
+		"includeLocalOnly": true,
+		"pageSize":         1,
+	})
+	if err != nil {
+		return err
+	}
+	events, _ := result["events"].([]any)
+	for _, item := range events {
+		if event, ok := item.(map[string]any); ok && event["id"] == eventID {
+			return nil
+		}
+	}
+	return notFoundErr(fmt.Errorf("event %s not found; create it (upsert_event) or fix --event before importing", eventID))
+}
+
+// attachToEvent links the contact to --event with --event-role. upsert_edge updates an existing
+// edge in place, so a rerun adds nothing.
+func attachToEvent(contactID string, summary *importContactsSummary, invoke agentToolInvoker) error {
+	if summary.eventID == "" || contactID == "" {
+		return nil
+	}
+	role := summary.eventRole
+	if role == "" {
+		role = "registered_for"
+	}
+	if _, err := invoke("upsert_edge", map[string]any{
+		"srcType":  "contact",
+		"srcId":    contactID,
+		"dstType":  "event",
+		"dstId":    summary.eventID,
+		"edgeType": role,
+		"source":   "import",
+	}); err != nil {
+		return err
+	}
+	summary.EventMembers++
+	return nil
 }

@@ -26,6 +26,7 @@ type fakeSignals struct {
 	creates  []map[string]any
 	enriches []map[string]any
 	niches   map[string]bool
+	events   map[string]bool
 	edges    map[string]int // "contactId->nicheId" → upsert_edge calls
 	nextID   int
 	// names are contacts by fakeNameKey (#582); archived holds every known contact ID and
@@ -46,7 +47,7 @@ type fakeSignals struct {
 func newFakeSignals(t *testing.T) *fakeSignals {
 	return &fakeSignals{
 		t: t, emails: map[string][]string{}, claims: map[string]map[string]any{},
-		niches: map[string]bool{}, edges: map[string]int{},
+		niches: map[string]bool{}, events: map[string]bool{}, edges: map[string]int{},
 		names: map[string][]string{}, archived: map[string]bool{}, merged: map[string]string{},
 	}
 }
@@ -195,11 +196,22 @@ func (f *fakeSignals) invoke(tool string, input map[string]any) (map[string]any,
 			niches = append(niches, map[string]any{"id": id, "name": "Niche " + id})
 		}
 		return map[string]any{"total": float64(len(niches)), "niches": niches}, nil
+	case "query_events":
+		id, _ := input["id"].(string)
+		events := []any{}
+		if f.events[id] {
+			events = append(events, map[string]any{"id": id, "name": "Event " + id})
+		}
+		return map[string]any{"total": float64(len(events)), "events": events}, nil
 	case "upsert_edge":
-		if input["edgeType"] != "belongs_to_niche" || input["srcType"] != "contact" || input["dstType"] != "niche" {
+		switch {
+		case input["edgeType"] == "belongs_to_niche" && input["srcType"] == "contact" && input["dstType"] == "niche":
+			f.edges[fmt.Sprintf("%v->%v", input["srcId"], input["dstId"])]++
+		case input["srcType"] == "contact" && input["dstType"] == "event":
+			f.edges[fmt.Sprintf("%v-%v->%v", input["srcId"], input["edgeType"], input["dstId"])]++
+		default:
 			f.t.Fatalf("unexpected edge %#v", input)
 		}
-		f.edges[fmt.Sprintf("%v->%v", input["srcId"], input["dstId"])]++
 		return map[string]any{"id": "edge"}, nil
 	case "enrich_contact":
 		f.enriches = append(f.enriches, input)
