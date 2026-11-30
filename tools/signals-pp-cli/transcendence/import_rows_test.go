@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -150,7 +151,7 @@ func TestReadContactCSVWithJSONInCellArrays(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := readContactRows(path, maxImportRows)
+	rows, err := readContactRows(path, maxImportRows, io.Discard)
 	if err != nil {
 		t.Fatalf("readContactRows() error = %v", err)
 	}
@@ -667,7 +668,7 @@ func TestImportRejectsFilesOverTheRowCap(t *testing.T) {
 	for i := range rows {
 		rows[i] = map[string]any{"name": fmt.Sprintf("Row %d", i)}
 	}
-	_, err := readContactRows(writeRowsFile(t, rows), maxImportRows)
+	_, err := readContactRows(writeRowsFile(t, rows), maxImportRows, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "max 5000 per invocation") {
 		t.Fatalf("error = %v", err)
 	}
@@ -692,11 +693,11 @@ func TestReadContactJSONRowKeysRoundTripExactly(t *testing.T) {
 		}
 		return path
 	}
-	if _, err := readContactRows(write(`[{"key": 9007199254740993, "name": "Big"}]`), maxImportRows); err == nil ||
+	if _, err := readContactRows(write(`[{"key": 9007199254740993, "name": "Big"}]`), maxImportRows, io.Discard); err == nil ||
 		!strings.Contains(err.Error(), "quote it as a string") {
 		t.Fatalf("unsafe numeric key error = %v", err)
 	}
-	rows, err := readContactRows(write(`[{"key": 9007199254740991, "name": "Max"}, {"key": "9007199254740993", "name": "Quoted"}]`), maxImportRows)
+	rows, err := readContactRows(write(`[{"key": 9007199254740991, "name": "Max"}, {"key": "9007199254740993", "name": "Quoted"}]`), maxImportRows, io.Discard)
 	if err != nil {
 		t.Fatalf("readContactRows() error = %v", err)
 	}

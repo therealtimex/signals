@@ -311,7 +311,8 @@ already stored on the identity.
 CSV headers are case-insensitive, and the camelCase spellings JSON rows use
 (platformUserId, platformHandle, profileUrl, avatarUrl,
 identityEvidenceToken, provenanceKind, ...) are read as the snake_case
-columns.`,
+columns. When a CSV has both spellings of a column, the snake_case column
+is used and a warning on stderr names the ignored header.`,
 		Example: `  signals-pp-cli import contacts --file workflow-runs/run_1/contacts.csv --dedupe
   signals-pp-cli import contacts --file cohort.json --dedupe --niche <nicheId> --dry-run
   signals-pp-cli import contacts --file attendees.csv --dedupe --event <eventId> --event-role attended`,
@@ -353,7 +354,7 @@ columns.`,
 				return usageErr(fmt.Errorf("--limit max is %d rows per invocation", maxImportRows))
 			}
 
-			rows, err := readContactRows(filePath, limit)
+			rows, err := readContactRows(filePath, limit, cmd.ErrOrStderr())
 			if err != nil {
 				if os.IsNotExist(err) {
 					return notFoundErr(fmt.Errorf("file not found: %s", filePath))
@@ -500,7 +501,9 @@ func runContactImportWithInvoker(
 	return false, nil
 }
 
-func readContactRows(filePath string, limit int) ([]contactRow, error) {
+// readContactRows reads the --file rows. Warnings about the file (a CSV column read twice) go to
+// warn, one per line.
+func readContactRows(filePath string, limit int, warn io.Writer) ([]contactRow, error) {
 	path := filePath
 	if !filepath.IsAbs(path) {
 		if cwd, err := os.Getwd(); err == nil {
@@ -515,7 +518,7 @@ func readContactRows(filePath string, limit int) ([]contactRow, error) {
 	case ".json":
 		rows, err = readContactJSON(path, limit)
 	case ".csv":
-		rows, err = readContactCSV(path, limit)
+		rows, err = readContactCSV(path, limit, warn)
 	default:
 		return nil, fmt.Errorf("unsupported file type %q (use .csv or .json)", ext)
 	}
@@ -554,7 +557,7 @@ func readContactJSON(path string, limit int) ([]contactRow, error) {
 	return rows, nil
 }
 
-func readContactCSV(path string, limit int) ([]contactRow, error) {
+func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -567,9 +570,9 @@ func readContactCSV(path string, limit int) ([]contactRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading CSV header: %w", err)
 	}
-	colIndex := map[string]int{}
-	for i, name := range header {
-		colIndex[normalizeColumn(name)] = i
+	colIndex, ignored := csvColumnIndex(header)
+	for _, alias := range ignored {
+		fmt.Fprintf(warn, "warning: CSV header %q ignored: the file also has the %s column, which is used\n", alias.header, alias.column)
 	}
 
 	var rows []contactRow
@@ -602,9 +605,45 @@ func readContactCSV(path string, limit int) ([]contactRow, error) {
 	return rows, nil
 }
 
+// ignoredCSVAlias is a camelCase header the reader skipped because the snake_case column is there too.
+type ignoredCSVAlias struct{ header, column string }
+
+// csvColumnIndex maps each column the row reader looks up to its position in the header. A
+// camelCase alias (platformUserId) is read as its snake_case column, except when the header also
+// has that snake_case column: then the snake_case column wins wherever it sits, as it did before
+// the aliases existed (an alias was an unknown column), and the alias is returned as ignored. Two
+// headers for the same column otherwise keep the old rule: the later one wins.
+func csvColumnIndex(header []string) (map[string]int, []ignoredCSVAlias) {
+	colIndex := map[string]int{}
+	aliasHeader := map[string]string{} // column -> the alias header it is currently read from
+	var ignored []ignoredCSVAlias
+	for i, name := range header {
+		column := normalizeColumn(name)
+		if column != csvHeaderKey(name) { // a camelCase alias
+			if _, seen := colIndex[column]; seen && aliasHeader[column] == "" {
+				ignored = append(ignored, ignoredCSVAlias{header: strings.TrimSpace(name), column: column})
+				continue
+			}
+			colIndex[column] = i
+			aliasHeader[column] = strings.TrimSpace(name)
+			continue
+		}
+		if alias := aliasHeader[column]; alias != "" {
+			ignored = append(ignored, ignoredCSVAlias{header: alias, column: column})
+			delete(aliasHeader, column)
+		}
+		colIndex[column] = i
+	}
+	return colIndex, ignored
+}
+
+// csvHeaderKey is a header as the reader compares it: trimmed, lowercased, - read as _.
+func csvHeaderKey(name string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "_")
+}
+
 func normalizeColumn(name string) string {
-	key := strings.ToLower(strings.TrimSpace(name))
-	key = strings.ReplaceAll(key, "-", "_")
+	key := csvHeaderKey(name)
 	if snake, ok := csvCamelCaseColumns[key]; ok {
 		return snake
 	}
