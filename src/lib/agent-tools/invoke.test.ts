@@ -10,7 +10,7 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { createOrgIdentity } from "@/lib/db/queries/org-identities";
 import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
-import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { resetCoreTables } from "@/test/db";
 
 describe("agent-tools registry", () => {
@@ -769,5 +769,49 @@ describe("invokeAgentTool", () => {
       expect(result.id, `${incoming.name} @ ${incoming.company}`).not.toBe(first.id);
       expect(result.isExisting).toBeFalsy();
     }
+  });
+
+  /** `Đinh Văn An`, currently at `Đông Á Bank` (the selected job, started later) and at `Công ty Hải Âu` as set. */
+  function contactWithTwoJobs(secondJob: { isCurrent: boolean }) {
+    const contact = createContact({ name: "Đinh Văn An" });
+    const bank = createOrg({ name: "Đông Á Bank", source: "test" });
+    const haiAu = createOrg({ name: "Công ty Hải Âu", source: "test" });
+    createContactEmployment({ contactId: contact.id, orgId: bank.id, startedAt: 1_700_000_000, isCurrent: true, source: "test" });
+    createContactEmployment({
+      contactId: contact.id,
+      orgId: haiAu.id,
+      startedAt: 1_600_000_000,
+      endedAt: secondJob.isCurrent ? null : 1_650_000_000,
+      isCurrent: secondJob.isCurrent,
+      source: "test",
+    });
+    expect(getContactById(contact.id)?.company).toBe("Đông Á Bank");
+    return contact;
+  }
+
+  it("reuses a contact whose current job at the company is not its selected employment (PR #597 review)", async () => {
+    const contact = contactWithTwoJobs({ isCurrent: true });
+    const result = await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" });
+    expect(result).toMatchObject({ id: contact.id, isExisting: true });
+  });
+
+  it("does not reuse a contact for a past job at the company, or an archived contact (PR #597 review)", async () => {
+    const pastJob = contactWithTwoJobs({ isCurrent: false });
+    const fromPastJob = (await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" })) as {
+      id: string;
+      isExisting?: boolean;
+    };
+    expect(fromPastJob.id).not.toBe(pastJob.id);
+    expect(fromPastJob.isExisting).toBeFalsy();
+
+    resetCoreTables();
+    const archived = contactWithTwoJobs({ isCurrent: true });
+    archiveContact(archived.id, "test");
+    const fromArchived = (await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" })) as {
+      id: string;
+      isExisting?: boolean;
+    };
+    expect(fromArchived.id).not.toBe(archived.id);
+    expect(fromArchived.isExisting).toBeFalsy();
   });
 });
