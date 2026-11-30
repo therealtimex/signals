@@ -70,6 +70,14 @@ describe("personNameKey", () => {
   });
 });
 
+describe("the ʻokina (U+02BB)", () => {
+  it("is dropped from the name keys instead of splitting the word", () => {
+    expect(normalizePersonName("Kaʻiulani Kahananui")).toBe("kaiulani kahananui");
+    expect(personNameKey("Kaʻiulani Kahananui")).toBe(personNameKey("Kaiulani Kahananui"));
+    expect(exactPersonNameKey("Kaʻiulani Kahananui")).toBe(exactPersonNameKey("Kaiulani Kahananui"));
+  });
+});
+
 describe("nameSimilarity with Vietnamese names", () => {
   it("scores Đinh Văn An and Dinh Van An as the same name", () => {
     expect(nameSimilarity("Đinh Văn An", "Dinh Van An")).toBe(1);

@@ -151,6 +151,13 @@ describe("agent-tool query filters (#583)", () => {
       ["đinh", "Đinh family office"],
       ["ĐINH", "đinh family office"],
       ["cafe\u0301", "Café owners"],
+      // JS lowercases İ (U+0130) to i + U+0307, which "istanbul" never matched (#C5).
+      ["istanbul", "İstanbul founders"],
+      ["İSTANBUL", "istanbul founders"],
+      ["I\u0307stanbul", "Istanbul founders"],
+      // The ʻokina (U+02BB) is dropped, so a search typed without it still finds the name.
+      ["hawaii", "Hawaiʻi builders"],
+      ["hawaiʻi", "Hawaii builders"],
     ])("matches search %j against %j case-insensitively", async (search, name) => {
       niches();
       const wanted = upsertNiche({ name, scope: "shared" });

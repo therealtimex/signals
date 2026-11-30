@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { foldForSearch } from "./search-fold";
+
+describe("foldForSearch", () => {
+  it("folds İ to a plain i, not i + U+0307", () => {
+    expect(foldForSearch("İstanbul")).toBe("istanbul");
+    expect(foldForSearch("İstanbul")).toBe("istanbul");
+    expect(foldForSearch("İSTANBUL")).toBe(foldForSearch("Istanbul"));
+  });
+
+  it("drops the ʻokina", () => {
+    expect(foldForSearch("Hawaiʻi")).toBe("hawaii");
+  });
+
+  it("still folds case beyond ASCII and composes decomposed input", () => {
+    expect(foldForSearch("CAFÉ")).toBe("café");
+    expect(foldForSearch("café")).toBe("café");
+    expect(foldForSearch("ĐINH")).toBe("đinh");
+  });
+
+  it("leaves the dotless ı alone", () => {
+    expect(foldForSearch("Işık")).toBe("işık");
+  });
+});
