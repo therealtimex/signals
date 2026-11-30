@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check:fast": "npm run typecheck && npm run lint && vitest run --project unit",
-    "check": "npm run typecheck && npm run lint && npm run check:agent-tools-openapi && npm run automation:test && npm run verify:writing-corpus && npm run test:writing-corpus && npm run test:writing-skill && npm run test:coverage && npm run test:skill-package && npm run test:signals-skill-resolver && npm run test:provision-verifier && npm run test:qa-local-app && npm run db:migrate",
+    "check": "npm run typecheck && npm run lint && npm run check:agent-tools-openapi && npm run automation:test && npm run verify:writing-corpus && npm run test:writing-corpus && npm run test:writing-skill && npm run test:coverage && npm run test:skill-package && npm run test:signals-skill-resolver && npm run test:provision-verifier && npm run test:release-signature && npm run test:qa-local-app && npm run db:migrate",
     "check:build": "npm run db:migrate && npm run build",
     "check:all": "npm run check && npm run check:build",
     "reseed": "vite-node --config vitest.config.ts scripts/reseed-templates.ts",
@@ -43,6 +43,8 @@
     "merge:release-manifests": "node scripts/merge-release-manifests.mjs",
     "validate:release-artifacts": "node scripts/validate-release-artifacts.mjs",
     "sign:release-manifest": "node scripts/sign-release-manifest.mjs",
+    "verify:release-signature": "node scripts/verify-release-signature.mjs",
+    "test:release-signature": "node scripts/test-release-signature.mjs",
     "verify:fresh-import": "vitest run --project import-safety",
     "test:integration": "vitest run --project integration",
     "qa:local-app:verify": "node scripts/qa/verify-signals-local-app-hygiene.mjs",

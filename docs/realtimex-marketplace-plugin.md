@@ -91,6 +91,15 @@ gh variable set SIGNALS_RELEASE_SIGNING_KEY_ID --body signals-2026-01
 
 Give `signals-release-public.pem` and the matching key id to the marketplace trust-store owner. Rotate by adding the new public key before changing the repository secret and key-id variable.
 
+**Verifying a release yourself.** `npm run verify:release-signature -- <release-manifest.json> <release-manifest.sig.json>` checks the envelope's version, algorithm, key id, file name and manifest SHA-256, then the Ed25519 signature, against the public key pinned in this repository at `marketplace/release-signing/<key id>.pub.pem`. It prints one JSON line and exits 1 on any failure, with an `errorCode`: `PUBLIC_KEY_NOT_PINNED`, `KEY_ID_MISMATCH`, `MANIFEST_DIGEST_MISMATCH`, `SIGNATURE_INVALID` and others. It never trusts a key shipped beside the release.
+
+Each release also publishes the signing key's public half as `release-manifest.pub.pem`, and the release workflow's "Sign release manifest" step logs `Release signing public key <key id>: sha256 <hex> (SPKI DER)`. To pin a key, compare the published file's fingerprint with that log line, and with the trust-store owner's copy where one exists, then commit it as `marketplace/release-signing/<key id>.pub.pem`. The id the verifier expects is `PINNED_KEY_ID` in `scripts/verify-release-signature.mjs`; change both together when the key rotates.
+
+```bash
+# The fingerprint of a published or pinned key, to compare with the workflow log
+openssl pkey -pubin -in release-manifest.pub.pem -outform DER | shasum -a 256
+```
+
 **Manual tag (optional):** pushing `vX.Y.Z` still triggers the same `release` job when the tag matches `package.json` and the release does not already exist.
 
 ```bash
