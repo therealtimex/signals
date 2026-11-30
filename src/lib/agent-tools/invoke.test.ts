@@ -740,4 +740,34 @@ describe("invokeAgentTool", () => {
       title: "AI Safety Lead",
     });
   });
+
+  it("reuses the contact when the name and company differ only in letters the name keys fold (PR #597 review)", async () => {
+    const pairs = [
+      // Đ and Vietnamese marks (ă, ơ, ư) on both the person and the company, each way round.
+      [{ name: "Đinh Văn An", company: "Đông Á Bank" }, { name: "Dinh Van An", company: "Dong A Bank" }],
+      [{ name: "Phạm Hồng Sơn", company: "Công ty Hải Âu" }, { name: "Pham Hong Son", company: "Cong ty Hai Au" }],
+      [{ name: "Truong Thi Hang", company: "Viet A Group" }, { name: "Trương Thị Hằng", company: "Việt Á Group" }],
+      // ß and ø, which NFKD leaves whole.
+      [{ name: "Jørgen Strauß", company: "Søndergaard ApS" }, { name: "Jorgen Strauss", company: "Sondergaard ApS" }],
+    ] as const;
+    for (const [stored, incoming] of pairs) {
+      const first = (await invokeAgentTool("create_contact", stored)) as { id: string };
+      const second = await invokeAgentTool("create_contact", { ...incoming, title: "Analyst" });
+      expect(second, `${incoming.name} @ ${incoming.company}`).toMatchObject({ id: first.id, isExisting: true });
+    }
+  });
+
+  it("still creates a new contact when the folded name or company differs (PR #597 review)", async () => {
+    const first = (await invokeAgentTool("create_contact", { name: "Đinh Văn An", company: "Đông Á Bank" })) as {
+      id: string;
+    };
+    for (const incoming of [
+      { name: "Dinh Van An", company: "Ong A Bank" },
+      { name: "Inh Van An", company: "Dong A Bank" },
+    ]) {
+      const result = (await invokeAgentTool("create_contact", incoming)) as { id: string; isExisting?: boolean };
+      expect(result.id, `${incoming.name} @ ${incoming.company}`).not.toBe(first.id);
+      expect(result.isExisting).toBeFalsy();
+    }
+  });
 });
