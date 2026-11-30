@@ -141,4 +141,34 @@ describe("exactPersonNameKey", () => {
   it("still keeps a non-Latin name whole", () => {
     expect(exactPersonNameKey(" 李明 ")).toBe("李明");
   });
+
+  it("folds Azerbaijani ə/Ə, so a re-import typed in ASCII matches", () => {
+    expect(exactPersonNameKey("Əli Həsənov")).toBe("ali hasanov");
+    expect(exactPersonNameKey("Əli Həsənov")).toBe(exactPersonNameKey("Ali Hasanov"));
+    expect(exactPersonNameKey("ƏLİ HƏSƏNOV")).toBe("ali hasanov");
+  });
+
+  it("folds the letters of other living Latin orthographies, capitals too", () => {
+    // Maltese, Sámi, the African reference alphabet (Ewe, Akan, Hausa, Fula, Lingala, Wolof),
+    // Greenlandic and Pan-Nigerian.
+    expect(exactPersonNameKey("Ħamid Ħabib")).toBe("hamid habib");
+    expect(exactPersonNameKey("Ŧomma Ŋuorra")).toBe("tomma nguorra");
+    expect(exactPersonNameKey("Ǥiellá Ʒiinná")).toBe("giella ziinna");
+    expect(exactPersonNameKey("Kɛ́ŋkɛ́ Kɔfi")).toBe("kengke kofi");
+    expect(exactPersonNameKey("ƐƆ ƁƊƘƳ")).toBe("eo bdky");
+    expect(exactPersonNameKey("Ɖoɖo Ƒiƒi Ɣaɣa Ʋaʋa")).toBe("dodo fifi gaga vava");
+    expect(exactPersonNameKey("Ɲɛlɛ Ɨnɨ Ʉʉ Ʃaʃa")).toBe("nyele ini uu shasha");
+    expect(exactPersonNameKey("ĸaali")).toBe("qaali");
+    expect(exactPersonNameKey("Ǝdǝ")).toBe("ede");
+    expect(exactPersonNameKey("Ǽsa Ǿla")).toBe("aesa ola");
+    expect(exactPersonNameKey("ɡabriel")).toBe("gabriel");
+  });
+
+  it("never drops a Latin letter it cannot fold, so the rest of the name can't collide", () => {
+    // "Ħamid" used to key as "amid"; a letter left unfolded keeps the whole name exact.
+    expect(exactPersonNameKey("Ħamid")).not.toBe(exactPersonNameKey("Amid"));
+    expect(exactPersonNameKey("ᴀmid")).not.toBe(exactPersonNameKey("mid"));
+    expect(exactPersonNameKey("ᴀmid")).toBe("ᴀmid");
+    expect(exactPersonNameKey("ǃXuun")).not.toBe(exactPersonNameKey("Xuun"));
+  });
 });
