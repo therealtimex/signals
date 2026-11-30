@@ -191,11 +191,15 @@ Agents stage `contacts.csv` or `contacts.json` under `workflow-runs/<runId>/`. B
 | `platform` | no | `upsert_contact_identity.platform` |
 | `platform_user_id` | no | `upsert_contact_identity.platformUserId` |
 | `platform_handle` | no | `upsert_contact_identity.platformHandle` |
-| `profile_url` | no | `upsert_contact_identity.avatarUrl` when `https://` |
+| `profile_url` | no | `create_contact.platformUrl` / `upsert_contact_identity.platformUrl`; a URL that looks like an image (`pbs.twimg.com`, `media.licdn.com`, `avatars.githubusercontent.com`, or a `.jpg`/`.jpeg`/`.png`/… path) is read as the avatar instead |
+| `avatar_url` | no | `create_contact.avatarUrl` / `upsert_contact_identity.avatarUrl` |
 | `identity_evidence_token` | no | `create_contact.identityEvidenceToken` / `upsert_contact_identity.identityEvidenceToken`; required for Network Snowball LinkedIn identities |
+| `provenance_kind` | no | `provenance.kind` on the row's identity (`create_contact` / `upsert_contact_identity`): `self_declared`, `agent_verified` or `inferred`; a weaker kind never replaces a stronger one already stored |
+| `provenance_source_url` | no | `provenance.sourceUrl` on the row's identity |
+| `provenance_observed_at` | no | `provenance.observedAt` on the row's identity (unix seconds) |
 | `notes` | no | `enrich_contact.notes` (fill-gaps) |
 
-**JSON:** array of objects with the same keys (camelCase aliases accepted: `platformUserId`, `platformHandle`, `profileUrl`, `identityEvidenceToken`). CSV headers are case-insensitive and accept the same camelCase aliases (`platformUserId`, `platformHandle`, `profileUrl`, `avatarUrl`, `identityEvidenceToken`, `provenanceKind`, `provenanceSourceUrl`, `provenanceObservedAt`), read as the snake_case column.
+**JSON:** array of objects with the same keys (camelCase aliases accepted: `platformUserId`, `platformHandle`, `profileUrl`, `avatarUrl`, `identityEvidenceToken`, `provenanceKind`, `provenanceSourceUrl`, `provenanceObservedAt`; or a nested `provenance` object with `kind`, `sourceUrl` and `observedAt`). CSV headers are case-insensitive and accept the same camelCase aliases, read as the snake_case column. When a CSV has both spellings of a column, the snake_case column is used and the CLI prints a warning to stderr naming the ignored alias.
 
 Dedupe before create: exact normalized `email` (any email channel, not just primary), else `(platform, platformUserId)` via `resolve_platform_claim`.
 
