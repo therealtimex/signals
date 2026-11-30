@@ -95,7 +95,8 @@ Dashboard endpoints:
 **Unconfirmed handoffs (#581).** RealTimeX sometimes cannot confirm that the terminal took the
 handoff (`SEND_MESSAGE_OUTCOME_UNKNOWN`, a relay 5xx), although the agent often has it and reports
 back minutes later. `POST` then still answers `202`, with `dispatchState: "uncertain"`, a `message`
-and a `pollPath`. The run stays `pending` and keeps its research lease and browser session.
+and a `pollPath`. The run row stays `running` (the `GET` reports it as `pending`) and keeps its
+research lease and browser session.
 
 - **Poll, do not re-POST.** A re-POST while the run is live answers `409 ENRICHMENT_IN_PROGRESS`
   with the live `workflowRunId`; it never starts a second run.
