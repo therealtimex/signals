@@ -78,7 +78,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				return usageErr(fmt.Errorf("--min-confidence only applies with --merge"))
 			}
 
-			rows, err := readContactRows(filePath, maxImportRows)
+			rows, err := readContactRows(filePath, maxImportRows, cmd.ErrOrStderr())
 			if err != nil {
 				if os.IsNotExist(err) {
 					return notFoundErr(fmt.Errorf("file not found: %s", filePath))

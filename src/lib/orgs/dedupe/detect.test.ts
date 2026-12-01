@@ -34,6 +34,22 @@ describe("findDuplicateOrgs", () => {
     expect(candidate.reason).toBe("Identical normalized name");
   });
 
+  it("matches a Vietnamese org name typed with and without diacritics", () => {
+    createOrg({ name: "Đông Á Bank", source: "test" });
+    createOrg({ name: "Dong A Bank", source: "test" });
+
+    const candidate = pairFor(["Đông Á Bank", "Dong A Bank"])!;
+    expect(candidate.tier).toBe(1);
+    expect(candidate.reason).toBe("Identical normalized name");
+  });
+
+  it("does not match a Đ org with the same name minus that letter", () => {
+    createOrg({ name: "Đông Á Bank", source: "test" });
+    createOrg({ name: "Ông A Bank", source: "test" });
+
+    expect(pairFor(["Đông Á Bank", "Ông A Bank"])).toBeUndefined();
+  });
+
   it("flags a name that contains another as a reviewable second tier", () => {
     createOrg({ name: "Andreessen Horowitz", source: "test" });
     createOrg({ name: "Andreessen Horowitz (a16z)", source: "test" });

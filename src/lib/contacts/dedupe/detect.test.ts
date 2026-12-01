@@ -165,6 +165,32 @@ describe("findDuplicateContacts", () => {
     expect(candidate.secondaryContactIds).toEqual([b.id]);
   });
 
+  it("Tier 2: matches a Vietnamese name typed with and without diacritics at the same organization", () => {
+    const org = createOrg({ name: "VNG", source: "test" });
+    const a = createContact({ name: "Đinh Văn An" });
+    const b = createContact({ name: "Dinh Van An" });
+    createContactEmployment({ contactId: a.id, orgId: org.id, source: "test" });
+    createContactEmployment({ contactId: b.id, orgId: org.id, source: "test" });
+
+    const [candidate] = findDuplicateContacts();
+    expect(candidate).toMatchObject({
+      tier: 2,
+      confidence: 0.95,
+      reason: "Identical normalized name at the same organization",
+    });
+    expect([candidate.primaryContactId, ...candidate.secondaryContactIds].sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it("Tier 2: does not match a Đ name with the same name minus that letter", () => {
+    const org = createOrg({ name: "VNG", source: "test" });
+    const a = createContact({ name: "Đinh Văn An" });
+    const b = createContact({ name: "Inh Van An" });
+    createContactEmployment({ contactId: a.id, orgId: org.id, source: "test" });
+    createContactEmployment({ contactId: b.id, orgId: org.id, source: "test" });
+
+    expect(findDuplicateContacts()).toEqual([]);
+  });
+
   it("Tier 2: does not match single-token names without organization", () => {
     createContact({ name: "Bob" });
     createContact({ name: "Bob" });

@@ -9,13 +9,14 @@
 const HONORIFICS = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "rev"]);
 const SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "phd", "md", "mba", "esq"]);
 
-/** Strip diacritics, punctuation, honorifics, and suffixes; collapse whitespace. */
+/**
+ * Strip diacritics, punctuation, honorifics, and suffixes; collapse whitespace. The Latin letters
+ * NFKD leaves whole fold first (`foldLatinLetters`: Đ → d, ø → o, ...), so "Đinh Văn An" keys as
+ * "dinh van an" rather than losing its first letter. Any other letter outside a-z is dropped.
+ */
 export function normalizePersonName(raw: string | null | undefined): string {
   if (!raw) return "";
-  const folded = raw
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
+  const folded = foldLatinLetters(raw)
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -33,8 +34,8 @@ export function normalizePersonName(raw: string | null | undefined): string {
 }
 
 /**
- * Latin letters that NFKD leaves whole, so stripping combining marks doesn't reach them and
- * `normalizePersonName` would drop them: "Đinh" would become "inh", not "dinh". Keys are lower
+ * Latin letters that NFKD leaves whole, so stripping combining marks doesn't reach them and the
+ * a-z filter would drop them: "Đinh" would become "inh", not "dinh". Keys are lower
  * case (the input is lowercased first, so Đ, Ə, Ħ ... fold too), and a letter NFKD splits into
  * one of these plus a mark (ǽ, ǿ, ǯ) folds once the mark is stripped.
  *
@@ -68,6 +69,20 @@ const UNDECOMPOSED_LATIN_PATTERN = new RegExp(`[${Object.keys(UNDECOMPOSED_LATIN
 const UNFOLDED_LATIN_LETTER = /[^\P{Script=Latin}a-z]/u;
 
 /**
+ * The one fold the name keys share: NFKD, combining marks stripped, lower case, then the letters
+ * NFKD leaves whole (`UNDECOMPOSED_LATIN`). Contact dedupe (`normalizePersonName`, so
+ * `personNameKey` and `nameSimilarity`), the import's same-name key (`exactPersonNameKey`) and
+ * the org dedupe key (`orgNameKey`) therefore agree on every letter the table folds.
+ */
+function foldLatinLetters(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter);
+}
+
+/**
  * Key for "the same name" when an import row would otherwise be created (#582). It is the
  * person-name normalization (case, accents, punctuation, honorifics and suffixes ignored), with
  * the Latin letters NFKD leaves whole folded first (Đ → d, ø → o, ß → ss, Ə → a, Ħ → h, ...),
@@ -75,15 +90,12 @@ const UNFOLDED_LATIN_LETTER = /[^\P{Script=Latin}a-z]/u;
  * still holds a Latin letter the table doesn't fold keys exactly instead (NFKC, case-folded), so
  * the letter is never dropped and "Ħamid"-style names can't collide with the rest of the name.
  * That exact form is also the fallback when the normalization leaves nothing, as it does for
- * names in a non-Latin script. Contact dedupe's keys don't fold these letters.
+ * names in a non-Latin script. Contact dedupe's keys share the fold (`foldLatinLetters`) but,
+ * being dedupe keys, drop a letter it can't fold instead of keying exactly.
  */
 export function exactPersonNameKey(raw: string | null | undefined): string {
   const exact = (raw ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-  const folded = (raw ?? "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(UNDECOMPOSED_LATIN_PATTERN, (letter) => UNDECOMPOSED_LATIN[letter] ?? letter);
+  const folded = foldLatinLetters(raw ?? "");
   if (UNFOLDED_LATIN_LETTER.test(folded)) return exact;
   return normalizePersonName(folded) || exact;
 }
@@ -120,13 +132,14 @@ const CORPORATE_SUFFIXES = new Set([
   "pvt",
 ]);
 
-/** Case-folded, suffix-stripped org key. Mirrors `orgDedupeKey` but tolerates null. */
+/**
+ * Case-folded, suffix-stripped org key for dedupe, computed on read and never stored. Accents and
+ * the Latin letters NFKD leaves whole fold through `foldLatinLetters`, as in the person keys.
+ */
 export function orgNameKey(raw: string | null | undefined): string {
   if (!raw) return "";
-  const folded = raw
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
+  // The same fold as the person keys, so "Đông Á" keys as "dong a", not "ong a".
+  const folded = foldLatinLetters(raw)
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

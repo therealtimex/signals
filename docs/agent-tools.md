@@ -54,7 +54,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `find_duplicate_contacts` | contacts | Scan for duplicate contacts. Tier 1 = shared email or platform handle, tier 2 = matching name at the same org, tier 3 = shared employment node plus overlapping interaction threads. Read-only |
 | `merge_contacts` | contacts | Merge duplicates into a surviving primary and archive each secondary with `mergedIntoContactId`. Idempotent; supports `options.dryRun` |
 | `query_analytics` | analytics | Dashboard metrics; `totalContacts` uses the same default population as `query_contacts` and the Contacts page. `goals` gives goal counts by status and each active goal's `progressPct` and `deadline` |
-| `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
+| `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `list_workflow_templates` | workflows | List startable templates |
 | `start_workflow` | workflows | Launch a template through RTX with optional config, system prompt, and fresh-thread override; standalone fallback records a failed run |
 | `dispatch_follow_on_workflow` | workflows | Cascade a completed parent run into a configured follow-on workflow |
@@ -204,7 +204,9 @@ fields are null for identities written before #571 or without provenance, which 
   `provenanceWrite` as `applied`, `kept_existing` or `not_provided`. `create_contact` returns
   `identityProvenanceWrite` (`applied` or `kept_existing`) only when `provenance` is supplied.
   `signals-pp-cli import contacts` forwards CSV columns `provenance_kind`,
-  `provenance_source_url`, `provenance_observed_at`, or a JSON `provenance` object.
+  `provenance_source_url`, `provenance_observed_at`, or a JSON `provenance` object. CSV headers
+  may also use the camelCase spellings (`provenanceKind`, `platformUserId`, `platformHandle`,
+  `profileUrl`, `avatarUrl`, `identityEvidenceToken`, ...).
 - **Reads.** Every identity in `get_contact.identities[]` and `query_contacts.contacts[].identities[]`
   carries `provenance: {kind, sourceUrl, observedAt} | null`. The contacts REST payloads expose
   the raw columns `provenanceKind`, `provenanceSourceUrl` and `provenanceObservedAt`.

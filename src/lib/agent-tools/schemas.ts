@@ -541,7 +541,7 @@ export const queryWorkflowsSchema = z.object({
     .optional()
     .describe("Exact workflow run ID. Returns that run or nothing; other filters still apply."),
   workflowType: z
-    .enum(["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate"])
+    .enum(["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate", "persona"])
     .optional(),
   status: z
     .enum(["pending", "running", "paused", "completed", "failed", "cancelled"])

@@ -7,6 +7,7 @@ import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { queryWorkflowsSchema } from "@/lib/agent-tools/schemas";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { workflowRuns } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 // #583.3: a filter on query_workflows / query_niches either narrows the answer or is refused. It is
@@ -60,6 +61,19 @@ describe("agent-tool query filters (#583)", () => {
       await expect(
         ok("query_workflows", { runId: completed.id, status: "failed" }),
       ).resolves.toMatchObject({ total: 0, runs: [] });
+    });
+
+    it("filters by every workflow type the database stores, persona runs included", async () => {
+      expect([...queryWorkflowsSchema.shape.workflowType.unwrap().options].sort()).toEqual(
+        [...workflowRuns.workflowType.enumValues].sort(),
+      );
+      runs();
+      const persona = createWorkflowRun({ workflowType: "persona", status: "completed", trigger: "template" });
+
+      const result = await ok("query_workflows", { workflowType: "persona" });
+
+      expect(result.total).toBe(1);
+      expect(result.runs).toEqual([expect.objectContaining({ id: persona.id, type: "persona" })]);
     });
 
     it("still lists every run without filters", async () => {
@@ -137,6 +151,14 @@ describe("agent-tool query filters (#583)", () => {
       ["đinh", "Đinh family office"],
       ["ĐINH", "đinh family office"],
       ["cafe\u0301", "Café owners"],
+      // JS lowercases İ (U+0130) to i + U+0307, which "istanbul" never matched (#C5).
+      ["istanbul", "İstanbul founders"],
+      ["İSTANBUL", "istanbul founders"],
+      ["I\u0307stanbul", "Istanbul founders"],
+      ["İstanbul", "i\u0307stanbul founders"],
+      // The ʻokina (U+02BB) is dropped, so a search typed without it still finds the name.
+      ["hawaii", "Hawaiʻi builders"],
+      ["hawaiʻi", "Hawaii builders"],
     ])("matches search %j against %j case-insensitively", async (search, name) => {
       niches();
       const wanted = upsertNiche({ name, scope: "shared" });
@@ -145,6 +167,26 @@ describe("agent-tool query filters (#583)", () => {
 
       expect(result.total).toBe(1);
       expect(result.niches).toEqual([expect.objectContaining({ id: wanted.id })]);
+    });
+
+    // Folding drops the ʻokina, so a search of only ʻokina (and spaces) folds to nothing. It must
+    // match nothing, not every niche (PR #597 review). An empty or blank search is still no filter.
+    it.each(["\u02bb", "\u02bb\u02bb", "\u02bb \u02bb", " \u02bb "])("matches nothing for search %j, which folds to blank", async (search) => {
+      niches();
+      upsertNiche({ name: "Hawaiʻi builders", scope: "shared" });
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(0);
+      expect(result.niches).toEqual([]);
+    });
+
+    it.each(["", "   "])("does not filter for an empty or blank search %j", async (search) => {
+      niches();
+
+      const result = await ok("query_niches", { search });
+
+      expect(result.total).toBe(2);
     });
 
     // search is a literal substring: LIKE's wildcards and the escape character match themselves.

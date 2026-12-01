@@ -27,7 +27,7 @@ import {
   type EmploymentInput,
 } from "@/lib/db/queries/contact-employment-writes";
 import { attachContactDtos, getContactDtoById } from "@/lib/db/queries/contact-read-model";
-import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
+import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/dedupe/normalize";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 export { isContactArchived } from "@/lib/db/contact-archive";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
@@ -220,18 +220,59 @@ function recalcEnrichment(contactId: string): void {
   recalcContactEnrichment(contactId);
 }
 
-// exactPersonNameKey is pure, and a cohort import asks for one name per row, which would
-// normalize every contact's name again each time. Bounded: cleared when it grows past the cap.
+// The name keys are pure, and a cohort import asks for one name per row, which would normalize
+// every contact's (or org's) name again each time. Bounded: cleared when it grows past the cap.
 const NAME_KEY_MEMO_CAP = 50_000;
-const nameKeyMemo = new Map<string, string>();
-function memoizedExactPersonNameKey(name: string): string {
-  let key = nameKeyMemo.get(name);
-  if (key === undefined) {
-    if (nameKeyMemo.size >= NAME_KEY_MEMO_CAP) nameKeyMemo.clear();
-    key = exactPersonNameKey(name);
-    nameKeyMemo.set(name, key);
+function memoizeNameKey(keyOf: (name: string) => string): (name: string) => string {
+  const memo = new Map<string, string>();
+  return (name) => {
+    let key = memo.get(name);
+    if (key === undefined) {
+      if (memo.size >= NAME_KEY_MEMO_CAP) memo.clear();
+      key = keyOf(name);
+      memo.set(name, key);
+    }
+    return key;
+  };
+}
+const memoizedExactPersonNameKey = memoizeNameKey(exactPersonNameKey);
+const memoizedOrgNameKey = memoizeNameKey(orgNameKey);
+
+/**
+ * Contacts currently employed at an org whose `orgNameKey` is `companyKey`, with `personNameKey`
+ * `personKey`: `create_contact`'s name + company reuse. The keys fold what SQLite's `LIKE` can't
+ * (accents, Đ, ß, ø, ...), so the lookup starts from the company: one pass over the org names (id
+ * and name only, keys memoized), then those orgs' current employments through `idx_employment_org`,
+ * then the employees' names by primary key. It never reads the whole contacts table.
+ */
+export function listContactIdsByNameAndCompanyKey(personKey: string, companyKey: string): string[] {
+  if (!personKey || !companyKey) return [];
+  const orgIds: string[] = [];
+  for (const org of db.select({ id: orgs.id, name: orgs.name }).from(orgs).all()) {
+    if (memoizedOrgNameKey(org.name) === companyKey) orgIds.push(org.id);
   }
-  return key;
+  if (orgIds.length === 0) return [];
+  const employeeIds = [
+    ...new Set(
+      db
+        .select({ contactId: contactEmployments.contactId })
+        .from(contactEmployments)
+        .where(and(inArray(contactEmployments.orgId, orgIds), eq(contactEmployments.isCurrent, true)))
+        .all()
+        .map((row) => row.contactId),
+    ),
+  ];
+  if (employeeIds.length === 0) return [];
+  const matches: string[] = [];
+  const employees = db
+    .select({ id: contacts.id, name: contacts.name })
+    .from(contacts)
+    .where(inArray(contacts.id, employeeIds))
+    .all();
+  for (const contact of employees) {
+    if (personNameKey(contact.name) === personKey) matches.push(contact.id);
+  }
+  return matches;
 }
 
 export function listContacts(opts?: {

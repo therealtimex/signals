@@ -40,6 +40,51 @@ describe("personNameKey", () => {
   it("separates genuinely different names", () => {
     expect(personNameKey("Jim Fan")).not.toBe(personNameKey("Jim Chen"));
   });
+
+  it("folds Đ/đ to d like the import key, so a name typed without diacritics matches", () => {
+    expect(normalizePersonName("Đinh Văn An")).toBe("dinh van an");
+    expect(personNameKey("Dinh Van An")).toBe(personNameKey("Đinh Văn An"));
+    expect(personNameKey("DINH VAN AN")).toBe(personNameKey("đinh văn an"));
+    expect(personNameKey("Nguyễn Thị Ưng Ơn")).toBe(personNameKey("Nguyen Thi Ung On"));
+    expect(personNameKey("Trần Đức Thắng")).toBe(personNameKey("Thang Tran Duc"));
+    expect(personNameKey("Đỗ Hùng")).toBe(personNameKey("Do Hung"));
+  });
+
+  it("keeps the d, so a Đ name no longer collides with the name minus that letter", () => {
+    // Before the fold, "Đinh Văn An" keyed as "an inh van", the same as "Inh Van An".
+    expect(personNameKey("Đinh Văn An")).not.toBe(personNameKey("Inh Van An"));
+    expect(personNameKey("Đào Minh")).not.toBe(personNameKey("Ao Minh"));
+    expect(personNameKey("Đinh Văn An")).not.toBe(personNameKey("Dinh Van Anh"));
+  });
+
+  it("folds the Latin letters of a mixed-script name and still drops the other script", () => {
+    expect(personNameKey("Đinh Văn An 丁文安")).toBe(personNameKey("Dinh Van An"));
+    expect(personNameKey("Øyvind Ødegård")).toBe(personNameKey("Oyvind Odegard"));
+    expect(personNameKey("丁文安")).toBe("");
+  });
+
+  it("agrees with exactPersonNameKey on every name the import key folds", () => {
+    for (const name of ["Đinh Văn An", "Nguyễn Thị Ưng Ơn", "Əli Həsənov", "Łukasz Żółw", "Ħamrun Ŋaro"]) {
+      expect(normalizePersonName(name)).toBe(exactPersonNameKey(name));
+    }
+  });
+});
+
+describe("the ʻokina (U+02BB)", () => {
+  // Like an apostrophe, it separates the parts of the name in both keys, so "Kaʻiulani" still
+  // matches the usual ASCII spelling "Ka'iulani" (and ‘ ’ ʼ). Only the search fold drops it.
+  it("keys the same as an apostrophe in both name keys", () => {
+    for (const spelling of ["Ka'iulani Lee", "Ka\u2018iulani Lee", "Ka\u2019iulani Lee", "Ka\u02bciulani Lee"]) {
+      expect(personNameKey("Kaʻiulani Lee")).toBe(personNameKey(spelling));
+      expect(exactPersonNameKey("Kaʻiulani Lee")).toBe(exactPersonNameKey(spelling));
+    }
+  });
+});
+
+describe("nameSimilarity with Vietnamese names", () => {
+  it("scores Đinh Văn An and Dinh Van An as the same name", () => {
+    expect(nameSimilarity("Đinh Văn An", "Dinh Van An")).toBe(1);
+  });
 });
 
 describe("orgNameKey", () => {
@@ -69,6 +114,20 @@ describe("orgNameKey", () => {
 
   it("returns empty for missing names", () => {
     expect(orgNameKey(undefined)).toBe("");
+  });
+
+  it("folds Đ and the other undecomposed Latin letters like the person keys", () => {
+    expect(orgNameKey("Đông Á")).toBe("dong a");
+    expect(orgNameKey("Đông Á Bank")).toBe(orgNameKey("Dong A Bank"));
+    expect(orgNameKey("ĐẠI VIỆT GROUP")).toBe(orgNameKey("Dai Viet Group"));
+    expect(orgNameKey("Strauß GmbH")).toBe(orgNameKey("Strauss"));
+    expect(orgNameKey("Øresund Labs")).toBe(orgNameKey("Oresund Labs"));
+  });
+
+  it("keeps the d, so a Đ org no longer collides with the name minus that letter", () => {
+    // Before the fold, "Đông Á" keyed as "ong a", the same as "Ông A".
+    expect(orgNameKey("Đông Á")).not.toBe(orgNameKey("Ông A"));
+    expect(orgNameKey("Đất Xanh")).not.toBe(orgNameKey("Ất Xanh"));
   });
 });
 

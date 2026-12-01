@@ -1,4 +1,11 @@
-import { listContacts, getContactById, createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import {
+  listContacts,
+  listContactIdsByNameAndCompanyKey,
+  getContactById,
+  createContact,
+  updateContact,
+  recalcEnrichment,
+} from "@/lib/db/queries/contacts";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
@@ -603,21 +610,16 @@ function findMatchingExistingContact(
     }
   }
 
-  // 3. By exact normalized name + company
+  // 3. By normalized name + company. The keys fold accents, Đ, ß, ø ..., which a SQL LIKE on the
+  // name can't, so the candidates come from the company's current employees. The query already
+  // matched the name key and a current job at the company, any current job and not only the one
+  // `company` shows, so it is the only check here. listContacts orders the matches the same way
+  // as before (self first, then newest), and the first one that is not archived wins.
   if (input.name && input.company) {
-    const normName = personNameKey(input.name);
-    const normCompany = orgNameKey(input.company);
-    if (normName && normCompany) {
-      const candidates = listContacts({ search: input.name, pageSize: 50 });
-      for (const cand of candidates.data) {
-        if (isContactArchived(cand)) continue;
-        if (personNameKey(cand.name) === normName) {
-          const candCompany = cand.company || cand.currentEmployment?.orgName;
-          if (candCompany && orgNameKey(candCompany) === normCompany) {
-            return getContactById(cand.id);
-          }
-        }
-      }
+    const ids = listContactIdsByNameAndCompanyKey(personNameKey(input.name), orgNameKey(input.company));
+    if (ids.length > 0) {
+      const match = listContacts({ ids, pageSize: ids.length }).data.find((cand) => !isContactArchived(cand));
+      if (match) return getContactById(match.id);
     }
   }
 

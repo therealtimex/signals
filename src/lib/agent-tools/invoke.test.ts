@@ -10,7 +10,7 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { createOrgIdentity } from "@/lib/db/queries/org-identities";
 import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
-import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { resetCoreTables } from "@/test/db";
 
 describe("agent-tools registry", () => {
@@ -739,5 +739,79 @@ describe("invokeAgentTool", () => {
     expect(contact).toMatchObject({
       title: "AI Safety Lead",
     });
+  });
+
+  it("reuses the contact when the name and company differ only in letters the name keys fold (PR #597 review)", async () => {
+    const pairs = [
+      // Đ and Vietnamese marks (ă, ơ, ư) on both the person and the company, each way round.
+      [{ name: "Đinh Văn An", company: "Đông Á Bank" }, { name: "Dinh Van An", company: "Dong A Bank" }],
+      [{ name: "Phạm Hồng Sơn", company: "Công ty Hải Âu" }, { name: "Pham Hong Son", company: "Cong ty Hai Au" }],
+      [{ name: "Truong Thi Hang", company: "Viet A Group" }, { name: "Trương Thị Hằng", company: "Việt Á Group" }],
+      // ß and ø, which NFKD leaves whole.
+      [{ name: "Jørgen Strauß", company: "Søndergaard ApS" }, { name: "Jorgen Strauss", company: "Sondergaard ApS" }],
+    ] as const;
+    for (const [stored, incoming] of pairs) {
+      const first = (await invokeAgentTool("create_contact", stored)) as { id: string };
+      const second = await invokeAgentTool("create_contact", { ...incoming, title: "Analyst" });
+      expect(second, `${incoming.name} @ ${incoming.company}`).toMatchObject({ id: first.id, isExisting: true });
+    }
+  });
+
+  it("still creates a new contact when the folded name or company differs (PR #597 review)", async () => {
+    const first = (await invokeAgentTool("create_contact", { name: "Đinh Văn An", company: "Đông Á Bank" })) as {
+      id: string;
+    };
+    for (const incoming of [
+      { name: "Dinh Van An", company: "Ong A Bank" },
+      { name: "Inh Van An", company: "Dong A Bank" },
+    ]) {
+      const result = (await invokeAgentTool("create_contact", incoming)) as { id: string; isExisting?: boolean };
+      expect(result.id, `${incoming.name} @ ${incoming.company}`).not.toBe(first.id);
+      expect(result.isExisting).toBeFalsy();
+    }
+  });
+
+  /** `Đinh Văn An`, currently at `Đông Á Bank` (the selected job, started later) and at `Công ty Hải Âu` as set. */
+  function contactWithTwoJobs(secondJob: { isCurrent: boolean }) {
+    const contact = createContact({ name: "Đinh Văn An" });
+    const bank = createOrg({ name: "Đông Á Bank", source: "test" });
+    const haiAu = createOrg({ name: "Công ty Hải Âu", source: "test" });
+    createContactEmployment({ contactId: contact.id, orgId: bank.id, startedAt: 1_700_000_000, isCurrent: true, source: "test" });
+    createContactEmployment({
+      contactId: contact.id,
+      orgId: haiAu.id,
+      startedAt: 1_600_000_000,
+      endedAt: secondJob.isCurrent ? null : 1_650_000_000,
+      isCurrent: secondJob.isCurrent,
+      source: "test",
+    });
+    expect(getContactById(contact.id)?.company).toBe("Đông Á Bank");
+    return contact;
+  }
+
+  it("reuses a contact whose current job at the company is not its selected employment (PR #597 review)", async () => {
+    const contact = contactWithTwoJobs({ isCurrent: true });
+    const result = await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" });
+    expect(result).toMatchObject({ id: contact.id, isExisting: true });
+  });
+
+  it("does not reuse a contact for a past job at the company, or an archived contact (PR #597 review)", async () => {
+    const pastJob = contactWithTwoJobs({ isCurrent: false });
+    const fromPastJob = (await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" })) as {
+      id: string;
+      isExisting?: boolean;
+    };
+    expect(fromPastJob.id).not.toBe(pastJob.id);
+    expect(fromPastJob.isExisting).toBeFalsy();
+
+    resetCoreTables();
+    const archived = contactWithTwoJobs({ isCurrent: true });
+    archiveContact(archived.id, "test");
+    const fromArchived = (await invokeAgentTool("create_contact", { name: "Dinh Van An", company: "Cong ty Hai Au" })) as {
+      id: string;
+      isExisting?: boolean;
+    };
+    expect(fromArchived.id).not.toBe(archived.id);
+    expect(fromArchived.isExisting).toBeFalsy();
   });
 });

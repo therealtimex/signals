@@ -154,6 +154,17 @@ describe("events", () => {
       expect(listEvents({ search: "MASON" }).data.map((e) => e.id)).toEqual([event.id]);
     });
 
+    it("matches nothing for a search that folds to blank, and filters nothing for a blank one (PR #597 review)", () => {
+      upsertEvent({ name: "Hawaiʻi Builders Day", venue: "Honolulu Hall" });
+      upsertEvent({ name: "Other Meetup" });
+      for (const search of ["\u02bb", "\u02bb\u02bb", "\u02bb \u02bb", " \u02bb "]) {
+        expect(listEvents({ search }), JSON.stringify(search)).toEqual({ data: [], total: 0 });
+      }
+      for (const search of ["", "   "]) {
+        expect(listEvents({ search }).total, JSON.stringify(search)).toBe(2);
+      }
+    });
+
     it("counts members per role and lists organizers from organized edges", () => {
       const event = upsertEvent({ name: "Summit" }).event;
       const ann = createContact({ name: "Ann" });
