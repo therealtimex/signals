@@ -11,8 +11,11 @@ import { describe, expect, it } from "vitest";
  * `datetime.UTC` (3.11+), and every scout run died at start.
  *
  * Two layers, because CI's ubuntu runner has no 3.9:
- *  - always: parse each source with the 3.9 grammar, and reject the newer
- *    standard-library names and runtime unions that the grammar can't see;
+ *  - always: parse each source with the 3.9 grammar, and reject what the
+ *    grammar can't see: newer standard-library names (through module aliases
+ *    too, so dt.UTC is datetime.UTC), and runtime unions with None or of
+ *    builtin and typing types (int | str, list[int] | None). A union of the
+ *    scout's own classes is left to the 3.9 run;
  *  - when a 3.9 interpreter exists (SIGNALS_MIN_PYTHON, else /usr/bin/python3
  *    if it is 3.9): run resolve.py's self-test and compile every inline
  *    snippet under it.
@@ -93,6 +96,10 @@ for name in ("TypeAlias", "ParamSpec", "Concatenate", "TypeGuard", "Self",
 NEWER_MODULES = {"tomllib": "3.11"}
 NEWER_BUILTINS = {"ExceptionGroup": "3.11", "BaseExceptionGroup": "3.11",
                   "aiter": "3.10", "anext": "3.10", "EncodingWarning": "3.10"}
+BUILTIN_TYPES = {"int", "str", "float", "complex", "bool", "bytes", "bytearray",
+                 "memoryview", "list", "dict", "set", "frozenset", "tuple", "type",
+                 "object", "range", "slice"}
+TYPING_MODULES = {"typing", "typing_extensions", "collections.abc"}
 
 def problems(name, source):
     try:
@@ -112,6 +119,37 @@ def problems(name, source):
             found.append(node.returns)
         for annotation in found:
             annotation_ids.update(id(child) for child in ast.walk(annotation))
+    # Local name -> the module it stands for: import X as Y, import a.b as c, from a import b as c.
+    modules = {}
+    # Names bound by from typing import X (as Y).
+    typing_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    modules[alias.asname] = alias.name
+                else:
+                    modules[alias.name.split(".")[0]] = alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                modules[alias.asname or alias.name] = node.module + "." + alias.name
+                if node.module in TYPING_MODULES:
+                    typing_names.add(alias.asname or alias.name)
+    def module_of(name):
+        return modules.get(name, name)
+    def is_type(node):
+        """A builtin type, a typing name, None, a subscript of one, or a | of them."""
+        if isinstance(node, ast.Constant):
+            return node.value is None
+        if isinstance(node, ast.Name):
+            return node.id in BUILTIN_TYPES or node.id in typing_names
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            return module_of(node.value.id) in TYPING_MODULES
+        if isinstance(node, ast.Subscript):
+            return is_type(node.value)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return is_type(node.left) and is_type(node.right)
+        return False
     out = []
     def flag(node, what, version):
         out.append("line %s: %s needs Python %s" % (getattr(node, "lineno", "?"), what, version))
@@ -128,9 +166,10 @@ def problems(name, source):
                 if version:
                     flag(node, "%s.%s" % (node.module, alias.name), version)
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            version = NEWER.get((node.value.id, node.attr))
+            module = module_of(node.value.id)
+            version = NEWER.get((module, node.attr))
             if version:
-                flag(node, "%s.%s" % (node.value.id, node.attr), version)
+                flag(node, "%s.%s" % (module, node.attr), version)
         elif isinstance(node, ast.Name) and node.id in NEWER_BUILTINS:
             flag(node, node.id, NEWER_BUILTINS[node.id])
         elif isinstance(node, ast.Call):
@@ -150,6 +189,8 @@ def problems(name, source):
                     isinstance(side, ast.Constant) and side.value is None
                     for side in (node.left, node.right)):
                 flag(node, "a runtime X | None union", "3.10")
+            elif not in_annotation and is_type(node.left) and is_type(node.right):
+                flag(node, "a runtime union of types", "3.10")
     return out
 
 result = []
