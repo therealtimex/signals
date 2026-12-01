@@ -170,3 +170,32 @@ describe("runMigrations runs migrations with foreign keys off, and rolls back ne
     after.close();
   });
 });
+
+describe("every shipped version upgrades straight to the latest in one runMigrations call", () => {
+  const chainDir = join(work, "every-start-chain");
+
+  // An install at version S takes every migration after it in one drizzle transaction.
+  it.each(entries.slice(0, -1).map((entry) => [entry.tag, entry.idx] as const))("from %s", (tag, idx) => {
+    runMigrationsThrough(chainDir, work, idx);
+    const dir = join(work, `from-${tag}`);
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(join(chainDir, "data.db"), join(dir, "data.db"));
+    const sqlite = open(dir);
+    seedEveryTable(sqlite);
+    const before = rowCounts(sqlite);
+    sqlite.close();
+
+    runMigrationsThrough(dir, work, lastIdx);
+
+    const upgraded = open(dir);
+    const violations = foreignKeyViolations(upgraded);
+    const after = rowCounts(upgraded);
+    upgraded.close();
+    rmSync(dir, { recursive: true, force: true });
+    expect(violations, `${tag} -> latest leaves no dangling foreign key`).toEqual([]);
+    const changed = Object.keys(before)
+      .filter((table) => table in after && after[table] !== before[table])
+      .map((table) => `${table} ${before[table]} -> ${after[table]}`);
+    expect(changed, `${tag} -> latest keeps the row count of every table that still exists`).toEqual([]);
+  });
+});
