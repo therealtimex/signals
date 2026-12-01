@@ -97,7 +97,7 @@ jobs:
       - name: signals-pp-cli Go unit tests
         run: npm run test:signals-pp-cli-go
 
-      # Only runs for real once a binary exists — it self-skips otherwise.
+      # Drives the binary the build step made; without one it fails here, since CI is set.
       - name: signals-pp-cli golden tests
         run: npm run test:signals-pp-cli
 

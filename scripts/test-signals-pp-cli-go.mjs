@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run signals-pp-cli's Go unit tests: the hand-written tests in tools/signals-pp-cli/transcendence/
 // and the generated module's own. Nothing ran them before: build:signals-pp-cli vets and builds,
-// and test:signals-pp-cli drives the binary from Node, so a broken Go test merged green.
+// and test:signals-pp-cli drives the binary from Node, so a broken Go test could merge green.
 //
 // The transcendence files only compile inside the generated module, so this tests the module
 // build:signals-pp-cli generated (tools/signals-pp-cli/source), after copying the current
@@ -124,7 +124,8 @@ function main() {
     maxBuffer: 256 * 1024 * 1024,
   });
   if (result.error) throw result.error;
-  // go test writes build errors to stderr and test output into the JSON stream; show both.
+  // With -json, go test (Go 1.24+) reports compiler errors as "build-output" events and test output
+  // as "output" events, both in the JSON stream; show both. Anything left on stderr is shown below.
   for (const line of result.stdout.split("\n")) {
     if (!line.startsWith("{")) {
       if (line.trim()) console.log(line);
@@ -132,7 +133,9 @@ function main() {
     }
     try {
       const event = JSON.parse(line);
-      if (event.Action === "output" && event.Output) process.stdout.write(event.Output);
+      if ((event.Action === "output" || event.Action === "build-output") && event.Output) {
+        process.stdout.write(event.Output);
+      }
     } catch {
       console.log(line);
     }
