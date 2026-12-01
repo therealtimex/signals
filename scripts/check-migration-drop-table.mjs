@@ -22,12 +22,13 @@ export const SHIPPED_DROP_TABLE_MIGRATIONS = {
 
 export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;
 
-/** SQL with `--` comments and quoted strings removed, so only statements are searched. */
+/**
+ * SQL with quoted strings and `--` and `/* *\/` comments removed, so only statements are searched.
+ * One left-to-right pass, so whichever starts first wins: an apostrophe inside a comment doesn't
+ * open a string, and `--` inside a string doesn't open a comment.
+ */
 function statementsOnly(sql) {
-  return sql
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/--[^\n]*/g, "")
-    .replace(/\/\*[\s\S]*?\*\//g, "");
+  return sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
 }
 
 /** The migration files in `dir` that drop a table without being shipped or marked safe. */
