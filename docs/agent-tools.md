@@ -52,7 +52,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `score_contact_fit` | contacts | Batch-write ICP fit (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`) for up to 200 contacts, with a result per row |
 | `archive_contact` | contacts | Archive with reason |
 | `find_duplicate_contacts` | contacts | Scan for duplicate contacts. Tier 1 = shared email or platform handle, tier 2 = matching name at the same org, tier 3 = shared employment node plus overlapping interaction threads. Read-only |
-| `merge_contacts` | contacts | Merge duplicates into a surviving primary and archive each secondary with `mergedIntoContactId`. Idempotent; supports `options.dryRun` |
+| `merge_contacts` | contacts | Merge duplicates into a surviving primary and archive each secondary with `mergedIntoContactId`. Idempotent; supports `options.dryRun`. Every row that refers to a secondary moves to the primary (see "Merges and archives"); the result's `moved` and `dropped` count rows per table, such as `contactChannels`, `contactEmailCandidates` or `mediaAttachments`, and name a table only when it has rows |
 | `query_analytics` | analytics | Dashboard metrics; `totalContacts` uses the same default population as `query_contacts` and the Contacts page. `goals` gives goal counts by status and each active goal's `progressPct` and `deadline` |
 | `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `list_workflow_templates` | workflows | List startable templates |
@@ -406,7 +406,15 @@ was added. There's no agent-tool for removing aliases yet.
   (`shared`), so `query_graph` and `query_goals.eventIds` can show that event's id, never its
   name or fields; pass `scope: "local_only"` to keep the link private (the CLI import does).
 - **Merges and archives.** Merging contacts or orgs moves their event roles to the survivor (an
-  exact duplicate role is dropped). Archiving a contact deletes all its edges, event roles
+  exact duplicate role is dropped). It moves every other row that refers to the merged-away
+  record too, in one transaction: for a contact, also its email candidates, the org activities
+  and orgs (as owner) that name it, the snowball candidates promoted to it, its persona jobs and
+  its media attachments; for an org, also the snowball candidates promoted to it, its embeddings
+  and its media attachments. Where both records hold the same row, the survivor keeps one: its
+  own, except that an email candidate the secondary verified or found invalid replaces the
+  survivor's unverified guess for that address; its own avatar; its own embedding of the same
+  kind and model. `merge_contacts` and `merge_orgs` report these as `moved` and `dropped`.
+  Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
   included, as it does niche memberships; unarchiving does not restore them.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
   edge for every created or matched row (default `registered_for`).
