@@ -407,8 +407,8 @@ was added. There's no agent-tool for removing aliases yet.
   name or fields; pass `scope: "local_only"` to keep the link private (the CLI import does).
 - **Merges and archives.** Merging contacts or orgs moves their event roles to the survivor (an
   exact duplicate role is dropped). It moves every other row that refers to the merged-away
-  record too, in one transaction, except a contact's persona jobs: for a contact, also its email
-  candidates, the org activities and orgs (as owner) that name it, the snowball candidates
+  record too, in one transaction (a contact's persona jobs stay, see below); for a contact, also
+  its email candidates, the org activities and orgs (as owner) that name it, the snowball candidates
   promoted to it and its media attachments; for an org, also the snowball candidates promoted to
   it, its embeddings and its media attachments. Where both records hold the same row, the survivor keeps one: its
   own, except that an email candidate the secondary verified or found invalid replaces the
