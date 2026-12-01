@@ -12,6 +12,7 @@ import {
   markPersonaJobCompleted,
   markPersonaJobFailed,
   recordPersonaJobValidationFailure,
+  refusePersonaJobPersist,
 } from "@/lib/db/queries/persona-jobs";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { updateWorkflowRun } from "@/lib/db/queries/workflows";
@@ -278,6 +279,9 @@ export async function handleCompletePersonaJob(
   let completed: NonNullable<ReturnType<typeof markPersonaJobCompleted>>;
   try {
     const saved = db.transaction((tx) => {
+      // A merge can run between the claim and this write; see `refusePersonaJobPersist`.
+      const refusedStatus = refusePersonaJobPersist(claimedJob.id, tx);
+      if (refusedStatus) return { refused: true as const, status: refusedStatus };
       const persona = persistPersonaSynthesisRecord(
         {
           contactId: claimedJob.contactId,
@@ -308,8 +312,9 @@ export async function handleCompletePersonaJob(
       if (!completePersonaJobWorkflow(finished, { model: qualifiedModel }, tx)) {
         throw new Error(`Workflow run not found for persona job: ${finished.id}`);
       }
-      return { persona, completed: finished };
+      return { refused: false as const, persona, completed: finished };
     });
+    if (saved.refused) return inactiveJobResponse(claimedJob.id, saved.status);
     persisted = saved.persona;
     completed = saved.completed;
   } catch (error) {
