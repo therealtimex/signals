@@ -7,7 +7,7 @@
 // (`__new_<table>`, copy, DROP TABLE, rename) in 0021 deletes media_assets' children on a database
 // that has any.
 //
-// A new migration with DROP TABLE must carry, in a SQL comment:
+// A new migration with DROP TABLE must carry, in a SQL comment on its own line:
 //   -- signals-migration: drop-table-safe <why: e.g. no table references it, or runMigrations
 //      runs with foreign keys off and the upgrade test covers this table's children>
 // migration-upgrade-safety.test.ts still upgrades a seeded copy through every migration.
@@ -23,23 +23,33 @@ export const SHIPPED_DROP_TABLE_MIGRATIONS = {
 
 export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;
 
+/** Strings, backtick and double-quoted identifiers, and `--` and `/* *\/` comments. */
+const QUOTED_OR_COMMENT = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
 /**
- * SQL with quoted strings and `--` and `/* *\/` comments removed, so only statements are searched.
- * One left-to-right pass, so whichever starts first wins: an apostrophe inside a comment doesn't
- * open a string, and `--` inside a string doesn't open a comment.
+ * Splits SQL into its statements, with every string, quoted identifier and comment removed, and
+ * the `--` comments that stand on their own line. One left-to-right pass, so whichever starts
+ * first wins: an apostrophe inside a comment or an identifier doesn't open a string, `--` inside a
+ * string or an identifier doesn't open a comment, and a marker inside a string isn't a comment.
  */
-function statementsOnly(sql) {
-  return sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+function scan(sql) {
+  const lineComments = [];
+  const statements = sql.replace(QUOTED_OR_COMMENT, (token, offset) => {
+    const lineStart = sql.lastIndexOf("\n", offset - 1) + 1;
+    if (token.startsWith("--") && /^[ \t]*$/.test(sql.slice(lineStart, offset))) lineComments.push(token);
+    return " ";
+  });
+  return { statements, lineComments: lineComments.join("\n") };
 }
 
 /** The migration files in `dir` that drop a table without being shipped or marked safe. */
 export function findUnmarkedDropTables(dir) {
   const problems = [];
   for (const file of readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()) {
-    const sql = readFileSync(join(dir, file), "utf8");
-    if (!/\bDROP\s+TABLE\b/i.test(statementsOnly(sql))) continue;
+    const { statements, lineComments } = scan(readFileSync(join(dir, file), "utf8"));
+    if (!/\bDROP\s+TABLE\b/i.test(statements)) continue;
     if (Object.hasOwn(SHIPPED_DROP_TABLE_MIGRATIONS, file)) continue;
-    if (DROP_TABLE_MARKER.test(sql)) continue;
+    if (DROP_TABLE_MARKER.test(lineComments)) continue;
     problems.push(file);
   }
   return problems;
