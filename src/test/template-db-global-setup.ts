@@ -12,9 +12,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import type { TestProject } from "vitest/node";
+import { migrateWithForeignKeysOff } from "../lib/db/migrate-foreign-keys-off";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -26,16 +25,23 @@ declare module "vitest" {
 export const MIGRATIONS_DIR = fileURLToPath(new URL("../lib/db/migrations", import.meta.url));
 
 /**
- * A fresh database at `dbPath` with every migration applied, in WAL mode like `migrate.ts`'s. It uses
- * drizzle's migrate with foreign keys on, not migrateWithForeignKeysOff: on an empty database the two
- * are the same (no rows to keep, and the guard skips a new database). template-db.test.ts checks it.
+ * Marks the run's template in the database header (`PRAGMA application_id`, which Signals doesn't
+ * use), so template-db.test.ts can tell a copy of it from a database migrated from zero.
+ */
+export const TEMPLATE_DB_APPLICATION_ID = 0x5347_5444; // "SGTD"
+
+/**
+ * A fresh database at `dbPath` with every migration applied the way `migrate.ts` applies them
+ * (WAL, then migrateWithForeignKeysOff), and TEMPLATE_DB_APPLICATION_ID in its header.
+ * template-db.test.ts checks it against runMigrations.
  */
 export function buildTemplateDb(dbPath: string, migrationsFolder = MIGRATIONS_DIR): void {
   const sqlite = new Database(dbPath);
   try {
     sqlite.pragma("journal_mode = WAL");
     sqlite.pragma("foreign_keys = ON");
-    migrate(drizzle(sqlite), { migrationsFolder });
+    migrateWithForeignKeysOff(sqlite, migrationsFolder);
+    sqlite.pragma(`application_id = ${TEMPLATE_DB_APPLICATION_ID}`);
     sqlite.pragma("wal_checkpoint(TRUNCATE)");
   } finally {
     sqlite.close();

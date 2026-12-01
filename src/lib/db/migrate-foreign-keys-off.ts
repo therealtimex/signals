@@ -1,25 +1,22 @@
 import type Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { readFileSync } from "fs";
 import { join } from "path";
 
-const MIGRATION_FK_GUARD_FUNCTION = "signals_migration_fk_guard";
-const GUARD_TRIGGER = "signals_migration_fk_guard";
-const BASELINE_TABLE = "signals_migration_fk_baseline";
+const MIGRATIONS_TABLE = "__drizzle_migrations";
 
 /**
- * Apply the pending migrations in `migrationsFolder` with drizzle's migrator, foreign keys OFF.
+ * Apply the pending migrations in `migrationsFolder`, foreign keys OFF, in one transaction.
  *
- * drizzle runs every pending migration in one transaction, where a migration's own
+ * drizzle's migrator runs every pending migration in one transaction, where a migration's own
  * `PRAGMA foreign_keys=OFF` does nothing. With foreign keys ON, drizzle-kit's table rebuild
  * (`__new_<table>`, copy, DROP TABLE, rename) then deletes every ON DELETE CASCADE child row:
- * 0021 deletes media_attachments that way on a database that has them. The pragma only works outside a transaction, so it is
- * set here, before the migrator's BEGIN, and back ON afterwards.
+ * 0021 deletes media_attachments that way on a database that has them. The pragma only works
+ * outside a transaction, so it is set here, before BEGIN, and back ON afterwards.
  *
- * In place of the checks that turns off, each pending migration must leave no new foreign key
- * pointing at a missing row (see guardForeignKeys); one that does rolls back every pending migration
- * and this throws, naming the migration and the child -> parent tables.
+ * In place of the checks that turns off, each migration must leave no dangling reference that the
+ * database didn't have before the upgrade (see danglingReferences). One that does rolls back every
+ * pending migration, and this throws, naming the migration and the child -> parent tables.
  */
 export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsFolder: string): void {
   if (sqlite.inTransaction) throw new Error("migrateWithForeignKeysOff: the connection is inside a transaction");
@@ -28,70 +25,121 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
     throw new Error("migrateWithForeignKeysOff: could not turn foreign keys off before migrating");
   }
   try {
-    const guard = guardForeignKeys(sqlite, migrationsFolder);
-    try {
-      migrate(drizzle(sqlite), { migrationsFolder });
-    } catch (error) {
-      throw guard.failure ?? error;
-    } finally {
-      sqlite.exec(`DROP TRIGGER IF EXISTS temp.${GUARD_TRIGGER}; DROP TABLE IF EXISTS temp.${BASELINE_TABLE};`);
-    }
+    applyPendingMigrations(sqlite, migrationsFolder);
   } finally {
     sqlite.pragma("foreign_keys = ON");
   }
 }
 
 /**
- * When an existing database has pending migrations, check after each one, inside drizzle's
- * transaction, that it added no foreign-key violation. drizzle records each migration with an
- * INSERT into `__drizzle_migrations` right after its statements. A TEMP trigger on that INSERT
- * compares `pragma_foreign_key_check`, per child and parent table, with the counts taken before
- * migrating, and passes any increase to a function that throws; the INSERT fails, and drizzle
- * rolls every pending migration back. (The comparison is SQL because better-sqlite3 lets no
- * function run a query on its own connection.) Violations the database already had are allowed:
- * only new ones fail. A new database (no `__drizzle_migrations` yet) has no rows to lose, so it
- * gets no guard.
- * The comparison is per child -> parent count, so a migration that removes an existing orphan
- * and adds a new one in the same pair nets to zero and isn't caught.
+ * drizzle's migrator for better-sqlite3 (`SQLiteSyncDialect.migrate`, drizzle-orm 0.45.1) with a
+ * check between each migration's statements and its `__drizzle_migrations` row. It reads the
+ * folder with drizzle's own `readMigrationFiles` and keeps drizzle's bookkeeping exactly: the same
+ * table, the same "newer than the last created_at" rule, the same row per migration
+ * (migrate-foreign-keys-off.test.ts compares the two). The check needs queries between
+ * migrations, inside the transaction, which drizzle's migrator gives no hook for.
  */
-function guardForeignKeys(sqlite: Database.Database, migrationsFolder: string): { failure?: Error } {
-  const state: { failure?: Error } = {};
-  const hasMigrationsTable = sqlite
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
-    .get();
-  if (!hasMigrationsTable) return state;
+function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: string): void {
+  const migrations = readMigrationFiles({ migrationsFolder });
+  // Byte for byte drizzle's statement: SQLite keeps a table's CREATE text in sqlite_master.
+  sqlite.exec(
+    `\n\t\t\tCREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (\n\t\t\t\tid SERIAL PRIMARY KEY,\n\t\t\t\thash text NOT NULL,\n\t\t\t\tcreated_at numeric\n\t\t\t)\n\t\t`,
+  );
+  const last = sqlite
+    .prepare(`SELECT id, hash, created_at FROM "${MIGRATIONS_TABLE}" ORDER BY created_at DESC LIMIT 1`)
+    .get() as { created_at: number | string } | undefined;
+  const pending = migrations.filter((migration) => !last || Number(last.created_at) < migration.folderMillis);
+  if (pending.length === 0) return;
 
   const journal = JSON.parse(readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8")) as {
     entries: { when: number; tag: string }[];
   };
-  const last = sqlite
-    .prepare("SELECT created_at AS createdAt FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1")
-    .get() as { createdAt: number | string } | undefined;
-  const lastApplied = last ? Number(last.createdAt) : -Infinity;
-  if (!journal.entries.some((entry) => entry.when > lastApplied)) return state;
-
   const tagOf = new Map(journal.entries.map((entry) => [entry.when, entry.tag]));
-  sqlite.function(MIGRATION_FK_GUARD_FUNCTION, (createdAt: unknown, added: unknown) => {
-    if (added === null || added === undefined) return null;
-    const tag = tagOf.get(Number(createdAt)) ?? `created_at ${String(createdAt)}`;
-    state.failure = new Error(
-      `Migration ${tag} left foreign keys pointing at missing rows: ${String(added)}. ` +
-        "Every pending migration was rolled back.",
-    );
-    throw state.failure;
-  });
-  sqlite.exec(`
-    DROP TABLE IF EXISTS temp.${BASELINE_TABLE};
-    CREATE TEMP TABLE ${BASELINE_TABLE} AS
-      SELECT "table" AS child, "parent" AS parent, COUNT(*) AS n FROM pragma_foreign_key_check GROUP BY 1, 2;
-    CREATE TEMP TRIGGER ${GUARD_TRIGGER} AFTER INSERT ON main.__drizzle_migrations BEGIN
-      SELECT ${MIGRATION_FK_GUARD_FUNCTION}(NEW.created_at, (
-        SELECT group_concat(now.child || ' -> ' || now.parent || ' (+' || (now.n - COALESCE(base.n, 0)) || ')', ', ')
-        FROM (SELECT "table" AS child, "parent" AS parent, COUNT(*) AS n FROM pragma_foreign_key_check GROUP BY 1, 2) AS now
-        LEFT JOIN temp.${BASELINE_TABLE} AS base ON base.child = now.child AND base.parent = now.parent
-        WHERE now.n > COALESCE(base.n, 0)
-      ));
-    END;
-  `);
-  return state;
+  const record = sqlite.prepare(`INSERT INTO "${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES (?, ?)`);
+
+  sqlite.transaction(() => {
+    const before = danglingReferences(sqlite);
+    for (const migration of pending) {
+      for (const statement of migration.sql) sqlite.prepare(statement).run();
+      const added = addedReferences(before, danglingReferences(sqlite));
+      if (added) {
+        const tag = tagOf.get(migration.folderMillis) ?? `created_at ${migration.folderMillis}`;
+        throw new Error(
+          `Migration ${tag} left foreign keys pointing at missing rows: ${added}. Every pending migration was rolled back.`,
+        );
+      }
+      record.run(migration.hash, migration.folderMillis);
+    }
+  })();
+}
+
+type Violation = { table: string; rowid: number | null; parent: string; fkid: number };
+type Reference = { child: string; parent: string };
+
+/**
+ * Every row `PRAGMA foreign_key_check` reports, keyed by what identifies it across a table
+ * rebuild: the child table, the parent table, the foreign key's columns and their values, and the
+ * child row's primary key. Not by rowid or foreign-key id: drizzle-kit's rebuild copies rows with
+ * INSERT ... SELECT, which can give them new rowids, and a rebuild can reorder a table's foreign
+ * keys. Two rows with the same key are counted. A table without a declared primary key (none in
+ * Signals' schema) is keyed by the foreign-key values alone.
+ */
+function danglingReferences(sqlite: Database.Database): Map<string, Reference & { count: number }> {
+  const references = new Map<string, Reference & { count: number }>();
+  const tables = new Map<string, { primaryKey: string[]; foreignKeys: Map<number, string[]> }>();
+  for (const violation of sqlite.pragma("foreign_key_check") as Violation[]) {
+    let table = tables.get(violation.table);
+    if (!table) {
+      const columns = sqlite.prepare(`PRAGMA table_info(${quote(violation.table)})`).all() as { name: string; pk: number }[];
+      const foreignKeys = new Map<number, string[]>();
+      for (const fk of sqlite.prepare(`PRAGMA foreign_key_list(${quote(violation.table)})`).all() as {
+        id: number;
+        seq: number;
+        from: string;
+      }[]) {
+        const from = foreignKeys.get(fk.id) ?? [];
+        from[fk.seq] = fk.from;
+        foreignKeys.set(fk.id, from);
+      }
+      table = {
+        primaryKey: columns.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => column.name),
+        foreignKeys,
+      };
+      tables.set(violation.table, table);
+    }
+    const from = table.foreignKeys.get(violation.fkid) ?? [];
+    const row =
+      violation.rowid === null
+        ? undefined
+        : (sqlite
+            .prepare(
+              `SELECT ${[...from, ...table.primaryKey].map(quote).join(", ") || "NULL"} FROM ${quote(violation.table)} WHERE rowid = ?`,
+            )
+            .raw()
+            .get(violation.rowid) as unknown[] | undefined);
+    const key = JSON.stringify([violation.table, violation.parent, from, row ?? null]);
+    const existing = references.get(key);
+    if (existing) existing.count += 1;
+    else references.set(key, { child: violation.table, parent: violation.parent, count: 1 });
+  }
+  return references;
+}
+
+/** `child -> parent (+n)` for each table pair with references in `now` that `before` didn't have. */
+function addedReferences(
+  before: Map<string, { count: number }>,
+  now: Map<string, Reference & { count: number }>,
+): string | null {
+  const added = new Map<string, number>();
+  for (const [key, reference] of now) {
+    const extra = reference.count - (before.get(key)?.count ?? 0);
+    if (extra <= 0) continue;
+    const pair = `${reference.child} -> ${reference.parent}`;
+    added.set(pair, (added.get(pair) ?? 0) + extra);
+  }
+  return added.size === 0 ? null : [...added].map(([pair, n]) => `${pair} (+${n})`).join(", ");
+}
+
+function quote(identifier: string): string {
+  return `"${identifier.replace(/"/g, '""')}"`;
 }

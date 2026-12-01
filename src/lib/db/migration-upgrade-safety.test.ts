@@ -16,6 +16,12 @@ import {
  * populated) is upgraded to N through `runMigrations`, the production path. Afterwards no foreign
  * key may dangle, and every table that exists before and after keeps its row count.
  *
+ * What that covers is the migrating: the connection `runMigrations` opens, foreign keys off, the
+ * dangling-reference check and drizzle's bookkeeping. `runMigrations` runs the four legacy pre-drop
+ * backfills (migrate-*-pre-drop.ts) first, but each acts only on the DB client's own database, and
+ * every step database here is another file, so here they return at once. Their copying has its own
+ * tests (src/lib/db/backfills/).
+ *
  * A migration that changes a row count on purpose is listed here with the table, the counts and
  * why. An entry is exact: if the change stops happening, the test fails until the entry goes.
  */

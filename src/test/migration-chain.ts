@@ -1,6 +1,6 @@
 /**
- * Upgrade tests through the production path: `runMigrations` (drizzle's migrator, every pending
- * migration in one transaction, on a connection that `migrate.ts` set up) against a migrations
+ * Upgrade tests through the production path: `runMigrations` (every pending migration in one
+ * transaction, foreign keys off, on a connection that `migrate.ts` set up) against a migrations
  * folder cut off at a given journal entry. `applyMigrationFiles` runs each statement outside a
  * transaction, where `PRAGMA foreign_keys=OFF` takes effect, so it can't show what an upgrade does.
  */
@@ -196,7 +196,13 @@ function insertSeedRow(
   // A NOT NULL self-reference must point at this row in the same statement.
   for (const ref of selfRefs) {
     const column = columns.find((candidate) => candidate.name === ref.from)!;
-    if (column.notnull) values[ref.from] = values[ref.to ?? primaryKeyOf(sqlite, table)];
+    if (!column.notnull) continue;
+    const to = ref.to ?? primaryKeyOf(sqlite, table);
+    if (values[to] === undefined && integerRowidPk && to === pkColumns[0].name) {
+      // SQLite gives a rowid alias its value only on insert, too late for this column: pick it now.
+      values[to] = (sqlite.prepare(`SELECT COALESCE(MAX(rowid), 0) + 1 AS next FROM "${table}"`).get() as { next: number }).next;
+    }
+    values[ref.from] = values[to];
   }
 
   const names = Object.keys(values);
