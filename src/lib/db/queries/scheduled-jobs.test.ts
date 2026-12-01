@@ -82,6 +82,7 @@ describe("nextRunFromCron in a named zone", () => {
   // Each row: schedule, zone, from (UTC), expected next run (UTC).
   const cases: Array<[string, string, string, string, string]> = [
     ["Los Angeles, 9:00 the day before spring forward (PST, UTC-8)", "0 9 * * *", "America/Los_Angeles", "2026-03-07T00:00:00Z", "2026-03-07T17:00:00Z"],
+    ["Los Angeles, 9:00 on spring-forward day (PDT, UTC-7), from the day before", "0 9 * * *", "America/Los_Angeles", "2026-03-07T18:00:00Z", "2026-03-08T16:00:00Z"],
     ["Los Angeles, 9:00 on spring-forward day (PDT, UTC-7), from after the change", "0 9 * * *", "America/Los_Angeles", "2026-03-08T11:00:00Z", "2026-03-08T16:00:00Z"],
     ["Los Angeles, 2:30 does not exist on spring-forward day and runs at 3:30 PDT", "30 2 * * *", "America/Los_Angeles", "2026-03-07T18:00:00Z", "2026-03-08T10:30:00Z"],
     ["Los Angeles, 2:30 the day after spring forward", "30 2 * * *", "America/Los_Angeles", "2026-03-08T11:00:00Z", "2026-03-09T09:30:00Z"],
@@ -90,6 +91,8 @@ describe("nextRunFromCron in a named zone", () => {
     ["Los Angeles, 1:30 happens twice on fall-back day and runs at the first (PDT)", "30 1 * * *", "America/Los_Angeles", "2026-11-01T07:00:00Z", "2026-11-01T08:30:00Z"],
     ["Los Angeles, after the first 1:30 the next run is the following day, not the repeated hour", "30 1 * * *", "America/Los_Angeles", "2026-11-01T08:31:00Z", "2026-11-02T09:30:00Z"],
     ["Los Angeles, hourly on fall-back day runs in both 1:00 hours", "0 * * * *", "America/Los_Angeles", "2026-11-01T08:00:00Z", "2026-11-01T09:00:00Z"],
+    ["Los Angeles, Sunday 9:00 on spring-forward Sunday", "0 9 * * 0", "America/Los_Angeles", "2026-03-01T20:00:00Z", "2026-03-08T16:00:00Z"],
+    ["Los Angeles, every 6 hours keeps 6:00 PDT on spring-forward day", "0 */6 * * *", "America/Los_Angeles", "2026-03-08T08:00:00Z", "2026-03-08T13:00:00Z"],
     ["Ho Chi Minh City, 9:00 (UTC+7, no DST) in March", "0 9 * * *", "Asia/Ho_Chi_Minh", "2026-03-07T18:00:00Z", "2026-03-08T02:00:00Z"],
     ["Ho Chi Minh City, 9:00 in November", "0 9 * * *", "Asia/Ho_Chi_Minh", "2026-10-31T17:00:00Z", "2026-11-01T02:00:00Z"],
     ["Ho Chi Minh City, Monday 8:00 across the UTC date line", "0 8 * * 1", "Asia/Ho_Chi_Minh", "2026-03-08T12:00:00Z", "2026-03-09T01:00:00Z"],
