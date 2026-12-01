@@ -20,7 +20,8 @@ import {
  * why. An entry is exact: if the change stops happening, the test fails until the entry goes.
  */
 export const EXPECTED_ROW_COUNT_CHANGES: Record<string, { table: string; before: number; after: number; reason: string }[]> = {
-  // 0021 deleted media_attachments while runMigrations ran with foreign keys on (shipped in v0.1.10).
+  // With foreign keys on, 0021 deleted media_attachments on a database at 0020 that had any. No released
+  // database did: 0020 and 0021 first shipped together in v0.1.10, the first Signals release.
   // runMigrations now migrates with them off (migrate-foreign-keys-off.ts), and 0021 keeps every row.
 };
 

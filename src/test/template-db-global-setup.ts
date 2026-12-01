@@ -25,7 +25,11 @@ declare module "vitest" {
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL("../lib/db/migrations", import.meta.url));
 
-/** A fresh database at `dbPath` with every migration applied, opened the way `migrate.ts` opens it. */
+/**
+ * A fresh database at `dbPath` with every migration applied, in WAL mode like `migrate.ts`'s. It uses
+ * drizzle's migrate with foreign keys on, not migrateWithForeignKeysOff: on an empty database the two
+ * are the same (no rows to keep, and the guard skips a new database). template-db.test.ts checks it.
+ */
 export function buildTemplateDb(dbPath: string, migrationsFolder = MIGRATIONS_DIR): void {
   const sqlite = new Database(dbPath);
   try {

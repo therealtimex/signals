@@ -4,7 +4,8 @@
 // Dropping a parent table with foreign keys ON runs an implicit DELETE, which cascades to every
 // ON DELETE CASCADE child. drizzle runs all pending migrations in one transaction, where a
 // migration's own `PRAGMA foreign_keys=OFF` does nothing, so drizzle-kit's table rebuild
-// (`__new_<table>`, copy, DROP TABLE, rename) deleted the children of media_assets in 0021.
+// (`__new_<table>`, copy, DROP TABLE, rename) in 0021 deletes media_assets' children on a database
+// that has any.
 //
 // A new migration with DROP TABLE must carry, in a SQL comment:
 //   -- signals-migration: drop-table-safe <why: e.g. no table references it, or runMigrations
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 /** Shipped migrations that drop a table, each with why it stays. */
 export const SHIPPED_DROP_TABLE_MIGRATIONS = {
   "0021_drop_media_legacy_columns.sql":
-    "Shipped in v0.1.10, when it deleted media_attachments through the cascade. runMigrations now migrates with foreign keys off, and the upgrade test shows it keeps every row.",
+    "Shipped in v0.1.10, the first Signals release, together with 0020, which creates media_attachments, so no released database had attachments for its cascade to delete. runMigrations now migrates with foreign keys off, and the upgrade test shows it keeps every row of a database that has them.",
 };
 
 export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;

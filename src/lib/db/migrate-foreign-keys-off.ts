@@ -14,7 +14,7 @@ const BASELINE_TABLE = "signals_migration_fk_baseline";
  * drizzle runs every pending migration in one transaction, where a migration's own
  * `PRAGMA foreign_keys=OFF` does nothing. With foreign keys ON, drizzle-kit's table rebuild
  * (`__new_<table>`, copy, DROP TABLE, rename) then deletes every ON DELETE CASCADE child row:
- * 0021 deleted media_attachments that way. The pragma only works outside a transaction, so it is
+ * 0021 deletes media_attachments that way on a database that has them. The pragma only works outside a transaction, so it is
  * set here, before the migrator's BEGIN, and back ON afterwards.
  *
  * In place of the checks that turns off, each pending migration must leave no new foreign key
@@ -51,6 +51,8 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
  * function run a query on its own connection.) Violations the database already had are allowed:
  * only new ones fail. A new database (no `__drizzle_migrations` yet) has no rows to lose, so it
  * gets no guard.
+ * The comparison is per child -> parent count, so a migration that removes an existing orphan
+ * and adds a new one in the same pair nets to zero and isn't caught.
  */
 function guardForeignKeys(sqlite: Database.Database, migrationsFolder: string): { failure?: Error } {
   const state: { failure?: Error } = {};

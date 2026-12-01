@@ -171,10 +171,11 @@ describe("runMigrations runs migrations with foreign keys off, and rolls back ne
   });
 });
 
-describe("every shipped version upgrades straight to the latest in one runMigrations call", () => {
+describe("every migration as a start point upgrades straight to the latest in one runMigrations call", () => {
   const chainDir = join(work, "every-start-chain");
 
-  // An install at version S takes every migration after it in one drizzle transaction.
+  // A database at migration S takes every migration after it in one drizzle transaction. Every
+  // migration is a start point, a superset of the released versions.
   it.each(entries.slice(0, -1).map((entry) => [entry.tag, entry.idx] as const))("from %s", (tag, idx) => {
     runMigrationsThrough(chainDir, work, idx);
     const dir = join(work, `from-${tag}`);
