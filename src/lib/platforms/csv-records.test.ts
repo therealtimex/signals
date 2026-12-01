@@ -40,11 +40,43 @@ describe("parseCsv (RFC 4180)", () => {
     expect(records.map((record) => record.line)).toEqual([1, 3, 5]);
   });
 
-  it("reads a double quote inside an unquoted field, or after a closing quote, as a literal", () => {
-    expect(fieldsOf('27" Displays,Ada\n"Acme" Labs,x')).toEqual([
+  it("reads a double quote inside an unquoted field as a literal", () => {
+    expect(fieldsOf('27" Displays,Ada\nx,y')).toEqual([
       ['27" Displays', "Ada"],
-      ['Acme Labs', "x"],
+      ["x", "y"],
     ]);
+  });
+
+  it("allows spaces or tabs between a closing quote and the delimiter, line break or end", () => {
+    expect(fieldsOf('"abc" ,x\n"abc"\t,y\n"abc" \t\n"abc" ')).toEqual([
+      ["abc ", "x"],
+      ["abc\t", "y"],
+      ["abc \t"],
+      ["abc "],
+    ]);
+  });
+
+  it("reads an opening quote as a literal when its closing quote is followed by anything but a delimiter", () => {
+    const result = parseCsv('"abc"def,x\n"Acme" Labs,y\n');
+    expect(result.records.map((record) => record.fields)).toEqual([
+      ['"abc"def', "x"],
+      ['"Acme" Labs', "y"],
+    ]);
+    expect(result.unterminatedQuoteLines).toEqual([1, 2]);
+  });
+
+  it("keeps an unclosed quote's damage on its line when a later field is quoted", () => {
+    // Without the rule, Chi's opening quote closes Fay's, and Chi's record is lost.
+    const result = parseCsv(
+      'name,company,title\nFay,"Open Corp,CEO\nChi,"Gamma ""Labs""",Head of AI\nDana,"Delta, Inc.",CTO\n',
+    );
+    expect(result.records.map((record) => record.fields)).toEqual([
+      ["name", "company", "title"],
+      ["Fay", '"Open Corp', "CEO"],
+      ["Chi", 'Gamma "Labs"', "Head of AI"],
+      ["Dana", "Delta, Inc.", "CTO"],
+    ]);
+    expect(result.unterminatedQuoteLines).toEqual([2]);
   });
 
   it("recovers from a quote that never closes: the quote is read as a literal and the record stays on its line", () => {

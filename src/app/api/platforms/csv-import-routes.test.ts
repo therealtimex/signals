@@ -60,6 +60,28 @@ const TAKEOUT_STRAY_QUOTE = [
   "Grace Hopper,Grace,Hopper,grace.t6@example.com,,Navy,RDML",
 ].join("\n");
 
+/**
+ * A hand-edited LinkedIn file: Fay's Company opens a quote that never closes, and a later row
+ * quotes its Company, as LinkedIn and Excel quote any company with a comma or a quote.
+ */
+function linkedinUnclosedQuoteCsv(eol: Eol): string {
+  return [
+    "First Name,Last Name,URL,Email Address,Company,Position,Connected On",
+    'Fay,Pham,https://www.linkedin.com/in/fay-t6,fay.t6@example.com,"Open Corp,CEO,06 Jun 2024',
+    'Chi,Phạm,https://www.linkedin.com/in/chi-t6,chi.t6@example.com,"Gamma ""Labs""",Head of AI,07 Jul 2024',
+    "Dana,Lee,https://www.linkedin.com/in/dana-t6,dana.t6@example.com,Delta,CTO,08 Aug 2024",
+  ].join(eol) + eol;
+}
+
+function takeoutUnclosedQuoteCsv(eol: Eol): string {
+  return [
+    TAKEOUT_HEADER,
+    'Fay Pham,Fay,Pham,fay.t6@example.com,,"Open Corp,CEO',
+    'Binh Tran,Binh,Tran,binh.t6@example.com,,"Beta, Inc.",Founder',
+    "Chi Phạm,Chi,Phạm,chi.t6@example.com,,Gamma,Head of AI",
+  ].join(eol) + eol;
+}
+
 function upload(path: string, file: File): NextRequest {
   const form = new FormData();
   form.append("file", file);
@@ -157,6 +179,36 @@ describe("CSV import routes keep a record whose quoted field spans several lines
     expect(currentCompany("ada.t6@example.com")).toBe('27" Displays Ltd');
     expect(currentTitle("grace.t6@example.com")).toBe("RDML");
   });
+
+  for (const [eolName, eol] of EOLS) {
+    it(`LinkedIn import (${eolName}): an unclosed quote doesn't take the next contact`, async () => {
+      const res = await linkedinImport(
+        upload("/api/platforms/linkedin/import", csv("Connections.csv", linkedinUnclosedQuoteCsv(eol))),
+      );
+      const body = await res.json();
+
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(body.totalRows).toBe(3);
+      expect(body.result).toMatchObject({ added: 3, errors: [] });
+      expect(currentTitle("fay.t6@example.com")).toBe("CEO");
+      expect(currentTitle("chi.t6@example.com")).toBe("Head of AI");
+      expect(currentCompany("chi.t6@example.com")).toBe('Gamma "Labs"');
+      expect(currentTitle("dana.t6@example.com")).toBe("CTO");
+    });
+
+    it(`Gmail Takeout import (${eolName}): an unclosed quote doesn't take the next contact`, async () => {
+      const res = await gmailImport(upload("/api/platforms/gmail/import", csv("contacts.csv", takeoutUnclosedQuoteCsv(eol))));
+      const body = await res.json();
+
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(body.totalRows).toBe(3);
+      expect(contactCount()).toBe(3);
+      expect(currentTitle("fay.t6@example.com")).toBe("CEO");
+      expect(currentCompany("binh.t6@example.com")).toBe("Beta, Inc.");
+      expect(currentTitle("binh.t6@example.com")).toBe("Founder");
+      expect(currentTitle("chi.t6@example.com")).toBe("Head of AI");
+    });
+  }
 
   it("Gmail Takeout preview: the same file counts three rows", async () => {
     const res = await gmailPreview(upload("/api/platforms/gmail/import/preview", csv("contacts.csv", TAKEOUT_STRAY_QUOTE)));
