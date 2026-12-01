@@ -18,6 +18,7 @@ import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers
 import { createIdentity } from "@/lib/db/queries/identities";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { createPersonaJob, getPersonaJobById, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
+import * as personaQueries from "@/lib/db/queries/personas";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import * as personaTerminalTeardown from "@/lib/rtx/persona-terminal-teardown";
@@ -383,6 +384,7 @@ describe("merge references: rows both records hold", () => {
     const running = job(secondaryId, "running");
     const queued = job(secondaryId, "queued");
     const timedOut = job(secondaryId, "timeout");
+    const completing = job(secondaryId, "completing");
     const completed = job(secondaryId, "completed");
 
     mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
@@ -391,11 +393,12 @@ describe("merge references: rows both records hold", () => {
       sqlite.prepare(`SELECT contact_id, status, error_code FROM persona_jobs WHERE id = ?`).get(id);
     const runStatus = (id: string) =>
       (sqlite.prepare(`SELECT status FROM workflow_runs WHERE id = ?`).get(id) as { status: string }).status;
-    for (const ended of [running, queued, timedOut]) {
+    for (const ended of [running, queued, timedOut, completing]) {
       expect(jobRow(ended.id)).toEqual({ contact_id: secondaryId, status: "superseded", error_code: "contact_merged" });
     }
     expect(runStatus(running.run)).toBe("failed");
     expect(runStatus(queued.run)).toBe("failed");
+    expect(runStatus(completing.run)).toBe("failed");
     // History stays as it was, and the survivor's own job is untouched.
     expect(jobRow(completed.id)).toEqual({ contact_id: secondaryId, status: "completed", error_code: null });
     expect(jobRow(survivorRunning.id)).toEqual({ contact_id: primaryId, status: "running", error_code: null });
@@ -411,38 +414,8 @@ describe("merge references: rows both records hold", () => {
   });
 
   it("persona jobs: the survivor's own running job still completes after a merge, though the secondary's jobs are newer", async () => {
-    vi.spyOn(personaTerminalTeardown, "releasePersonaJobTerminalSession").mockResolvedValue({
-      terminalSessionTeardown: { scheduled: false },
-      browserSessionTeardown: { stopped: [], failed: [] },
-      completionThreadMessage: { posted: false },
-      skippedSharedSession: false,
-    });
-    const [primaryId, secondaryId] = newPair("contact");
-    for (const contactId of [primaryId, secondaryId]) {
-      createIdentity({ contactId, platform: "x", platformUserId: nanoid(), platformHandle: `p-${nanoid(6)}`, isActive: 1 });
-    }
-    const runningJob = (contactId: string) => {
-      const bundle = assemblePersonaEvidence(contactId);
-      const run = createWorkflowRun({ workflowType: "persona", status: "running", trigger: "user" });
-      const queued = createPersonaJob({
-        id: `pa_${nanoid()}`,
-        contactId,
-        trigger: "user",
-        force: false,
-        promptVersion: 1,
-        agentPromptVersion: 1,
-        evidenceHash: bundle.provenance.evidenceHash,
-        provenance: bundle.provenance,
-        supersededPersonaId: null,
-        workflowRunId: run.id,
-      });
-      return markPersonaJobRunning(queued.id, {
-        rtxWorkspaceSlug: "signals",
-        rtxThreadSlug: `persona-${contactId}`,
-        rtxRuntimeSessionId: "",
-        agentModel: "test",
-      })!;
-    };
+    stubPersonaTeardown();
+    const [primaryId, secondaryId] = newPersonaPair();
     const survivorJob = runningJob(primaryId); // older
     const secondaryRunning = runningJob(secondaryId); // newer
     insertRow("persona_jobs", {
@@ -458,15 +431,7 @@ describe("merge references: rows both records hold", () => {
       jobId: survivorJob.id,
       success: true,
       model: "test",
-      synthesis: {
-        archetype: "The survivor's own",
-        tone: "Direct",
-        summary: "Built from the survivor's evidence",
-        interests: ["merges"],
-        conversionTriggers: ["demos"],
-        engagementFormats: ["threads"],
-        confidence: 0.7,
-      },
+      synthesis: synthesis("The survivor's own"),
     });
 
     expect(done).toMatchObject({ accepted: true, status: "completed" });
@@ -474,4 +439,120 @@ describe("merge references: rows both records hold", () => {
     expect(getActivePersona(primaryId)?.archetype).toBe("The survivor's own");
     expect(getPersonaJobById(secondaryRunning.id)).toMatchObject({ contactId: secondaryId, status: "superseded" });
   });
+
+  // The completion handler claims the job (`completing`), reads the active persona, and only then
+  // persists in its own transaction. These run the merge at that read: claim, merge, persist.
+  function mergeDuringCompletion(primaryId: string, secondaryId: string): void {
+    const realGetActivePersona = personaQueries.getActivePersona;
+    vi.spyOn(personaQueries, "getActivePersona").mockImplementationOnce((contactId, options) => {
+      mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+      return realGetActivePersona(contactId, options);
+    });
+  }
+
+  function mergedInto(contactId: string): unknown {
+    return JSON.parse(getContactById(contactId)?.metadata ?? "{}").mergedIntoContactId;
+  }
+
+  it("persona jobs: a secondary's job claimed before the merge doesn't write its persona after it", async () => {
+    stubPersonaTeardown();
+    const [primaryId, secondaryId] = newPersonaPair();
+    const secondaryJob = runningJob(secondaryId);
+    mergeDuringCompletion(primaryId, secondaryId);
+
+    const done = await handleCompletePersonaJob({
+      jobId: secondaryJob.id,
+      success: true,
+      model: "test",
+      synthesis: synthesis("Written for the merged-away contact"),
+    });
+
+    expect(mergedInto(secondaryId)).toBe(primaryId);
+    expect(done).toMatchObject({ success: false, code: "PERSONA_JOB_NOT_ACTIVE", status: "superseded" });
+    expect(getPersonaJobById(secondaryJob.id)).toMatchObject({
+      contactId: secondaryId,
+      status: "superseded",
+      errorCode: "contact_merged",
+    });
+    const personaRows = sqlite
+      .prepare(`SELECT contact_id FROM contact_personas WHERE contact_id IN (?, ?)`)
+      .all(primaryId, secondaryId);
+    expect(personaRows).toEqual([]);
+    expect(
+      (sqlite.prepare(`SELECT status FROM workflow_runs WHERE id = ?`).get(secondaryJob.workflowRunId) as { status: string })
+        .status,
+    ).toBe("failed");
+  });
+
+  it("persona jobs: the survivor's own job claimed before the merge still writes after it", async () => {
+    stubPersonaTeardown();
+    const [primaryId, secondaryId] = newPersonaPair();
+    const survivorJob = runningJob(primaryId);
+    mergeDuringCompletion(primaryId, secondaryId);
+
+    const done = await handleCompletePersonaJob({
+      jobId: survivorJob.id,
+      success: true,
+      model: "test",
+      synthesis: synthesis("The survivor's, across the merge"),
+    });
+
+    expect(mergedInto(secondaryId)).toBe(primaryId);
+    expect(done).toMatchObject({ accepted: true, status: "completed" });
+    expect(getPersonaJobById(survivorJob.id)?.status).toBe("completed");
+    expect(getActivePersona(primaryId)?.archetype).toBe("The survivor's, across the merge");
+  });
 });
+
+function stubPersonaTeardown(): void {
+  vi.spyOn(personaTerminalTeardown, "releasePersonaJobTerminalSession").mockResolvedValue({
+    terminalSessionTeardown: { scheduled: false },
+    browserSessionTeardown: { stopped: [], failed: [] },
+    completionThreadMessage: { posted: false },
+    skippedSharedSession: false,
+  });
+}
+
+/** Two contacts, each with an identity, so persona evidence can be assembled for either. */
+function newPersonaPair(): [string, string] {
+  const pair = newPair("contact");
+  for (const contactId of pair) {
+    createIdentity({ contactId, platform: "x", platformUserId: nanoid(), platformHandle: `p-${nanoid(6)}`, isActive: 1 });
+  }
+  return pair;
+}
+
+function runningJob(contactId: string) {
+  const bundle = assemblePersonaEvidence(contactId);
+  const run = createWorkflowRun({ workflowType: "persona", status: "running", trigger: "user" });
+  const queued = createPersonaJob({
+    id: `pa_${nanoid()}`,
+    contactId,
+    trigger: "user",
+    force: false,
+    promptVersion: 1,
+    agentPromptVersion: 1,
+    evidenceHash: bundle.provenance.evidenceHash,
+    provenance: bundle.provenance,
+    supersededPersonaId: null,
+    workflowRunId: run.id,
+  });
+  return markPersonaJobRunning(queued.id, {
+    rtxWorkspaceSlug: "signals",
+    rtxThreadSlug: `persona-${contactId}`,
+    rtxRuntimeSessionId: "",
+    agentModel: "test",
+  })!;
+}
+
+function synthesis(archetype: string) {
+  return {
+    archetype,
+    tone: "Direct",
+    summary: "Built from the contact's evidence",
+    interests: ["merges"],
+    conversionTriggers: ["demos"],
+    engagementFormats: ["threads"],
+    confidence: 0.7,
+  };
+}
