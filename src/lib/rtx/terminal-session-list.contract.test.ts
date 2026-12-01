@@ -3,7 +3,11 @@ import {
   listTerminalRuntimeSessions,
   resolveActiveTerminalSessionIdForThread,
 } from "@/lib/rtx/runtime-sessions";
-import { CONTRACT_HOST_SKIP_REASON, explicitSignalsBaseUrl } from "@/test/contract-host";
+import {
+  CONTRACT_HOST_SKIP_REASON,
+  explicitRtxApiBaseUrl,
+  explicitSignalsBaseUrl,
+} from "@/test/contract-host";
 
 /**
  * Assert our terminal-session parser against a *live* RealTimeX host.
@@ -29,11 +33,13 @@ import { CONTRACT_HOST_SKIP_REASON, explicitSignalsBaseUrl } from "@/test/contra
  * but unusable, so an intentional run cannot silently degrade into a skip.
  *
  * The app id comes from RTX_APP_ID or an explicit SIGNALS_BASE_URL's /api/health, never from the
- * live CRM on :3010: with neither set, it skips and says why, and a SIGNALS_BASE_URL on
- * :3010 is refused.
+ * live CRM on :3010: with neither set, it skips and says why, and a SIGNALS_BASE_URL or
+ * RTX_API_BASE_URL on :3010 is refused.
  */
 
 const SIGNALS_BASE_URL = explicitSignalsBaseUrl();
+// Checked before any request, like SIGNALS_BASE_URL: never the live CRM's port.
+const RTX_API_BASE_URL = explicitRtxApiBaseUrl();
 const BASE_CANDIDATES = ["http://127.0.0.1:3001", "http://127.0.0.1:3101"];
 
 type Host = { apiBase: string; appId: string };
@@ -69,7 +75,7 @@ async function reachable(apiBase: string, appId: string): Promise<boolean> {
 
 async function resolveHost(): Promise<Host | null> {
   const appId = await readAppId();
-  const explicitBase = process.env.RTX_API_BASE_URL?.trim();
+  const explicitBase = RTX_API_BASE_URL;
 
   if (explicitBase) {
     if (!appId) {

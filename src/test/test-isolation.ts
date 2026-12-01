@@ -13,8 +13,18 @@ import { resolveSignalsDataDir } from "@/lib/signals-data-dir";
 export const HOST_ENV_PREFIXES = ["RTX_", "REALTIMEX_"] as const;
 export const HOST_ENV_KEYS = ["SIGNALS_BASE_URL", "PORT", "SERVER_URL", "STORAGE_DIR"] as const;
 
-/** Set by a Vitest project whose tests deliberately reach an explicit host (the `contract` probes). */
-export const KEEP_HOST_ENV = "SIGNALS_TEST_KEEP_HOST_ENV";
+/**
+ * The `provide` key a Vitest project sets when its tests deliberately reach an explicit host (only
+ * `contract`, in vitest.config.ts). It is read with `inject`, not from the environment, so no
+ * shell variable can make an ordinary run keep its host variables.
+ */
+export const KEEP_HOST_ENV = "keepHostEnv";
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    keepHostEnv?: boolean;
+  }
+}
 
 export function isHostEnvKey(key: string): boolean {
   return (
@@ -33,21 +43,27 @@ export function clearHostEnv(env: NodeJS.ProcessEnv): string[] {
 export class CanonicalTestDataDirError extends Error {
   readonly code = "TEST_CANONICAL_DATA_DIR";
 
-  constructor(readonly dataDir: string) {
+  constructor(
+    readonly dataDir: string,
+    readonly setting = "SIGNALS_DATA_DIR",
+  ) {
     super(
-      `Refusing to run tests with SIGNALS_DATA_DIR=${dataDir}: that is the canonical Signals data ` +
-        `(${canonicalSignalsDataDir()}), the live CRM. Tests never open it. Unset SIGNALS_DATA_DIR, ` +
-        `or point it at a disposable directory such as $(mktemp -d /private/tmp/signals-test-XXXX).`,
+      `Refusing to run tests with ${setting}=${dataDir}: that is the canonical Signals data ` +
+        `(${canonicalSignalsDataDir()}), or inside it: the live CRM. Tests never write there. ` +
+        `Point ${setting} at a disposable directory such as $(mktemp -d /private/tmp/signals-test-XXXX).`,
     );
     this.name = "CanonicalTestDataDirError";
   }
 }
 
-/** Throws when `value` (a `SIGNALS_DATA_DIR` setting, `~` allowed) is `~/.signals` or inside it. */
-export function assertNotCanonicalDataDir(value: string | undefined): void {
+/**
+ * Throws when `value` (a directory setting, `~` allowed) is `~/.signals` or inside it. `setting`
+ * names where the value came from, for the message.
+ */
+export function assertNotCanonicalDataDir(value: string | undefined, setting = "SIGNALS_DATA_DIR"): void {
   if (!value?.trim()) return;
   const dataDir = resolveSignalsDataDir(value);
-  if (isCanonicalSignalsDataDir(dataDir)) throw new CanonicalTestDataDirError(dataDir);
+  if (isCanonicalSignalsDataDir(dataDir)) throw new CanonicalTestDataDirError(dataDir, setting);
 }
 
 /**
@@ -59,11 +75,13 @@ export function assertNotCanonicalDataDir(value: string | undefined): void {
 export const TEST_DATA_ROOT = "SIGNALS_TEST_DATA_ROOT";
 
 function newDirUnder(preset: string | undefined, prefix: string): string {
-  assertNotCanonicalDataDir(preset);
-  const parent = preset?.trim() ? resolveSignalsDataDir(preset) : tmpdir();
+  const fromPreset = Boolean(preset?.trim());
+  const parent = fromPreset ? resolveSignalsDataDir(preset!) : tmpdir();
+  // Whichever parent was chosen: a preset, or the OS temp dir when TMPDIR (TEMP on Windows) leads
+  // into ~/.signals. `isCanonicalSignalsDataDir` resolves links, so a path that reaches it through
+  // one is refused too, before anything is created.
+  assertNotCanonicalDataDir(parent, fromPreset ? "SIGNALS_DATA_DIR" : "TMPDIR");
   mkdirSync(parent, { recursive: true });
-  // `isCanonicalSignalsDataDir` resolves links, so a preset that leads into ~/.signals through
-  // one was refused above, before anything was created.
   return mkdtempSync(join(parent, prefix));
 }
 

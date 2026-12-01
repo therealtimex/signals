@@ -13,23 +13,31 @@ import {
 } from "@/test/test-isolation";
 import {
   CONTRACT_HOST_SKIP_REASON,
+  explicitRtxApiBaseUrl,
   explicitSignalsBaseUrl,
   LiveCrmContractHostError,
 } from "@/test/contract-host";
 
 // Every canonical path here is under a fake HOME in a temp dir: os.homedir() follows HOME, so
 // "~/.signals" means <fake>/.signals and the real ~/.signals is never named or touched.
+// USERPROFILE is what os.homedir() reads on Windows.
+const HOME_KEYS = ["HOME", "USERPROFILE"] as const;
 let fakeHome = "";
-let realHome: string | undefined;
+let realHome: Partial<Record<(typeof HOME_KEYS)[number], string>> = {};
+
+function restoreEnv(key: string, value: string | undefined) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 
 beforeEach(() => {
-  realHome = process.env.HOME;
+  realHome = Object.fromEntries(HOME_KEYS.map((key) => [key, process.env[key]]));
   fakeHome = mkdtempSync(join(tmpdir(), "signals-fake-home-"));
-  process.env.HOME = fakeHome;
+  for (const key of HOME_KEYS) process.env[key] = fakeHome;
 });
 
 afterEach(() => {
-  process.env.HOME = realHome;
+  for (const key of HOME_KEYS) restoreEnv(key, realHome[key]);
   rmSync(fakeHome, { recursive: true, force: true });
 });
 
@@ -110,6 +118,22 @@ describe("createTestDataDir", () => {
     expect(() => createTestDataDir(join(fakeHome, ".signals"))).toThrow(CanonicalTestDataDirError);
     expect(existsSync(join(fakeHome, ".signals"))).toBe(false);
   });
+
+  it("refuses a temp dir inside ~/.signals, for the run root and for a file's dir, creating nothing", () => {
+    // os.tmpdir() reads TMPDIR (TEMP and TMP on Windows) on every call.
+    const tempKeys = ["TMPDIR", "TEMP", "TMP"] as const;
+    const saved = Object.fromEntries(tempKeys.map((key) => [key, process.env[key]]));
+    const canonicalTemp = join(fakeHome, ".signals", "tmp");
+    mkdirSync(canonicalTemp, { recursive: true });
+    try {
+      for (const key of tempKeys) process.env[key] = canonicalTemp;
+      expect(() => createTestRunRoot(undefined)).toThrow(/Refusing to run tests with TMPDIR=/);
+      expect(() => createTestDataDir(undefined)).toThrow(CanonicalTestDataDirError);
+      expect(readdirSync(canonicalTemp)).toEqual([]);
+    } finally {
+      for (const key of tempKeys) restoreEnv(key, saved[key]);
+    }
+  });
 });
 
 describe("createTestRunRoot and testDataParent", () => {
@@ -149,5 +173,31 @@ describe("explicitSignalsBaseUrl (contract probes)", () => {
       "http://127.0.0.1:3393",
     );
     expect(() => explicitSignalsBaseUrl({ SIGNALS_BASE_URL: "not a url" })).toThrow(/not a URL/);
+  });
+
+  it("accepts only an http(s) URL with no query or fragment", () => {
+    expect(() => explicitSignalsBaseUrl({ SIGNALS_BASE_URL: "ftp://127.0.0.1:3393" })).toThrow(/http:\/\/ or https:\/\//);
+    expect(() => explicitSignalsBaseUrl({ SIGNALS_BASE_URL: "file:///tmp/signals" })).toThrow(/http:\/\/ or https:\/\//);
+    for (const value of ["http://127.0.0.1:3393/?x=1", "http://127.0.0.1:3393?", "http://127.0.0.1:3393/#top"]) {
+      expect(() => explicitSignalsBaseUrl({ SIGNALS_BASE_URL: value }), value).toThrow(/query or fragment/);
+    }
+    expect(explicitSignalsBaseUrl({ SIGNALS_BASE_URL: "https://signals.test/base/" })).toBe(
+      "https://signals.test/base",
+    );
+  });
+});
+
+describe("explicitRtxApiBaseUrl (contract probes)", () => {
+  it("refuses the live CRM's port, as for SIGNALS_BASE_URL", () => {
+    for (const value of ["http://localhost:3010", "http://127.0.0.1:3010/", "http://[::1]:3010"]) {
+      expect(() => explicitRtxApiBaseUrl({ RTX_API_BASE_URL: value }), value).toThrow(LiveCrmContractHostError);
+      expect(() => explicitRtxApiBaseUrl({ RTX_API_BASE_URL: value }), value).toThrow(/^RTX_API_BASE_URL=/);
+    }
+  });
+
+  it("has no default, and applies the same URL rules", () => {
+    expect(explicitRtxApiBaseUrl({})).toBeNull();
+    expect(explicitRtxApiBaseUrl({ RTX_API_BASE_URL: "http://127.0.0.1:3101/" })).toBe("http://127.0.0.1:3101");
+    expect(() => explicitRtxApiBaseUrl({ RTX_API_BASE_URL: "http://127.0.0.1:3101/?a=b" })).toThrow(/query or fragment/);
   });
 });

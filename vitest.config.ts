@@ -97,8 +97,9 @@ export default defineConfig({
               : [],
           exclude: ["**/node_modules/**"],
           // The probes read an explicit host from RTX_* and SIGNALS_BASE_URL, which setup-env
-          // clears for every other project.
-          env: { SIGNALS_TEST_KEEP_HOST_ENV: "1" },
+          // clears for every other project. `provide`, not an env variable, so a shell cannot
+          // switch the clearing off for an ordinary run (KEEP_HOST_ENV in src/test/test-isolation.ts).
+          provide: { keepHostEnv: true },
         },
       },
       {
