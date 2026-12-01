@@ -570,6 +570,12 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 	if err != nil {
 		return nil, fmt.Errorf("reading CSV header: %w", err)
 	}
+	// Excel's "CSV UTF-8" starts the file with a byte-order mark, which encoding/csv keeps in the
+	// first header cell; left there, that column never matches, and with name first every row is
+	// skipped as nameless.
+	if len(header) > 0 {
+		header[0] = strings.TrimPrefix(header[0], "\ufeff")
+	}
 	colIndex, ignored := csvColumnIndex(header)
 	for _, alias := range ignored {
 		fmt.Fprintf(warn, "warning: CSV header %q ignored: the file also has the %s column, which is used\n", alias.header, alias.column)
