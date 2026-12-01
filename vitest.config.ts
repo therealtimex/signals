@@ -18,6 +18,10 @@ const COVERAGE_INCLUDE = [
   "src/lib/instance/data-dir.ts",
 ];
 
+// Migrates one template database per run; each test file's data dir starts as a copy of it
+// (src/test/setup-template-db.ts). For the projects that use the root setupFiles.
+const TEMPLATE_DB_GLOBAL_SETUP = "./src/test/template-db-global-setup.ts";
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -27,6 +31,7 @@ export default defineConfig({
   test: {
     setupFiles: [
       "./src/test/setup-env.ts",
+      "./src/test/setup-template-db.ts",
       "./src/test/setup.ts",
       "./src/test/setup-event-loop-yield.ts",
     ],
@@ -46,6 +51,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
           // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
           // several times that under coverage, which trips Vitest's 5s default on slower runners.
           testTimeout: 20_000,
@@ -80,6 +86,7 @@ export default defineConfig({
           // every configured project, so the include itself is gated on an explicit
           // opt-in. Without it this project matches nothing.
           name: "contract",
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
           include:
             process.env.SIGNALS_CONTRACT_PROBES === "1"
               ? ["src/**/*.contract.test.ts"]
@@ -91,6 +98,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "latency",
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
           include: ["src/**/*.latency.test.ts"],
           exclude: ["**/node_modules/**"],
           pool: "forks",
@@ -120,6 +128,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "embedded",
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
           include: ["src/**/*.embedded.test.ts"],
           exclude: ["**/node_modules/**"],
           pool: "forks",
