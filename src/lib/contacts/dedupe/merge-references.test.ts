@@ -12,9 +12,15 @@
  * here until a merge moves it or the allowlist says why not.
  */
 import { nanoid } from "nanoid";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sqlite } from "@/lib/db/client";
 import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
+import { createPersonaJob, getPersonaJobById, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
+import { getActivePersona } from "@/lib/db/queries/personas";
+import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import * as personaTerminalTeardown from "@/lib/rtx/persona-terminal-teardown";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
@@ -33,10 +39,19 @@ const POLYMORPHIC: { table: string; prefix: string }[] = [
 
 /**
  * References a merge deliberately leaves on the merged-away record, as `table.column` (a foreign
- * key) or `table.prefix_*` (a polymorphic pair), each with the reason. Empty today: the merge
- * tombstone lives in the secondary's own `metadata`, not in another table.
+ * key) or `table.prefix_*` (a polymorphic pair), each with the reason. (The merge tombstone lives in
+ * the secondary's own `metadata`, not in another table.)
  */
-const LEFT_IN_PLACE: Record<Node, Record<string, string>> = { contact: {}, org: {} };
+const LEFT_IN_PLACE: Record<Node, Record<string, string>> = {
+  contact: {
+    "persona_jobs.contact_id":
+      "A job is the history of a persona built for the contact it ran on; `mergePersonas` moves the " +
+      "personas. Moved, the secondary's jobs would count as newer jobs of the survivor, and " +
+      "`claimPersonaJobCompletion` would then supersede the survivor's own running job. The " +
+      "secondary's jobs that could still finish end first (`supersedePersonaJobsForMergedContact`).",
+  },
+  org: {},
+};
 
 type Column = { name: string; type: string; notnull: number; dflt_value: string | null; pk: number };
 type ForeignKey = { table: string; from: string; to: string | null };
@@ -358,7 +373,7 @@ describe("merge references: rows both records hold", () => {
     expect(result.dropped.mediaAttachments).toBe(1);
   });
 
-  it("persona jobs: the secondary's jobs that could still complete end before they move, so none writes the survivor's persona", async () => {
+  it("persona jobs: the secondary's jobs that could still complete end and stay with it, so none writes the survivor's persona", async () => {
     const [primaryId, secondaryId] = newPair("contact");
     const job = (contactId: string, status: string) => {
       const run = insertRow("workflow_runs", { status: "running" });
@@ -377,12 +392,12 @@ describe("merge references: rows both records hold", () => {
     const runStatus = (id: string) =>
       (sqlite.prepare(`SELECT status FROM workflow_runs WHERE id = ?`).get(id) as { status: string }).status;
     for (const ended of [running, queued, timedOut]) {
-      expect(jobRow(ended.id)).toEqual({ contact_id: primaryId, status: "superseded", error_code: "contact_merged" });
+      expect(jobRow(ended.id)).toEqual({ contact_id: secondaryId, status: "superseded", error_code: "contact_merged" });
     }
     expect(runStatus(running.run)).toBe("failed");
     expect(runStatus(queued.run)).toBe("failed");
-    // History moves as it was, and the survivor's own job is untouched.
-    expect(jobRow(completed.id)).toEqual({ contact_id: primaryId, status: "completed", error_code: null });
+    // History stays as it was, and the survivor's own job is untouched.
+    expect(jobRow(completed.id)).toEqual({ contact_id: secondaryId, status: "completed", error_code: null });
     expect(jobRow(survivorRunning.id)).toEqual({ contact_id: primaryId, status: "running", error_code: null });
     expect(runStatus(survivorRunning.run)).toBe("running");
 
@@ -393,5 +408,70 @@ describe("merge references: rows both records hold", () => {
         code: "PERSONA_JOB_NOT_ACTIVE",
       });
     }
+  });
+
+  it("persona jobs: the survivor's own running job still completes after a merge, though the secondary's jobs are newer", async () => {
+    vi.spyOn(personaTerminalTeardown, "releasePersonaJobTerminalSession").mockResolvedValue({
+      terminalSessionTeardown: { scheduled: false },
+      browserSessionTeardown: { stopped: [], failed: [] },
+      completionThreadMessage: { posted: false },
+      skippedSharedSession: false,
+    });
+    const [primaryId, secondaryId] = newPair("contact");
+    for (const contactId of [primaryId, secondaryId]) {
+      createIdentity({ contactId, platform: "x", platformUserId: nanoid(), platformHandle: `p-${nanoid(6)}`, isActive: 1 });
+    }
+    const runningJob = (contactId: string) => {
+      const bundle = assemblePersonaEvidence(contactId);
+      const run = createWorkflowRun({ workflowType: "persona", status: "running", trigger: "user" });
+      const queued = createPersonaJob({
+        id: `pa_${nanoid()}`,
+        contactId,
+        trigger: "user",
+        force: false,
+        promptVersion: 1,
+        agentPromptVersion: 1,
+        evidenceHash: bundle.provenance.evidenceHash,
+        provenance: bundle.provenance,
+        supersededPersonaId: null,
+        workflowRunId: run.id,
+      });
+      return markPersonaJobRunning(queued.id, {
+        rtxWorkspaceSlug: "signals",
+        rtxThreadSlug: `persona-${contactId}`,
+        rtxRuntimeSessionId: "",
+        agentModel: "test",
+      })!;
+    };
+    const survivorJob = runningJob(primaryId); // older
+    const secondaryRunning = runningJob(secondaryId); // newer
+    insertRow("persona_jobs", {
+      contact_id: secondaryId,
+      status: "completed",
+      workflow_run_id: insertRow("workflow_runs", { status: "completed" }),
+      provenance: "{}",
+    }); // newer, finished
+
+    mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+
+    const done = await handleCompletePersonaJob({
+      jobId: survivorJob.id,
+      success: true,
+      model: "test",
+      synthesis: {
+        archetype: "The survivor's own",
+        tone: "Direct",
+        summary: "Built from the survivor's evidence",
+        interests: ["merges"],
+        conversionTriggers: ["demos"],
+        engagementFormats: ["threads"],
+        confidence: 0.7,
+      },
+    });
+
+    expect(done).toMatchObject({ accepted: true, status: "completed" });
+    expect(getPersonaJobById(survivorJob.id)?.status).toBe("completed");
+    expect(getActivePersona(primaryId)?.archetype).toBe("The survivor's own");
+    expect(getPersonaJobById(secondaryRunning.id)).toMatchObject({ contactId: secondaryId, status: "superseded" });
   });
 });
