@@ -2,7 +2,7 @@
  * Vitest globalSetup: migrate hermetic data dir, start production server, wait for health.
  * Writes `.ci/integration-server.json` for integration test workers.
  *
- * Test isolation (T2):
+ * Test isolation:
  * - it does nothing unless SIGNALS_INTEGRATION=1 (`npm run test:integration`), so a bare
  *   `vitest run` never migrates, deletes or serves anything;
  * - a SIGNALS_DATA_DIR that is ~/.signals, or inside it, is refused before any migrate, write

@@ -1,5 +1,5 @@
 /**
- * Where a live contract probe may read a running Signals (audit 8). There is no default: the
+ * Where a live contract probe may read a running Signals. There is no default: the
  * live CRM listens on :3010, and a probe that fell back to it read the owner's app from any
  * `npm run contract`. A probe gets a Signals only from an explicit SIGNALS_BASE_URL, and never
  * one on the live CRM's port.

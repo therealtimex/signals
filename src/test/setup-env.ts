@@ -1,21 +1,24 @@
 import { rmSync } from "node:fs";
 import { afterAll } from "vitest";
-import { clearHostEnv, createTestDataDir, KEEP_HOST_ENV } from "@/test/test-isolation";
+import {
+  clearHostEnv,
+  createTestDataDir,
+  KEEP_HOST_ENV,
+  testDataParent,
+} from "@/test/test-isolation";
 
-// Test isolation (T2). Tests never reach the live CRM or a real RealTimeX:
+// No default test run reaches the live CRM, its data, or a real RealTimeX:
 // 1. host variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...) are cleared, except
-//    in a project that sets KEEP_HOST_ENV to probe an explicit host (`contract`);
+//    in a project that sets KEEP_HOST_ENV to probe an explicit host on purpose (`contract`);
 // 2. a preset SIGNALS_DATA_DIR that is ~/.signals, or inside it, stops the run;
-// 3. every test file gets a new, empty data dir (under the preset one when set), removed after it.
+// 3. every test file gets a new, empty data dir inside the run's root (`test-data-root.ts`),
+//    removed after the file; the run's teardown removes the root and anything a file left.
 if (process.env[KEEP_HOST_ENV] !== "1") clearHostEnv(process.env);
 
-const testDataDir = createTestDataDir(process.env.SIGNALS_DATA_DIR);
+const testDataDir = createTestDataDir(testDataParent(process.env));
 process.env.SIGNALS_DATA_DIR = testDataDir;
 
 afterAll(() => {
-  try {
-    rmSync(testDataDir, { recursive: true, force: true });
-  } catch {
-    // An open handle on Windows can keep it; the parent is disposable.
-  }
+  // A failure here is not hidden for long: the run root's teardown removes it, or fails loudly.
+  rmSync(testDataDir, { recursive: true, force: true, maxRetries: 3 });
 });

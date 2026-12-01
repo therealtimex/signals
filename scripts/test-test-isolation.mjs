@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * End-to-end check of test isolation (T2): runs Vitest itself, the way a developer or a CI job
+ * End-to-end check of test isolation: runs Vitest itself, the way a developer or a CI job
  * does, from a poisoned shell, and asserts what reaches disk and network.
  *
  * Every run gets a fake HOME in a temp dir, so "~/.signals" names <fake>/.signals: the real one is
@@ -19,7 +19,7 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const vitest = join(root, "node_modules", "vitest", "vitest.mjs");
 const PROBE = "src/test/isolation-probe.test.ts";
-const scratch = mkdtempSync(join(tmpdir(), "signals-t2-isolation-"));
+const scratch = mkdtempSync(join(tmpdir(), "signals-test-isolation-"));
 let failures = 0;
 
 process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
@@ -53,6 +53,16 @@ function fakeHomeWithCanonicalSentinel(name) {
 
 function assertUntouched(canonical) {
   assert.deepEqual(readdirSync(canonical), ["sentinel.txt"], `${canonical} was written to`);
+}
+
+/** Every directory under `dir`, relative to it, files left out (data.db and friends). */
+function listTree(dir, prefix = "") {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      return [rel, ...listTree(join(dir, entry.name), rel)];
+    });
 }
 
 async function check(name, fn) {
@@ -111,6 +121,24 @@ await check("a bare vitest run includes no integration or contract test", async 
   assert.match(run.output, /isolation-probe\.test\.ts/, run.output);
   assert.doesNotMatch(run.output, /\.integration\.test\.ts/, run.output);
   assert.doesNotMatch(run.output, /\.contract\.test\.ts/, run.output);
+  assert.doesNotMatch(run.output, /\.isolation\.test\.ts/, run.output);
+});
+
+await check("files sharing one process, one fully skipped, leave no test data dir behind", async () => {
+  // The `isolation` project runs three files in one fork: two each assert their data dir sits
+  // directly in the run root (not inside the previous file's), and one is skipped entirely, so
+  // Vitest runs no afterAll for it. Afterwards the preset must be empty.
+  const preset = join(scratch, "isolation-single-fork-preset");
+  const run = await runVitest(["run", "--project", "isolation"], {
+    HOME: join(scratch, "isolation-home"),
+    SIGNALS_ISOLATION_CHECK: "1",
+    SIGNALS_DATA_DIR: preset,
+  });
+  // What is left is checked first, so a failure names the leaked dirs.
+  const left = existsSync(preset) ? listTree(preset) : [];
+  assert.deepEqual(left, [], `left under the preset:\n${left.join("\n")}`);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /2 passed \| 1 skipped/, run.output);
 });
 
 await check("integration refuses SIGNALS_DATA_DIR=~/.signals before deleting or migrating", async () => {
@@ -127,7 +155,11 @@ await check("integration refuses SIGNALS_DATA_DIR=~/.signals before deleting or 
 });
 
 await check("integration refuses a server it did not start", async () => {
+  // E2E_FRESH_DB would delete this dir and migrate a new database into it; neither may happen
+  // before the check, so a sentinel must survive and no database may appear.
   const dataDir = join(scratch, "integration-leftover-data");
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, "sentinel.txt"), "not the server's\n");
   const leftover = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ status: "ok", instance: { dataDir: "/some/other/data" } }));
@@ -143,7 +175,8 @@ await check("integration refuses a server it did not start", async () => {
     });
     assert.notEqual(run.code, 0, run.output);
     assert.match(run.output, /A server already answers/, run.output);
-    assert.equal(existsSync(dataDir), false, "the data dir was created before the server check");
+    assert.equal(existsSync(join(dataDir, "sentinel.txt")), true, "the data dir was deleted before the server check");
+    assert.equal(existsSync(join(dataDir, "data.db")), false, "a database was migrated before the server check");
   } finally {
     leftover.close();
   }

@@ -29,6 +29,9 @@ export default defineConfig({
     },
   },
   test: {
+    // One data root per run (removed at the end); setup-env makes each file's data dir inside it.
+    // Every project that `extends: true` inherits this; only the first call makes the root.
+    globalSetup: ["./src/test/test-data-root.ts"],
     setupFiles: [
       "./src/test/setup-env.ts",
       "./src/test/setup-template-db.ts",
@@ -74,6 +77,7 @@ export default defineConfig({
             "src/**/*.import-safety.test.ts",
             "src/**/*.embedded.test.ts",
             "src/**/*.integration.test.ts",
+            "src/**/*.isolation.test.ts",
           ],
         },
       },
@@ -162,6 +166,24 @@ export default defineConfig({
           },
           testTimeout: 30_000,
           hookTimeout: 120_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Checks the data-dir cleanup where it is hardest: files sharing one process, one of
+          // them fully skipped. Run only by `npm run test:test-isolation`, which sets
+          // SIGNALS_ISOLATION_CHECK=1; without it this matches nothing.
+          name: "isolation",
+          include:
+            process.env.SIGNALS_ISOLATION_CHECK === "1" ? ["src/test/isolation/*.isolation.test.ts"] : [],
+          exclude: ["**/node_modules/**"],
+          pool: "forks",
+          poolOptions: {
+            forks: {
+              singleFork: true,
+            },
+          },
         },
       },
     ],

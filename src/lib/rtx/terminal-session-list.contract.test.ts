@@ -29,7 +29,7 @@ import { CONTRACT_HOST_SKIP_REASON, explicitSignalsBaseUrl } from "@/test/contra
  * but unusable, so an intentional run cannot silently degrade into a skip.
  *
  * The app id comes from RTX_APP_ID or an explicit SIGNALS_BASE_URL's /api/health, never from the
- * live CRM on :3010 (audit 8): with neither set, it skips and says why, and a SIGNALS_BASE_URL on
+ * live CRM on :3010: with neither set, it skips and says why, and a SIGNALS_BASE_URL on
  * :3010 is refused.
  */
 

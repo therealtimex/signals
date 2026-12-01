@@ -41,9 +41,12 @@ npm run check:all
 ```
 
 Vitest isolates SQLite on its own (`src/test/setup-env.ts`): every test file gets a new, empty data
-dir (under `SIGNALS_DATA_DIR` when it is set), a `SIGNALS_DATA_DIR` that is `~/.signals` or inside
-it stops the run, and `RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL` and `PORT` are cleared, so no test
-reaches a real RealTimeX or the live CRM. `db:migrate`, `dev`, and `build` do not isolate.
+dir inside a per-run root (under `SIGNALS_DATA_DIR` when it is set; `src/test/test-data-root.ts`
+removes the root when the run ends), a `SIGNALS_DATA_DIR` that is `~/.signals` or inside it stops
+the run, and `RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL` and `PORT` are cleared, so no default test
+run reaches a real RealTimeX or the live CRM. Contract probes reach a RealTimeX only when run on
+purpose with an explicit host, and never the live CRM's port. `db:migrate`, `dev`, and `build` do
+not isolate.
 Never delete or hand-edit `data.db*` or committed migrations in `src/lib/db/migrations/` (31 files)
 — add a new one with `npm run db:generate`.
 
@@ -220,7 +223,8 @@ and follow the matching `SKILL.md` when the task fits.
 - ESM only (`"type": "module"`); standalone scripts are `.mjs`.
 - Path alias `@/` → `src/`. TypeScript is strict; `npm run lint` allows zero warnings.
 - Test file suffix selects the Vitest project: `*.test.ts` (unit), `*.latency.test.ts`,
-  `*.integration.test.ts`, `*.import-safety.test.ts`, `*.embedded.test.ts`.
+  `*.integration.test.ts`, `*.import-safety.test.ts`, `*.embedded.test.ts`,
+  `*.isolation.test.ts` (only `npm run test:test-isolation` runs these).
 - A test file's data dir is new and empty, but every test in that file shares it, so a test that
   clears `platform_accounts` must call `resetCoreTables()` (`src/test/db.ts`) first or it hits
   `FOREIGN KEY constraint failed` on rows an earlier test left.

@@ -7,6 +7,9 @@ import {
   CanonicalTestDataDirError,
   clearHostEnv,
   createTestDataDir,
+  createTestRunRoot,
+  TEST_DATA_ROOT,
+  testDataParent,
 } from "@/test/test-isolation";
 import {
   CONTRACT_HOST_SKIP_REASON,
@@ -109,7 +112,26 @@ describe("createTestDataDir", () => {
   });
 });
 
-describe("explicitSignalsBaseUrl (contract probes, audit 8)", () => {
+describe("createTestRunRoot and testDataParent", () => {
+  it("makes the run root under the preset, and refuses a canonical one", () => {
+    const preset = join(fakeHome, "ci-data");
+    const root = createTestRunRoot(preset);
+    expect(dirname(root)).toBe(preset);
+    expect(root).toMatch(/signals-vitest-run-[^/]+$/);
+    expect(() => createTestRunRoot(join(fakeHome, ".signals", "x"))).toThrow(CanonicalTestDataDirError);
+  });
+
+  it("puts each file's dir in the run root, not in the dir an earlier file set", () => {
+    const root = join(fakeHome, "run-root");
+    const earlierFileDir = join(root, "signals-vitest-abc");
+    const env = { [TEST_DATA_ROOT]: root, SIGNALS_DATA_DIR: earlierFileDir };
+    expect(testDataParent(env)).toBe(root);
+    expect(testDataParent({ SIGNALS_DATA_DIR: earlierFileDir })).toBe(earlierFileDir);
+    expect(testDataParent({})).toBeUndefined();
+  });
+});
+
+describe("explicitSignalsBaseUrl (contract probes)", () => {
   it("has no default", () => {
     expect(explicitSignalsBaseUrl({})).toBeNull();
     expect(explicitSignalsBaseUrl({ SIGNALS_BASE_URL: "  " })).toBeNull();

@@ -1,8 +1,7 @@
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isCanonicalSignalsDataDir } from "@/lib/instance/data-dir";
-import { isHostEnvKey } from "@/test/test-isolation";
+import { isHostEnvKey, TEST_DATA_ROOT } from "@/test/test-isolation";
+import { expectOwnFreshDataDir } from "@/test/isolation/own-data-dir";
 
 /**
  * What `src/test/setup-env.ts` guarantees every unit test file, checked from inside one. It runs
@@ -15,16 +14,9 @@ describe("unit test isolation", () => {
   });
 
   it("runs in a new data dir of its own, never the canonical one", () => {
-    const dataDir = process.env.SIGNALS_DATA_DIR ?? "";
-    expect(isCanonicalSignalsDataDir(dataDir)).toBe(false);
-    expect(basename(dataDir)).toMatch(/^signals-vitest-/);
+    expectOwnFreshDataDir("isolation-probe.marker");
+    // The run root sits directly under a preset SIGNALS_DATA_DIR, when one is set.
     const preset = process.env.ISOLATION_PROBE_PRESET_DIR;
-    if (preset) expect(dirname(dataDir)).toBe(resolve(preset));
-
-    // Nothing from an earlier file or run: only what this file's migrations wrote is there.
-    const marker = join(dataDir, "isolation-probe.marker");
-    expect(existsSync(marker)).toBe(false);
-    expect(readdirSync(dataDir).every((name) => name.startsWith("data.db"))).toBe(true);
-    writeFileSync(marker, String(process.pid));
+    if (preset) expect(dirname(process.env[TEST_DATA_ROOT] ?? "")).toBe(resolve(preset));
   });
 });
