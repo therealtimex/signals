@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -180,6 +180,61 @@ await check("integration refuses a server it did not start", async () => {
   } finally {
     leftover.close();
   }
+});
+
+await check("integration's migrate and server processes get no host variable", async () => {
+  // integration-global-setup.mjs runs in Vitest's main process, which setup-env never clears.
+  // Fake `npm` and `npx` first on PATH record the environment the two children receive; the fake
+  // `npx` then answers /api/health as this run's own server. A filter that matches no test skips
+  // every integration test, so neither a build nor a real RealTimeX is needed.
+  if (process.platform === "win32") {
+    console.log("skip: the fake npm/npx shims need a POSIX shell");
+    return;
+  }
+  const bin = join(scratch, "spawn-env-bin");
+  const log = join(scratch, "spawn-env.jsonl");
+  mkdirSync(bin, { recursive: true });
+  const record = `const fs = require("node:fs");
+const hostKeys = Object.keys(process.env).filter((k) => /^(RTX_|REALTIMEX_)/.test(k) || ["SIGNALS_BASE_URL", "SERVER_URL", "STORAGE_DIR"].includes(k)).sort();
+fs.appendFileSync(process.env.ISOLATION_SPAWN_LOG, JSON.stringify({ cmd: process.argv[1].split("/").pop(), args: process.argv.slice(2), hostKeys, port: process.env.PORT ?? null }) + "\\n");`;
+  writeFileSync(join(bin, "npm"), `#!/usr/bin/env node\n${record}\n`, { mode: 0o755 });
+  writeFileSync(
+    join(bin, "npx"),
+    `#!/usr/bin/env node\n${record}
+require("node:http").createServer((req, res) => {
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify({ status: "ok", instance: { dataDir: process.env.SIGNALS_DATA_DIR } }));
+}).listen(Number(process.env.PORT), "127.0.0.1");
+process.on("SIGTERM", () => process.exit(0));\n`,
+    { mode: 0o755 },
+  );
+  const run = await runVitest(["run", "--project", "integration", "-t", "__isolation_selects_no_test__"], {
+    HOME: join(scratch, "spawn-env-home"),
+    PATH: `${bin}:${process.env.PATH}`,
+    ISOLATION_SPAWN_LOG: log,
+    SIGNALS_INTEGRATION: "1",
+    SIGNALS_DATA_DIR: join(scratch, "spawn-env-data"),
+    // A Local App's shell, pointing at nothing that answers.
+    RTX_APP_ID: "live-local-app",
+    RTX_API_BASE_URL: "http://127.0.0.1:9",
+    REALTIMEX_BASE_URL: "http://127.0.0.1:9",
+    SERVER_URL: "http://127.0.0.1:9",
+    SIGNALS_BASE_URL: "http://localhost:3010",
+    PORT: "3010",
+  });
+  const spawned = existsSync(log)
+    ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+    : [];
+  assert.deepEqual(
+    spawned.map((entry) => entry.cmd),
+    ["npm", "npx"],
+    `expected the global setup to spawn npm (migrate) then npx (server):\n${run.output}`,
+  );
+  for (const entry of spawned) {
+    assert.deepEqual(entry.hostKeys, [], `${entry.cmd} ${entry.args.join(" ")} inherited ${entry.hostKeys.join(", ")}`);
+  }
+  assert.equal(spawned[0].port, null, "db:migrate inherited the shell's PORT");
+  assert.notEqual(spawned[1].port, "3010", "the server got the shell's PORT instead of its own");
 });
 
 if (failures) {

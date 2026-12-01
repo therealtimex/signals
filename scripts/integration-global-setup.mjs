@@ -10,7 +10,11 @@
  * - the port is E2E_PORT, else a free one, never a fixed default;
  * - the server answering /api/health must be the one this run started: nothing may answer on the
  *   port beforehand, our process must still be running, and the health `instance.dataDir` must be
- *   this run's data dir.
+ *   this run's data dir;
+ * - the migrate and server child processes get this shell's environment without the host
+ *   variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...): this file runs in Vitest's
+ *   main process, which setup-env never clears, and a server started from a Local App's shell
+ *   would otherwise register with that RealTimeX as the Local App.
  *
  * Loaded through Vitest (vite-node), so it can import the app's TypeScript and `@/` aliases.
  */
@@ -18,7 +22,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { assertNotCanonicalDataDir } from "../src/test/test-isolation";
+import { assertNotCanonicalDataDir, clearHostEnv } from "../src/test/test-isolation";
 import { resolveSignalsDataDir } from "../src/lib/signals-data-dir";
 
 const metaPath = join(process.cwd(), ".ci", "integration-server.json");
@@ -100,9 +104,12 @@ export default async function setup() {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(join(process.cwd(), ".ci"), { recursive: true });
 
+  const childEnv = { ...process.env };
+  clearHostEnv(childEnv);
+
   const migrate = spawnSync("npm", ["run", "db:migrate"], {
     stdio: "inherit",
-    env: { ...process.env, SIGNALS_DATA_DIR: dataDir },
+    env: { ...childEnv, SIGNALS_DATA_DIR: dataDir },
   });
   if (migrate.status !== 0) {
     process.exit(migrate.status ?? 1);
@@ -110,7 +117,7 @@ export default async function setup() {
 
   const server = spawn("npx", ["next", "start", "-p", port], {
     stdio: "pipe",
-    env: { ...process.env, SIGNALS_DATA_DIR: dataDir, PORT: port },
+    env: { ...childEnv, SIGNALS_DATA_DIR: dataDir, PORT: port },
   });
 
   server.stdout?.on("data", (chunk) => {
