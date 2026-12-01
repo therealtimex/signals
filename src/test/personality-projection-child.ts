@@ -2,10 +2,21 @@ import { readPersonalityStore, withPersonalityStore } from "@/lib/personality/st
 
 const mode = process.argv[2];
 
+/** Resolves on the first line the parent writes to stdin: the test's explicit release signal. */
+function waitForRelease(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    process.stdin.setEncoding("utf8");
+    process.stdin.once("data", () => resolve());
+    process.stdin.once("end", () => reject(new Error("stdin closed before the release signal")));
+  });
+}
+
 if (mode === "hold") {
   await withPersonalityStore(async (session) => {
     process.stdout.write("locked\n");
-    await new Promise<void>((resolve) => setTimeout(resolve, 3_000));
+    // Held until the parent says so, not for a fixed time: under load the contender can take
+    // seconds just to start, and a timed hold could end before it ever tried the lock.
+    await waitForRelease();
     session.commit({
       schemaVersion: 1,
       bindings: session.index.bindings,
