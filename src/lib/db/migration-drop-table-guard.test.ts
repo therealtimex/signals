@@ -72,10 +72,12 @@ describe("check-migration-drop-table", () => {
 
   it("fails on a DROP TABLE after a quoted identifier that holds an apostrophe or a comment marker", () => {
     const dir = folder({
-      "0042_backtick_apostrophe.sql": "ALTER TABLE `people` RENAME COLUMN `o'brien` TO `ob`;\nDROP TABLE `contacts`;",
-      "0043_double_quote_apostrophe.sql": 'ALTER TABLE "people" RENAME COLUMN "o\'brien" TO "ob";\nDROP TABLE "contacts";',
+      // Each file closes, after the DROP TABLE, what the identifier would open, so a reader that
+      // doesn't skip identifiers reads the DROP TABLE as part of a string or comment.
+      "0042_backtick_apostrophe.sql": "ALTER TABLE `people` RENAME COLUMN `o'brien` TO `ob`;\nDROP TABLE `contacts`;\nINSERT INTO `notes` (`body`) VALUES ('done');",
+      "0043_double_quote_apostrophe.sql": 'ALTER TABLE "people" RENAME COLUMN "o\'brien" TO "ob";\nDROP TABLE "contacts";\nINSERT INTO "notes" ("body") VALUES (\'done\');',
       "0044_backtick_dashes.sql": "ALTER TABLE `a--b` ADD `c` text; DROP TABLE `contacts`;",
-      "0045_double_quote_block.sql": 'ALTER TABLE "a/*b" ADD "c" text;\nDROP TABLE "contacts";',
+      "0045_double_quote_block.sql": 'ALTER TABLE "a/*b" ADD "c" text;\nDROP TABLE "contacts";\n/* done */',
     });
     expect(findUnmarkedDropTables(dir)).toEqual([
       "0042_backtick_apostrophe.sql",
