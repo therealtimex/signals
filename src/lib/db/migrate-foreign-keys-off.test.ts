@@ -2,9 +2,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   foreignKeyViolations,
+  migrationsFolderThrough,
   migrationsFolderWithExtras,
   readJournal,
   rowCounts,
@@ -168,6 +171,120 @@ describe("runMigrations runs migrations with foreign keys off, and rolls back ne
     const after = open(dir);
     expect(foreignKeyViolations(after).map((violation) => violation.table)).toEqual(["contact_channels"]);
     after.close();
+  });
+});
+
+/** `contact_channels` rows by id, with every column. */
+function channelRows(sqlite: Database.Database): Record<string, unknown>[] {
+  return sqlite.prepare("SELECT * FROM contact_channels ORDER BY id").all() as Record<string, unknown>[];
+}
+
+/** SQL that inserts a copy of `contact_channels` row `fromId` as `newId`, pointing at `contactId`. */
+function copyChannelSql(sqlite: Database.Database, fromId: string, newId: string, contactId: string): string {
+  const columns = (sqlite.prepare(`PRAGMA table_info("contact_channels")`).all() as { name: string }[]).map((c) => c.name);
+  const select = columns.map((name) =>
+    name === "id" ? `'${newId}'` : name === "contact_id" ? `'${contactId}'` : name === "value" ? `'${newId}@example.test'` : `"${name}"`,
+  );
+  return `INSERT INTO \`contact_channels\` (${columns.map((name) => `"${name}"`).join(", ")}) SELECT ${select.join(", ")} FROM \`contact_channels\` WHERE "id" = '${fromId}';`;
+}
+
+describe("the dangling-reference check compares each reference, not a count per table pair", () => {
+  it("fails a migration that mends an existing dangling reference and adds a new one in the same tables", () => {
+    const dir = copyOfLatest();
+    const sqlite = open(dir);
+    const seeded = seedEveryTable(sqlite);
+    sqlite.pragma("foreign_keys = OFF");
+    const channelId = String(seeded.contact_channels.id);
+    const contactId = String(seeded.contacts.id);
+    sqlite.prepare("UPDATE contact_channels SET contact_id = 'gone' WHERE id = ?").run(channelId);
+    const violationsBefore = foreignKeyViolations(sqlite);
+    expect(violationsBefore.map((violation) => violation.table)).toEqual(["contact_channels"]);
+    const swap = [
+      `UPDATE \`contact_channels\` SET \`contact_id\` = '${contactId}' WHERE \`id\` = '${channelId}';`,
+      copyChannelSql(sqlite, channelId, "swapped-in", "also-gone"),
+    ].join("--> statement-breakpoint\n");
+    const before = channelRows(sqlite);
+    sqlite.close();
+
+    const folder = migrationsFolderWithExtras(work, lastIdx, "swap", [{ tag: "9001_swap_orphan", sql: swap }]);
+    expect(() => runMigrationsFrom(dir, folder)).toThrow(
+      /Migration 9001_swap_orphan left foreign keys pointing at missing rows: contact_channels -> contacts \(\+1\)\. Every pending migration was rolled back/,
+    );
+
+    const after = open(dir);
+    expect(channelRows(after), "the swap was rolled back").toEqual(before);
+    expect(foreignKeyViolations(after)).toEqual(violationsBefore);
+    after.close();
+    expect(appliedMigrations(dir)).toBe(entries.length);
+  });
+
+  it("upgrades a database whose existing dangling reference is in a table the migration rebuilds, though its rowid changes", () => {
+    const dir = copyOfLatest();
+    const sqlite = open(dir);
+    const seeded = seedEveryTable(sqlite);
+    sqlite.pragma("foreign_keys = OFF");
+    const channelId = String(seeded.contact_channels.id);
+    // A first row, then the orphan, then the first row deleted: the orphan keeps rowid 2, and the
+    // rebuild's INSERT ... SELECT gives it rowid 1.
+    sqlite.exec(copyChannelSql(sqlite, channelId, "orphan", "gone"));
+    sqlite.prepare("DELETE FROM contact_channels WHERE id = ?").run(channelId);
+    const rowidBefore = (sqlite.prepare("SELECT rowid AS r FROM contact_channels WHERE id = 'orphan'").get() as { r: number }).r;
+    expect(foreignKeyViolations(sqlite).map(({ table, rowid, parent }) => ({ table, rowid, parent }))).toEqual([
+      { table: "contact_channels", rowid: rowidBefore, parent: "contacts" },
+    ]);
+    const before = channelRows(sqlite);
+    const rebuild = rebuildMigration(sqlite, "contact_channels");
+    sqlite.close();
+
+    const folder = migrationsFolderWithExtras(work, lastIdx, "rebuild-orphan", [{ tag: "9001_rebuild_channels", sql: rebuild }]);
+    runMigrationsFrom(dir, folder);
+
+    const after = open(dir);
+    const rowidAfter = (after.prepare("SELECT rowid AS r FROM contact_channels WHERE id = 'orphan'").get() as { r: number }).r;
+    expect(rowidAfter, "the rebuild moved the orphan to a new rowid").not.toBe(rowidBefore);
+    expect(channelRows(after), "the orphan is kept as it was").toEqual(before);
+    expect(foreignKeyViolations(after).map((violation) => violation.table)).toEqual(["contact_channels"]);
+    after.close();
+    expect(appliedMigrations(dir)).toBe(entries.length + 1);
+  });
+
+  it("checks a database that has no __drizzle_migrations table yet", () => {
+    const dir = join(work, "new-with-orphan");
+    const folder = migrationsFolderWithExtras(work, lastIdx, "new-orphan", [
+      {
+        tag: "9001_seed_orphan",
+        sql: [
+          "CREATE TABLE `t9001_parent` (`id` text PRIMARY KEY NOT NULL);",
+          "CREATE TABLE `t9001_child` (`id` text PRIMARY KEY NOT NULL, `parent_id` text REFERENCES `t9001_parent`(`id`));",
+          "INSERT INTO `t9001_child` (`id`, `parent_id`) VALUES ('child', 'nobody');",
+        ].join("--> statement-breakpoint\n"),
+      },
+    ]);
+    expect(() => runMigrationsFrom(dir, folder)).toThrow(/Migration 9001_seed_orphan left .*t9001_child -> t9001_parent \(\+1\)/);
+    const after = new Database(join(dir, "data.db"));
+    const tables = after.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'contacts'").get() as { n: number };
+    after.close();
+    expect(tables.n, "every migration of that upgrade was rolled back").toBe(0);
+  });
+
+  it("records each migration in __drizzle_migrations as drizzle's own migrator does", () => {
+    const ours = join(work, "bookkeeping-ours");
+    runMigrationsThrough(ours, work, lastIdx);
+    const theirs = new Database(":memory:");
+    migrate(drizzle(theirs), { migrationsFolder: migrationsFolderThrough(work, lastIdx) });
+    const bookkeeping = (sqlite: Database.Database) => ({
+      rows: sqlite.prepare("SELECT id, hash, created_at FROM __drizzle_migrations ORDER BY rowid").all(),
+      schema: sqlite
+        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+        .all(),
+    });
+    const ourDb = open(ours);
+    try {
+      expect(bookkeeping(ourDb)).toEqual(bookkeeping(theirs));
+    } finally {
+      ourDb.close();
+      theirs.close();
+    }
   });
 });
 

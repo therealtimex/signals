@@ -25,6 +25,15 @@ function schemaOf(path: string) {
   }
 }
 
+function applicationIdOf(path: string): number {
+  const sqlite = new Database(path, { readonly: true });
+  try {
+    return sqlite.pragma("application_id", { simple: true }) as number;
+  } finally {
+    sqlite.close();
+  }
+}
+
 describe("per-run template database", () => {
   it("has exactly the schema and migration rows that runMigrations gives a new data dir", () => {
     const templatePath = join(work, "template.db");
@@ -44,5 +53,11 @@ describe("per-run template database", () => {
       expect(relative(dirname(dataDir), template).startsWith(".."), `${template} is inside ${dirname(dataDir)}`).toBe(false);
     }
     expect(schemaOf(join(dataDir, "data.db")).migrations).toEqual(schemaOf(template).migrations);
+    // The run's template carries a marker in its header that a database migrated from zero lacks,
+    // so a broken copy path, where setup.ts migrates a new database instead, fails here.
+    const marker = applicationIdOf(template);
+    expect(marker, "the run's template is marked").not.toBe(0);
+    expect(applicationIdOf(join(dataDir, "data.db")), "this file's database is a copy of the template").toBe(marker);
+    expect(applicationIdOf(runMigrations(join(work, "unmarked"))), "a database migrated from zero has no marker").toBe(0);
   });
 });
