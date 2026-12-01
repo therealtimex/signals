@@ -92,6 +92,9 @@ export default defineConfig({
               ? ["src/**/*.contract.test.ts"]
               : [],
           exclude: ["**/node_modules/**"],
+          // The probes read an explicit host from RTX_* and SIGNALS_BASE_URL, which setup-env
+          // clears for every other project.
+          env: { SIGNALS_TEST_KEEP_HOST_ENV: "1" },
         },
       },
       {
@@ -142,8 +145,12 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          // Integration migrates a data dir and starts a production server (globalSetup), so like
+          // `contract` it is opt-in: a bare `vitest run` executes every project, and only
+          // `npm run test:integration` sets SIGNALS_INTEGRATION=1. Without it this matches nothing.
           name: "integration",
-          include: ["src/**/*.integration.test.ts"],
+          include:
+            process.env.SIGNALS_INTEGRATION === "1" ? ["src/**/*.integration.test.ts"] : [],
           exclude: ["**/node_modules/**"],
           setupFiles: ["./src/test/integration/setup-env.ts"],
           globalSetup: ["./scripts/integration-global-setup.mjs"],

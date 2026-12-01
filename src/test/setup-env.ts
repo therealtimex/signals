@@ -1,25 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { afterAll } from "vitest";
+import { clearHostEnv, createTestDataDir, KEEP_HOST_ENV } from "@/test/test-isolation";
 
-/** Isolate SQLite per Vitest worker when CI pins a shared SIGNALS_DATA_DIR. */
-function initTestDataDir(): string {
-  const sharedBase = process.env.SIGNALS_DATA_DIR?.replace(/^~/, homedir());
-  const workerId = process.env.VITEST_WORKER_ID ?? process.env.VITEST_POOL_ID;
+// Test isolation (T2). Tests never reach the live CRM or a real RealTimeX:
+// 1. host variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...) are cleared, except
+//    in a project that sets KEEP_HOST_ENV to probe an explicit host (`contract`);
+// 2. a preset SIGNALS_DATA_DIR that is ~/.signals, or inside it, stops the run;
+// 3. every test file gets a new, empty data dir (under the preset one when set), removed after it.
+if (process.env[KEEP_HOST_ENV] !== "1") clearHostEnv(process.env);
 
-  if (sharedBase && workerId !== undefined) {
-    const dir = join(sharedBase, `worker-${workerId}`);
-    if (!existsSync(dir)) {
-      mkdirSync(dir, { recursive: true });
-    }
-    return dir;
+const testDataDir = createTestDataDir(process.env.SIGNALS_DATA_DIR);
+process.env.SIGNALS_DATA_DIR = testDataDir;
+
+afterAll(() => {
+  try {
+    rmSync(testDataDir, { recursive: true, force: true });
+  } catch {
+    // An open handle on Windows can keep it; the parent is disposable.
   }
-
-  if (sharedBase) {
-    return sharedBase;
-  }
-
-  return mkdtempSync(join(tmpdir(), "signals-vitest-"));
-}
-
-process.env.SIGNALS_DATA_DIR = initTestDataDir();
+});

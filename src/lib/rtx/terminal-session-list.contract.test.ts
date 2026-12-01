@@ -3,6 +3,7 @@ import {
   listTerminalRuntimeSessions,
   resolveActiveTerminalSessionIdForThread,
 } from "@/lib/rtx/runtime-sessions";
+import { CONTRACT_HOST_SKIP_REASON, explicitSignalsBaseUrl } from "@/test/contract-host";
 
 /**
  * Assert our terminal-session parser against a *live* RealTimeX host.
@@ -26,9 +27,13 @@ import {
  *
  * It skips when no host is reachable, and fails when `RTX_API_BASE_URL` is set
  * but unusable, so an intentional run cannot silently degrade into a skip.
+ *
+ * The app id comes from RTX_APP_ID or an explicit SIGNALS_BASE_URL's /api/health, never from the
+ * live CRM on :3010 (audit 8): with neither set, it skips and says why, and a SIGNALS_BASE_URL on
+ * :3010 is refused.
  */
 
-const SIGNALS_BASE_URL = process.env.SIGNALS_BASE_URL?.trim() || "http://localhost:3010";
+const SIGNALS_BASE_URL = explicitSignalsBaseUrl();
 const BASE_CANDIDATES = ["http://127.0.0.1:3001", "http://127.0.0.1:3101"];
 
 type Host = { apiBase: string; appId: string };
@@ -36,6 +41,7 @@ type Host = { apiBase: string; appId: string };
 async function readAppId(): Promise<string | null> {
   const explicit = process.env.RTX_APP_ID?.trim();
   if (explicit) return explicit;
+  if (!SIGNALS_BASE_URL) return null;
 
   // A running Signals reports the app id it registered with on /api/health.
   try {
@@ -68,8 +74,8 @@ async function resolveHost(): Promise<Host | null> {
   if (explicitBase) {
     if (!appId) {
       throw new Error(
-        "RTX_API_BASE_URL is set but no app id is available. Set RTX_APP_ID, or start Signals so " +
-          `${SIGNALS_BASE_URL}/api/health can report one.`
+        "RTX_API_BASE_URL is set but no app id is available. Set RTX_APP_ID, or SIGNALS_BASE_URL " +
+          "to a throwaway Signals whose /api/health reports one."
       );
     }
     if (!(await reachable(explicitBase, appId))) {
@@ -89,6 +95,14 @@ async function resolveHost(): Promise<Host | null> {
 }
 
 const host = await resolveHost();
+const hasExplicitHost = Boolean(process.env.RTX_APP_ID?.trim() || SIGNALS_BASE_URL);
+
+if (!hasExplicitHost) {
+  // Skipped, with the reason as its name, so the report says why nothing was probed.
+  describe("list-terminal-sessions live contract host", () => {
+    it.skip(CONTRACT_HOST_SKIP_REASON, () => undefined);
+  });
+}
 
 describe.skipIf(!host)("list-terminal-sessions live contract", () => {
   const env = { RTX_APP_ID: host?.appId, RTX_API_BASE_URL: host?.apiBase };
