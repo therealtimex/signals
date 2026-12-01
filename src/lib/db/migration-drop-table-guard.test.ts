@@ -70,11 +70,36 @@ describe("check-migration-drop-table", () => {
     ]);
   });
 
+  it("fails on a DROP TABLE after a quoted identifier that holds an apostrophe or a comment marker", () => {
+    const dir = folder({
+      "0042_backtick_apostrophe.sql": "ALTER TABLE `people` RENAME COLUMN `o'brien` TO `ob`;\nDROP TABLE `contacts`;",
+      "0043_double_quote_apostrophe.sql": 'ALTER TABLE "people" RENAME COLUMN "o\'brien" TO "ob";\nDROP TABLE "contacts";',
+      "0044_backtick_dashes.sql": "ALTER TABLE `a--b` ADD `c` text; DROP TABLE `contacts`;",
+      "0045_double_quote_block.sql": 'ALTER TABLE "a/*b" ADD "c" text;\nDROP TABLE "contacts";',
+    });
+    expect(findUnmarkedDropTables(dir)).toEqual([
+      "0042_backtick_apostrophe.sql",
+      "0043_double_quote_apostrophe.sql",
+      "0044_backtick_dashes.sql",
+      "0045_double_quote_block.sql",
+    ]);
+  });
+
+  it("reads the marker only from a comment on its own line, not from a string or after a statement", () => {
+    const inString = `INSERT INTO \`notes\` (\`body\`) VALUES ('\n-- signals-migration: drop-table-safe copied from a note\n');\n${REBUILD}`;
+    const trailing = `${REBUILD} -- signals-migration: drop-table-safe written after the statement`;
+    expect(findUnmarkedDropTables(folder({ "0042_a.sql": inString, "0043_b.sql": trailing }))).toEqual([
+      "0042_a.sql",
+      "0043_b.sql",
+    ]);
+  });
+
   it("ignores DROP TABLE in comments and strings, and other drops", () => {
     const dir = folder({
       "0042_comment.sql": "-- we never DROP TABLE here\nALTER TABLE `contacts` ADD `x` text;",
       "0043_string.sql": "INSERT INTO `notes` (`body`) VALUES ('DROP TABLE contacts');",
       "0044_index.sql": "DROP INDEX `idx_x`;\nALTER TABLE `contacts` DROP COLUMN `x`;",
+      "0045_identifier.sql": 'CREATE TABLE `drop table log` (`id` text);\nCREATE TABLE "drop table audit" ("id" text);',
     });
     expect(findUnmarkedDropTables(dir)).toEqual([]);
   });
