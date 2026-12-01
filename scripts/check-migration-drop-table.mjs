@@ -23,8 +23,11 @@ export const SHIPPED_DROP_TABLE_MIGRATIONS = {
 
 export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;
 
-/** Strings, backtick and double-quoted identifiers, and `--` and `/* *\/` comments. */
-const QUOTED_OR_COMMENT = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|--[^\n]*|\/\*[\s\S]*?\*\//g;
+/**
+ * Strings, the three identifier quotings SQLite accepts (double quotes, backticks and square
+ * brackets, which have no escape: the first `]` ends one), and `--` and `/* *\/` comments.
+ */
+const QUOTED_OR_COMMENT = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\//g;
 
 /**
  * Splits SQL into its statements, with every string, quoted identifier and comment removed, and
