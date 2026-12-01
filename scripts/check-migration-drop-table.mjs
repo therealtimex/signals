@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 /** Shipped migrations that drop a table, each with why it stays. */
 export const SHIPPED_DROP_TABLE_MIGRATIONS = {
   "0021_drop_media_legacy_columns.sql":
-    "Shipped in v0.1.10. It deleted media_attachments through the cascade; the upgrade test lists that change.",
+    "Shipped in v0.1.10, when it deleted media_attachments through the cascade. runMigrations now migrates with foreign keys off, and the upgrade test shows it keeps every row.",
 };
 
 export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;

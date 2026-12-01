@@ -245,9 +245,9 @@ describe("schema v0.5 migrations", () => {
     upgraded.close();
   });
 
-  // 0021 rebuilds media_assets. Inside drizzle's transaction its PRAGMA foreign_keys=OFF does
-  // nothing, so DROP TABLE media_assets cascades to media_attachments (shipped in v0.1.10).
-  it.fails("drops legacy media columns on P3e while preserving junction-linked assets", () => {
+  // 0021 rebuilds media_assets. Inside drizzle's transaction its own PRAGMA foreign_keys=OFF does
+  // nothing; runMigrations turns foreign keys off before the transaction, so the attachment stays.
+  it("drops legacy media columns on P3e while preserving junction-linked assets", () => {
     const { dir, sqlite } = databaseBefore("0021_", "p3e");
 
     const contentItemId = nanoid();

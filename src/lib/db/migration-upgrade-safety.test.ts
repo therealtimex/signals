@@ -20,17 +20,8 @@ import {
  * why. An entry is exact: if the change stops happening, the test fails until the entry goes.
  */
 export const EXPECTED_ROW_COUNT_CHANGES: Record<string, { table: string; before: number; after: number; reason: string }[]> = {
-  "0021_drop_media_legacy_columns": [
-    {
-      table: "media_attachments",
-      before: 1,
-      after: 0,
-      reason:
-        "Shipped in v0.1.10. Its DROP TABLE media_assets runs inside drizzle's migration transaction with foreign_keys ON " +
-        "(the in-file PRAGMA foreign_keys=OFF is a no-op there), so the implicit DELETE cascades to media_attachments. " +
-        "See the 2026-12-01 test audit.",
-    },
-  ],
+  // 0021 deleted media_attachments while runMigrations ran with foreign keys on (shipped in v0.1.10).
+  // runMigrations now migrates with them off (migrate-foreign-keys-off.ts), and 0021 keeps every row.
 };
 
 const work = mkdtempSync(join(process.env.SIGNALS_DATA_DIR ?? tmpdir(), "migration-upgrade-safety-"));
