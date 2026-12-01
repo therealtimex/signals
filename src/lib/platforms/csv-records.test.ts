@@ -19,16 +19,16 @@ describe("parseCsv (RFC 4180)", () => {
   });
 
   it("strips a BOM, and reads a last line with or without a newline", () => {
-    expect(fieldsOf("﻿name,title\nAda,Countess")).toEqual([
+    expect(fieldsOf("\ufeffname,title\nAda,Countess")).toEqual([
       ["name", "title"],
       ["Ada", "Countess"],
     ]);
-    expect(fieldsOf("﻿name,title\nAda,Countess\n")).toEqual([
+    expect(fieldsOf("\ufeffname,title\nAda,Countess\n")).toEqual([
       ["name", "title"],
       ["Ada", "Countess"],
     ]);
     expect(fieldsOf("")).toEqual([]);
-    expect(fieldsOf("﻿")).toEqual([]);
+    expect(fieldsOf("\ufeff")).toEqual([]);
   });
 
   it("ignores blank lines between records, but keeps a record of empty fields and a quoted empty field", () => {
@@ -83,7 +83,7 @@ function rng(seed: number): () => number {
 const PIECES = [
   ",", '"', '""', "\n", "\r", "\r\n", " ", "\t", "", "a", "Z", "0",
   "Nguyễn Thị Minh Khai", "Đinh", "ạ", "北京", "東京都", "김", "😀", "👩🏽‍💻", "🇻🇳",
-  "مرحبا", "שלום", "‏", " ", "ñ", "Ω", "é", "﻿", "x,y", 'say "hi"', "line1\nline2",
+  "مرحبا", "שלום", "\u200f", "\u00a0", "ñ", "Ω", "e\u0301", "\ufeff", "x,y", 'say "hi"', "line1\nline2",
 ];
 
 function genField(next: () => number): string {
@@ -116,7 +116,7 @@ function writeCsv(rows: string[][], next: () => number): string {
   const withBlanks = lines.flatMap((line, i) => (i > 0 && next() < 0.2 ? ["", line] : [line]));
   let text = withBlanks.join(eol);
   if (rows.length > 0 && next() < 0.5) text += eol;
-  return next() < 0.3 ? `﻿${text}` : text;
+  return next() < 0.3 ? `\ufeff${text}` : text;
 }
 
 describe("parseCsv round trip (seeded property test)", () => {
