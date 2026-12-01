@@ -46,6 +46,7 @@
     "verify:release-signature": "node scripts/verify-release-signature.mjs",
     "test:release-signature": "node scripts/test-release-signature.mjs",
     "verify:fresh-import": "vitest run --project import-safety",
+    "test:time-zones": "node scripts/test-unit-time-zones.mjs",
     "test:integration": "vitest run --project integration",
     "qa:local-app:verify": "node scripts/qa/verify-signals-local-app-hygiene.mjs",
     "qa:local-app:up": "node scripts/qa/qa-local-app.mjs up",
