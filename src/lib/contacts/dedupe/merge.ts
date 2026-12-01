@@ -21,18 +21,24 @@ import {
 } from "@/lib/db/employment-fold";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
+import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import {
   contactChannels,
+  contactEmailCandidates,
   contactEmployments,
   contactIdentities,
   contactPersonas,
   contacts,
   contentItems,
-  embeddings,
   engagements,
   graphEdges,
   interactions,
+  orgActivities,
+  orgs,
   simulationAgents,
+  snowballCandidates,
   tasks,
   workflowEnrollments,
   workflowSteps,
@@ -120,6 +126,40 @@ const SIMPLE_REPOINTS: {
           .update(simulationAgents)
           .set({ contactId: primaryId })
           .where(eq(simulationAgents.contactId, secondaryId))
+          .run().changes ?? 0,
+      ),
+  },
+  {
+    label: "orgActivities",
+    repoint: (primaryId, secondaryId) =>
+      Number(
+        db
+          .update(orgActivities)
+          .set({ contactId: primaryId })
+          .where(eq(orgActivities.contactId, secondaryId))
+          .run().changes ?? 0,
+      ),
+  },
+  {
+    // Orgs the secondary owned. Its own `orgs` row is not a reference; only owner_contact_id is.
+    label: "orgs",
+    repoint: (primaryId, secondaryId) =>
+      Number(
+        db
+          .update(orgs)
+          .set({ ownerContactId: primaryId })
+          .where(eq(orgs.ownerContactId, secondaryId))
+          .run().changes ?? 0,
+      ),
+  },
+  {
+    label: "snowballCandidates",
+    repoint: (primaryId, secondaryId) =>
+      Number(
+        db
+          .update(snowballCandidates)
+          .set({ promotedContactId: primaryId })
+          .where(eq(snowballCandidates.promotedContactId, secondaryId))
           .run().changes ?? 0,
       ),
   },
@@ -253,9 +293,10 @@ function bump(counters: Record<string, number>, label: string, delta: number): v
  * one. Before #534 the flag rode along and left survivors with several primary
  * emails (repaired by `repairChannelPrimaries`).
  */
-function mergeChannels(primaryId: string, secondaryId: string, counters: Counters): void {
+function mergeChannels(primaryId: string, secondaryId: string, counters: Counters): Map<string, string> {
   const primaryRows = db
     .select({
+      id: contactChannels.id,
       channelType: contactChannels.channelType,
       valueNormalized: contactChannels.valueNormalized,
       isPrimary: contactChannels.isPrimary,
@@ -263,10 +304,11 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
     .from(contactChannels)
     .where(eq(contactChannels.contactId, primaryId))
     .all();
-  const primaryKeys = new Set<string>();
+  // Key -> the survivor's channel with that key, so a dropped duplicate maps to the one kept.
+  const primaryKeys = new Map<string, string>();
   const typesWithPrimary = new Set<string>();
   for (const row of primaryRows) {
-    primaryKeys.add(`${row.channelType}:${row.valueNormalized}`);
+    primaryKeys.set(`${row.channelType}:${row.valueNormalized}`, row.id);
     if (row.isPrimary) typesWithPrimary.add(row.channelType);
   }
 
@@ -283,15 +325,18 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
     .all();
 
   const duplicates: string[] = [];
+  const replacedBy = new Map<string, string>();
   const movable: string[] = [];
   const demoted: string[] = [];
   for (const row of rows) {
     const key = `${row.channelType}:${row.valueNormalized}`;
-    if (primaryKeys.has(key)) {
+    const kept = primaryKeys.get(key);
+    if (kept) {
       duplicates.push(row.id);
+      replacedBy.set(row.id, kept);
       continue;
     }
-    primaryKeys.add(key);
+    primaryKeys.set(key, row.id);
     movable.push(row.id);
     if (!row.isPrimary) continue;
     if (typesWithPrimary.has(row.channelType)) {
@@ -318,6 +363,79 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
       .where(inArray(contactChannels.id, demoted))
       .run();
   }
+  return replacedBy;
+}
+
+/** A candidate status that a probe or a person settled, as opposed to a pattern guess. */
+const SETTLED_CANDIDATE_STATUSES = new Set(["verified", "invalid"]);
+
+/**
+ * Email candidates are unique per (contactId, addressNormalized), so the survivor keeps one row
+ * per address. The survivor's row stays, unless only the secondary's row is settled (verified or
+ * invalid) and the survivor's is still a guess (predicted or uncertain): then the settled row
+ * replaces the guess, because a probe result is what the survivor lacked. A moved candidate whose
+ * promoted channel `mergeChannels` dropped as a duplicate points at the survivor's channel.
+ */
+function mergeEmailCandidates(
+  primaryId: string,
+  secondaryId: string,
+  replacedChannels: Map<string, string>,
+  counters: Counters,
+): void {
+  const rows = db
+    .select({
+      id: contactEmailCandidates.id,
+      addressNormalized: contactEmailCandidates.addressNormalized,
+      status: contactEmailCandidates.status,
+      promotedChannelId: contactEmailCandidates.promotedChannelId,
+    })
+    .from(contactEmailCandidates)
+    .where(eq(contactEmailCandidates.contactId, secondaryId))
+    .orderBy(sql`rowid`)
+    .all();
+  if (rows.length === 0) return;
+
+  const kept = new Map(
+    db
+      .select({
+        id: contactEmailCandidates.id,
+        addressNormalized: contactEmailCandidates.addressNormalized,
+        status: contactEmailCandidates.status,
+      })
+      .from(contactEmailCandidates)
+      .where(eq(contactEmailCandidates.contactId, primaryId))
+      .all()
+      .map((row) => [row.addressNormalized, row] as const),
+  );
+
+  const drops: string[] = [];
+  const movable: typeof rows = [];
+  for (const row of rows) {
+    const existing = kept.get(row.addressNormalized);
+    if (existing && !(SETTLED_CANDIDATE_STATUSES.has(row.status) && !SETTLED_CANDIDATE_STATUSES.has(existing.status))) {
+      drops.push(row.id);
+      continue;
+    }
+    if (existing) drops.push(existing.id);
+    kept.set(row.addressNormalized, row);
+    movable.push(row);
+  }
+
+  // Drop first: a moved row takes an address whose survivor row may be among the drops.
+  if (drops.length > 0) {
+    db.delete(contactEmailCandidates).where(inArray(contactEmailCandidates.id, drops)).run();
+    bump(counters.dropped, "contactEmailCandidates", drops.length);
+  }
+  for (const row of movable) {
+    const promotedChannelId = row.promotedChannelId
+      ? (replacedChannels.get(row.promotedChannelId) ?? row.promotedChannelId)
+      : row.promotedChannelId;
+    db.update(contactEmailCandidates)
+      .set({ contactId: primaryId, promotedChannelId, updatedAt: nowUnix() })
+      .where(eq(contactEmailCandidates.id, row.id))
+      .run();
+  }
+  bump(counters.moved, "contactEmailCandidates", movable.length);
 }
 
 /**
@@ -547,52 +665,6 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
   bump(counters.moved, "graphEdges", moved);
 }
 
-/**
- * Embeddings are unique on (nodeType, nodeId, kind, model). The secondary's
- * vector describes text we are about to fold away, so on collision the primary's
- * vector wins and the secondary's is dropped.
- */
-function mergeEmbeddings(primaryId: string, secondaryId: string, counters: Counters): void {
-  const primaryKeys = new Set(
-    db
-      .select({ kind: embeddings.kind, model: embeddings.model })
-      .from(embeddings)
-      .where(and(eq(embeddings.nodeType, "contact"), eq(embeddings.nodeId, primaryId)))
-      .all()
-      .map((row) => `${row.kind}:${row.model}`),
-  );
-
-  const rows = db
-    .select({ id: embeddings.id, kind: embeddings.kind, model: embeddings.model })
-    .from(embeddings)
-    .where(and(eq(embeddings.nodeType, "contact"), eq(embeddings.nodeId, secondaryId)))
-    .all();
-
-  const duplicates: string[] = [];
-  const movable: string[] = [];
-  for (const row of rows) {
-    const key = `${row.kind}:${row.model}`;
-    if (primaryKeys.has(key)) {
-      duplicates.push(row.id);
-    } else {
-      primaryKeys.add(key);
-      movable.push(row.id);
-    }
-  }
-
-  if (duplicates.length > 0) {
-    db.delete(embeddings).where(inArray(embeddings.id, duplicates)).run();
-    bump(counters.dropped, "embeddings", duplicates.length);
-  }
-  if (movable.length > 0) {
-    db.update(embeddings)
-      .set({ nodeId: primaryId, updatedAt: nowUnix() })
-      .where(inArray(embeddings.id, movable))
-      .run();
-    bump(counters.moved, "embeddings", movable.length);
-  }
-}
-
 function repointSimple(primaryId: string, secondaryId: string, counters: Counters): void {
   for (const target of SIMPLE_REPOINTS) {
     bump(counters.moved, target.label, target.repoint(primaryId, secondaryId));
@@ -746,12 +818,29 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
         continue;
       }
 
+      // Read before the secondary's identities move: an avatar it brings must not replace a picture
+      // the survivor already showed, from any source.
+      const primaryShowsAvatar = getContactDtoById(primaryId)?.resolvedAvatarUrl != null;
       mergeIdentities(primaryId, secondary.id, counters);
-      mergeChannels(primaryId, secondary.id, counters);
+      const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
+      mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
       mergeGraphEdges(primaryId, secondary.id, counters);
-      mergeEmbeddings(primaryId, secondary.id, counters);
+      mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
+      mergeNodeAttachments(
+        "contact",
+        primaryId,
+        secondary.id,
+        counters.moved,
+        counters.dropped,
+        primaryShowsAvatar,
+      );
+      // Persona jobs stay on the contact they ran for: moved, they would count as the survivor's
+      // newer jobs, and `claimPersonaJobCompletion` would supersede the survivor's own running job.
+      // `mergePersonas` moves the personas. Those that could still finish end here, since a
+      // completion would write its persona for an archived contact.
+      supersedePersonaJobsForMergedContact(secondary.id);
       repointSimple(primaryId, secondary.id, counters);
       absorbContactFields(primary, secondary);
       tombstone(secondary, primaryId, options);
