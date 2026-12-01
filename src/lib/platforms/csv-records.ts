@@ -10,8 +10,12 @@
  * - an empty line is not a record (a line of commas is, and so is `""`);
  * - a quote opens a quoted field only as a field's first character; elsewhere it is literal, so
  *   `27" Displays` stays one field and can't swallow the rows after it;
- * - a quote that never closes is read as a literal instead, and its line is reported, so the
- *   damage stays on that line rather than taking the rest of the file;
+ * - a closing quote must be followed by a comma, a line break or the end of the text, with only
+ *   spaces or tabs allowed first (`"abc" ,`). If anything else follows, it can't be this field's
+ *   closing quote: in a hand-edited file it is usually the opening quote of a later field, as
+ *   LinkedIn and Excel quote any company with a comma. So the opening quote is read as a literal
+ *   instead, as it is when it never closes at all, and the damage stays on its own line rather
+ *   than taking the rows up to that later quote. `"abc"def` reads as `"abc"def`;
  * - records may differ in width; `raggedCsvRecords` reports those against an expected width.
  */
 
@@ -23,19 +27,21 @@ export interface CsvRecord {
 
 export interface CsvParseResult {
   records: CsvRecord[];
-  /** Lines whose opening quote never closed and was read as a literal character. */
+  /** Lines whose opening quote was read as a literal character: it never closed, or its closing quote was misplaced. */
   unterminatedQuoteLines: number[];
 }
 
 type State = "fieldStart" | "unquoted" | "quoted" | "afterQuote";
 
 /**
- * What the parser holds when a quoted field opens, so it can resume there if the quote never closes.
+ * What the parser holds when a quoted field opens, so it can resume there if the quote never closes
+ * properly.
  * It keeps the record's fields array and its length rather than a copy: copying at every quoted
  * field made a record of n quoted fields take time quadratic in n. A rewind happens only while
- * that quote is still open, and in the quoted state the parser adds only to the current field, so
- * the array's first `fieldCount` entries are what they were at the checkpoint; the rewind copies
- * them then.
+ * that quote is still open, and in the quoted state the parser adds only to the current field and
+ * never starts a record, so at the rewind `fields` is still that array with `fieldCount` entries.
+ * The rewind keeps it rather than copying it too: one record can rewind once per field, and a copy
+ * there would be quadratic again.
  */
 interface Checkpoint {
   index: number;
@@ -70,20 +76,36 @@ export function parseCsv(text: string): CsvParseResult {
     state = "fieldStart";
   };
 
+  /**
+   * The open quote has no proper closing quote: go back to it and read it as a literal character.
+   * Returns the index the loop resumes from. Each quote is marked at most once, so the rescans add
+   * up to linear time.
+   */
+  const rewind = (at: Checkpoint): number => {
+    literalQuotes.add(at.index);
+    unterminatedQuoteLines.push(at.line);
+    line = at.line;
+    recordLine = at.recordLine;
+    records.length = at.recordCount;
+    fields = at.fields;
+    fields.length = at.fieldCount;
+    field = "";
+    state = "fieldStart";
+    checkpoint = null;
+    return at.index - 1;
+  };
+
+  /** Whether a quote at `index` can close a field: only spaces or tabs, then a comma, line break or the end. */
+  const closesField = (index: number): boolean => {
+    let next = index + 1;
+    while (source[next] === " " || source[next] === "\t") next++;
+    return next === source.length || source[next] === "," || source[next] === "\n" || source[next] === "\r";
+  };
+
   for (let i = 0; i <= source.length; i++) {
     if (i === source.length) {
       if (state === "quoted" && checkpoint) {
-        // The quote never closed: rewind to it and read it as a literal character.
-        literalQuotes.add(checkpoint.index);
-        unterminatedQuoteLines.push(checkpoint.line);
-        i = checkpoint.index - 1;
-        line = checkpoint.line;
-        recordLine = checkpoint.recordLine;
-        records.length = checkpoint.recordCount;
-        fields = checkpoint.fields.slice(0, checkpoint.fieldCount);
-        field = "";
-        state = "fieldStart";
-        checkpoint = null;
+        i = rewind(checkpoint);
         continue;
       }
       endRecord();
@@ -97,6 +119,8 @@ export function parseCsv(text: string): CsvParseResult {
         if (source[i + 1] === '"') {
           field += '"';
           i++;
+        } else if (checkpoint && !closesField(i)) {
+          i = rewind(checkpoint);
         } else {
           state = "afterQuote";
           checkpoint = null;
