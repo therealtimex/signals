@@ -109,9 +109,11 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
 /** Records with at least one non-blank cell, read with the shared CSV reader. */
 function parseCsvRecords(text: string): string[][] {
-  return parseCsv(text)
-    .records.map((record) => record.fields)
-    .filter((row) => row.some((value) => value.trim().length > 0));
+  const rows: string[][] = [];
+  for (const { fields } of parseCsv(text).records) {
+    if (fields.some((value) => value.trim().length > 0)) rows.push(fields);
+  }
+  return rows;
 }
 
 /** Parse Google Contacts CSV export (Takeout or direct CSV). */

@@ -30,9 +30,10 @@ export interface LinkedInCsvRow {
  */
 export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
   // Whitespace-only lines are skipped, as when this read the file line by line.
-  const records = parseCsv(text)
-    .records.map((record) => record.fields)
-    .filter((fields) => fields.length > 1 || fields[0].trim().length > 0);
+  const records: string[][] = [];
+  for (const { fields } of parseCsv(text).records) {
+    if (fields.length > 1 || fields[0].trim().length > 0) records.push(fields);
+  }
   if (records.length < 2) return []; // Need at least header + one data row
 
   // LinkedIn CSVs may have a "Notes:" preamble before the actual header.

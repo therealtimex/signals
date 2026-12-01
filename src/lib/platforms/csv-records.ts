@@ -165,7 +165,9 @@ export function raggedCsvRecords(
   records: readonly CsvRecord[],
   width: number,
 ): Array<{ line: number; fieldCount: number }> {
-  return records
-    .filter((record) => record.fields.length !== width)
-    .map((record) => ({ line: record.line, fieldCount: record.fields.length }));
+  const ragged: Array<{ line: number; fieldCount: number }> = [];
+  for (const record of records) {
+    if (record.fields.length !== width) ragged.push({ line: record.line, fieldCount: record.fields.length });
+  }
+  return ragged;
 }
