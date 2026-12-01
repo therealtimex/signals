@@ -37,7 +37,6 @@ import {
   interactions,
   orgActivities,
   orgs,
-  personaJobs,
   simulationAgents,
   snowballCandidates,
   tasks,
@@ -161,20 +160,6 @@ const SIMPLE_REPOINTS: {
           .update(snowballCandidates)
           .set({ promotedContactId: primaryId })
           .where(eq(snowballCandidates.promotedContactId, secondaryId))
-          .run().changes ?? 0,
-      ),
-  },
-  {
-    // Only history moves as it is: `mergeContacts` first ends the secondary's jobs that could still
-    // complete (`supersedePersonaJobsForMergedContact`), because a completion writes its persona as
-    // the job's contact's active one, with no evidence check.
-    label: "personaJobs",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(personaJobs)
-          .set({ contactId: primaryId })
-          .where(eq(personaJobs.contactId, secondaryId))
           .run().changes ?? 0,
       ),
   },
@@ -851,6 +836,10 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
         counters.dropped,
         primaryShowsAvatar,
       );
+      // Persona jobs stay on the contact they ran for: moved, they would count as the survivor's
+      // newer jobs, and `claimPersonaJobCompletion` would supersede the survivor's own running job.
+      // `mergePersonas` moves the personas. Those that could still finish end here, since a
+      // completion would write its persona for an archived contact.
       supersedePersonaJobsForMergedContact(secondary.id);
       repointSimple(primaryId, secondary.id, counters);
       absorbContactFields(primary, secondary);

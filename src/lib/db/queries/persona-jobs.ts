@@ -266,14 +266,14 @@ export function supersedeTimedOutPersonaJobsForContact(contactId: string): void 
 const PERSONA_JOB_COMPLETABLE_STATUSES = ["queued", "running", "timeout"] as const;
 
 /**
- * Ends a contact's persona jobs that could still complete, before a contact merge hands its jobs
- * to the survivor. A completion writes its persona as the job's contact's active one, so a moved
- * job would replace the survivor's persona with one built from the merged-away contact's evidence
- * alone. Each ends `superseded` with `contact_merged`, so a late callback is answered
- * `PERSONA_JOB_NOT_ACTIVE`, which tells the agent to stop, and a caller waiting on the job gets
- * `AGENT_FAILED`. A queued or running job's workflow run fails. As when `startPersonaAgentJob`
- * supersedes a job, the job's terminal session isn't released here. Jobs being completed
- * (`completing`) and finished ones are left as they are. Returns how many jobs it ended.
+ * Ends a contact's persona jobs that could still complete, when a contact merge archives it. The
+ * jobs stay with that contact: moved, they would count as the survivor's newest jobs, and
+ * `claimPersonaJobCompletion` would supersede the survivor's own running job. Left running, one
+ * would write a persona for the archived contact. Each ends `superseded` with `contact_merged`, so
+ * a late callback is answered `PERSONA_JOB_NOT_ACTIVE`, which tells the agent to stop, and a caller
+ * waiting on the job gets `AGENT_FAILED`. A queued or running job's workflow run fails. As when
+ * `startPersonaAgentJob` supersedes a job, the job's terminal session isn't released here. Jobs
+ * being completed (`completing`) and finished ones are left as they are. Returns how many it ended.
  */
 export function supersedePersonaJobsForMergedContact(contactId: string, runner: DbRunner = db): number {
   const jobs = runner
