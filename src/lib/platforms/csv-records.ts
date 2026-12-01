@@ -29,13 +29,21 @@ export interface CsvParseResult {
 
 type State = "fieldStart" | "unquoted" | "quoted" | "afterQuote";
 
-/** What the parser holds when a quoted field opens, so it can resume there if the quote never closes. */
+/**
+ * What the parser holds when a quoted field opens, so it can resume there if the quote never closes.
+ * It keeps the record's fields array and its length rather than a copy: copying at every quoted
+ * field made a record of n quoted fields take time quadratic in n. A rewind happens only while
+ * that quote is still open, and in the quoted state the parser adds only to the current field, so
+ * the array's first `fieldCount` entries are what they were at the checkpoint; the rewind copies
+ * them then.
+ */
 interface Checkpoint {
   index: number;
   line: number;
   recordLine: number;
   recordCount: number;
   fields: string[];
+  fieldCount: number;
 }
 
 export function parseCsv(text: string): CsvParseResult {
@@ -72,7 +80,7 @@ export function parseCsv(text: string): CsvParseResult {
         line = checkpoint.line;
         recordLine = checkpoint.recordLine;
         records.length = checkpoint.recordCount;
-        fields = [...checkpoint.fields];
+        fields = checkpoint.fields.slice(0, checkpoint.fieldCount);
         field = "";
         state = "fieldStart";
         checkpoint = null;
@@ -110,7 +118,14 @@ export function parseCsv(text: string): CsvParseResult {
       line++;
       recordLine = line;
     } else if (ch === '"' && state === "fieldStart" && !literalQuotes.has(i)) {
-      checkpoint = { index: i, line, recordLine, recordCount: records.length, fields: [...fields] };
+      checkpoint = {
+        index: i,
+        line,
+        recordLine,
+        recordCount: records.length,
+        fields,
+        fieldCount: fields.length,
+      };
       state = "quoted";
     } else {
       field += ch;
