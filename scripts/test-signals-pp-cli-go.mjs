@@ -10,7 +10,9 @@
 //   npm run build:signals-pp-cli && npm run test:signals-pp-cli-go
 //
 // Prints the number of tests that ran and passed, and fails when none did, or when a Test
-// function declared in transcendence/ did not run. Without Go or the generated module it skips
+// function declared in transcendence/ (outside comments and literals) did not run in internal/cli,
+// the package the build copies those files into. scripts/test-signals-pp-cli-go-runner.mjs checks
+// these rules without Go. Without Go or the generated module it skips
 // locally and fails under CI=true, like the binary check (missingBinaryOutcome). The exit code
 // is go test's: its JSON stream is read from a captured pipe, never a shell pipeline.
 import fs from "node:fs";
@@ -52,15 +54,71 @@ export function pinnedGoToolchain(buildScript = fs.readFileSync(BUILD_SCRIPT, "u
   return match[1];
 }
 
-/** `func TestX(t *testing.T)` names declared in the given Go test sources. */
+/**
+ * `source` with every comment and string, rune and raw string literal blanked to spaces, newlines
+ * kept, so a declaration-shaped line inside one (a doc example, a fixture) is not taken for code.
+ */
+export function blankGoCommentsAndLiterals(source) {
+  let out = "";
+  let i = 0;
+  const blank = (text) => text.replace(/[^\n]/g, " ");
+  while (i < source.length) {
+    const c = source[i];
+    const next = source[i + 1];
+    let end = -1;
+    if (c === "/" && next === "/") {
+      end = source.indexOf("\n", i);
+      if (end === -1) end = source.length;
+    } else if (c === "/" && next === "*") {
+      end = source.indexOf("*/", i + 2);
+      end = end === -1 ? source.length : end + 2;
+    } else if (c === "`") {
+      end = source.indexOf("`", i + 1);
+      end = end === -1 ? source.length : end + 1;
+    } else if (c === '"' || c === "'") {
+      end = i + 1;
+      while (end < source.length && source[end] !== c && source[end] !== "\n") {
+        end += source[end] === "\\" ? 2 : 1;
+      }
+      end = Math.min(end + 1, source.length);
+    }
+    if (end === -1) {
+      out += c;
+      i++;
+    } else {
+      out += blank(source.slice(i, end));
+      i = end;
+    }
+  }
+  return out;
+}
+
+/** `func TestX(t *testing.T)` names declared in the given Go test sources, outside comments and literals. */
 export function declaredTests(sources) {
   const names = new Set();
   for (const source of sources) {
-    for (const match of source.matchAll(/^func (Test\w*)\(\s*\w+\s+\*testing\.T\s*\)/gm)) {
+    const code = blankGoCommentsAndLiterals(source);
+    for (const match of code.matchAll(/^func (Test\w*)\(\s*\w+\s+\*testing\.T\s*\)/gm)) {
       names.add(match[1]);
     }
   }
   return names;
+}
+
+/** The module path in a go.mod. */
+export function goModulePath(goMod) {
+  const match = /^module\s+(\S+)/m.exec(goMod);
+  if (!match) throw new Error("no module line in go.mod");
+  return match[1];
+}
+
+/**
+ * Declared tests that did not run in `pkg`, the package the transcendence files are copied into.
+ * The match is on package and name together: a same-named test in another package of `./...`
+ * does not count.
+ */
+export function missingDeclaredTests(expected, ran, pkg) {
+  return [...expected].filter((name) => !ran.has(`${pkg} ${name}`)).sort();
 }
 
 /**
@@ -90,8 +148,9 @@ export function summarize(stream) {
     else if (event.Action === "fail") failed.add(key);
     else if (event.Action === "skip") skipped.add(key);
   }
-  const ranNames = new Set([...passed, ...failed].map((key) => key.split(" ")[1]));
-  return { passed, failed, skipped, failedPackages, ranNames };
+  // "<package> <Test>" for every top-level test that ran (passed or failed).
+  const ran = new Set([...passed, ...failed]);
+  return { passed, failed, skipped, failedPackages, ran };
 }
 
 function main() {
@@ -110,6 +169,8 @@ function main() {
     if (entry.endsWith("_test.go")) transcendenceSources.push(fs.readFileSync(from, "utf8"));
   }
   const expected = declaredTests(transcendenceSources);
+  // build-signals-pp-cli.mjs copies transcendence/*.go into internal/cli; they must run there.
+  const overlayPackage = `${goModulePath(fs.readFileSync(path.join(SOURCE_DIR, "go.mod"), "utf8"))}/internal/cli`;
 
   const env = { ...process.env };
   env.GOTOOLCHAIN ||= `${pinnedGoToolchain()}+auto`;
@@ -142,11 +203,11 @@ function main() {
   }
   if (result.stderr) process.stderr.write(result.stderr);
 
-  const { passed, failed, skipped, failedPackages, ranNames } = summarize(result.stdout);
-  const missing = [...expected].filter((name) => !ranNames.has(name)).sort();
+  const { passed, failed, skipped, failedPackages, ran } = summarize(result.stdout);
+  const missing = missingDeclaredTests(expected, ran, overlayPackage);
   console.log(
     `signals-pp-cli Go tests: ${passed.size} passed, ${failed.size} failed, ${skipped.size} skipped ` +
-      `(transcendence: ${expected.size - missing.length} of ${expected.size} declared tests ran)`,
+      `(transcendence: ${expected.size - missing.length} of ${expected.size} declared tests ran in ${overlayPackage})`,
   );
   if (failedPackages.size) console.error(`failed packages: ${[...failedPackages].sort().join(", ")}`);
   if (result.status !== 0) process.exit(result.status ?? 1);
@@ -155,7 +216,9 @@ function main() {
     process.exit(1);
   }
   if (missing.length) {
-    console.error(`signals-pp-cli Go tests: declared in transcendence/ but never ran: ${missing.join(", ")}`);
+    console.error(
+      `signals-pp-cli Go tests: declared in transcendence/ but never ran in ${overlayPackage}: ${missing.join(", ")}`,
+    );
     process.exit(1);
   }
 }
