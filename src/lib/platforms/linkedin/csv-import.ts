@@ -6,6 +6,7 @@ import { findContactByChannel } from "@/lib/db/queries/contact-channels";
 import { createIdentity } from "@/lib/db/queries/identities";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
+import { parseCsv } from "@/lib/platforms/csv-records";
 
 /** Shape of a single row from LinkedIn's Connections CSV export. */
 export interface LinkedInCsvRow {
@@ -24,27 +25,28 @@ export interface LinkedInCsvRow {
  * LinkedIn exports clean UTF-8 CSVs with this header:
  *   First Name,Last Name,URL,Email Address,Company,Position,Connected On
  *
- * Handles optional BOM, quoted fields, and empty trailing lines.
+ * Read with the shared CSV reader (`parseCsv`), so a quoted field may span lines, as a multi-line
+ * Position does. Handles an optional BOM and empty trailing lines.
  */
 export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
-  // Strip UTF-8 BOM if present
-  const cleaned = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-
-  const lines = cleaned.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (lines.length < 2) return []; // Need at least header + one data row
+  // Whitespace-only lines are skipped, as when this read the file line by line.
+  const records = parseCsv(text)
+    .records.map((record) => record.fields)
+    .filter((fields) => fields.length > 1 || fields[0].trim().length > 0);
+  if (records.length < 2) return []; // Need at least header + one data row
 
   // LinkedIn CSVs may have a "Notes:" preamble before the actual header.
   // Scan for the real header line containing "First Name".
   let headerLineIdx = 0;
-  for (let i = 0; i < Math.min(lines.length, 10); i++) {
-    if (lines[i].toLowerCase().includes("first name")) {
+  for (let i = 0; i < Math.min(records.length, 10); i++) {
+    if (records[i].join(",").toLowerCase().includes("first name")) {
       headerLineIdx = i;
       break;
     }
   }
 
   // Parse header to discover column indices (LinkedIn may vary casing/order)
-  const headerFields = parseCsvLine(lines[headerLineIdx]);
+  const headerFields = records[headerLineIdx];
   const colMap = new Map<string, number>();
   for (let i = 0; i < headerFields.length; i++) {
     colMap.set(headerFields[i].trim().toLowerCase(), i);
@@ -65,8 +67,8 @@ export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
   }
 
   const rows: LinkedInCsvRow[] = [];
-  for (let i = headerLineIdx + 1; i < lines.length; i++) {
-    const fields = parseCsvLine(lines[i]);
+  for (let i = headerLineIdx + 1; i < records.length; i++) {
+    const fields = records[i];
     const firstName = (fields[firstNameIdx] ?? "").trim();
     const lastName = (fields[lastNameIdx] ?? "").trim();
 
@@ -85,46 +87,6 @@ export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
   }
 
   return rows;
-}
-
-/**
- * Parse a single CSV line, handling quoted fields with commas.
- * Returns array of field values with quotes stripped.
- */
-function parseCsvLine(line: string): string[] {
-  const fields: string[] = [];
-  let current = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-
-    if (inQuotes) {
-      if (ch === '"') {
-        // Check for escaped quote (double-quote)
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          current += '"';
-          i++; // skip the next quote
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        current += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ",") {
-        fields.push(current);
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-  }
-
-  fields.push(current); // Last field
-  return fields;
 }
 
 /**
