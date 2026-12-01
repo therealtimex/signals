@@ -14,7 +14,8 @@
 import { nanoid } from "nanoid";
 import { describe, expect, it } from "vitest";
 import { sqlite } from "@/lib/db/client";
-import { createContact } from "@/lib/db/queries/contacts";
+import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { mergeContacts } from "./merge";
@@ -330,5 +331,67 @@ describe("merge references: rows both records hold", () => {
     );
     expect(result.moved.embeddings).toBe(1);
     expect(result.dropped.embeddings).toBe(1);
+  });
+
+  it("contact avatar: the survivor keeps the picture it shows, even when that comes from a linked profile", () => {
+    const [primaryId, secondaryId] = newPair("contact");
+    insertRow("contact_identities", {
+      contact_id: primaryId,
+      platform: "linkedin",
+      platform_user_id: `in-${nanoid(8)}`,
+      is_primary: 1,
+      avatar_url: "https://media.example.test/survivor.jpg",
+    });
+    insertRow("media_attachments", {
+      media_asset_id: insertRow("media_assets"),
+      parent_type: "contact",
+      parent_id: secondaryId,
+      role: "avatar",
+    });
+    expect(getContactById(primaryId)?.avatarUrl).toBe("https://media.example.test/survivor.jpg");
+
+    const result = mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+
+    expect(getContactById(primaryId)?.avatarUrl).toBe("https://media.example.test/survivor.jpg");
+    expect(rowsWhere("media_attachments", "parent_id", primaryId, [])).toEqual([]);
+    expect(rowsWhere("media_attachments", "parent_id", secondaryId, [])).toEqual([]);
+    expect(result.dropped.mediaAttachments).toBe(1);
+  });
+
+  it("persona jobs: the secondary's jobs that could still complete end before they move, so none writes the survivor's persona", async () => {
+    const [primaryId, secondaryId] = newPair("contact");
+    const job = (contactId: string, status: string) => {
+      const run = insertRow("workflow_runs", { status: "running" });
+      return { id: insertRow("persona_jobs", { contact_id: contactId, status, workflow_run_id: run, provenance: "{}" }), run };
+    };
+    const survivorRunning = job(primaryId, "running");
+    const running = job(secondaryId, "running");
+    const queued = job(secondaryId, "queued");
+    const timedOut = job(secondaryId, "timeout");
+    const completed = job(secondaryId, "completed");
+
+    mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+
+    const jobRow = (id: string) =>
+      sqlite.prepare(`SELECT contact_id, status, error_code FROM persona_jobs WHERE id = ?`).get(id);
+    const runStatus = (id: string) =>
+      (sqlite.prepare(`SELECT status FROM workflow_runs WHERE id = ?`).get(id) as { status: string }).status;
+    for (const ended of [running, queued, timedOut]) {
+      expect(jobRow(ended.id)).toEqual({ contact_id: primaryId, status: "superseded", error_code: "contact_merged" });
+    }
+    expect(runStatus(running.run)).toBe("failed");
+    expect(runStatus(queued.run)).toBe("failed");
+    // History moves as it was, and the survivor's own job is untouched.
+    expect(jobRow(completed.id)).toEqual({ contact_id: primaryId, status: "completed", error_code: null });
+    expect(jobRow(survivorRunning.id)).toEqual({ contact_id: primaryId, status: "running", error_code: null });
+    expect(runStatus(survivorRunning.run)).toBe("running");
+
+    // A late callback from the merged-away contact's agent is refused, so it can't write a persona.
+    for (const ended of [running, timedOut]) {
+      expect(await handleCompletePersonaJob({ jobId: ended.id, success: true, synthesis: "{}" })).toMatchObject({
+        success: false,
+        code: "PERSONA_JOB_NOT_ACTIVE",
+      });
+    }
   });
 });
