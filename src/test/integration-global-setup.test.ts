@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanonicalTestDataDirError } from "@/test/test-isolation";
-import setup, { integrationDataDir, pickFreePort, portInUse } from "../../scripts/integration-global-setup.mjs";
+// A namespace import, so the setup() tests below also run against a version of the file without
+// the helpers (the fail-before on the commit before them).
+import * as integrationSetup from "../../scripts/integration-global-setup.mjs";
+
+const { default: setup, integrationDataDir, pickFreePort, portInUse } = integrationSetup;
 
 // The global setup's children are recorded, never started: a migrate that "succeeds" and a server
 // that has already exited, so a setup that gets past its checks fails without running anything.
