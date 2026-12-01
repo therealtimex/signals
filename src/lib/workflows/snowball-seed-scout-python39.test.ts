@@ -259,9 +259,40 @@ describe("snowball seed scout Python runs on Python 3.9", () => {
         name: "deferred",
         source: "from __future__ import annotations\ndef f(x: int | None) -> dict | None: pass\n",
       },
+      // Runtime unions of types, not only with None: builtins, typing names, subscripts of them.
+      { name: "union-types", source: "Alias = str | int\n" },
+      { name: "union-generic", source: "Pair = list[int] | dict[str, int]\n" },
+      { name: "union-typing", source: "import typing as t\nfrom typing import Any\nX = t.List[int] | Any\n" },
+      { name: "union-chain", source: "Key = int | str | bytes\n" },
+      // Module aliases resolve to the module: dt.UTC is datetime.UTC.
+      { name: "alias-attr", source: "import datetime as dt\ndt.UTC\n" },
+      { name: "alias-from", source: "from datetime import UTC as utc\n" },
+      { name: "alias-typing", source: "import typing as t\nt.TypeGuard\n" },
+      // Not unions of types: | on values stays allowed.
+      {
+        name: "bit-or",
+        source: "MASK = 4\nflags = 3 | MASK\nmerged = {1} | {2}\nboth = a | b\nopts = set() | other\n",
+      },
+      { name: "alias-unrelated", source: "import datetime as dt\ndt.timezone.utc\n" },
     ]);
     expect([...new Set(found.map((item) => item.name))].sort()).toEqual(
-      ["annotation", "isinstance", "match", "tomllib", "union", "utc", "utc-attr", "zip"],
+      [
+        "alias-attr",
+        "alias-from",
+        "alias-typing",
+        "annotation",
+        "isinstance",
+        "match",
+        "tomllib",
+        "union",
+        "union-chain",
+        "union-generic",
+        "union-types",
+        "union-typing",
+        "utc",
+        "utc-attr",
+        "zip",
+      ],
     );
   });
 
