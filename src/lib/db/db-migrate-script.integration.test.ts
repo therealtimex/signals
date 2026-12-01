@@ -16,8 +16,8 @@ import {
 /**
  * `npm run db:migrate` feeds `check:build`, the integration and e2e servers and the release
  * artifact build. It used to be `drizzle-kit migrate`, which opens SQLite with foreign keys ON:
- * 0021's DROP TABLE media_assets then cascade-deleted media_attachments, the bug runMigrations
- * no longer has. Drive the real npm script against a seeded database at 0020.
+ * 0021's DROP TABLE media_assets then cascade-deletes media_attachments on a database that has
+ * them, which runMigrations no longer does. Drive the real npm script against a seeded database at 0020.
  */
 
 const work = mkdtempSync(join(process.env.SIGNALS_DATA_DIR ?? tmpdir(), "db-migrate-script-"));

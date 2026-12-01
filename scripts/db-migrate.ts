@@ -4,7 +4,8 @@
  * migrations with foreign keys off and the dangling-reference check (migrate-foreign-keys-off.ts).
  *
  * This replaced `drizzle-kit migrate`, which opens SQLite with foreign keys on, so a migration's
- * table rebuild cascade-deleted child rows (0021 deleted media_attachments that way).
+ * table rebuild cascade-deleted child rows (0021 deletes media_attachments that way on a database
+ * that has them).
  *
  * Run through vite-node so `@/` resolves.
  */
