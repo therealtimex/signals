@@ -92,6 +92,11 @@ jobs:
           sleep 15
           npm run build:signals-pp-cli
 
+      # The Go unit tests (transcendence/ and the generated module's own), in the module the
+      # build step just generated. Fails when Go or the module is missing under CI, or no test ran.
+      - name: signals-pp-cli Go unit tests
+        run: npm run test:signals-pp-cli-go
+
       # Only runs for real once a binary exists — it self-skips otherwise.
       - name: signals-pp-cli golden tests
         run: npm run test:signals-pp-cli
