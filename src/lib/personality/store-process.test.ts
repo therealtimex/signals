@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,8 +7,15 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
+const children: ChildProcess[] = [];
 
 afterEach(() => {
+  // A holder still running here means the test failed or timed out before releasing it: it would
+  // wait on stdin forever and keep the worker alive.
+  while (children.length) {
+    const child = children.pop()!;
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -30,6 +37,7 @@ describe("Personality cross-process store lock", () => {
       env,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    children.push(holder);
     // Writing the release to a holder that already died must fail the test, not the process.
     holder.stdin.on("error", () => undefined);
     let holderStdout = "";
@@ -37,8 +45,10 @@ describe("Personality cross-process store lock", () => {
     holder.stderr.on("data", (chunk) => {
       holderStderr += String(chunk);
     });
+    // "close", not "exit": close comes after the child's stdout and stderr have ended, so the
+    // output asserted below is complete.
     const holderExitPromise = new Promise<number | null>((resolveExit, reject) => {
-      holder.once("exit", resolveExit);
+      holder.once("close", resolveExit);
       holder.once("error", reject);
     });
     try {
