@@ -78,12 +78,17 @@ describe("check-migration-drop-table", () => {
       "0043_double_quote_apostrophe.sql": 'ALTER TABLE "people" RENAME COLUMN "o\'brien" TO "ob";\nDROP TABLE "contacts";\nINSERT INTO "notes" ("body") VALUES (\'done\');',
       "0044_backtick_dashes.sql": "ALTER TABLE `a--b` ADD `c` text; DROP TABLE `contacts`;",
       "0045_double_quote_block.sql": 'ALTER TABLE "a/*b" ADD "c" text;\nDROP TABLE "contacts";\n/* done */',
+      // SQLite also accepts [square-bracket] identifiers, which have no escape: the first ] ends one.
+      "0046_bracket_apostrophe.sql": "CREATE TABLE [o'brien] (id integer);\nDROP TABLE t;\nSELECT 'done';",
+      "0047_bracket_dashes.sql": "CREATE TABLE [a--b] (id integer); DROP TABLE t;",
     });
     expect(findUnmarkedDropTables(dir)).toEqual([
       "0042_backtick_apostrophe.sql",
       "0043_double_quote_apostrophe.sql",
       "0044_backtick_dashes.sql",
       "0045_double_quote_block.sql",
+      "0046_bracket_apostrophe.sql",
+      "0047_bracket_dashes.sql",
     ]);
   });
 
@@ -102,6 +107,7 @@ describe("check-migration-drop-table", () => {
       "0043_string.sql": "INSERT INTO `notes` (`body`) VALUES ('DROP TABLE contacts');",
       "0044_index.sql": "DROP INDEX `idx_x`;\nALTER TABLE `contacts` DROP COLUMN `x`;",
       "0045_identifier.sql": 'CREATE TABLE `drop table log` (`id` text);\nCREATE TABLE "drop table audit" ("id" text);',
+      "0046_bracket_identifier.sql": "CREATE TABLE [drop table archive] (id integer);",
     });
     expect(findUnmarkedDropTables(dir)).toEqual([]);
   });
