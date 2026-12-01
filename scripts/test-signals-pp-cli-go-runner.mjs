@@ -65,6 +65,91 @@ check("the overlay package comes from the generated module's path", () => {
   assert.throws(() => runner.goModulePath("go 1.26.3\n"), /no module line/);
 });
 
+check("declared tests follow go test's own rule: Unicode names, multi-line signatures, no Testfoo", () => {
+  // The names `go test -list` printed for this file (Go 1.26), Benchmark aside: Testfoo and
+  // Testébc are not tests (vet rejects them as malformed), nor is TestMain(m *testing.M).
+  const source = [
+    "package cli",
+    "",
+    "import (",
+    '\t"testing"',
+    '\ttt "testing"',
+    ")",
+    "",
+    "func TestPlain(t *testing.T) {}",
+    "func TestÜnicode(t *testing.T) {}",
+    "func Test日本(t *testing.T) {}",
+    "func TestMultiLine(",
+    "\tt *testing.T,",
+    ") {",
+    "}",
+    "func TestMulti2(t *testing.",
+    "\tT) {",
+    "}",
+    "func Testfoo(t *testing.T) {}",
+    "func Testébc(t *testing.T) {}",
+    "func Test(t *testing.T) {}",
+    "func Test_under(t *testing.T) {}",
+    "func Test1digit(t *testing.T) {}",
+    "func TestUnnamed(*testing.T) {}",
+    "func TestBlank(_ *testing.T) {}",
+    "func TestAlias(t *tt.T) {}",
+    "func TestSpaces( t  *testing.T ) {}",
+    "func TestMain(m *testing.M) { m.Run() }",
+    "func TestTwoParams(t *testing.T, n int) {}",
+    "func (s suite) TestMethod(t *testing.T) {}",
+    "func BenchmarkX(b *testing.B) {}",
+  ].join("\n");
+  assert.deepEqual([...runner.declaredTests([source])].sort(), [
+    "Test",
+    "Test1digit",
+    "TestAlias",
+    "TestBlank",
+    "TestMulti2",
+    "TestMultiLine",
+    "TestPlain",
+    "TestSpaces",
+    "TestUnnamed",
+    "Test_under",
+    "TestÜnicode",
+    "Test日本",
+  ]);
+  const dotImport = ["package cli", 'import . "testing"', "func TestDot(t *T) {}"].join("\n");
+  assert.deepEqual([...runner.declaredTests([dotImport])], ["TestDot"]);
+});
+
+check("a declared test that skips fails as skipped, not as never ran; a skip elsewhere is only counted", () => {
+  assert.equal(typeof runner.declaredTestProblems, "function", "the runner does not tell a skip from a test that never ran");
+  const summary = runner.summarize(
+    events(
+      { Action: "pass", Package: PKG, Test: "TestRan" },
+      { Action: "skip", Package: PKG, Test: "TestSkipped" },
+      { Action: "skip", Package: "signals-pp-cli/internal/client", Test: "TestOtherPackageSkip" },
+    ),
+  );
+  assert.deepEqual(runner.declaredTestProblems(new Set(["TestRan", "TestSkipped", "TestGone"]), summary, PKG), {
+    skipped: ["TestSkipped"],
+    neverRan: ["TestGone"],
+  });
+  assert.deepEqual(runner.declaredTestProblems(new Set(["TestRan"]), summary, PKG), { skipped: [], neverRan: [] });
+  assert.equal(summary.skipped.size, 2);
+  assert.equal(runner.emptyRunProblem(summary), null);
+});
+
+check("the empty-run check counts every outcome, so an all-skipped run says it skipped", () => {
+  assert.equal(typeof runner.emptyRunProblem, "function", "the runner checks only for passed tests");
+  const allSkipped = runner.summarize(
+    events(
+      { Action: "skip", Package: PKG, Test: "TestA" },
+      { Action: "skip", Package: "signals-pp-cli/internal/client", Test: "TestB" },
+    ),
+  );
+  assert.equal(runner.emptyRunProblem(allSkipped), "all 2 tests skipped, so nothing was tested");
+  assert.equal(runner.emptyRunProblem(runner.summarize("")), "no test ran, so nothing was tested");
+  const onlyFailed = runner.summarize(events({ Action: "fail", Package: PKG, Test: "TestA" }));
+  assert.equal(runner.emptyRunProblem(onlyFailed), null);
+});
+
 if (failures) {
   console.error(`signals-pp-cli Go test runner self-checks: ${failures} failed`);
   process.exit(1);

@@ -93,13 +93,34 @@ export function blankGoCommentsAndLiterals(source) {
   return out;
 }
 
-/** `func TestX(t *testing.T)` names declared in the given Go test sources, outside comments and literals. */
+// A Go identifier: Unicode letters, decimal digits and "_", not starting with a digit.
+const GO_IDENT = String.raw`[\p{L}_][\p{L}\p{Nd}_]*`;
+// `func Test<suffix>(<name> *<pkg>.T)` at the start of a line, with whitespace and newlines anywhere
+// gofmt allows them, an optional parameter name and an optional trailing comma.
+const TEST_DECLARATION = new RegExp(
+  String.raw`^func[ \t]+(Test[\p{L}\p{Nd}_]*)[ \t]*\(\s*(?:${GO_IDENT}\s+)?\*\s*(?:(${GO_IDENT})\s*\.\s*)?T\s*,?\s*\)`,
+  "gmu",
+);
+// An import of "testing", alone or in a block, with an optional name: `tt "testing"`, `. "testing"`.
+const TESTING_IMPORT = new RegExp(String.raw`^\s*(?:import\s+)?(${GO_IDENT}|\.)?\s*"testing"\s*$`, "gmu");
+
+/**
+ * The names `go test` runs as tests, declared in the given Go test sources: the name is `Test`
+ * followed by nothing or by a suffix whose first letter is not lowercase (Go's rule; `Testfoo` is
+ * not a test), and the one parameter is a `*testing.T` under the name the file imports "testing"
+ * as. Comments and string literals are ignored.
+ */
 export function declaredTests(sources) {
   const names = new Set();
   for (const source of sources) {
+    const qualifiers = new Set(["testing"]);
+    for (const match of source.matchAll(TESTING_IMPORT)) qualifiers.add(match[1] ?? "testing");
     const code = blankGoCommentsAndLiterals(source);
-    for (const match of code.matchAll(/^func (Test\w*)\(\s*\w+\s+\*testing\.T\s*\)/gm)) {
-      names.add(match[1]);
+    for (const match of code.matchAll(TEST_DECLARATION)) {
+      const [, name, qualifier] = match;
+      if (/^\p{Ll}/u.test(name.slice(4))) continue;
+      if (!qualifiers.has(qualifier ?? ".")) continue;
+      names.add(name);
     }
   }
   return names;
@@ -119,6 +140,27 @@ export function goModulePath(goMod) {
  */
 export function missingDeclaredTests(expected, ran, pkg) {
   return [...expected].filter((name) => !ran.has(`${pkg} ${name}`)).sort();
+}
+
+/**
+ * Declared tests that did not pass or fail in `pkg`, split by why: `skipped` (the test called
+ * t.Skip) and `neverRan` (no outcome at all, for example a build tag left it out). Either fails
+ * the run: a declared test must run to count, so a skip is not a pass.
+ */
+export function declaredTestProblems(expected, summary, pkg) {
+  return {
+    skipped: [...expected].filter((name) => summary.skipped.has(`${pkg} ${name}`)).sort(),
+    neverRan: missingDeclaredTests(expected, summary.seen, pkg),
+  };
+}
+
+/** Why a run tested nothing, counting every outcome, or null when some test passed or failed. */
+export function emptyRunProblem(summary) {
+  if (summary.seen.size === 0) return "no test ran, so nothing was tested";
+  if (summary.passed.size === 0 && summary.failed.size === 0) {
+    return `all ${summary.skipped.size} tests skipped, so nothing was tested`;
+  }
+  return null;
 }
 
 /**
@@ -148,9 +190,11 @@ export function summarize(stream) {
     else if (event.Action === "fail") failed.add(key);
     else if (event.Action === "skip") skipped.add(key);
   }
-  // "<package> <Test>" for every top-level test that ran (passed or failed).
+  // "<package> <Test>" for every top-level test that ran (passed or failed), and for every one
+  // with any outcome, skipped included.
   const ran = new Set([...passed, ...failed]);
-  return { passed, failed, skipped, failedPackages, ran };
+  const seen = new Set([...ran, ...skipped]);
+  return { passed, failed, skipped, failedPackages, ran, seen };
 }
 
 function main() {
@@ -203,24 +247,34 @@ function main() {
   }
   if (result.stderr) process.stderr.write(result.stderr);
 
-  const { passed, failed, skipped, failedPackages, ran } = summarize(result.stdout);
-  const missing = missingDeclaredTests(expected, ran, overlayPackage);
+  const summary = summarize(result.stdout);
+  const { passed, failed, skipped, failedPackages } = summary;
+  const problems = declaredTestProblems(expected, summary, overlayPackage);
+  const declaredRan = expected.size - problems.skipped.length - problems.neverRan.length;
   console.log(
     `signals-pp-cli Go tests: ${passed.size} passed, ${failed.size} failed, ${skipped.size} skipped ` +
-      `(transcendence: ${expected.size - missing.length} of ${expected.size} declared tests ran in ${overlayPackage})`,
+      `(transcendence: ${declaredRan} of ${expected.size} declared tests ran in ${overlayPackage}` +
+      `${problems.skipped.length ? `, ${problems.skipped.length} skipped` : ""})`,
   );
   if (failedPackages.size) console.error(`failed packages: ${[...failedPackages].sort().join(", ")}`);
   if (result.status !== 0) process.exit(result.status ?? 1);
-  if (passed.size === 0) {
-    console.error("signals-pp-cli Go tests: no test ran, so nothing was tested");
+  const empty = emptyRunProblem(summary);
+  if (empty) {
+    console.error(`signals-pp-cli Go tests: ${empty}`);
     process.exit(1);
   }
-  if (missing.length) {
+  if (problems.skipped.length) {
     console.error(
-      `signals-pp-cli Go tests: declared in transcendence/ but never ran in ${overlayPackage}: ${missing.join(", ")}`,
+      `signals-pp-cli Go tests: declared in transcendence/ but skipped in ${overlayPackage}: ` +
+        `${problems.skipped.join(", ")}. A declared test must run; a skip does not count as a pass.`,
     );
-    process.exit(1);
   }
+  if (problems.neverRan.length) {
+    console.error(
+      `signals-pp-cli Go tests: declared in transcendence/ but never ran in ${overlayPackage}: ${problems.neverRan.join(", ")}`,
+    );
+  }
+  if (problems.skipped.length || problems.neverRan.length) process.exit(1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
