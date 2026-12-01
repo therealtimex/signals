@@ -5,12 +5,15 @@
  * Test isolation:
  * - it does nothing unless SIGNALS_INTEGRATION=1 (`npm run test:integration`), so a bare
  *   `vitest run` never migrates, deletes or serves anything;
- * - a SIGNALS_DATA_DIR that is ~/.signals, or inside it, is refused before any migrate, write
- *   or delete;
+ * - the data dir it selects (SIGNALS_DATA_DIR, else `.ci/signals-e2e` in the checkout) is refused
+ *   when it is ~/.signals or inside it, before any migrate, write or delete;
  * - the port is E2E_PORT, else a free one, never a fixed default;
- * - the server answering /api/health must be the one this run started: nothing may answer on the
- *   port beforehand, our process must still be running, and the health `instance.dataDir` must be
- *   this run's data dir;
+ * - nothing may listen on the port beforehand, healthy or not, checked before anything is deleted;
+ *   the server answering /api/health must be the one this run started: our process must still be
+ *   running, and the health `instance.dataDir` must be this run's data dir;
+ * - at the end it removes the data dir and `.ci/integration-server.json` when this run created
+ *   them (a fresh dir, or one E2E_FRESH_DB=1 reset); a data dir that already existed and was
+ *   reused is kept, and INTEGRATION_KEEP_DATA=1 keeps it for debugging;
  * - the migrate and server child processes get this shell's environment without the host
  *   variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...): this file runs in Vitest's
  *   main process, which setup-env never clears, and a server started from a Local App's shell
@@ -20,7 +23,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { assertNotCanonicalDataDir, clearHostEnv } from "../src/test/test-isolation";
 import { resolveSignalsDataDir } from "../src/lib/signals-data-dir";
@@ -37,6 +40,49 @@ export async function pickFreePort() {
       probe.close(() => resolvePort(String(address.port)));
     });
   });
+}
+
+/**
+ * Whether anything takes TCP connections on `port`, healthy or not: a connect to 127.0.0.1, then a
+ * bind on every interface (what `next start` does), so a listener on another address counts too.
+ */
+export async function portInUse(port) {
+  const accepts = await new Promise((resolveAccepts) => {
+    const socket = connect({ port: Number(port), host: "127.0.0.1" });
+    socket.setTimeout(2000);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolveAccepts(true);
+    });
+    // No answer either way within 2 s: treat the port as taken rather than risk a delete.
+    socket.once("timeout", () => {
+      socket.destroy();
+      resolveAccepts(true);
+    });
+    socket.once("error", () => resolveAccepts(false));
+  });
+  if (accepts) return true;
+  return await new Promise((resolveBound) => {
+    const probe = createServer();
+    probe.once("error", () => resolveBound(true));
+    probe.listen(Number(port), () => probe.close(() => resolveBound(false)));
+  });
+}
+
+/**
+ * The data dir integration tests use: SIGNALS_DATA_DIR, else `.ci/signals-e2e` under `cwd`.
+ * Whichever it is, it is refused when it is ~/.signals or inside it (links resolved).
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [cwd]
+ */
+export function integrationDataDir(env = process.env, cwd = process.cwd()) {
+  const configured = env.SIGNALS_DATA_DIR;
+  const dataDir = configured?.trim()
+    ? resolve(resolveSignalsDataDir(configured))
+    : join(cwd, ".ci", "signals-e2e");
+  assertNotCanonicalDataDir(dataDir, configured?.trim() ? "SIGNALS_DATA_DIR" : "the integration data dir");
+  return dataDir;
 }
 
 /** The parsed /api/health body, or null when nothing healthy answers. */
@@ -82,23 +128,25 @@ async function waitForOwnHealth(server, baseURL, dataDir, maxMs = 120_000) {
 export default async function setup() {
   if (process.env.SIGNALS_INTEGRATION !== "1") return;
 
-  const configured = process.env.SIGNALS_DATA_DIR;
-  assertNotCanonicalDataDir(configured);
-  const dataDir = configured?.trim()
-    ? resolve(resolveSignalsDataDir(configured))
-    : join(process.cwd(), ".ci", "signals-e2e");
+  const dataDir = integrationDataDir();
 
   const port = process.env.E2E_PORT?.trim() || (await pickFreePort());
   const baseURL = `http://127.0.0.1:${port}`;
-  const leftover = await readHealth(baseURL);
-  if (leftover) {
+  if (await portInUse(port)) {
+    const leftover = await readHealth(baseURL);
     throw new Error(
-      `A server already answers ${baseURL}/api/health (data dir ${JSON.stringify(leftover?.instance?.dataDir ?? null)}). ` +
-        "Stop it or choose another E2E_PORT; integration tests only run against a server they start.",
+      `Something already listens on port ${port}` +
+        (leftover
+          ? `: a server answering ${baseURL}/api/health (data dir ${JSON.stringify(leftover?.instance?.dataDir ?? null)})`
+          : ", and it is not a healthy Signals") +
+        ". Stop it or choose another E2E_PORT; integration tests only run against a server they start, " +
+        "and nothing was deleted or migrated.",
     );
   }
 
-  if (process.env.E2E_FRESH_DB === "1" && existsSync(dataDir)) {
+  const reset = process.env.E2E_FRESH_DB === "1" && existsSync(dataDir);
+  const createdDataDir = reset || !existsSync(dataDir);
+  if (reset) {
     rmSync(dataDir, { recursive: true, force: true });
   }
   mkdirSync(dataDir, { recursive: true });
@@ -160,5 +208,9 @@ export default async function setup() {
         resolve(undefined);
       }
     });
+    rmSync(metaPath, { force: true });
+    if (createdDataDir && process.env.INTEGRATION_KEEP_DATA !== "1") {
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
+    }
   };
 }

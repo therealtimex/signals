@@ -42,11 +42,15 @@ npm run check:all
 
 Vitest isolates SQLite on its own (`src/test/setup-env.ts`): every test file gets a new, empty data
 dir inside a per-run root (under `SIGNALS_DATA_DIR` when it is set; `src/test/test-data-root.ts`
-removes the root when the run ends), a `SIGNALS_DATA_DIR` that is `~/.signals` or inside it stops
-the run, and `RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL` and `PORT` are cleared, so no default test
-run reaches a real RealTimeX or the live CRM. Contract probes reach a RealTimeX only when run on
-purpose with an explicit host, and never the live CRM's port. `db:migrate`, `dev`, and `build` do
-not isolate.
+removes the root when the run ends), a `SIGNALS_DATA_DIR` or temp dir that is `~/.signals` or
+inside it stops the run, and `RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL` and `PORT` are cleared
+(only the `contract` project keeps them, set in `vitest.config.ts`; no shell variable can), so no
+default test run reaches a real RealTimeX or the live CRM. Contract probes reach a RealTimeX only
+when run on purpose with an explicit host, and refuse `SIGNALS_BASE_URL` or `RTX_API_BASE_URL` on
+the live CRM's port. `test:integration` refuses a data dir in `~/.signals` (its `.ci/signals-e2e`
+fallback included) and any port something already listens on, before it deletes or migrates
+anything, and removes the data dir it created when it ends (`INTEGRATION_KEEP_DATA=1` keeps it).
+`db:migrate`, `dev`, and `build` do not isolate.
 Never delete or hand-edit `data.db*` or committed migrations in `src/lib/db/migrations/` (31 files)
 — add a new one with `npm run db:generate`.
 

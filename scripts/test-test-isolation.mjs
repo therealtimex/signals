@@ -13,8 +13,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const vitest = join(root, "node_modules", "vitest", "vitest.mjs");
@@ -36,23 +38,28 @@ function runVitest(args, env, { timeoutMs = 180_000 } = {}) {
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-    child.once("exit", (code, signal) => {
+    // "close", not "exit": it comes after stdout and stderr have ended, so `output` is complete.
+    child.once("close", (code, signal) => {
       clearTimeout(timer);
       resolveRun({ code, signal, output });
     });
   });
 }
 
+const SENTINEL = "live CRM stand-in\n";
+
 function fakeHomeWithCanonicalSentinel(name) {
   const home = join(scratch, name);
   const canonical = join(home, ".signals");
   mkdirSync(canonical, { recursive: true });
-  writeFileSync(join(canonical, "sentinel.txt"), "live CRM stand-in\n");
+  writeFileSync(join(canonical, "sentinel.txt"), SENTINEL);
   return { home, canonical };
 }
 
+/** The canonical dir still holds only the sentinel, and the sentinel still says what it said. */
 function assertUntouched(canonical) {
   assert.deepEqual(readdirSync(canonical), ["sentinel.txt"], `${canonical} was written to`);
+  assert.equal(readFileSync(join(canonical, "sentinel.txt"), "utf8"), SENTINEL, `${canonical}/sentinel.txt was rewritten`);
 }
 
 /** Every directory under `dir`, relative to it, files left out (data.db and friends). */
@@ -115,6 +122,45 @@ await check("unit tests clear host variables and get a fresh data dir per run", 
   assertUntouched(canonical);
 });
 
+await check("SIGNALS_TEST_KEEP_HOST_ENV=1 in the shell does not keep host variables in a unit run", async () => {
+  // Only the contract project keeps them, through the Vitest config. A shell variable used to.
+  const run = await runVitest(["run", "--project", "unit", PROBE], {
+    HOME: join(scratch, "keep-host-env-home"),
+    SIGNALS_TEST_KEEP_HOST_ENV: "1",
+    RTX_APP_ID: "live-app",
+    RTX_API_BASE_URL: "http://127.0.0.1:9",
+    SIGNALS_BASE_URL: "http://127.0.0.1:9",
+  });
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /2 passed/, run.output);
+});
+
+await check("the contract probe refuses RTX_API_BASE_URL on the live CRM's port before any request", async () => {
+  // A preload in every Vitest process replaces fetch with a recorder that never touches the
+  // network, so a probe that would reach :3010 is caught without anything being sent there.
+  const log = join(scratch, "contract-fetch.jsonl");
+  const preload = join(scratch, "record-fetch.mjs");
+  writeFileSync(
+    preload,
+    `const fs = process.getBuiltinModule("node:fs");
+globalThis.fetch = async (input) => {
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(String(input?.url ?? input)) + "\\n");
+  throw new Error("fetch is recorded, never sent, in this check");
+};\n`,
+  );
+  const run = await runVitest(["run", "--project", "contract", "src/lib/rtx/terminal-session-list.contract.test.ts"], {
+    HOME: join(scratch, "contract-3010-home"),
+    NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+    SIGNALS_CONTRACT_PROBES: "1",
+    RTX_APP_ID: "probe-app",
+    RTX_API_BASE_URL: "http://127.0.0.1:3010",
+  });
+  const requests = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+  assert.deepEqual(requests, [], `the probe sent requests:\n${requests.join("\n")}\n${run.output}`);
+  assert.notEqual(run.code, 0, run.output);
+  assert.match(run.output, /RTX_API_BASE_URL=http:\/\/127\.0\.0\.1:3010 is on the live Signals CRM's port/, run.output);
+});
+
 await check("a bare vitest run includes no integration or contract test", async () => {
   const run = await runVitest(["list", "--filesOnly"], { HOME: join(scratch, "list-home") });
   assert.equal(run.code, 0, run.output);
@@ -174,11 +220,36 @@ await check("integration refuses a server it did not start", async () => {
       E2E_FRESH_DB: "1",
     });
     assert.notEqual(run.code, 0, run.output);
-    assert.match(run.output, /A server already answers/, run.output);
+    assert.match(run.output, /Something already listens on port \d+: a server answering/, run.output);
     assert.equal(existsSync(join(dataDir, "sentinel.txt")), true, "the data dir was deleted before the server check");
     assert.equal(existsSync(join(dataDir, "data.db")), false, "a database was migrated before the server check");
   } finally {
     leftover.close();
+  }
+});
+
+await check("integration refuses a port something listens on without answering health", async () => {
+  // A listener that accepts and drops every connection: /api/health fails, so a health-only check
+  // saw a free port and went on to delete and migrate the data dir.
+  const dataDir = join(scratch, "integration-occupied-data");
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, "sentinel.txt"), "not the server's\n");
+  const occupant = createNetServer((socket) => socket.destroy());
+  await new Promise((r) => occupant.listen(0, "127.0.0.1", r));
+  try {
+    const run = await runVitest(["run", "--project", "integration"], {
+      HOME: join(scratch, "integration-occupied-home"),
+      SIGNALS_INTEGRATION: "1",
+      SIGNALS_DATA_DIR: dataDir,
+      E2E_PORT: String(occupant.address().port),
+      E2E_FRESH_DB: "1",
+    });
+    assert.notEqual(run.code, 0, run.output);
+    assert.match(run.output, /Something already listens on port \d+, and it is not a healthy Signals/, run.output);
+    assert.equal(existsSync(join(dataDir, "sentinel.txt")), true, "the data dir was deleted before the port check");
+    assert.equal(existsSync(join(dataDir, "data.db")), false, "a database was migrated before the port check");
+  } finally {
+    occupant.close();
   }
 });
 
