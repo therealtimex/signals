@@ -21,7 +21,7 @@
     "build:cli": "tsup",
     "db:generate": "drizzle-kit generate",
     "db:ensure": "node scripts/ensure-signals-data-dir.mjs",
-    "db:migrate": "npm run db:ensure && drizzle-kit migrate",
+    "db:migrate": "npm run db:ensure && vite-node --config vitest.config.ts scripts/db-migrate.ts",
     "db:studio": "drizzle-kit studio",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
