@@ -412,8 +412,14 @@ was added. There's no agent-tool for removing aliases yet.
   its media attachments; for an org, also the snowball candidates promoted to it, its embeddings
   and its media attachments. Where both records hold the same row, the survivor keeps one: its
   own, except that an email candidate the secondary verified or found invalid replaces the
-  survivor's unverified guess for that address; its own avatar; its own embedding of the same
-  kind and model. `merge_contacts` and `merge_orgs` report these as `moved` and `dropped`.
+  survivor's unverified guess for that address; its own embedding of the same kind and model.
+  A merged-away contact's avatar moves only when the contact kept shows no picture, from any
+  source: an uploaded or cached avatar, a linked profile's picture or a verified Gravatar.
+  Otherwise it is dropped, so a merge never changes the picture the contact kept shows. A
+  merged-away contact's persona jobs that could still finish (`queued`, `running` or `timeout`)
+  end first as `superseded` with error code `contact_merged`, and `complete_persona_job` then
+  refuses them, so they can't replace the kept contact's persona; finished jobs move as they
+  are. `merge_contacts` and `merge_orgs` report these as `moved` and `dropped`.
   Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
   included, as it does niche memberships; unarchiving does not restore them.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
