@@ -55,6 +55,21 @@ describe("check-migration-drop-table", () => {
     expect(findUnmarkedDropTables(folder({ "0042_a.sql": bare, "0043_b.sql": short }))).toEqual(["0042_a.sql", "0043_b.sql"]);
   });
 
+  it("fails on a DROP TABLE next to comments that hold an apostrophe, or strings that hold comment markers", () => {
+    const dir = folder({
+      "0042_line_comment.sql": "-- this table isn't needed any more\nDROP TABLE `contacts`;\n-- it's gone",
+      "0043_block_comment.sql": "/* don't */ CREATE TABLE a (b text);\nDROP TABLE `contacts`;\n-- that's it",
+      "0044_string_dashes.sql": "INSERT INTO `notes` (`body`) VALUES ('a -- b');\nDROP TABLE `contacts`;",
+      "0045_string_block.sql": "INSERT INTO `notes` (`body`) VALUES ('/* not a comment');\nDROP TABLE `contacts`;",
+    });
+    expect(findUnmarkedDropTables(dir)).toEqual([
+      "0042_line_comment.sql",
+      "0043_block_comment.sql",
+      "0044_string_dashes.sql",
+      "0045_string_block.sql",
+    ]);
+  });
+
   it("ignores DROP TABLE in comments and strings, and other drops", () => {
     const dir = folder({
       "0042_comment.sql": "-- we never DROP TABLE here\nALTER TABLE `contacts` ADD `x` text;",
