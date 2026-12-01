@@ -22,6 +22,8 @@ import {
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import {
   contactChannels,
   contactEmailCandidates,
@@ -163,8 +165,9 @@ const SIMPLE_REPOINTS: {
       ),
   },
   {
-    // A job still running for the secondary finds the survivor's evidence on completion, whose
-    // hash differs, so it reports drift rather than writing a persona from the secondary's.
+    // Only history moves as it is: `mergeContacts` first ends the secondary's jobs that could still
+    // complete (`supersedePersonaJobsForMergedContact`), because a completion writes its persona as
+    // the job's contact's active one, with no evidence check.
     label: "personaJobs",
     repoint: (primaryId, secondaryId) =>
       Number(
@@ -830,6 +833,9 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
         continue;
       }
 
+      // Read before the secondary's identities move: an avatar it brings must not replace a picture
+      // the survivor already showed, from any source.
+      const primaryShowsAvatar = getContactDtoById(primaryId)?.resolvedAvatarUrl != null;
       mergeIdentities(primaryId, secondary.id, counters);
       const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
@@ -837,7 +843,15 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
       mergePersonas(primaryId, secondary.id, counters);
       mergeGraphEdges(primaryId, secondary.id, counters);
       mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
-      mergeNodeAttachments("contact", primaryId, secondary.id, counters.moved, counters.dropped);
+      mergeNodeAttachments(
+        "contact",
+        primaryId,
+        secondary.id,
+        counters.moved,
+        counters.dropped,
+        primaryShowsAvatar,
+      );
+      supersedePersonaJobsForMergedContact(secondary.id);
       repointSimple(primaryId, secondary.id, counters);
       absorbContactFields(primary, secondary);
       tombstone(secondary, primaryId, options);

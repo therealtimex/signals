@@ -73,9 +73,11 @@ export function mergeNodeEmbeddings(
 /**
  * Attachments are unique on (mediaAssetId, parentType, parentId, role), and a record has at most
  * one avatar (`replaceAvatarAttachment`). So the secondary's attachment is dropped when the
- * survivor already holds that asset in that role, and its avatar is dropped when the survivor
- * already has one: a merge never replaces what the survivor already had. Everything else moves.
- * A dropped attachment's media asset stays; only the link goes.
+ * survivor already holds that asset in that role. Its avatar is dropped when the survivor already
+ * has an avatar attachment or, per `primaryShowsAvatar`, shows a picture from another source: an
+ * avatar attachment outranks every other source (`resolveContactAvatar`), so moving it would
+ * replace the picture the survivor showed. Everything else moves. A dropped attachment's media
+ * asset stays; only the link goes.
  */
 export function mergeNodeAttachments(
   parentType: MergeNodeType,
@@ -83,6 +85,7 @@ export function mergeNodeAttachments(
   secondaryId: string,
   moved: Record<string, number>,
   dropped: Record<string, number>,
+  primaryShowsAvatar = false,
 ): void {
   const primaryRows = db
     .select({ mediaAssetId: mediaAttachments.mediaAssetId, role: mediaAttachments.role })
@@ -90,7 +93,7 @@ export function mergeNodeAttachments(
     .where(and(eq(mediaAttachments.parentType, parentType), eq(mediaAttachments.parentId, primaryId)))
     .all();
   const primaryKeys = new Set(primaryRows.map((row) => `${row.mediaAssetId}:${row.role}`));
-  let primaryHasAvatar = primaryRows.some((row) => row.role === "avatar");
+  let primaryHasAvatar = primaryShowsAvatar || primaryRows.some((row) => row.role === "avatar");
 
   const rows = db
     .select({ id: mediaAttachments.id, mediaAssetId: mediaAttachments.mediaAssetId, role: mediaAttachments.role })

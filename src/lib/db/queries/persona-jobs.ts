@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
-import { personaJobs } from "@/lib/db/schema";
+import { personaJobs, workflowRuns } from "@/lib/db/schema";
 import type { PersonaJob } from "@/lib/db/types";
 import type { PersonaEvidenceProvenance } from "@/lib/db/queries/persona-evidence";
 
@@ -260,6 +260,50 @@ export function supersedeTimedOutPersonaJobsForContact(contactId: string): void 
     })
     .where(and(eq(personaJobs.contactId, contactId), eq(personaJobs.status, "timeout")))
     .run();
+}
+
+/** Statuses a completion callback can still finish: see `claimPersonaJobCompletion`. */
+const PERSONA_JOB_COMPLETABLE_STATUSES = ["queued", "running", "timeout"] as const;
+
+/**
+ * Ends a contact's persona jobs that could still complete, before a contact merge hands its jobs
+ * to the survivor. A completion writes its persona as the job's contact's active one, so a moved
+ * job would replace the survivor's persona with one built from the merged-away contact's evidence
+ * alone. Each ends `superseded` with `contact_merged`, so a late callback is answered
+ * `PERSONA_JOB_NOT_ACTIVE`, which tells the agent to stop, and a caller waiting on the job gets
+ * `AGENT_FAILED`. A queued or running job's workflow run fails. As when `startPersonaAgentJob`
+ * supersedes a job, the job's terminal session isn't released here. Jobs being completed
+ * (`completing`) and finished ones are left as they are. Returns how many jobs it ended.
+ */
+export function supersedePersonaJobsForMergedContact(contactId: string, runner: DbRunner = db): number {
+  const jobs = runner
+    .select({ id: personaJobs.id, status: personaJobs.status, workflowRunId: personaJobs.workflowRunId })
+    .from(personaJobs)
+    .where(
+      and(
+        eq(personaJobs.contactId, contactId),
+        inArray(personaJobs.status, [...PERSONA_JOB_COMPLETABLE_STATUSES]),
+      ),
+    )
+    .all();
+  if (jobs.length === 0) return 0;
+
+  const ts = nowSec();
+  const error = "The contact was merged into another contact; this persona job ended.";
+  runner.update(personaJobs)
+    .set({ status: "superseded", error, errorCode: "contact_merged", updatedAt: ts, completedAt: ts })
+    .where(inArray(personaJobs.id, jobs.map((job) => job.id)))
+    .run();
+
+  // A timed-out job's run already failed when it timed out.
+  const openRuns = jobs.filter((job) => job.status !== "timeout").map((job) => job.workflowRunId);
+  if (openRuns.length > 0) {
+    runner.update(workflowRuns)
+      .set({ status: "failed", errors: JSON.stringify([error]), completedAt: ts, updatedAt: ts })
+      .where(and(inArray(workflowRuns.id, openRuns), eq(workflowRuns.status, "running")))
+      .run();
+  }
+  return jobs.length;
 }
 
 export function recordPersonaJobValidationFailure(
