@@ -186,7 +186,9 @@ await check("integration's migrate and server processes get no host variable", a
   // integration-global-setup.mjs runs in Vitest's main process, which setup-env never clears.
   // Fake `npm` and `npx` first on PATH record the environment the two children receive; the fake
   // `npx` then answers /api/health as this run's own server. A filter that matches no test skips
-  // every integration test, so neither a build nor a real RealTimeX is needed.
+  // every integration test, so neither a build nor a real RealTimeX is needed. The shims use
+  // process.getBuiltinModule, not require: under a scratch dir inside the repo, the repo's
+  // "type": "module" makes Node load them as ES modules.
   if (process.platform === "win32") {
     console.log("skip: the fake npm/npx shims need a POSIX shell");
     return;
@@ -194,14 +196,14 @@ await check("integration's migrate and server processes get no host variable", a
   const bin = join(scratch, "spawn-env-bin");
   const log = join(scratch, "spawn-env.jsonl");
   mkdirSync(bin, { recursive: true });
-  const record = `const fs = require("node:fs");
+  const record = `const fs = process.getBuiltinModule("node:fs");
 const hostKeys = Object.keys(process.env).filter((k) => /^(RTX_|REALTIMEX_)/.test(k) || ["SIGNALS_BASE_URL", "SERVER_URL", "STORAGE_DIR"].includes(k)).sort();
 fs.appendFileSync(process.env.ISOLATION_SPAWN_LOG, JSON.stringify({ cmd: process.argv[1].split("/").pop(), args: process.argv.slice(2), hostKeys, port: process.env.PORT ?? null }) + "\\n");`;
   writeFileSync(join(bin, "npm"), `#!/usr/bin/env node\n${record}\n`, { mode: 0o755 });
   writeFileSync(
     join(bin, "npx"),
     `#!/usr/bin/env node\n${record}
-require("node:http").createServer((req, res) => {
+process.getBuiltinModule("node:http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify({ status: "ok", instance: { dataDir: process.env.SIGNALS_DATA_DIR } }));
 }).listen(Number(process.env.PORT), "127.0.0.1");
