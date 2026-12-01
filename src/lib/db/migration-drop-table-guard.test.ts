@@ -1,0 +1,66 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  findUnmarkedDropTables,
+  SHIPPED_DROP_TABLE_MIGRATIONS,
+} from "../../../scripts/check-migration-drop-table.mjs";
+
+const SCRIPT = fileURLToPath(new URL("../../../scripts/check-migration-drop-table.mjs", import.meta.url));
+const MIGRATIONS = fileURLToPath(new URL("./migrations", import.meta.url));
+const dirs: string[] = [];
+afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function folder(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "signals-drop-table-guard-"));
+  dirs.push(dir);
+  for (const [name, sql] of Object.entries(files)) writeFileSync(join(dir, name), sql);
+  return dir;
+}
+
+const REBUILD = [
+  "PRAGMA foreign_keys=OFF;--> statement-breakpoint",
+  "CREATE TABLE `__new_contacts` (`id` text PRIMARY KEY NOT NULL);--> statement-breakpoint",
+  'INSERT INTO `__new_contacts`("id") SELECT "id" FROM `contacts`;--> statement-breakpoint',
+  "DROP TABLE `contacts`;--> statement-breakpoint",
+  "ALTER TABLE `__new_contacts` RENAME TO `contacts`;--> statement-breakpoint",
+  "PRAGMA foreign_keys=ON;",
+].join("\n");
+
+describe("check-migration-drop-table", () => {
+  it("passes the repository's migrations: 0021 is the only table drop, and it is listed as shipped", () => {
+    expect(findUnmarkedDropTables(MIGRATIONS)).toEqual([]);
+    expect(Object.keys(SHIPPED_DROP_TABLE_MIGRATIONS)).toEqual(["0021_drop_media_legacy_columns.sql"]);
+  });
+
+  it("fails on a new drizzle-style table rebuild without a marker, and the script exits 1", () => {
+    const dir = folder({ "0042_rebuild_contacts.sql": REBUILD, "0043_add_index.sql": "CREATE INDEX `x` ON `contacts` (`id`);" });
+    expect(findUnmarkedDropTables(dir)).toEqual(["0042_rebuild_contacts.sql"]);
+    expect(() => execFileSync(process.execPath, [SCRIPT, dir], { stdio: "pipe" })).toThrow(/0042_rebuild_contacts\.sql/);
+  });
+
+  it("accepts a drop with a marker that gives a reason, with any spacing", () => {
+    const marked = `-- signals-migration: drop-table-safe no table references contacts_staging\n${REBUILD}`;
+    const lower = `--signals-migration:   drop-table-safe   runMigrations runs with foreign keys off\n${REBUILD.toLowerCase()}`;
+    expect(findUnmarkedDropTables(folder({ "0042_a.sql": marked, "0043_b.sql": lower }))).toEqual([]);
+    expect(execFileSync(process.execPath, [SCRIPT, folder({ "0042_a.sql": marked })], { encoding: "utf8" })).toContain("OK");
+  });
+
+  it("rejects a marker without a reason", () => {
+    const bare = `-- signals-migration: drop-table-safe\n${REBUILD}`;
+    const short = `-- signals-migration: drop-table-safe ok\n${REBUILD}`;
+    expect(findUnmarkedDropTables(folder({ "0042_a.sql": bare, "0043_b.sql": short }))).toEqual(["0042_a.sql", "0043_b.sql"]);
+  });
+
+  it("ignores DROP TABLE in comments and strings, and other drops", () => {
+    const dir = folder({
+      "0042_comment.sql": "-- we never DROP TABLE here\nALTER TABLE `contacts` ADD `x` text;",
+      "0043_string.sql": "INSERT INTO `notes` (`body`) VALUES ('DROP TABLE contacts');",
+      "0044_index.sql": "DROP INDEX `idx_x`;\nALTER TABLE `contacts` DROP COLUMN `x`;",
+    });
+    expect(findUnmarkedDropTables(dir)).toEqual([]);
+  });
+});

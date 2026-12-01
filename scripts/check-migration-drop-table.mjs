@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// Fails on a migration that drops a table, unless it carries a marker saying why that is safe.
+//
+// Dropping a parent table with foreign keys ON runs an implicit DELETE, which cascades to every
+// ON DELETE CASCADE child. drizzle runs all pending migrations in one transaction, where a
+// migration's own `PRAGMA foreign_keys=OFF` does nothing, so drizzle-kit's table rebuild
+// (`__new_<table>`, copy, DROP TABLE, rename) deleted the children of media_assets in 0021.
+//
+// A new migration with DROP TABLE must carry, in a SQL comment:
+//   -- signals-migration: drop-table-safe <why: e.g. no table references it, or runMigrations
+//      runs with foreign keys off and the upgrade test covers this table's children>
+// migration-upgrade-safety.test.ts still upgrades a seeded copy through every migration.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Shipped migrations that drop a table, each with why it stays. */
+export const SHIPPED_DROP_TABLE_MIGRATIONS = {
+  "0021_drop_media_legacy_columns.sql":
+    "Shipped in v0.1.10. It deleted media_attachments through the cascade; the upgrade test lists that change.",
+};
+
+export const DROP_TABLE_MARKER = /^[ \t]*--[ \t]*signals-migration:[ \t]*drop-table-safe[ \t]+(\S[^\n]{9,})$/m;
+
+/** SQL with `--` comments and quoted strings removed, so only statements are searched. */
+function statementsOnly(sql) {
+  return sql
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/--[^\n]*/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** The migration files in `dir` that drop a table without being shipped or marked safe. */
+export function findUnmarkedDropTables(dir) {
+  const problems = [];
+  for (const file of readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()) {
+    const sql = readFileSync(join(dir, file), "utf8");
+    if (!/\bDROP\s+TABLE\b/i.test(statementsOnly(sql))) continue;
+    if (Object.hasOwn(SHIPPED_DROP_TABLE_MIGRATIONS, file)) continue;
+    if (DROP_TABLE_MARKER.test(sql)) continue;
+    problems.push(file);
+  }
+  return problems;
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const dir = resolve(process.argv[2] ?? "src/lib/db/migrations");
+  const problems = findUnmarkedDropTables(dir);
+  if (problems.length > 0) {
+    console.error(
+      `check-migration-drop-table: ${problems.join(", ")} drop(s) a table without a safety marker.\n` +
+        "With foreign keys on, DROP TABLE deletes every ON DELETE CASCADE child row (see 0021).\n" +
+        "Add `-- signals-migration: drop-table-safe <why it is safe>` to the migration, after checking its children survive.",
+    );
+    process.exit(1);
+  }
+  console.log(`check-migration-drop-table: OK (${dir})`);
+}
