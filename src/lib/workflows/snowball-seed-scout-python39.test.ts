@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -22,10 +23,12 @@ const MIN_PYTHON = [3, 9] as const;
 
 type PythonSource = { name: string; source: string };
 
+/** Every file under `dir`, except Python bytecode caches (gitignored, never deployed). */
 function scoutFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    return entry.isDirectory() ? scoutFiles(path) : [path];
+    if (entry.isDirectory()) return entry.name === "__pycache__" ? [] : scoutFiles(path);
+    return [path];
   });
 }
 
@@ -36,19 +39,24 @@ const RESOLVE_CALL = /python3 "\$\{[A-Za-z_]+\}\/(?:lib\/)?resolve\.py"/g;
 /**
  * Every Python source the scout runs: each `.py` file, and each `python3 -c`
  * or `python3 - <<'PY'` snippet in its shell scripts. Any other `python3`
- * call in a shell script is reported, so a new form can't slip past.
+ * call in a shell script is reported, and so is any file that is neither
+ * `.py` nor `.sh`, so neither a new call form nor a new kind of file can
+ * slip past.
  */
-function collectScoutPython(): { sources: PythonSource[]; unrecognised: string[] } {
+function collectScoutPython(dir = SCOUT_DIR): { sources: PythonSource[]; unrecognised: string[] } {
   const sources: PythonSource[] = [];
   const unrecognised: string[] = [];
-  for (const path of scoutFiles(SCOUT_DIR)) {
+  for (const path of scoutFiles(dir)) {
     const name = relative(process.cwd(), path);
     const text = readFileSync(path, "utf8");
     if (path.endsWith(".py")) {
       sources.push({ name, source: text });
       continue;
     }
-    if (!path.endsWith(".sh")) continue;
+    if (!path.endsWith(".sh")) {
+      unrecognised.push(`${name}: not a .py or .sh file; teach this guard to read it`);
+      continue;
+    }
     let rest = text;
     for (const pattern of [INLINE_C, INLINE_HEREDOC]) {
       for (const match of text.matchAll(pattern)) {
@@ -212,6 +220,25 @@ describe("snowball seed scout Python runs on Python 3.9", () => {
     const names = COLLECTED.sources.map((source) => source.name);
     expect(names).toContain("scripts/snowball-seed-scout/lib/resolve.py");
     expect(names.filter((name) => name.includes(".sh:")).length).toBeGreaterThan(0);
+  });
+
+  it("reports a scout file that is neither .py nor .sh, and an unrecognised python3 call (the check itself)", () => {
+    const dir = mkdtempSync(join(process.env.SIGNALS_DATA_DIR ?? tmpdir(), "scout-python39-"));
+    try {
+      mkdirSync(join(dir, "lib", "__pycache__"), { recursive: true });
+      writeFileSync(join(dir, "lib", "__pycache__", "resolve.cpython-39.pyc"), "");
+      writeFileSync(join(dir, "lib", "helper.bash"), "python3 -c \"import tomllib\"\n");
+      writeFileSync(join(dir, "scout.sh"), "python3 -c 'import json'\npython3 -c \"import tomllib\"\n");
+      const found = collectScoutPython(dir);
+      // readdir order differs by filesystem, so compare sorted.
+      expect(found.unrecognised.map((line) => line.replace(`${relative(process.cwd(), dir)}/`, "")).sort()).toEqual([
+        "lib/helper.bash: not a .py or .sh file; teach this guard to read it",
+        'scout.sh: python3 -c "import tomllib"',
+      ]);
+      expect(found.sources.map((source) => source.source)).toEqual(["import json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("uses only Python 3.9 syntax and standard library", () => {
