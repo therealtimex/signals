@@ -2,12 +2,13 @@
  * Dispatch one contact's relationship-goal tactic to the Contact Relationship Nurture workflow.
  *
  * Shared by `POST /api/contacts/[id]/dispatch-goal-tactic` and the `dispatch_goal_tactic` agent
- * tool. A preflight runs first and refuses before anything changes when the run could only refuse
- * later (#593). It checks what the run's writing contract gates on: the host must grant the
- * Personality capability and the Personality must not be drifted or unavailable; the default acting
- * target for the contact's platform must be compatible with the bound Personality
- * (`get_personality_binding.compatibleTargets`); and a voice profile must be approved (the writing
- * contract never uses an unapproved one).
+ * tool. A preflight runs first and refuses before anything changes (#593). It checks what the run's
+ * writing contract gates on: the host must grant the Personality capability and the Personality
+ * must not be drifted or unavailable; the default acting target for the contact's platform must be
+ * compatible with the bound Personality (`get_personality_binding.compatibleTargets`). It also
+ * requires an approved voice profile. That one is the dispatch's own rule (#593), not a contract
+ * gate: the contract allows a run with no voice profile (`voiceProfile: null`) and forbids only an
+ * unapproved one.
  */
 
 import { AgentToolError } from "@/lib/agent-tools/types";
@@ -198,7 +199,7 @@ function preflightVoice(): DispatchPreflightReason | null {
   };
 }
 
-/** Every reason the dispatched run would refuse, known before it starts. Empty means go. */
+/** Every reason the dispatch refuses, known before the run starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
   input: { platform: string },
   dependencies: DispatchGoalTacticDependencies = {},
