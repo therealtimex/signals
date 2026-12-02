@@ -183,7 +183,7 @@ Parsing: strip markdown code fences if present, `JSON.parse`, `safeParse`. On fa
 
 ### 4.3 Prompt rules
 
-- `PERSONA_PROMPT_VERSION = 1` exported constant, recorded in `sourceWindow.promptVersion`; any prompt change bumps it (makes every persona traceable to the prompt that produced it).
+- `PERSONA_PROMPT_VERSION = 2` exported constant (`1` until seen posts entered the prompt, #593), recorded in `sourceWindow.promptVersion`; any prompt change bumps it (makes every persona traceable to the prompt that produced it).
 - System message: role framing (GTM persona analyst), the output JSON schema, field semantics matching the explore card (archetype ≈ "Serial Consumer Tech Founder", tone ≈ "Casual and supportive"), and calibration guidance for `confidence` (thin evidence → ≤0.4; single platform → ≤0.7; rich multi-surface evidence → up to 1.0).
 - User message: the serialized `PersonaEvidence` digest and nothing else. The prompt renderer takes `PersonaEvidence` as its only data input, so the §3 allowlist bounds the prompt by construction.
 - Grounding instruction: synthesize only from provided evidence; never invent employers, follower counts, or interests not supported by it.
@@ -202,7 +202,7 @@ Generation always writes **every** persona field explicitly through `upsertPerso
 
 ```json
 {
-  "promptVersion": 1,
+  "promptVersion": 2,
   "generator": "workflow",
   "evidenceHash": "sha256-hex…",
   "identityIds": ["ci_…"],
