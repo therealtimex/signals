@@ -4204,7 +4204,29 @@
                             "type": "string"
                           },
                           "interactionType": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "meeting",
+                              "call",
+                              "message",
+                              "dm",
+                              "email",
+                              "reply",
+                              "intro",
+                              "like",
+                              "comment",
+                              "share",
+                              "follow",
+                              "quote",
+                              "bookmark",
+                              "restack",
+                              "view",
+                              "impression",
+                              "click",
+                              "open",
+                              "note"
+                            ],
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack. Passive: view, impression, click, open. Manual: note."
                           },
                           "occurredAt": {
                             "type": "number"

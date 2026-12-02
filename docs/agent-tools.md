@@ -110,7 +110,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `upsert_org_identity` | graph | Create or update an org platform identity |
 | `query_graph` | graph | 1-hop graph traversal from a node |
 | `upsert_edge` | graph | Create/update typed graph edge. Into an event go only member roles and a goal's `targets`; nothing starts at an event (see "Events") |
-| `log_interaction` | graph | Append interaction event for a contact |
+| `log_interaction` | graph | Append interaction event for a contact. `interactionType` is one of `meeting`, `call`, `message`, `dm`, `email`, `reply`, `intro`, `like`, `comment`, `share`, `follow`, `quote`, `bookmark`, `restack`, `view`, `impression`, `click`, `open`, `note` (listed as an enum in the schema); any other value is a `VALIDATION_ERROR` naming them |
 | `query_niches` | graph | List/search niche clusters with member counts; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `upsert_niche` | graph | Create or update a niche cluster |
 | `upsert_event` | graph | Create or update an event; without `id`, the event with the same normalized `sourceUrl` is updated; see "Events" below |
