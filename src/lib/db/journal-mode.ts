@@ -1,12 +1,13 @@
 /**
  * Switch a connection to WAL, retrying while another connection holds the lock the switch needs.
  *
- * `PRAGMA journal_mode = WAL` on a database still in rollback mode (as `db:migrate` leaves a fresh
- * one) needs an exclusive lock. When several connections open that file at once, e.g. the page-data
- * workers of a `next build`, SQLite answers the losers `SQLITE_BUSY` at once, without calling the
- * busy handler, so `busy_timeout` does not help (W2: 6 of 270 concurrent opens failed with it set
- * first). Retrying is safe: once one connection has switched the file, the others find it in WAL
- * and the pragma no longer needs the lock.
+ * `PRAGMA journal_mode = WAL` on a database still in rollback mode (a new file, or one another tool
+ * wrote) needs an exclusive lock. `runMigrations`, and so `db:migrate`, leave the file in WAL, where
+ * the pragma needs none. When several connections open a rollback-mode file at once, e.g. the
+ * page-data workers of a `next build`, SQLite answers the losers `SQLITE_BUSY` at once, without
+ * calling the busy handler, so `busy_timeout` does not help (W2: 6 of 270 concurrent opens failed
+ * with it set first). Retrying is safe: once one connection has switched the file, the others find
+ * it in WAL and the pragma no longer needs the lock.
  *
  * The deadline covers the whole call. A held lock can also make SQLite run the busy handler, which
  * then blocks one attempt for the full `busy_timeout`; each attempt's busy wait and each backoff

@@ -6,8 +6,7 @@ import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync, cpSync 
 import { spawn } from "child_process";
 import { createServer } from "net";
 import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateWithForeignKeysOff } from "../src/lib/db/migrate-foreign-keys-off";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -80,10 +79,13 @@ async function startApp(port: number) {
     const sqlite = new Database(dbPath);
     sqlite.pragma("journal_mode = WAL");
     sqlite.pragma("foreign_keys = ON");
-    const db = drizzle(sqlite);
     const migrationsDir = join(__dirname, "..", "src", "lib", "db", "migrations");
-    migrate(db, { migrationsFolder: migrationsDir });
-    sqlite.close();
+    try {
+      // Foreign keys off while migrating, so a table rebuild can't cascade-delete child rows.
+      migrateWithForeignKeysOff(sqlite, migrationsDir);
+    } finally {
+      sqlite.close();
+    }
     console.log("  Database ready ✓");
 
     // Run identity data migration (safe to call repeatedly)
