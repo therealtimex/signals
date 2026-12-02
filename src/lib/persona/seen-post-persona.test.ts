@@ -335,7 +335,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(await invokeAgentTool("get_persona", { contactId: contact.id, includeLocalOnly: true })).toMatchObject({ scope: "local_only" });
     });
 
-    it("dispatch_goal_tactic sees it, and keeps the citation out of the connection note", async () => {
+    it("dispatch_goal_tactic gives it only to the agent prompt, and keeps the citation out of the connection note", async () => {
       const fixture = await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" });
       state.personality = fixture.personality;
       const contact = createDispatchContact("Lee Probe");
@@ -346,8 +346,9 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         tactic: { suggestedDraft: string; agentPrompt: string };
       };
 
-      expect(result.tactic.suggestedDraft).toContain("Agent tooling");
-      expect(result.tactic.suggestedDraft).not.toContain("seen post");
+      // The response and the recorded task use the shared persona, or none (#593 H1).
+      expect(result.tactic.suggestedDraft).toBe("");
+      expect(state.rtxCalls[0]!.systemPrompt).toContain("I'd like to connect about Agent tooling");
       expect(state.rtxCalls[0]!.systemPrompt).not.toContain("seen post");
     });
   });

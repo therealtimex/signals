@@ -450,7 +450,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_goal_tactic: {
     name: "dispatch_goal_tactic",
     description:
-      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse: the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, the default acting target for the contact's platform isn't compatible with the bound Personality, or no voice profile is approved; the CONFLICT error's details.preflight names the fix.",
+      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse: the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, the default acting target for the contact's platform isn't compatible with the bound Personality, or no voice profile is approved; the CONFLICT error's details.preflight names the fix. A local_only persona shapes only the run's agent prompt; the recorded task and the returned tactic use the shared persona, or none.",
     category: "workflows",
     schema: dispatchGoalTacticSchema,
     parameters: zodToParameters(dispatchGoalTacticSchema),

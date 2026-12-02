@@ -288,7 +288,11 @@ export async function dispatchGoalTactic(
     );
   }
 
-  const persona = getActivePersona(contact.id, { includeLocalOnly: true });
+  // A local_only persona (made private by its evidence or by hand) reaches only the run's agent
+  // prompt, which goes into the RealTimeX brief. The task, the response and the run rows use the
+  // shared persona, or none: tasks have no scope and show on the contact page and Tasks list (#593).
+  const sharedPersona = getActivePersona(contact.id);
+  const promptPersona = getActivePersona(contact.id, { includeLocalOnly: true });
   let template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
   if (!template) {
     seedTemplates();
@@ -297,19 +301,19 @@ export async function dispatchGoalTactic(
 
   // The tactic is written for the platform the run is for, as the contact card's playbook does;
   // without it the text fell back to X while the run targeted LinkedIn (#593).
-  const tactic = generateGoalTactic(
-    {
-      ...contact,
-      platform: contactPlatform,
-      platformHandle: contact.identities?.[0]?.platformHandle ?? null,
-    },
-    persona,
-    goal,
-    { signalsBaseUrl: input.signalsBaseUrl },
-  );
+  const tacticContact = {
+    ...contact,
+    platform: contactPlatform,
+    platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+  };
+  const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl };
+  const tactic = generateGoalTactic(tacticContact, sharedPersona, goal, tacticOptions);
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
   }
+  const promptTactic = promptPersona && promptPersona.id !== sharedPersona?.id
+    ? generateGoalTactic(tacticContact, promptPersona, goal, tacticOptions) ?? tactic
+    : tactic;
 
   const task = createTask({
     title: `[${tactic.goalLabel}] ${tactic.headline}`,
@@ -341,7 +345,7 @@ export async function dispatchGoalTactic(
         relationshipGoal: tactic.goal,
         taskId: task.id,
       },
-      systemPrompt: input.customPrompt || tactic.agentPrompt,
+      systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
     });
   }
