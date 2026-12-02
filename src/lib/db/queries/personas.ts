@@ -53,6 +53,18 @@ export function getPersonaByWorkflowRunId(
     .get();
 }
 
+/**
+ * The active persona's sourceWindow, carried into an upsert that gives none. A scope set by hand
+ * drops `evidenceScope`, the marker for privacy that came from the evidence (#593): generation may
+ * replace an evidence-private persona, never one someone scoped by hand.
+ */
+function inheritedSourceWindow(raw: string | null | undefined, scope: string | undefined): Record<string, unknown> {
+  const window = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+  if (scope === undefined) return window;
+  const { evidenceScope: _evidenceScope, ...rest } = window;
+  return rest;
+}
+
 function upsertPersonaWithRunner(
   runner: DbRunner,
   input: UpsertPersonaInput,
@@ -92,7 +104,7 @@ function upsertPersonaWithRunner(
     sourceWindow:
       input.sourceWindow !== undefined
         ? input.sourceWindow
-        : (JSON.parse(active?.sourceWindow ?? "{}") as Record<string, unknown>),
+        : inheritedSourceWindow(active?.sourceWindow, input.scope),
     workflowRunId:
       input.workflowRunId !== undefined
         ? (input.workflowRunId ?? null)

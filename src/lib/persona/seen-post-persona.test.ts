@@ -254,6 +254,32 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(activeRows(contact.id)[0]?.archetype).toBe("Hand-made");
     });
 
+    // #610 review: upsert_persona over an evidence-private persona must not carry its evidence marker.
+    it("refuses to replace a persona scoped local_only by hand over an evidence-private one", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      expect((await generate(contact.id)).result.persona.scope).toBe("local_only");
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, archetype: "Hand-made", scope: "local_only" });
+
+      await expect(generatePersona(contact.id, {
+        fetchImpl: mockRtxFetch([JSON.stringify(citedSynthesis)]) as unknown as typeof fetch, env, force: true,
+      })).rejects.toBeInstanceOf(PersonaScopeError);
+      expect(activeRows(contact.id)[0]?.archetype).toBe("Hand-made");
+      expect(JSON.parse(activeRows(contact.id)[0]?.sourceWindow ?? "{}")).not.toHaveProperty("evidenceScope");
+    });
+
+    it("an edit that leaves the scope alone keeps an evidence-private persona replaceable", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      await generate(contact.id);
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, tone: "Edited" });
+      expect(activeRows(contact.id)[0]).toMatchObject({ scope: "local_only", tone: "Edited" });
+
+      const regenerated = (await generate(contact.id)).result.persona;
+
+      expect(activeRows(contact.id).map((row) => row.id)).toEqual([regenerated.id]);
+    });
+
     it("the terminal-agent job path stores the same scope and may replace an evidence-private persona", async () => {
       const contact = seedContact();
       await seePost(contact.id, PRIVATE_URL);
