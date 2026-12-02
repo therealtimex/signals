@@ -24,6 +24,9 @@ import {
 } from "@/test/personality-writing-fixture";
 
 const children = new Set<ChildProcess>();
+// Each race starts a vite-node child, which takes seconds on a loaded host. The tests wait on the
+// child's marker and exit, never on a clock; this limit is only a backstop for a hung child.
+const HANG_BACKSTOP_MS = 180_000;
 let storageDir = "";
 
 function sendEnv(): NodeJS.ProcessEnv {
@@ -102,19 +105,16 @@ async function spawnRace(
       resolveExit(code);
     });
   });
+  // Wait for the child's own signal that it holds the lock, or for its exit; no deadline. Starting
+  // vite-node and transforming the personality graph took over 10 s on a loaded host, which a
+  // fixed 10 s limit here reported as "did not reach <marker>" although nothing had raced.
   await new Promise<void>((resolveMarker, reject) => {
-    const timeout = setTimeout(() => reject(new Error(
-      `Race child did not reach ${marker}. stdout=${stdout} stderr=${stderr}`,
-    )), 10_000);
     child.stdout!.on("data", () => {
-      if (!stdout.includes(marker)) return;
-      clearTimeout(timeout);
-      resolveMarker();
+      if (stdout.includes(marker)) resolveMarker();
     });
     child.once("exit", (code) => {
       if (!stdout.includes(marker)) {
-        clearTimeout(timeout);
-        reject(new Error(`Race child exited before ${marker} (${code}). ${stderr}`));
+        reject(new Error(`Race child exited before ${marker} (${code}). stdout=${stdout} stderr=${stderr}`));
       }
     });
   });
@@ -158,7 +158,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
       .toMatchObject({ state: "revoked", revokedReason: "personality_stale" });
     expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, fixture.contentItemId)).all())
       .toHaveLength(0);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("does not return a stale materialization edge when concurrent unbind wins", async () => {
     const fixture = await createPersonalityWritingFixture(storageDir);
@@ -185,7 +185,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
       db.select().from(graphEdges).where(eq(graphEdges.srcId, fixture.variantId)).get()!.properties
         ?? "{}",
     )).toMatchObject({ revokedReason: "personality_stale" });
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("lets a target mutation win atomically against G5", async () => {
     const fixture = await createPersonalityWritingFixture(storageDir);
@@ -200,7 +200,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
     expect(getContentItem(fixture.contentItemId)?.status).toBe("draft");
     expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, fixture.contentItemId)).all())
       .toHaveLength(0);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("lets a committed source-row write win against G5 on a second SQLite connection", async () => {
     const fixture = await createPersonalityWritingFixture(storageDir);
@@ -217,7 +217,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
       .toMatchObject({ state: "revoked", revokedReason: "personality_source_stale" });
     expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, fixture.contentItemId)).all())
       .toHaveLength(0);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("lets a voice-store supersession win atomically against G5", async () => {
     const fixture = await createPersonalityWritingFixture(storageDir, { voice: true });
@@ -241,7 +241,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
       .toMatchObject({ state: "revoked", revokedReason: "personality_source_stale" });
     expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, fixture.contentItemId)).all())
       .toHaveLength(0);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("preserves the queued snapshot when G5 wins before voice supersession", async () => {
     const fixture = await createPersonalityWritingFixture(storageDir, { voice: true });
@@ -269,7 +269,7 @@ describe.sequential("Personality writing winner-order barriers", () => {
       variant: getVariantById(fixture.variantId),
       job: getPublishJobById(queued.jobId),
     }).toEqual(before);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 
   it("preserves queued authority snapshots when G5 wins before target and source mutations", async () => {
     const targetFixture = await createPersonalityWritingFixture(storageDir);
@@ -312,5 +312,5 @@ describe.sequential("Personality writing winner-order barriers", () => {
       variant: getVariantById(sourceFixture.variantId),
       job: getPublishJobById(sourceQueued.jobId),
     }).toEqual(sourceBefore);
-  }, 20_000);
+  }, HANG_BACKSTOP_MS);
 });

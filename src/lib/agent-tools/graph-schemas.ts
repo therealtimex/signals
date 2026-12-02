@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INTERACTION_TYPES } from "@/lib/db/interaction-types";
+import { INTERACTION_TYPE_GROUPS, INTERACTION_TYPES } from "@/lib/db/interaction-types";
 import { launchWritingPatchSchema } from "@/lib/writing/contracts";
 import {
   accountStageSchema,
@@ -205,12 +205,23 @@ export const upsertEdgeSchema = z.object({
   source: z.string().optional(),
 });
 
+// "Communication: meeting, call, …. Social: …", built from the groups so it can't drift from the enum.
+const INTERACTION_TYPE_NOTES: Partial<Record<string, string>> = {
+  connection_accepted: "the contact accepted a LinkedIn connection; marks a connect goal achieved",
+};
+const INTERACTION_TYPE_DESCRIPTION = `${Object.entries(INTERACTION_TYPE_GROUPS)
+  .map(([group, types]) => {
+    const listed = types.map((type) => (INTERACTION_TYPE_NOTES[type] ? `${type} (${INTERACTION_TYPE_NOTES[type]})` : type));
+    return `${group.charAt(0).toUpperCase()}${group.slice(1)}: ${listed.join(", ")}.`;
+  })
+  .join(" ")} A post seen on the contact is not one of these: record it with log_seen_post.`;
+
 export const logInteractionSchema = z.object({
   contactId: z.string().min(1),
   // The values logInteraction accepts (#593); an unknown one is a VALIDATION_ERROR naming them.
   interactionType: z
     .enum(INTERACTION_TYPES)
-    .describe("Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post."),
+    .describe(INTERACTION_TYPE_DESCRIPTION),
   occurredAt: z.number().int().optional(),
   orgId: z.string().optional(),
   direction: z.enum(["inbound", "outbound", "mutual"]).optional(),

@@ -63,10 +63,43 @@ describe("generateGoalTactic uses only persona evidence (#593)", () => {
     expect(tactic!.recommendedActions.join("\n")).toContain("thoughtful and authentic tone");
   });
 
+  // #609 review: more ways a model says the evidence is missing.
+  it.each([
+    "Undetermined",
+    "Undefined",
+    "Unable to determine from the posts",
+    "Not enough information",
+    "Not provided",
+    "No data",
+    "Limited information",
+  ])("drops the missing-evidence tone %j", (tone) => {
+    const tactic = generateGoalTactic(contact, { ...thinPersona, tone }, "follow_back");
+    expect(allText(tactic)).not.toContain(tone);
+    expect(tactic!.recommendedActions.join("\n")).toContain("thoughtful and authentic tone");
+  });
+
+  it.each(["No-nonsense, direct", "Data-driven and concise", "Not afraid of jargon"])(
+    "keeps the real tone %j",
+    (tone) => {
+      const tactic = generateGoalTactic(contact, { ...thinPersona, tone }, "follow_back");
+      expect(allText(tactic)).toContain(tone);
+    },
+  );
+
   it("keeps a real tone that starts with \"none\" followed by a hyphen", () => {
     const tactic = generateGoalTactic(contact, { ...thinPersona, tone: "None-too-formal, playful" }, "follow_back");
     expect(allText(tactic)).toContain("None-too-formal, playful");
   });
+
+  // #609 review: the repost plan says only what the spotlight does, not why the contact would act.
+  it.each([{ conversionTriggers: [] as string[] }, { conversionTriggers: ["Early access to tooling"] }])(
+    "repost_amplification attributes no incentive to the contact (triggers $conversionTriggers)",
+    ({ conversionTriggers }) => {
+      const tactic = generateGoalTactic(contact, { ...thinPersona, conversionTriggers }, "repost_amplification");
+      expect(tactic!.strategy).not.toMatch(/incentive|social proof/i);
+      expect(tactic!.strategy).toContain("Highlighting Probe Labs in a curated teardown or spotlight can showcase it to @yprobe's audience.");
+    },
+  );
 
   it("still cites a conversion trigger the persona has", () => {
     const tactic = generateGoalTactic(

@@ -2,12 +2,13 @@
  * Dispatch one contact's relationship-goal tactic to the Contact Relationship Nurture workflow.
  *
  * Shared by `POST /api/contacts/[id]/dispatch-goal-tactic` and the `dispatch_goal_tactic` agent
- * tool. A preflight runs first and refuses before anything changes when the run could only refuse
- * later (#593). It checks what the run's writing contract gates on: the host must grant the
- * Personality capability and the Personality must not be drifted or unavailable; the default acting
- * target for the contact's platform must be compatible with the bound Personality
- * (`get_personality_binding.compatibleTargets`); and a voice profile must be approved (the writing
- * contract never uses an unapproved one).
+ * tool. A preflight runs first and refuses before anything changes (#593). It checks what the run's
+ * writing contract gates on: the host must grant the Personality capability and the Personality
+ * must not be drifted or unavailable; the default acting target for the contact's platform must be
+ * compatible with the bound Personality (`get_personality_binding.compatibleTargets`). It also
+ * requires an approved voice profile. That one is the dispatch's own rule (#593), not a contract
+ * gate: the contract allows a run with no voice profile (`voiceProfile: null`) and forbids only an
+ * unapproved one.
  */
 
 import { AgentToolError } from "@/lib/agent-tools/types";
@@ -80,7 +81,11 @@ const PLATFORM_LABELS: Record<PlatformTargetPlatform, string> = {
   facebook: "Facebook",
 };
 
-/** The platform the nurture run is dispatched for: the primary identity's, else the profile URL's. */
+/**
+ * The platform the nurture run is dispatched for: the first identity's (`identities[0]`, as before
+ * #593), else the profile URL's. This is not necessarily the identity marked primary, which the
+ * contact page's playbook card uses; the PR's known limits say so.
+ */
 export function resolveDispatchPlatform(contact: Pick<ContactDTO, "identities" | "profileUrl">): string {
   return (
     contact.identities?.[0]?.platform
@@ -156,9 +161,10 @@ function preflightTarget(
   const defaultTarget = resolveDefaultTarget(platform);
   if (defaultTarget && compatibleIds.has(defaultTarget.id)) return null;
 
-  const compatibleTargets = listPlatformTargets({ platform })
-    .filter((target) => compatibleIds.has(target.id))
-    .map((target) => ({ id: target.id, handle: target.handle }));
+  const compatibleTargets: TargetRef[] = [];
+  for (const target of listPlatformTargets({ platform })) {
+    if (compatibleIds.has(target.id)) compatibleTargets.push({ id: target.id, handle: target.handle });
+  }
   const fix = targetFix({ label, compatible: compatibleTargets, personalityStatus });
   const compatibility = personalityStatus === "bound" || personalityStatus === "source_stale"
     ? "isn't compatible with the bound Personality"
@@ -218,7 +224,7 @@ function preflightConnect(contact: { id: string; name: string }): DispatchPrefli
   };
 }
 
-/** Every reason the dispatched run would refuse, known before it starts. Empty means go. */
+/** Every reason the dispatch refuses, known before the run starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
   input: { platform: string; goal?: RelationshipGoal; contact?: { id: string; name: string } },
   dependencies: DispatchGoalTacticDependencies = {},

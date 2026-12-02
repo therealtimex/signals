@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { RELATIONSHIP_GOAL_ENUM } from "@/lib/relationship-goals";
@@ -53,9 +54,8 @@ export async function POST(
       if (error.code === "NOT_FOUND") {
         return NextResponse.json({ error: error.message, errorCode: "not_found" }, { status: 404 });
       }
-      if (error.code === "VALIDATION_ERROR") {
-        return NextResponse.json({ error: error.message }, { status: 400 });
-      }
+      // The status every agent-tools route uses, so a busy or conflicted store isn't a 500.
+      return NextResponse.json({ error: error.message }, { status: agentToolErrorStatus(error.code) });
     }
     const message = error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

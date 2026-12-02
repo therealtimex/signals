@@ -42,7 +42,7 @@ export interface GoalTactic {
 // A fixed list of the ways a persona value says its evidence is missing. "none" must not run on
 // into a hyphenated word, so a real tone like "None-too-formal" survives.
 const UNKNOWN_MARKER =
-  /^(?:(?:unknown|unclear|unspecified|not specified|not available|n\/a|insufficient|indeterminate|not determinable|cannot be determined)\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
+  /^(?:(?:unknown|unclear|unspecified|undetermined|undefined|not specified|not available|not provided|n\/a|insufficient|indeterminate|not determinable|cannot be determined|unable to determine|(?:not enough|no|limited) (?:information|data))\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
 
 function known(value: string | null | undefined): string | null {
   // A seen-post citation (#593) is the persona's provenance; tactic copy and drafts never carry it.
@@ -183,7 +183,7 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `Organic Amplification & Repost Plan for ${name}`,
-        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight creates strong social proof and immense incentive for ${handle} to repost to their audience.`,
+        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight can showcase it to ${handle}'s audience.`,
         recommendedActions: [
           `Draft a curated spotlight post or breakdown featuring ${company} and tag ${handle}.`,
           `Highlight the unique mechanic or value proposition of ${company} around ${interestsList}.`,
