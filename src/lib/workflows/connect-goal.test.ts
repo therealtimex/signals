@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { eq } from "drizzle-orm";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { db, sqlite } from "@/lib/db/client";
+import { graphEdges } from "@/lib/db/schema";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { listTasks } from "@/lib/db/queries/tasks";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
@@ -118,6 +121,22 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
         relationshipGoalStatus: "not_started",
       });
     });
+  });
+
+  it("writes the connected_to edge and the achieved goal in one transaction", () => {
+    const owner = createContact({ name: "Owner", isSelf: true });
+    const contact = createContact({ name: "Atomic Edge", relationshipGoal: "connect" });
+    sqlite.exec(`CREATE TEMP TRIGGER fail_goal BEFORE UPDATE OF relationship_goal_status ON contacts
+      BEGIN SELECT RAISE(ABORT, 'goal write failed'); END;`);
+    try {
+      expect(() => projectOwnerConnectedTo(contact.id, "sync:linkedin")).toThrow("goal write failed");
+    } finally {
+      sqlite.exec("DROP TRIGGER IF EXISTS fail_goal");
+    }
+
+    const edges = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "connected_to")).all();
+    expect(edges.filter((edge) => [edge.srcId, edge.dstId].includes(owner.id))).toEqual([]);
+    expect(getContactById(contact.id)!.relationshipGoalStatus).toBe("not_started");
   });
 
   it("is achieved when an existing signal records the 1st-degree connection (LinkedIn import or sync)", () => {
