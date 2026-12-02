@@ -13,6 +13,7 @@
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
@@ -55,6 +56,12 @@ export type DispatchPreflightReason =
       platform: PlatformTargetPlatform;
       personalityStatus: string;
       compatibleTargets: TargetRef[];
+      message: string;
+    }
+  | {
+      code: "already_connected";
+      contactId: string;
+      source: string | null;
       message: string;
     }
   | {
@@ -193,12 +200,34 @@ function preflightVoice(): DispatchPreflightReason | null {
   };
 }
 
+const CONNECTION_SOURCE_LABELS: Record<string, string> = {
+  "import:linkedin_csv": "the LinkedIn Connections import",
+  "sync:linkedin": "LinkedIn sync",
+};
+
+/** A `connect` goal for a contact an existing signal already shows as a 1st-degree connection is met. */
+function preflightConnect(contact: { id: string; name: string }): DispatchPreflightReason | null {
+  const connection = findOwnerConnection(contact.id);
+  if (!connection) return null;
+  const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
+  return {
+    code: "already_connected",
+    contactId: contact.id,
+    source: connection.source,
+    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: mark it with update_contact { relationshipGoalStatus: "achieved" }, or dispatch another goal.`,
+  };
+}
+
 /** Every reason the dispatched run would refuse, known before it starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
-  input: { platform: string },
+  input: { platform: string; goal?: RelationshipGoal; contact?: { id: string; name: string } },
   dependencies: DispatchGoalTacticDependencies = {},
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
+  if (input.goal === "connect" && input.contact) {
+    const connected = preflightConnect(input.contact);
+    if (connected) reasons.push(connected);
+  }
   const { status } = await getPersonalityBindingView(dependencies.personality);
   const hasTargetCheck = isPlatformTargetPlatform(input.platform);
   const personality = preflightPersonality(status, hasTargetCheck);
@@ -227,7 +256,19 @@ export async function dispatchGoalTactic(
   if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
 
   const contactPlatform = resolveDispatchPlatform(contact);
-  const reasons = await preflightGoalTacticDispatch({ platform: contactPlatform }, dependencies);
+  const goal = input.goal ?? "follow_back";
+  if (goal === "connect" && contactPlatform !== "linkedin") {
+    const label = isPlatformTargetPlatform(contactPlatform) ? PLATFORM_LABELS[contactPlatform] : contactPlatform;
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `connect is a LinkedIn goal, and this contact is dispatched for ${label} (its primary identity's platform). Use follow_back on ${label}, or add the contact's LinkedIn identity first.`,
+      { reason: "goal_platform_unsupported", goal, platform: contactPlatform, use: "follow_back" },
+    );
+  }
+  const reasons = await preflightGoalTacticDispatch(
+    { platform: contactPlatform, goal, contact: { id: contact.id, name: contact.name } },
+    dependencies,
+  );
   if (reasons.length > 0) {
     throw new AgentToolError(
       "CONFLICT",
@@ -252,7 +293,7 @@ export async function dispatchGoalTactic(
       platformHandle: contact.identities?.[0]?.platformHandle ?? null,
     },
     persona,
-    input.goal ?? "follow_back",
+    goal,
     { signalsBaseUrl: input.signalsBaseUrl },
   );
   if (!tactic) {

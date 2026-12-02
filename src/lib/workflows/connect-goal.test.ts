@@ -1,0 +1,217 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { listTasks } from "@/lib/db/queries/tasks";
+import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
+import { generateGoalTactic } from "@/lib/personas/goal-tactics";
+import type { PersonalityStatusDependencies } from "@/lib/personality/status";
+import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import { RELATIONSHIP_GOAL_ENUM } from "@/lib/relationship-goals";
+import { resetWritingStore } from "@/lib/writing/voice-profile-store";
+import {
+  buildContactNurtureBriefSection,
+  buildContactNurtureTemplateConfig,
+} from "@/lib/workflows/contact-relationship-nurture";
+import { resetCoreTables } from "@/test/db";
+import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+
+const state = vi.hoisted(() => ({
+  rtxCalls: [] as Array<{ config?: Record<string, unknown>; systemPrompt?: string }>,
+  personality: {} as Record<string, unknown>,
+}));
+
+vi.mock("@/lib/agents/run-template-via-rtx", () => ({
+  runTemplateViaRtx: vi.fn(async (input: { config?: Record<string, unknown>; systemPrompt?: string }) => {
+    state.rtxCalls.push(input);
+    return { success: true, workflowRunId: "run-connect", threadPath: "Signals/Contact Relationship Nurture" };
+  }),
+}));
+
+vi.mock("@/lib/personality/status", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/personality/status")>();
+  return {
+    ...actual,
+    getPersonalityBindingView: (dependencies: PersonalityStatusDependencies = {}) =>
+      actual.getPersonalityBindingView({ ...dependencies, ...state.personality }),
+  };
+});
+
+async function toolError(tool: string, input: unknown): Promise<AgentToolError> {
+  try {
+    await invokeAgentTool(tool, input);
+  } catch (error) {
+    if (error instanceof AgentToolError) return error;
+    throw error;
+  }
+  throw new Error(`${tool} did not throw`);
+}
+
+describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
+  let storageDir = "";
+
+  beforeEach(() => {
+    resetCoreTables();
+    resetPersonalityStore();
+    resetWritingStore();
+    state.rtxCalls.length = 0;
+    storageDir = mkdtempSync(join(tmpdir(), "signals-connect-goal-"));
+  });
+
+  afterEach(() => {
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  it("is a relationship goal next to follow_back that update_contact accepts", async () => {
+    expect(RELATIONSHIP_GOAL_ENUM.slice(0, 2)).toEqual(["follow_back", "connect"]);
+    const contact = createContact({ name: "Goal Contact" });
+
+    await invokeAgentTool("update_contact", { contactId: contact.id, relationshipGoal: "connect" });
+
+    expect(getContactById(contact.id)).toMatchObject({
+      relationshipGoal: "connect",
+      relationshipGoalStatus: "not_started",
+    });
+  });
+
+  describe("achieved when the connection is logged", () => {
+    it("log_interaction connection_accepted marks a connect goal achieved", async () => {
+      const contact = createContact({ name: "Logged Contact", relationshipGoal: "connect" });
+      updateContact(contact.id, { relationshipGoalStatus: "in_progress" });
+
+      const logged = await invokeAgentTool("log_interaction", {
+        contactId: contact.id,
+        interactionType: "connection_accepted",
+        summary: "Accepted the connection request",
+      }) as { interactionType: string };
+
+      expect(logged.interactionType).toBe("connection_accepted");
+      const after = getContactById(contact.id)!;
+      expect(after.relationshipGoalStatus).toBe("achieved");
+      expect(after.relationshipGoalUpdatedAt).not.toBeNull();
+    });
+
+    it("does it in the log's transaction: a log that fails leaves the goal as it was", async () => {
+      const contact = createContact({ name: "Atomic Contact", relationshipGoal: "connect" });
+      updateContact(contact.id, { relationshipGoalStatus: "in_progress" });
+
+      const error = await toolError("log_interaction", {
+        contactId: contact.id,
+        interactionType: "connection_accepted",
+        attachmentIds: ["missing-attachment"],
+      });
+
+      expect(error).toBeInstanceOf(AgentToolError);
+      expect(getContactById(contact.id)!.relationshipGoalStatus).toBe("in_progress");
+    });
+
+    it("leaves any other goal alone", async () => {
+      const contact = createContact({ name: "Other Goal", relationshipGoal: "follow_back" });
+
+      await invokeAgentTool("log_interaction", { contactId: contact.id, interactionType: "connection_accepted" });
+
+      expect(getContactById(contact.id)).toMatchObject({
+        relationshipGoal: "follow_back",
+        relationshipGoalStatus: "not_started",
+      });
+    });
+  });
+
+  it("is achieved when an existing signal records the 1st-degree connection (LinkedIn import or sync)", () => {
+    createContact({ name: "Owner", isSelf: true });
+    const contact = createContact({ name: "Imported Contact", relationshipGoal: "connect" });
+
+    projectOwnerConnectedTo(contact.id, "import:linkedin_csv");
+
+    expect(getContactById(contact.id)!.relationshipGoalStatus).toBe("achieved");
+  });
+
+  describe("dispatch", () => {
+    async function ready() {
+      const fixture = await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" });
+      state.personality = fixture.personality;
+      return fixture;
+    }
+
+    it("dispatches a LinkedIn contact with a connection-request tactic", async () => {
+      await ready();
+      const contact = createDispatchContact("Connect Contact");
+
+      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
+        tactic: { goal: string; headline: string; agentPrompt: string };
+      };
+
+      expect(result.tactic.goal).toBe("connect");
+      expect(result.tactic.agentPrompt).toContain("connection request");
+      expect(result.tactic.agentPrompt).toContain('"interactionType": "connection_accepted"');
+      expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
+      expect(getContactById(contact.id)).toMatchObject({
+        relationshipGoal: "connect",
+        relationshipGoalStatus: "in_progress",
+      });
+    });
+
+    it("refuses connect for a contact dispatched for X, pointing to follow_back, and changes nothing", async () => {
+      await ready();
+      const contact = createContact({ name: "X Contact" });
+
+      const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toContain("follow_back");
+      expect(state.rtxCalls).toHaveLength(0);
+      expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+      expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
+    });
+
+    it("refuses connect for a contact already connected, and says to mark the goal achieved", async () => {
+      createContact({ name: "Owner", isSelf: true });
+      await ready();
+      const contact = createDispatchContact("Connected Contact");
+      projectOwnerConnectedTo(contact.id, "sync:linkedin");
+
+      const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+      expect(error.code).toBe("CONFLICT");
+      expect((error.details as { preflight: Array<{ code: string }> }).preflight.map((reason) => reason.code))
+        .toEqual(["already_connected"]);
+      expect(error.message).toContain('update_contact { relationshipGoalStatus: "achieved" }');
+      expect(state.rtxCalls).toHaveLength(0);
+    });
+  });
+
+  describe("tactic", () => {
+    const contact = { id: "c1", name: "Lee Probe", firstName: "Lee", company: "Probe Labs", platform: "linkedin", platformHandle: "lee-probe" };
+
+    it("writes a note only when the persona gives a reason", () => {
+      const withReason = generateGoalTactic(contact, { conversionTriggers: ["Early access to tooling"], interests: ["Developer tools"] }, "connect")!;
+      const without = generateGoalTactic(contact, { tone: "Unknown from available evidence" }, "connect")!;
+
+      expect(withReason.recommendedActions.join("\n")).toContain("Developer tools");
+      expect(withReason.suggestedDraft.length).toBeGreaterThan(0);
+      expect(withReason.suggestedDraft.length).toBeLessThanOrEqual(200);
+      expect(without.recommendedActions.join("\n")).toContain("without a note");
+      expect(without.suggestedDraft).toBe("");
+    });
+
+    it("is LinkedIn-only", () => {
+      expect(generateGoalTactic({ ...contact, platform: "x" }, null, "connect")).toBeNull();
+    });
+  });
+
+  it("the nurture contract proposes a LinkedIn connection note and skips connect elsewhere", () => {
+    const brief = (platform: "linkedin" | "x") => buildContactNurtureBriefSection({
+      workflowRunId: "run-connect",
+      config: buildContactNurtureTemplateConfig({ targetId: `tgt_${platform}`, relationshipGoalFilter: "connect" }),
+      signalsBaseUrl: "http://127.0.0.1:3000",
+      platformTarget: { id: `tgt_${platform}`, platform, name: "Owner", handle: "owner" },
+    });
+
+    expect(brief("linkedin")).toContain("- connect (Connect): surface=linkedin/direct_message");
+    expect(brief("linkedin")).toContain("connection-request note");
+    expect(brief("x")).toContain("- connect (Connect): LinkedIn-only");
+  });
+});

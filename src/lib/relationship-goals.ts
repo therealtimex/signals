@@ -1,5 +1,6 @@
 export const RELATIONSHIP_GOAL_ENUM = [
   "follow_back",
+  "connect",
   "repost_amplification",
   "mutual_engagement",
   "warm_conversation",
@@ -19,6 +20,7 @@ export type RelationshipGoalStatus = (typeof RELATIONSHIP_GOAL_STATUS_ENUM)[numb
 
 export const RELATIONSHIP_GOAL_LABELS: Record<RelationshipGoal, string> = {
   follow_back: "Follow Back",
+  connect: "Connect",
   repost_amplification: "Repost & Amplify",
   mutual_engagement: "Mutual Engagement",
   warm_conversation: "Warm Conversation",
@@ -27,6 +29,7 @@ export const RELATIONSHIP_GOAL_LABELS: Record<RelationshipGoal, string> = {
 
 export const RELATIONSHIP_GOAL_SHORT_LABELS: Record<RelationshipGoal, string> = {
   follow_back: "Follow",
+  connect: "Connect",
   repost_amplification: "Repost",
   mutual_engagement: "Engage",
   warm_conversation: "Talk",
@@ -42,6 +45,7 @@ export const RELATIONSHIP_GOAL_STATUS_LABELS: Record<RelationshipGoalStatus, str
 
 export const RELATIONSHIP_GOAL_ICONS: Record<RelationshipGoal, string> = {
   follow_back: "👤+",
+  connect: "🔗",
   repost_amplification: "🔁",
   mutual_engagement: "💬",
   warm_conversation: "✉️",

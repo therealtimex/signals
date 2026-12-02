@@ -210,7 +210,7 @@ export const logInteractionSchema = z.object({
   // The values logInteraction accepts (#593); an unknown one is a VALIDATION_ERROR naming them.
   interactionType: z
     .enum(INTERACTION_TYPES)
-    .describe("Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack. Passive: view, impression, click, open. Manual: note."),
+    .describe("Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note."),
   occurredAt: z.number().int().optional(),
   orgId: z.string().optional(),
   direction: z.enum(["inbound", "outbound", "mutual"]).optional(),

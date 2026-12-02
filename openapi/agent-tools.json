@@ -164,6 +164,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -647,6 +648,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -813,6 +815,7 @@
                             ],
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -1670,6 +1673,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -4220,13 +4224,14 @@
                               "quote",
                               "bookmark",
                               "restack",
+                              "connection_accepted",
                               "view",
                               "impression",
                               "click",
                               "open",
                               "note"
                             ],
-                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack. Passive: view, impression, click, open. Manual: note."
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note."
                           },
                           "occurredAt": {
                             "type": "number"

@@ -2,6 +2,7 @@ import { eq, and, desc } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { assertInteractionType } from "@/lib/db/interaction-types";
+import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { touchContactLastInteraction } from "@/lib/db/queries/contact-interaction-projection";
 import { touchRelationshipLastMeaningfulInteraction } from "@/lib/db/queries/contact-relationship";
 import { interactions, mediaAssets, mediaAttachments } from "@/lib/db/schema";
@@ -106,6 +107,8 @@ export function logInteraction(input: LogInteractionInput): Interaction {
 
   return db.transaction((tx) => {
     tx.insert(interactions).values(values).run();
+    // A logged accepted connection is what achieves a `connect` goal (#593): same transaction.
+    if (interactionType === "connection_accepted") markConnectGoalAchieved(input.contactId, tx);
     if (input.attachmentIds && input.attachmentIds.length > 0) {
       attachMediaToInteraction(
         tx,

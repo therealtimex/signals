@@ -1,3 +1,4 @@
+import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 
@@ -70,6 +71,9 @@ export function projectOwnerConnectedTo(
     scope: "shared",
     source,
   });
+  // A 1st-degree connection seen by an existing signal (LinkedIn import or sync) achieves a
+  // `connect` goal (#593). Callers that hold a transaction get both writes in it.
+  markConnectGoalAchieved(contactId);
 }
 
 /** X archive follower / following flags → owner-adjacent `follows` edges. */

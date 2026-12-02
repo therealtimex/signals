@@ -8,6 +8,7 @@ import {
   HeartHandshake,
   MessageSquare,
   Handshake,
+  Link2,
   ChevronDown,
   Check,
   X,
@@ -38,6 +39,7 @@ import {
 
 const goalIcons: Record<RelationshipGoal, React.ComponentType<{ className?: string }>> = {
   follow_back: UserPlus,
+  connect: Link2,
   repost_amplification: Repeat2,
   mutual_engagement: HeartHandshake,
   warm_conversation: MessageSquare,
@@ -46,6 +48,7 @@ const goalIcons: Record<RelationshipGoal, React.ComponentType<{ className?: stri
 
 const goalColors: Record<RelationshipGoal, string> = {
   follow_back: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
+  connect: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
   repost_amplification: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
   mutual_engagement: "bg-pink-500/10 text-pink-600 dark:text-pink-400 border-pink-500/20",
   warm_conversation: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
