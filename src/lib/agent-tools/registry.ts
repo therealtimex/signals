@@ -439,7 +439,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   start_workflow: {
     name: "start_workflow",
-    description: "Start an agent workflow from a template ID.",
+    description: "Start an agent workflow from a template ID. The Contact Relationship Nurture template is retired here: start it for one contact with dispatch_goal_tactic.",
     category: "workflows",
     schema: startWorkflowSchema,
     parameters: zodToParameters(startWorkflowSchema),

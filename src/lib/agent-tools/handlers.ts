@@ -24,7 +24,12 @@ import {
 import { resolvePlatformClaim } from "@/lib/db/identity-claims";
 import { getDashboardMetrics } from "@/lib/db/queries/dashboard";
 import { getWorkflowRun, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { listTemplates } from "@/lib/db/queries/workflow-templates";
+import { getTemplate, listTemplates } from "@/lib/db/queries/workflow-templates";
+import {
+  CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
+  isContactNurtureTemplateConfig,
+} from "@/lib/workflows/contact-relationship-nurture";
+import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { listContentItems } from "@/lib/db/queries/content";
 import {
   createGoal,
@@ -1530,17 +1535,31 @@ export async function handleQueryWorkflows(input: z.infer<typeof queryWorkflowsS
   };
 }
 
+/**
+ * The Contact Relationship Nurture workflow runs per contact through `dispatch_goal_tactic`, not
+ * `start_workflow` (#593). Its system template and any copy of it (same nurture config) are retired
+ * here: hidden from `list_workflow_templates`, and refused by id with a pointer, so an old caller
+ * learns where it went instead of getting "unknown template".
+ */
+function isRetiredFromStartWorkflow(template: { name: string; isSystem: unknown; config: string | null }): boolean {
+  return (
+    (template.name === CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME && Boolean(template.isSystem))
+    || isContactNurtureTemplateConfig(parseTemplateConfig(template.config))
+  );
+}
+
 export async function handleListWorkflowTemplates(
   input: z.infer<typeof listWorkflowTemplatesSchema>
 ) {
-  const templates = listTemplates({
+  // Templates are few; read them all so the retired one doesn't leave a short page or a wrong total.
+  const startable = listTemplates({
     status: input.status ?? "active",
-    pageSize: DEFAULT_PAGE_SIZE,
-  });
+    pageSize: 10_000,
+  }).data.filter((template) => !isRetiredFromStartWorkflow(template));
 
   return {
-    total: templates.total,
-    templates: templates.data.map((t) => ({
+    total: startable.length,
+    templates: startable.slice(0, DEFAULT_PAGE_SIZE).map((t) => ({
       id: t.id,
       name: t.name,
       type: t.templateType,
@@ -1550,6 +1569,19 @@ export async function handleListWorkflowTemplates(
 }
 
 export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSchema>) {
+  const template = getTemplate(input.templateId);
+  if (template && isRetiredFromStartWorkflow(template)) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `"${template.name}" is no longer started with start_workflow. Start it for one contact with dispatch_goal_tactic { contactId, goal }; it checks the acting target and voice profile first.`,
+      {
+        reason: "template_retired_from_start_workflow",
+        templateId: template.id,
+        templateName: template.name,
+        use: "dispatch_goal_tactic",
+      },
+    );
+  }
   if (isRtxEmbedded()) {
     try {
       const rtxResult = await runTemplateViaRtx({
