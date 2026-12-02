@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
-import { personaJobs } from "@/lib/db/schema";
+import { contacts, personaJobs, workflowRuns } from "@/lib/db/schema";
 import type { PersonaJob } from "@/lib/db/types";
 import type { PersonaEvidenceProvenance } from "@/lib/db/queries/persona-evidence";
 
@@ -260,6 +260,94 @@ export function supersedeTimedOutPersonaJobsForContact(contactId: string): void 
     })
     .where(and(eq(personaJobs.contactId, contactId), eq(personaJobs.status, "timeout")))
     .run();
+}
+
+/**
+ * Statuses that can still end in a persona: a callback can still claim the first three (see
+ * `claimPersonaJobCompletion`), and a claimed job (`completing`) writes its persona in a later
+ * transaction.
+ */
+const PERSONA_JOB_COMPLETABLE_STATUSES = ["queued", "running", "timeout", "completing"] as const;
+
+/**
+ * Ends a contact's persona jobs that could still complete, when a contact merge archives it. The
+ * jobs stay with that contact: moved, they would count as the survivor's newest jobs, and
+ * `claimPersonaJobCompletion` would supersede the survivor's own running job. Left running, one
+ * would write a persona for the archived contact. Each ends `superseded` with `contact_merged`, so
+ * a late callback is answered `PERSONA_JOB_NOT_ACTIVE`, which tells the agent to stop, and a caller
+ * waiting on the job gets `AGENT_FAILED`. A queued, running or completing job's workflow run fails.
+ * A `completing` job ends too: its claim was taken before the merge, and the transaction that
+ * would write its persona refuses once the job isn't `completing` (`refusePersonaJobPersist`). As
+ * when `startPersonaAgentJob` supersedes a job, the job's terminal session isn't released here.
+ * Finished jobs are left as they are. Returns how many it ended.
+ */
+export function supersedePersonaJobsForMergedContact(contactId: string, runner: DbRunner = db): number {
+  const jobs = runner
+    .select({ id: personaJobs.id, status: personaJobs.status, workflowRunId: personaJobs.workflowRunId })
+    .from(personaJobs)
+    .where(
+      and(
+        eq(personaJobs.contactId, contactId),
+        inArray(personaJobs.status, [...PERSONA_JOB_COMPLETABLE_STATUSES]),
+      ),
+    )
+    .all();
+  if (jobs.length === 0) return 0;
+
+  const ts = nowSec();
+  const error = "The contact was merged into another contact; this persona job ended.";
+  runner.update(personaJobs)
+    .set({ status: "superseded", error, errorCode: "contact_merged", updatedAt: ts, completedAt: ts })
+    .where(inArray(personaJobs.id, jobs.map((job) => job.id)))
+    .run();
+
+  // A timed-out job's run already failed when it timed out.
+  const openRuns: string[] = [];
+  for (const job of jobs) {
+    if (job.status !== "timeout") openRuns.push(job.workflowRunId);
+  }
+  if (openRuns.length > 0) {
+    runner.update(workflowRuns)
+      .set({ status: "failed", errors: JSON.stringify([error]), completedAt: ts, updatedAt: ts })
+      .where(and(inArray(workflowRuns.id, openRuns), eq(workflowRuns.status, "running")))
+      .run();
+  }
+  return jobs.length;
+}
+
+/**
+ * Checked first in the transaction that writes a claimed job's persona, so a merge that ran after
+ * the claim wins. Returns the status to refuse with, or null to go on:
+ * - the job is no longer `completing` (a merge or a newer job ended it): its status;
+ * - its contact was merged away (`mergedIntoContactId` in its metadata) while the job was still
+ *   `completing`: the job and the contact's other open jobs end as the merge ends them, and
+ *   `superseded` is returned.
+ * A refusal returns rather than throws, so what it ended commits with the transaction.
+ */
+export function refusePersonaJobPersist(jobId: string, runner: DbRunner): PersonaJobStatus | null {
+  const job = runner
+    .select({ contactId: personaJobs.contactId, status: personaJobs.status })
+    .from(personaJobs)
+    .where(eq(personaJobs.id, jobId))
+    .get();
+  if (!job) return "superseded";
+  if (job.status !== "completing") return job.status;
+
+  const contact = runner
+    .select({ metadata: contacts.metadata })
+    .from(contacts)
+    .where(eq(contacts.id, job.contactId))
+    .get();
+  let mergedInto: unknown;
+  try {
+    mergedInto = JSON.parse(contact?.metadata ?? "{}")?.mergedIntoContactId;
+  } catch {
+    mergedInto = undefined;
+  }
+  if (!mergedInto) return null;
+
+  supersedePersonaJobsForMergedContact(job.contactId, runner);
+  return "superseded";
 }
 
 export function recordPersonaJobValidationFailure(

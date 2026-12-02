@@ -1,3 +1,5 @@
+import { parseCsv } from "@/lib/platforms/csv-records";
+
 /** Parsed contact row from Google Takeout vCard or Contacts CSV. */
 export interface TakeoutContactRow {
   resourceId: string;
@@ -105,54 +107,13 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
   return rows;
 }
 
+/** Records with at least one non-blank cell, read with the shared CSV reader. */
 function parseCsvRecords(text: string): string[][] {
-  const cleaned = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const records: string[][] = [];
-  let field = "";
-  let row: string[] = [];
-  let inQuotes = false;
-
-  for (let i = 0; i < cleaned.length; i++) {
-    const ch = cleaned[i];
-
-    if (inQuotes) {
-      if (ch === '"') {
-        if (cleaned[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && cleaned[i + 1] === "\n") i++;
-      row.push(field);
-      field = "";
-      if (row.some((value) => value.trim().length > 0)) {
-        records.push(row);
-      }
-      row = [];
-    } else {
-      field += ch;
-    }
+  const rows: string[][] = [];
+  for (const { fields } of parseCsv(text).records) {
+    if (fields.some((value) => value.trim().length > 0)) rows.push(fields);
   }
-
-  row.push(field);
-  if (row.some((value) => value.trim().length > 0)) {
-    records.push(row);
-  }
-
-  return records;
+  return rows;
 }
 
 /** Parse Google Contacts CSV export (Takeout or direct CSV). */

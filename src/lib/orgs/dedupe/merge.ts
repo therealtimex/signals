@@ -5,6 +5,7 @@ import {
   employmentFoldUpdates,
   pickEmploymentFoldTarget,
 } from "@/lib/db/employment-fold";
+import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { afterEmploymentMutation } from "@/lib/db/queries/contact-employments";
 import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
@@ -157,6 +158,7 @@ function repointSimpleTables(primaryId: string, secondaryId: string, moved: Reco
     ["simulation_agents", "org_id", "simulationAgents"],
     ["interactions", "org_id", "interactions"],
     ["tasks", "related_org_id", "tasks"],
+    ["snowball_candidates", "promoted_org_id", "snowballCandidates"],
   ] as const) {
     repoint(key, () => {
       const n = count(table, column);
@@ -586,6 +588,8 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
       mergeEmailPatterns(survivingPrimaryId, secondaryId, moved, dropped);
       mergeGraphEdges(survivingPrimaryId, secondaryId, moved, dropped);
       repointSimpleTables(survivingPrimaryId, secondaryId, moved);
+      mergeNodeEmbeddings("org", survivingPrimaryId, secondaryId, moved, dropped);
+      mergeNodeAttachments("org", survivingPrimaryId, secondaryId, moved, dropped);
       fillEmptyFields(survivingPrimaryId, secondaryId);
       tombstone(secondaryId, survivingPrimaryId, options);
 

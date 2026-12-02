@@ -15,7 +15,7 @@ The gate runs, in order:
 1. **Typecheck** — `tsc --noEmit`
 2. **Lint** — `eslint . --max-warnings 0` (ESLint CLI; Next.js 16 removed `next lint`)
 3. **Unit tests + coverage** — `vitest run --coverage` (80% line threshold on core `src/lib` modules; see `vitest.config.ts`)
-4. **Migrations** — `drizzle-kit migrate` (ensures schema before production build)
+4. **Migrations** — `npm run db:migrate` (`scripts/db-migrate.ts`: the app's own `runMigrations`, with foreign keys off and each migration checked for new dangling references; ensures schema before production build)
 5. **Production build** — `next build`
 
 CI also runs **`verify:fresh-import`** and **`test:integration`** in the same
