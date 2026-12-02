@@ -141,7 +141,7 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `Organic Amplification & Repost Plan for ${name}`,
-        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight creates strong social proof and immense incentive for ${handle} to repost to their audience.`,
+        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight can showcase it to ${handle}'s audience.`,
         recommendedActions: [
           `Draft a curated spotlight post or breakdown featuring ${company} and tag ${handle}.`,
           `Highlight the unique mechanic or value proposition of ${company} around ${interestsList}.`,
