@@ -9,7 +9,8 @@
  *   npm run test:time-zones                        # both zones
  *   npm run test:time-zones -- Europe/Berlin src/lib/db   # other zones; other args go to Vitest
  *
- * Every zone runs even when an earlier one fails; the exit code is 1 when any failed.
+ * Every zone is checked before anything runs; an unknown one stops the run with exit code 2. Every
+ * zone then runs even when an earlier one fails; the exit code is 1 when any failed.
  */
 import { spawnSync } from "node:child_process";
 
@@ -31,16 +32,36 @@ function offsets(zone) {
   return probe.stdout.trim();
 }
 
-const results = [];
-for (const zone of zones.length ? zones : DEFAULT_ZONES) {
-  const seen = offsets(zone);
-  // An unknown zone silently falls back to UTC; refuse it rather than rerun the UTC suite.
-  const resolved = seen.split(" ")[2] ?? "";
-  if (zone !== "UTC" && (resolved === "" || /^(Etc\/)?(UTC|GMT)$/.test(resolved))) {
-    console.error(`TZ=${zone}: Node resolves it to UTC (${seen}); is the zone name right?`);
-    results.push({ zone, status: 1, seconds: 0 });
-    continue;
+/**
+ * Why `zone` can't be used, or null. An unknown name such as Etc/Unknown otherwise runs the suite in
+ * UTC. Intl must know the zone (a posix/ or right/ prefix, as in /usr/share/zoneinfo, is allowed), and
+ * Node started with TZ set to it must resolve to the same zone. Intl names some zones by their older
+ * canonical name (Asia/Ho_Chi_Minh is Asia/Saigon, CET is Europe/Brussels), so both sides are compared
+ * after Intl has resolved them.
+ */
+function zoneProblem(zone) {
+  let expected;
+  try {
+    expected = new Intl.DateTimeFormat("en-US", { timeZone: zone.replace(/^(posix|right)\//, "") }).resolvedOptions().timeZone;
+  } catch {
+    return `${zone} is not a time zone Intl knows; is the name right?`;
   }
+  const seen = offsets(zone);
+  const resolved = seen.split(" ")[2] ?? "";
+  return resolved === expected ? null : `TZ=${zone}: Node resolves it to "${resolved}" (${seen}), not ${expected}.`;
+}
+
+const runZones = zones.length ? zones : DEFAULT_ZONES;
+const problems = runZones.map(zoneProblem).filter(Boolean);
+if (problems.length) {
+  for (const problem of problems) console.error(problem);
+  console.error("No tests ran.");
+  process.exit(2);
+}
+
+const results = [];
+for (const zone of runZones) {
+  const seen = offsets(zone);
   console.log(`\n=== unit tests with TZ=${zone} (UTC offset Jan/Jul, resolved zone: ${seen})`);
   const started = Date.now();
   const run = spawnSync("npx", ["vitest", "run", "--project", "unit", ...vitestArgs], {
