@@ -67,6 +67,8 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
 
 `assemblePersonaEvidence(contactId)` in `src/lib/db/queries/persona-evidence.ts` follows the §8.2 rule verbatim: **an allowlist projection, not filtered rows** — the digest is built field-by-field, no row spreads. It is the single contract for what persona synthesis may ever see; extending it is a reviewed code change to one function.
 
+**Seen posts are the one exception to shared-only (#593):** the contact's seen posts (`log_seen_post`, stored as `post_seen` interactions) enter at any scope, with their excerpts. A private (`local_only`) seen post in the bundle makes the bundle, and so the persona, `local_only` (§10.2).
+
 ### 3.1 Allowlisted surfaces
 
 | Surface | Fields projected | Filter / limit |
@@ -75,13 +77,14 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
 | `contact_identities` | `platform, platformHandle, displayName, bio, isVerified, followersCount, followingCount, postsCount, platformCreatedAt` | `isActive = 1` |
 | latest `identity_metrics` per identity | `engagementRate, snapshotAt` (as `metricSnapshotAt`) | most recent snapshot; overrides denormalized counters when present (explore-card precedent) |
 | `content_items` authored by contact | `contentType, title, body` (truncated to 500 chars), `publishedAt` (from joined `content_posts`) | `contactId = target`, `contentType NOT IN ('email','dm')`, must have a `content_posts` row with `publishedAt` set (i.e. actually public), newest 20 |
-| `interactions` | `interactionType, direction, summary, isMeaningful, occurredAt` | **`scope = 'shared'` only**, newest 20; plus total shared count |
+| `interactions` | `interactionType, direction, summary, isMeaningful, occurredAt` | **`scope = 'shared'` only**, excluding `post_seen`, newest 20; plus total shared count |
+| seen posts (`interactions` of type `post_seen`) | `ref` (`sp1`, `sp2`, … for citations), `url`, `excerpt` (≤ 500 chars, as stored), `seenAt`, `platform` | **any scope**, newest `MAX_PERSONA_SEEN_POSTS` (10); the `seenPosts` key is present only when there is at least one, so a contact without seen posts keeps its evidence hash |
 | org via `works_at` edge | `name, orgType, domain, description` | edge `scope = 'shared'` AND `orgs.scope = 'shared'` |
 | niches via `belongs_to_niche` | `name, nicheType, weight` | edge shared AND niche shared (existing `sharedNichesForContact` double filter) |
 
 ### 3.2 Denied by construction (never in the digest, prompt, or output)
 
-`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
+`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`) other than a seen post (§3.1), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
 
 ### 3.3 Types and budget
 
@@ -96,6 +99,8 @@ export type PersonaEvidence = {
                         isMeaningful: boolean; occurredAt: number }>;
   org: { name; orgType; domain; description } | null;
   niches: Array<{ name; nicheType; weight: number | null }>;
+  seenPosts?: Array<{ ref: string; url: string; excerpt: string; seenAt: number;
+                      platform: string | null }>;   // any scope (#593); absent when none
 };
 
 export type PersonaEvidenceBundle = {
@@ -109,15 +114,17 @@ export type PersonaEvidenceBundle = {
     nicheSlugs: string[];
     evidenceHash: string;                // sha256 of canonical digest JSON, §8.1
     assembledAt: number;
+    scope?: "shared" | "local_only";     // most restrictive scope of the evidence (#593); absent = shared
+    seenPosts?: Array<{ ref: string; id: string; url: string; scope: "shared" | "local_only" }>;
   };
 };
 ```
 
-Prompt budget: `MAX_EVIDENCE_CHARS = 24_000` over the serialized digest. Deterministic trimming order when exceeded: drop oldest `content` entries first, then oldest `interactions`; identities and contact fields are never trimmed. Limits (`20` content / `20` interactions / `500`-char bodies) are exported constants next to the assembler, not schema.
+Prompt budget: `MAX_EVIDENCE_CHARS = 24_000` over the serialized digest. Deterministic trimming order when exceeded: drop oldest `content` entries first, then oldest `interactions`, then oldest `seenPosts` (provenance and scope count only the seen posts kept); identities and contact fields are never trimmed. Limits (`20` content / `20` interactions / `500`-char bodies) are exported constants next to the assembler, not schema.
 
 ### 3.4 Evidence sufficiency
 
-Generation requires at least one of: **≥1 active identity**, **≥1 public content item**, or **≥3 shared interactions**. Otherwise the assembler throws `PersonaEvidenceError` (message names what's missing and how to fix it: *"connect a platform identity, sync public posts, or log shared interactions"*). This precondition runs **before** any `workflow_runs` row is created — a run that never could have called the LLM leaves no provenance row (mirrors `CalibrationSourceError`: never write a row that masquerades as a result).
+Generation requires at least one of: **≥1 active identity**, **≥1 public content item**, **≥1 seen post** (any scope, #593), or **≥3 shared interactions**. Otherwise the assembler throws `PersonaEvidenceError` (message names what's missing and how to fix it: *"connect a platform identity, sync public posts, log a seen post, or log shared interactions"*). This precondition runs **before** any `workflow_runs` row is created — a run that never could have called the LLM leaves no provenance row (mirrors `CalibrationSourceError`: never write a row that masquerades as a result).
 
 ---
 
@@ -204,9 +211,13 @@ Generation always writes **every** persona field explicitly through `upsertPerso
   "interactionWindow": { "sharedCount": 12, "from": 1760000000, "to": 1765400000 },
   "orgIds": ["org_…"],
   "nicheSlugs": ["startup-operators"],
-  "assembledAt": 1765401000
+  "assembledAt": 1765401000,
+  "seenPosts": [{ "ref": "sp1", "id": "int_…", "url": "https://…", "scope": "local_only" }],
+  "evidenceScope": "local_only"
 }
 ```
+
+`promptVersion` is `2` since seen posts entered the prompt (#593). `seenPosts` is present only when the evidence used at least one seen post; it maps each citation ref to the post. `evidenceScope: "local_only"` is present only when one of them was private: it marks the persona as private because of its evidence, which generation may replace (§5.1), and it is the one place a persisted row holds a private post's URL; that row is itself `local_only`.
 
 `generator` is `"workflow"` on the Signals path. External agents writing via `upsert_persona` are asked (docs, #67) to set `generator: "agent"` in their own `sourceWindow`, but it is not enforced — their compute is outside Signals' contract.
 
@@ -332,7 +343,7 @@ Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages r
 3. **No local-only escape hatch on generation** — no `includeLocalOnly` parameter exists on `get_persona_evidence` or `generate_persona`, by design (the phase-3 §8 stance: the door stays closed rather than flag-gated).
 4. **Scope-conflict refusal (§5.1)** — an active `local_only` persona blocks generation instead of being silently superseded by a shared row.
 5. **Side effects inherit the boundary** — niche edges are written `scope: "shared"` from shared output; persona embeddings are scope-gated by `assertSharedEmbeddingSource` (§6.2).
-6. **Invariant to test (#67):** a fixture DB seeded with every `PRIVACY_SENTINELS` value (plus a new `interactionSummary: "SENTINEL_LOCAL_INTERACTION"` sentinel on a `local_only` interaction) must produce **zero private bytes** through: the evidence bundle, the rendered prompt string, the generated persona row (all columns incl. `sourceWindow`), the niche edges, and the `generate_persona` / `get_persona_evidence` tool outputs.
+6. **Invariant to test (#67):** a fixture DB seeded with every `PRIVACY_SENTINELS` value (plus a new `interactionSummary: "SENTINEL_LOCAL_INTERACTION"` sentinel on a `local_only` interaction) must produce **zero private bytes** through: the evidence bundle, the rendered prompt string, the generated persona row (all columns incl. `sourceWindow`), the niche edges, and the `generate_persona` / `get_persona_evidence` tool outputs. **Exception, seen posts (#593):** a private seen post's excerpt and URL do enter the bundle and the prompt, and the persona built from them holds the post's ref, id, URL and scope in `sourceWindow.seenPosts`. That persona is stored `local_only`, its niche edges are `local_only`, and it gets no embedding (item 2), so nothing derived from the post reaches a shared surface.
 
 ---
 
