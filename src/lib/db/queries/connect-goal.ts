@@ -2,8 +2,9 @@
  * The LinkedIn `connect` relationship goal (#593). It is achieved when the connection is logged
  * (`log_interaction` `connection_accepted`) or seen: an existing signal writes the owner↔contact
  * `connected_to` edge (LinkedIn Connections import, LinkedIn sync). Both paths call
- * `markConnectGoalAchieved` with the runner they write with, so the goal moves in the same
- * transaction as the record that proves it.
+ * `markConnectGoalAchieved` inside the transaction that writes the record proving it: the logged
+ * interaction passes its transaction's runner, and the edge projection calls it with the default
+ * connection inside its own transaction (or its caller's), so the goal moves with the record.
  */
 
 import { and, eq, isNull, ne, or } from "drizzle-orm";
