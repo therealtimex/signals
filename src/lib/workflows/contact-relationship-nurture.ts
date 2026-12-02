@@ -253,8 +253,13 @@ export function buildContactNurtureBriefSection(input: {
   });
 
   // The write-back logs each touchpoint by its surface (#593): a direct message as dm, a comment as
-  // comment on LinkedIn and Facebook and as reply on X.
-  const loggedGoals = goalsInScope.filter((goal) => !(goal === "connect" && resolvedPlatform && resolvedPlatform !== "linkedin"));
+  // comment on LinkedIn and Facebook and as reply on X. A goal the rows above skip (connect off
+  // LinkedIn, or a platform with no such surface) has no touchpoint to log.
+  const loggedGoals = goalsInScope.filter((goal) => {
+    if (!resolvedPlatform) return true;
+    if (goal === "connect" && resolvedPlatform !== "linkedin") return false;
+    return resolveNurtureSurface(resolvedPlatform, NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind) !== null;
+  });
   const goalsBySurface = (kind: "comment" | "direct_message") =>
     loggedGoals.filter((goal) => NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind === kind);
   const dmGoals = goalsBySurface("direct_message");

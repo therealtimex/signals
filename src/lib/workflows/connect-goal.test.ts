@@ -388,7 +388,7 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
   // #610 review: the write-back logged every LinkedIn and Facebook touchpoint as comment, the
   // connection note (a direct_message surface) included.
   describe("write-back interaction type follows the touchpoint's surface", () => {
-    const writeBack = (platform: "linkedin" | "x" | "facebook", relationshipGoalFilter: string) => {
+    const writeBack = (platform: string, relationshipGoalFilter: string) => {
       const brief = buildContactNurtureBriefSection({
         workflowRunId: "run-write-back",
         config: buildContactNurtureTemplateConfig({ targetId: `tgt_${platform}`, relationshipGoalFilter: relationshipGoalFilter as never }),
@@ -410,6 +410,13 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       const text = writeBack(platform, goal);
       expect(text).toContain(`"interactionType": "${type}"`);
       expect(text.match(/"interactionType"/g)).toHaveLength(1);
+    });
+
+    // #610 review: the brief skips a platform with no such surface, yet logged a reply for it.
+    it.each(["follow_back", "warm_conversation", "all"])("logs nothing on a platform with no surface (%s)", (goal) => {
+      const text = writeBack("instagram", goal);
+      expect(text).not.toContain('"interactionType"');
+      expect(text).toContain("(None: this run's goals have no touchpoint on this platform.)");
     });
 
     it("names each type by surface when the run covers every goal", () => {
