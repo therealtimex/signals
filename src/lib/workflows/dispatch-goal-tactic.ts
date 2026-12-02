@@ -73,7 +73,11 @@ const PLATFORM_LABELS: Record<PlatformTargetPlatform, string> = {
   facebook: "Facebook",
 };
 
-/** The platform the nurture run is dispatched for: the primary identity's, else the profile URL's. */
+/**
+ * The platform the nurture run is dispatched for: the first identity's (`identities[0]`, as before
+ * #593), else the profile URL's. This is not necessarily the identity marked primary, which the
+ * contact page's playbook card uses; the PR's known limits say so.
+ */
 export function resolveDispatchPlatform(contact: Pick<ContactDTO, "identities" | "profileUrl">): string {
   return (
     contact.identities?.[0]?.platform
