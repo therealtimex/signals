@@ -41,7 +41,9 @@ export type LogSeenPostInput = {
 export function capExcerpt(text: string, max = SEEN_POST_EXCERPT_MAX): { excerpt: string; truncated: boolean } {
   const clean = text.trim().replace(/\s+/g, " ");
   if (clean.length <= max) return { excerpt: clean, truncated: false };
-  const head = clean.slice(0, max - 1);
+  let head = clean.slice(0, max - 1);
+  // A cut between the two halves of a surrogate pair (an emoji) would store half of it.
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
   const boundary = head.lastIndexOf(" ");
   return { excerpt: `${(boundary > max / 2 ? head.slice(0, boundary) : head).trimEnd()}…`, truncated: true };
 }
