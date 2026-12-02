@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import type { TestProject } from "vitest/node";
 import { migrateWithForeignKeysOff } from "../lib/db/migrate-foreign-keys-off";
+import { assertNotCanonicalDataDir } from "./test-isolation";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -51,8 +52,12 @@ export function buildTemplateDb(dbPath: string, migrationsFolder = MIGRATIONS_DI
 
 export default function setup(project: TestProject): () => void {
   const base = process.env.SIGNALS_DATA_DIR?.replace(/^~/, homedir());
+  const parent = base ?? tmpdir();
+  // Whichever parent was chosen, a SIGNALS_DATA_DIR or the OS temp dir (TMPDIR, TEMP on Windows),
+  // is refused when it is ~/.signals or inside it, links resolved, before anything is created.
+  assertNotCanonicalDataDir(parent, base ? "SIGNALS_DATA_DIR" : "TMPDIR");
   if (base) mkdirSync(base, { recursive: true });
-  const dir = mkdtempSync(join(base ?? tmpdir(), `template-${project.name || "default"}-`));
+  const dir = mkdtempSync(join(parent, `template-${project.name || "default"}-`));
   const dbPath = join(dir, "data.db");
   buildTemplateDb(dbPath);
   project.provide("signalsTemplateDb", dbPath);
