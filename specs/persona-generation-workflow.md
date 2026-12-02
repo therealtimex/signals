@@ -213,11 +213,12 @@ Generation always writes **every** persona field explicitly through `upsertPerso
   "nicheSlugs": ["startup-operators"],
   "assembledAt": 1765401000,
   "seenPosts": [{ "ref": "sp1", "id": "int_…", "url": "https://…", "scope": "local_only" }],
-  "evidenceScope": "local_only"
+  "evidenceScope": "local_only",
+  "derivedFromPrivateEvidence": true
 }
 ```
 
-`promptVersion` is `2` since seen posts entered the prompt (#593). `seenPosts` is present only when the evidence used at least one seen post; it maps each citation ref to the post. `evidenceScope: "local_only"` is present only when one of them was private: it marks the persona as private because of its evidence, which generation may replace (§5.1), and it is the one place a persisted row holds a private post's URL; that row is itself `local_only`.
+`promptVersion` is `2` since seen posts entered the prompt (#593). `seenPosts` is present only when the evidence used at least one seen post; it maps each citation ref to the post. `evidenceScope: "local_only"` is present only when one of them was private: it marks the persona as private because of its evidence, which generation may replace (§5.1), and it is the one place a persisted row holds a private post's URL; that row is itself `local_only`. Generation writes `derivedFromPrivateEvidence: true` with it: the mark that its text came from a private post, which later versions that keep any of that text carry too (§5.1).
 
 `generator` is `"workflow"` on the Signals path. External agents writing via `upsert_persona` are asked (docs, #67) to set `generator: "agent"` in their own `sourceWindow`, but it is not enforced — their compute is outside Signals' contract.
 
