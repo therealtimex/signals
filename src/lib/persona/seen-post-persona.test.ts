@@ -299,11 +299,76 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(JSON.parse(activeRows(contact.id)[0]?.sourceWindow ?? "{}")).not.toHaveProperty("evidenceScope");
     });
 
+    // core-verify r40 R1: a first upsert_persona dropped evidenceScope (a hand re-scope, or a
+    // caller's sourceWindow), and a second one then made the derived text shared.
+    describe("no upsert_persona sequence makes text derived from a private post shared", () => {
+      const refusal = (input: object) => invokeAgentTool("upsert_persona", input).then(() => null, (thrown: unknown) => thrown);
+
+      it.each([
+        ["a hand re-scope local_only", { scope: "local_only" }],
+        ["a caller's empty sourceWindow", { sourceWindow: {} }],
+        ["an edit of one field", { archetype: "Edited" }],
+      ])("refuses the shared re-scope after %s, and the persona stays private", async (_label, first) => {
+        const contact = seedContact();
+        await seePost(contact.id, PRIVATE_URL);
+        await generate(contact.id);
+
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, ...first });
+        const before = activeRows(contact.id)[0]!;
+        expect(JSON.parse(before.sourceWindow ?? "{}")).toMatchObject({ derivedFromPrivateEvidence: true });
+        const error = await refusal({ contactId: contact.id, scope: "shared" });
+
+        expect(error).toBeInstanceOf(AgentToolError);
+        expect((error as AgentToolError).details).toMatchObject({ reason: "persona_evidence_private", personaId: before.id });
+        expect(activeRows(contact.id).map((row) => [row.id, row.scope, row.summary])).toEqual([[before.id, "local_only", "Ships agent tooling"]]);
+        expect(JSON.stringify(await invokeAgentTool("get_persona", { contactId: contact.id }))).not.toContain("Ships agent tooling");
+      });
+
+      it("allows shared once every text field is written anew, and drops the marker", async () => {
+        const contact = seedContact();
+        await seePost(contact.id, PRIVATE_URL);
+        await generate(contact.id);
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "local_only" });
+
+        await invokeAgentTool("upsert_persona", {
+          contactId: contact.id,
+          scope: "shared",
+          archetype: "Operator",
+          tone: "Plain",
+          summary: "Runs a devtools company",
+          description: "",
+          interests: ["devtools"],
+          conversionTriggers: [],
+          engagementFormats: [],
+        });
+
+        const row = activeRows(contact.id)[0]!;
+        expect(row).toMatchObject({ scope: "shared", summary: "Runs a devtools company" });
+        expect(JSON.parse(row.sourceWindow ?? "{}")).not.toHaveProperty("derivedFromPrivateEvidence");
+        expect(JSON.stringify(row)).not.toContain("seen post sp1");
+      });
+
+      it("still lets a hand-written private persona be re-scoped shared, as before", async () => {
+        const contact = seedContact();
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, archetype: "Hand", tone: "Plain", summary: "Written by hand", scope: "local_only" });
+
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" });
+
+        expect(activeRows(contact.id)[0]).toMatchObject({ scope: "shared", summary: "Written by hand" });
+      });
+    });
+
     it("a store-level re-scope to shared drops the private seen posts from the persona", async () => {
       const contact = seedContact();
-      await seePost(contact.id, PRIVATE_URL);
-      await seePost(contact.id, "https://www.linkedin.com/posts/lee-probe_shared-activity-2", "shared");
-      expect((await generate(contact.id)).result.persona.scope).toBe("local_only");
+      const sharedUrl = "https://www.linkedin.com/posts/lee-probe_shared-activity-2";
+      upsertPersona({
+        contactId: contact.id,
+        archetype: "Hand",
+        tone: "Plain",
+        summary: "Written by hand",
+        scope: "local_only",
+        sourceWindow: { seenPosts: [{ ref: "sp1", url: PRIVATE_URL, scope: "local_only" }, { ref: "sp2", url: sharedUrl, scope: "shared" }] },
+      });
 
       upsertPersona({ contactId: contact.id, scope: "shared" });
 
@@ -311,7 +376,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(persona.scope).toBe("shared");
       expect(JSON.stringify(persona)).not.toContain(PRIVATE_URL);
       const window = JSON.parse(activeRows(contact.id)[0]?.sourceWindow ?? "{}") as { seenPosts?: Array<{ url: string; scope: string }> };
-      expect(window.seenPosts).toEqual([expect.objectContaining({ url: "https://www.linkedin.com/posts/lee-probe_shared-activity-2", scope: "shared" })]);
+      expect(window.seenPosts).toEqual([expect.objectContaining({ url: sharedUrl, scope: "shared" })]);
     });
 
     it("an edit that leaves the scope alone keeps an evidence-private persona replaceable", async () => {

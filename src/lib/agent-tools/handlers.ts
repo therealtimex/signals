@@ -48,7 +48,7 @@ import { listContactEvents } from "@/lib/db/queries/events";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { createTask } from "@/lib/db/queries/tasks";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
-import { isEvidenceScopedPersona } from "@/lib/persona/generation/prepare";
+import { PersonaPrivateTextError } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import {
@@ -1943,18 +1943,25 @@ export async function handleGeneratePersona(input: z.infer<typeof generatePerson
   };
 }
 
-export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSchema>) {
-  // A persona private because of its evidence (#593) holds text derived from a private seen post;
-  // an agent's re-scope to shared would publish it (#610 review). Generation replaces it instead.
-  const active = input.scope === "shared" ? getActivePersona(input.contactId, { includeLocalOnly: true }) : undefined;
-  if (active && isEvidenceScopedPersona(active)) {
-    throw new AgentToolError(
-      "VALIDATION_ERROR",
-      "This persona is private because a local_only seen post is in its evidence, and its text was derived from that post, so upsert_persona can't re-scope it shared. Run generate_persona instead: it replaces this persona, and the new one is shared once no local_only seen post is in its evidence.",
-      { reason: "persona_evidence_private", contactId: input.contactId, personaId: active.id },
-    );
+function withPrivateTextRefusal<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (error) {
+    if (error instanceof PersonaPrivateTextError) {
+      throw new AgentToolError("VALIDATION_ERROR", error.message, {
+        reason: "persona_evidence_private",
+        contactId: error.contactId,
+        personaId: error.personaId,
+      });
+    }
+    throw error;
   }
-  const persona = upsertPersona({
+}
+
+export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSchema>) {
+  // The store refuses a shared persona that would keep text derived from a private seen post
+  // (#593, #610 review): an agent's call is not the operator's explicit act.
+  const persona = withPrivateTextRefusal(() => upsertPersona({
     contactId: input.contactId,
     archetype: input.archetype,
     tone: input.tone,
@@ -1968,7 +1975,7 @@ export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSch
     model: input.model,
     sourceWindow: input.sourceWindow,
     workflowRunId: input.workflowRunId,
-  });
+  }));
 
   return {
     id: persona.id,

@@ -3,6 +3,7 @@ import type { DbRunner } from "@/lib/db/client";
 import { projectPersonaInterestsToNiches } from "@/lib/db/queries/persona-niches";
 import {
   getActivePersona,
+  PRIVATE_EVIDENCE_TEXT_KEY,
   upsertPersona,
   type SerializedContactPersona,
 } from "@/lib/db/queries/personas";
@@ -53,7 +54,7 @@ export function persistPersonaSynthesisRecord(
     assembledAt: input.bundle.provenance.assembledAt,
     // #593: the seen posts a citation refers to, and why the persona is private when it is.
     ...(input.bundle.provenance.seenPosts?.length ? { seenPosts: input.bundle.provenance.seenPosts } : {}),
-    ...(scope === "local_only" ? { evidenceScope: "local_only" } : {}),
+    ...(scope === "local_only" ? { evidenceScope: "local_only", [PRIVATE_EVIDENCE_TEXT_KEY]: true } : {}),
     ...input.sourceWindowExtras,
   };
 
