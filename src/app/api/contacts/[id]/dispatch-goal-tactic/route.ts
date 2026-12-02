@@ -54,8 +54,13 @@ export async function POST(
       if (error.code === "NOT_FOUND") {
         return NextResponse.json({ error: error.message, errorCode: "not_found" }, { status: 404 });
       }
-      // The status every agent-tools route uses, so a busy or conflicted store isn't a 500.
-      return NextResponse.json({ error: error.message }, { status: agentToolErrorStatus(error.code) });
+      // The status every agent-tools route uses, so a busy or conflicted store isn't a 500. A
+      // refusal with a reason (goal_platform_unsupported) keeps it as errorCode, with its details.
+      const status = agentToolErrorStatus(error.code);
+      if (typeof details?.reason === "string") {
+        return NextResponse.json({ error: error.message, errorCode: details.reason, details: error.details }, { status });
+      }
+      return NextResponse.json({ error: error.message }, { status });
     }
     const message = error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

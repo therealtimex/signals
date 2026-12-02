@@ -72,6 +72,17 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic error statuses", () => {
     });
   });
 
+  // #610 review: HTTP callers got goal_platform_unsupported only as message text.
+  it("answers a refusal that has a reason with that reason as errorCode, and its details", async () => {
+    const details = { reason: "goal_platform_unsupported", goal: "connect", platform: "x", use: "follow_back" };
+    state.error = new AgentToolError("VALIDATION_ERROR", "connect is LinkedIn-only", details);
+
+    const result = await dispatch(contactId);
+
+    expect(result.status).toBe(400);
+    expect(result.body).toEqual({ error: "connect is LinkedIn-only", errorCode: "goal_platform_unsupported", details });
+  });
+
   it("keeps the not_found errorCode on a 404", async () => {
     state.error = new AgentToolError("NOT_FOUND", "Contact not found");
 
