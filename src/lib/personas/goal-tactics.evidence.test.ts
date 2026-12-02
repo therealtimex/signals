@@ -51,6 +51,23 @@ describe("generateGoalTactic uses only persona evidence (#593)", () => {
     expect(tactic!.recommendedActions[1]).toContain("Developer tools");
   });
 
+  // R3 (verify r31): tones the verifier saw pasted, and one real tone the old pattern dropped.
+  it.each([
+    "Cannot be determined from available data",
+    "Neutral (limited evidence)",
+    "Indeterminate",
+    "Not determinable",
+  ])("drops the missing-evidence tone %j", (tone) => {
+    const tactic = generateGoalTactic(contact, { ...thinPersona, tone }, "follow_back");
+    expect(allText(tactic)).not.toContain(tone);
+    expect(tactic!.recommendedActions.join("\n")).toContain("thoughtful and authentic tone");
+  });
+
+  it("keeps a real tone that starts with \"none\" followed by a hyphen", () => {
+    const tactic = generateGoalTactic(contact, { ...thinPersona, tone: "None-too-formal, playful" }, "follow_back");
+    expect(allText(tactic)).toContain("None-too-formal, playful");
+  });
+
   it("still cites a conversion trigger the persona has", () => {
     const tactic = generateGoalTactic(
       contact,

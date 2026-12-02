@@ -38,8 +38,10 @@ export interface GoalTactic {
 
 // A persona field the model filled without evidence (persona synthesis requires a tone even when
 // there is nothing to go on). Tactic text must not paste these (#593).
+// A fixed list of the ways a persona value says its evidence is missing. "none" must not run on
+// into a hyphenated word, so a real tone like "None-too-formal" survives.
 const UNKNOWN_MARKER =
-  /^(?:unknown|unclear|unspecified|not specified|not available|n\/a|none|insufficient)\b|(?:available|insufficient|enough|no) evidence/i;
+  /^(?:(?:unknown|unclear|unspecified|not specified|not available|n\/a|insufficient|indeterminate|not determinable|cannot be determined)\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
 
 function known(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
