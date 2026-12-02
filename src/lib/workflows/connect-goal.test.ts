@@ -266,6 +266,37 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
         expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
       });
     });
+
+    // #610 review (-o6Hj): a connect goal achieved by a logged connection_accepted, with no
+    // connection signal, is met too.
+    describe("connect already achieved", () => {
+      it("refuses with already_connected and changes nothing", async () => {
+        await ready();
+        const contact = createDispatchContact("Achieved Contact");
+        updateContact(contact.id, { relationshipGoal: "connect", relationshipGoalStatus: "achieved" });
+
+        const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        expect(error.code).toBe("CONFLICT");
+        const preflight = (error.details as { preflight: Array<Record<string, unknown>> }).preflight;
+        expect(preflight.map((reason) => reason.code)).toEqual(["already_connected"]);
+        expect(preflight[0]).toMatchObject({ contactId: contact.id, source: null });
+        expect(error.message).toContain("connect goal is already achieved");
+        expect(state.rtxCalls).toHaveLength(0);
+        expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+        expect(getContactById(contact.id)!.relationshipGoalStatus).toBe("achieved");
+      });
+
+      it("re-dispatches a connect goal still in progress", async () => {
+        await ready();
+        const contact = createDispatchContact("Pending Contact");
+        updateContact(contact.id, { relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+
+        await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        expect(state.rtxCalls).toHaveLength(1);
+      });
+    });
   });
 
   describe("tactic", () => {

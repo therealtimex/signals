@@ -218,10 +218,21 @@ const CONNECTION_SOURCE_LABELS: Record<string, string> = {
   "sync:linkedin": "LinkedIn sync",
 };
 
-/** A `connect` goal for a contact an existing signal already shows as a 1st-degree connection is met. */
-function preflightConnect(contact: { id: string; name: string }): DispatchPreflightReason | null {
+/**
+ * A `connect` goal is met for a contact an existing signal already shows as a 1st-degree
+ * connection, or whose connect goal is already achieved (a logged connection_accepted, #593).
+ */
+function preflightConnect(contact: PreflightContact): DispatchPreflightReason | null {
   const connection = findOwnerConnection(contact.id);
-  if (!connection) return null;
+  if (!connection) {
+    if (contact.relationshipGoal !== "connect" || contact.relationshipGoalStatus !== "achieved") return null;
+    return {
+      code: "already_connected",
+      contactId: contact.id,
+      source: null,
+      message: `${contact.name}'s connect goal is already achieved, so there is nothing to dispatch: dispatch another goal.`,
+    };
+  }
   const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
   return {
     code: "already_connected",
