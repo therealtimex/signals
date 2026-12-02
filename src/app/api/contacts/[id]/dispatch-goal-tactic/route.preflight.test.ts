@@ -7,6 +7,7 @@ import { POST } from "@/app/api/contacts/[id]/dispatch-goal-tactic/route";
 import { db } from "@/lib/db/client";
 import { workflowRuns } from "@/lib/db/schema";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { upsertPersona } from "@/lib/db/queries/personas";
 import { listTasks } from "@/lib/db/queries/tasks";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
@@ -186,6 +187,32 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic preflight (#593)", () => 
     expect(body.error).toContain("get_personality_binding");
     expect(state.rtxCalls).toHaveLength(0);
     expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+  });
+
+  // R4 (verify r32): the run's contract refuses an unbound Personality on every platform, and a
+  // contact dispatched for a platform without acting targets (gmail) gets no target check.
+  it("refuses an unbound Personality for a contact whose platform has no acting targets, and changes nothing", async () => {
+    const fixture = await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" });
+    const workspace = personalityWorkspace(storageDir);
+    state.personality = {
+      ...fixture.personality,
+      resolveWorkspace: async () => ({ ...workspace, slug: "other-ws", id: "other-id", key: "other-key" }),
+    };
+    const contact = createContact({ name: "Gmail Contact" });
+    createIdentity({ contactId: contact.id, platform: "gmail", platformUserId: "gmail-r4", platformHandle: "r4" });
+
+    const response = await dispatch(contact.id);
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.preflight).toEqual([
+      expect.objectContaining({ code: "personality_not_ready", personalityStatus: "unbound", hostCapability: "available" }),
+    ]);
+    expect(body.error).toContain("the workspace Personality is unbound");
+    expect(body.error).toContain("Bind the workspace Personality first; get_personality_binding shows its state.");
+    expect(state.rtxCalls).toHaveLength(0);
+    expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+    expect(getContactById(contact.id)!.relationshipGoalStatus).toBeNull();
   });
 
   it("checks the X default for a contact with no identities, the platform the run would use", async () => {

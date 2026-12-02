@@ -97,31 +97,45 @@ function targetFix(input: {
     return `${input.compatible.map(describeTarget).join(", ")} are compatible: set one as default with set_default_platform_target.`;
   }
   return input.personalityStatus === "bound" || input.personalityStatus === "source_stale"
-    ? `No ${input.label} target is compatible yet: bind one to the Personality with set_target_representation, then set it as default.`
-    : `Bind the workspace Personality first (it is ${input.personalityStatus}).`;
+    ? `no ${input.label} target is compatible yet: bind one to the Personality with set_target_representation, then set it as default.`
+    : `bind the workspace Personality first (it is ${input.personalityStatus}).`;
 }
 
 type PersonalityBindingStatus = Awaited<ReturnType<typeof getPersonalityBindingView>>["status"];
 
 /**
  * The run's writing gate (`WRITING_LANE_GATE_STEP`, `WRITING_LANE_DRIFTED_STEP`) refuses when the
- * host doesn't grant the Personality capability, or the Personality is drifted or unavailable.
- * `unbound` is left to the target check, whose fix already says to bind it.
+ * host doesn't grant the Personality capability, or the Personality is drifted or unavailable. The
+ * composed contract also refuses `unbound`. For X, LinkedIn and Facebook the target check catches
+ * that (no target is compatible) and names the targets; any other platform has no target check, so
+ * `unbound` is refused here.
  */
-function preflightPersonality(status: PersonalityBindingStatus): DispatchPreflightReason | null {
+function preflightPersonality(
+  status: PersonalityBindingStatus,
+  hasTargetCheck: boolean,
+): DispatchPreflightReason | null {
   const hostCapability = status.host.capability;
   const personalityStatus = status.status;
-  if (hostCapability === "available" && personalityStatus !== "drifted" && personalityStatus !== "unavailable") {
+  const unboundWithoutTargetCheck = personalityStatus === "unbound" && !hasTargetCheck;
+  if (
+    hostCapability === "available"
+    && personalityStatus !== "drifted"
+    && personalityStatus !== "unavailable"
+    && !unboundWithoutTargetCheck
+  ) {
     return null;
   }
   const cause = hostCapability !== "available"
     ? `the RealTimeX host capability is ${hostCapability}`
     : `the workspace Personality is ${personalityStatus}`;
+  const fix = hostCapability === "available" && personalityStatus === "unbound"
+    ? "bind the workspace Personality first; get_personality_binding shows its state."
+    : "Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.";
   return {
     code: "personality_not_ready",
     hostCapability,
     personalityStatus,
-    message: `The run would refuse to write: ${cause} (Personality status ${personalityStatus}). Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.`,
+    message: `The run would refuse to write: ${cause} (Personality status ${personalityStatus}). ${fix.charAt(0).toUpperCase()}${fix.slice(1)}`,
   };
 }
 
@@ -149,7 +163,7 @@ function preflightTarget(
       platform,
       personalityStatus,
       compatibleTargets,
-      message: `No ${label} target is registered as the acting profile. ${fix}`,
+      message: `No ${label} target is registered as the acting profile; ${fix}`,
     };
   }
   const subject = defaultTarget.handle
@@ -186,7 +200,8 @@ export async function preflightGoalTacticDispatch(
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
   const { status } = await getPersonalityBindingView(dependencies.personality);
-  const personality = preflightPersonality(status);
+  const hasTargetCheck = isPlatformTargetPlatform(input.platform);
+  const personality = preflightPersonality(status, hasTargetCheck);
   if (personality) reasons.push(personality);
   else if (isPlatformTargetPlatform(input.platform)) {
     const target = preflightTarget(input.platform, status);
