@@ -86,14 +86,20 @@ export async function seedDispatchFixture(
   return { authority, personality, draft, backfill, verified };
 }
 
+let dispatchContactCount = 0;
+
 /** A contact whose primary identity is on `platform`, the platform a dispatch targets. */
 export function createDispatchContact(name: string, platform: "linkedin" | "x" = "linkedin") {
   const contact = createContact({ name });
-  const handle = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  dispatchContactCount += 1;
+  // The slug is lossy ("Lee Probe" and "lee  PROBE" share one, a CJK name has none), so the
+  // identity's unique id carries a counter.
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const handle = /[a-z0-9]/.test(slug) ? slug : `contact-${dispatchContactCount}`;
   createIdentity({
     contactId: contact.id,
     platform,
-    platformUserId: `${platform}-${handle}`,
+    platformUserId: `${platform}-${handle}-${dispatchContactCount}`,
     platformHandle: handle,
     platformUrl: platform === "linkedin" ? `https://www.linkedin.com/in/${handle}` : `https://x.com/${handle}`,
   });
