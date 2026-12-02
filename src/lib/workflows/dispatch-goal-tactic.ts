@@ -3,9 +3,11 @@
  *
  * Shared by `POST /api/contacts/[id]/dispatch-goal-tactic` and the `dispatch_goal_tactic` agent
  * tool. A preflight runs first and refuses before anything changes when the run could only refuse
- * later (#593): the default acting target for the contact's platform must be compatible with the
- * bound Personality (`get_personality_binding.compatibleTargets`), and a voice profile must be
- * approved (the writing contract never uses an unapproved one).
+ * later (#593). It checks what the run's writing contract gates on: the host must grant the
+ * Personality capability and the Personality must not be drifted or unavailable; the default acting
+ * target for the contact's platform must be compatible with the bound Personality
+ * (`get_personality_binding.compatibleTargets`); and a voice profile must be approved (the writing
+ * contract never uses an unapproved one).
  */
 
 import { AgentToolError } from "@/lib/agent-tools/types";
@@ -33,6 +35,12 @@ export const DISPATCH_PREFLIGHT_FAILED = "dispatch_preflight_failed" as const;
 type TargetRef = { id: string; handle: string | null };
 
 export type DispatchPreflightReason =
+  | {
+      code: "personality_not_ready";
+      hostCapability: string;
+      personalityStatus: string;
+      message: string;
+    }
   | {
       code: "default_target_incompatible";
       platform: PlatformTargetPlatform;
@@ -93,13 +101,36 @@ function targetFix(input: {
     : `Bind the workspace Personality first (it is ${input.personalityStatus}).`;
 }
 
-async function preflightTarget(
+type PersonalityBindingStatus = Awaited<ReturnType<typeof getPersonalityBindingView>>["status"];
+
+/**
+ * The run's writing gate (`WRITING_LANE_GATE_STEP`, `WRITING_LANE_DRIFTED_STEP`) refuses when the
+ * host doesn't grant the Personality capability, or the Personality is drifted or unavailable.
+ * `unbound` is left to the target check, whose fix already says to bind it.
+ */
+function preflightPersonality(status: PersonalityBindingStatus): DispatchPreflightReason | null {
+  const hostCapability = status.host.capability;
+  const personalityStatus = status.status;
+  if (hostCapability === "available" && personalityStatus !== "drifted" && personalityStatus !== "unavailable") {
+    return null;
+  }
+  const cause = hostCapability !== "available"
+    ? `the RealTimeX host capability is ${hostCapability}`
+    : `the workspace Personality is ${personalityStatus}`;
+  return {
+    code: "personality_not_ready",
+    hostCapability,
+    personalityStatus,
+    message: `The run would refuse to write: ${cause} (Personality status ${personalityStatus}). Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.`,
+  };
+}
+
+function preflightTarget(
   platform: PlatformTargetPlatform,
-  dependencies: DispatchGoalTacticDependencies,
-): Promise<DispatchPreflightReason | null> {
-  const view = await getPersonalityBindingView(dependencies.personality);
-  const compatibleIds = new Set(view.status.compatibleTargets);
-  const personalityStatus = view.status.status;
+  status: PersonalityBindingStatus,
+): DispatchPreflightReason | null {
+  const compatibleIds = new Set(status.compatibleTargets);
+  const personalityStatus = status.status;
   const label = PLATFORM_LABELS[platform];
   const defaultTarget = resolveDefaultTarget(platform);
   if (defaultTarget && compatibleIds.has(defaultTarget.id)) return null;
@@ -154,8 +185,11 @@ export async function preflightGoalTacticDispatch(
   dependencies: DispatchGoalTacticDependencies = {},
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
-  if (isPlatformTargetPlatform(input.platform)) {
-    const target = await preflightTarget(input.platform, dependencies);
+  const { status } = await getPersonalityBindingView(dependencies.personality);
+  const personality = preflightPersonality(status);
+  if (personality) reasons.push(personality);
+  else if (isPlatformTargetPlatform(input.platform)) {
+    const target = preflightTarget(input.platform, status);
     if (target) reasons.push(target);
   }
   const voice = preflightVoice();

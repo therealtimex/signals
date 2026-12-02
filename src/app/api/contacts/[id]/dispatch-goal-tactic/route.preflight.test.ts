@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,8 @@ import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetCoreTables } from "@/test/db";
-import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+import { createDispatchContact, dispatchFixtureCapability, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+import { personalityWorkspace } from "@/test/personality-writing-fixture";
 
 const state = vi.hoisted(() => ({
   rtxCalls: [] as Array<{ config?: Record<string, unknown> }>,
@@ -142,6 +143,49 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic preflight (#593)", () => 
     expect(state.rtxCalls).toHaveLength(1);
     expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin" });
     expect(getContactById(contact.id)!.relationshipGoalStatus).toBe("in_progress");
+  });
+
+  // R1 (verify r31): the run's writing contract also refuses when the host doesn't grant the
+  // Personality capability, or the Personality is drifted or unavailable. The preflight checks both.
+  it.each(["not_granted", "unsupported", "unreachable"] as const)(
+    "refuses when the host Personality capability is %s, and changes nothing",
+    async (capability) => {
+      const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+      state.personality = {
+        ...state.personality,
+        probeCapability: async () => ({ ...dispatchFixtureCapability, state: capability, reason: "probe" }),
+      };
+
+      const response = await dispatch(contact.id);
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.preflight).toEqual([
+        expect.objectContaining({ code: "personality_not_ready", hostCapability: capability }),
+      ]);
+      expect(body.error).toContain(`host capability is ${capability}`);
+      expect(state.rtxCalls).toHaveLength(0);
+      expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+      expect(getContactById(contact.id)!.relationshipGoalStatus).toBeNull();
+    },
+  );
+
+  it("refuses when the bound Personality has drifted, and changes nothing", async () => {
+    const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+    const dir = personalityWorkspace(storageDir).dir;
+    for (const file of readdirSync(dir).filter((name) => name.endsWith(".md"))) unlinkSync(join(dir, file));
+
+    const response = await dispatch(contact.id);
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.preflight).toEqual([
+      expect.objectContaining({ code: "personality_not_ready", personalityStatus: "drifted", hostCapability: "available" }),
+    ]);
+    expect(body.error).toContain("is drifted");
+    expect(body.error).toContain("get_personality_binding");
+    expect(state.rtxCalls).toHaveLength(0);
+    expect(listTasks({ assignee: "agent" })).toHaveLength(0);
   });
 
   it("checks the X default for a contact with no identities, the platform the run would use", async () => {
