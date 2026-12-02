@@ -28,7 +28,14 @@ vi.mock("node:child_process", async (importOriginal) => ({
 // The canonical dir here is <fake HOME>/.signals in a temp dir; the real ~/.signals is never named.
 const HOME_KEYS = ["HOME", "USERPROFILE"] as const;
 let fakeHome = "";
-const ENV_KEYS = [...HOME_KEYS, "SIGNALS_INTEGRATION", "SIGNALS_DATA_DIR", "E2E_FRESH_DB", "E2E_PORT"] as const;
+const ENV_KEYS = [
+  ...HOME_KEYS,
+  "SIGNALS_INTEGRATION",
+  "SIGNALS_DATA_DIR",
+  "E2E_FRESH_DB",
+  "E2E_PORT",
+  "INTEGRATION_KEEP_DATA",
+] as const;
 let saved: Partial<Record<string, string>> = {};
 
 beforeEach(() => {
@@ -76,6 +83,22 @@ describe("integrationDataDir", () => {
   });
 });
 
+/**
+ * Listens on ::1 only, the way a server started on "localhost" does on macOS, and returns the port;
+ * null when this host has no IPv6 loopback.
+ */
+async function listenOnIpv6LoopbackOnly(server: Server): Promise<number | null> {
+  return await new Promise((resolvePort, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT" ? resolvePort(null) : reject(error),
+    );
+    server.listen(0, "::1", () => {
+      const address = server.address();
+      resolvePort(typeof address === "object" && address ? address.port : null);
+    });
+  });
+}
+
 describe("portInUse", () => {
   let server: Server | null = null;
 
@@ -90,6 +113,16 @@ describe("portInUse", () => {
     const address = server.address();
     const port = String(typeof address === "object" && address ? address.port : 0);
     expect(await portInUse(port)).toBe(true);
+  });
+
+  it("sees a listener on ::1 only, which a wildcard bind does not see on macOS", async (context) => {
+    server = createServer(() => undefined);
+    const port = await listenOnIpv6LoopbackOnly(server);
+    if (port === null) {
+      server = null;
+      context.skip("this host has no IPv6 loopback");
+    }
+    expect(await portInUse(String(port))).toBe(true);
   });
 
   it("reports a free port as free", async () => {
@@ -136,5 +169,49 @@ describe("the integration global setup deletes and migrates nothing it must not"
     } finally {
       await new Promise((resolveClosed) => occupant.close(resolveClosed));
     }
+  });
+
+  it("refuses a port whose listener is on ::1 only before E2E_FRESH_DB deletes anything", async (context) => {
+    const sentinel = seededDataDir(join(fakeHome, "e2e-data"));
+    const occupant = createServer((socket) => socket.destroy());
+    const port = await listenOnIpv6LoopbackOnly(occupant);
+    if (port === null) context.skip("this host has no IPv6 loopback");
+    try {
+      process.env.SIGNALS_INTEGRATION = "1";
+      process.env.E2E_FRESH_DB = "1";
+      process.env.SIGNALS_DATA_DIR = join(fakeHome, "e2e-data");
+      process.env.E2E_PORT = String(port);
+
+      await expect(setup()).rejects.toThrow(/already listens on port \d+, and it is not a healthy Signals/);
+      expect(readFileSync(sentinel, "utf8")).toBe("keep me\n");
+      expect(children).toEqual({ spawn: [], spawnSync: [] });
+    } finally {
+      await new Promise((resolveClosed) => occupant.close(resolveClosed));
+    }
+  });
+
+  it("removes the data dir it created when the server never becomes healthy", async () => {
+    const dataDir = join(fakeHome, "fresh-e2e-data");
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    delete process.env.INTEGRATION_KEEP_DATA;
+    process.env.SIGNALS_DATA_DIR = dataDir;
+    process.env.E2E_PORT = await pickFreePort();
+
+    // The recorded server has already exited, so setup fails after creating the dir.
+    await expect(setup()).rejects.toThrow(/Integration server exited \(1\)/);
+    expect(children.spawn).toHaveLength(1);
+    expect(existsSync(dataDir)).toBe(false);
+  });
+
+  it("keeps a data dir it reused without a reset when setup fails", async () => {
+    const sentinel = seededDataDir(join(fakeHome, "reused-e2e-data"));
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    process.env.SIGNALS_DATA_DIR = join(fakeHome, "reused-e2e-data");
+    process.env.E2E_PORT = await pickFreePort();
+
+    await expect(setup()).rejects.toThrow(/Integration server exited \(1\)/);
+    expect(readFileSync(sentinel, "utf8")).toBe("keep me\n");
   });
 });

@@ -11,9 +11,9 @@
  * - nothing may listen on the port beforehand, healthy or not, checked before anything is deleted;
  *   the server answering /api/health must be the one this run started: our process must still be
  *   running, and the health `instance.dataDir` must be this run's data dir;
- * - at the end it removes the data dir and `.ci/integration-server.json` when this run created
- *   them (a fresh dir, or one E2E_FRESH_DB=1 reset); a data dir that already existed and was
- *   reused is kept, and INTEGRATION_KEEP_DATA=1 keeps it for debugging;
+ * - at the end, or when setup fails after creating it, it removes the data dir this run created
+ *   (a fresh dir, or one E2E_FRESH_DB=1 reset), and `.ci/integration-server.json`; a data dir that
+ *   already existed and was reused is kept, and INTEGRATION_KEEP_DATA=1 keeps it for debugging;
  * - the migrate and server child processes get this shell's environment without the host
  *   variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...): this file runs in Vitest's
  *   main process, which setup-env never clears, and a server started from a Local App's shell
@@ -42,26 +42,35 @@ export async function pickFreePort() {
   });
 }
 
-/**
- * Whether anything takes TCP connections on `port`, healthy or not: a connect to 127.0.0.1, then a
- * bind on every interface (what `next start` does), so a listener on another address counts too.
- */
-export async function portInUse(port) {
-  const accepts = await new Promise((resolveAccepts) => {
-    const socket = connect({ port: Number(port), host: "127.0.0.1" });
+/** True when something on host:port takes the connection, or nothing answers within 2 s. */
+function acceptsOn(host, port) {
+  return new Promise((done) => {
+    const socket = connect({ port: Number(port), host });
     socket.setTimeout(2000);
     socket.once("connect", () => {
       socket.destroy();
-      resolveAccepts(true);
+      done(true);
     });
     // No answer either way within 2 s: treat the port as taken rather than risk a delete.
     socket.once("timeout", () => {
       socket.destroy();
-      resolveAccepts(true);
+      done(true);
     });
-    socket.once("error", () => resolveAccepts(false));
+    // Refused, or no such address (a host without IPv6): nothing there.
+    socket.once("error", () => done(false));
   });
-  if (accepts) return true;
+}
+
+/**
+ * Whether anything takes TCP connections on `port`, healthy or not: a connect to 127.0.0.1 and to
+ * ::1, then a bind on every interface (what `next start` does), so a listener on another address
+ * counts too. Both loopbacks are asked because on macOS a wildcard bind succeeds next to a
+ * listener on ::1 alone, which is where a server started on "localhost" listens.
+ */
+export async function portInUse(port) {
+  for (const host of ["127.0.0.1", "::1"]) {
+    if (await acceptsOn(host, port)) return true;
+  }
   return await new Promise((resolveBound) => {
     const probe = createServer();
     probe.once("error", () => resolveBound(true));
@@ -152,6 +161,14 @@ export default async function setup() {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(join(process.cwd(), ".ci"), { recursive: true });
 
+  // What this run created is removed when it ends, or when setup fails before tests start.
+  // INTEGRATION_KEEP_DATA=1 keeps it for debugging.
+  const removeCreatedDataDir = () => {
+    if (createdDataDir && process.env.INTEGRATION_KEEP_DATA !== "1") {
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  };
+
   const childEnv = { ...process.env };
   clearHostEnv(childEnv);
 
@@ -160,6 +177,7 @@ export default async function setup() {
     env: { ...childEnv, SIGNALS_DATA_DIR: dataDir },
   });
   if (migrate.status !== 0) {
+    removeCreatedDataDir();
     process.exit(migrate.status ?? 1);
   }
 
@@ -183,6 +201,7 @@ export default async function setup() {
     await waitForOwnHealth(server, baseURL, dataDir);
   } catch (err) {
     server.kill("SIGTERM");
+    removeCreatedDataDir();
     throw err;
   }
 
@@ -209,8 +228,6 @@ export default async function setup() {
       }
     });
     rmSync(metaPath, { force: true });
-    if (createdDataDir && process.env.INTEGRATION_KEEP_DATA !== "1") {
-      rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
-    }
+    removeCreatedDataDir();
   };
 }
