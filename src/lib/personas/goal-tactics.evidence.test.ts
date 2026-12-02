@@ -92,11 +92,14 @@ describe("generateGoalTactic uses only persona evidence (#593)", () => {
   });
 
   // #609 review: the repost plan says only what the spotlight does, not why the contact would act.
-  it.each([[], ["Early access to tooling"]])("repost_amplification attributes no incentive to the contact (triggers %j)", (conversionTriggers) => {
-    const tactic = generateGoalTactic(contact, { ...thinPersona, conversionTriggers }, "repost_amplification");
-    expect(tactic!.strategy).not.toMatch(/incentive|social proof/i);
-    expect(tactic!.strategy).toContain("Highlighting Probe Labs in a curated teardown or spotlight can showcase it to @yprobe's audience.");
-  });
+  it.each([{ conversionTriggers: [] as string[] }, { conversionTriggers: ["Early access to tooling"] }])(
+    "repost_amplification attributes no incentive to the contact (triggers $conversionTriggers)",
+    ({ conversionTriggers }) => {
+      const tactic = generateGoalTactic(contact, { ...thinPersona, conversionTriggers }, "repost_amplification");
+      expect(tactic!.strategy).not.toMatch(/incentive|social proof/i);
+      expect(tactic!.strategy).toContain("Highlighting Probe Labs in a curated teardown or spotlight can showcase it to @yprobe's audience.");
+    },
+  );
 
   it("still cites a conversion trigger the persona has", () => {
     const tactic = generateGoalTactic(
