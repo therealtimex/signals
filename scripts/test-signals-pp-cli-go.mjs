@@ -95,31 +95,26 @@ export function blankGoCommentsAndLiterals(source) {
 
 // A Go identifier: Unicode letters, decimal digits and "_", not starting with a digit.
 const GO_IDENT = String.raw`[\p{L}_][\p{L}\p{Nd}_]*`;
-// `func Test<suffix>(<name> *<pkg>.T)` at the start of a line, with whitespace and newlines anywhere
-// gofmt allows them, an optional parameter name and an optional trailing comma.
+// `func Test<suffix>(<name> *<pkg>.T)` as go test reads it: at the start of a line or after a
+// ";", with whitespace and newlines anywhere, an optional parameter name and trailing comma. Like
+// go test's own check, any `*T` or `*<name>.T` counts: one that isn't *testing.T fails the build.
 const TEST_DECLARATION = new RegExp(
-  String.raw`^func[ \t]+(Test[\p{L}\p{Nd}_]*)[ \t]*\(\s*(?:${GO_IDENT}\s+)?\*\s*(?:(${GO_IDENT})\s*\.\s*)?T\s*,?\s*\)`,
+  String.raw`(?:^|;)[ \t]*func\s+(Test[\p{L}\p{Nd}_]*)\s*\(\s*(?:${GO_IDENT}\s*)?\*\s*(?:${GO_IDENT}\s*\.\s*)?T\s*,?\s*\)`,
   "gmu",
 );
-// An import of "testing", alone or in a block, with an optional name: `tt "testing"`, `. "testing"`.
-const TESTING_IMPORT = new RegExp(String.raw`^\s*(?:import\s+)?(${GO_IDENT}|\.)?\s*"testing"\s*$`, "gmu");
 
 /**
  * The names `go test` runs as tests, declared in the given Go test sources: the name is `Test`
  * followed by nothing or by a suffix whose first letter is not lowercase (Go's rule; `Testfoo` is
- * not a test), and the one parameter is a `*testing.T` under the name the file imports "testing"
- * as. Comments and string literals are ignored.
+ * not a test), and the one parameter is a `*T` or `*<name>.T`, whatever "testing" is imported as.
+ * Comments and string literals are ignored.
  */
 export function declaredTests(sources) {
   const names = new Set();
   for (const source of sources) {
-    const qualifiers = new Set(["testing"]);
-    for (const match of source.matchAll(TESTING_IMPORT)) qualifiers.add(match[1] ?? "testing");
     const code = blankGoCommentsAndLiterals(source);
-    for (const match of code.matchAll(TEST_DECLARATION)) {
-      const [, name, qualifier] = match;
+    for (const [, name] of code.matchAll(TEST_DECLARATION)) {
       if (/^\p{Ll}/u.test(name.slice(4))) continue;
-      if (!qualifiers.has(qualifier ?? ".")) continue;
       names.add(name);
     }
   }

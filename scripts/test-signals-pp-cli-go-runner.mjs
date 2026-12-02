@@ -66,8 +66,8 @@ check("the overlay package comes from the generated module's path", () => {
 });
 
 check("declared tests follow go test's own rule: Unicode names, multi-line signatures, no Testfoo", () => {
-  // The names `go test -list` printed for this file (Go 1.26), Benchmark aside: Testfoo and
-  // Testébc are not tests (vet rejects them as malformed), nor is TestMain(m *testing.M).
+  // The names `go test -list` printed for these files together (Go 1.26), Benchmark aside: Testfoo
+  // and Testébc are not tests (vet rejects them as malformed), nor is TestMain(m *testing.M).
   const source = [
     "package cli",
     "",
@@ -100,13 +100,47 @@ check("declared tests follow go test's own rule: Unicode names, multi-line signa
     "func (s suite) TestMethod(t *testing.T) {}",
     "func BenchmarkX(b *testing.B) {}",
   ].join("\n");
-  assert.deepEqual([...runner.declaredTests([source])].sort(), [
+  // gofmt keeps a comment after an aliased import, alone or in a block; go test does not care
+  // what the import is called, so neither may the runner.
+  const aliasCommented = ["package cli", "", 'import tt "testing" // the testing package', "", "func TestAliasCommented(t *tt.T) {}"].join("\n");
+  const aliasBlockComment = [
+    "package cli",
+    "",
+    "import (",
+    '\ttt "testing" // the testing package',
+    ")",
+    "",
+    "func TestAliasBlockComment(t *tt.T) {}",
+  ].join("\n");
+  // Not gofmt's layout, but go test runs them, and CI does not run gofmt.
+  const unformatted = [
+    "package cli",
+    "",
+    'import (tt "testing"; "fmt")',
+    "",
+    "var _ = fmt.Sprint",
+    "",
+    "func TestAliasOneLineBlock(t *tt.T) {}",
+    "func TestNoSpace(t*tt.T) {}",
+    "  func TestIndented(t *tt.T) {}",
+    "func",
+    "TestNewlineAfterFunc(t *tt.T) {}",
+    "var _ = 1; func TestAfterSemicolon(t *tt.T) {}",
+  ].join("\n");
+  assert.deepEqual([...runner.declaredTests([source, aliasCommented, aliasBlockComment, unformatted])].sort(), [
     "Test",
     "Test1digit",
+    "TestAfterSemicolon",
     "TestAlias",
+    "TestAliasBlockComment",
+    "TestAliasCommented",
+    "TestAliasOneLineBlock",
     "TestBlank",
+    "TestIndented",
     "TestMulti2",
     "TestMultiLine",
+    "TestNewlineAfterFunc",
+    "TestNoSpace",
     "TestPlain",
     "TestSpaces",
     "TestUnnamed",
