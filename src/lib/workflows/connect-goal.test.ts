@@ -331,6 +331,41 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     expect(brief("x")).toContain("- connect (Connect): LinkedIn-only");
   });
 
+  // #610 review: the write-back logged every LinkedIn and Facebook touchpoint as comment, the
+  // connection note (a direct_message surface) included.
+  describe("write-back interaction type follows the touchpoint's surface", () => {
+    const writeBack = (platform: "linkedin" | "x" | "facebook", relationshipGoalFilter: string) => {
+      const brief = buildContactNurtureBriefSection({
+        workflowRunId: "run-write-back",
+        config: buildContactNurtureTemplateConfig({ targetId: `tgt_${platform}`, relationshipGoalFilter: relationshipGoalFilter as never }),
+        signalsBaseUrl: "http://127.0.0.1:3000",
+        platformTarget: { id: `tgt_${platform}`, platform, name: "Owner", handle: "owner" },
+      });
+      return brief.slice(brief.indexOf("b. Log the proposed touchpoint"), brief.indexOf("c. If target taskId"));
+    };
+
+    it.each([
+      { platform: "linkedin", goal: "connect", type: "dm" },
+      { platform: "linkedin", goal: "warm_conversation", type: "dm" },
+      { platform: "linkedin", goal: "follow_back", type: "comment" },
+      { platform: "facebook", goal: "partnership", type: "dm" },
+      { platform: "facebook", goal: "repost_amplification", type: "comment" },
+      { platform: "x", goal: "warm_conversation", type: "dm" },
+      { platform: "x", goal: "mutual_engagement", type: "reply" },
+    ] as const)("$platform $goal logs $type", ({ platform, goal, type }) => {
+      const text = writeBack(platform, goal);
+      expect(text).toContain(`"interactionType": "${type}"`);
+      expect(text.match(/"interactionType"/g)).toHaveLength(1);
+    });
+
+    it("names each type by surface when the run covers every goal", () => {
+      const text = writeBack("linkedin", "all");
+      expect(text).toMatch(/For a direct-message touchpoint \(connect, warm_conversation, partnership\):\n.*"interactionType": "dm"/);
+      expect(text).toMatch(/For a comment touchpoint \(follow_back, repost_amplification, mutual_engagement\):\n.*"interactionType": "comment"/);
+      expect(writeBack("x", "all")).toMatch(/For a direct-message touchpoint \(warm_conversation, partnership\):\n.*"interactionType": "dm"/);
+    });
+  });
+
   // #610 review: following or reposting is a milestone for other goals, never for connect.
   it("auto-achieve marks connect achieved only on an accepted connection", () => {
     const brief = buildContactNurtureBriefSection({

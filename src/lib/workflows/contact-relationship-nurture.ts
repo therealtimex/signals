@@ -252,6 +252,32 @@ export function buildContactNurtureBriefSection(input: {
       : `${label}: no ${plan.surfaceKind} surface on ${resolvedPlatform} — report it as unsupported and skip.`;
   });
 
+  // The write-back logs each touchpoint by its surface (#593): a direct message as dm, a comment as
+  // comment on LinkedIn and Facebook and as reply on X.
+  const loggedGoals = goalsInScope.filter((goal) => !(goal === "connect" && resolvedPlatform && resolvedPlatform !== "linkedin"));
+  const goalsBySurface = (kind: "comment" | "direct_message") =>
+    loggedGoals.filter((goal) => NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind === kind);
+  const dmGoals = goalsBySurface("direct_message");
+  const commentGoals = goalsBySurface("comment");
+  const writeBackTypes: Array<{ touchpoint: string; type: string }> = [];
+  if (dmGoals.length) writeBackTypes.push({ touchpoint: `a direct-message touchpoint (${dmGoals.join(", ")})`, type: "dm" });
+  if (commentGoals.length) {
+    const goals = commentGoals.join(", ");
+    if (isLinkedIn || isFacebook) writeBackTypes.push({ touchpoint: `a comment touchpoint (${goals})`, type: "comment" });
+    else if (resolvedPlatform) writeBackTypes.push({ touchpoint: `a reply touchpoint (${goals})`, type: "reply" });
+    else {
+      writeBackTypes.push({ touchpoint: `a comment touchpoint on LinkedIn or Facebook (${goals})`, type: "comment" });
+      writeBackTypes.push({ touchpoint: `a reply touchpoint on X (${goals})`, type: "reply" });
+    }
+  }
+  const writeBackCall = (type: string) =>
+    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${type}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`;
+  const writeBackLines = writeBackTypes.length === 0
+    ? ["       (None: this run's goals have no touchpoint on this platform.)"]
+    : writeBackTypes.length === 1
+    ? [writeBackCall(writeBackTypes[0]!.type)]
+    : writeBackTypes.flatMap(({ touchpoint, type }) => [`       For ${touchpoint}:`, writeBackCall(type)]);
+
   const lines = [
     "Contact Relationship Nurture execution contract:",
     `N0. Goal filter: ${goalText}. Max targets to inspect: ${nurture.maxTargets}. Max touchpoint proposals: ${nurture.maxActionsPerRun}. Approval gate: ${gate.mode} (${gate.reason}).`,
@@ -282,7 +308,7 @@ export function buildContactNurtureBriefSection(input: {
     `    a. The approved, materialized proposal is the content record — materialize_variant owns that boundary. Do not POST ${input.signalsBaseUrl}/api/content for a proposal, and never mark one published.`,
     `    b. Log the proposed touchpoint in Signals via:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
-    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${isLinkedIn || isFacebook ? "comment" : "reply"}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`,
+    ...writeBackLines,
     `    c. If target taskId is provided in config/brief, complete the task:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     `       { "tool": "update_task", "input": { "taskId": "<taskId>", "status": "done" } }`,

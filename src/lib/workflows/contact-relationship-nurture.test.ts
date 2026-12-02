@@ -248,7 +248,7 @@ describe("buildContactNurtureBriefSection", () => {
     expect(brief).toContain("LinkedIn: Trung Le (ledangtrung) [ID: tgt_linkedin_1]");
     expect(brief).toContain("Active Platform: linkedin");
     expect(brief).toContain("surface=linkedin/direct_message");
-    expect(brief).toContain('"interactionType": "comment"');
+    expect(brief).toContain('"interactionType": "dm"');
     expect(brief).toContain("Observe only");
   });
 });
