@@ -386,6 +386,58 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(result.message).toContain(`Workflow run ${run.id} marked as completed.`);
   });
 
+  it("posts the status the run kept to its thread when a later callback reports failed", async () => {
+    const run = createWorkflowRun({
+      workflowType: "agent",
+      status: "completed",
+      trigger: "template",
+      config: JSON.stringify({}),
+      completedAt: 1_800_000_000,
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
+      mockWorkflowCompletedEvent
+    );
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({
+      stopped: [],
+      failed: [],
+    });
+    const post = vi
+      .spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage")
+      .mockResolvedValue({ posted: true });
+
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "failed" });
+
+    expect(result.success).toBe(true);
+    expect(getWorkflowRun(run.id)!.status).toBe("completed");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]![1].status).toBe("completed");
+  });
+
+  it("posts the reported status to the thread when the write applies", async () => {
+    const run = createWorkflowRun({
+      workflowType: "agent",
+      status: "running",
+      trigger: "template",
+      config: JSON.stringify({}),
+    });
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
+      mockWorkflowCompletedEvent
+    );
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({
+      stopped: [],
+      failed: [],
+    });
+    const post = vi
+      .spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage")
+      .mockResolvedValue({ posted: true });
+
+    await handleCompleteWorkflowRun({ runId: run.id, status: "failed" });
+
+    expect(getWorkflowRun(run.id)!.status).toBe("failed");
+    expect(post.mock.calls[0]![1].status).toBe("failed");
+  });
+
   it("unions explicit, stored, and birth cohorts while leaving config as fallback only", async () => {
     const template = createTemplate({
       name: "Network Snowball",
