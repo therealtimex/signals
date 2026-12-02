@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { AgentToolError } from "@/lib/agent-tools/types";
 import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers";
 import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
@@ -270,13 +271,41 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
     });
 
     // core-verify r38 R1: a hand re-scope to shared kept sourceWindow.seenPosts, private URL included.
-    it("a hand re-scope to shared drops the private seen posts from the persona", async () => {
+    // #610 review: a re-scope to shared kept the summary and interests derived from the private
+    // post. An agent's upsert_persona is not the operator's explicit act, so it is refused.
+    it("upsert_persona refuses a shared re-scope of a persona private because of its evidence", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      const persona = (await generate(contact.id)).result.persona;
+
+      const error = await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" })
+        .then(() => null, (thrown: unknown) => thrown);
+
+      expect(error).toBeInstanceOf(AgentToolError);
+      expect((error as AgentToolError).code).toBe("VALIDATION_ERROR");
+      expect((error as AgentToolError).details).toMatchObject({ reason: "persona_evidence_private", contactId: contact.id, personaId: persona.id });
+      expect((error as AgentToolError).message).toContain("generate_persona");
+      expect(activeRows(contact.id).map((row) => [row.id, row.scope])).toEqual([[persona.id, "local_only"]]);
+    });
+
+    it("upsert_persona still re-scopes such a persona local_only by hand", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      await generate(contact.id);
+
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "local_only" });
+
+      expect(activeRows(contact.id)[0]?.scope).toBe("local_only");
+      expect(JSON.parse(activeRows(contact.id)[0]?.sourceWindow ?? "{}")).not.toHaveProperty("evidenceScope");
+    });
+
+    it("a store-level re-scope to shared drops the private seen posts from the persona", async () => {
       const contact = seedContact();
       await seePost(contact.id, PRIVATE_URL);
       await seePost(contact.id, "https://www.linkedin.com/posts/lee-probe_shared-activity-2", "shared");
       expect((await generate(contact.id)).result.persona.scope).toBe("local_only");
 
-      await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" });
+      upsertPersona({ contactId: contact.id, scope: "shared" });
 
       const persona = await invokeAgentTool("get_persona", { contactId: contact.id }) as { scope: string };
       expect(persona.scope).toBe("shared");

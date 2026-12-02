@@ -663,7 +663,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_persona: {
     name: "upsert_persona",
     description:
-      "Save a new active persona for a contact; supersedes any previous active persona (versioned history).",
+      "Save a new active persona for a contact; supersedes any previous active persona (versioned history). Refuses scope \"shared\" while the active persona is private because a local_only seen post is in its evidence (its text was derived from that post); generate_persona replaces such a persona instead.",
     category: "contacts",
     schema: upsertPersonaSchema,
     parameters: zodToParameters(upsertPersonaSchema),
