@@ -38,6 +38,7 @@ import {
 } from "@/lib/agent-tools/schemas";
 import {
   logInteractionSchema,
+  logSeenPostSchema,
   queryGraphSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -105,6 +106,7 @@ import {
 } from "@/lib/agent-tools/persona-job-handlers";
 import {
   handleLogInteraction,
+  handleLogSeenPost,
   handleQueryGraph,
   handleQueryLaunches,
   handleQueryNiches,
@@ -897,6 +899,14 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: logInteractionSchema,
     parameters: zodToParameters(logInteractionSchema),
     execute: handleLogInteraction,
+  },
+  log_seen_post: {
+    name: "log_seen_post",
+    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. Private (local_only) by default; one record per contact and URL. It is not an interaction with the contact.",
+    category: "graph",
+    schema: logSeenPostSchema,
+    parameters: zodToParameters(logSeenPostSchema),
+    execute: handleLogSeenPost,
   },
   query_niches: {
     name: "query_niches",

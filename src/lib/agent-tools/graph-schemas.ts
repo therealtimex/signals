@@ -222,6 +222,18 @@ export const logInteractionSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 
+// A post the agent saw on a contact (#593): its own tool, so a seen post always has its URL.
+export const logSeenPostSchema = z.object({
+  contactId: z.string().min(1),
+  url: z.string().url().regex(/^https?:\/\//i, "url must be an http(s) link").describe("The post's permalink."),
+  excerpt: z
+    .string()
+    .regex(/\S/, "excerpt is empty")
+    .describe("What the post says, as seen. At most 500 characters are kept: longer text is cut at a word and flagged excerptTruncated."),
+  seenAt: z.number().int().optional().describe("Unix seconds when the post was seen. Defaults to now."),
+  scope: z.enum(["shared", "local_only"]).optional().describe("Defaults to local_only (private to this workspace)."),
+});
+
 // Strict (#583): an unknown filter is rejected rather than ignored, which used to return every niche.
 export const queryNichesSchema = z.object({
   id: z
