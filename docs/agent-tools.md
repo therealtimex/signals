@@ -57,6 +57,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `list_workflow_templates` | workflows | List startable templates |
 | `start_workflow` | workflows | Launch a template through RTX with optional config, system prompt, and fresh-thread override; standalone fallback records a failed run |
+| `dispatch_goal_tactic` | workflows | Create a contact's relationship-goal task and start its Contact Relationship Nurture run (`POST /api/contacts/{id}/dispatch-goal-tactic`). A preflight refuses first, changing nothing, with `CONFLICT` and `details.reason: "dispatch_preflight_failed"` when the default acting target for the contact's platform isn't in `get_personality_binding.compatibleTargets` or no voice profile is approved; `details.preflight[]` names the compatible targets to set as default and the drafts to approve, and the route answers the same as HTTP 409 |
 | `dispatch_follow_on_workflow` | workflows | Cascade a completed parent run into a configured follow-on workflow |
 | `complete_workflow_run` | workflows | Persist terminal status and structured results, then dispatch configured or conditional cascades |
 | `record_workflow_run_contacts` | workflows | Validate a workflow run/template pair and idempotently add existing contact IDs to the run's durable cohort |
@@ -131,6 +132,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `complete_publish` | content | Record per-platform publish result; creates `content_posts` on success |
 | `list_platform_targets` | platforms | List named acting targets and browser connections |
 | `get_platform_target` | platforms | Get target identity, capabilities, connection, and lease state |
+| `set_default_platform_target` | platforms | Make an active target the default acting profile for its platform, clearing the previous default (`POST /api/platform-targets/{id}/default`); `NOT_FOUND` for an unknown or inactive target |
 | `set_target_representation` | platforms | Explicitly bind or unbind one acting target to the active Personality identity with user evidence |
 | `prepare_platform_target` | platforms | Lease the connection, activate the target, and verify the live identity |
 | `release_platform_target` | platforms | Release a target preparation lease |

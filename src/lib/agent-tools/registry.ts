@@ -193,12 +193,18 @@ import {
   handleListPlatformTargets,
   handlePreparePlatformTarget,
   handleReleasePlatformTarget,
+  handleSetDefaultPlatformTarget,
   handleSetTargetRepresentation,
   listPlatformTargetsSchema,
   preparePlatformTargetSchema,
   releasePlatformTargetSchema,
+  setDefaultPlatformTargetSchema,
   setTargetRepresentationSchema,
 } from "@/lib/agent-tools/platform-target-handlers";
+import {
+  dispatchGoalTacticSchema,
+  handleDispatchGoalTactic,
+} from "@/lib/agent-tools/goal-tactic-handlers";
 import {
   createContentDraftSchema,
   getContentSchema,
@@ -438,6 +444,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: startWorkflowSchema,
     parameters: zodToParameters(startWorkflowSchema),
     execute: handleStartWorkflow,
+  },
+  dispatch_goal_tactic: {
+    name: "dispatch_goal_tactic",
+    description:
+      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the default acting target for the contact's platform isn't compatible with the bound Personality or no voice profile is approved; the CONFLICT error's details.preflight names the fix.",
+    category: "workflows",
+    schema: dispatchGoalTacticSchema,
+    parameters: zodToParameters(dispatchGoalTacticSchema),
+    execute: handleDispatchGoalTactic,
   },
   dispatch_follow_on_workflow: {
     name: "dispatch_follow_on_workflow",
@@ -1100,6 +1115,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: releasePlatformTargetSchema,
     parameters: zodToParameters(releasePlatformTargetSchema),
     execute: handleReleasePlatformTarget,
+  },
+  set_default_platform_target: {
+    name: "set_default_platform_target",
+    description:
+      "Make an active target the default acting profile for its platform, clearing the previous default. Use it on the compatible target a dispatch_goal_tactic refusal names.",
+    category: "platforms",
+    schema: setDefaultPlatformTargetSchema,
+    parameters: zodToParameters(setDefaultPlatformTargetSchema),
+    execute: handleSetDefaultPlatformTarget,
   },
   set_target_representation: {
     name: "set_target_representation",
