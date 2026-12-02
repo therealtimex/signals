@@ -49,6 +49,35 @@ function existingBelongsToNicheEdge(contactId: string, nicheId: string) {
     .get();
 }
 
+/**
+ * A local_only niche a persona projection created (#593) may follow a shared persona back to
+ * shared only when this contact held it through such a projection, and no other contact holds it
+ * privately: niches are global by slug, so another contact's private niche would otherwise go
+ * shared with it (#610 review).
+ */
+function mayPromotePrivateNiche(
+  niche: { id: string; source: string | null },
+  contactId: string,
+  source: string,
+): boolean {
+  if (!isProjectionOwnedEdgeSource(niche.source, source)) return false;
+  const edges = db
+    .select({ srcType: graphEdges.srcType, srcId: graphEdges.srcId, scope: graphEdges.scope, source: graphEdges.source })
+    .from(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.edgeType, "belongs_to_niche"),
+        eq(graphEdges.dstType, "niche"),
+        eq(graphEdges.dstId, niche.id),
+      ),
+    )
+    .all();
+  const isThisContact = (edge: { srcType: string; srcId: string }) => edge.srcType === "contact" && edge.srcId === contactId;
+  const heldHere = edges.some((edge) => isThisContact(edge) && isProjectionOwnedEdgeSource(edge.source, source));
+  const heldPrivatelyElsewhere = edges.some((edge) => !isThisContact(edge) && edge.scope === "local_only");
+  return heldHere && !heldPrivatelyElsewhere;
+}
+
 /** Project persona interests into niche membership edges (additive only; inherits persona scope). */
 export function projectPersonaInterestsToNiches(
   persona: ContactPersona,
@@ -80,9 +109,10 @@ export function projectPersonaInterestsToNiches(
       scope,
     });
     if (!existed) nichesCreated++;
-    // A niche an earlier private persona created (#593) follows a shared persona back to shared.
-    // Never the other way, and never a niche someone else made private.
-    if (scope === "shared" && niche.scope === "local_only" && isProjectionOwnedEdgeSource(niche.source, source)) {
+    // A niche an earlier private persona of this contact created (#593) follows a shared persona
+    // back to shared. Never the other way, never a niche someone else made private, and never one
+    // another contact still holds privately.
+    if (scope === "shared" && niche.scope === "local_only" && mayPromotePrivateNiche(niche, persona.contactId, source)) {
       db.update(niches).set({ scope: "shared" }).where(eq(niches.id, niche.id)).run();
       niche = { ...niche, scope: "shared" };
     }

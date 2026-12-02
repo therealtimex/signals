@@ -354,6 +354,51 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(grounding.niches.map((niche) => niche.name)).toEqual(["devtools"]);
     });
 
+    // #610 review: niches are global by slug, and every persona:* source counted as one owner, so a
+    // shared persona on one contact promoted another contact's private niche.
+    describe("a shared persona never promotes another contact's private niche", () => {
+      const nicheScopes = () => Object.fromEntries(db.select({ name: niches.name, scope: niches.scope }).from(niches).all().map((row) => [row.name, row.scope]));
+      const edgeScope = (contactId: string) => db.select({ scope: graphEdges.scope, dstId: graphEdges.dstId }).from(graphEdges)
+        .innerJoin(niches, eq(niches.id, graphEdges.dstId))
+        .where(and(eq(graphEdges.srcId, contactId), eq(graphEdges.edgeType, "belongs_to_niche"), eq(niches.name, "Agent tooling"))).get()?.scope;
+
+      it("when the other contact's persona was always shared", async () => {
+        const { contact: privateContact } = await privatePersona();
+        const other = seedContact("Kim Other");
+
+        const shared = (await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] })).result.persona;
+
+        expect(shared.scope).toBe("shared");
+        expect(nicheScopes()["Agent tooling"]).toBe("local_only");
+        expect(edgeScope(privateContact.id)).toBe("local_only");
+      });
+
+      it("when the other contact's persona goes back to shared from private", async () => {
+        const { contact: privateContact } = await privatePersona();
+        const other = seedContact("Kim Other");
+        await seePost(other.id, "https://www.linkedin.com/posts/kim-other_agents-activity-9");
+        expect((await generate(other.id)).result.persona.scope).toBe("local_only");
+        db.delete(interactions).where(eq(interactions.contactId, other.id)).run();
+
+        const shared = (await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] })).result.persona;
+
+        expect(shared.scope).toBe("shared");
+        expect(nicheScopes()["Agent tooling"]).toBe("local_only");
+        expect(edgeScope(privateContact.id)).toBe("local_only");
+      });
+
+      it("and promotes it once no other contact holds it privately", async () => {
+        const { contact } = await privatePersona();
+        const other = seedContact("Kim Other");
+        await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
+        db.delete(interactions).where(eq(interactions.contactId, contact.id)).run();
+
+        await generate(contact.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
+
+        expect(nicheScopes()["Agent tooling"]).toBe("shared");
+      });
+    });
+
     it("embeddings: none is made, and its source scope reads local_only", async () => {
       const { contact } = await privatePersona();
 
