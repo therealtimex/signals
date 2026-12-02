@@ -681,7 +681,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   generate_persona: {
     name: "generate_persona",
     description:
-      "Synthesize and persist a persona using the globally configured structured-workflow or terminal-agent backend. Evidence includes the contact's seen posts (log_seen_post), cited as \"(seen post sp1)\". The persona is shared unless a private (local_only) seen post is in its evidence; then it is stored local_only.",
+      "Synthesize and persist a persona using the globally configured structured-workflow or terminal-agent backend. Evidence includes the contact's seen posts (log_seen_post); the model is asked to cite one it draws on as \"(seen post sp1)\", best effort. The persona is shared unless a private (local_only) seen post is in its evidence; then it is stored local_only.",
     category: "contacts",
     schema: generatePersonaSchema,
     parameters: zodToParameters(generatePersonaSchema),
