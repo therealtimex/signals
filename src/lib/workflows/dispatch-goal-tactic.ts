@@ -149,9 +149,10 @@ function preflightTarget(
   const defaultTarget = resolveDefaultTarget(platform);
   if (defaultTarget && compatibleIds.has(defaultTarget.id)) return null;
 
-  const compatibleTargets = listPlatformTargets({ platform })
-    .filter((target) => compatibleIds.has(target.id))
-    .map((target) => ({ id: target.id, handle: target.handle }));
+  const compatibleTargets: TargetRef[] = [];
+  for (const target of listPlatformTargets({ platform })) {
+    if (compatibleIds.has(target.id)) compatibleTargets.push({ id: target.id, handle: target.handle });
+  }
   const fix = targetFix({ label, compatible: compatibleTargets, personalityStatus });
   const compatibility = personalityStatus === "bound" || personalityStatus === "source_stale"
     ? "isn't compatible with the bound Personality"
