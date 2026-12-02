@@ -34,7 +34,9 @@ describe("workflow run status transitions", () => {
   });
 
   it("lists the statuses a write of each status may apply to", () => {
+    expect(workflowRunStatusesThatMayBecome("pending")).toEqual(["pending"]);
     expect(workflowRunStatusesThatMayBecome("running")).toEqual(["pending", "running", "paused"]);
+    expect(workflowRunStatusesThatMayBecome("paused")).toEqual(["running", "paused"]);
     expect(workflowRunStatusesThatMayBecome("completed")).toEqual(["pending", "running", "paused", "completed", "failed"]);
     expect(workflowRunStatusesThatMayBecome("failed")).toEqual(["pending", "running", "paused", "failed"]);
     expect(workflowRunStatusesThatMayBecome("cancelled")).toEqual(["pending", "running", "paused", "cancelled"]);
