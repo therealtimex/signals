@@ -196,7 +196,7 @@ Parsing: strip markdown code fences if present, `JSON.parse`, `safeParse`. On fa
 
 Generation always writes **every** persona field explicitly through `upsertPersona` (including `description: result.description ?? null`). The inherit-on-`undefined` merge in `upsertPersona` remains the contract for *manual* partial edits via the `upsert_persona` tool; generation never relies on it — a generated persona is a complete, self-consistent snapshot of current evidence, never a splice of two generations. Supersede-only versioning is inherited: prior active row → `superseded`, new row inserted, simulation pins (`simulation_agents.contact_persona_id`) stay truthful forever (phase-3 §5).
 
-**Scope conflict guard:** if the contact's active persona has `scope = 'local_only'`, generation refuses with `PersonaScopeError` — silently superseding an operator's private persona with a generated shared one is a privacy-inverting write. The operator re-scopes manually (via `upsert_persona`) first. No force-flag bypass in v1 (§8 phase-3 "the door stays closed rather than flag-gated" stance).
+**Scope conflict guard:** if the contact's active persona was scoped `local_only` by hand, generation refuses with `PersonaScopeError` — silently superseding an operator's private persona with a generated shared one is a privacy-inverting write. The operator re-scopes manually (via `upsert_persona`) first. A persona that generation made `local_only` because of its evidence (`sourceWindow.evidenceScope: "local_only"`, #593) doesn't block: generation replaces it with a persona of either scope. An `upsert_persona` that sets `scope` drops `evidenceScope`, so a persona re-scoped `local_only` by hand blocks generation. No force-flag bypass in v1 (§8 phase-3 "the door stays closed rather than flag-gated" stance).
 
 ### 5.2 `sourceWindow` shape (persisted on the persona row)
 
@@ -329,7 +329,7 @@ Errors use the dashboard envelope `{ error, code }` via `toErrorResponse` (§11)
 | `absent` | Existing empty state + **Generate persona** button |
 | `shared`, fresh | Persona content + relative `generatedAt` + secondary **Regenerate** (sends `force: true`) |
 | `shared`, `stale: true` | Same + "Stale" badge + primary **Refresh persona** |
-| `local_only` | Existing "Private persona" badge; **no** generate button, tooltip: *"This contact has a private persona. Re-scope it before generating a shared one."* (mirrors the 409 the API would return) |
+| `local_only` | Existing "Private persona" badge; **no** generate button, tooltip: *"This contact has a private persona. Re-scope it before generating a shared one."* The card shows this for any `local_only` persona. The API returns that 409 only for one scoped by hand; it replaces an evidence-private one (§5.1) |
 | In flight | Button disabled + spinner; on success, swap in the returned projection |
 | Error | Inline error with the actionable message from `{ error }` |
 
@@ -342,7 +342,7 @@ Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages r
 1. **Input allowlist (§3)** — evidence is built field-by-field from shared-scope surfaces, plus the contact's seen posts of any scope (`log_seen_post`, #593); the §3.2 deny list is tested by construction, and the prompt renderer accepts only the `PersonaEvidence` type.
 2. **Output scope** — a generated persona takes the most restrictive scope of its evidence (#593, option A): `shared` when every input byte is shared-safe, `local_only` (`sourceWindow.evidenceScope: "local_only"`) when a private seen post is in the bundle. Such a persona gets no embedding, its niche edges are `local_only`, and the refresh sweep skips it; generation replaces it in either direction. A persona scoped `local_only` by hand via `upsert_persona` is still never replaced by generation.
 3. **No local-only escape hatch on generation** — no `includeLocalOnly` parameter exists on `get_persona_evidence` or `generate_persona`, by design (the phase-3 §8 stance: the door stays closed rather than flag-gated).
-4. **Scope-conflict refusal (§5.1)** — an active `local_only` persona blocks generation instead of being silently superseded by a shared row.
+4. **Scope-conflict refusal (§5.1)** — an active persona scoped `local_only` by hand blocks generation instead of being silently superseded by a shared row. An evidence-private persona (item 2) is replaced.
 5. **Side effects inherit the boundary** — niche edges, and the niches a projection creates, take the persona's scope (§6.1): `shared` from a shared persona, `local_only` from a private one; persona embeddings are scope-gated by `assertSharedEmbeddingSource` (§6.2), and a `local_only` persona gets none.
 6. **Invariant to test (#67):** a fixture DB seeded with every `PRIVACY_SENTINELS` value (plus a new `interactionSummary: "SENTINEL_LOCAL_INTERACTION"` sentinel on a `local_only` interaction) must produce **zero private bytes** through: the evidence bundle, the rendered prompt string, the generated persona row (all columns incl. `sourceWindow`), the niche edges, and the `generate_persona` / `get_persona_evidence` tool outputs. **Exception, seen posts (#593):** a private seen post's excerpt and URL do enter the bundle and the prompt, and the persona built from them holds the post's ref, id, URL and scope in `sourceWindow.seenPosts`. That persona is stored `local_only`, its niche edges are `local_only`, and it gets no embedding (item 2), so nothing derived from the post reaches a shared surface.
 
@@ -354,7 +354,7 @@ Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages r
 |-----------|--------|-----------|---------------------------|
 | Contact not found | untyped, pre-checked | `EXECUTION_ERROR` | 404 `NOT_FOUND` (pre-check, never message-matching) |
 | Insufficient evidence (§3.4) | `PersonaEvidenceError` | `EXECUTION_ERROR` + actionable message | 409 `PERSONA_EVIDENCE_ERROR` |
-| Active persona is `local_only` (§5.1) | `PersonaScopeError` | `EXECUTION_ERROR` | 409 `PERSONA_SCOPE_ERROR` |
+| Active persona scoped `local_only` by hand (§5.1); an evidence-private one is replaced | `PersonaScopeError` | `EXECUTION_ERROR` | 409 `PERSONA_SCOPE_ERROR` |
 | RTX not configured / permission denied / provider down | `PersonaGenerationUnavailableError` (carries `RtxChatErrorCode`) | `EXECUTION_ERROR`, RTX actionable message verbatim | 503 `PERSONA_GENERATION_UNAVAILABLE` (message names the fix, e.g. approve `llm.chat`) |
 | LLM output fails schema after 1 repair retry | `PersonaSynthesisError` | `EXECUTION_ERROR` + validation detail | 502 `PERSONA_SYNTHESIS_ERROR` |
 | Embed side effect fails | not thrown | — | — (persona stands; noted in `workflow_runs.errors`) |
