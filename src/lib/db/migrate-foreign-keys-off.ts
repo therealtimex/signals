@@ -77,52 +77,50 @@ type Violation = { table: string; rowid: number | null; parent: string; fkid: nu
 type Reference = { child: string; parent: string };
 
 /**
- * Every row `PRAGMA foreign_key_check` reports, keyed by what identifies it across a table
- * rebuild: the child table, the parent table, the foreign key's columns and their values, and the
- * child row's primary key. Not by rowid or foreign-key id: drizzle-kit's rebuild copies rows with
- * INSERT ... SELECT, which can give them new rowids, and a rebuild can reorder a table's foreign
- * keys. Two rows with the same key are counted. A table without a declared primary key (none in
- * Signals' schema) is keyed by the foreign-key values alone.
+ * Every row `PRAGMA foreign_key_check` reports, keyed by what identifies a broken reference across
+ * a migration: the child row's primary key and the values its foreign key holds. Not by table or
+ * column names, which a migration may rename (`ALTER TABLE ... RENAME`, `RENAME COLUMN`), and not
+ * by rowid or foreign-key id, which drizzle-kit's rebuild (INSERT ... SELECT into a new table) can
+ * change. So a reference that was broken before the upgrade keeps its key through a rebuild or a
+ * rename, and any other is new. Two rows with the same key are counted. A table without a declared
+ * primary key (none in Signals' schema) is keyed by the foreign-key values alone.
  */
 function danglingReferences(sqlite: Database.Database): Map<string, Reference & { count: number }> {
   const references = new Map<string, Reference & { count: number }>();
-  const tables = new Map<string, { primaryKey: string[]; foreignKeys: Map<number, string[]> }>();
+  const lookups = new Map<string, RowLookup>();
   for (const violation of sqlite.pragma("foreign_key_check") as Violation[]) {
-    let table = tables.get(violation.table);
-    if (!table) {
-      const columns = sqlite.prepare(`PRAGMA table_info(${quote(violation.table)})`).all() as { name: string; pk: number }[];
-      const foreignKeys = new Map<number, string[]>();
-      for (const fk of sqlite.prepare(`PRAGMA foreign_key_list(${quote(violation.table)})`).all() as {
-        id: number;
-        seq: number;
-        from: string;
-      }[]) {
-        const from = foreignKeys.get(fk.id) ?? [];
-        from[fk.seq] = fk.from;
-        foreignKeys.set(fk.id, from);
-      }
-      table = {
-        primaryKey: columns.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => column.name),
-        foreignKeys,
-      };
-      tables.set(violation.table, table);
+    const lookupKey = JSON.stringify([violation.table, violation.fkid]);
+    let lookup = lookups.get(lookupKey);
+    if (lookup === undefined) {
+      lookup = rowLookup(sqlite, violation.table, violation.fkid);
+      lookups.set(lookupKey, lookup);
     }
-    const from = table.foreignKeys.get(violation.fkid) ?? [];
-    const row =
-      violation.rowid === null
-        ? undefined
-        : (sqlite
-            .prepare(
-              `SELECT ${[...from, ...table.primaryKey].map(quote).join(", ") || "NULL"} FROM ${quote(violation.table)} WHERE rowid = ?`,
-            )
-            .raw()
-            .get(violation.rowid) as unknown[] | undefined);
-    const key = JSON.stringify([violation.table, violation.parent, from, row ?? null]);
+    const row = violation.rowid === null ? undefined : (lookup.statement.get(violation.rowid) as unknown[] | undefined);
+    const key = JSON.stringify(row ? [row.slice(0, lookup.foreignKeyColumns), row.slice(lookup.foreignKeyColumns)] : null);
     const existing = references.get(key);
     if (existing) existing.count += 1;
     else references.set(key, { child: violation.table, parent: violation.parent, count: 1 });
   }
   return references;
+}
+
+type RowLookup = { statement: Database.Statement; foreignKeyColumns: number };
+
+/** A statement reading a row of `table` by rowid: foreign key `fkid`'s values, then the primary key's. */
+function rowLookup(sqlite: Database.Database, table: string, fkid: number): RowLookup {
+  const from: string[] = [];
+  for (const fk of sqlite.prepare(`PRAGMA foreign_key_list(${quote(table)})`).all() as { id: number; seq: number; from: string }[]) {
+    if (fk.id === fkid) from[fk.seq] = fk.from;
+  }
+  const primaryKey = (sqlite.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string; pk: number }[])
+    .filter((column) => column.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((column) => column.name);
+  const columns = [...from, ...primaryKey].map(quote).join(", ") || "NULL";
+  return {
+    statement: sqlite.prepare(`SELECT ${columns} FROM ${quote(table)} WHERE rowid = ?`).raw(),
+    foreignKeyColumns: from.length,
+  };
 }
 
 /** `child -> parent (+n)` for each table pair with references in `now` that `before` didn't have. */
