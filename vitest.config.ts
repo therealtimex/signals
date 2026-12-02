@@ -29,6 +29,9 @@ export default defineConfig({
     },
   },
   test: {
+    // One data root per run (removed at the end); setup-env makes each file's data dir inside it.
+    // Every project that `extends: true` inherits this; only the first call makes the root.
+    globalSetup: ["./src/test/test-data-root.ts"],
     setupFiles: [
       "./src/test/setup-env.ts",
       "./src/test/setup-template-db.ts",
@@ -74,6 +77,7 @@ export default defineConfig({
             "src/**/*.import-safety.test.ts",
             "src/**/*.embedded.test.ts",
             "src/**/*.integration.test.ts",
+            "src/**/*.isolation.test.ts",
           ],
         },
       },
@@ -92,6 +96,10 @@ export default defineConfig({
               ? ["src/**/*.contract.test.ts"]
               : [],
           exclude: ["**/node_modules/**"],
+          // The probes read an explicit host from RTX_* and SIGNALS_BASE_URL, which setup-env
+          // clears for every other project. `provide`, not an env variable, so a shell cannot
+          // switch the clearing off for an ordinary run (KEEP_HOST_ENV in src/test/test-isolation.ts).
+          provide: { keepHostEnv: true },
         },
       },
       {
@@ -142,8 +150,12 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          // Integration migrates a data dir and starts a production server (globalSetup), so like
+          // `contract` it is opt-in: a bare `vitest run` executes every project, and only
+          // `npm run test:integration` sets SIGNALS_INTEGRATION=1. Without it this matches nothing.
           name: "integration",
-          include: ["src/**/*.integration.test.ts"],
+          include:
+            process.env.SIGNALS_INTEGRATION === "1" ? ["src/**/*.integration.test.ts"] : [],
           exclude: ["**/node_modules/**"],
           setupFiles: ["./src/test/integration/setup-env.ts"],
           globalSetup: ["./scripts/integration-global-setup.mjs"],
@@ -155,6 +167,24 @@ export default defineConfig({
           },
           testTimeout: 30_000,
           hookTimeout: 120_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Checks the data-dir cleanup where it is hardest: files sharing one process, one of
+          // them fully skipped. Run only by `npm run test:test-isolation`, which sets
+          // SIGNALS_ISOLATION_CHECK=1; without it this matches nothing.
+          name: "isolation",
+          include:
+            process.env.SIGNALS_ISOLATION_CHECK === "1" ? ["src/test/isolation/*.isolation.test.ts"] : [],
+          exclude: ["**/node_modules/**"],
+          pool: "forks",
+          poolOptions: {
+            forks: {
+              singleFork: true,
+            },
+          },
         },
       },
     ],
