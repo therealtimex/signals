@@ -4306,7 +4306,7 @@
                           },
                           "excerpt": {
                             "type": "string",
-                            "description": "What the post says, as seen. At most 500 characters are kept: longer text is cut at a word and flagged excerptTruncated."
+                            "description": "What the post says, as seen. At most 500 characters are kept: longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged excerptTruncated."
                           },
                           "seenAt": {
                             "type": "number",

@@ -240,7 +240,7 @@ export const logSeenPostSchema = z.object({
   excerpt: z
     .string()
     .regex(/\S/, "excerpt is empty")
-    .describe("What the post says, as seen. At most 500 characters are kept: longer text is cut at a word and flagged excerptTruncated."),
+    .describe("What the post says, as seen. At most 500 characters are kept: longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged excerptTruncated."),
   seenAt: z.number().int().optional().describe("Unix seconds when the post was seen. Defaults to now."),
   scope: z.enum(["shared", "local_only"]).optional().describe("Defaults to local_only (private to this workspace)."),
 });
