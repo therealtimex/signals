@@ -8,6 +8,7 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { db, sqlite } from "@/lib/db/client";
 import { graphEdges } from "@/lib/db/schema";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { listTasks } from "@/lib/db/queries/tasks";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { generateGoalTactic } from "@/lib/personas/goal-tactics";
@@ -181,9 +182,40 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
 
       expect(error.code).toBe("VALIDATION_ERROR");
       expect(error.message).toContain("follow_back");
+      // No identity: the platform comes from the profile URL, and adding a LinkedIn identity fixes it.
+      expect(error.message).toContain("dispatched for X (it has no identity, and its profile URL isn't LinkedIn)");
+      expect(error.message).toContain("or add the contact's LinkedIn identity first");
       expect(state.rtxCalls).toHaveLength(0);
       expect(listTasks({ assignee: "agent" })).toHaveLength(0);
       expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
+    });
+
+    // P2-R1 (verify r32): an X identity first and a LinkedIn identity marked primary. The dispatch
+    // uses the first identity; the message must say so and not offer to add the LinkedIn identity
+    // the contact already has (the unique platform index would refuse it).
+    it("names the first identity's platform and offers no LinkedIn identity the contact already has", async () => {
+      await ready();
+      const contact = createContact({ name: "Two Identities" });
+      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "x-two", platformHandle: "two" });
+      createIdentity({
+        contactId: contact.id,
+        platform: "linkedin",
+        platformUserId: "li-two",
+        platformHandle: "two",
+        platformUrl: "https://www.linkedin.com/in/two",
+        isPrimary: 1,
+      });
+
+      const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toContain("dispatched for X (the platform of its first identity)");
+      expect(error.message).not.toContain("primary identity");
+      expect(error.message).not.toContain("add the contact's LinkedIn identity");
+      expect(error.message).toContain("It has a LinkedIn identity, but the dispatch uses its first identity");
+      expect(error.details).toMatchObject({ reason: "goal_platform_unsupported", platform: "x", use: "follow_back" });
+      expect(state.rtxCalls).toHaveLength(0);
+      expect(listTasks({ assignee: "agent" })).toHaveLength(0);
     });
 
     it("refuses connect for a contact already connected, and says to mark the goal achieved", async () => {

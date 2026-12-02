@@ -259,9 +259,20 @@ export async function dispatchGoalTactic(
   const goal = input.goal ?? "follow_back";
   if (goal === "connect" && contactPlatform !== "linkedin") {
     const label = isPlatformTargetPlatform(contactPlatform) ? PLATFORM_LABELS[contactPlatform] : contactPlatform;
+    const identities = contact.identities ?? [];
+    // The dispatch uses the first identity (else the profile URL). Adding a LinkedIn identity helps
+    // only a contact with none; one that has a LinkedIn identity can't add it again.
+    const why = identities.length === 0
+      ? "it has no identity, and its profile URL isn't LinkedIn"
+      : "the platform of its first identity";
+    const fix = identities.length === 0
+      ? `Use follow_back on ${label}, or add the contact's LinkedIn identity first.`
+      : identities.some((identity) => identity.platform === "linkedin")
+        ? `It has a LinkedIn identity, but the dispatch uses its first identity. Use follow_back on ${label}.`
+        : `Use follow_back on ${label}.`;
     throw new AgentToolError(
       "VALIDATION_ERROR",
-      `connect is a LinkedIn goal, and this contact is dispatched for ${label} (its primary identity's platform). Use follow_back on ${label}, or add the contact's LinkedIn identity first.`,
+      `connect is a LinkedIn goal, and this contact is dispatched for ${label} (${why}). ${fix}`,
       { reason: "goal_platform_unsupported", goal, platform: contactPlatform, use: "follow_back" },
     );
   }
