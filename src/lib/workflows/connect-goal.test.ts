@@ -232,6 +232,40 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(error.message).toContain('update_contact { relationshipGoalStatus: "achieved" }');
       expect(state.rtxCalls).toHaveLength(0);
     });
+    // #610 review (-o6Hp): a dispatch never replaces a goal the user chose; the goal write skipped
+    // connect for a contact with another goal under way, so connection_accepted couldn't mark it.
+    describe("connect on a contact with another goal", () => {
+      it.each(["in_progress", "achieved"] as const)(
+        "refuses when the other goal is %s, naming it and the fix, and changes nothing",
+        async (status) => {
+          await ready();
+          const contact = createDispatchContact("Busy Contact");
+          updateContact(contact.id, { relationshipGoal: "follow_back", relationshipGoalStatus: status });
+
+          const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+          expect(error.code).toBe("CONFLICT");
+          const preflight = (error.details as { preflight: Array<Record<string, unknown>> }).preflight;
+          expect(preflight.map((reason) => reason.code)).toEqual(["contact_has_other_goal"]);
+          expect(preflight[0]).toMatchObject({ contactId: contact.id, relationshipGoal: "follow_back", relationshipGoalStatus: status });
+          expect(error.message).toContain(`relationship goal is Follow Back (${status})`);
+          expect(error.message).toContain('update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }');
+          expect(state.rtxCalls).toHaveLength(0);
+          expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+          expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: "follow_back", relationshipGoalStatus: status });
+        },
+      );
+
+      it("still dispatches, and records connect, when the other goal is not started", async () => {
+        await ready();
+        const contact = createDispatchContact("Idle Contact");
+        updateContact(contact.id, { relationshipGoal: "follow_back", relationshipGoalStatus: "not_started" });
+
+        await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+      });
+    });
   });
 
   describe("tactic", () => {

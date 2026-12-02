@@ -27,7 +27,7 @@ import {
 } from "@/lib/personality/status";
 import { generateGoalTactic } from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
-import type { RelationshipGoal } from "@/lib/relationship-goals";
+import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
@@ -57,6 +57,13 @@ export type DispatchPreflightReason =
       platform: PlatformTargetPlatform;
       personalityStatus: string;
       compatibleTargets: TargetRef[];
+      message: string;
+    }
+  | {
+      code: "contact_has_other_goal";
+      contactId: string;
+      relationshipGoal: string;
+      relationshipGoalStatus: string;
       message: string;
     }
   | {
@@ -224,13 +231,41 @@ function preflightConnect(contact: { id: string; name: string }): DispatchPrefli
   };
 }
 
+type PreflightContact = {
+  id: string;
+  name: string;
+  relationshipGoal?: string | null;
+  relationshipGoalStatus?: string | null;
+};
+
+/**
+ * A dispatch records its goal on the contact only when the contact has none, or one not started
+ * (`dispatchGoalTactic`). It never replaces a goal under way or achieved, so a connect dispatch on
+ * such a contact would run without a connect goal for connection_accepted to mark (#593).
+ */
+function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason | null {
+  const goal = contact.relationshipGoal;
+  const status = contact.relationshipGoalStatus;
+  if (!goal || goal === "connect" || !status || status === "not_started") return null;
+  const label = RELATIONSHIP_GOAL_LABELS[goal as RelationshipGoal] ?? goal;
+  return {
+    code: "contact_has_other_goal",
+    contactId: contact.id,
+    relationshipGoal: goal,
+    relationshipGoalStatus: status,
+    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal under way or achieved: to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, then dispatch again.`,
+  };
+}
+
 /** Every reason the dispatch refuses, known before the run starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
-  input: { platform: string; goal?: RelationshipGoal; contact?: { id: string; name: string } },
+  input: { platform: string; goal?: RelationshipGoal; contact?: PreflightContact },
   dependencies: DispatchGoalTacticDependencies = {},
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
   if (input.goal === "connect" && input.contact) {
+    const otherGoal = preflightOtherGoal(input.contact);
+    if (otherGoal) reasons.push(otherGoal);
     const connected = preflightConnect(input.contact);
     if (connected) reasons.push(connected);
   }
@@ -283,7 +318,16 @@ export async function dispatchGoalTactic(
     );
   }
   const reasons = await preflightGoalTacticDispatch(
-    { platform: contactPlatform, goal, contact: { id: contact.id, name: contact.name } },
+    {
+      platform: contactPlatform,
+      goal,
+      contact: {
+        id: contact.id,
+        name: contact.name,
+        relationshipGoal: contact.relationshipGoal,
+        relationshipGoalStatus: contact.relationshipGoalStatus,
+      },
+    },
     dependencies,
   );
   if (reasons.length > 0) {
