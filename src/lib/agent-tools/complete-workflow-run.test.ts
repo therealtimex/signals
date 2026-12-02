@@ -354,6 +354,38 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(result.terminalSessionTeardown).toEqual({ scheduled: false });
   });
 
+  it("keeps a completed run completed when a later callback reports failed, and says so", async () => {
+    const template = createTemplate({
+      name: "Network Snowball",
+      templateType: "prospecting",
+      status: "active",
+    });
+    const run = createWorkflowRun({
+      templateId: template.id,
+      workflowType: "search",
+      status: "completed",
+      trigger: "template",
+      config: JSON.stringify({}),
+      completedAt: 1_800_000_000,
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
+      mockWorkflowCompletedEvent
+    );
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({
+      stopped: [],
+      failed: [],
+    });
+
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "failed" });
+
+    expect(result.success).toBe(true);
+    if (!result.success) throw new Error(result.error);
+    expect(getWorkflowRun(run.id)!.status).toBe("completed");
+    expect(result.status).toBe("completed");
+    expect(result.message).toContain(`Workflow run ${run.id} marked as completed.`);
+  });
+
   it("unions explicit, stored, and birth cohorts while leaving config as fallback only", async () => {
     const template = createTemplate({
       name: "Network Snowball",

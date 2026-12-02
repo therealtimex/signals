@@ -2147,7 +2147,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     completionThreadMessage: completionMessage,
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
-    message: `Workflow run ${input.runId} marked as ${effectiveStatus}. Follow-on cascades and webhook dispatch completed.${teardownNote}`,
+    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. Follow-on cascades and webhook dispatch completed.${teardownNote}`,
   };
 }
 
