@@ -251,8 +251,9 @@ type PreflightContact = {
 
 /**
  * A dispatch records its goal on the contact only when the contact has none, or one not started
- * (`dispatchGoalTactic`). It never replaces a goal under way or achieved, so a connect dispatch on
- * such a contact would run without a connect goal for connection_accepted to mark (#593).
+ * (`dispatchGoalTactic`). It never replaces a goal already started (in progress, paused or
+ * achieved), so a connect dispatch on such a contact would run without a connect goal for
+ * connection_accepted to mark (#593).
  */
 function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason | null {
   const goal = contact.relationshipGoal;
@@ -264,7 +265,7 @@ function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason 
     contactId: contact.id,
     relationshipGoal: goal,
     relationshipGoalStatus: status,
-    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal under way or achieved: to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, or clear it with update_contact { relationshipGoal: null }, then dispatch again.`,
+    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal already started (in progress, paused or achieved): to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, or clear it with update_contact { relationshipGoal: null }, then dispatch again.`,
   };
 }
 

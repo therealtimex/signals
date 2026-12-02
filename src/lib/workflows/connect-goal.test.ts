@@ -235,7 +235,8 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     // #610 review (-o6Hp): a dispatch never replaces a goal the user chose; the goal write skipped
     // connect for a contact with another goal under way, so connection_accepted couldn't mark it.
     describe("connect on a contact with another goal", () => {
-      it.each(["in_progress", "achieved"] as const)(
+      // core-verify r38 R2: paused is refused too, and the message says which goals it never replaces.
+      it.each(["in_progress", "paused", "achieved"] as const)(
         "refuses when the other goal is %s, naming it and the fix, and changes nothing",
         async (status) => {
           await ready();
@@ -249,6 +250,7 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
           expect(preflight.map((reason) => reason.code)).toEqual(["contact_has_other_goal"]);
           expect(preflight[0]).toMatchObject({ contactId: contact.id, relationshipGoal: "follow_back", relationshipGoalStatus: status });
           expect(error.message).toContain(`relationship goal is Follow Back (${status})`);
+          expect(error.message).toContain("never replaces a goal already started (in progress, paused or achieved)");
           expect(error.message).toContain('update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }');
           expect(state.rtxCalls).toHaveLength(0);
           expect(listTasks({ assignee: "agent" })).toHaveLength(0);
