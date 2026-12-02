@@ -1,26 +1,8 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import type Database from "better-sqlite3";
 
-const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "migrations");
-
-export function listMigrationSqlFiles(): string[] {
-  return readdirSync(migrationsDir)
-    .filter((file) => file.endsWith(".sql"))
-    .sort();
-}
-
-export function applyMigrationFiles(sqlite: Database.Database, files: string[]): void {
-  for (const file of files) {
-    const sql = readFileSync(join(migrationsDir, file), "utf8");
-    for (const statement of sql.split(/--> statement-breakpoint\n?/)) {
-      const trimmed = statement.trim();
-      if (trimmed) sqlite.exec(trimmed);
-    }
-  }
-}
+// Upgrade tests run migrations through runMigrations (src/test/migration-chain.ts), not
+// statement by statement: outside drizzle's transaction, PRAGMA foreign_keys=OFF takes effect
+// and hides what a real upgrade does.
 
 export function tableExists(sqlite: Database.Database, tableName: string): boolean {
   const row = sqlite

@@ -16,12 +16,9 @@ import {
 import { db } from "@/lib/db/client";
 import { graphEdges, orgs } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrate";
-import {
-  applyMigrationFiles,
-  columnExists,
-  listMigrationSqlFiles,
-} from "@/lib/db/migration-utils";
+import { columnExists } from "@/lib/db/migration-utils";
 import { resetCoreTables } from "@/test/db";
+import { journalIdxOf, runMigrationsThrough } from "@/test/migration-chain";
 
 describe("graph queries", () => {
   beforeEach(() => {
@@ -151,6 +148,7 @@ describe("graph queries", () => {
 });
 
 describe("schema v0.5 migrations", () => {
+  const migrationWork = mkdtempSync(join(tmpdir(), "signals-migrate-folders-"));
   it("creates graph and explore-card tables on empty database", () => {
     const dir = mkdtempSync(join(tmpdir(), "signals-migrate-empty-"));
     runMigrations(dir);
@@ -197,15 +195,23 @@ describe("schema v0.5 migrations", () => {
     sqlite.close();
   });
 
-  it("drops company/title on P2d migration while preserving employments", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-p2d-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
+  // Upgrade tests run through runMigrations, drizzle's transaction included (src/test/migration-chain.ts):
+  // the database is migrated to just before the migration under test, given rows, then upgraded.
+  function databaseBefore(prefix: string, name: string): { dir: string; sqlite: Database.Database } {
+    const dir = mkdtempSync(join(tmpdir(), `signals-migrate-${name}-`));
+    runMigrationsThrough(dir, migrationWork, journalIdxOf(prefix) - 1);
+    const sqlite = new Database(join(dir, "data.db"));
     sqlite.pragma("foreign_keys = ON");
+    return { dir, sqlite };
+  }
 
-    const migrationFiles = listMigrationSqlFiles();
-    const through0018 = migrationFiles.filter((file) => !file.startsWith("0019_drop"));
-    applyMigrationFiles(sqlite, through0018);
+  function upgradeThrough(prefix: string, dir: string): Database.Database {
+    runMigrationsThrough(dir, migrationWork, journalIdxOf(prefix));
+    return new Database(join(dir, "data.db"));
+  }
+
+  it("drops company/title on P2d migration while preserving employments", () => {
+    const { dir, sqlite } = databaseBefore("0019_", "p2d");
 
     const contactId = nanoid();
     const employmentId = nanoid();
@@ -216,8 +222,8 @@ describe("schema v0.5 migrations", () => {
     sqlite
       .prepare(
         `INSERT INTO contacts (
-          id, name, funnel_stage, score, enrichment_score, created_at, updated_at
-        ) VALUES (?, ?, 'prospect', 0, 0, 1, 1)`,
+          id, name, company, title, funnel_stage, score, enrichment_score, created_at, updated_at
+        ) VALUES (?, ?, 'Acme Corp', 'CEO', 'prospect', 0, 0, 1, 1)`,
       )
       .run(contactId, "Worker");
     sqlite
@@ -227,36 +233,22 @@ describe("schema v0.5 migrations", () => {
         ) VALUES (?, ?, ?, ?, 1, 'shared', 'test', 1, 1)`,
       )
       .run(employmentId, contactId, orgId, "CEO");
-
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0019_drop")),
-    );
     sqlite.close();
 
-    const upgraded = new Database(dbPath);
-    const columns = upgraded
-      .prepare("PRAGMA table_info(contacts)")
-      .all()
-      .map((row) => (row as { name: string }).name);
-    expect(columns).not.toContain("company");
-    expect(columns).not.toContain("title");
+    const upgraded = upgradeThrough("0019_", dir);
     expect(columnExists(upgraded, "contacts", "company")).toBe(false);
+    expect(columnExists(upgraded, "contacts", "title")).toBe(false);
+    expect(upgraded.prepare("SELECT COUNT(*) AS count FROM contacts").get()).toEqual({ count: 1 });
     expect(
       upgraded.prepare("SELECT COUNT(*) AS count FROM contact_employments").get(),
     ).toEqual({ count: 1 });
     upgraded.close();
   });
 
+  // 0021 rebuilds media_assets. Inside drizzle's transaction its own PRAGMA foreign_keys=OFF does
+  // nothing; runMigrations turns foreign keys off before the transaction, so the attachment stays.
   it("drops legacy media columns on P3e while preserving junction-linked assets", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-p3e-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
-    sqlite.pragma("foreign_keys = ON");
-
-    const migrationFiles = listMigrationSqlFiles();
-    const through0020 = migrationFiles.filter((file) => !file.startsWith("0021_drop"));
-    applyMigrationFiles(sqlite, through0020);
+    const { dir, sqlite } = databaseBefore("0021_", "p3e");
 
     const contentItemId = nanoid();
     const assetId = nanoid();
@@ -283,14 +275,9 @@ describe("schema v0.5 migrations", () => {
         ) VALUES (?, ?, 'content_item', ?, 'attachment', 0, 'test', 1, 1)`,
       )
       .run(attachmentId, assetId, contentItemId);
-
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0021_drop")),
-    );
     sqlite.close();
 
-    const upgraded = new Database(dbPath);
+    const upgraded = upgradeThrough("0021_", dir);
     expect(columnExists(upgraded, "media_assets", "content_item_id")).toBe(false);
     expect(columnExists(upgraded, "media_assets", "platform_target")).toBe(false);
     expect(columnExists(upgraded, "content_items", "media_paths")).toBe(false);
@@ -304,14 +291,7 @@ describe("schema v0.5 migrations", () => {
   });
 
   it("drops channel/platform scalars on P1e while preserving channel rows", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-p1e-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
-    sqlite.pragma("foreign_keys = ON");
-
-    const migrationFiles = listMigrationSqlFiles();
-    const through0021 = migrationFiles.filter((file) => !file.startsWith("0022_drop"));
-    applyMigrationFiles(sqlite, through0021);
+    const { dir, sqlite } = databaseBefore("0022_", "p1e");
 
     const contactId = nanoid();
     const channelId = nanoid();
@@ -331,14 +311,9 @@ describe("schema v0.5 migrations", () => {
         ) VALUES (?, ?, 'email', 'ada@example.com', 'ada@example.com', 1, 1, 'shared', 'test', 1, 1)`,
       )
       .run(channelId, contactId);
-
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0022_drop")),
-    );
     sqlite.close();
 
-    const upgraded = new Database(dbPath);
+    const upgraded = upgradeThrough("0022_", dir);
     expect(columnExists(upgraded, "contacts", "email")).toBe(false);
     expect(columnExists(upgraded, "contacts", "phone")).toBe(false);
     expect(columnExists(upgraded, "contacts", "platform")).toBe(false);
@@ -351,14 +326,7 @@ describe("schema v0.5 migrations", () => {
   });
 
   it("drops avatar/profile scalars on P5/P7 while preserving identity profile fields", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-p5p7-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
-    sqlite.pragma("foreign_keys = ON");
-
-    const migrationFiles = listMigrationSqlFiles();
-    const through0022 = migrationFiles.filter((file) => !file.startsWith("0023_"));
-    applyMigrationFiles(sqlite, through0022);
+    const { dir, sqlite } = databaseBefore("0023_", "p5p7");
 
     const contactId = nanoid();
     const identityId = nanoid();
@@ -377,37 +345,21 @@ describe("schema v0.5 migrations", () => {
         ) VALUES (?, ?, 'x', 'profile-subject', 1, 1, 1, 1)`,
       )
       .run(identityId, contactId);
-
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0023_")),
-    );
     sqlite.close();
 
-    const upgraded = new Database(dbPath);
+    const upgraded = upgradeThrough("0023_", dir);
     expect(columnExists(upgraded, "contacts", "headline")).toBe(false);
     expect(columnExists(upgraded, "contacts", "avatar_url")).toBe(false);
     expect(columnExists(upgraded, "contacts", "photo_url")).toBe(false);
     expect(columnExists(upgraded, "contacts", "profile_url")).toBe(false);
     expect(columnExists(upgraded, "contact_identities", "headline")).toBe(true);
+    expect(upgraded.prepare("SELECT COUNT(*) AS count FROM contact_identities").get()).toEqual({ count: 1 });
     upgraded.close();
   });
 
   it("applies 0016 additively for N-1 databases (is_self column absent before upgrade)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-n-1-is-self-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
-    sqlite.pragma("foreign_keys = ON");
-
-    const migrationFiles = listMigrationSqlFiles();
-    const pre0016 = migrationFiles.filter((file) => !file.startsWith("0016_"));
-    applyMigrationFiles(sqlite, pre0016);
-
-    const columnsBefore = sqlite
-      .prepare("PRAGMA table_info(contacts)")
-      .all()
-      .map((row) => (row as { name: string }).name);
-    expect(columnsBefore).not.toContain("is_self");
+    const { dir, sqlite } = databaseBefore("0016_", "n-1-is-self");
+    expect(columnExists(sqlite, "contacts", "is_self")).toBe(false);
 
     const contactId = nanoid();
     sqlite
@@ -415,62 +367,37 @@ describe("schema v0.5 migrations", () => {
         "INSERT INTO contacts (id, name, funnel_stage, score, enrichment_score, created_at, updated_at) VALUES (?, ?, 'prospect', 0, 0, 1, 1)",
       )
       .run(contactId, "Legacy Contact");
+    sqlite.close();
 
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0016_")),
-    );
-
-    const columnsAfter = sqlite
-      .prepare("PRAGMA table_info(contacts)")
-      .all()
-      .map((row) => (row as { name: string }).name);
-    expect(columnsAfter).toContain("is_self");
-    expect(sqlite.prepare("SELECT name FROM contacts WHERE id = ?").get(contactId)).toEqual({
+    const upgraded = upgradeThrough("0016_", dir);
+    expect(columnExists(upgraded, "contacts", "is_self")).toBe(true);
+    expect(upgraded.prepare("SELECT name FROM contacts WHERE id = ?").get(contactId)).toEqual({
       name: "Legacy Contact",
     });
-    sqlite.close();
+    upgraded.close();
   });
 
   it("applies 0012 additively for N-1 databases (new tables invisible before upgrade)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "signals-migrate-n-1-org-identities-"));
-    const dbPath = join(dir, "data.db");
-    const sqlite = new Database(dbPath);
-    sqlite.pragma("foreign_keys = ON");
-
-    const migrationFiles = listMigrationSqlFiles();
-    const pre0012 = migrationFiles.filter((file) => !file.startsWith("0012_"));
-    applyMigrationFiles(sqlite, pre0012);
-
-    const tablesBefore = sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-      .all()
-      .map((row) => (row as { name: string }).name);
-    expect(tablesBefore).not.toContain("org_identities");
-    expect(tablesBefore).not.toContain("org_identity_metrics");
+    const { dir, sqlite } = databaseBefore("0012_", "n-1-org-identities");
+    const tables = (handle: Database.Database) =>
+      handle
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all()
+        .map((row) => (row as { name: string }).name);
+    expect(tables(sqlite)).not.toContain("org_identities");
+    expect(tables(sqlite)).not.toContain("org_identity_metrics");
 
     const orgId = nanoid();
     sqlite.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run(orgId, "Legacy Org");
-    expect(sqlite.prepare("SELECT name FROM orgs WHERE id = ?").get(orgId)).toEqual({
-      name: "Legacy Org",
-    });
-
-    applyMigrationFiles(
-      sqlite,
-      migrationFiles.filter((file) => file.startsWith("0012_")),
-    );
-
-    const tablesAfter = sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-      .all()
-      .map((row) => (row as { name: string }).name);
-    expect(tablesAfter).toContain("org_identities");
-    expect(tablesAfter).toContain("org_identity_metrics");
-    expect(sqlite.prepare("SELECT name FROM orgs WHERE id = ?").get(orgId)).toEqual({
-      name: "Legacy Org",
-    });
     sqlite.close();
-    expect(dbPath).toBeTruthy();
+
+    const upgraded = upgradeThrough("0012_", dir);
+    expect(tables(upgraded)).toContain("org_identities");
+    expect(tables(upgraded)).toContain("org_identity_metrics");
+    expect(upgraded.prepare("SELECT name FROM orgs WHERE id = ?").get(orgId)).toEqual({
+      name: "Legacy Org",
+    });
+    upgraded.close();
   });
 
   it("is idempotent when migrations run twice", () => {

@@ -14,7 +14,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 DEFAULT_BROWSER_SESSION = "signals-publish"
@@ -505,7 +505,7 @@ def pick_scout_platform(config: dict, *, day_seed: str | None = None) -> str:
     eligible = eligible_platforms(config)
     if not eligible:
         return ""
-    seed = day_seed or datetime.now(UTC).strftime("%Y-%m-%d")
+    seed = day_seed or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     idx = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(eligible)
     return eligible[idx]
 
