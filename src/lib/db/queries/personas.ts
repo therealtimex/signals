@@ -56,13 +56,17 @@ export function getPersonaByWorkflowRunId(
 /**
  * The active persona's sourceWindow, carried into an upsert that gives none. A scope set by hand
  * drops `evidenceScope`, the marker for privacy that came from the evidence (#593): generation may
- * replace an evidence-private persona, never one someone scoped by hand.
+ * replace an evidence-private persona, never one someone scoped by hand. A scope set to `shared`
+ * also drops the private (`local_only`) seen posts, so their URLs never sit on a shared row.
  */
 function inheritedSourceWindow(raw: string | null | undefined, scope: string | undefined): Record<string, unknown> {
   const window = JSON.parse(raw ?? "{}") as Record<string, unknown>;
   if (scope === undefined) return window;
   const { evidenceScope: _evidenceScope, ...rest } = window;
-  return rest;
+  if (scope !== "shared" || !Array.isArray(rest.seenPosts)) return rest;
+  const sharedPosts = (rest.seenPosts as Array<{ scope?: unknown }>).filter((post) => post?.scope === "shared");
+  const { seenPosts: _seenPosts, ...withoutPosts } = rest;
+  return sharedPosts.length > 0 ? { ...withoutPosts, seenPosts: sharedPosts } : withoutPosts;
 }
 
 function upsertPersonaWithRunner(
