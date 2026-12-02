@@ -194,9 +194,18 @@ export async function dispatchGoalTactic(
     template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
   }
 
-  const tactic = generateGoalTactic(contact, persona, input.goal ?? "follow_back", {
-    signalsBaseUrl: input.signalsBaseUrl,
-  });
+  // The tactic is written for the platform the run is for, as the contact card's playbook does;
+  // without it the text fell back to X while the run targeted LinkedIn (#593).
+  const tactic = generateGoalTactic(
+    {
+      ...contact,
+      platform: contactPlatform,
+      platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+    },
+    persona,
+    input.goal ?? "follow_back",
+    { signalsBaseUrl: input.signalsBaseUrl },
+  );
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
   }
