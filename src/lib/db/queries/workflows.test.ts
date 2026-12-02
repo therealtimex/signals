@@ -72,7 +72,7 @@ describe("updateWorkflowRun status changes", () => {
   });
 
   const finishedAt = 1_800_000_000;
-  function run(status: "pending" | "running" | "completed" | "failed" | "cancelled") {
+  function run(status: "pending" | "running" | "paused" | "completed" | "failed" | "cancelled") {
     return createWorkflowRun({
       workflowType: "agent",
       status,
@@ -80,7 +80,7 @@ describe("updateWorkflowRun status changes", () => {
       config: JSON.stringify({ marker: "before" }),
       result: JSON.stringify({ summary: "kept" }),
       startedAt: finishedAt - 60,
-      completedAt: status === "pending" || status === "running" ? null : finishedAt,
+      completedAt: status === "pending" || status === "running" || status === "paused" ? null : finishedAt,
     });
   }
 
@@ -113,6 +113,10 @@ describe("updateWorkflowRun status changes", () => {
     ["completed", "failed"],
     ["cancelled", "completed"],
     ["failed", "cancelled"],
+    ["pending", "paused"],
+    ["completed", "paused"],
+    ["failed", "paused"],
+    ["cancelled", "paused"],
   ] as const)("refuses %s → %s", (from, to) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const existing = run(from);
@@ -129,6 +133,12 @@ describe("updateWorkflowRun status changes", () => {
     ["failed", "completed"],
     ["failed", "failed"],
     ["completed", "completed"],
+    ["running", "paused"],
+    ["paused", "paused"],
+    ["paused", "running"],
+    ["paused", "completed"],
+    ["paused", "failed"],
+    ["paused", "cancelled"],
   ] as const)("applies %s → %s with the rest of the update", (from, to) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const existing = run(from);
