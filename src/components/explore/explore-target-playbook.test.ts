@@ -108,4 +108,25 @@ describe("ExploreTargetPlaybook", () => {
 
     expect(html).toContain("Connect is LinkedIn-only, and Özkan has no LinkedIn identity, so there is no connect tactic. Choose another goal, such as Follow Back.");
   });
+  // #610 review: with no connection note the card showed an empty quote and a Copy draft button
+  // that copied nothing.
+  it("leaves out the draft section when the tactic has no draft", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, platform: "linkedin", platformHandle: "ozkan", relationshipGoal: "connect" },
+        persona: null,
+      }),
+    );
+
+    expect(html).toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Suggested Angle / Copy");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it("keeps the draft section when there is a draft", () => {
+    const html = renderToStaticMarkup(createElement(ExploreTargetPlaybook, { contact: mockContact, persona: mockPersona }));
+
+    expect(html).toContain("Suggested Angle / Copy");
+    expect(html).toContain("Copy draft");
+  });
 });

@@ -219,7 +219,8 @@ export function ExploreTargetPlaybook({
           </div>
         </div>
 
-        {/* Suggested Draft */}
+        {/* Suggested Draft: none for a connect goal whose persona gives no topic for a note */}
+        {tactic.suggestedDraft && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -248,6 +249,7 @@ export function ExploreTargetPlaybook({
             &ldquo;{tactic.suggestedDraft}&rdquo;
           </div>
         </div>
+        )}
 
         {/* Agent Task Dispatch & Prompt Copy */}
         <div className="pt-1 space-y-2.5">
