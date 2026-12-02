@@ -21,6 +21,11 @@ export type UpsertPersonaInput = {
   model?: string | null;
   sourceWindow?: Record<string, unknown>;
   workflowRunId?: string | null;
+  /**
+   * Set only by generation (`persistPersonaSynthesisRecord`), never by a tool: the text was written
+   * from the current evidence, so it doesn't keep the active persona's text even where it repeats it.
+   */
+  generated?: true;
 };
 
 function nowUnix(): number {
@@ -73,6 +78,33 @@ const PERSONA_TEXT_FIELDS = [
   "engagementFormats",
 ] as const;
 
+function textValues(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : [value];
+  return items.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+}
+
+/**
+ * True when the new version keeps any of the active persona's text: a non-empty string field equal
+ * to the active one, or a list item the active list holds. Inherited fields are equal by definition.
+ */
+function keepsPersonaText(active: ContactPersona, next: Record<(typeof PERSONA_TEXT_FIELDS)[number], unknown>): boolean {
+  const activeValue = (field: (typeof PERSONA_TEXT_FIELDS)[number]): unknown => {
+    const raw = active[field];
+    if (field === "interests" || field === "conversionTriggers" || field === "engagementFormats") {
+      try {
+        return JSON.parse((raw as string | null) ?? "[]");
+      } catch {
+        return [];
+      }
+    }
+    return raw;
+  };
+  return PERSONA_TEXT_FIELDS.some((field) => {
+    const kept = new Set(textValues(activeValue(field)));
+    return textValues(next[field]).some((item) => kept.has(item));
+  });
+}
+
 function parseWindow(raw: string | null | undefined): Record<string, unknown> {
   try {
     return JSON.parse(raw ?? "{}") as Record<string, unknown>;
@@ -119,11 +151,6 @@ function upsertPersonaWithRunner(
     )
     .get();
 
-  // An upsert that leaves any text field to inherit keeps text derived from a private seen post: it
-  // stays marked, and can't be shared (#610 review). Generation gives every field, so it never is.
-  const inheritsPrivateText =
-    carriesPrivateEvidenceText(active) && PERSONA_TEXT_FIELDS.some((field) => input[field] === undefined);
-
   const merged = {
     archetype: input.archetype !== undefined ? (input.archetype ?? null) : (active?.archetype ?? null),
     tone: input.tone !== undefined ? (input.tone ?? null) : (active?.tone ?? null),
@@ -156,8 +183,18 @@ function upsertPersonaWithRunner(
         : (active?.workflowRunId ?? null),
   };
 
+  // A version that keeps any text derived from a private seen post, inherited or repeated exactly,
+  // stays marked and can't be shared (#610 review). Generation writes the text anew from the
+  // current evidence and sets its own mark, and a rewrite that repeats none of it drops the mark.
+  const inheritsPrivateText =
+    !input.generated && active != null && carriesPrivateEvidenceText(active) && keepsPersonaText(active, merged);
+
   if (inheritsPrivateText) {
-    if (merged.scope === "shared") throw new PersonaPrivateTextError(input.contactId, active!.id);
+    if (merged.scope === "shared") {
+      throw new PersonaPrivateTextError(input.contactId, active.id, {
+        generationReplaces: parseWindow(active.sourceWindow).evidenceScope === "local_only" && active.scope === "local_only",
+      });
+    }
     merged.sourceWindow = { ...merged.sourceWindow, [PRIVATE_EVIDENCE_TEXT_KEY]: true };
   } else if (input.sourceWindow === undefined) {
     const { [PRIVATE_EVIDENCE_TEXT_KEY]: _marker, ...rest } = merged.sourceWindow;

@@ -301,7 +301,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
 
     // core-verify r40 R1: a first upsert_persona dropped evidenceScope (a hand re-scope, or a
     // caller's sourceWindow), and a second one then made the derived text shared.
-    describe("no upsert_persona sequence makes text derived from a private post shared", () => {
+    describe("no upsert_persona sequence makes text derived from a private post shared while any of it is kept", () => {
       const refusal = (input: object) => invokeAgentTool("upsert_persona", input).then(() => null, (thrown: unknown) => thrown);
 
       it.each([
@@ -337,7 +337,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
           tone: "Plain",
           summary: "Runs a devtools company",
           description: "",
-          interests: ["devtools"],
+          interests: ["developer tools"],
           conversionTriggers: [],
           engagementFormats: [],
         });
@@ -346,6 +346,51 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         expect(row).toMatchObject({ scope: "shared", summary: "Runs a devtools company" });
         expect(JSON.parse(row.sourceWindow ?? "{}")).not.toHaveProperty("derivedFromPrivateEvidence");
         expect(JSON.stringify(row)).not.toContain("seen post sp1");
+      });
+
+      // core-verify r41 R2: writing the text back word for word kept it, in one call.
+      const rewrite = { archetype: "Operator", tone: "Plain", summary: "Runs a devtools company", description: "", interests: ["developer tools"], conversionTriggers: [], engagementFormats: [] };
+      it.each([
+        ["every field copied back", {}],
+        ["the summary copied among new fields", { summary: "Ships agent tooling" }],
+        ["one interest copied among new ones", { interests: ["developer tools", "Agent tooling (seen post sp1)"] }],
+      ])("refuses shared when the text is repeated: %s", async (label, override) => {
+        const contact = seedContact();
+        await seePost(contact.id, PRIVATE_URL);
+        const generated = (await generate(contact.id)).result.persona;
+        const copied = label === "every field copied back"
+          ? {
+            archetype: generated.archetype, tone: generated.tone, summary: generated.summary, description: generated.description ?? "",
+            interests: JSON.parse(generated.interests ?? "[]"), conversionTriggers: JSON.parse(generated.conversionTriggers ?? "[]"), engagementFormats: JSON.parse(generated.engagementFormats ?? "[]"),
+          }
+          : { ...rewrite, ...override };
+
+        const error = await refusal({ contactId: contact.id, scope: "shared", ...copied });
+
+        expect(error).toBeInstanceOf(AgentToolError);
+        expect((error as AgentToolError).details).toMatchObject({ reason: "persona_evidence_private" });
+        expect(activeRows(contact.id).map((row) => [row.id, row.scope])).toEqual([[generated.id, "local_only"]]);
+      });
+
+      // core-verify r41 R3: after a hand re-scope, generation won't replace the persona, so the
+      // refusal offers only the rewrite.
+      it("names only the rewrite once the persona was scoped local_only by hand", async () => {
+        const contact = seedContact();
+        await seePost(contact.id, PRIVATE_URL);
+        await generate(contact.id);
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "local_only" });
+
+        const error = await refusal({ contactId: contact.id, scope: "shared" }) as AgentToolError;
+
+        expect(error.message).toContain("scoped local_only by hand, so generate_persona won't replace it");
+        expect(error.message).not.toContain("Run generate_persona");
+        const evidenceScoped = (await (async () => {
+          const other = seedContact("Kim Other");
+          await seePost(other.id, "https://www.linkedin.com/posts/kim-other_agents-activity-9");
+          await generate(other.id);
+          return refusal({ contactId: other.id, scope: "shared" });
+        })()) as AgentToolError;
+        expect(evidenceScoped.message).toContain("Run generate_persona to replace it");
       });
 
       it("still lets a hand-written private persona be re-scoped shared, as before", async () => {

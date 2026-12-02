@@ -73,6 +73,7 @@ export function persistPersonaSynthesisRecord(
       model: input.qualifiedModel,
       sourceWindow,
       workflowRunId: input.workflowRunId,
+      generated: true,
     },
     runner,
   );
