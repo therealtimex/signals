@@ -248,6 +248,72 @@ describe("the dangling-reference check compares each reference, not a count per 
     expect(appliedMigrations(dir)).toBe(entries.length + 1);
   });
 
+  /** A latest database with one dangling `contact_channels` row (the seeded one, pointing at 'gone'). */
+  function latestWithOrphanChannel(): { dir: string; channelId: string; sqlite: Database.Database } {
+    const dir = copyOfLatest();
+    const sqlite = open(dir);
+    const seeded = seedEveryTable(sqlite);
+    sqlite.pragma("foreign_keys = OFF");
+    const channelId = String(seeded.contact_channels.id);
+    sqlite.prepare("UPDATE contact_channels SET contact_id = 'gone' WHERE id = ?").run(channelId);
+    expect(foreignKeyViolations(sqlite).map((violation) => violation.table)).toEqual(["contact_channels"]);
+    return { dir, channelId, sqlite };
+  }
+
+  it("upgrades a database whose existing dangling reference has its foreign-key column renamed", () => {
+    const { dir, channelId, sqlite } = latestWithOrphanChannel();
+    sqlite.close();
+
+    const folder = migrationsFolderWithExtras(work, lastIdx, "rename-fk-column", [
+      { tag: "9001_rename_fk_column", sql: "ALTER TABLE `contact_channels` RENAME COLUMN `contact_id` TO `contact_ref`;" },
+    ]);
+    runMigrationsFrom(dir, folder);
+
+    const after = open(dir);
+    const row = after.prepare("SELECT contact_ref FROM contact_channels WHERE id = ?").get(channelId) as { contact_ref: string };
+    expect(row.contact_ref, "the orphan is kept as it was").toBe("gone");
+    expect(foreignKeyViolations(after).map((violation) => violation.table)).toEqual(["contact_channels"]);
+    after.close();
+    expect(appliedMigrations(dir)).toBe(entries.length + 1);
+  });
+
+  it("upgrades a database whose existing dangling reference has its table renamed", () => {
+    const { dir, channelId, sqlite } = latestWithOrphanChannel();
+    sqlite.close();
+
+    const folder = migrationsFolderWithExtras(work, lastIdx, "rename-child-table", [
+      { tag: "9001_rename_child_table", sql: "ALTER TABLE `contact_channels` RENAME TO `contact_channels_v2`;" },
+    ]);
+    runMigrationsFrom(dir, folder);
+
+    const after = open(dir);
+    const row = after.prepare("SELECT contact_id FROM contact_channels_v2 WHERE id = ?").get(channelId) as { contact_id: string };
+    expect(row.contact_id, "the orphan is kept as it was").toBe("gone");
+    expect(foreignKeyViolations(after).map((violation) => violation.table)).toEqual(["contact_channels_v2"]);
+    after.close();
+    expect(appliedMigrations(dir)).toBe(entries.length + 1);
+  });
+
+  it("still fails a migration that renames a foreign-key column and adds a new dangling reference", () => {
+    const { dir, channelId, sqlite } = latestWithOrphanChannel();
+    const sql = [
+      copyChannelSql(sqlite, channelId, "added-orphan", "also-gone"),
+      "ALTER TABLE `contact_channels` RENAME COLUMN `contact_id` TO `contact_ref`;",
+    ].join("--> statement-breakpoint\n");
+    const before = channelRows(sqlite);
+    sqlite.close();
+
+    const folder = migrationsFolderWithExtras(work, lastIdx, "rename-and-add", [{ tag: "9001_rename_and_add", sql }]);
+    expect(() => runMigrationsFrom(dir, folder)).toThrow(
+      /Migration 9001_rename_and_add left foreign keys pointing at missing rows: contact_channels -> contacts \(\+1\)/,
+    );
+
+    const after = open(dir);
+    expect(channelRows(after), "the migration was rolled back").toEqual(before);
+    after.close();
+    expect(appliedMigrations(dir)).toBe(entries.length);
+  });
+
   it("checks a database that has no __drizzle_migrations table yet", () => {
     const dir = join(work, "new-with-orphan");
     const folder = migrationsFolderWithExtras(work, lastIdx, "new-orphan", [
