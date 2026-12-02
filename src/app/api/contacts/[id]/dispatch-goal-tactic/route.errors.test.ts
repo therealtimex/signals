@@ -57,7 +57,7 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic error statuses", () => {
 
   // #610 review: objectives gives every AgentToolError an errorCode; this route gave one only to
   // a refusal with a reason.
-  it.each<AgentToolErrorCode>(["STORE_BUSY", "STORE_CONFLICT", "CONFLICT", "VALIDATION_ERROR", "EXECUTION_ERROR"])(
+  it.each<AgentToolErrorCode>(["STORE_BUSY", "WORKSPACE_UNAVAILABLE", "STORE_CONFLICT", "CONFLICT", "VALIDATION_ERROR", "EXECUTION_ERROR"])(
     "answers %s without a reason with its lower-cased code as errorCode",
     async (code) => {
       state.error = new AgentToolError(code, `${code} from the dispatch`);
