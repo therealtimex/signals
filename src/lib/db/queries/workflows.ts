@@ -77,9 +77,12 @@ export function updateWorkflowRun(
 
   const current = runner.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get();
   if (changed.changes === 0 && current && data.status !== undefined) {
+    // The refused write's errors are logged, so a failure reported after the run finished
+    // (an execution catch after its final write, say) is not lost with the write.
     console.warn(
       `[workflows] Refused to change workflow run ${id} from ${current.status} to ${data.status}; ` +
-        "the run and its other fields are unchanged.",
+        "the run and its other fields are unchanged." +
+        (data.errors ? ` Refused errors: ${data.errors}` : ""),
     );
   }
   return current;

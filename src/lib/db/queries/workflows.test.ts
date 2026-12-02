@@ -138,6 +138,18 @@ describe("updateWorkflowRun status changes", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("names the refused write's errors in the warning, so a late failure is not lost", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const completed = run("completed");
+    updateWorkflowRun(completed.id, {
+      status: "failed",
+      errors: JSON.stringify(["Pipeline execution failed: drain job exploded"]),
+    });
+    expect(getWorkflowRun(completed.id)!.status).toBe("completed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Refused errors:"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("drain job exploded"));
+  });
+
   it("applies a write without a status to a finished run", () => {
     const completed = run("completed");
     const updated = updateWorkflowRun(completed.id, { config: JSON.stringify({ marker: "after" }) });
