@@ -13,6 +13,7 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { PersonaScopeError } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { createPersonaJob, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
+import { ensureNicheByName } from "@/lib/db/queries/niches";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
 import { assembleAgentGrounding } from "@/lib/db/queries/simulations";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
@@ -319,6 +320,22 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(names.map((row) => row.name)).toContain("Agent tooling");
       expect(names.some((row) => row.name.includes("seen post"))).toBe(false);
       expect(names.find((row) => row.name === "Agent tooling")?.scope).toBe("local_only");
+    });
+
+    // #610 review: the niches a private persona created stayed local_only after the persona went
+    // back to shared, so the simulation grounding dropped them.
+    it("niches follow the persona back to shared, and a niche made private by hand stays private", async () => {
+      const { contact } = await privatePersona();
+      ensureNicheByName("Case studies", { source: "manual", scope: "local_only" });
+      db.delete(interactions).where(eq(interactions.contactId, contact.id)).run();
+
+      const shared = (await generate(contact.id, { ...plainSynthesis, interests: ["devtools", "Case studies"] })).result.persona;
+
+      expect(shared.scope).toBe("shared");
+      const scopes = Object.fromEntries(db.select({ name: niches.name, scope: niches.scope }).from(niches).all().map((row) => [row.name, row.scope]));
+      expect(scopes).toMatchObject({ devtools: "shared", "Agent tooling": "local_only", "Case studies": "local_only" });
+      const grounding = assembleAgentGrounding(contact.id) as { niches: Array<{ name: string }> };
+      expect(grounding.niches.map((niche) => niche.name)).toEqual(["devtools"]);
     });
 
     it("embeddings: none is made, and its source scope reads local_only", async () => {

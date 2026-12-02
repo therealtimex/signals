@@ -2,7 +2,7 @@ import { stripSeenPostCitations } from "@/lib/persona/citations";
 import { and, eq } from "drizzle-orm";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import { db } from "@/lib/db/client";
-import { graphEdges } from "@/lib/db/schema";
+import { graphEdges, niches } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { ensureNicheByName, getNicheBySlug } from "@/lib/db/queries/niches";
 import type { ContactPersona } from "@/lib/db/types";
@@ -74,12 +74,18 @@ export function projectPersonaInterestsToNiches(
     if (!slug) continue;
 
     const existed = Boolean(getNicheBySlug(slug));
-    const niche = ensureNicheByName(trimmed, {
+    let niche = ensureNicheByName(trimmed, {
       source,
       nicheType: "interest",
       scope,
     });
     if (!existed) nichesCreated++;
+    // A niche an earlier private persona created (#593) follows a shared persona back to shared.
+    // Never the other way, and never a niche someone else made private.
+    if (scope === "shared" && niche.scope === "local_only" && isProjectionOwnedEdgeSource(niche.source, source)) {
+      db.update(niches).set({ scope: "shared" }).where(eq(niches.id, niche.id)).run();
+      niche = { ...niche, scope: "shared" };
+    }
 
     const existingEdge = existingBelongsToNicheEdge(persona.contactId, niche.id);
     const preserveIndependentSource =
