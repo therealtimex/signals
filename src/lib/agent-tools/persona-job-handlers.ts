@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { generationMayReplace } from "@/lib/persona/generation/prepare";
 import {
   completePersonaJobSchema,
   getPersonaJobSchema,
@@ -256,9 +257,9 @@ export async function handleCompletePersonaJob(
   const claimedJob = claim.job!;
 
   const activePersona = getActivePersona(claimedJob.contactId, { includeLocalOnly: true }) ?? null;
-  if (activePersona?.scope === "local_only") {
+  if (!generationMayReplace(activePersona)) {
     const error =
-      "Cannot complete a shared persona job while an active local_only persona exists — re-scope it first.";
+      "Cannot complete a persona job while an active local_only persona set by hand exists — re-scope it first.";
     const failed = markPersonaJobFailed(claimedJob.id, {
       error,
       errorCode: "scope_conflict",

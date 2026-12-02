@@ -672,7 +672,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_persona_evidence: {
     name: "get_persona_evidence",
     description:
-      "Read the shared-scope evidence bundle used for persona synthesis (identities, content, interactions).",
+      "Read the evidence bundle used for persona synthesis: shared-scope identities, content and interactions, plus the contact's seen posts of any scope (seenPosts). provenance.scope is the scope the persona will be stored with.",
     category: "contacts",
     schema: getPersonaEvidenceSchema,
     parameters: zodToParameters(getPersonaEvidenceSchema),
@@ -681,7 +681,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   generate_persona: {
     name: "generate_persona",
     description:
-      "Synthesize and persist a shared-scope persona using the globally configured structured-workflow or terminal-agent backend.",
+      "Synthesize and persist a persona using the globally configured structured-workflow or terminal-agent backend. Evidence includes the contact's seen posts (log_seen_post), cited as \"(seen post sp1)\". The persona is shared unless a private (local_only) seen post is in its evidence; then it is stored local_only.",
     category: "contacts",
     schema: generatePersonaSchema,
     parameters: zodToParameters(generatePersonaSchema),
@@ -902,7 +902,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   log_seen_post: {
     name: "log_seen_post",
-    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. Private (local_only) by default; one record per contact and URL. It is not an interaction with the contact.",
+    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. One record per contact and URL; it is not an interaction with the contact. Seen posts are persona evidence: a private post (the default, local_only) makes the contact's next generated persona private (local_only), and scope: \"shared\" keeps it shared.",
     category: "graph",
     schema: logSeenPostSchema,
     parameters: zodToParameters(logSeenPostSchema),

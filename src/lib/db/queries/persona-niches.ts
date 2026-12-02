@@ -1,3 +1,4 @@
+import { stripSeenPostCitations } from "@/lib/persona/citations";
 import { and, eq } from "drizzle-orm";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import { db } from "@/lib/db/client";
@@ -65,7 +66,8 @@ export function projectPersonaInterestsToNiches(
   let nichesCreated = 0;
   for (const interest of interests) {
     if (!interest || typeof interest !== "string") continue;
-    const trimmed = interest.trim();
+    // A seen-post citation (#593) is provenance, never part of a niche's name.
+    const trimmed = stripSeenPostCitations(interest);
     if (!trimmed) continue;
 
     const slug = nicheSlugFromName(trimmed);

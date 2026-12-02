@@ -1,0 +1,354 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers";
+import { db } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
+import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { PersonaScopeError } from "@/lib/db/queries/persona-errors";
+import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
+import { createPersonaJob, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
+import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
+import { assembleAgentGrounding } from "@/lib/db/queries/simulations";
+import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { runPersonaRefreshSweep } from "@/lib/db/persona-refresh-sweep";
+import { contactPersonas, embeddings, graphEdges, interactions, niches } from "@/lib/db/schema";
+import { resolveEmbeddingSourceScope } from "@/lib/embeddings/source-scope";
+import { PERSONA_PROMPT_VERSION, PERSONA_SYSTEM_PROMPT } from "@/lib/persona/synthesis";
+import type { PersonalityStatusDependencies } from "@/lib/personality/status";
+import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import * as personaTerminalTeardown from "@/lib/rtx/persona-terminal-teardown";
+import { generatePersona } from "@/lib/workflows/generate-persona";
+import { resetWritingStore } from "@/lib/writing/voice-profile-store";
+import { resetCoreTables } from "@/test/db";
+import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+
+const state = vi.hoisted(() => ({
+  rtxCalls: [] as Array<{ systemPrompt?: string }>,
+  personality: {} as Record<string, unknown>,
+}));
+
+vi.mock("@/lib/agents/run-template-via-rtx", () => ({
+  runTemplateViaRtx: vi.fn(async (input: { systemPrompt?: string }) => {
+    state.rtxCalls.push(input);
+    return { success: true, workflowRunId: "run-seen", threadPath: "Signals/Contact Relationship Nurture" };
+  }),
+}));
+
+vi.mock("@/lib/personality/status", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/personality/status")>();
+  return {
+    ...actual,
+    getPersonalityBindingView: (dependencies: PersonalityStatusDependencies = {}) =>
+      actual.getPersonalityBindingView({ ...dependencies, ...state.personality }),
+  };
+});
+
+const PRIVATE_URL = "https://www.linkedin.com/posts/lee-probe_agents-activity-1";
+const SHARED_URL = "https://www.linkedin.com/posts/lee-probe_evals-activity-2";
+const PRIVATE_EXCERPT = "Agents that write back to the CRM cut our follow-up time in half.";
+
+const citedSynthesis = {
+  archetype: "Operator Founder",
+  tone: "Direct",
+  summary: "Ships agent tooling",
+  interests: ["Agent tooling (seen post sp1)", "devtools"],
+  conversionTriggers: ["Faster follow-ups (seen post sp1)"],
+  engagementFormats: ["posts"],
+  confidence: 0.6,
+};
+const plainSynthesis = { ...citedSynthesis, interests: ["devtools"], conversionTriggers: ["case studies"] };
+
+function mockRtxFetch(chatResponses: string[]) {
+  let chatIndex = 0;
+  return vi.fn(async (url: string, init?: { body?: string }) => {
+    if (url.includes("/sdk/llm/chat")) {
+      const content = chatResponses[Math.min(chatIndex, chatResponses.length - 1)]!;
+      chatIndex += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          response: { content, provider: "openai", model: "gpt-4o", metrics: { prompt_tokens: 1, completion_tokens: 1 }, request: init?.body },
+        }),
+      };
+    }
+    if (url.includes("/sdk/llm/embed")) {
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          embeddings: [[0.01, 0.02, 0.03, 0.04]],
+          provider: "openai",
+          model: "text-embedding-3-small",
+          dimensions: 4,
+        }),
+      };
+    }
+    throw new Error(`unexpected fetch url: ${url}`);
+  });
+}
+const env = { RTX_APP_ID: "app-1", SERVER_URL: "http://127.0.0.1:3001" };
+
+function seedContact(name = "Lee Probe") {
+  const contact = createContact({ name });
+  createIdentity({ contactId: contact.id, platform: "linkedin", platformUserId: nanoid(), platformHandle: "lee-probe", isActive: 1 });
+  return contact;
+}
+
+async function seePost(contactId: string, url: string, scope?: "shared" | "local_only", excerpt = PRIVATE_EXCERPT) {
+  return invokeAgentTool("log_seen_post", { contactId, url, excerpt, seenAt: 1_790_000_000, ...(scope ? { scope } : {}) }) as Promise<{
+    seenPost: { id: string };
+  }>;
+}
+
+async function generate(contactId: string, synthesis: object = citedSynthesis) {
+  const fetchImpl = mockRtxFetch([JSON.stringify(synthesis)]);
+  const result = await generatePersona(contactId, { fetchImpl: fetchImpl as unknown as typeof fetch, env, force: true });
+  if (!result.generated) throw new Error(`not generated: ${JSON.stringify(result)}`);
+  return { result, fetchImpl };
+}
+
+function activeRows(contactId: string) {
+  return db.select().from(contactPersonas)
+    .where(and(eq(contactPersonas.contactId, contactId), eq(contactPersonas.status, "active"))).all();
+}
+
+describe("seen posts as persona evidence (#593 decision 2, lead's option A)", () => {
+  let storageDir = "";
+
+  beforeEach(() => {
+    resetCoreTables();
+    resetPersonalityStore();
+    resetWritingStore();
+    state.rtxCalls.length = 0;
+    storageDir = mkdtempSync(join(tmpdir(), "signals-seen-post-persona-"));
+    vi.spyOn(personaTerminalTeardown, "releasePersonaJobTerminalSession").mockResolvedValue({
+      terminalSessionTeardown: { scheduled: false },
+      browserSessionTeardown: { stopped: [], failed: [] },
+      completionThreadMessage: { posted: false },
+      skippedSharedSession: false,
+      message: "",
+    } as never);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  describe("evidence", () => {
+    it("adds nothing for a contact with no seen post, so its evidence hash doesn't move", () => {
+      const contact = seedContact();
+
+      const bundle = assemblePersonaEvidence(contact.id);
+
+      expect(Object.keys(bundle.evidence).sort()).toEqual(["contact", "identities", "content", "interactions", "niches", "org"].sort());
+      expect(bundle.provenance.scope).toBe("shared");
+      expect(bundle.provenance.seenPosts ?? []).toEqual([]);
+    });
+
+    it("lists seen posts with a citation ref, keeps them out of interactions, and takes the most restrictive scope", async () => {
+      const contact = seedContact();
+      const privatePost = await seePost(contact.id, PRIVATE_URL);
+      const sharedPost = await seePost(contact.id, SHARED_URL, "shared", "Evals before features.");
+
+      const bundle = assemblePersonaEvidence(contact.id);
+
+      expect(bundle.evidence.seenPosts).toEqual([
+        { ref: "sp1", url: PRIVATE_URL, excerpt: PRIVATE_EXCERPT, seenAt: 1_790_000_000, platform: "linkedin" },
+        { ref: "sp2", url: SHARED_URL, excerpt: "Evals before features.", seenAt: 1_790_000_000, platform: "linkedin" },
+      ]);
+      expect(bundle.evidence.interactions.map((row) => row.interactionType)).not.toContain("post_seen");
+      expect(bundle.provenance.scope).toBe("local_only");
+      expect(bundle.provenance.seenPosts).toEqual([
+        { ref: "sp1", id: privatePost.seenPost.id, url: PRIVATE_URL, scope: "local_only" },
+        { ref: "sp2", id: sharedPost.seenPost.id, url: SHARED_URL, scope: "shared" },
+      ]);
+    });
+
+    it("stays shared when every seen post is shared", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, SHARED_URL, "shared");
+
+      expect(assemblePersonaEvidence(contact.id).provenance.scope).toBe("shared");
+    });
+
+    it("counts a seen post as enough evidence on its own", async () => {
+      const contact = createContact({ name: "Only A Post" });
+      await seePost(contact.id, PRIVATE_URL);
+
+      expect(() => assemblePersonaEvidence(contact.id)).not.toThrow();
+    });
+
+    it("tells the model to cite a seen post it draws on", () => {
+      expect(PERSONA_PROMPT_VERSION).toBe(2);
+      expect(PERSONA_SYSTEM_PROMPT).toContain("seenPosts");
+      expect(PERSONA_SYSTEM_PROMPT).toContain("(seen post sp1)");
+    });
+  });
+
+  describe("generation", () => {
+    it("stores a persona built from a private post as local_only and records the posts it used", async () => {
+      const contact = seedContact();
+      const post = await seePost(contact.id, PRIVATE_URL);
+
+      const { result, fetchImpl } = await generate(contact.id);
+
+      expect(result.persona.scope).toBe("local_only");
+      expect(JSON.parse(result.persona.sourceWindow ?? "{}")).toMatchObject({
+        evidenceScope: "local_only",
+        seenPosts: [{ ref: "sp1", id: post.seenPost.id, url: PRIVATE_URL, scope: "local_only" }],
+      });
+      const chatBody = JSON.stringify(fetchImpl.mock.calls.find(([url]) => String(url).includes("/sdk/llm/chat")));
+      expect(chatBody).toContain("Agents that write back to the CRM");
+    });
+
+    it("shared -> local_only when a private post is added, superseding the shared persona", async () => {
+      const contact = seedContact();
+      const first = (await generate(contact.id, plainSynthesis)).result.persona;
+      expect(first.scope).toBe("shared");
+
+      await seePost(contact.id, PRIVATE_URL);
+      const second = (await generate(contact.id)).result.persona;
+
+      expect(second.scope).toBe("local_only");
+      expect(activeRows(contact.id).map((row) => row.id)).toEqual([second.id]);
+      expect(db.select().from(contactPersonas).where(eq(contactPersonas.id, first.id)).get()?.status).toBe("superseded");
+    });
+
+    it.each(["re-scoped to shared", "removed"] as const)(
+      "local_only -> shared when the private post is %s, superseding the private persona",
+      async (change) => {
+        const contact = seedContact();
+        const post = await seePost(contact.id, PRIVATE_URL);
+        const privatePersona = (await generate(contact.id)).result.persona;
+        expect(privatePersona.scope).toBe("local_only");
+
+        if (change === "removed") {
+          db.delete(interactions).where(eq(interactions.id, post.seenPost.id)).run();
+        } else {
+          db.update(interactions).set({ scope: "shared" }).where(eq(interactions.id, post.seenPost.id)).run();
+        }
+        const sharedPersona = (await generate(contact.id, plainSynthesis)).result.persona;
+
+        expect(sharedPersona.scope).toBe("shared");
+        expect(activeRows(contact.id).map((row) => row.id)).toEqual([sharedPersona.id]);
+        expect(db.select().from(contactPersonas).where(eq(contactPersonas.id, privatePersona.id)).get()?.status).toBe("superseded");
+      },
+    );
+
+    it("still refuses to replace a persona someone scoped local_only by hand", async () => {
+      const contact = seedContact();
+      upsertPersona({ contactId: contact.id, archetype: "Hand-made", scope: "local_only" });
+      await seePost(contact.id, PRIVATE_URL);
+
+      await expect(generatePersona(contact.id, {
+        fetchImpl: mockRtxFetch([JSON.stringify(citedSynthesis)]) as unknown as typeof fetch, env, force: true,
+      })).rejects.toBeInstanceOf(PersonaScopeError);
+      expect(activeRows(contact.id)[0]?.archetype).toBe("Hand-made");
+    });
+
+    it("the terminal-agent job path stores the same scope and may replace an evidence-private persona", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      const before = (await generate(contact.id)).result.persona;
+      const bundle = assemblePersonaEvidence(contact.id);
+      const run = createWorkflowRun({ workflowType: "persona", status: "running", trigger: "user" });
+      const queued = createPersonaJob({
+        id: `pa_${nanoid()}`, contactId: contact.id, trigger: "user", force: true, promptVersion: 2, agentPromptVersion: 2,
+        evidenceHash: bundle.provenance.evidenceHash, provenance: bundle.provenance, supersededPersonaId: before.id, workflowRunId: run.id,
+      });
+      const job = markPersonaJobRunning(queued.id, { rtxWorkspaceSlug: "signals", rtxThreadSlug: "persona", rtxRuntimeSessionId: "cli-agent:persona-test", agentModel: "codex:test" })!;
+
+      const result = await handleCompletePersonaJob({ jobId: job.id, success: true, synthesis: citedSynthesis }) as { personaId?: string };
+
+      const active = activeRows(contact.id);
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({ id: result.personaId, scope: "local_only" });
+    });
+  });
+
+  describe("nothing derived from a private post reaches a shared surface", () => {
+    async function privatePersona() {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      const { result } = await generate(contact.id);
+      return { contact, persona: result.persona };
+    }
+
+    it("niche edges: local_only, and niche names carry no citation", async () => {
+      const { contact } = await privatePersona();
+
+      const edges = db.select().from(graphEdges)
+        .where(and(eq(graphEdges.srcId, contact.id), eq(graphEdges.edgeType, "belongs_to_niche"))).all();
+      expect(edges.length).toBeGreaterThan(0);
+      expect(edges.every((edge) => edge.scope === "local_only")).toBe(true);
+      const names = db.select({ name: niches.name, scope: niches.scope }).from(niches).all();
+      expect(names.map((row) => row.name)).toContain("Agent tooling");
+      expect(names.some((row) => row.name.includes("seen post"))).toBe(false);
+      expect(names.find((row) => row.name === "Agent tooling")?.scope).toBe("local_only");
+    });
+
+    it("embeddings: none is made, and its source scope reads local_only", async () => {
+      const { contact } = await privatePersona();
+
+      expect(resolveEmbeddingSourceScope("contact", contact.id, "persona")).toBe("local_only");
+      expect(db.select().from(embeddings).where(and(eq(embeddings.nodeId, contact.id), eq(embeddings.kind, "persona"))).all()).toEqual([]);
+    });
+
+    it("refresh sweep: skips it", async () => {
+      const { contact, persona } = await privatePersona();
+      const fetchImpl = mockRtxFetch([JSON.stringify(plainSynthesis)]);
+
+      await runPersonaRefreshSweep({ now: persona.generatedAt + 400 * 24 * 3600, fetchImpl: fetchImpl as unknown as typeof fetch, env });
+
+      expect(activeRows(contact.id).map((row) => row.id)).toEqual([persona.id]);
+      expect(fetchImpl.mock.calls.some(([url]) => String(url).includes("/sdk/llm/chat"))).toBe(false);
+    });
+
+    it("simulations: the agent grounding has no persona fields and no post text", async () => {
+      const { contact } = await privatePersona();
+
+      const grounding = JSON.stringify(assembleAgentGrounding(contact.id));
+      expect(grounding).not.toContain("Agent tooling");
+      expect(grounding).not.toContain("Operator Founder");
+      expect(grounding).not.toContain("follow-up time");
+    });
+
+    it("contact page persona and playbook card: hidden as local_only", async () => {
+      const { contact } = await privatePersona();
+
+      const card = getContactExploreCard(contact.id)!;
+      expect(card.persona).toMatchObject({ visibility: "local_only", archetype: null, interests: [], conversionTriggers: [] });
+    });
+
+    it("get_persona: hidden unless includeLocalOnly", async () => {
+      const { contact } = await privatePersona();
+
+      expect(await invokeAgentTool("get_persona", { contactId: contact.id })).toMatchObject({ error: expect.stringContaining("No persona") });
+      expect(await invokeAgentTool("get_persona", { contactId: contact.id, includeLocalOnly: true })).toMatchObject({ scope: "local_only" });
+    });
+
+    it("dispatch_goal_tactic sees it, and keeps the citation out of the connection note", async () => {
+      const fixture = await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" });
+      state.personality = fixture.personality;
+      const contact = createDispatchContact("Lee Probe");
+      await seePost(contact.id, PRIVATE_URL);
+      await generate(contact.id);
+
+      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
+        tactic: { suggestedDraft: string; agentPrompt: string };
+      };
+
+      expect(result.tactic.suggestedDraft).toContain("Agent tooling");
+      expect(result.tactic.suggestedDraft).not.toContain("seen post");
+      expect(state.rtxCalls[0]!.systemPrompt).not.toContain("seen post");
+    });
+  });
+});

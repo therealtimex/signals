@@ -4231,7 +4231,7 @@
                               "open",
                               "note"
                             ],
-                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note."
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post."
                           },
                           "occurredAt": {
                             "type": "number"

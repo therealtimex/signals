@@ -35,7 +35,7 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
             └─ persona-refresh sweeper (opt-in, bounded batch)   (trigger:"scheduled") #65
                                    │
                                    ▼
-        assemblePersonaEvidence(contactId)          — §3 allowlist projection, shared-scope only
+        assemblePersonaEvidence(contactId)          — §3 allowlist projection, shared-scope + seen posts (#593)
                                    │
                  evidence sufficiency check ──(fail)──▶ PersonaEvidenceError (no workflow_runs row)
                                    │
@@ -327,8 +327,8 @@ Errors use the dashboard envelope `{ error, code }` via `toErrorResponse` (§11)
 
 Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages remain local and are excluded from public GTM simulations unless explicitly permitted."* Generation extends the same invariant to synthesis inputs **and** outputs:
 
-1. **Input allowlist (§3)** — evidence is built field-by-field from shared-scope surfaces only; the §3.2 deny list is tested by construction, and the prompt renderer accepts only the `PersonaEvidence` type.
-2. **Output scope** — generated personas are always `scope: "shared"`: every input byte was shared-safe, so the output is too. `local_only` personas are **never auto-created**; that scope remains a deliberate operator/agent act via `upsert_persona`.
+1. **Input allowlist (§3)** — evidence is built field-by-field from shared-scope surfaces, plus the contact's seen posts of any scope (`log_seen_post`, #593); the §3.2 deny list is tested by construction, and the prompt renderer accepts only the `PersonaEvidence` type.
+2. **Output scope** — a generated persona takes the most restrictive scope of its evidence (#593, option A): `shared` when every input byte is shared-safe, `local_only` (`sourceWindow.evidenceScope: "local_only"`) when a private seen post is in the bundle. Such a persona gets no embedding, its niche edges are `local_only`, and the refresh sweep skips it; generation replaces it in either direction. A persona scoped `local_only` by hand via `upsert_persona` is still never replaced by generation.
 3. **No local-only escape hatch on generation** — no `includeLocalOnly` parameter exists on `get_persona_evidence` or `generate_persona`, by design (the phase-3 §8 stance: the door stays closed rather than flag-gated).
 4. **Scope-conflict refusal (§5.1)** — an active `local_only` persona blocks generation instead of being silently superseded by a shared row.
 5. **Side effects inherit the boundary** — niche edges are written `scope: "shared"` from shared output; persona embeddings are scope-gated by `assertSharedEmbeddingSource` (§6.2).

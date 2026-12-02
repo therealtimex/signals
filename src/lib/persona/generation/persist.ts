@@ -39,6 +39,8 @@ export function persistPersonaSynthesisRecord(
   input: PersistPersonaSynthesisInput,
   runner?: DbRunner,
 ): SerializedContactPersona {
+  // The most restrictive scope of the evidence (#593, option A); provenance from before it existed is shared.
+  const scope = input.bundle.provenance.scope ?? "shared";
   const sourceWindow = {
     promptVersion: PERSONA_PROMPT_VERSION,
     evidenceHash: input.bundle.provenance.evidenceHash,
@@ -49,6 +51,9 @@ export function persistPersonaSynthesisRecord(
     orgIds: input.bundle.provenance.orgIds,
     nicheSlugs: input.bundle.provenance.nicheSlugs,
     assembledAt: input.bundle.provenance.assembledAt,
+    // #593: the seen posts a citation refers to, and why the persona is private when it is.
+    ...(input.bundle.provenance.seenPosts?.length ? { seenPosts: input.bundle.provenance.seenPosts } : {}),
+    ...(scope === "local_only" ? { evidenceScope: "local_only" } : {}),
     ...input.sourceWindowExtras,
   };
 
@@ -63,7 +68,7 @@ export function persistPersonaSynthesisRecord(
       conversionTriggers: input.synthesis.conversionTriggers,
       engagementFormats: input.synthesis.engagementFormats,
       confidence: input.synthesis.confidence,
-      scope: "shared",
+      scope,
       model: input.qualifiedModel,
       sourceWindow,
       workflowRunId: input.workflowRunId,
@@ -85,6 +90,12 @@ export async function finishPersonaSynthesisPersistence(input: {
     persona,
     `persona:${input.workflowRunId}`,
   );
+
+  // Embeddings are shared-scope text only (v1): a persona private because of its evidence (#593)
+  // gets none, so nothing derived from a private seen post is embedded.
+  if (persona.scope === "local_only") {
+    return { nicheEdgesUpserted: nicheResult.edgesUpserted, embedded: false, embedErrors: [] };
+  }
 
   const timeoutMs = Math.max(0, input.embeddingTimeoutMs ?? DEFAULT_PERSONA_EMBED_TIMEOUT_MS);
   const controller = new AbortController();

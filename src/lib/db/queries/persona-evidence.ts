@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import {
@@ -17,11 +17,13 @@ import type { IdentityMetric } from "@/lib/db/types";
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { PersonaEvidenceError } from "@/lib/db/queries/persona-errors";
+import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
 
 export const MAX_EVIDENCE_CHARS = 24_000;
 export const MAX_PERSONA_CONTENT_ITEMS = 20;
 export const MAX_PERSONA_INTERACTIONS = 20;
 export const MAX_PERSONA_CONTENT_BODY_CHARS = 500;
+export const MAX_PERSONA_SEEN_POSTS = 10;
 
 export type PersonaEvidence = {
   contact: {
@@ -68,7 +70,23 @@ export type PersonaEvidence = {
     nicheType: string;
     weight: number | null;
   }>;
+  /**
+   * Posts seen on the contact (`log_seen_post`, #593), any scope. Present only when there is at
+   * least one, so a contact without seen posts keeps its evidence hash. `ref` is the citation the
+   * persona uses: "(seen post sp1)".
+   */
+  seenPosts?: Array<{
+    ref: string;
+    url: string;
+    excerpt: string;
+    seenAt: number;
+    platform: string | null;
+  }>;
 };
+
+export type PersonaScope = "shared" | "local_only";
+
+export type PersonaSeenPostSource = { ref: string; id: string; url: string; scope: PersonaScope };
 
 export type PersonaEvidenceProvenance = {
   identityIds: string[];
@@ -79,6 +97,14 @@ export type PersonaEvidenceProvenance = {
   nicheSlugs: string[];
   evidenceHash: string;
   assembledAt: number;
+  /**
+   * The scope the persona must be stored with: the most restrictive of its evidence (#593, option
+   * A). Only seen posts can be local_only, so it is "shared" unless a private seen post is used.
+   * Absent on provenance recorded before it existed; read it as "shared".
+   */
+  scope?: PersonaScope;
+  /** The seen posts the evidence includes, by citation ref. */
+  seenPosts?: PersonaSeenPostSource[];
 };
 
 export type PersonaEvidenceBundle = {
@@ -122,6 +148,13 @@ function trimEvidenceToBudget(evidence: PersonaEvidence): PersonaEvidence {
   }
   while (JSON.stringify(trimmed).length > MAX_EVIDENCE_CHARS && trimmed.interactions.length > 0) {
     trimmed.interactions.pop();
+  }
+  if (evidence.seenPosts) {
+    trimmed.seenPosts = [...evidence.seenPosts];
+    while (JSON.stringify(trimmed).length > MAX_EVIDENCE_CHARS && trimmed.seenPosts.length > 0) {
+      trimmed.seenPosts.pop();
+    }
+    if (trimmed.seenPosts.length === 0) delete trimmed.seenPosts;
   }
   return trimmed;
 }
@@ -216,7 +249,11 @@ function sharedInteractionCount(contactId: string): number {
     db
       .select({ value: count() })
       .from(interactions)
-      .where(and(eq(interactions.contactId, contactId), eq(interactions.scope, "shared")))
+      .where(and(
+        eq(interactions.contactId, contactId),
+        eq(interactions.scope, "shared"),
+        ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+      ))
       .get()?.value ?? 0
   );
 }
@@ -225,14 +262,31 @@ function assertEvidenceSufficiency(
   identityCount: number,
   contentCount: number,
   sharedInteractions: number,
+  seenPostCount: number,
 ): void {
-  if (identityCount >= 1 || contentCount >= 1 || sharedInteractions >= 3) return;
+  if (identityCount >= 1 || contentCount >= 1 || seenPostCount >= 1 || sharedInteractions >= 3) return;
   throw new PersonaEvidenceError(
-    "Insufficient evidence to generate a persona — connect a platform identity, sync public posts, or log shared interactions",
+    "Insufficient evidence to generate a persona — connect a platform identity, sync public posts, log a seen post, or log shared interactions",
   );
 }
 
-/** Allowlist projection for persona synthesis — shared-scope surfaces only. */
+/** The contact's seen posts, newest first, with their citation refs. */
+function seenPostsForContact(contactId: string) {
+  return db
+    .select()
+    .from(interactions)
+    .where(and(eq(interactions.contactId, contactId), eq(interactions.interactionType, SEEN_POST_INTERACTION_TYPE)))
+    .orderBy(desc(interactions.occurredAt), asc(sql`rowid`))
+    .limit(MAX_PERSONA_SEEN_POSTS)
+    .all()
+    .map((row, index) => ({ ref: `sp${index + 1}`, ...toSeenPost(row) }));
+}
+
+/**
+ * Allowlist projection for persona synthesis — shared-scope surfaces, plus the contact's seen posts
+ * of any scope (#593). A private (local_only) seen post makes the bundle, and so the persona,
+ * local_only: `provenance.scope`.
+ */
 export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundle {
   const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
   if (!contact) {
@@ -298,13 +352,18 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
   const interactionRows = db
     .select()
     .from(interactions)
-    .where(and(eq(interactions.contactId, contactId), eq(interactions.scope, "shared")))
+    .where(and(
+      eq(interactions.contactId, contactId),
+      eq(interactions.scope, "shared"),
+      ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+    ))
     .orderBy(desc(interactions.occurredAt))
     .limit(MAX_PERSONA_INTERACTIONS)
     .all();
+  const seenPostRows = seenPostsForContact(contactId);
 
   const sharedCount = sharedInteractionCount(contactId);
-  assertEvidenceSufficiency(identityRows.length, internalContent.length, sharedCount);
+  assertEvidenceSufficiency(identityRows.length, internalContent.length, sharedCount, seenPostRows.length);
 
   const orgRecord = primarySharedOrg(contactId);
   const nicheRows = sharedNichesForContact(contactId);
@@ -341,11 +400,26 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
       nicheType: row.nicheType,
       weight: row.weight,
     })),
+    ...(seenPostRows.length > 0
+      ? {
+          seenPosts: seenPostRows.map((row) => ({
+            ref: row.ref,
+            url: row.url,
+            excerpt: row.excerpt,
+            seenAt: row.seenAt,
+            platform: row.platform,
+          })),
+        }
+      : {}),
   };
 
   const trimmed = trimEvidenceToBudget(evidenceDraft);
   const trimmedContentIds = internalContent.slice(0, trimmed.content.length).map((row) => row.id);
   const trimmedInteractions = interactionRows.slice(0, trimmed.interactions.length);
+  const usedSeenPosts: PersonaSeenPostSource[] = seenPostRows
+    .slice(0, trimmed.seenPosts?.length ?? 0)
+    .map((row) => ({ ref: row.ref, id: row.id, url: row.url, scope: row.scope }));
+  const scope: PersonaScope = usedSeenPosts.some((post) => post.scope === "local_only") ? "local_only" : "shared";
 
   const interactionWindow =
     trimmedInteractions.length > 0
@@ -379,6 +453,8 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
       nicheSlugs: nicheRows.map((row) => row.slug),
       evidenceHash: hashPersonaEvidence(trimmed),
       assembledAt,
+      scope,
+      ...(usedSeenPosts.length > 0 ? { seenPosts: usedSeenPosts } : {}),
     },
   };
 }

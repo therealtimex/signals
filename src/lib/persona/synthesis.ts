@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const PERSONA_PROMPT_VERSION = 1;
+// 2: seen-post evidence and its citation rule (#593).
+export const PERSONA_PROMPT_VERSION = 2;
 
 export const personaSynthesisSchema = z.object({
   archetype: z.string().min(1).max(80),
@@ -18,6 +19,7 @@ export type PersonaSynthesisOutput = z.infer<typeof personaSynthesisSchema>;
 export const PERSONA_SYSTEM_PROMPT = `You are a GTM persona analyst for a social relationship graph product.
 Synthesize a contact persona ONLY from the evidence JSON provided by the user.
 Never invent employers, follower counts, interests, or behaviors not supported by the evidence.
+The evidence may include seenPosts: posts seen on the contact, each with a ref. When an interest or conversion trigger comes from a seen post, end it with that post's citation, for example "Agent tooling (seen post sp1)". Cite only refs present in seenPosts.
 
 Return ONLY a single JSON object with these fields:
 - archetype (string, max 80): short label like "Serial Consumer Tech Founder"

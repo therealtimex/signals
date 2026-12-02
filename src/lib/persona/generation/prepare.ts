@@ -25,6 +25,19 @@ function parseSourceWindow(raw: string | null | undefined): Record<string, unkno
   }
 }
 
+/**
+ * A local_only persona that generation made private because its evidence had a private seen post
+ * (#593). Generation may replace one with a newer persona of either scope. Any other local_only
+ * persona was scoped by hand (upsert_persona) and is never replaced by generation.
+ */
+export function isEvidenceScopedPersona(persona: { scope: string; sourceWindow: string | null }): boolean {
+  return persona.scope === "local_only" && parseSourceWindow(persona.sourceWindow).evidenceScope === "local_only";
+}
+
+export function generationMayReplace(persona: { scope: string; sourceWindow: string | null } | null): boolean {
+  return !persona || persona.scope !== "local_only" || isEvidenceScopedPersona(persona);
+}
+
 export function preparePersonaGeneration(
   contactId: string,
   opts?: { force?: boolean },
@@ -35,9 +48,9 @@ export function preparePersonaGeneration(
   }
 
   const activePersona = getActivePersona(contactId, { includeLocalOnly: true }) ?? null;
-  if (activePersona?.scope === "local_only") {
+  if (!generationMayReplace(activePersona)) {
     throw new PersonaScopeError(
-      "Cannot generate a shared persona while an active local_only persona exists — re-scope via upsert_persona first",
+      "Cannot generate a persona while an active local_only persona set by hand exists — re-scope via upsert_persona first",
     );
   }
 

@@ -1,3 +1,4 @@
+import { stripSeenPostCitations } from "@/lib/persona/citations";
 import {
   RELATIONSHIP_GOAL_LABELS,
   type RelationshipGoal,
@@ -44,7 +45,8 @@ const UNKNOWN_MARKER =
   /^(?:(?:unknown|unclear|unspecified|not specified|not available|n\/a|insufficient|indeterminate|not determinable|cannot be determined)\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
 
 function known(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
+  // A seen-post citation (#593) is the persona's provenance; tactic copy and drafts never carry it.
+  const trimmed = value ? stripSeenPostCitations(value) : undefined;
   return trimmed && !UNKNOWN_MARKER.test(trimmed) ? trimmed : null;
 }
 
