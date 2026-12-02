@@ -234,11 +234,17 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
     };
   }
   const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
+  // update_contact { relationshipGoalStatus } writes the contact's own goal, so the achieved fix is
+  // offered only when that goal is connect and not yet achieved; on another goal it would mark that
+  // one achieved (#610 review).
+  const fix = contact.relationshipGoal === "connect" && contact.relationshipGoalStatus !== "achieved"
+    ? `mark it with update_contact { relationshipGoalStatus: "achieved" }, or dispatch another goal.`
+    : "dispatch another goal.";
   return {
     code: "already_connected",
     contactId: contact.id,
     source: connection.source,
-    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: mark it with update_contact { relationshipGoalStatus: "achieved" }, or dispatch another goal.`,
+    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: ${fix}`,
   };
 }
 

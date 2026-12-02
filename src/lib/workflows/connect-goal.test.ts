@@ -223,6 +223,8 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       await ready();
       const contact = createDispatchContact("Connected Contact");
       projectOwnerConnectedTo(contact.id, "sync:linkedin");
+      // Set after the connection was seen, so the projection didn't already mark it achieved.
+      updateContact(contact.id, { relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
 
       const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
 
@@ -232,6 +234,40 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(error.message).toContain('update_contact { relationshipGoalStatus: "achieved" }');
       expect(state.rtxCalls).toHaveLength(0);
     });
+    // #610 review: the achieved fix writes the contact's own goal status, so it is offered only when
+    // that goal is connect; on another goal it would mark that goal achieved.
+    describe("already connected, on a contact whose goal is not connect", () => {
+      it("with another goal under way: only the set-or-clear fix, never the achieved one", async () => {
+        createContact({ name: "Owner", isSelf: true });
+        await ready();
+        const contact = createDispatchContact("Busy Connected");
+        updateContact(contact.id, { relationshipGoal: "follow_back", relationshipGoalStatus: "in_progress" });
+        projectOwnerConnectedTo(contact.id, "sync:linkedin");
+
+        const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        const preflight = (error.details as { preflight: Array<{ code: string; message: string }> }).preflight;
+        expect(preflight.map((reason) => reason.code)).toEqual(["contact_has_other_goal", "already_connected"]);
+        expect(error.message).not.toContain("relationshipGoalStatus: \"achieved\"");
+        expect(error.message).toContain('update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }');
+        expect(error.message).toContain("or clear it with update_contact { relationshipGoal: null }");
+        expect(preflight[1]!.message).toBe("Busy Connected is already a 1st-degree LinkedIn connection (seen by LinkedIn sync), so the connect goal is met: dispatch another goal.");
+      });
+
+      it("with no goal: no achieved fix either", async () => {
+        createContact({ name: "Owner", isSelf: true });
+        await ready();
+        const contact = createDispatchContact("Idle Connected");
+        projectOwnerConnectedTo(contact.id, "sync:linkedin");
+
+        const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        expect((error.details as { preflight: Array<{ code: string }> }).preflight.map((reason) => reason.code)).toEqual(["already_connected"]);
+        expect(error.message).not.toContain("relationshipGoalStatus: \"achieved\"");
+        expect(error.message).toContain("so the connect goal is met: dispatch another goal.");
+      });
+    });
+
     // #610 review (-o6Hp): a dispatch never replaces a goal the user chose; the goal write skipped
     // connect for a contact with another goal under way, so connection_accepted couldn't mark it.
     describe("connect on a contact with another goal", () => {
