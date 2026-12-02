@@ -1,4 +1,4 @@
-import { eq, and, desc, count, asc, sql, SQL, isNull } from "drizzle-orm";
+import { eq, and, desc, count, asc, sql, SQL, isNull, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { workflowRuns, workflowSteps } from "@/lib/db/schema";
@@ -10,6 +10,7 @@ import type {
   WorkflowRunWithSteps,
   PaginatedResult,
 } from "@/lib/db/types";
+import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
 
@@ -22,6 +23,12 @@ export function createWorkflowRun(
   return db.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get()!;
 }
 
+/**
+ * Update a run. A write that sets `status` applies only when the run's current status may change to
+ * it (`WORKFLOW_RUN_TRANSITIONS`); the check is part of the UPDATE, so a writer acting on a stale
+ * read cannot undo a newer outcome. A refused write changes nothing, logs a warning, and returns the
+ * run as it is, so the caller can see the status it kept. Writes without `status` always apply.
+ */
 export function updateWorkflowRun(
   id: string,
   data: Partial<
@@ -55,13 +62,30 @@ export function updateWorkflowRun(
     .get();
   if (!existing) return undefined;
 
-  runner
+  const changed = runner
     .update(workflowRuns)
     .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
-    .where(eq(workflowRuns.id, id))
+    .where(
+      data.status === undefined
+        ? eq(workflowRuns.id, id)
+        : and(
+            eq(workflowRuns.id, id),
+            inArray(workflowRuns.status, workflowRunStatusesThatMayBecome(data.status)),
+          ),
+    )
     .run();
 
-  return runner.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get();
+  const current = runner.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get();
+  if (changed.changes === 0 && current && data.status !== undefined) {
+    // The refused write's errors are logged, so a failure reported after the run finished
+    // (an execution catch after its final write, say) is not lost with the write.
+    console.warn(
+      `[workflows] Refused to change workflow run ${id} from ${current.status} to ${data.status}; ` +
+        "the run and its other fields are unchanged." +
+        (data.errors ? ` Refused errors: ${data.errors}` : ""),
+    );
+  }
+  return current;
 }
 
 export function getWorkflowRun(id: string): WorkflowRunWithSteps | undefined {

@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { db } from "@/lib/db/client";
 import {
   createWorkflowRun,
+  getWorkflowRun,
   listRunningTerminalAgentWorkflowRuns,
   listWorkflowRuns,
+  updateWorkflowRun,
 } from "@/lib/db/queries/workflows";
 
 describe("listWorkflowRuns", () => {
@@ -60,5 +63,119 @@ describe("listRunningTerminalAgentWorkflowRuns", () => {
     const runs = listRunningTerminalAgentWorkflowRuns();
     expect(runs).toHaveLength(1);
     expect(runs[0]?.config).toContain("cli-agent:workflow-1");
+  });
+});
+
+describe("updateWorkflowRun status changes", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const finishedAt = 1_800_000_000;
+  function run(status: "pending" | "running" | "paused" | "completed" | "failed" | "cancelled") {
+    return createWorkflowRun({
+      workflowType: "agent",
+      status,
+      trigger: "template",
+      config: JSON.stringify({ marker: "before" }),
+      result: JSON.stringify({ summary: "kept" }),
+      startedAt: finishedAt - 60,
+      completedAt: status === "pending" || status === "running" || status === "paused" ? null : finishedAt,
+    });
+  }
+
+  it("refuses to restart a completed run and leaves every field as it was", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const completed = run("completed");
+    const before = getWorkflowRun(completed.id)!;
+
+    const returned = updateWorkflowRun(completed.id, {
+      status: "running",
+      startedAt: finishedAt + 600,
+      completedAt: null,
+      config: JSON.stringify({ marker: "after" }),
+    });
+
+    const after = getWorkflowRun(completed.id)!;
+    expect(after.status).toBe("completed");
+    expect(after.completedAt).toBe(finishedAt);
+    expect(after.startedAt).toBe(before.startedAt);
+    expect(after.config).toBe(before.config);
+    expect(after.updatedAt).toBe(before.updatedAt);
+    expect(returned?.status).toBe("completed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`from completed to running`));
+  });
+
+  it.each([
+    ["failed", "running"],
+    ["cancelled", "running"],
+    ["completed", "pending"],
+    ["completed", "failed"],
+    ["cancelled", "completed"],
+    ["failed", "cancelled"],
+    ["pending", "paused"],
+    ["completed", "paused"],
+    ["failed", "paused"],
+    ["cancelled", "paused"],
+  ] as const)("refuses %s → %s", (from, to) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const existing = run(from);
+    expect(updateWorkflowRun(existing.id, { status: to })?.status).toBe(from);
+    expect(getWorkflowRun(existing.id)!.status).toBe(from);
+  });
+
+  it.each([
+    ["pending", "running"],
+    ["pending", "failed"],
+    ["running", "completed"],
+    ["running", "failed"],
+    ["running", "running"],
+    ["failed", "completed"],
+    ["failed", "failed"],
+    ["completed", "completed"],
+    ["running", "paused"],
+    ["paused", "paused"],
+    ["paused", "running"],
+    ["paused", "completed"],
+    ["paused", "failed"],
+    ["paused", "cancelled"],
+  ] as const)("applies %s → %s with the rest of the update", (from, to) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const existing = run(from);
+    const updated = updateWorkflowRun(existing.id, { status: to, result: JSON.stringify({ summary: "new" }) });
+    expect(updated?.status).toBe(to);
+    expect(updated?.result).toBe(JSON.stringify({ summary: "new" }));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("names the refused write's errors in the warning, so a late failure is not lost", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const completed = run("completed");
+    updateWorkflowRun(completed.id, {
+      status: "failed",
+      errors: JSON.stringify(["Pipeline execution failed: drain job exploded"]),
+    });
+    expect(getWorkflowRun(completed.id)!.status).toBe("completed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Refused errors:"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("drain job exploded"));
+  });
+
+  it("applies a write without a status to a finished run", () => {
+    const completed = run("completed");
+    const updated = updateWorkflowRun(completed.id, { config: JSON.stringify({ marker: "after" }) });
+    expect(updated?.status).toBe("completed");
+    expect(updated?.config).toBe(JSON.stringify({ marker: "after" }));
+  });
+
+  it("refuses inside a transaction too, on the transaction's own view of the run", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failed = run("failed");
+    const inside = db.transaction((tx) => updateWorkflowRun(failed.id, { status: "running" }, tx));
+    expect(inside?.status).toBe("failed");
+    expect(getWorkflowRun(failed.id)!.status).toBe("failed");
+  });
+
+  it("returns undefined for a run that does not exist", () => {
+    expect(updateWorkflowRun("no-such-run", { status: "running" })).toBeUndefined();
   });
 });
