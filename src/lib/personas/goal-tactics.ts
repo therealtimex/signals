@@ -41,7 +41,7 @@ export interface GoalTactic {
 // A fixed list of the ways a persona value says its evidence is missing. "none" must not run on
 // into a hyphenated word, so a real tone like "None-too-formal" survives.
 const UNKNOWN_MARKER =
-  /^(?:(?:unknown|unclear|unspecified|not specified|not available|n\/a|insufficient|indeterminate|not determinable|cannot be determined)\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
+  /^(?:(?:unknown|unclear|unspecified|undetermined|undefined|not specified|not available|not provided|n\/a|insufficient|indeterminate|not determinable|cannot be determined|unable to determine|(?:not enough|no|limited) (?:information|data))\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
 
 function known(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
