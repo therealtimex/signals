@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { ensureNicheByName, getNicheBySlug } from "@/lib/db/queries/niches";
+import { getActivePersona } from "@/lib/db/queries/personas";
 import type { ContactPersona } from "@/lib/db/types";
 
 export const PERSONA_INTEREST_BACKFILL_SOURCE = "backfill:persona-interests";
@@ -49,6 +50,21 @@ function existingBelongsToNicheEdge(contactId: string, nicheId: string) {
     .get();
 }
 
+function isPersonaProjectionSource(source: string | null): boolean {
+  return source != null && (source.startsWith("persona:") || source === PERSONA_INTEREST_BACKFILL_SOURCE);
+}
+
+/**
+ * Whether another contact's local_only edge keeps the niche private. A persona projection scopes a
+ * shared persona's edge local_only while the niche is (#610 review), so such an edge holds the niche
+ * privately only while that contact's active persona is private too; any other local_only edge does.
+ */
+function holdsNichePrivately(edge: { srcType: string; srcId: string; scope: string; source: string | null }): boolean {
+  if (edge.scope !== "local_only") return false;
+  if (edge.srcType !== "contact" || !isPersonaProjectionSource(edge.source)) return true;
+  return getActivePersona(edge.srcId, { includeLocalOnly: true })?.scope !== "shared";
+}
+
 /**
  * A local_only niche a persona projection created (#593) may follow a shared persona back to
  * shared only when this contact held it through such a projection, and no other contact holds it
@@ -74,11 +90,15 @@ function mayPromotePrivateNiche(
     .all();
   const isThisContact = (edge: { srcType: string; srcId: string }) => edge.srcType === "contact" && edge.srcId === contactId;
   const heldHere = edges.some((edge) => isThisContact(edge) && isProjectionOwnedEdgeSource(edge.source, source));
-  const heldPrivatelyElsewhere = edges.some((edge) => !isThisContact(edge) && edge.scope === "local_only");
+  const heldPrivatelyElsewhere = edges.some((edge) => !isThisContact(edge) && holdsNichePrivately(edge));
   return heldHere && !heldPrivatelyElsewhere;
 }
 
-/** Project persona interests into niche membership edges (additive only; inherits persona scope). */
+/**
+ * Project persona interests into niche membership edges (additive only). An edge inherits the
+ * persona's scope, and is local_only whenever its niche stays local_only, so no shared query lists
+ * this contact as a member of a private niche (#610 review).
+ */
 export function projectPersonaInterestsToNiches(
   persona: ContactPersona,
   source: string,
@@ -117,6 +137,8 @@ export function projectPersonaInterestsToNiches(
       niche = { ...niche, scope: "shared" };
     }
 
+    const edgeScope = niche.scope === "local_only" ? "local_only" : scope;
+
     const existingEdge = existingBelongsToNicheEdge(persona.contactId, niche.id);
     const preserveIndependentSource =
       existingEdge != null &&
@@ -129,7 +151,7 @@ export function projectPersonaInterestsToNiches(
       dstId: niche.id,
       edgeType: "belongs_to_niche",
       weight: preserveIndependentSource ? undefined : (persona.confidence ?? undefined),
-      scope: preserveIndependentSource ? undefined : scope,
+      scope: preserveIndependentSource ? undefined : edgeScope,
       source: preserveIndependentSource ? undefined : source,
     });
     edgesUpserted++;

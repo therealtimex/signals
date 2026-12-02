@@ -14,9 +14,9 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { PersonaScopeError } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { createPersonaJob, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
-import { ensureNicheByName } from "@/lib/db/queries/niches";
+import { countNicheMembers, ensureNicheByName } from "@/lib/db/queries/niches";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
-import { assembleAgentGrounding } from "@/lib/db/queries/simulations";
+import { assembleAgentGrounding, resolvePopulationContactIds } from "@/lib/db/queries/simulations";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { runPersonaRefreshSweep } from "@/lib/db/persona-refresh-sweep";
 import { contactPersonas, embeddings, graphEdges, interactions, niches } from "@/lib/db/schema";
@@ -500,6 +500,19 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       const edgeScope = (contactId: string) => db.select({ scope: graphEdges.scope, dstId: graphEdges.dstId }).from(graphEdges)
         .innerJoin(niches, eq(niches.id, graphEdges.dstId))
         .where(and(eq(graphEdges.srcId, contactId), eq(graphEdges.edgeType, "belongs_to_niche"), eq(niches.name, "Agent tooling"))).get()?.scope;
+      // #610 review: every shared reader of niche membership that filters on the edge's scope alone.
+      async function sharedMembership(contactId: string) {
+        const nicheId = db.select({ id: niches.id }).from(niches).where(eq(niches.name, "Agent tooling")).get()!.id;
+        const fromContact = await invokeAgentTool("query_graph", { nodeType: "contact", nodeId: contactId }) as { edges: Array<{ dstId: string }> };
+        const intoNiche = await invokeAgentTool("query_graph", { nodeType: "niche", nodeId: nicheId }) as { edges: Array<{ srcId: string }> };
+        return {
+          contactEdges: fromContact.edges.filter((edge) => edge.dstId === nicheId).length,
+          nicheMembers: intoNiche.edges.filter((edge) => edge.srcId === contactId).length,
+          population: resolvePopulationContactIds({ nicheIds: [nicheId] }).includes(contactId),
+          memberCount: countNicheMembers(nicheId),
+        };
+      }
+      const notShared = { contactEdges: 0, nicheMembers: 0, population: false, memberCount: 0 };
 
       it("when the other contact's persona was always shared", async () => {
         const { contact: privateContact } = await privatePersona();
@@ -510,6 +523,8 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         expect(shared.scope).toBe("shared");
         expect(nicheScopes()["Agent tooling"]).toBe("local_only");
         expect(edgeScope(privateContact.id)).toBe("local_only");
+        expect(edgeScope(other.id)).toBe("local_only");
+        expect(await sharedMembership(other.id)).toEqual(notShared);
       });
 
       it("when the other contact's persona goes back to shared from private", async () => {
@@ -524,6 +539,8 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         expect(shared.scope).toBe("shared");
         expect(nicheScopes()["Agent tooling"]).toBe("local_only");
         expect(edgeScope(privateContact.id)).toBe("local_only");
+        expect(edgeScope(other.id)).toBe("local_only");
+        expect(await sharedMembership(other.id)).toEqual(notShared);
       });
 
       it("and promotes it once no other contact holds it privately", async () => {
@@ -532,9 +549,28 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
         db.delete(interactions).where(eq(interactions.contactId, contact.id)).run();
 
+        expect(edgeScope(other.id)).toBe("local_only");
+
         await generate(contact.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
 
+        // The other contact's edge was local_only only because the niche was: it doesn't hold it.
         expect(nicheScopes()["Agent tooling"]).toBe("shared");
+        expect(edgeScope(contact.id)).toBe("shared");
+        expect(edgeScope(other.id)).toBe("local_only");
+        await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
+        expect(edgeScope(other.id)).toBe("shared");
+        expect((await sharedMembership(other.id)).population).toBe(true);
+      });
+
+      it("nor lists a shared persona's contact in a niche made private by hand", async () => {
+        ensureNicheByName("Agent tooling", { source: "agent", nicheType: "interest", scope: "local_only" });
+        const other = seedContact("Kim Other");
+
+        await generate(other.id, { ...plainSynthesis, interests: ["devtools", "Agent tooling"] });
+
+        expect(nicheScopes()["Agent tooling"]).toBe("local_only");
+        expect(edgeScope(other.id)).toBe("local_only");
+        expect(await sharedMembership(other.id)).toEqual(notShared);
       });
     });
 
