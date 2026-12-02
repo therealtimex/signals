@@ -60,7 +60,8 @@ export async function POST(
       if (typeof details?.reason === "string") {
         return NextResponse.json({ error: error.message, errorCode: details.reason, details: error.details }, { status });
       }
-      return NextResponse.json({ error: error.message }, { status });
+      // Any other refusal gets its lower-cased code, as the objectives routes give it.
+      return NextResponse.json({ error: error.message, errorCode: error.code.toLowerCase() }, { status });
     }
     const message = error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

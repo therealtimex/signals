@@ -55,6 +55,19 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic error statuses", () => {
     expect(result.body.error).toBe(`${code} from the dispatch`);
   });
 
+  // #610 review: objectives gives every AgentToolError an errorCode; this route gave one only to
+  // a refusal with a reason.
+  it.each<AgentToolErrorCode>(["STORE_BUSY", "STORE_CONFLICT", "CONFLICT", "VALIDATION_ERROR", "EXECUTION_ERROR"])(
+    "answers %s without a reason with its lower-cased code as errorCode",
+    async (code) => {
+      state.error = new AgentToolError(code, `${code} from the dispatch`);
+
+      const result = await dispatch(contactId);
+
+      expect(result.body).toEqual({ error: `${code} from the dispatch`, errorCode: code.toLowerCase() });
+    },
+  );
+
   it("keeps the preflight 409 with its errorCode and reasons", async () => {
     const preflight = [{ code: "no_approved_voice_profile", draftVoiceProfiles: [], message: "No approved voice profile" }];
     state.error = new AgentToolError("CONFLICT", "No approved voice profile", {
