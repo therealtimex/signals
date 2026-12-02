@@ -264,7 +264,7 @@ function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason 
     contactId: contact.id,
     relationshipGoal: goal,
     relationshipGoalStatus: status,
-    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal under way or achieved: to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, then dispatch again.`,
+    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal under way or achieved: to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, or clear it with update_contact { relationshipGoal: null }, then dispatch again.`,
   };
 }
 

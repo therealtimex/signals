@@ -256,6 +256,22 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
         },
       );
 
+      // core-verify r38 R3 / lead call 1: the refusal offers clearing the goal too, and that works.
+      it("offers clearing the goal, after which the connect dispatch records connect", async () => {
+        await ready();
+        const contact = createDispatchContact("Cleared Contact");
+        updateContact(contact.id, { relationshipGoal: "follow_back", relationshipGoalStatus: "in_progress" });
+
+        const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+        expect(error.message).toContain("or clear it with update_contact { relationshipGoal: null }");
+
+        await invokeAgentTool("update_contact", { contactId: contact.id, relationshipGoal: null });
+        await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+        expect(state.rtxCalls).toHaveLength(1);
+        expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+      });
+
       it("still dispatches, and records connect, when the other goal is not started", async () => {
         await ready();
         const contact = createDispatchContact("Idle Contact");
