@@ -266,7 +266,7 @@ export function buildContactNurtureBriefSection(input: {
         : "N3. Observe only: inspect the contact's live social stream for milestone achievements. Read, never interact.",
     nurture.autoAchieveOnMilestone
       ? isLinkedIn
-        ? "    Auto-achieve is ON: If contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone. For a connect goal, a connection request the contact accepted is logged with log_interaction({ contactId, interactionType: \"connection_accepted\" }), which marks the goal achieved."
+        ? "    Auto-achieve is ON: For a connect goal, only a connection request the contact accepted counts: log it with log_interaction({ contactId, interactionType: \"connection_accepted\" }), which marks the goal achieved; following or reposting is not evidence for connect. For other goals, if contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
         : "    Auto-achieve is ON: If contact is now following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
       : "    Auto-achieve is OFF: Log observed milestone in thread for operator review.",
     "N4. Touchpoint proposals — emit one writing intent per contact and follow the shared writing-intent contract below. Do not draft prose from these instructions:",

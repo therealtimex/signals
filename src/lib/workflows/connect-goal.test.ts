@@ -265,4 +265,20 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     expect(brief("linkedin")).toContain("connection-request note");
     expect(brief("x")).toContain("- connect (Connect): LinkedIn-only");
   });
+
+  // #610 review: following or reposting is a milestone for other goals, never for connect.
+  it("auto-achieve marks connect achieved only on an accepted connection", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-connect",
+      config: buildContactNurtureTemplateConfig({ targetId: "tgt_linkedin", relationshipGoalFilter: "connect", autoAchieveOnMilestone: true }),
+      signalsBaseUrl: "http://127.0.0.1:3000",
+      platformTarget: { id: "tgt_linkedin", platform: "linkedin", name: "Owner", handle: "owner" },
+    });
+    const rule = brief.split("\n").find((line) => line.includes("Auto-achieve is ON"))!;
+
+    expect(rule).toContain("For a connect goal, only a connection request the contact accepted counts");
+    expect(rule).toContain("following or reposting is not evidence for connect");
+    expect(rule.indexOf("For other goals")).toBeLessThan(rule.indexOf("following the acting profile"));
+    expect(rule.indexOf("For other goals")).toBeGreaterThan(rule.indexOf("For a connect goal"));
+  });
 });
