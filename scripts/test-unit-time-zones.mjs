@@ -6,8 +6,13 @@
  * and fails for anyone east or west of it. This runs the same unit tests again in a zone ahead of
  * UTC without DST (Asia/Ho_Chi_Minh, UTC+7) and one behind it with DST (America/Los_Angeles).
  *
- *   npm run test:time-zones                        # both zones
- *   npm run test:time-zones -- Europe/Berlin src/lib/db   # other zones; other args go to Vitest
+ *   npm run test:time-zones                                        # both zones
+ *   npm run test:time-zones -- --zones Europe/Berlin,Japan src/lib/db   # other zones
+ *   npm run test:time-zones -- -t "America/Los_Angeles"            # both zones, a Vitest filter
+ *
+ * Zones come only from a `--zones` list (comma-separated, or `--zones=a,b`) given first, optionally
+ * followed by `--`. Every other argument goes to Vitest untouched, so a Vitest value that looks like a
+ * zone stays a Vitest value.
  *
  * Every zone is checked before anything runs; an unknown one stops the run with exit code 2. Every
  * zone then runs even when an earlier one fails; the exit code is 1 when any failed.
@@ -16,11 +21,26 @@ import { spawnSync } from "node:child_process";
 
 const DEFAULT_ZONES = ["Asia/Ho_Chi_Minh", "America/Los_Angeles"];
 
-const args = process.argv.slice(2);
-// IANA names start with a capital (America/Los_Angeles); Vitest paths and flags do not (src/lib, -t).
-const isZone = (arg) => arg === "UTC" || /^[A-Z][A-Za-z]+\/[A-Za-z0-9_/+-]+$/.test(arg);
-const zones = args.filter(isZone);
-const vitestArgs = args.filter((arg) => !zones.includes(arg));
+function usage(problem) {
+  console.error(`${problem}\nUsage: test-unit-time-zones.mjs [--zones <zone>[,<zone>...] [--]] [vitest args...]\nNo tests ran.`);
+  process.exit(2);
+}
+
+/** The zones to run and the arguments for Vitest, from a leading --zones list only. */
+function parseArgs(args) {
+  const first = args[0] ?? "";
+  if (first !== "--zones" && !first.startsWith("--zones=")) {
+    if (args.some((arg) => arg === "--zones" || arg.startsWith("--zones="))) usage("--zones must come first.");
+    return { zones: DEFAULT_ZONES, vitestArgs: args };
+  }
+  const list = first === "--zones" ? args[1] : first.slice("--zones=".length);
+  const rest = args.slice(first === "--zones" ? 2 : 1);
+  const zones = (list ?? "").split(",").map((zone) => zone.trim()).filter(Boolean);
+  if (!zones.length || list.startsWith("-")) usage("--zones needs a comma-separated list of time zones.");
+  return { zones, vitestArgs: rest[0] === "--" ? rest.slice(1) : rest };
+}
+
+const { zones, vitestArgs } = parseArgs(process.argv.slice(2));
 
 /** Offset from UTC in minutes for one January and one July instant, as the zone sees them. */
 function offsets(zone) {
@@ -51,8 +71,7 @@ function zoneProblem(zone) {
   return resolved === expected ? null : `TZ=${zone}: Node resolves it to "${resolved}" (${seen}), not ${expected}.`;
 }
 
-const runZones = zones.length ? zones : DEFAULT_ZONES;
-const problems = runZones.map(zoneProblem).filter(Boolean);
+const problems = zones.map(zoneProblem).filter(Boolean);
 if (problems.length) {
   for (const problem of problems) console.error(problem);
   console.error("No tests ran.");
@@ -60,7 +79,7 @@ if (problems.length) {
 }
 
 const results = [];
-for (const zone of runZones) {
+for (const zone of zones) {
   const seen = offsets(zone);
   console.log(`\n=== unit tests with TZ=${zone} (UTC offset Jan/Jul, resolved zone: ${seen})`);
   const started = Date.now();

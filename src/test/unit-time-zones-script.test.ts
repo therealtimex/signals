@@ -35,10 +35,10 @@ function runScript(args: string[]) {
 }
 
 describe.skipIf(process.platform === "win32")("test:time-zones zone check", () => {
-  it.each(["Etc/Unknown", "America/Nowhere"])(
+  it.each(["Etc/Unknown", "Factory", "America/Nowhere"])(
     "refuses %s before any test runs, instead of running in UTC",
     (zone) => {
-      const { status, stderr, runs } = runScript([zone]);
+      const { status, stderr, runs } = runScript(["--zones", zone]);
       expect(runs).toEqual([]);
       expect(status).toBe(2);
       expect(stderr).toContain(zone);
@@ -47,14 +47,55 @@ describe.skipIf(process.platform === "win32")("test:time-zones zone check", () =
   );
 
   it("refuses the whole run when one of several zones is unknown", () => {
-    const { status, runs } = runScript(["America/Los_Angeles", "Etc/Unknown"]);
+    const { status, runs } = runScript(["--zones", "America/Los_Angeles,Etc/Unknown"]);
     expect(runs).toEqual([]);
     expect(status).toBe(2);
   });
 
   it("runs a known zone with TZ set to it", () => {
-    const { status, runs } = runScript(["America/Los_Angeles"]);
+    const { status, runs } = runScript(["--zones", "America/Los_Angeles"]);
     expect(status).toBe(0);
     expect(runs).toEqual([{ tz: "America/Los_Angeles", args: ["vitest", "run", "--project", "unit"] }]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("test:time-zones arguments", () => {
+  const unit = ["vitest", "run", "--project", "unit"];
+
+  it("runs zone names without a region, and with a posix/ prefix", () => {
+    const { status, runs } = runScript(["--zones", "CET,Japan,posix/America/New_York"]);
+    expect(status).toBe(0);
+    expect(runs).toEqual([
+      { tz: "CET", args: unit },
+      { tz: "Japan", args: unit },
+      { tz: "posix/America/New_York", args: unit },
+    ]);
+  });
+
+  it("passes a Vitest value that looks like a zone to Vitest, in the default zones", () => {
+    const { status, runs } = runScript(["-t", "America/Los_Angeles", "src/lib/db"]);
+    expect(status).toBe(0);
+    expect(runs).toEqual([
+      { tz: "Asia/Ho_Chi_Minh", args: [...unit, "-t", "America/Los_Angeles", "src/lib/db"] },
+      { tz: "America/Los_Angeles", args: [...unit, "-t", "America/Los_Angeles", "src/lib/db"] },
+    ]);
+  });
+
+  it("takes --zones=<list> and a -- before the Vitest arguments", () => {
+    const { status, runs } = runScript(["--zones=Asia/Tokyo", "--", "-t", "Europe/Berlin"]);
+    expect(status).toBe(0);
+    expect(runs).toEqual([{ tz: "Asia/Tokyo", args: [...unit, "-t", "Europe/Berlin"] }]);
+  });
+
+  it.each([
+    [["--zones"]],
+    [["--zones", "-t", "x"]],
+    [["--zones="]],
+    [["src/lib/db", "--zones", "Asia/Tokyo"]],
+  ])("refuses %j before any test runs", (args) => {
+    const { status, stderr, runs } = runScript(args);
+    expect(runs).toEqual([]);
+    expect(status).toBe(2);
+    expect(stderr).toContain("No tests ran.");
   });
 });
