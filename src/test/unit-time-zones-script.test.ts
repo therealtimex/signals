@@ -92,6 +92,8 @@ describe.skipIf(process.platform === "win32")("test:time-zones arguments", () =>
     [["--zones", "-t", "x"]],
     [["--zones="]],
     [["src/lib/db", "--zones", "Asia/Tokyo"]],
+    [["--zones", "Asia/Tokyo", "--zones", "Japan"]],
+    [["--zones", "Asia/Tokyo", "--", "--zones=Japan"]],
   ])("refuses %j before any test runs", (args) => {
     const { status, stderr, runs } = runScript(args);
     expect(runs).toEqual([]);

@@ -28,15 +28,18 @@ function usage(problem) {
 
 /** The zones to run and the arguments for Vitest, from a leading --zones list only. */
 function parseArgs(args) {
+  const isZonesFlag = (arg) => arg === "--zones" || arg.startsWith("--zones=");
   const first = args[0] ?? "";
-  if (first !== "--zones" && !first.startsWith("--zones=")) {
-    if (args.some((arg) => arg === "--zones" || arg.startsWith("--zones="))) usage("--zones must come first.");
+  if (!isZonesFlag(first)) {
+    if (args.some(isZonesFlag)) usage("--zones must come first.");
     return { zones: DEFAULT_ZONES, vitestArgs: args };
   }
   const list = first === "--zones" ? args[1] : first.slice("--zones=".length);
   const rest = args.slice(first === "--zones" ? 2 : 1);
   const zones = (list ?? "").split(",").map((zone) => zone.trim()).filter(Boolean);
   if (!zones.length || list.startsWith("-")) usage("--zones needs a comma-separated list of time zones.");
+  // Vitest has no --zones option, so a second one is a mistake wherever it is, even after --.
+  if (rest.some(isZonesFlag)) usage("Give --zones once, as the first argument, with every zone in its list.");
   return { zones, vitestArgs: rest[0] === "--" ? rest.slice(1) : rest };
 }
 
