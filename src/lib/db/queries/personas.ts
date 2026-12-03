@@ -191,8 +191,10 @@ function upsertPersonaWithRunner(
 
   if (inheritsPrivateText) {
     if (merged.scope === "shared") {
+      // As generationMayReplace (persona/generation/prepare.ts) decides: generation replaces any
+      // shared persona, or a local_only one that generation made private, never one scoped by hand.
       throw new PersonaPrivateTextError(input.contactId, active.id, {
-        generationReplaces: parseWindow(active.sourceWindow).evidenceScope === "local_only" && active.scope === "local_only",
+        generationReplaces: active.scope !== "local_only" || parseWindow(active.sourceWindow).evidenceScope === "local_only",
       });
     }
     merged.sourceWindow = { ...merged.sourceWindow, [PRIVATE_EVIDENCE_TEXT_KEY]: true };
