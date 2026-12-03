@@ -446,7 +446,7 @@ export function devLauncherDir() {
 }
 
 /** The env the launcher pins on every Dev app (ADR-541-5). Agents never choose these. */
-export function devAppEnv({ slot, worktree, port, dataDir, nodeBinDir = dirname(process.execPath), path = process.env.PATH || "" }) {
+export function devAppEnv({ slot, worktree, port, dataDir, baseUrl = DEV_HOST_BASE_URL, nodeBinDir = dirname(process.execPath), path = process.env.PATH || "" }) {
   return {
     SIGNALS_INSTANCE: "dev",
     SIGNALS_SCHEDULER_ENABLED: "0",
@@ -455,12 +455,12 @@ export function devAppEnv({ slot, worktree, port, dataDir, nodeBinDir = dirname(
     SIGNALS_DEV_WORKTREE: worktree,
     PORT: String(port),
     HOSTNAME: "127.0.0.1",
-    REALTIMEX_BASE_URL: DEV_HOST_BASE_URL,
+    REALTIMEX_BASE_URL: baseUrl,
     PATH: `${nodeBinDir}${delimiter}${path}`,
   };
 }
 
-export function buildDevCreateCliArgs({ slot, worktree, port, dataDir, tags }) {
+export function buildDevCreateCliArgs({ slot, worktree, port, dataDir, tags, baseUrl = DEV_HOST_BASE_URL }) {
   return [
     "create-local-app",
     "--display-name",
@@ -472,7 +472,7 @@ export function buildDevCreateCliArgs({ slot, worktree, port, dataDir, tags }) {
     "--source-path",
     devLauncherDir(),
     "--env",
-    JSON.stringify(devAppEnv({ slot, worktree, port, dataDir })),
+    JSON.stringify(devAppEnv({ slot, worktree, port, dataDir, baseUrl })),
     "--home-url",
     `http://localhost:${port}/dashboard`,
     "--tags",

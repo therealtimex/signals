@@ -334,6 +334,17 @@ object, and exits 0 only when `ok` is true. Exercise the scenario at the `port` 
 that `up` prints. On failure, act on `errorCode` and run the `next` it prints; do not provision,
 edit, or delete apps by hand around it.
 
+When testing an unmerged host change, use this checkout's updated launcher with
+`--host-worktree <host worktree> --rtxtest-cli <rtx-test-runner/scripts/bin/rtxtest>`.
+Select that host's loop in `RTXTEST_LOOP_COMMS` first. It requires RTXTest's normal
+ownership proof for an already running isolated Electron renderer, derives the matching
+private database and server URL, and refuses canonical/packaged hosts and changed runtime
+generations. Pass the same options to status, down and remove. It never changes the canonical
+launcher configuration; a checkout's receipt stays bound to its original host. Permission
+dialogs remain the owner's to answer. Global prune is unavailable with these options.
+If a verified restart allocates different host ports, `up` refuses stale app configuration;
+use its `remove` command on the same verified private profile, then create the fixture again.
+
 - **Slow first start.** `up` waits up to 600 s for a new slot, whose first start is a cold `next dev`
   compile, and 240 s for a reused one; `--timeout-ms` overrides both. A `HEALTH_TIMEOUT` with the app
   running usually means it is still compiling. Rerun `up` as its `next` says: it reuses the app and
