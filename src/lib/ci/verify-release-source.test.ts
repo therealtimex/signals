@@ -165,22 +165,34 @@ describe("verify-release-source: source gate", () => {
   });
 
   describe("tag mode", () => {
-    it("passes for a tag on a main commit that passes the same rule", () => {
-      const { attempt, calls, lines } = source({ compare: { status: "identical" } }, "refs/tags/v0.2.28");
+    const TAGGED = `${OTHER}\trefs/tags/v0.2.28\n${SHA}\trefs/tags/v0.2.28^{}`;
+
+    it("passes for a tag that names a main commit passing the same rule", () => {
+      const { attempt, calls, lines } = source({ compare: { status: "identical" }, lsRemote: TAGGED }, "refs/tags/v0.2.28");
       expect(attempt().pr).toBe(632);
+      expect(calls).toContain("git ls-remote origin refs/tags/v0.2.28 refs/tags/v0.2.28^{}");
       expect(calls).toContain(`gh api -H Accept: application/vnd.github+json repos/${REPO}/compare/${SHA}...main`);
       expect(lines[1]).toContain("is on main (compare identical)");
     });
 
+    it.each([
+      ["another commit", `${OTHER}\trefs/tags/v0.2.28`, /names c+, not a+/],
+      ["nothing", "", /names nothing \(absent\), not a+/],
+    ])("fails when the tag names %s on origin", (_label, lsRemote, message) => {
+      const { attempt, calls } = source({ lsRemote }, "refs/tags/v0.2.28");
+      expect(attempt).toThrow(message);
+      expect(calls.some((c) => c.includes("/pulls"))).toBe(false);
+    });
+
     it.each([["behind"], ["diverged"], [undefined]])("fails for a tagged commit not on main (compare %s)", (status) => {
-      const { attempt, calls } = source({ compare: { status } }, "refs/tags/v0.2.28");
+      const { attempt, calls } = source({ compare: { status }, lsRemote: TAGGED }, "refs/tags/v0.2.28");
       expect(attempt).toThrow(/is not on main/);
       expect(calls.some((c) => c.includes("/pulls"))).toBe(false);
     });
 
     it("applies the PR, tree and checks rule to the tagged commit", () => {
-      expect(source({ pulls: [] }, "refs/tags/v0.2.28").attempt).toThrow(/expected exactly 1 PR, got 0/);
-      expect(source({ trees: { [SHA]: TREE, [HEAD]: OTHER_TREE } }, "refs/tags/v0.2.28").attempt).toThrow(/differs/);
+      expect(source({ pulls: [], lsRemote: TAGGED }, "refs/tags/v0.2.28").attempt).toThrow(/expected exactly 1 PR, got 0/);
+      expect(source({ trees: { [SHA]: TREE, [HEAD]: OTHER_TREE }, lsRemote: TAGGED }, "refs/tags/v0.2.28").attempt).toThrow(/differs/);
     });
   });
 });

@@ -8,7 +8,7 @@
  * source: SHA must be the merge commit of exactly one PR merged into main, its tree must equal the
  *   PR's head tree (the head CI checked), and every check run on that head must be completed with
  *   success, skipped or neutral (at least one; total_count must equal the runs read). A tag ref
- *   (refs/tags/v*) must also point at a commit on main, which then passes the same rule.
+ *   (refs/tags/v*) must name SHA on origin, and SHA must be on main and pass the same rule.
  * tag: before publication the remote tag must be absent or peel to SHA; after it, it must exist
  *   and peel to SHA.
  *
@@ -132,7 +132,11 @@ export function verifySource({ repo, sha, ref, requireHead: head = false, run = 
   if (head) requireHead(run, sha, log);
 
   if (tagMode) {
-    // The tagged commit must be on main: main is ahead of it or the same commit.
+    // The pushed tag must name this commit on origin, and that commit must be on main: main is
+    // ahead of it or the same commit.
+    const tagName = ref.slice("refs/tags/".length);
+    const target = peeledTagTarget(exec(run, "git", ["ls-remote", "origin", ref, `${ref}^{}`]), tagName);
+    if (target !== sha) fail(`tag ${ref} on origin names ${target ?? "nothing (absent)"}, not ${sha}`);
     const cmp = ghJson(run, `repos/${repo}/compare/${sha}...main`);
     const status = cmp?.status;
     if (status !== "ahead" && status !== "identical") fail(`tag ${ref}: ${sha} is not on main (compare status ${JSON.stringify(status)})`);
