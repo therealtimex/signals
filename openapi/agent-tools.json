@@ -164,6 +164,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -647,6 +648,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -813,6 +815,7 @@
                             ],
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -1670,6 +1673,7 @@
                             "type": "string",
                             "enum": [
                               "follow_back",
+                              "connect",
                               "repost_amplification",
                               "mutual_engagement",
                               "warm_conversation",
@@ -4220,13 +4224,14 @@
                               "quote",
                               "bookmark",
                               "restack",
+                              "connection_accepted",
                               "view",
                               "impression",
                               "click",
                               "open",
                               "note"
                             ],
-                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack. Passive: view, impression, click, open. Manual: note."
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post."
                           },
                           "occurredAt": {
                             "type": "number"
@@ -4274,6 +4279,52 @@
                         "required": [
                           "contactId",
                           "interactionType"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "log_seen_post"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contactId": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "description": "The post's permalink."
+                          },
+                          "excerpt": {
+                            "type": "string",
+                            "description": "What the post says, as seen. At most 500 characters are kept: longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged excerptTruncated."
+                          },
+                          "seenAt": {
+                            "type": "number",
+                            "description": "Unix seconds when the post was seen. Defaults to now."
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "shared",
+                              "local_only"
+                            ],
+                            "description": "Defaults to local_only (private to this workspace)."
+                          }
+                        },
+                        "required": [
+                          "contactId",
+                          "url",
+                          "excerpt"
                         ],
                         "additionalProperties": false
                       }
@@ -5896,6 +5947,7 @@
                       "query_graph",
                       "upsert_edge",
                       "log_interaction",
+                      "log_seen_post",
                       "query_niches",
                       "upsert_niche",
                       "upsert_event",
@@ -6069,6 +6121,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 102
+    "toolCount": 103
   }
 }

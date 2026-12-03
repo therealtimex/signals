@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { contactEmployments, contacts, interactions, orgActivities, orgs } from "@/lib/db/schema";
 import { assertOrgActivityType, orgActivityCategory, type OrgActivityCategory } from "@/lib/db/org-activity-types";
 import type { OrgActivity } from "@/lib/db/types";
+import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 export type LogOrgActivityInput = {
   orgId: string;
@@ -140,6 +141,8 @@ export function listOrgTimeline(
   }));
   const availableInteractions = db.select().from(interactions).where(
     and(
+      // A seen post isn't an exchange with the contact (#593).
+      ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
       options.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
     ),
   ).all();

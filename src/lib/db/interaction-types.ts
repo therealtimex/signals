@@ -9,7 +9,7 @@ export const INTERACTION_TYPE_GROUPS = {
     "reply",
     "intro",
   ],
-  social: ["like", "comment", "share", "follow", "quote", "bookmark", "restack"],
+  social: ["like", "comment", "share", "follow", "quote", "bookmark", "restack", "connection_accepted"],
   passive: ["view", "impression", "click", "open"],
   manual: ["note"],
 } as const;

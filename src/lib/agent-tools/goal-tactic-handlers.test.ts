@@ -162,7 +162,7 @@ describe("dispatch_goal_tactic and set_default_platform_target (#593)", () => {
   it("dispatch_goal_tactic answers NOT_FOUND for an unknown contact and VALIDATION_ERROR for an unknown goal", async () => {
     await seed({ voice: "approved", defaultTarget: "verified" });
     expect((await invokeError("dispatch_goal_tactic", { contactId: "missing" })).code).toBe("NOT_FOUND");
-    expect((await invokeError("dispatch_goal_tactic", { contactId: "missing", goal: "connect" })).code)
+    expect((await invokeError("dispatch_goal_tactic", { contactId: "missing", goal: "introduce" })).code)
       .toBe("VALIDATION_ERROR");
   });
 

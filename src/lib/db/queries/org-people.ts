@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   contactChannels,
@@ -12,6 +12,7 @@ import { getContactRelationshipStrength } from "@/lib/db/queries/org-relationshi
 import type { ContactEmployment } from "@/lib/db/types";
 import type { RelationshipStrength, RelationshipStrengthBand } from "@/lib/graph/relationship-strength";
 import { selectActiveEmailCandidate } from "@/lib/contacts/email-verification/active-candidate";
+import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 export type OrgPersonRow = {
   id: string;
@@ -132,6 +133,8 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
       .where(
         and(
           eq(interactions.contactId, contact.id),
+          // A seen post isn't an exchange with the contact (#593).
+          ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
           options.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
         ),
       )

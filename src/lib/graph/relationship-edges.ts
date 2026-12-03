@@ -1,3 +1,5 @@
+import { db, sqlite } from "@/lib/db/client";
+import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 
@@ -61,15 +63,23 @@ export function projectOwnerConnectedTo(
   const [srcId, dstId] =
     ownerId < contactId ? [ownerId, contactId] : [contactId, ownerId];
 
-  upsertGraphEdge({
-    srcType: "contact",
-    srcId,
-    dstType: "contact",
-    dstId,
-    edgeType: "connected_to",
-    scope: "shared",
-    source,
-  });
+  // A 1st-degree connection seen by an existing signal (LinkedIn import or sync) achieves a
+  // `connect` goal (#593), in the same transaction as the edge. A caller already inside one
+  // (better-sqlite3 can't nest BEGIN) gets both writes in its own.
+  const write = () => {
+    upsertGraphEdge({
+      srcType: "contact",
+      srcId,
+      dstType: "contact",
+      dstId,
+      edgeType: "connected_to",
+      scope: "shared",
+      source,
+    });
+    markConnectGoalAchieved(contactId);
+  };
+  if (sqlite.inTransaction) write();
+  else db.transaction(() => write());
 }
 
 /** X archive follower / following flags → owner-adjacent `follows` edges. */
