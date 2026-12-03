@@ -57,6 +57,12 @@ jobs:
             # green. A tag must point at such a commit on main. On failure no job downstream runs.
             node scripts/ci/verify-release-source.mjs source \
               --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}" --ref "${GITHUB_REF}" --require-head
+            # The release tag must be absent or already name this commit before anything publishes:
+            # plugin-package publishes to npm before the release job runs. The release job re-checks
+            # it just before Create GitHub Release and reads it back after.
+            VERSION="$(node -p "require('./package.json').version")"
+            node scripts/ci/verify-release-source.mjs tag \
+              --sha "${GITHUB_SHA}" --tag "v${VERSION}" --phase before --require-head
           fi
           echo "action=${ACTION}" >> "$GITHUB_OUTPUT"
 
