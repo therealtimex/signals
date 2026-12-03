@@ -912,6 +912,18 @@ export const snowballSeedLedger = sqliteTable(
   ],
 );
 
+// Durable Calendar intent is separate from the expiring worker claim. Never prune
+// an unresolved intent: a timeout may already have created its Calendar event.
+export const snowballCalendarSubmissions = sqliteTable("snowball_calendar_submissions", {
+  requestKey: text("request_key").primaryKey(),
+  urlHash: text("url_hash").notNull(),
+  intentJson: text("intent_json").notNull(),
+  calendarEventUuid: text("calendar_event_uuid"),
+  admissionState: text("admission_state"),
+  acceptedAt: integer("accepted_at"),
+  ...timestamps,
+}, (table) => [index("idx_snowball_calendar_submission_url").on(table.urlHash, table.createdAt)]);
+
 // --- Scheduled Jobs ---
 
 export const scheduledJobs = sqliteTable("scheduled_jobs", {

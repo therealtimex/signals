@@ -104,9 +104,9 @@ describe("Snowball Calendar dispatch", () => {
       workflowRunId: runId,
       workflowStatus: "running",
       duplicate: false,
-      calendarTaskAcknowledged: true,
-      dispatcherTerminalSessionId: "cli-agent:dispatcher",
-      dispatcherReleaseScheduled: true,
+      calendarTaskAcknowledged: false,
+      dispatcherTerminalSessionId: null,
+      dispatcherReleaseScheduled: false,
     });
     expect(mocks.runTemplateViaRtx).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -126,23 +126,8 @@ describe("Snowball Calendar dispatch", () => {
       expect.anything(),
       fetchImpl,
     );
-    const [webhookUrl, webhookInit] = fetchMock.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(webhookUrl).toBe(
-      `http://127.0.0.1:3101/api/external-tasks/${context.taskUuid}/webhook`,
-    );
-    expect(JSON.parse(String(webhookInit.body))).toMatchObject({
-      action: "completed",
-      machine_id: "signals",
-      data: { agent_name: "cursor", workflowRunId: runId },
-    });
-    expect(mocks.scheduleWorkflowTerminalSessionRelease).toHaveBeenCalledWith(
-      "cli-agent:dispatcher",
-      expect.anything(),
-      fetchImpl,
-    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.scheduleWorkflowTerminalSessionRelease).not.toHaveBeenCalled();
 
     const repeated = await dispatchSnowballCalendarTask(
       context,
@@ -154,7 +139,7 @@ describe("Snowball Calendar dispatch", () => {
     expect(mocks.runTemplateViaRtx).toHaveBeenCalledTimes(1);
   });
 
-  it("marks the Calendar task failed when Signals cannot launch the workflow", async () => {
+  it("returns launch failure for the terminal reporter without unauthenticated acknowledgement", async () => {
     seedTemplate();
     mocks.runTemplateViaRtx.mockImplementation(async (input: { existingRunId: string }) => {
       updateWorkflowRun(input.existingRunId, { status: "failed" });
@@ -181,18 +166,15 @@ describe("Snowball Calendar dispatch", () => {
     expect(result).toMatchObject({
       success: false,
       workflowStatus: "failed",
-      calendarTaskAcknowledged: true,
+      calendarTaskAcknowledged: false,
       error: "LinkedIn browser target unavailable",
-      dispatcherReleaseScheduled: true,
+      dispatcherReleaseScheduled: false,
     });
-    const [, webhookInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(webhookInit.body))).toMatchObject({
-      action: "failed",
-      data: { error: { message: "LinkedIn browser target unavailable" } },
-    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.scheduleWorkflowTerminalSessionRelease).not.toHaveBeenCalled();
   });
 
-  it("retries transient Calendar acknowledgement failures", async () => {
+  it("never calls the unauthenticated Calendar webhook or tears down a dispatcher", async () => {
     seedTemplate();
     mocks.runTemplateViaRtx.mockImplementation(async (input: { existingRunId: string }) => {
       updateWorkflowRun(input.existingRunId, { status: "running" });
@@ -221,8 +203,19 @@ describe("Snowball Calendar dispatch", () => {
 
     expect(result).toMatchObject({
       success: true,
-      calendarTaskAcknowledged: true,
+      calendarTaskAcknowledged: false,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+it("never reports a pending reservation or uncertain launch as successful execution", async () => {
+  resetCoreTables(); seedTemplate();
+  mocks.runTemplateViaRtx.mockResolvedValue({ success: true, dispatchState: "uncertain", workflowRunId: snowballCalendarWorkflowRunId(context.taskUuid) });
+  const fetchImpl = vi.fn();
+  const result = await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010", {}, fetchImpl);
+  expect(result.success).toBe(false);
+  expect(result.workflowStatus).toBe("pending");
+  expect(result.calendarTaskAcknowledged).toBe(false);
+  expect(fetchImpl).not.toHaveBeenCalled();
 });

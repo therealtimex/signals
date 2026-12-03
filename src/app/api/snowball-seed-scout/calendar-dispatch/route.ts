@@ -10,12 +10,12 @@ const calendarDispatchSchema = z.object({
   dispatchKind: z.literal("workflow.run"),
   workflowTemplate: z.literal(NETWORK_SNOWBALL_TEMPLATE_NAME),
   workflowRunConfig: z.record(z.unknown()),
+  queueMeta: z.object({ seedValue: z.string().url() }).optional(),
 }).passthrough();
 
 /**
  * Stable, idempotent target for the otherwise free-form Calendar dispatcher.
- * The Calendar agent forwards its injected context; Signals owns launch,
- * external-task acknowledgement, and dispatcher-session release from here.
+ * The Calendar agent forwards its injected context; Signals owns launch; the assigned terminal reports through realtimex-task.
  */
 export async function POST(req: NextRequest) {
   try {

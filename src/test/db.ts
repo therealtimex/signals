@@ -44,6 +44,7 @@ import {
   platformTargets,
   publishJobs,
   snowballSeedLedger,
+  snowballCalendarSubmissions,
   snowballCandidates,
   snowballEventAccessGrants,
   snowballEventObservations,
@@ -58,6 +59,7 @@ export function resetCoreTables(): void {
   resetWritingStore();
   resetPersonalityStore();
   db.delete(snowballSeedLedger).run();
+  db.delete(snowballCalendarSubmissions).run();
   db.delete(snowballEventObservations).run();
   db.delete(snowballEventAccessGrants).run();
   db.delete(snowballCandidates).run();

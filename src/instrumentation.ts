@@ -1,5 +1,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { connectCalendarTasks } = await import("@/lib/rtx/calendar-connection");
+    await connectCalendarTasks();
     // Run base schema migrations
     // Migrations run synchronously in src/lib/db/client.ts before the first query.
     // Keep this hook for backfills that must run after migrate on server boot.

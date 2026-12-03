@@ -1,4 +1,7 @@
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +16,7 @@ import {
   readSnowballSeedScoutConfig,
   scoutConfigRelativePath,
   toDeploymentState,
+  SNOWBALL_SEED_SCOUT_WORKSPACE_REL_DIR,
 } from "@/lib/workflows/snowball-seed-scout";
 
 vi.mock("@/lib/rtx/cli-provisioning", () => ({
@@ -114,6 +118,34 @@ tasks: [{ name: morning-brief, agent: claude, prompt: keep-me, interval: 24h }]
 });
 
 describe("deploySnowballSeedScout Local App id", () => {
+  it("preserves rejection JSON and partial results in bundled and supported deployed helpers", async () => {
+    const env = await seedWorkspace(true);
+    const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const bundled = join(process.cwd(), "scripts", "snowball-seed-scout");
+    const deployed = join(env.STORAGE_DIR, "working-data", "signals", SNOWBALL_SEED_SCOUT_WORKSPACE_REL_DIR);
+    const partial = { queued: 1, failed: 1, items: [{ url: "https://x.com/acme/status/1", eventUuid: "accepted-event", admissionState: "pending" }], failures: [{ url: "https://x.com/acme/status/2", code: "producer_quota_exceeded", error: "source submission quota reached" }] };
+    const server = createServer((_req, res) => { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify(partial)); });
+    try {
+      expect((await deploySnowballSeedScout({ templateId: "tpl-1", config: buildSnowballSeedScoutDeployConfig(config) }, env)).success).toBe(true);
+      const digest = async (root: string) => createHash("sha256").update(await readFile(join(root, "lib/enqueue.sh"))).digest("hex");
+      expect(await digest(deployed)).toBe(await digest(bundled));
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("missing fixture listener");
+      for (const root of [bundled, deployed]) {
+        const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+          execFile("bash", ["-c", 'source "$1"; ROOT_DIR="$2"; scout_enqueue_urls "{}" "$3" x run-fixture "$4"', "scout-fixture", join(root, "lib/enqueue.sh"), root, "https://x.com/acme/status/1\nhttps://x.com/acme/status/2", `http://127.0.0.1:${address.port}`], (error, stdout, stderr) => resolve({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr }));
+        });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toBe("");
+        expect(JSON.parse(result.stdout)).toMatchObject({ ...partial, httpStatus: 502 });
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await rm(env.STORAGE_DIR, { recursive: true, force: true });
+    }
+  });
+
   async function deployWith(env: Record<string, string>) {
     const scoutConfig = readSnowballSeedScoutConfig(
       buildSnowballSeedScoutTemplateConfig(),
