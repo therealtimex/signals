@@ -1658,6 +1658,45 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "dispatch_goal_tactic"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contactId": {
+                            "type": "string"
+                          },
+                          "goal": {
+                            "type": "string",
+                            "enum": [
+                              "follow_back",
+                              "repost_amplification",
+                              "mutual_engagement",
+                              "warm_conversation",
+                              "partnership"
+                            ],
+                            "description": "Relationship goal to pursue. Defaults to follow_back, as the dispatch route does."
+                          },
+                          "customPrompt": {
+                            "type": "string",
+                            "description": "Replaces the generated tactic's agent prompt as the run's system prompt."
+                          }
+                        },
+                        "required": [
+                          "contactId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "dispatch_follow_on_workflow"
                       },
                       "input": {
@@ -4165,7 +4204,29 @@
                             "type": "string"
                           },
                           "interactionType": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "meeting",
+                              "call",
+                              "message",
+                              "dm",
+                              "email",
+                              "reply",
+                              "intro",
+                              "like",
+                              "comment",
+                              "share",
+                              "follow",
+                              "quote",
+                              "bookmark",
+                              "restack",
+                              "view",
+                              "impression",
+                              "click",
+                              "open",
+                              "note"
+                            ],
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack. Passive: view, impression, click, open. Manual: note."
                           },
                           "occurredAt": {
                             "type": "number"
@@ -5678,6 +5739,31 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "set_default_platform_target"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "targetId": {
+                            "type": "string",
+                            "description": "Active target to make the default acting profile for its platform; the previous default on that platform is cleared."
+                          }
+                        },
+                        "required": [
+                          "targetId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "set_target_representation"
                       },
                       "input": {
@@ -5756,6 +5842,7 @@
                       "query_workflows",
                       "list_workflow_templates",
                       "start_workflow",
+                      "dispatch_goal_tactic",
                       "dispatch_follow_on_workflow",
                       "complete_workflow_run",
                       "record_workflow_run_contacts",
@@ -5834,6 +5921,7 @@
                       "get_platform_target",
                       "prepare_platform_target",
                       "release_platform_target",
+                      "set_default_platform_target",
                       "set_target_representation"
                     ],
                     "description": "Agent tool name from the manifest"
@@ -5981,6 +6069,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 100
+    "toolCount": 102
   }
 }

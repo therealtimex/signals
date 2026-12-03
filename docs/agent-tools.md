@@ -57,6 +57,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `list_workflow_templates` | workflows | List startable templates |
 | `start_workflow` | workflows | Launch a template through RTX with optional config, system prompt, and fresh-thread override; standalone fallback records a failed run |
+| `dispatch_goal_tactic` | workflows | Create a contact's relationship-goal task and start its Contact Relationship Nurture run (`POST /api/contacts/{id}/dispatch-goal-tactic`). A preflight refuses first, changing nothing, with `CONFLICT` and `details.reason: "dispatch_preflight_failed"` when the run's writing contract would refuse: `get_personality_binding` reports a host capability other than `available` or a `drifted` or `unavailable` Personality (`personality_not_ready`), the default acting target for the contact's platform isn't in its `compatibleTargets` (an `unbound` Personality has none; on a platform without acting targets, such as `gmail`, `unbound` is `personality_not_ready`); or when no voice profile is approved, which the dispatch itself requires (the writing contract allows a run without one); `details.preflight[]` names the state to resolve, the compatible targets to set as default and the drafts to approve, and the route answers the same as HTTP 409 |
 | `dispatch_follow_on_workflow` | workflows | Cascade a completed parent run into a configured follow-on workflow |
 | `complete_workflow_run` | workflows | Persist terminal status and structured results, then dispatch configured or conditional cascades |
 | `record_workflow_run_contacts` | workflows | Validate a workflow run/template pair and idempotently add existing contact IDs to the run's durable cohort |
@@ -109,7 +110,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `upsert_org_identity` | graph | Create or update an org platform identity |
 | `query_graph` | graph | 1-hop graph traversal from a node |
 | `upsert_edge` | graph | Create/update typed graph edge. Into an event go only member roles and a goal's `targets`; nothing starts at an event (see "Events") |
-| `log_interaction` | graph | Append interaction event for a contact |
+| `log_interaction` | graph | Append interaction event for a contact. `interactionType` is one of `meeting`, `call`, `message`, `dm`, `email`, `reply`, `intro`, `like`, `comment`, `share`, `follow`, `quote`, `bookmark`, `restack`, `view`, `impression`, `click`, `open`, `note` (listed as an enum in the schema); any other value is a `VALIDATION_ERROR` naming them |
 | `query_niches` | graph | List/search niche clusters with member counts; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `upsert_niche` | graph | Create or update a niche cluster |
 | `upsert_event` | graph | Create or update an event; without `id`, the event with the same normalized `sourceUrl` is updated; see "Events" below |
@@ -131,6 +132,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `complete_publish` | content | Record per-platform publish result; creates `content_posts` on success |
 | `list_platform_targets` | platforms | List named acting targets and browser connections |
 | `get_platform_target` | platforms | Get target identity, capabilities, connection, and lease state |
+| `set_default_platform_target` | platforms | Make an active target the default acting profile for its platform, clearing the previous default (`POST /api/platform-targets/{id}/default`); `NOT_FOUND` for an unknown or inactive target |
 | `set_target_representation` | platforms | Explicitly bind or unbind one acting target to the active Personality identity with user evidence |
 | `prepare_platform_target` | platforms | Lease the connection, activate the target, and verify the live identity |
 | `release_platform_target` | platforms | Release a target preparation lease |

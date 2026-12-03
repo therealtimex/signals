@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { AgentToolError } from "@/lib/agent-tools/types";
 import {
   getBrowserConnectionById,
   listBrowserConnections,
   listPlatformTargets,
+  setDefaultTarget,
   toPlatformTargetView,
 } from "@/lib/db/queries/platform-targets";
 import { getSessionLease } from "@/lib/leases/session-lease";
@@ -40,6 +42,13 @@ export const preparePlatformTargetSchema = z.object({
 
 export const releasePlatformTargetSchema = z.object({
   leaseId: z.string().min(1),
+});
+
+export const setDefaultPlatformTargetSchema = z.object({
+  targetId: z
+    .string()
+    .min(1)
+    .describe("Active target to make the default acting profile for its platform; the previous default on that platform is cleared."),
 });
 
 export const setTargetRepresentationSchema = z.object({
@@ -109,6 +118,17 @@ export async function handleReleasePlatformTarget(
   } catch (error) {
     return platformTargetErrorResult(error) ?? { error: "Failed to release platform target" };
   }
+}
+
+/** `POST /api/platform-targets/{id}/default` as a tool (#593). */
+export async function handleSetDefaultPlatformTarget(
+  input: z.infer<typeof setDefaultPlatformTargetSchema>,
+) {
+  const target = setDefaultTarget(input.targetId);
+  if (!target) {
+    throw new AgentToolError("NOT_FOUND", `Platform target not found or not active: ${input.targetId}`);
+  }
+  return { target: toPlatformTargetView(target) };
 }
 
 export async function handleSetTargetRepresentation(

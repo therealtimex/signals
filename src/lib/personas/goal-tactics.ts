@@ -36,6 +36,22 @@ export interface GoalTactic {
   agentPrompt: string;
 }
 
+// A persona field the model filled without evidence (persona synthesis requires a tone even when
+// there is nothing to go on). Tactic text must not paste these (#593).
+// A fixed list of the ways a persona value says its evidence is missing. "none" must not run on
+// into a hyphenated word, so a real tone like "None-too-formal" survives.
+const UNKNOWN_MARKER =
+  /^(?:(?:unknown|unclear|unspecified|undetermined|undefined|not specified|not available|not provided|n\/a|insufficient|indeterminate|not determinable|cannot be determined|unable to determine|(?:not enough|no|limited) (?:information|data))\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
+
+function known(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && !UNKNOWN_MARKER.test(trimmed) ? trimmed : null;
+}
+
+function knownList(field: unknown): string[] {
+  return parseArrayField(field).flatMap((value) => known(value) ?? []);
+}
+
 function parseArrayField(field: unknown): string[] {
   if (Array.isArray(field)) return field.map(String);
   if (typeof field === "string" && field.trim()) {
@@ -63,19 +79,18 @@ export function generateGoalTactic(
   const name = contact.firstName || contact.name || "this contact";
   const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
   const company = contact.company || "their project";
-  const role = contact.title || persona?.archetype || "builder";
-  const tone = persona?.tone || "thoughtful and authentic";
+  const role = known(contact.title) || known(persona?.archetype);
+  const tone = known(persona?.tone) || "thoughtful and authentic";
 
-  const interests = parseArrayField(persona?.interests);
-  const conversionTriggers = parseArrayField(persona?.conversionTriggers);
+  const interests = knownList(persona?.interests);
+  const conversionTriggers = knownList(persona?.conversionTriggers);
 
   const interestsList = interests.length > 0
     ? interests.slice(0, 3).join(", ")
     : "their core domain";
 
-  const trigger = conversionTriggers.length > 0
-    ? conversionTriggers[0]
-    : "shared technical interests";
+  // Only a trigger the persona actually has; with none, the tactic makes no motivation claim.
+  const trigger = conversionTriggers[0] ?? null;
 
   const baseUrl = options?.signalsBaseUrl || "$SIGNALS_BASE_URL";
   const taskCompletion = options?.taskId
@@ -97,7 +112,7 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `3-Touch ${isLinkedIn ? "Connection" : "Follow-Back"} Strategy for ${name}`,
-        strategy: `${name} responds to ${trigger}. Establish familiarity and technical credibility before connecting/following to trigger a natural ${connectLabel}.`,
+        strategy: `${trigger ? `${name} responds to ${trigger}. ` : ""}Establish familiarity and technical credibility before connecting/following to trigger a natural ${connectLabel}.`,
         recommendedActions: [
           `Like ${name}'s latest milestone or project update about ${company}.`,
           `${isLinkedIn ? "Leave a thoughtful comment" : "Reply with a concise, high-signal technical observation"} on ${interestsList} in a ${tone} tone.`,
@@ -126,13 +141,13 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `Organic Amplification & Repost Plan for ${name}`,
-        strategy: `As a ${role}, ${name} values ${trigger}. Highlighting ${company} in a curated teardown or spotlight creates strong social proof and immense incentive for ${handle} to repost to their audience.`,
+        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight can showcase it to ${handle}'s audience.`,
         recommendedActions: [
           `Draft a curated spotlight post or breakdown featuring ${company} and tag ${handle}.`,
           `Highlight the unique mechanic or value proposition of ${company} around ${interestsList}.`,
           `Engage with ${name}'s reply when they acknowledge the spotlight.`,
         ],
-        suggestedDraft: `Fascinating approach by ${handle} with ${company} — tackling ${interestsList} with a fresh model. Worth checking out for anyone tracking ${trigger}.`,
+        suggestedDraft: `Fascinating approach by ${handle} with ${company} — tackling ${interestsList} with a fresh model. Worth checking out${trigger ? ` for anyone tracking ${trigger}` : ""}.`,
         agentPrompt: `Draft and publish an organic spotlight post for ${handle} (${name}, ${company}):
 1. Draft high-signal spotlight highlighting ${company}'s work on ${interestsList} and tag ${handle}.
 2. Publish post via RealTimeX Browser session.
@@ -182,7 +197,7 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `Direct Conversation / DM Outreach for ${name}`,
-        strategy: `${name} is motivated by ${trigger}. Bridge recent public interactions into a private message asking for their feedback or sharing a specific resource.`,
+        strategy: `${trigger ? `${name} is motivated by ${trigger}. ` : ""}Bridge recent public interactions into a private message asking for their feedback or sharing a specific resource.`,
         recommendedActions: [
           `Verify that at least 2 public interactions (likes/replies) have been completed.`,
           `Send a short, personalized ${isLinkedIn ? "message" : "DM"} referencing their work on ${company}.`,
@@ -190,7 +205,7 @@ export function generateGoalTactic(
         ],
         suggestedDraft: `Hey ${name}, loved your recent point about ${interestsList}. Had a quick thought on how that relates to ${company} — open to comparing notes?`,
         agentPrompt: `Send warm ${isLinkedIn ? "message" : "DM"} outreach to ${handle} (${name}):
-1. Send personalized ${isLinkedIn ? "message" : "DM"} referencing public engagement on ${company} focusing on ${trigger}.
+1. Send personalized ${isLinkedIn ? "message" : "DM"} referencing public engagement on ${company}${trigger ? ` focusing on ${trigger}` : ""}.
 2. WRITE BACK TO SIGNALS CRM (Required):
    a. Save message to Signals Content:
       POST ${baseUrl}/api/content
@@ -209,7 +224,7 @@ export function generateGoalTactic(
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
         headline: `Partnership & Co-Marketing Proposal for ${name}`,
-        strategy: `Align with ${name}'s goal of ${trigger}. Propose a mutual collaboration, cross-promotion, or ecosystem integration.`,
+        strategy: `${trigger ? `Align with ${name}'s goal of ${trigger}. ` : ""}Propose a mutual collaboration, cross-promotion, or ecosystem integration.`,
         recommendedActions: [
           `Identify a complementary distribution or integration hook between your product and ${company}.`,
           `Draft a structured proposal highlighting mutual audience reach in ${interestsList}.`,
@@ -217,7 +232,7 @@ export function generateGoalTactic(
         ],
         suggestedDraft: `Hey ${name}, seeing great alignment between our ecosystems around ${interestsList}. Would love to explore a joint co-marketing feature that gives ${company} extra distribution.`,
         agentPrompt: `Draft partnership proposal for ${name} (${company}):
-1. Scope mutual co-marketing opportunity around ${interestsList} emphasizing ${trigger}.
+1. Scope mutual co-marketing opportunity around ${interestsList}${trigger ? ` emphasizing ${trigger}` : ""}.
 2. Reach out to ${handle} or stage brief in CRM.
 3. WRITE BACK TO SIGNALS CRM (Required):
    a. Log interaction touchpoint:
