@@ -77,6 +77,12 @@ export const NURTURE_TOUCHPOINT_PLAN: Record<
     writingGoal: "follows",
     deliverable: "a high-signal comment on their recent post that earns the follow back",
   },
+  connect: {
+    // No invitation-note surface exists; the note is drafted like a short direct message.
+    surfaceKind: "direct_message",
+    writingGoal: "follows",
+    deliverable: "a draft-only connection-request note (200 characters at most) naming only a topic from the persona evidence, or no note when the evidence gives none",
+  },
   repost_amplification: {
     surfaceKind: "comment",
     writingGoal: "reposts",
@@ -208,7 +214,7 @@ export function buildContactNurtureBriefSection(input: {
   const nurture = readContactNurtureConfig(input.config);
   const gate = readNurtureApprovalGate(input.config) ?? resolveNurtureApprovalGate(null);
   const goalText = nurture.relationshipGoalFilter === "all"
-    ? "All assigned relationship goals (follow_back, repost_amplification, mutual_engagement, warm_conversation, partnership)"
+    ? `All assigned relationship goals (${RELATIONSHIP_GOAL_ENUM.join(", ")})`
     : `Only "${nurture.relationshipGoalFilter}" goals`;
 
   // Null when no acting profile is configured. Do not fall back to "x": claiming a platform the
@@ -234,6 +240,9 @@ export function buildContactNurtureBriefSection(input: {
   const touchpointRows = goalsInScope.map((goal) => {
     const plan = NURTURE_TOUCHPOINT_PLAN[goal];
     const label = `    - ${goal} (${RELATIONSHIP_GOAL_LABELS[goal]})`;
+    if (goal === "connect" && resolvedPlatform && resolvedPlatform !== "linkedin") {
+      return `${label}: LinkedIn-only — a ${resolvedPlatform} contact has no connection request; report it as unsupported and skip.`;
+    }
     if (!resolvedPlatform) {
       return `${label}: surfaceKind=${plan.surfaceKind}, writingGoal=${plan.writingGoal} — resolve the acting profile for this contact's platform, pick the matching ${plan.surfaceKind} surface from the capability rows, and propose ${plan.deliverable}.`;
     }
@@ -242,6 +251,37 @@ export function buildContactNurtureBriefSection(input: {
       ? `${label}: surface=${surface}, writingGoal=${plan.writingGoal} — propose ${plan.deliverable}.`
       : `${label}: no ${plan.surfaceKind} surface on ${resolvedPlatform} — report it as unsupported and skip.`;
   });
+
+  // The write-back logs each touchpoint by its surface (#593): a direct message as dm, a comment as
+  // comment on LinkedIn and Facebook and as reply on X. A goal the rows above skip (connect off
+  // LinkedIn, or a platform with no such surface) has no touchpoint to log.
+  const loggedGoals = goalsInScope.filter((goal) => {
+    if (!resolvedPlatform) return true;
+    if (goal === "connect" && resolvedPlatform !== "linkedin") return false;
+    return resolveNurtureSurface(resolvedPlatform, NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind) !== null;
+  });
+  const goalsBySurface = (kind: "comment" | "direct_message") =>
+    loggedGoals.filter((goal) => NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind === kind);
+  const dmGoals = goalsBySurface("direct_message");
+  const commentGoals = goalsBySurface("comment");
+  const writeBackTypes: Array<{ touchpoint: string; type: string }> = [];
+  if (dmGoals.length) writeBackTypes.push({ touchpoint: `a direct-message touchpoint (${dmGoals.join(", ")})`, type: "dm" });
+  if (commentGoals.length) {
+    const goals = commentGoals.join(", ");
+    if (isLinkedIn || isFacebook) writeBackTypes.push({ touchpoint: `a comment touchpoint (${goals})`, type: "comment" });
+    else if (resolvedPlatform) writeBackTypes.push({ touchpoint: `a reply touchpoint (${goals})`, type: "reply" });
+    else {
+      writeBackTypes.push({ touchpoint: `a comment touchpoint on LinkedIn or Facebook (${goals})`, type: "comment" });
+      writeBackTypes.push({ touchpoint: `a reply touchpoint on X (${goals})`, type: "reply" });
+    }
+  }
+  const writeBackCall = (type: string) =>
+    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${type}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`;
+  const writeBackLines = writeBackTypes.length === 0
+    ? ["       (None: this run's goals have no touchpoint on this platform.)"]
+    : writeBackTypes.length === 1
+    ? [writeBackCall(writeBackTypes[0]!.type)]
+    : writeBackTypes.flatMap(({ touchpoint, type }) => [`       For ${touchpoint}:`, writeBackCall(type)]);
 
   const lines = [
     "Contact Relationship Nurture execution contract:",
@@ -257,7 +297,7 @@ export function buildContactNurtureBriefSection(input: {
         : "N3. Observe only: inspect the contact's live social stream for milestone achievements. Read, never interact.",
     nurture.autoAchieveOnMilestone
       ? isLinkedIn
-        ? "    Auto-achieve is ON: If contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
+        ? "    Auto-achieve is ON: For a connect goal, only a connection request the contact accepted counts: log it with log_interaction({ contactId, interactionType: \"connection_accepted\" }), which marks the goal achieved; following or reposting is not evidence for connect. For other goals, if contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
         : "    Auto-achieve is ON: If contact is now following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
       : "    Auto-achieve is OFF: Log observed milestone in thread for operator review.",
     "N4. Touchpoint proposals — emit one writing intent per contact and follow the shared writing-intent contract below. Do not draft prose from these instructions:",
@@ -273,7 +313,7 @@ export function buildContactNurtureBriefSection(input: {
     `    a. The approved, materialized proposal is the content record — materialize_variant owns that boundary. Do not POST ${input.signalsBaseUrl}/api/content for a proposal, and never mark one published.`,
     `    b. Log the proposed touchpoint in Signals via:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
-    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${isLinkedIn || isFacebook ? "comment" : "reply"}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`,
+    ...writeBackLines,
     `    c. If target taskId is provided in config/brief, complete the task:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     `       { "tool": "update_task", "input": { "taskId": "<taskId>", "status": "done" } }`,

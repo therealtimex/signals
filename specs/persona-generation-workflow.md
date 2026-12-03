@@ -35,7 +35,7 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
             └─ persona-refresh sweeper (opt-in, bounded batch)   (trigger:"scheduled") #65
                                    │
                                    ▼
-        assemblePersonaEvidence(contactId)          — §3 allowlist projection, shared-scope only
+        assemblePersonaEvidence(contactId)          — §3 allowlist projection, shared-scope + seen posts (#593)
                                    │
                  evidence sufficiency check ──(fail)──▶ PersonaEvidenceError (no workflow_runs row)
                                    │
@@ -67,6 +67,8 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
 
 `assemblePersonaEvidence(contactId)` in `src/lib/db/queries/persona-evidence.ts` follows the §8.2 rule verbatim: **an allowlist projection, not filtered rows** — the digest is built field-by-field, no row spreads. It is the single contract for what persona synthesis may ever see; extending it is a reviewed code change to one function.
 
+**Seen posts are the one exception to shared-only (#593):** the contact's seen posts (`log_seen_post`, stored as `post_seen` interactions) enter at any scope, with their excerpts. A private (`local_only`) seen post in the bundle makes the bundle, and so the persona, `local_only` (§10.2).
+
 ### 3.1 Allowlisted surfaces
 
 | Surface | Fields projected | Filter / limit |
@@ -75,13 +77,14 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
 | `contact_identities` | `platform, platformHandle, displayName, bio, isVerified, followersCount, followingCount, postsCount, platformCreatedAt` | `isActive = 1` |
 | latest `identity_metrics` per identity | `engagementRate, snapshotAt` (as `metricSnapshotAt`) | most recent snapshot; overrides denormalized counters when present (explore-card precedent) |
 | `content_items` authored by contact | `contentType, title, body` (truncated to 500 chars), `publishedAt` (from joined `content_posts`) | `contactId = target`, `contentType NOT IN ('email','dm')`, must have a `content_posts` row with `publishedAt` set (i.e. actually public), newest 20 |
-| `interactions` | `interactionType, direction, summary, isMeaningful, occurredAt` | **`scope = 'shared'` only**, newest 20; plus total shared count |
+| `interactions` | `interactionType, direction, summary, isMeaningful, occurredAt` | **`scope = 'shared'` only**, excluding `post_seen`, newest 20; plus total shared count |
+| seen posts (`interactions` of type `post_seen`) | `ref` (`sp1`, `sp2`, … for citations), `url`, `excerpt` (≤ 500 chars, as stored), `seenAt`, `platform` | **any scope**, newest `MAX_PERSONA_SEEN_POSTS` (10); the `seenPosts` key is present only when there is at least one, so a contact without seen posts keeps its evidence hash |
 | org via `works_at` edge | `name, orgType, domain, description` | edge `scope = 'shared'` AND `orgs.scope = 'shared'` |
 | niches via `belongs_to_niche` | `name, nicheType, weight` | edge shared AND niche shared (existing `sharedNichesForContact` double filter) |
 
 ### 3.2 Denied by construction (never in the digest, prompt, or output)
 
-`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
+`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`) other than a seen post (§3.1), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
 
 ### 3.3 Types and budget
 
@@ -96,6 +99,8 @@ export type PersonaEvidence = {
                         isMeaningful: boolean; occurredAt: number }>;
   org: { name; orgType; domain; description } | null;
   niches: Array<{ name; nicheType; weight: number | null }>;
+  seenPosts?: Array<{ ref: string; url: string; excerpt: string; seenAt: number;
+                      platform: string | null }>;   // any scope (#593); absent when none
 };
 
 export type PersonaEvidenceBundle = {
@@ -109,15 +114,17 @@ export type PersonaEvidenceBundle = {
     nicheSlugs: string[];
     evidenceHash: string;                // sha256 of canonical digest JSON, §8.1
     assembledAt: number;
+    scope?: "shared" | "local_only";     // most restrictive scope of the evidence (#593); absent = shared
+    seenPosts?: Array<{ ref: string; id: string; url: string; scope: "shared" | "local_only" }>;
   };
 };
 ```
 
-Prompt budget: `MAX_EVIDENCE_CHARS = 24_000` over the serialized digest. Deterministic trimming order when exceeded: drop oldest `content` entries first, then oldest `interactions`; identities and contact fields are never trimmed. Limits (`20` content / `20` interactions / `500`-char bodies) are exported constants next to the assembler, not schema.
+Prompt budget: `MAX_EVIDENCE_CHARS = 24_000` over the serialized digest. Deterministic trimming order when exceeded: drop oldest `content` entries first, then oldest `interactions`, then oldest `seenPosts` (provenance and scope count only the seen posts kept); identities and contact fields are never trimmed. Limits (`20` content / `20` interactions / `500`-char bodies) are exported constants next to the assembler, not schema.
 
 ### 3.4 Evidence sufficiency
 
-Generation requires at least one of: **≥1 active identity**, **≥1 public content item**, or **≥3 shared interactions**. Otherwise the assembler throws `PersonaEvidenceError` (message names what's missing and how to fix it: *"connect a platform identity, sync public posts, or log shared interactions"*). This precondition runs **before** any `workflow_runs` row is created — a run that never could have called the LLM leaves no provenance row (mirrors `CalibrationSourceError`: never write a row that masquerades as a result).
+Generation requires at least one of: **≥1 active identity**, **≥1 public content item**, **≥1 seen post** (any scope, #593), or **≥3 shared interactions**. Otherwise the assembler throws `PersonaEvidenceError` (message names what's missing and how to fix it: *"connect a platform identity, sync public posts, log a seen post, or log shared interactions"*). This precondition runs **before** any `workflow_runs` row is created — a run that never could have called the LLM leaves no provenance row (mirrors `CalibrationSourceError`: never write a row that masquerades as a result).
 
 ---
 
@@ -176,7 +183,7 @@ Parsing: strip markdown code fences if present, `JSON.parse`, `safeParse`. On fa
 
 ### 4.3 Prompt rules
 
-- `PERSONA_PROMPT_VERSION = 1` exported constant, recorded in `sourceWindow.promptVersion`; any prompt change bumps it (makes every persona traceable to the prompt that produced it).
+- `PERSONA_PROMPT_VERSION = 2` exported constant (`1` until seen posts entered the prompt, #593), recorded in `sourceWindow.promptVersion`; any prompt change bumps it (makes every persona traceable to the prompt that produced it).
 - System message: role framing (GTM persona analyst), the output JSON schema, field semantics matching the explore card (archetype ≈ "Serial Consumer Tech Founder", tone ≈ "Casual and supportive"), and calibration guidance for `confidence` (thin evidence → ≤0.4; single platform → ≤0.7; rich multi-surface evidence → up to 1.0).
 - User message: the serialized `PersonaEvidence` digest and nothing else. The prompt renderer takes `PersonaEvidence` as its only data input, so the §3 allowlist bounds the prompt by construction.
 - Grounding instruction: synthesize only from provided evidence; never invent employers, follower counts, or interests not supported by it.
@@ -189,13 +196,13 @@ Parsing: strip markdown code fences if present, `JSON.parse`, `safeParse`. On fa
 
 Generation always writes **every** persona field explicitly through `upsertPersona` (including `description: result.description ?? null`). The inherit-on-`undefined` merge in `upsertPersona` remains the contract for *manual* partial edits via the `upsert_persona` tool; generation never relies on it — a generated persona is a complete, self-consistent snapshot of current evidence, never a splice of two generations. Supersede-only versioning is inherited: prior active row → `superseded`, new row inserted, simulation pins (`simulation_agents.contact_persona_id`) stay truthful forever (phase-3 §5).
 
-**Scope conflict guard:** if the contact's active persona has `scope = 'local_only'`, generation refuses with `PersonaScopeError` — silently superseding an operator's private persona with a generated shared one is a privacy-inverting write. The operator re-scopes manually (via `upsert_persona`) first. No force-flag bypass in v1 (§8 phase-3 "the door stays closed rather than flag-gated" stance).
+**Scope conflict guard:** if the contact's active persona was scoped `local_only` by hand, generation refuses with `PersonaScopeError` — silently superseding an operator's private persona with a generated shared one is a privacy-inverting write. The operator re-scopes manually (via `upsert_persona`) first. A persona that generation made `local_only` because of its evidence (`sourceWindow.evidenceScope: "local_only"`, #593) doesn't block: generation replaces it with a persona of either scope. An `upsert_persona` that sets `scope` drops `evidenceScope`, so a persona re-scoped `local_only` by hand blocks generation. Generation also marks such a persona `sourceWindow.derivedFromPrivateEvidence: true`: its text was derived from the private post. Unlike `evidenceScope`, the mark stays on every version that keeps any of its text, whatever its scope or `sourceWindow`. A version keeps it when a text field (`archetype`, `tone`, `summary`, `description`, `interests`, `conversionTriggers`, `engagementFormats`) is inherited, or is given with a string equal to the marked one, or with a list item the marked list holds. The store refuses to make such a version `shared` (`upsert_persona`: `VALIDATION_ERROR`, reason `persona_evidence_private`): an agent's call is not the operator's explicit act. Generation replaces a marked persona, since its text is written from the current evidence. An upsert whose text repeats none of the marked text drops the mark; a paraphrase is new writing the store can't tell apart, and is that caller's write. Once a persona is scoped `local_only` by hand, generation won't replace it, so the refusal offers only that rewrite. No force-flag bypass in v1 (§8 phase-3 "the door stays closed rather than flag-gated" stance).
 
 ### 5.2 `sourceWindow` shape (persisted on the persona row)
 
 ```json
 {
-  "promptVersion": 1,
+  "promptVersion": 2,
   "generator": "workflow",
   "evidenceHash": "sha256-hex…",
   "identityIds": ["ci_…"],
@@ -204,9 +211,14 @@ Generation always writes **every** persona field explicitly through `upsertPerso
   "interactionWindow": { "sharedCount": 12, "from": 1760000000, "to": 1765400000 },
   "orgIds": ["org_…"],
   "nicheSlugs": ["startup-operators"],
-  "assembledAt": 1765401000
+  "assembledAt": 1765401000,
+  "seenPosts": [{ "ref": "sp1", "id": "int_…", "url": "https://…", "scope": "local_only" }],
+  "evidenceScope": "local_only",
+  "derivedFromPrivateEvidence": true
 }
 ```
+
+`promptVersion` is `2` since seen posts entered the prompt (#593). `seenPosts` is present only when the evidence used at least one seen post; it maps each citation ref to the post. `evidenceScope: "local_only"` is present only when one of them was private: it marks the persona as private because of its evidence, which generation may replace (§5.1), and it is the one place a persisted row holds a private post's URL; that row is itself `local_only`. Generation writes `derivedFromPrivateEvidence: true` with it: the mark that its text came from a private post, which later versions that keep any of that text carry too (§5.1).
 
 `generator` is `"workflow"` on the Signals path. External agents writing via `upsert_persona` are asked (docs, #67) to set `generator: "agent"` in their own `sourceWindow`, but it is not enforced — their compute is outside Signals' contract.
 
@@ -225,7 +237,8 @@ Generation always writes **every** persona field explicitly through `upsertPerso
 
 Extract the mapping loop from `backfillNichesFromInterests` into `projectPersonaInterestsToNiches(persona, source)` (query layer); the backfill becomes a caller with its existing `SOURCE = "backfill:persona-interests"`. Generation calls it with `source = "persona:" + workflowRunId` after every successful upsert:
 
-- Each interest → `nicheSlugFromName` → `ensureNicheByName(name, { source, nicheType: "interest", scope: "shared" })` (empty-slug interests skipped, not fatal) → `upsertGraphEdge({ edgeType: "belongs_to_niche", weight: persona.confidence ?? undefined, scope: "shared", source })`.
+- Each interest, its seen-post citation stripped → `nicheSlugFromName` → `ensureNicheByName(name, { source, nicheType: "interest", scope })` (empty-slug interests skipped, not fatal) → `upsertGraphEdge({ edgeType: "belongs_to_niche", weight: persona.confidence ?? undefined, scope, source })`, where `scope` is the persona's: `shared`, or `local_only` for a persona private because of its evidence (#593). The edge is `local_only` whenever its niche stays `local_only`, even from a shared persona, so `query_graph`, niche member counts and simulation populations don't list the contact as a member of a private niche (#610 review). `query_contacts { nicheId }` still matches a membership edge of any scope, as before.
+- An existing niche keeps its scope, with one exception: a `local_only` niche that a persona projection created becomes `shared` when a shared persona of a contact that held it through such a projection projects it, and no other contact holds it privately. A `local_only` edge holds it privately unless it is a persona projection's edge whose contact's active persona is now shared: that edge stays `local_only`, so the contact's membership stays private, and the niche's name is already in this contact's shared persona. This covers an edge written `local_only` because the niche was, and one left by the contact's earlier private persona. A shared niche is never made `local_only`, and a niche made private another way stays private. An existing edge from another source keeps its weight, scope and source.
 - **Additive only, no confidence threshold** — identical semantics to the backfill (§4.1 phase-2: re-running *"adds new memberships; it never deletes"*; pruning belongs to the clustering workflow). `contact_personas.interests` stays populated (projection rule) so the explore card keeps rendering.
 
 ### 6.2 Persona embedding
@@ -317,7 +330,7 @@ Errors use the dashboard envelope `{ error, code }` via `toErrorResponse` (§11)
 | `absent` | Existing empty state + **Generate persona** button |
 | `shared`, fresh | Persona content + relative `generatedAt` + secondary **Regenerate** (sends `force: true`) |
 | `shared`, `stale: true` | Same + "Stale" badge + primary **Refresh persona** |
-| `local_only` | Existing "Private persona" badge; **no** generate button, tooltip: *"This contact has a private persona. Re-scope it before generating a shared one."* (mirrors the 409 the API would return) |
+| `local_only` | Existing "Private persona" badge; **no** generate button, tooltip: *"This contact has a private persona. Re-scope it before generating a shared one."* The card shows this for any `local_only` persona. The API returns that 409 only for one scoped by hand; it replaces an evidence-private one (§5.1) |
 | In flight | Button disabled + spinner; on success, swap in the returned projection |
 | Error | Inline error with the actionable message from `{ error }` |
 
@@ -327,12 +340,12 @@ Errors use the dashboard envelope `{ error, code }` via `toErrorResponse` (§11)
 
 Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages remain local and are excluded from public GTM simulations unless explicitly permitted."* Generation extends the same invariant to synthesis inputs **and** outputs:
 
-1. **Input allowlist (§3)** — evidence is built field-by-field from shared-scope surfaces only; the §3.2 deny list is tested by construction, and the prompt renderer accepts only the `PersonaEvidence` type.
-2. **Output scope** — generated personas are always `scope: "shared"`: every input byte was shared-safe, so the output is too. `local_only` personas are **never auto-created**; that scope remains a deliberate operator/agent act via `upsert_persona`.
+1. **Input allowlist (§3)** — evidence is built field-by-field from shared-scope surfaces, plus the contact's seen posts of any scope (`log_seen_post`, #593); the §3.2 deny list is tested by construction, and the prompt renderer accepts only the `PersonaEvidence` type.
+2. **Output scope** — a generated persona takes the most restrictive scope of its evidence (#593, option A): `shared` when every input byte is shared-safe, `local_only` (`sourceWindow.evidenceScope: "local_only"`) when a private seen post is in the bundle. Such a persona gets no embedding, its niche edges are `local_only`, and the refresh sweep skips it; generation replaces it in either direction, and no `upsert_persona` call or sequence of calls makes it `shared` while it keeps any of that text, inherited or repeated exactly (§5.1). A persona scoped `local_only` by hand via `upsert_persona` is still never replaced by generation.
 3. **No local-only escape hatch on generation** — no `includeLocalOnly` parameter exists on `get_persona_evidence` or `generate_persona`, by design (the phase-3 §8 stance: the door stays closed rather than flag-gated).
-4. **Scope-conflict refusal (§5.1)** — an active `local_only` persona blocks generation instead of being silently superseded by a shared row.
-5. **Side effects inherit the boundary** — niche edges are written `scope: "shared"` from shared output; persona embeddings are scope-gated by `assertSharedEmbeddingSource` (§6.2).
-6. **Invariant to test (#67):** a fixture DB seeded with every `PRIVACY_SENTINELS` value (plus a new `interactionSummary: "SENTINEL_LOCAL_INTERACTION"` sentinel on a `local_only` interaction) must produce **zero private bytes** through: the evidence bundle, the rendered prompt string, the generated persona row (all columns incl. `sourceWindow`), the niche edges, and the `generate_persona` / `get_persona_evidence` tool outputs.
+4. **Scope-conflict refusal (§5.1)** — an active persona scoped `local_only` by hand blocks generation instead of being silently superseded by a shared row. An evidence-private persona (item 2) is replaced.
+5. **Side effects inherit the boundary** — niche edges, and the niches a projection creates, take the persona's scope (§6.1): `shared` from a shared persona, `local_only` from a private one, and an edge to a niche that stays `local_only` is `local_only` too; persona embeddings are scope-gated by `assertSharedEmbeddingSource` (§6.2), and a `local_only` persona gets none.
+6. **Invariant to test (#67):** a fixture DB seeded with every `PRIVACY_SENTINELS` value (plus a new `interactionSummary: "SENTINEL_LOCAL_INTERACTION"` sentinel on a `local_only` interaction) must produce **zero private bytes** through: the evidence bundle, the rendered prompt string, the generated persona row (all columns incl. `sourceWindow`), the niche edges, and the `generate_persona` / `get_persona_evidence` tool outputs. **Exception, seen posts (#593):** a private seen post's excerpt and URL do enter the bundle and the prompt, and the persona built from them holds the post's ref, id, URL and scope in `sourceWindow.seenPosts`. That persona is stored `local_only`, its niche edges are `local_only`, and it gets no embedding (item 2), so nothing derived from the post reaches a shared surface.
 
 ---
 
@@ -342,7 +355,7 @@ Spec §2 (signals-spec-v0.5): *"Private personal notes and relationship stages r
 |-----------|--------|-----------|---------------------------|
 | Contact not found | untyped, pre-checked | `EXECUTION_ERROR` | 404 `NOT_FOUND` (pre-check, never message-matching) |
 | Insufficient evidence (§3.4) | `PersonaEvidenceError` | `EXECUTION_ERROR` + actionable message | 409 `PERSONA_EVIDENCE_ERROR` |
-| Active persona is `local_only` (§5.1) | `PersonaScopeError` | `EXECUTION_ERROR` | 409 `PERSONA_SCOPE_ERROR` |
+| Active persona scoped `local_only` by hand (§5.1); an evidence-private one is replaced | `PersonaScopeError` | `EXECUTION_ERROR` | 409 `PERSONA_SCOPE_ERROR` |
 | RTX not configured / permission denied / provider down | `PersonaGenerationUnavailableError` (carries `RtxChatErrorCode`) | `EXECUTION_ERROR`, RTX actionable message verbatim | 503 `PERSONA_GENERATION_UNAVAILABLE` (message names the fix, e.g. approve `llm.chat`) |
 | LLM output fails schema after 1 repair retry | `PersonaSynthesisError` | `EXECUTION_ERROR` + validation detail | 502 `PERSONA_SYNTHESIS_ERROR` |
 | Embed side effect fails | not thrown | — | — (persona stands; noted in `workflow_runs.errors`) |

@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   contactChannels,
@@ -25,6 +25,7 @@ import {
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball";
+import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 type VisibilityOptions = { includeLocalOnly?: boolean };
 const COMMUNICATION_TYPES = new Set<string>(INTERACTION_TYPE_GROUPS.communication);
@@ -178,10 +179,14 @@ export function getOrgRelationshipSummary(orgId: string, options?: VisibilityOpt
     ? db.select({ occurredAt: interactions.occurredAt }).from(interactions).where(
         and(
           or(eq(interactions.orgId, orgId), inArray(interactions.contactId, allIds)),
+          // A seen post isn't an exchange with the contact (#593).
+          ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
           options?.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
         ),
       ).all()
-    : db.select({ occurredAt: interactions.occurredAt }).from(interactions).where(eq(interactions.orgId, orgId)).all();
+    : db.select({ occurredAt: interactions.occurredAt }).from(interactions).where(
+        and(eq(interactions.orgId, orgId), ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE)),
+      ).all();
 
   const ownerId = getOwnerContactId();
   const owner = ownerId

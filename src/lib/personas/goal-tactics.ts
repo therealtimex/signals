@@ -1,3 +1,4 @@
+import { stripSeenPostCitations } from "@/lib/persona/citations";
 import {
   RELATIONSHIP_GOAL_LABELS,
   type RelationshipGoal,
@@ -44,7 +45,8 @@ const UNKNOWN_MARKER =
   /^(?:(?:unknown|unclear|unspecified|undetermined|undefined|not specified|not available|not provided|n\/a|insufficient|indeterminate|not determinable|cannot be determined|unable to determine|(?:not enough|no|limited) (?:information|data))\b|none(?![-\w]))|(?:available|insufficient|enough|limited|no) evidence/i;
 
 function known(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
+  // A seen-post citation (#593) is the persona's provenance; tactic copy and drafts never carry it.
+  const trimmed = value ? stripSeenPostCitations(value) : undefined;
   return trimmed && !UNKNOWN_MARKER.test(trimmed) ? trimmed : null;
 }
 
@@ -64,6 +66,9 @@ function parseArrayField(field: unknown): string[] {
   }
   return [];
 }
+
+/** LinkedIn invitation notes: 200 characters fits the free-account limit as well as Premium's 300. */
+export const CONNECTION_NOTE_MAX = 200;
 
 export function generateGoalTactic(
   contact: ContactGoalContext,
@@ -106,7 +111,44 @@ export function generateGoalTactic(
   const connectAction = isLinkedIn ? "send connection request to" : "follow";
   const connectLabel = isLinkedIn ? "connection" : "follow-back";
 
+  // A connection request exists only on LinkedIn; elsewhere the matching goal is follow_back.
+  if (goal === "connect" && !isLinkedIn) return null;
+
   switch (goal) {
+    case "connect": {
+      // A note only when the persona's evidence gives a topic to name; otherwise no note at all,
+      // rather than a generic or invented reason. 200 characters fits LinkedIn's shortest limit.
+      const noteTopic = interests.length > 0 ? interests.slice(0, 2).join(" and ") : null;
+      const note = noteTopic ? `Hi ${name}, I'd like to connect about ${noteTopic}.`.slice(0, CONNECTION_NOTE_MAX) : "";
+      const request = note
+        ? `Send a connection request to ${handle} from the acting profile with a short note about ${noteTopic}.`
+        : `Send a connection request to ${handle} from the acting profile without a note: the persona gives no evidence-backed topic to name.`;
+      return {
+        goal,
+        goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        headline: `LinkedIn Connection Request for ${name}`,
+        strategy: note
+          ? `Connect with ${name} on LinkedIn, naming ${noteTopic}, which the persona evidence supports.`
+          : `Connect with ${name} on LinkedIn without a note.`,
+        recommendedActions: [
+          `Check that ${name} is not already a 1st-degree connection.`,
+          request,
+          `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
+        ],
+        suggestedDraft: note,
+        agentPrompt: `Prepare a LinkedIn connection request to ${handle} (${name}) from the acting profile:
+1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" } and stop.
+2. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
+3. WRITE BACK TO SIGNALS CRM (Required):
+   a. When ${name} accepts, log it; this marks the connect goal achieved:
+      POST ${baseUrl}/api/agent-tools/invoke
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }
+   b. Until then, keep the goal in progress:
+      POST ${baseUrl}/api/agent-tools/invoke
+      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      };
+    }
+
     case "follow_back": {
       return {
         goal,

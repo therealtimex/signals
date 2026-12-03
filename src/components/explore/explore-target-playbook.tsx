@@ -25,6 +25,22 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Copy, Check, Target, Lightbulb, ChevronRight, Zap, Loader2 } from "lucide-react";
 
+const PLAYBOOK_PLATFORM_LABELS: Record<string, string> = { x: "X", linkedin: "LinkedIn", facebook: "Facebook" };
+
+/**
+ * Why the card has no tactic for this goal (#593). The goal selector stays, so the user can always
+ * switch. Connect is a LinkedIn connection request: a playbook for another platform has none.
+ */
+function noTacticReason(contact: ContactGoalContext, goal: RelationshipGoal): string {
+  if (goal !== "connect") return `There is no playbook for the ${RELATIONSHIP_GOAL_LABELS[goal] ?? goal} goal. Choose another goal.`;
+  const name = contact.firstName || contact.name || "This contact";
+  const platform = contact.platform?.toLowerCase();
+  const where = platform
+    ? `this playbook is for ${name}'s ${PLAYBOOK_PLATFORM_LABELS[platform] ?? contact.platform} identity`
+    : `${name} has no LinkedIn identity`;
+  return `Connect is LinkedIn-only, and ${where}, so there is no connect tactic. Choose another goal, such as ${RELATIONSHIP_GOAL_LABELS.follow_back}.`;
+}
+
 interface ExploreTargetPlaybookProps {
   contact: ContactGoalContext;
   persona?: PersonaGoalContext | null;
@@ -49,8 +65,6 @@ export function ExploreTargetPlaybook({
   const activeGoal = (selectedGoalOverride ?? contact.relationshipGoal ?? "follow_back") as RelationshipGoal;
   const effectiveStatus = (dispatchedSuccess ? "in_progress" : contact.relationshipGoalStatus) || "not_started";
   const tactic = generateGoalTactic(contact, persona, activeGoal);
-
-  if (!tactic) return null;
 
   async function handleCopyPrompt() {
     if (!tactic) return;
@@ -163,6 +177,13 @@ export function ExploreTargetPlaybook({
         </DropdownMenu>
       </CardHeader>
 
+      {!tactic ? (
+        <CardContent>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {noTacticReason(contact, activeGoal)}
+          </p>
+        </CardContent>
+      ) : (
       <CardContent className="space-y-4">
         {/* Strategy section */}
         <div className="rounded-lg bg-background p-3.5 border space-y-2">
@@ -198,7 +219,8 @@ export function ExploreTargetPlaybook({
           </div>
         </div>
 
-        {/* Suggested Draft */}
+        {/* Suggested Draft: none for a connect goal whose persona gives no topic for a note */}
+        {tactic.suggestedDraft && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -227,6 +249,7 @@ export function ExploreTargetPlaybook({
             &ldquo;{tactic.suggestedDraft}&rdquo;
           </div>
         </div>
+        )}
 
         {/* Agent Task Dispatch & Prompt Copy */}
         <div className="pt-1 space-y-2.5">
@@ -318,6 +341,7 @@ export function ExploreTargetPlaybook({
           )}
         </div>
       </CardContent>
+      )}
     </Card>
   );
 }

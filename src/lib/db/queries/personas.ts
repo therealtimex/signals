@@ -2,6 +2,7 @@ import { eq, and, desc, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { contactPersonas } from "@/lib/db/schema";
+import { PersonaPrivateTextError } from "@/lib/db/queries/persona-errors";
 import type { ContactPersona } from "@/lib/db/types";
 
 export type SerializedContactPersona = ContactPersona;
@@ -20,6 +21,11 @@ export type UpsertPersonaInput = {
   model?: string | null;
   sourceWindow?: Record<string, unknown>;
   workflowRunId?: string | null;
+  /**
+   * Set only by generation (`persistPersonaSynthesisRecord`), never by a tool: the text was written
+   * from the current evidence, so it doesn't keep the active persona's text even where it repeats it.
+   */
+  generated?: true;
 };
 
 function nowUnix(): number {
@@ -51,6 +57,84 @@ export function getPersonaByWorkflowRunId(
     .where(eq(contactPersonas.workflowRunId, workflowRunId))
     .orderBy(desc(contactPersonas.generatedAt), desc(sql`rowid`))
     .get();
+}
+
+/**
+ * `sourceWindow` key set by generation on a persona built from a private seen post (#593). Apart from
+ * `evidenceScope` (generation may replace the persona), it marks the persona's text as derived from
+ * private evidence, and it stays on every version that inherits that text, whatever its scope or
+ * `sourceWindow` (#610 review).
+ */
+export const PRIVATE_EVIDENCE_TEXT_KEY = "derivedFromPrivateEvidence";
+
+/** The fields a persona's text consists of; an upsert that gives all of them inherits none. */
+const PERSONA_TEXT_FIELDS = [
+  "archetype",
+  "tone",
+  "summary",
+  "description",
+  "interests",
+  "conversionTriggers",
+  "engagementFormats",
+] as const;
+
+function textValues(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : [value];
+  return items.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+}
+
+/**
+ * True when the new version keeps any of the active persona's text: a non-empty string field equal
+ * to the active one, or a list item the active list holds. Inherited fields are equal by definition.
+ */
+function keepsPersonaText(active: ContactPersona, next: Record<(typeof PERSONA_TEXT_FIELDS)[number], unknown>): boolean {
+  const activeValue = (field: (typeof PERSONA_TEXT_FIELDS)[number]): unknown => {
+    const raw = active[field];
+    if (field === "interests" || field === "conversionTriggers" || field === "engagementFormats") {
+      try {
+        return JSON.parse((raw as string | null) ?? "[]");
+      } catch {
+        return [];
+      }
+    }
+    return raw;
+  };
+  return PERSONA_TEXT_FIELDS.some((field) => {
+    const kept = new Set(textValues(activeValue(field)));
+    return textValues(next[field]).some((item) => kept.has(item));
+  });
+}
+
+function parseWindow(raw: string | null | undefined): Record<string, unknown> {
+  try {
+    return JSON.parse(raw ?? "{}") as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/** True when the persona's text was derived from a private seen post. */
+export function carriesPrivateEvidenceText(persona: { sourceWindow: string | null } | null | undefined): boolean {
+  if (!persona) return false;
+  const window = parseWindow(persona.sourceWindow);
+  return window[PRIVATE_EVIDENCE_TEXT_KEY] === true;
+}
+
+/**
+ * The active persona's sourceWindow, carried into an upsert that gives none. A scope set by hand
+ * drops `evidenceScope`, the marker for privacy that came from the evidence (#593): generation may
+ * replace an evidence-private persona, never one someone scoped by hand. It keeps the
+ * `PRIVATE_EVIDENCE_TEXT_KEY` mark, which `upsertPersonaWithRunner` handles. A scope set to `shared`
+ * also drops the private (`local_only`) seen posts, so their URLs never sit on a shared row.
+ */
+function inheritedSourceWindow(raw: string | null | undefined, scope: string | undefined): Record<string, unknown> {
+  const window = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+  if (scope === undefined) return window;
+  const { evidenceScope: _evidenceScope, ...rest } = window;
+  if (scope !== "shared" || !Array.isArray(rest.seenPosts)) return rest;
+  const sharedPosts = (rest.seenPosts as Array<{ scope?: unknown }>).filter((post) => post?.scope === "shared");
+  const { seenPosts: _seenPosts, ...withoutPosts } = rest;
+  return sharedPosts.length > 0 ? { ...withoutPosts, seenPosts: sharedPosts } : withoutPosts;
 }
 
 function upsertPersonaWithRunner(
@@ -92,12 +176,30 @@ function upsertPersonaWithRunner(
     sourceWindow:
       input.sourceWindow !== undefined
         ? input.sourceWindow
-        : (JSON.parse(active?.sourceWindow ?? "{}") as Record<string, unknown>),
+        : inheritedSourceWindow(active?.sourceWindow, input.scope),
     workflowRunId:
       input.workflowRunId !== undefined
         ? (input.workflowRunId ?? null)
         : (active?.workflowRunId ?? null),
   };
+
+  // A version that keeps any text derived from a private seen post, inherited or repeated exactly,
+  // stays marked and can't be shared (#610 review). Generation writes the text anew from the
+  // current evidence and sets its own mark, and a rewrite that repeats none of it drops the mark.
+  const inheritsPrivateText =
+    !input.generated && active != null && carriesPrivateEvidenceText(active) && keepsPersonaText(active, merged);
+
+  if (inheritsPrivateText) {
+    if (merged.scope === "shared") {
+      throw new PersonaPrivateTextError(input.contactId, active.id, {
+        generationReplaces: parseWindow(active.sourceWindow).evidenceScope === "local_only" && active.scope === "local_only",
+      });
+    }
+    merged.sourceWindow = { ...merged.sourceWindow, [PRIVATE_EVIDENCE_TEXT_KEY]: true };
+  } else if (input.sourceWindow === undefined) {
+    const { [PRIVATE_EVIDENCE_TEXT_KEY]: _marker, ...rest } = merged.sourceWindow;
+    merged.sourceWindow = rest;
+  }
 
   if (active) {
     runner

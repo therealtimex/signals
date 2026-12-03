@@ -206,9 +206,15 @@ export const upsertEdgeSchema = z.object({
 });
 
 // "Communication: meeting, call, …. Social: …", built from the groups so it can't drift from the enum.
-const INTERACTION_TYPE_DESCRIPTION = Object.entries(INTERACTION_TYPE_GROUPS)
-  .map(([group, types]) => `${group.charAt(0).toUpperCase()}${group.slice(1)}: ${types.join(", ")}.`)
-  .join(" ");
+const INTERACTION_TYPE_NOTES: Partial<Record<string, string>> = {
+  connection_accepted: "the contact accepted a LinkedIn connection; marks a connect goal achieved",
+};
+const INTERACTION_TYPE_DESCRIPTION = `${Object.entries(INTERACTION_TYPE_GROUPS)
+  .map(([group, types]) => {
+    const listed = types.map((type) => (INTERACTION_TYPE_NOTES[type] ? `${type} (${INTERACTION_TYPE_NOTES[type]})` : type));
+    return `${group.charAt(0).toUpperCase()}${group.slice(1)}: ${listed.join(", ")}.`;
+  })
+  .join(" ")} A post seen on the contact is not one of these: record it with log_seen_post.`;
 
 export const logInteractionSchema = z.object({
   contactId: z.string().min(1),
@@ -225,6 +231,18 @@ export const logInteractionSchema = z.object({
   contentItemId: z.string().optional(),
   attachmentIds: z.array(z.string().min(1)).optional(),
   metadata: z.record(z.unknown()).optional(),
+});
+
+// A post the agent saw on a contact (#593): its own tool, so a seen post always has its URL.
+export const logSeenPostSchema = z.object({
+  contactId: z.string().min(1),
+  url: z.string().url().regex(/^https?:\/\//i, "url must be an http(s) link").describe("The post's permalink."),
+  excerpt: z
+    .string()
+    .regex(/\S/, "excerpt is empty")
+    .describe("What the post says, as seen. At most 500 characters are kept: longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged excerptTruncated."),
+  seenAt: z.number().int().optional().describe("Unix seconds when the post was seen. Defaults to now."),
+  scope: z.enum(["shared", "local_only"]).optional().describe("Defaults to local_only (private to this workspace)."),
 });
 
 // Strict (#583): an unknown filter is rejected rather than ignored, which used to return every niche.

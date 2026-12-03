@@ -80,4 +80,53 @@ describe("ExploreTargetPlaybook", () => {
     expect(html).toContain("Goal Achieved · Re-run Sequence");
     expect(html).toContain("Relationship Goal Achieved!");
   });
+  // #610 review: with no tactic (connect on a contact whose playbook platform isn't LinkedIn) the
+  // card stayed blank, goal selector included, so the user couldn't switch goals.
+  it("keeps the goal selector and says why when the goal has no tactic", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, relationshipGoal: "connect", relationshipGoalStatus: "in_progress" },
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("Target Playbook");
+    expect(html).toContain("In Progress");
+    expect(html).toContain("Connect");
+    expect(html).toContain("Connect is LinkedIn-only, and this playbook is for Özkan&#x27;s X identity, so there is no connect tactic. Choose another goal, such as Follow Back.");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it("says the contact has no identity when the card has no platform", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, platform: undefined, platformHandle: undefined, relationshipGoal: "connect" },
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("Connect is LinkedIn-only, and Özkan has no LinkedIn identity, so there is no connect tactic. Choose another goal, such as Follow Back.");
+  });
+  // #610 review: with no connection note the card showed an empty quote and a Copy draft button
+  // that copied nothing.
+  it("leaves out the draft section when the tactic has no draft", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, platform: "linkedin", platformHandle: "ozkan", relationshipGoal: "connect" },
+        persona: null,
+      }),
+    );
+
+    expect(html).toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Suggested Angle / Copy");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it("keeps the draft section when there is a draft", () => {
+    const html = renderToStaticMarkup(createElement(ExploreTargetPlaybook, { contact: mockContact, persona: mockPersona }));
+
+    expect(html).toContain("Suggested Angle / Copy");
+    expect(html).toContain("Copy draft");
+  });
 });

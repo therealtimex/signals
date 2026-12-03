@@ -38,6 +38,7 @@ import {
 } from "@/lib/agent-tools/schemas";
 import {
   logInteractionSchema,
+  logSeenPostSchema,
   queryGraphSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -105,6 +106,7 @@ import {
 } from "@/lib/agent-tools/persona-job-handlers";
 import {
   handleLogInteraction,
+  handleLogSeenPost,
   handleQueryGraph,
   handleQueryLaunches,
   handleQueryNiches,
@@ -439,7 +441,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   start_workflow: {
     name: "start_workflow",
-    description: "Start an agent workflow from a template ID.",
+    description: "Start an agent workflow from a template ID. The Contact Relationship Nurture template is retired here: start it for one contact with dispatch_goal_tactic.",
     category: "workflows",
     schema: startWorkflowSchema,
     parameters: zodToParameters(startWorkflowSchema),
@@ -448,7 +450,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_goal_tactic: {
     name: "dispatch_goal_tactic",
     description:
-      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix.",
+      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix. A local_only persona shapes only the run's agent prompt; the recorded task and the returned tactic use the shared persona, or none.",
     category: "workflows",
     schema: dispatchGoalTacticSchema,
     parameters: zodToParameters(dispatchGoalTacticSchema),
@@ -661,7 +663,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_persona: {
     name: "upsert_persona",
     description:
-      "Save a new active persona for a contact; supersedes any previous active persona (versioned history).",
+      "Save a new active persona for a contact; supersedes any previous active persona (versioned history). Refuses scope \"shared\" while the persona keeps any text derived from a local_only seen post (sourceWindow.derivedFromPrivateEvidence), inherited or repeated exactly; generate_persona replaces such a persona unless it was scoped local_only by hand, and an upsert whose text repeats none of it drops the mark.",
     category: "contacts",
     schema: upsertPersonaSchema,
     parameters: zodToParameters(upsertPersonaSchema),
@@ -670,7 +672,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_persona_evidence: {
     name: "get_persona_evidence",
     description:
-      "Read the shared-scope evidence bundle used for persona synthesis (identities, content, interactions).",
+      "Read the evidence bundle used for persona synthesis: shared-scope identities, content and interactions, plus the contact's seen posts of any scope (seenPosts). provenance.scope is the scope the persona will be stored with.",
     category: "contacts",
     schema: getPersonaEvidenceSchema,
     parameters: zodToParameters(getPersonaEvidenceSchema),
@@ -679,7 +681,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   generate_persona: {
     name: "generate_persona",
     description:
-      "Synthesize and persist a shared-scope persona using the globally configured structured-workflow or terminal-agent backend.",
+      "Synthesize and persist a persona using the globally configured structured-workflow or terminal-agent backend. Evidence includes the contact's seen posts (log_seen_post); the model is asked to cite one it draws on as \"(seen post sp1)\", best effort. The persona is shared unless a private (local_only) seen post is in its evidence; then it is stored local_only.",
     category: "contacts",
     schema: generatePersonaSchema,
     parameters: zodToParameters(generatePersonaSchema),
@@ -897,6 +899,14 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: logInteractionSchema,
     parameters: zodToParameters(logInteractionSchema),
     execute: handleLogInteraction,
+  },
+  log_seen_post: {
+    name: "log_seen_post",
+    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. One record per contact and URL; it is not an interaction with the contact. Seen posts are persona evidence: a private post (the default, local_only) makes the contact's next generated persona private (local_only), and scope: \"shared\" keeps it shared.",
+    category: "graph",
+    schema: logSeenPostSchema,
+    parameters: zodToParameters(logSeenPostSchema),
+    execute: handleLogSeenPost,
   },
   query_niches: {
     name: "query_niches",

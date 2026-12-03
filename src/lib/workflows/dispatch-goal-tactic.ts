@@ -14,6 +14,7 @@
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
@@ -26,7 +27,7 @@ import {
 } from "@/lib/personality/status";
 import { generateGoalTactic } from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
-import type { RelationshipGoal } from "@/lib/relationship-goals";
+import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
@@ -56,6 +57,19 @@ export type DispatchPreflightReason =
       platform: PlatformTargetPlatform;
       personalityStatus: string;
       compatibleTargets: TargetRef[];
+      message: string;
+    }
+  | {
+      code: "contact_has_other_goal";
+      contactId: string;
+      relationshipGoal: string;
+      relationshipGoalStatus: string;
+      message: string;
+    }
+  | {
+      code: "already_connected";
+      contactId: string;
+      source: string | null;
       message: string;
     }
   | {
@@ -199,12 +213,80 @@ function preflightVoice(): DispatchPreflightReason | null {
   };
 }
 
+const CONNECTION_SOURCE_LABELS: Record<string, string> = {
+  "import:linkedin_csv": "the LinkedIn Connections import",
+  "sync:linkedin": "LinkedIn sync",
+};
+
+/**
+ * A `connect` goal is met for a contact an existing signal already shows as a 1st-degree
+ * connection, or whose connect goal is already achieved (a logged connection_accepted, #593).
+ */
+function preflightConnect(contact: PreflightContact): DispatchPreflightReason | null {
+  const connection = findOwnerConnection(contact.id);
+  if (!connection) {
+    if (contact.relationshipGoal !== "connect" || contact.relationshipGoalStatus !== "achieved") return null;
+    return {
+      code: "already_connected",
+      contactId: contact.id,
+      source: null,
+      message: `${contact.name}'s connect goal is already achieved, so there is nothing to dispatch: dispatch another goal.`,
+    };
+  }
+  const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
+  // update_contact { relationshipGoalStatus } writes the contact's own goal, so the achieved fix is
+  // offered only when that goal is connect and not yet achieved; on another goal it would mark that
+  // one achieved (#610 review).
+  const fix = contact.relationshipGoal === "connect" && contact.relationshipGoalStatus !== "achieved"
+    ? `mark it with update_contact { relationshipGoalStatus: "achieved" }, or dispatch another goal.`
+    : "dispatch another goal.";
+  return {
+    code: "already_connected",
+    contactId: contact.id,
+    source: connection.source,
+    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: ${fix}`,
+  };
+}
+
+type PreflightContact = {
+  id: string;
+  name: string;
+  relationshipGoal?: string | null;
+  relationshipGoalStatus?: string | null;
+};
+
+/**
+ * A dispatch records its goal on the contact only when the contact has none, or one not started
+ * (`dispatchGoalTactic`). It never replaces a goal already started (in progress, paused or
+ * achieved), so a connect dispatch on such a contact would run without a connect goal for
+ * connection_accepted to mark (#593).
+ */
+function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason | null {
+  const goal = contact.relationshipGoal;
+  const status = contact.relationshipGoalStatus;
+  if (!goal || goal === "connect" || !status || status === "not_started") return null;
+  const label = RELATIONSHIP_GOAL_LABELS[goal as RelationshipGoal] ?? goal;
+  return {
+    code: "contact_has_other_goal",
+    contactId: contact.id,
+    relationshipGoal: goal,
+    relationshipGoalStatus: status,
+    message: `${contact.name}'s relationship goal is ${label} (${status}), and a dispatch never replaces a goal already started (in progress, paused or achieved): to work on connect instead, set it with update_contact { relationshipGoal: "connect", relationshipGoalStatus: "not_started" }, or clear it with update_contact { relationshipGoal: null }, then dispatch again.`,
+  };
+}
+
 /** Every reason the dispatch refuses, known before the run starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
-  input: { platform: string },
+  input: { platform: string; goal?: RelationshipGoal; contact?: PreflightContact },
   dependencies: DispatchGoalTacticDependencies = {},
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
+  if (input.goal === "connect" && input.contact) {
+    const otherGoal = preflightOtherGoal(input.contact);
+    if (otherGoal) reasons.push(otherGoal);
+    const connected = preflightConnect(input.contact);
+    if (connected) reasons.push(connected);
+  }
   const { status } = await getPersonalityBindingView(dependencies.personality);
   const hasTargetCheck = isPlatformTargetPlatform(input.platform);
   const personality = preflightPersonality(status, hasTargetCheck);
@@ -233,7 +315,39 @@ export async function dispatchGoalTactic(
   if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
 
   const contactPlatform = resolveDispatchPlatform(contact);
-  const reasons = await preflightGoalTacticDispatch({ platform: contactPlatform }, dependencies);
+  const goal = input.goal ?? "follow_back";
+  if (goal === "connect" && contactPlatform !== "linkedin") {
+    const label = isPlatformTargetPlatform(contactPlatform) ? PLATFORM_LABELS[contactPlatform] : contactPlatform;
+    const identities = contact.identities ?? [];
+    // The dispatch uses the first identity (else the profile URL). Adding a LinkedIn identity helps
+    // only a contact with none; one that has a LinkedIn identity can't add it again.
+    const why = identities.length === 0
+      ? "it has no identity, and its profile URL isn't LinkedIn"
+      : "the platform of its first identity";
+    const fix = identities.length === 0
+      ? `Use follow_back on ${label}, or add the contact's LinkedIn identity first.`
+      : identities.some((identity) => identity.platform === "linkedin")
+        ? `It has a LinkedIn identity, but the dispatch uses its first identity. Use follow_back on ${label}.`
+        : `Use follow_back on ${label}.`;
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `connect is a LinkedIn goal, and this contact is dispatched for ${label} (${why}). ${fix}`,
+      { reason: "goal_platform_unsupported", goal, platform: contactPlatform, use: "follow_back" },
+    );
+  }
+  const reasons = await preflightGoalTacticDispatch(
+    {
+      platform: contactPlatform,
+      goal,
+      contact: {
+        id: contact.id,
+        name: contact.name,
+        relationshipGoal: contact.relationshipGoal,
+        relationshipGoalStatus: contact.relationshipGoalStatus,
+      },
+    },
+    dependencies,
+  );
   if (reasons.length > 0) {
     throw new AgentToolError(
       "CONFLICT",
@@ -242,7 +356,11 @@ export async function dispatchGoalTactic(
     );
   }
 
-  const persona = getActivePersona(contact.id, { includeLocalOnly: true });
+  // A local_only persona (made private by its evidence or by hand) reaches only the run's agent
+  // prompt, which goes into the RealTimeX brief. The task, the response and the run rows use the
+  // shared persona, or none: tasks have no scope and show on the contact page and Tasks list (#593).
+  const sharedPersona = getActivePersona(contact.id);
+  const promptPersona = getActivePersona(contact.id, { includeLocalOnly: true });
   let template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
   if (!template) {
     seedTemplates();
@@ -251,19 +369,19 @@ export async function dispatchGoalTactic(
 
   // The tactic is written for the platform the run is for, as the contact card's playbook does;
   // without it the text fell back to X while the run targeted LinkedIn (#593).
-  const tactic = generateGoalTactic(
-    {
-      ...contact,
-      platform: contactPlatform,
-      platformHandle: contact.identities?.[0]?.platformHandle ?? null,
-    },
-    persona,
-    input.goal ?? "follow_back",
-    { signalsBaseUrl: input.signalsBaseUrl },
-  );
+  const tacticContact = {
+    ...contact,
+    platform: contactPlatform,
+    platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+  };
+  const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl };
+  const tactic = generateGoalTactic(tacticContact, sharedPersona, goal, tacticOptions);
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
   }
+  const promptTactic = promptPersona && promptPersona.id !== sharedPersona?.id
+    ? generateGoalTactic(tacticContact, promptPersona, goal, tacticOptions) ?? tactic
+    : tactic;
 
   const task = createTask({
     title: `[${tactic.goalLabel}] ${tactic.headline}`,
@@ -295,7 +413,7 @@ export async function dispatchGoalTactic(
         relationshipGoal: tactic.goal,
         taskId: task.id,
       },
-      systemPrompt: input.customPrompt || tactic.agentPrompt,
+      systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
     });
   }

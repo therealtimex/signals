@@ -60,11 +60,13 @@ import {
   type EventSummary,
 } from "@/lib/db/queries/events";
 import { logInteraction, countInteractionAttachments } from "@/lib/db/queries/interactions";
+import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
 import { rtxEmbed } from "@/lib/rtx/llm";
 import type {
   logInteractionSchema,
+  logSeenPostSchema,
   queryGraphSchema,
   queryLaunchesSchema,
   queryNichesSchema,
@@ -654,6 +656,13 @@ export async function handleDeleteEvent(input: z.infer<typeof deleteEventSchema>
     id: input.id,
     message: `Event "${event.name}" deleted with ${result.edgesRemoved} link(s). Its contacts, orgs and goals are unchanged.`,
   };
+}
+
+export async function handleLogSeenPost(input: z.infer<typeof logSeenPostSchema>) {
+  if (!getContactById(input.contactId)) {
+    throw new AgentToolError("NOT_FOUND", `Contact not found: ${input.contactId}`);
+  }
+  return logSeenPost({ ...input, source: "agent" });
 }
 
 export async function handleLogInteraction(input: z.infer<typeof logInteractionSchema>) {
