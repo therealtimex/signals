@@ -4,6 +4,8 @@ import {
   formatSnowballCalendarTitle,
 } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
+import { db } from "@/lib/db/client";
+import { snowballCalendarSubmissions } from "@/lib/db/schema";
 import { readSnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
 import { buildSnowballSeedScoutTemplateConfig } from "@/lib/workflows/snowball-seed-scout";
 
@@ -22,6 +24,23 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("keeps an unreadable original intent unresolved without another POST or occurrence", async () => {
+    const now = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("lost response"));
+    const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101", SIGNALS_RTX_WORKSPACE_SLUG: "signals" };
+    const seeds = [{ url: "https://x.com/acme/status/123", platform: "x" }];
+    await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl as unknown as typeof fetch);
+    const original = db.select().from(snowballCalendarSubmissions).get();
+    db.update(snowballCalendarSubmissions).set({ intentJson: '{"dueAt":null}' }).run();
+    clock.mockReturnValue(now + 21 * 60_000);
+    const result = await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl as unknown as typeof fetch);
+    expect(result.success && result.failed[0].reason).toContain("outcome unknown");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+    expect(db.select().from(snowballCalendarSubmissions).get()?.requestKey).toBe(original?.requestKey);
   });
 
   it("posts calendar events with snowball metadata", async () => {
@@ -624,7 +643,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
-      const seedValue = body.workflowRunConfig?.seedValue as string;
+      const seedValue = body.data?.seedValue as string;
       if (seedValue === "https://x.com/acme/status/overlap-a") {
         return firstBlocked.then(() => ({
           ok: true,

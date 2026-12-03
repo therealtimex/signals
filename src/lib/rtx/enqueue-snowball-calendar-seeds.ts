@@ -227,9 +227,15 @@ export async function enqueueSnowballCalendarSeeds(
     };
     const intent = reserveCalendarIntent(dedupeKey, body);
     const stableBody = intent.intentJson;
-    const stableScheduledAt = (JSON.parse(stableBody) as { dueAt: string }).dueAt;
 
     try {
+      const storedIntent: unknown = JSON.parse(stableBody);
+      if (!storedIntent || typeof storedIntent !== "object" || Array.isArray(storedIntent) ||
+          !("dueAt" in storedIntent) || typeof storedIntent.dueAt !== "string" ||
+          !Number.isFinite(new Date(storedIntent.dueAt).getTime())) {
+        throw new Error("The original Calendar intent cannot be read. Keep this occurrence unresolved.");
+      }
+      const stableScheduledAt = storedIntent.dueAt;
       const response = await fetchImpl(`${apiBase}/api/calendar-agent-submissions`, {
         method: "POST",
         headers: {
