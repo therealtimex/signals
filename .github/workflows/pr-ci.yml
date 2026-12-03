@@ -101,6 +101,28 @@ jobs:
       - name: signals-pp-cli golden tests
         run: npm run test:signals-pp-cli
 
+  # The quality gate's runner is on UTC, so a test or code path that assumes UTC passes there.
+  # This reruns only the unit project in a zone ahead of UTC without DST and one behind it with
+  # DST, in parallel with the quality gate. No build, no integration, no coverage.
+  unit-time-zones:
+    name: Unit tests in other time zones
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests with TZ=Asia/Ho_Chi_Minh and TZ=America/Los_Angeles
+        run: npm run test:time-zones
+        env:
+          SIGNALS_DATA_DIR: ${{ github.workspace }}/.ci/signals-time-zones
+
   check:
     name: Quality gate
     runs-on: ubuntu-latest

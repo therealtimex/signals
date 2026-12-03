@@ -6,9 +6,21 @@ import { scheduledJobs } from "@/lib/db/schema";
 import type { ScheduledJob, NewScheduledJob } from "@/lib/db/types";
 import { canReactivateScheduleLocally } from "@/lib/scheduler/schedule-policy";
 
-/** Compute the next run timestamp from a cron expression. Returns unix seconds. */
-function nextRunFromCron(cronExpression: string): number {
-  const interval = CronExpressionParser.parse(cronExpression);
+/**
+ * Compute the next run timestamp from a cron expression. Returns unix seconds.
+ *
+ * Without `tz`, the expression is read in the server process's local zone, which is what every
+ * schedule uses today: a schedule stores no zone of its own. With `tz` (an IANA name), the result
+ * is the same whatever the process zone is, across DST changes too. `from` defaults to now.
+ */
+function nextRunFromCron(
+  cronExpression: string,
+  options: { tz?: string; from?: Date } = {},
+): number {
+  const interval = CronExpressionParser.parse(cronExpression, {
+    ...(options.tz ? { tz: options.tz } : {}),
+    ...(options.from ? { currentDate: options.from } : {}),
+  });
   return Math.floor(interval.next().getTime() / 1000);
 }
 
