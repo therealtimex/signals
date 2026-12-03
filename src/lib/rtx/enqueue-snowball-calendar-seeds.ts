@@ -12,6 +12,7 @@ import {
   releaseSeedClaim,
 } from "@/lib/db/queries/snowball-seed-ledger";
 import { type EnvLike } from "@/lib/rtx/env";
+import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
@@ -108,7 +109,7 @@ export async function enqueueSnowballCalendarSeeds(
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EnqueueSnowballSeedsResult> {
-  const apiBase = env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL?.replace(/\/+$/, "");
+  const apiBase = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL);
   const credential = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
   if (!apiBase || !credential) {
     return { success: false, error: "Signals is not connected for verified Calendar tasks. Restart it through RealTimeX Local Apps." };
@@ -236,8 +237,9 @@ export async function enqueueSnowballCalendarSeeds(
         throw new Error("The original Calendar intent cannot be read. Keep this occurrence unresolved.");
       }
       const stableScheduledAt = storedIntent.dueAt;
-      const response = await fetchImpl(`${apiBase}/api/calendar-agent-submissions`, {
+      const response = await fetchImpl(new URL("/api/calendar-agent-submissions", apiBase).href, {
         method: "POST",
+        redirect: "error",
         headers: {
           "content-type": "application/json",
           authorization: `RealtimeX-Local-App ${credential}`,
