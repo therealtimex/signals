@@ -273,7 +273,7 @@ export function buildContactNurtureBriefSection(input: {
     `    a. The approved, materialized proposal is the content record — materialize_variant owns that boundary. Do not POST ${input.signalsBaseUrl}/api/content for a proposal, and never mark one published.`,
     `    b. Log the proposed touchpoint in Signals via:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
-    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${isLinkedIn ? "linkedin_comment" : isFacebook ? "facebook_post" : "reply"}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`,
+    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${isLinkedIn || isFacebook ? "comment" : "reply"}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`,
     `    c. If target taskId is provided in config/brief, complete the task:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     `       { "tool": "update_task", "input": { "taskId": "<taskId>", "status": "done" } }`,
