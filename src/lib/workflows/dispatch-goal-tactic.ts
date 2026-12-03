@@ -1,0 +1,313 @@
+/**
+ * Dispatch one contact's relationship-goal tactic to the Contact Relationship Nurture workflow.
+ *
+ * Shared by `POST /api/contacts/[id]/dispatch-goal-tactic` and the `dispatch_goal_tactic` agent
+ * tool. A preflight runs first and refuses before anything changes (#593). It checks what the run's
+ * writing contract gates on: the host must grant the Personality capability and the Personality
+ * must not be drifted or unavailable; the default acting target for the contact's platform must be
+ * compatible with the bound Personality (`get_personality_binding.compatibleTargets`). It also
+ * requires an approved voice profile. That one is the dispatch's own rule (#593), not a contract
+ * gate: the contract allows a run with no voice profile (`voiceProfile: null`) and forbids only an
+ * unapproved one.
+ */
+
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
+import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { getActivePersona } from "@/lib/db/queries/personas";
+import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
+import { createTask } from "@/lib/db/queries/tasks";
+import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
+import { seedTemplates } from "@/lib/db/seed-templates";
+import {
+  getPersonalityBindingView,
+  type PersonalityStatusDependencies,
+} from "@/lib/personality/status";
+import { generateGoalTactic } from "@/lib/personas/goal-tactics";
+import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
+import type { RelationshipGoal } from "@/lib/relationship-goals";
+import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
+import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
+import { parseTemplateConfig } from "@/lib/workflows/template-config";
+
+export const DISPATCH_PREFLIGHT_FAILED = "dispatch_preflight_failed" as const;
+
+type TargetRef = { id: string; handle: string | null };
+
+export type DispatchPreflightReason =
+  | {
+      code: "personality_not_ready";
+      hostCapability: string;
+      personalityStatus: string;
+      message: string;
+    }
+  | {
+      code: "default_target_incompatible";
+      platform: PlatformTargetPlatform;
+      targetId: string;
+      handle: string | null;
+      personalityStatus: string;
+      compatibleTargets: TargetRef[];
+      message: string;
+    }
+  | {
+      code: "no_default_target";
+      platform: PlatformTargetPlatform;
+      personalityStatus: string;
+      compatibleTargets: TargetRef[];
+      message: string;
+    }
+  | {
+      code: "no_approved_voice_profile";
+      draftVoiceProfiles: Array<{ id: string; version: number }>;
+      message: string;
+    };
+
+export type DispatchGoalTacticDependencies = {
+  personality?: PersonalityStatusDependencies;
+};
+
+const PLATFORM_LABELS: Record<PlatformTargetPlatform, string> = {
+  x: "X",
+  linkedin: "LinkedIn",
+  facebook: "Facebook",
+};
+
+/**
+ * The platform the nurture run is dispatched for: the first identity's (`identities[0]`, as before
+ * #593), else the profile URL's. This is not necessarily the identity marked primary, which the
+ * contact page's playbook card uses; the PR's known limits say so.
+ */
+export function resolveDispatchPlatform(contact: Pick<ContactDTO, "identities" | "profileUrl">): string {
+  return (
+    contact.identities?.[0]?.platform
+    || (contact.profileUrl?.includes("linkedin.com") ? "linkedin" : "x")
+  );
+}
+
+function describeTarget(target: TargetRef): string {
+  return target.handle ? `${target.id} (${target.handle})` : target.id;
+}
+
+function targetFix(input: {
+  label: string;
+  compatible: TargetRef[];
+  personalityStatus: string;
+}): string {
+  if (input.compatible.length === 1) {
+    return `${describeTarget(input.compatible[0]!)} is compatible: set it as default with set_default_platform_target.`;
+  }
+  if (input.compatible.length > 1) {
+    return `${input.compatible.map(describeTarget).join(", ")} are compatible: set one as default with set_default_platform_target.`;
+  }
+  return input.personalityStatus === "bound" || input.personalityStatus === "source_stale"
+    ? `no ${input.label} target is compatible yet: bind one to the Personality with set_target_representation, then set it as default.`
+    : `bind the workspace Personality first (it is ${input.personalityStatus}).`;
+}
+
+type PersonalityBindingStatus = Awaited<ReturnType<typeof getPersonalityBindingView>>["status"];
+
+/**
+ * The run's writing gate (`WRITING_LANE_GATE_STEP`, `WRITING_LANE_DRIFTED_STEP`) refuses when the
+ * host doesn't grant the Personality capability, or the Personality is drifted or unavailable. The
+ * composed contract also refuses `unbound`. For X, LinkedIn and Facebook the target check catches
+ * that (no target is compatible) and names the targets; any other platform has no target check, so
+ * `unbound` is refused here.
+ */
+function preflightPersonality(
+  status: PersonalityBindingStatus,
+  hasTargetCheck: boolean,
+): DispatchPreflightReason | null {
+  const hostCapability = status.host.capability;
+  const personalityStatus = status.status;
+  const unboundWithoutTargetCheck = personalityStatus === "unbound" && !hasTargetCheck;
+  if (
+    hostCapability === "available"
+    && personalityStatus !== "drifted"
+    && personalityStatus !== "unavailable"
+    && !unboundWithoutTargetCheck
+  ) {
+    return null;
+  }
+  const cause = hostCapability !== "available"
+    ? `the RealTimeX host capability is ${hostCapability}`
+    : `the workspace Personality is ${personalityStatus}`;
+  const fix = hostCapability === "available" && personalityStatus === "unbound"
+    ? "bind the workspace Personality first; get_personality_binding shows its state."
+    : "Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.";
+  return {
+    code: "personality_not_ready",
+    hostCapability,
+    personalityStatus,
+    message: `The run would refuse to write: ${cause} (Personality status ${personalityStatus}). ${fix.charAt(0).toUpperCase()}${fix.slice(1)}`,
+  };
+}
+
+function preflightTarget(
+  platform: PlatformTargetPlatform,
+  status: PersonalityBindingStatus,
+): DispatchPreflightReason | null {
+  const compatibleIds = new Set(status.compatibleTargets);
+  const personalityStatus = status.status;
+  const label = PLATFORM_LABELS[platform];
+  const defaultTarget = resolveDefaultTarget(platform);
+  if (defaultTarget && compatibleIds.has(defaultTarget.id)) return null;
+
+  const compatibleTargets: TargetRef[] = [];
+  for (const target of listPlatformTargets({ platform })) {
+    if (compatibleIds.has(target.id)) compatibleTargets.push({ id: target.id, handle: target.handle });
+  }
+  const fix = targetFix({ label, compatible: compatibleTargets, personalityStatus });
+  const compatibility = personalityStatus === "bound" || personalityStatus === "source_stale"
+    ? "isn't compatible with the bound Personality"
+    : `can't be used while the workspace Personality is ${personalityStatus}`;
+
+  if (!defaultTarget) {
+    return {
+      code: "no_default_target",
+      platform,
+      personalityStatus,
+      compatibleTargets,
+      message: `No ${label} target is registered as the acting profile; ${fix}`,
+    };
+  }
+  const subject = defaultTarget.handle
+    ? `Default ${label} target ${defaultTarget.id} (${defaultTarget.handle}) ${compatibility}`
+    : `Default ${label} target ${defaultTarget.id} has no handle and ${compatibility}`;
+  return {
+    code: "default_target_incompatible",
+    platform,
+    targetId: defaultTarget.id,
+    handle: defaultTarget.handle,
+    personalityStatus,
+    compatibleTargets,
+    message: `${subject}; ${fix}`,
+  };
+}
+
+function preflightVoice(): DispatchPreflightReason | null {
+  if (listVoiceProfiles("approved").length > 0) return null;
+  const drafts = listVoiceProfiles("draft").map((profile) => ({ id: profile.id, version: profile.version }));
+  const fix = drafts.length > 0
+    ? `ask the user to approve ${drafts.map((draft) => `${draft.id} (v${draft.version})`).join(" or ")} with approve_voice_profile.`
+    : "register the user's own writing with upsert_voice_profile and ask the user to approve it.";
+  return {
+    code: "no_approved_voice_profile",
+    draftVoiceProfiles: drafts,
+    message: `No approved voice profile; ${fix}`,
+  };
+}
+
+/** Every reason the dispatch refuses, known before the run starts. Empty means go. */
+export async function preflightGoalTacticDispatch(
+  input: { platform: string },
+  dependencies: DispatchGoalTacticDependencies = {},
+): Promise<DispatchPreflightReason[]> {
+  const reasons: DispatchPreflightReason[] = [];
+  const { status } = await getPersonalityBindingView(dependencies.personality);
+  const hasTargetCheck = isPlatformTargetPlatform(input.platform);
+  const personality = preflightPersonality(status, hasTargetCheck);
+  if (personality) reasons.push(personality);
+  else if (isPlatformTargetPlatform(input.platform)) {
+    const target = preflightTarget(input.platform, status);
+    if (target) reasons.push(target);
+  }
+  const voice = preflightVoice();
+  if (voice) reasons.push(voice);
+  return reasons;
+}
+
+export type DispatchGoalTacticInput = {
+  contactId: string;
+  goal?: RelationshipGoal;
+  customPrompt?: string;
+  signalsBaseUrl?: string;
+};
+
+export async function dispatchGoalTactic(
+  input: DispatchGoalTacticInput,
+  dependencies: DispatchGoalTacticDependencies = {},
+) {
+  const contact = getContactById(input.contactId);
+  if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
+
+  const contactPlatform = resolveDispatchPlatform(contact);
+  const reasons = await preflightGoalTacticDispatch({ platform: contactPlatform }, dependencies);
+  if (reasons.length > 0) {
+    throw new AgentToolError(
+      "CONFLICT",
+      reasons.map((reason) => reason.message).join(" "),
+      { reason: DISPATCH_PREFLIGHT_FAILED, preflight: reasons },
+    );
+  }
+
+  const persona = getActivePersona(contact.id, { includeLocalOnly: true });
+  let template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
+  if (!template) {
+    seedTemplates();
+    template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
+  }
+
+  // The tactic is written for the platform the run is for, as the contact card's playbook does;
+  // without it the text fell back to X while the run targeted LinkedIn (#593).
+  const tactic = generateGoalTactic(
+    {
+      ...contact,
+      platform: contactPlatform,
+      platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+    },
+    persona,
+    input.goal ?? "follow_back",
+    { signalsBaseUrl: input.signalsBaseUrl },
+  );
+  if (!tactic) {
+    throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
+  }
+
+  const task = createTask({
+    title: `[${tactic.goalLabel}] ${tactic.headline}`,
+    description: `${tactic.strategy}\n\nRecommended Action Steps:\n${tactic.recommendedActions.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\nSuggested Draft Copy:\n"${tactic.suggestedDraft}"\n\nRealTimeX Agent Instructions:\n${tactic.agentPrompt}`,
+    taskType: "follow_up",
+    status: "todo",
+    priority: "high",
+    assignee: "agent",
+    relatedContactId: contact.id,
+    relatedTemplateId: template?.id,
+  });
+
+  if (tactic.goal && (!contact.relationshipGoal || contact.relationshipGoalStatus === "not_started" || !contact.relationshipGoalStatus)) {
+    updateContact(contact.id, {
+      relationshipGoal: tactic.goal,
+      relationshipGoalStatus: "in_progress",
+    });
+  }
+
+  let rtxResult = null;
+  if (template) {
+    rtxResult = await runTemplateViaRtx({
+      templateId: template.id,
+      config: {
+        ...parseTemplateConfig(template.config),
+        targetContactId: contact.id,
+        targetContactName: contact.name,
+        targetPlatform: contactPlatform,
+        relationshipGoal: tactic.goal,
+        taskId: task.id,
+      },
+      systemPrompt: input.customPrompt || tactic.agentPrompt,
+      signalsBaseUrl: input.signalsBaseUrl,
+    });
+  }
+
+  return {
+    success: true as const,
+    taskId: task.id,
+    task,
+    tactic,
+    threadName: CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
+    workflowRunId: rtxResult?.workflowRunId ?? null,
+    rtxDispatched: rtxResult?.success ?? false,
+    threadPath: rtxResult && rtxResult.success ? rtxResult.threadPath : null,
+  };
+}

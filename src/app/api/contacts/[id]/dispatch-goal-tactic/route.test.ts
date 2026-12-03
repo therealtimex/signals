@@ -1,10 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/contacts/[id]/dispatch-goal-tactic/route";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { listTasks } from "@/lib/db/queries/tasks";
 import { upsertPersona } from "@/lib/db/queries/personas";
+import type { PersonalityStatusDependencies } from "@/lib/personality/status";
+import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetCoreTables } from "@/test/db";
+import { seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+
+const state = vi.hoisted(() => ({ personality: {} as Record<string, unknown> }));
+
+vi.mock("@/lib/personality/status", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/personality/status")>();
+  return {
+    ...actual,
+    getPersonalityBindingView: (dependencies: PersonalityStatusDependencies = {}) =>
+      actual.getPersonalityBindingView({ ...dependencies, ...state.personality }),
+  };
+});
 
 vi.mock("@/lib/agents/run-template-via-rtx", () => ({
   runTemplateViaRtx: vi.fn(async () => ({
@@ -15,8 +33,25 @@ vi.mock("@/lib/agents/run-template-via-rtx", () => ({
 }));
 
 describe("POST /api/contacts/[id]/dispatch-goal-tactic", () => {
-  beforeEach(() => {
+  let storageDir = "";
+
+  // A dispatch that passes the #593 preflight: these contacts have no identities, so the run is for
+  // X, and the default X target is compatible with the bound Personality; a voice is approved.
+  beforeEach(async () => {
     resetCoreTables();
+    resetPersonalityStore();
+    resetWritingStore();
+    storageDir = mkdtempSync(join(tmpdir(), "signals-dispatch-route-"));
+    const fixture = await seedDispatchFixture(storageDir, {
+      voice: "approved",
+      defaultTarget: "verified",
+      platform: "x",
+    });
+    state.personality = fixture.personality;
+  });
+
+  afterEach(() => {
+    rmSync(storageDir, { recursive: true, force: true });
   });
 
   it("returns 404 for non-existent contact", async () => {
