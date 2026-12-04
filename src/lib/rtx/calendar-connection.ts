@@ -1,5 +1,6 @@
 import type { EnvLike } from "./env";
 import { trustedCalendarOrigin } from "./calendar-origin";
+import { calendarFetch } from "./calendar-fetch";
 
 let confirmed: { token: string; origin: string; producerId: string; installationRef: string } | null = null;
 /** Server-only opaque identity, learned through this process's dedicated credential. */
@@ -11,7 +12,7 @@ export function calendarConnectionBinding(env: EnvLike = process.env) {
 
 /** Instrumentation and app routes can have separate module instances. Each
  * route learns its identity through its own authenticated host receipt. */
-export async function ensureCalendarConnectionBinding(env: EnvLike = process.env, fetchImpl: typeof fetch = fetch) {
+export async function ensureCalendarConnectionBinding(env: EnvLike = process.env, fetchImpl: typeof fetch = calendarFetch) {
   const existing = calendarConnectionBinding(env);
   if (existing) return existing;
   await connectCalendarTasks(env, fetchImpl);
@@ -19,7 +20,7 @@ export async function ensureCalendarConnectionBinding(env: EnvLike = process.env
 }
 
 /** Consumes the spawn-only credential in this server; never sends it to a browser. */
-export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl: typeof fetch = calendarFetch): Promise<boolean> {
   const token = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
   const endpoint = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL);
   if (!token || !endpoint) return false;
@@ -39,7 +40,7 @@ export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl
         return true;
       }
       if (response.status !== 503) return false;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } catch { /* No request object, environment, secret or exception in diagnostics. */ }
   return false;

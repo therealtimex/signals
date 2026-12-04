@@ -2,6 +2,7 @@ import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { type EnvLike } from "@/lib/rtx/env";
+import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
@@ -23,6 +24,7 @@ export type SnowballCalendarDispatchResult = {
   workflowRunId: string | null;
   workflowStatus: string | null;
   duplicate: boolean;
+  dispatchState: "accepted" | "uncertain" | "failed";
   calendarTaskAcknowledged: boolean;
   calendarTaskError?: string;
   dispatcherTerminalSessionId: string | null;
@@ -79,6 +81,7 @@ export async function dispatchSnowballCalendarTask(
   context = { ...context, workflowRunConfig: { ...context.workflowRunConfig,
     ...(context.queueMeta?.seedValue ? { seedValue: context.queueMeta.seedValue } : {}) } };
   let launchConfirmed = false;
+  let dispatchState: SnowballCalendarDispatchResult["dispatchState"] = "failed";
   let workflowRunId: string | null = null;
   let workflowStatus: string | null = null;
   let duplicate = false;
@@ -107,19 +110,30 @@ export async function dispatchSnowballCalendarTask(
         signalsBaseUrl,
         existingRunId: reservation.run.id,
       }, env as NodeJS.ProcessEnv, fetchImpl);
-      launchConfirmed = launch.success && launch.dispatchState !== "uncertain";
+      dispatchState = launch.success
+        ? (launch.dispatchState === "uncertain" ? "uncertain" : "accepted")
+        : (launch.details?.dispatchState === "uncertain" ? "uncertain" : "failed");
+      launchConfirmed = dispatchState === "accepted";
       if (!launch.success) {
         launchError = launch.error;
       }
       const launchedRun = getWorkflowRun(reservation.run.id);
       workflowStatus = launchedRun?.status ?? (launch.success ? "running" : "failed");
-    } else if (["running", "completed"].includes(reservation.run.status)) {
-      launchConfirmed = true;
-    } else if (
-      reservation.run.status === "failed" ||
-      reservation.run.status === "cancelled"
-    ) {
-      launchError = `Workflow run ${reservation.run.id} is already ${reservation.run.status}`;
+    } else {
+      const persistedState = readWorkflowTerminalLifecycle(reservation.run.config)?.dispatch.state;
+      if (persistedState === "uncertain" || persistedState === "dispatching") {
+        dispatchState = "uncertain";
+      } else if (["running", "completed"].includes(reservation.run.status)) {
+        // A run is set running before the terminal receives it. Only durable
+        // acceptance evidence permits a duplicate callback to report success.
+        launchConfirmed = persistedState === "accepted";
+        dispatchState = launchConfirmed ? "accepted" : "uncertain";
+      } else if (
+        reservation.run.status === "failed" ||
+        reservation.run.status === "cancelled"
+      ) {
+        launchError = `Workflow run ${reservation.run.id} is already ${reservation.run.status}`;
+      }
     }
   }
 
@@ -127,7 +141,7 @@ export async function dispatchSnowballCalendarTask(
   // capability. Never acknowledge with a label or tear down a successor session.
   return {
     success: launchConfirmed && !launchError,
-    workflowRunId, workflowStatus, duplicate,
+    workflowRunId, workflowStatus, duplicate, dispatchState,
     calendarTaskAcknowledged: false,
     dispatcherTerminalSessionId: null,
     dispatcherReleaseScheduled: false,

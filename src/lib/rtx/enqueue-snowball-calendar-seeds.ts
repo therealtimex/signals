@@ -14,6 +14,7 @@ import {
 import { type EnvLike } from "@/lib/rtx/env";
 import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
 import { ensureCalendarConnectionBinding } from "@/lib/rtx/calendar-connection";
+import { calendarFetch } from "@/lib/rtx/calendar-fetch";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
@@ -37,6 +38,7 @@ export type EnqueueSnowballSeedsResult =
         externalTaskUuid: string | null;
         scheduledAt: string;
         admissionState: string;
+        submissionRequestKey: string;
       }>;
       /** Seeds intentionally not queued (blank URL) — not an error. */
       skipped: string[];
@@ -100,7 +102,7 @@ export function snowballDispatchPrompt(signalsBaseUrl: string): string {
     "This is a dispatcher-only task. Do not inspect files, source code, package metadata, skills, or implementation details.",
     `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch.`,
     "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow using the bounded post link in queueMeta.seedValue.",
-    "A reservation or uncertain launch is not success. When the response confirms execution, report completed through the assigned realtimex-task reporter with the workflowRunId. On definite failure report failed; on unknown launch keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
+    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution: report completed through the assigned realtimex-task reporter with the workflowRunId. For dispatchState=failed report failed; for dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
   ].join("\n");
 }
 
@@ -108,7 +110,7 @@ export async function enqueueSnowballCalendarSeeds(
   seeds: EnqueueSnowballSeedInput[],
   scoutConfig: SnowballSeedScoutConfig & Partial<Pick<SnowballSeedScoutDeploymentState, "templateId">>,
   env: EnvLike = process.env,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = calendarFetch,
 ): Promise<EnqueueSnowballSeedsResult> {
   const apiBase = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL);
   const credential = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
@@ -122,6 +124,7 @@ export async function enqueueSnowballCalendarSeeds(
     externalTaskUuid: string | null;
     scheduledAt: string;
     admissionState: string;
+    submissionRequestKey: string;
   }> = [];
   const skipped: string[] = [];
   const deduped: string[] = [];
@@ -173,6 +176,9 @@ export async function enqueueSnowballCalendarSeeds(
     } }, fieldLabels: { seedValue: "Post link", platform: "Platform" },
   };
   const binding = scoutConfig.templateId ? await ensureCalendarConnectionBinding(env, fetchImpl) : null;
+  if (scoutConfig.templateId && !binding) {
+    return { success: false, error: "The host has not confirmed this Scout deployment's Calendar identity. Restart Signals through RealTimeX Local Apps and retry." };
+  }
   const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
     hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
     hashUrl(JSON.stringify(definition)),
@@ -306,7 +312,7 @@ export async function enqueueSnowballCalendarSeeds(
       if (!calendarEventUuid || !payload.admissionState) throw new Error("Calendar did not return a submission receipt");
       acceptCalendarIntent(intent.requestKey, calendarEventUuid, payload.admissionState, payload.templateDigest);
       confirmSeed(dedupeKey, claimToken, calendarEventUuid, stableScheduledAt);
-      queued.push({ url, calendarEventUuid, externalTaskUuid, scheduledAt: stableScheduledAt, admissionState: payload.admissionState });
+      queued.push({ url, calendarEventUuid, externalTaskUuid, scheduledAt: stableScheduledAt, admissionState: payload.admissionState, submissionRequestKey: intent.requestKey });
     } catch (error) {
       // Every thrown request error is ambiguous. A timeout, a connection reset,
       // and a bare `fetch failed` can all occur after the server committed but

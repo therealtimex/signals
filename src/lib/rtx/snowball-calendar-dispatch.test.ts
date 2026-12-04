@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
+import { beginWorkflowTerminalDispatch, writeWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   dispatchSnowballCalendarTask,
   SNOWBALL_CALENDAR_DISPATCH_CONFIG_KEY,
@@ -60,6 +61,15 @@ function seedTemplate() {
   });
 }
 
+function recordDispatch(runId: string, state: "accepted" | "uncertain" | "dispatching") {
+  const run = getWorkflowRun(runId)!;
+  const lifecycle = beginWorkflowTerminalDispatch(run.config, {
+    runId, workspaceSlug: "signals", threadSlug: "research", briefPath: "brief.md", message: "launch",
+  });
+  lifecycle.dispatch.state = state;
+  updateWorkflowRun(runId, { config: writeWorkflowTerminalLifecycle(run.config, lifecycle) });
+}
+
 describe("Snowball Calendar dispatch", () => {
   beforeEach(() => {
     resetCoreTables();
@@ -73,10 +83,11 @@ describe("Snowball Calendar dispatch", () => {
     });
   });
 
-  it("launches once, acknowledges the Calendar task, and releases the dispatcher", async () => {
+  it("launches once and leaves reporting and release to the assigned terminal", async () => {
     const template = seedTemplate();
     mocks.runTemplateViaRtx.mockImplementation(async (input: { existingRunId: string }) => {
       updateWorkflowRun(input.existingRunId, { status: "running" });
+      recordDispatch(input.existingRunId, "accepted");
       return {
         success: true,
         workflowRunId: input.existingRunId,
@@ -187,11 +198,7 @@ describe("Snowball Calendar dispatch", () => {
         workflowRun: getWorkflowRun(input.existingRunId),
       };
     });
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "busy" }), { status: 503 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    const fetchMock = vi.fn();
     const fetchImpl = fetchMock as unknown as typeof fetch;
 
     const result = await dispatchSnowballCalendarTask(
@@ -206,6 +213,33 @@ describe("Snowball Calendar dispatch", () => {
       calendarTaskAcknowledged: false,
     });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.scheduleWorkflowTerminalSessionRelease).not.toHaveBeenCalled();
+  });
+
+  it.each(["dispatching", "uncertain"] as const)("keeps a repeated %s launch unresolved", async (state) => {
+    seedTemplate();
+    mocks.runTemplateViaRtx.mockImplementation(async (input: { existingRunId: string }) => {
+      updateWorkflowRun(input.existingRunId, { status: "failed" });
+      recordDispatch(input.existingRunId, state);
+      return { success: false, error: "Host delivery unknown", details: { dispatchState: "uncertain" } };
+    });
+    const first = await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010");
+    expect(first).toMatchObject({ success: false, dispatchState: "uncertain" });
+    const repeated = await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010");
+    expect(repeated).toMatchObject({ success: false, duplicate: true, dispatchState: "uncertain" });
+    expect(mocks.runTemplateViaRtx).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mistake a running reservation for durable terminal acceptance", async () => {
+    seedTemplate();
+    mocks.runTemplateViaRtx.mockImplementation(async (input: { existingRunId: string }) => {
+      updateWorkflowRun(input.existingRunId, { status: "running" });
+      return { success: true };
+    });
+    await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010");
+    const repeated = await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010");
+    expect(repeated).toMatchObject({ success: false, duplicate: true, dispatchState: "uncertain" });
+    expect(mocks.runTemplateViaRtx).toHaveBeenCalledTimes(1);
   });
 });
 

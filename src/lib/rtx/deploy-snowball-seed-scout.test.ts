@@ -124,7 +124,8 @@ describe("deploySnowballSeedScout Local App id", () => {
     const bundled = join(process.cwd(), "scripts", "snowball-seed-scout");
     const deployed = join(env.STORAGE_DIR, "working-data", "signals", SNOWBALL_SEED_SCOUT_WORKSPACE_REL_DIR);
     const partial = { queued: 1, failed: 1, items: [{ url: "https://x.com/acme/status/1", eventUuid: "accepted-event", admissionState: "pending" }], failures: [{ url: "https://x.com/acme/status/2", code: "producer_quota_exceeded", error: "source submission quota reached" }] };
-    const server = createServer((_req, res) => { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify(partial)); });
+    let responseBody = JSON.stringify(partial);
+    const server = createServer((_req, res) => { res.writeHead(502, { "content-type": "application/json" }); res.end(responseBody); });
     try {
       expect((await deploySnowballSeedScout({ templateId: "tpl-1", config: buildSnowballSeedScoutDeployConfig(config) }, env)).success).toBe(true);
       const digest = async (root: string) => createHash("sha256").update(await readFile(join(root, "lib/enqueue.sh"))).digest("hex");
@@ -134,14 +135,25 @@ describe("deploySnowballSeedScout Local App id", () => {
       if (!address || typeof address === "string") throw new Error("missing fixture listener");
       for (const root of [bundled, deployed]) {
         const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-          execFile("bash", ["-c", 'source "$1"; ROOT_DIR="$2"; scout_enqueue_urls "{}" "$3" x run-fixture "$4"', "scout-fixture", join(root, "lib/enqueue.sh"), root, "https://x.com/acme/status/1\nhttps://x.com/acme/status/2", `http://127.0.0.1:${address.port}`], (error, stdout, stderr) => resolve({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr }));
+          execFile("bash", ["-c", 'source "$1"; ROOT_DIR="$2"; scout_enqueue_urls "{}" "$3" x run-fixture "$4"', "scout-fixture", join(root, "lib/enqueue.sh"), root, "https://x.com/acme/status/1\nhttps://x.com/acme/status/2", `http://127.0.0.1:${address.port}`], (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : -1) : 0, stdout, stderr }));
         });
         expect(result.code).toBe(1);
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toMatchObject({ ...partial, httpStatus: 502 });
       }
+      for (const body of ["upstream unavailable", "[]", "x".repeat(100_000)]) {
+        responseBody = body;
+        for (const root of [bundled, deployed]) {
+          const result = await new Promise<string>((resolve, reject) => {
+            execFile("bash", ["-c", 'source "$1"; ROOT_DIR="$2"; scout_enqueue_urls "{}" "$3" x run-fixture "$4"', "scout-fixture", join(root, "lib/enqueue.sh"), root, "https://x.com/acme/status/1\nhttps://x.com/acme", `http://127.0.0.1:${address.port}`], (error, stdout) => error?.code === 1 ? resolve(stdout) : reject(error || new Error("Expected helper failure")));
+          });
+          expect(JSON.parse(result)).toMatchObject({ httpStatus: 502, outcome: "unknown", skipped: 1, attemptedUrls: ["https://x.com/acme/status/1"] });
+          expect(JSON.parse(result).responseBody.length).toBeLessThanOrEqual(65_536);
+          if (body.length > 65_536) expect(JSON.parse(result).responseBodyTruncated).toBe(true);
+        }
+      }
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (server.listening) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       await rm(env.STORAGE_DIR, { recursive: true, force: true });
     }
   });

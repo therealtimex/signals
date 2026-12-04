@@ -38,7 +38,7 @@ it.each([
 
 it.each([
   ["http://127.0.0.1:3101", "http://127.0.0.1:3101"],
-  ["https://localhost:443/", "https://127.0.0.1"],
+  ["https://localhost:443/", "https://localhost"],
   ["HTTP://LOCALHOST:3101", "http://127.0.0.1:3101"],
   ["http://[::1]:3101/", "http://[::1]:3101"],
 ])("accepts explicit loopback %s and disables redirects on both requests", async (base, normalized) => {

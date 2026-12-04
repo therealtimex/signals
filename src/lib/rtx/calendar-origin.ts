@@ -8,7 +8,7 @@ export function trustedCalendarOrigin(value: string | undefined): URL | null {
   try {
     const origin = new URL(value);
     // Pin localhost to the loopback address rather than relying on name resolution.
-    if (origin.hostname === "localhost") origin.hostname = "127.0.0.1";
+    if (origin.hostname === "localhost" && origin.protocol === "http:") origin.hostname = "127.0.0.1";
     return origin;
   } catch {
     return null;

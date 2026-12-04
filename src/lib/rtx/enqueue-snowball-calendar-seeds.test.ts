@@ -26,6 +26,17 @@ describe("enqueueSnowballCalendarSeeds", () => {
     vi.restoreAllMocks();
   });
 
+  it("claims nothing when the deployed Scout identity is not confirmed", async () => {
+    const config = { ...readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()), templateId: "deployment-unconfirmed" };
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "unavailable" }), { status: 401 }));
+    const result = await enqueueSnowballCalendarSeeds([{ url: "https://x.com/acme/status/1", platform: "x" }], config,
+      { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "unconfirmed-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" }, fetchImpl);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("not confirmed") });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(String(fetchImpl.mock.calls[0][0])).toContain("/connect");
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(0);
+  });
+
   it("keeps an unreadable original intent unresolved without another POST or occurrence", async () => {
     const now = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const fetchImpl = vi.fn().mockRejectedValue(new Error("lost response"));
@@ -84,6 +95,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(result.queued[0]).toMatchObject({
       calendarEventUuid: "evt-1",
       externalTaskUuid: "task-1",
+      admissionState: "pending_review",
+      submissionRequestKey: body.requestKey,
     });
   });
 
