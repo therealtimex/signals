@@ -18,7 +18,7 @@ import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
-import { createTask } from "@/lib/db/queries/tasks";
+import { createTask, getTaskById } from "@/lib/db/queries/tasks";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { seedTemplates } from "@/lib/db/seed-templates";
 import {
@@ -30,6 +30,10 @@ import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/pla
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
+import {
+  settleGoalTacticDispatchFailure,
+  type GoalTacticDispatchRecord,
+} from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 
 export const DISPATCH_PREFLIGHT_FAILED = "dispatch_preflight_failed" as const;
@@ -394,14 +398,28 @@ export async function dispatchGoalTactic(
     relatedTemplateId: template?.id,
   });
 
-  if (tactic.goal && (!contact.relationshipGoal || contact.relationshipGoalStatus === "not_started" || !contact.relationshipGoalStatus)) {
-    updateContact(contact.id, {
-      relationshipGoal: tactic.goal,
-      relationshipGoalStatus: "in_progress",
-    });
-  }
+  const goalSet = Boolean(
+    tactic.goal && (!contact.relationshipGoal || contact.relationshipGoalStatus === "not_started" || !contact.relationshipGoalStatus),
+  );
+  const goalUpdatedAt = goalSet
+    ? updateContact(contact.id, {
+        relationshipGoal: tactic.goal,
+        relationshipGoalStatus: "in_progress",
+      })?.relationshipGoalUpdatedAt ?? null
+    : null;
+  // What a failed run must undo (#623): the run's config carries it, hidden from the agent.
+  const goalTacticDispatch: GoalTacticDispatchRecord = {
+    contactId: contact.id,
+    taskId: task.id,
+    goal: tactic.goal,
+    goalSet,
+    priorGoal: contact.relationshipGoal ?? null,
+    priorStatus: contact.relationshipGoalStatus ?? null,
+    goalUpdatedAt,
+  };
 
   let rtxResult = null;
+  let dispatchedTask = task;
   if (template) {
     rtxResult = await runTemplateViaRtx({
       templateId: template.id,
@@ -415,13 +433,22 @@ export async function dispatchGoalTactic(
       },
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
+      goalTacticDispatch,
     });
+    if (!rtxResult.success) {
+      // The handoff failed, so no run will report back: undo now what the dispatch set (#623).
+      settleGoalTacticDispatchFailure(goalTacticDispatch, {
+        runId: rtxResult.workflowRunId ?? null,
+        reason: rtxResult.error,
+      });
+      dispatchedTask = getTaskById(task.id) ?? task;
+    }
   }
 
   return {
     success: true as const,
     taskId: task.id,
-    task,
+    task: dispatchedTask,
     tactic,
     threadName: CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
     workflowRunId: rtxResult?.workflowRunId ?? null,
