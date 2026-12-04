@@ -1,16 +1,18 @@
 /**
- * What a goal-tactic dispatch leaves behind when its run ends failed (#623).
+ * Settle a failed goal-tactic dispatch or an explicitly reported writing refusal with no draft (#623).
  *
  * `dispatchGoalTactic` creates a high-priority agent task and moves the contact's relationship goal
- * to `in_progress` before the run starts. When the run then ends failed (the agent reports it
- * failed or refused, the watchdog times it out or loses it, or RealTimeX refuses the handoff):
+ * to `in_progress`, where needed, before the run starts. Settlement applies to persisted failed
+ * runs, failures to start, and completed runs with `result.writingOutcome: refused_no_draft`:
  *
  * - the task, if still open (`todo` or `in_progress`), becomes `blocked`, and its description
- *   gets the run id and the reason. Tasks have no cancelled status, and `blocked` keeps the record
+ *   gets the run id when available and the reason (or says none was recorded). `blocked` keeps the record
  *   of what was tried, and why it stopped, on the contact page and the Tasks list;
  * - the goal goes back to the goal and status it had before the dispatch (none, or not started),
  *   but only while it is exactly as the dispatch set it: same goal, `in_progress`, and the same
- *   `relationshipGoalUpdatedAt`. A goal the run or anyone else moved since is left alone.
+ *   `relationshipGoalUpdatedAt`. The comparison uses a timestamp with one-second resolution;
+ *   a later write that returns the goal to the same goal and in-progress status within that
+ *   second can still be reverted.
  *
  * The record lives in the run's config under a `_` key, which the agent brief never shows;
  * `runTemplateViaRtx` writes it only from its own typed input, never from caller config.
@@ -102,23 +104,30 @@ function failureReason(run: Pick<WorkflowRun, "errors" | "result">): string | nu
 }
 
 /**
- * Block the task and revert the goal a failed goal-tactic dispatch run left behind. Returns null for
- * a run that is not failed or carries no dispatch record. Safe to call twice: the second call finds
+ * Block the open task and conditionally revert the goal of a failed or explicitly refused dispatch.
+ * Returns null unless the persisted run is failed, or completed with the explicit refusal signal,
+ * and carries a dispatch record. Safe to call twice: the second call finds
  * the task blocked and the goal moved, and changes nothing.
  *
- * It never throws: its callers (`complete_workflow_run`, the watchdog) have already failed the run
+ * It never throws: its callers (`complete_workflow_run`, the watchdog) have already saved the run
  * and still owe its teardown, which an error here must not skip.
  */
 export function settleFailedGoalTacticDispatch(
   run: Pick<WorkflowRun, "id" | "status" | "config" | "errors" | "result"> | null | undefined,
 ): GoalTacticDispatchSettlement | null {
-  if (!run || run.status !== "failed") return null;
+  if (!run) return null;
+  const refused = run.status === "completed" && parseConfig(run.result).writingOutcome === "refused_no_draft";
+  if (run.status !== "failed" && !refused) return null;
   const record = readGoalTacticDispatchRecord(run.config);
   if (!record) return null;
   try {
-    return settleGoalTacticDispatchFailure(record, { runId: run.id, reason: failureReason(run) });
+    return settleGoalTacticDispatchFailure(record, {
+      runId: run.id,
+      reason: failureReason(run),
+      outcome: refused ? "refused" : "failed",
+    });
   } catch (error) {
-    console.warn(`[goal-tactic-dispatch] could not settle failed run ${run.id}:`, error);
+    console.warn(`[goal-tactic-dispatch] could not settle run ${run.id}:`, error);
     return null;
   }
 }
@@ -129,14 +138,14 @@ export function settleFailedGoalTacticDispatch(
  */
 export function settleGoalTacticDispatchFailure(
   record: GoalTacticDispatchRecord,
-  failure: { runId: string | null; reason: string | null },
+  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
 ): GoalTacticDispatchSettlement {
   let taskOutcome: GoalTacticDispatchSettlement["task"] = "unchanged";
   const task = getTaskById(record.taskId);
   if (task && task.relatedContactId === record.contactId && (task.status === "todo" || task.status === "in_progress")) {
     const reason = failure.reason?.trim() || "no reason was recorded";
     const subject = failure.runId ? `the dispatch run ${failure.runId}` : "the dispatch";
-    const note = `Blocked: ${subject} ended failed, so this tactic was not carried out. Reason: ${reason}`;
+    const note = `Blocked: ${subject} ended ${failure.outcome ?? "failed"}, so this tactic was not carried out. Reason: ${reason}`;
     updateTask(task.id, {
       status: "blocked",
       description: task.description ? `${task.description}\n\n${note}` : note,

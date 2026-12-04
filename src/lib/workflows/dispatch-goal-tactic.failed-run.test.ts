@@ -243,6 +243,9 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     expect(getTaskById(result.taskId)).toMatchObject({ status: "blocked" });
     expect(getTaskById(result.taskId)?.description).toContain("ended refused");
     expect(getTaskById(result.taskId)?.description).toContain("Personality drifted after dispatch");
+    const description = getTaskById(result.taskId)?.description;
+    await handleCompleteWorkflowRun(input);
+    expect(getTaskById(result.taskId)?.description).toBe(description);
   });
 
   it("does not infer refusal from a completed run's prose or zero drafts", async () => {
@@ -268,6 +271,13 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
       result: { writingOutcome: "refused_no_draft" },
     });
     expect(getTaskById(result.taskId)?.status).toBe("done");
+  });
+
+  it("accepts legacy completion payloads and rejects an ambiguous writing outcome", () => {
+    expect(completeWorkflowRunSchema.safeParse({ runId: "run", status: "completed" }).success).toBe(true);
+    expect(completeWorkflowRunSchema.safeParse({
+      runId: "run", status: "completed", result: { writingOutcome: "refused" },
+    }).success).toBe(false);
   });
 
   it("reverts and blocks when the watchdog fails a timed-out run", async () => {

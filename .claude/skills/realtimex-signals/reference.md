@@ -33,6 +33,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected |
 | `list_workflow_templates` | Templates available to start |
 | `start_workflow` | Start an RTX template run from `templateId`; optional `config`, `systemPrompt`, and `freshThread` are forwarded, while internal launcher fields remain server-owned |
+| `complete_workflow_run` | Record completion. For a goal-tactic run where every writing intent was explicitly refused and no proposal or draft was produced, set optional `result.writingOutcome: "refused_no_draft"` and put the reason in `errors` or `summary`; this settles its open task and conditionally restores the goal even with `status: "completed"`. Omit it for other completions, including zero drafts without a refusal |
 | `query_content` | List content items |
 | `get_content` | Untruncated content detail; private email/DM/inbound bodies need a durably approved launch source |
 | `create_content_draft` | Idempotently create a single-platform writing draft with ordered units |

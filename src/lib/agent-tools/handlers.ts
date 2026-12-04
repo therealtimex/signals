@@ -2129,7 +2129,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
         }
       : {}),
   });
-  // A failed goal-tactic dispatch run leaves no in-progress goal or open task behind (#623).
+  // Settle a failed goal-tactic run or an explicitly reported refusal with no draft (#623).
   settleFailedGoalTacticDispatch(updatedRun);
 
   let browserSessionTeardown: Awaited<ReturnType<typeof stopRunningRtxBrowserSessions>> | null =
