@@ -382,7 +382,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
 
         const error = await refusal({ contactId: contact.id, scope: "shared" }) as AgentToolError;
 
-        expect(error.message).toContain("scoped local_only by hand, so generate_persona won't replace it");
+        expect(error.message).toContain("It was scoped local_only by hand, so generate_persona won't replace it");
         expect(error.message).not.toContain("Run generate_persona");
         const evidenceScoped = (await (async () => {
           const other = seedContact("Kim Other");
@@ -390,7 +390,41 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
           await generate(other.id);
           return refusal({ contactId: other.id, scope: "shared" });
         })()) as AgentToolError;
-        expect(evidenceScoped.message).toContain("Run generate_persona to replace it");
+        expect(evidenceScoped.message).toContain("Run generate_persona with force: true to replace it");
+        expect(evidenceScoped.message).not.toContain("by hand");
+      });
+
+      // #593 part 2 follow-up (rollback evidence, limitation 1): 0.2.27's upsert_persona shares a
+      // persona derived from a private seen post, keeping the mark and its evidence hash. The refusal
+      // must not call that shared row local_only, and its generate advice must name force: true,
+      // since a plain generate_persona is skipped while the evidence is unchanged.
+      it.each([
+        ["with evidenceScope kept", (window: Record<string, unknown>) => window],
+        ["without evidenceScope", ({ evidenceScope: _evidenceScope, ...rest }: Record<string, unknown>) => rest],
+      ])("advises a forced generate_persona for a shared row that carries the mark (%s)", async (_label, reshape) => {
+        const contact = seedContact();
+        await seePost(contact.id, PRIVATE_URL);
+        const generated = (await generate(contact.id)).result.persona;
+        const window = reshape(JSON.parse(generated.sourceWindow ?? "{}") as Record<string, unknown>);
+        expect(window).toMatchObject({ derivedFromPrivateEvidence: true });
+        db.update(contactPersonas).set({ scope: "shared", sourceWindow: JSON.stringify(window) }).where(eq(contactPersonas.id, generated.id)).run();
+
+        const error = await refusal({ contactId: contact.id, tone: "Edited" }) as AgentToolError;
+
+        expect(error).toBeInstanceOf(AgentToolError);
+        expect(error.code).toBe("VALIDATION_ERROR");
+        expect(error.details).toMatchObject({ reason: "persona_evidence_private", personaId: generated.id });
+        expect(error.message).toContain("can't be shared while it keeps any of that text");
+        expect(error.message).toContain("Run generate_persona with force: true to replace it");
+        expect(error.message).not.toContain("local_only by hand");
+        expect(error.message).not.toContain("won't replace it");
+
+        // The advice holds: without force generation is skipped; with force it replaces the row.
+        const fetchImpl = mockRtxFetch([JSON.stringify(citedSynthesis)]) as unknown as typeof fetch;
+        expect(await generatePersona(contact.id, { fetchImpl, env })).toMatchObject({ generated: false, reason: "evidence_unchanged" });
+        await generatePersona(contact.id, { fetchImpl, env, force: true });
+        expect(activeRows(contact.id).map((row) => row.scope)).toEqual(["local_only"]);
+        expect(activeRows(contact.id)[0]?.id).not.toBe(generated.id);
       });
 
       it("still lets a hand-written private persona be re-scoped shared, as before", async () => {
