@@ -441,7 +441,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   start_workflow: {
     name: "start_workflow",
-    description: "Start an agent workflow from a template ID. A launch RealTimeX refuses returns its message, with errorCode, httpStatus and details in the error details, as the template run route answers it. The Contact Relationship Nurture template is retired here: start it for one contact with dispatch_goal_tactic.",
+    description: "Start an agent workflow from a template ID. A launch RealTimeX refuses returns its message, with errorCode, httpStatus, details and, when the launcher already recorded a failed run, that run's workflowRunId in the error details, as the template run route answers it. The Contact Relationship Nurture template is retired here: start it for one contact with dispatch_goal_tactic.",
     category: "workflows",
     schema: startWorkflowSchema,
     parameters: zodToParameters(startWorkflowSchema),

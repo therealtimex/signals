@@ -15,8 +15,11 @@ Responses use a consistent envelope:
 { "success": true, "tool": "create_contact", "result": { ... } }
 ```
 
-Errors return `success: false` with a `code` (`TOOL_NOT_FOUND`, `VALIDATION_ERROR`,
-`NOT_FOUND`, `CONFLICT`, or `EXECUTION_ERROR`).
+Errors return `success: false` with a `code`: `TOOL_NOT_FOUND`, `VALIDATION_ERROR`, `NOT_FOUND`,
+`CONFLICT`, `AUDIT_STALE`, `AUDIT_BLOCKED`, `APPROVAL_REQUIRED`, `CAPABILITY_UNSUPPORTED`,
+`TARGET_REQUIRED`, `WORKSPACE_UNAVAILABLE`, `STORE_BUSY`, `STORE_CONFLICT`, `DEV_INSTANCE_GUARD` or
+`EXECUTION_ERROR`. A body that isn't JSON is answered with
+`BAD_REQUEST`.
 
 ## Authentication
 

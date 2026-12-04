@@ -32,7 +32,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `query_analytics` | Dashboard metrics, plus `goals` (counts by status, active goals' progress) |
 | `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected |
 | `list_workflow_templates` | Templates available to start |
-| `start_workflow` | Start an RTX template run from `templateId`; optional `config`, `systemPrompt`, and `freshThread` are forwarded, while internal launcher fields remain server-owned. A refused launch is an error whose `details.errorCode` names the refusal (for example `invalid_source_url` or `signals_not_running`); act on what it names before starting the template again |
+| `start_workflow` | Start an RTX template run from `templateId`; optional `config`, `systemPrompt`, and `freshThread` are forwarded, while internal launcher fields remain server-owned. A launch RealTimeX refuses is an error whose `details.errorCode` names the refusal (for example `invalid_source_url` or `signals_not_running`); act on what it names before starting the template again. The retired Contact Relationship Nurture template is refused with `VALIDATION_ERROR` and `details.use: "dispatch_goal_tactic"`, and no `errorCode` |
 | `query_content` | List content items |
 | `get_content` | Untruncated content detail; private email/DM/inbound bodies need a durably approved launch source |
 | `create_content_draft` | Idempotently create a single-platform writing draft with ordered units |
