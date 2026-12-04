@@ -923,6 +923,9 @@ export const snowballCalendarSubmissions = sqliteTable("snowball_calendar_submis
   templateDigest: text("template_digest"),
   deploymentKey: text("deployment_key"),
   deploymentRevision: text("deployment_revision"),
+  deploymentConfigurationDigest: text("deployment_configuration_digest"),
+  rejectedAt: integer("rejected_at"),
+  rejectionCode: text("rejection_code"),
   acceptedAt: integer("accepted_at"),
   ...timestamps,
 }, (table) => [index("idx_snowball_calendar_submission_url").on(table.urlHash, table.createdAt)]);
@@ -937,6 +940,15 @@ export const snowballCalendarDeployments = sqliteTable("snowball_calendar_deploy
   lastConfirmedTemplateDigest: text("last_confirmed_template_digest"),
   ...timestamps,
 });
+
+// Confirmed configuration history is scoped to the authenticated deployment.
+// It prevents a rollback from declaring its own host template as predecessor.
+export const snowballCalendarDeploymentTemplates = sqliteTable("snowball_calendar_deployment_templates", {
+  deploymentKey: text("deployment_key").notNull(),
+  configurationDigest: text("configuration_digest").notNull(),
+  templateDigest: text("template_digest").notNull(),
+  ...timestamps,
+}, (table) => [uniqueIndex("idx_snowball_calendar_deployment_template").on(table.deploymentKey, table.configurationDigest)]);
 
 // --- Scheduled Jobs ---
 

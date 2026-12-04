@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { reserveCalendarIntent, acceptCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment } from "@/lib/db/queries/snowball-calendar-submissions";
+import { reserveCalendarIntent, acceptCalendarIntent, rejectCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment } from "@/lib/db/queries/snowball-calendar-submissions";
 import {
   resolveNetworkSnowballDispatchThread,
   resolveSignalsRtxWorkspaceSlug,
@@ -275,6 +275,22 @@ export async function enqueueSnowballCalendarSeeds(
       };
 
       if (!response.ok) {
+        if (response.status === 400 && payload.code === "CALENDAR_PREDECESSOR_INVALID" && deployment?.deploymentKey === intent.deploymentKey) {
+          // A failed transport stays ambiguous. A typed rejection plus a status
+          // read under this same producer permit recovery only when confirmed
+          // history proves immutable self-reference. Other unknown outcomes
+          // retain their original intent. Keep the live claim during recovery.
+          try {
+            const status = await fetchImpl(new URL(`/api/calendar-agent-submissions/${encodeURIComponent(intent.requestKey)}`, apiBase).href, {
+              method: "GET", redirect: "error", headers: { authorization: `RealtimeX-Local-App ${credential}` },
+              signal: AbortSignal.timeout(Math.min(CALENDAR_POST_TIMEOUT_MS, Math.max(1, batchDeadline - Date.now()))),
+            });
+            const result = await status.json().catch(() => ({})) as { code?: string };
+            if (status.status === 404 && result.code === "CALENDAR_SUBMISSION_NOT_FOUND") {
+              rejectCalendarIntent(intent.requestKey, deployment.deploymentKey, claimToken);
+            }
+          } catch { /* Keep the original unresolved intent when reconciliation is unavailable. */ }
+        }
         // Release so the seed stays retryable rather than blocked by our own claim.
         releaseSeedClaim(dedupeKey, claimToken);
         failed.push({
@@ -295,8 +311,9 @@ export async function enqueueSnowballCalendarSeeds(
       // Every thrown request error is ambiguous. A timeout, a connection reset,
       // and a bare `fetch failed` can all occur after the server committed but
       // before the response arrived, so none of them prove the event was not
-      // created. Only a non-OK HTTP response does, and that path is handled
-      // above. Keep the claim and let it lapse with the claim TTL rather than
+      // created. HTTP errors above release the worker claim but retain the
+      // original request unless the bounded self-reference recovery proves it
+      // could not have been accepted. Keep this ambiguous claim until TTL rather than
       // retrying straight into a duplicate.
       const detail = error instanceof Error ? error.message : "request failed";
       failed.push({

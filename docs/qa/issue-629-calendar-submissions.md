@@ -1,5 +1,46 @@
 # Signals #629 — Calendar submissions
 
+## Current technical rework (2026-12-04)
+
+Review found a confirmed A → unconfirmed B → A transition could freeze A as its
+own predecessor. Signals now keeps configuration-fingerprint → host-template
+history scoped to the actual authenticated deployment/installation. Accepted
+legacy receipts can recover that cache; unresolved requests never create a
+confirmed entry. A delayed old receipt may add its configuration's history but
+cannot advance the current revision's pointer. New rollback occurrences omit a
+known self hint. A return to A after confirmed B can still declare B.
+
+Original occurrence keys, serialized bodies, due times and predecessor hints
+remain immutable. Recovery of an already-frozen self-reference is deliberately
+narrow: confirmed history must prove self-reference; the same producer must
+return400 CALENDAR_PREDECESSOR_INVALID followed by an authenticated same-key404
+CALENDAR_SUBMISSION_NOT_FOUND; and the original worker must still own a live
+claim. The old journal row remains stored with rejection metadata. A later retry
+can reserve a new corrected intent. Other predecessors, uncertain status,
+another installation and expired/replaced claims never authorize this recovery.
+A404 alone does not resolve an ambiguous response.
+
+Generated migration0044 is additive: one scoped history table and three nullable
+journal metadata columns. Host self/foreign/unknown validation is unchanged.
+The companion host also now requires a unique exact matching grant at automatic
+ingress; duplicate exact matches stay pending rather than selecting by row order.
+
+Both original independent Review probes pass. Focused Signals adapter/journal
+coverage passes35 tests and the host SQLite suite passes44. The permitted full
+gate passes499 unit files/4059 tests and coverage91.15%. Its unrelated embeddings
+latency stage initially measured272ms against the unchanged250ms bound and passed
+one isolated retry. All previously unrun package/isolation/migration and
+production-build stages then passed in their original order. This is staged
+gate recovery, not a single uninterrupted check:all success. Exact committed
+heads, current CI and bounded live proof are recorded in the next Dev handoff.
+The first sandboxed full run's denied loopback listeners are retained
+as an environment failure, not attributed to the application.
+
+Technical Review must return this UX-originated rework through running-build
+Product/UX before QA. Real-hour/sleep and automatic periodic execution/reporting
+acceptance remain with QA. The historical entries below describe earlier heads
+and are not acceptance of this pair.
+
 Baseline: `e45e469d0c4cd17b315b34b1bfbdacebc0ebdcfc` (0.2.27), fetched `origin/main`. Companion host: #3458 stage 2, branch `issue-3458-stage2`, loop `loop-issue-3458-9c568552`.
 
 Scout now submits inert proposals with the supervised launch credential. It persists the entire occurrence intent before transport. An expired worker claim, response loss, pruning, or settings change cannot mint a new request for an unresolved occurrence. Definite host errors preserve status, code and JSON.

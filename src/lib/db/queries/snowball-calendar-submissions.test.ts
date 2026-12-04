@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCoreTables } from "@/test/db";
-import { reserveCalendarIntent, acceptCalendarIntent } from "./snowball-calendar-submissions";
-import { pruneSnowballSeedLedger, SNOWBALL_SEED_DEDUPE_WINDOW_MS } from "./snowball-seed-ledger";
+import { reserveCalendarIntent, acceptCalendarIntent, reserveCalendarDeployment, rejectCalendarIntent, retainedCalendarIntent } from "./snowball-calendar-submissions";
+import { claimSeedWithSchedule, pruneSnowballSeedLedger, releaseSeedClaim, SNOWBALL_SEED_CLAIM_TTL_MS, SNOWBALL_SEED_DEDUPE_WINDOW_MS } from "./snowball-seed-ledger";
 
 describe("durable Calendar occurrence intent", () => {
   beforeEach(() => { vi.restoreAllMocks(); resetCoreTables(); });
@@ -27,5 +27,37 @@ describe("durable Calendar occurrence intent", () => {
     const next = reserveCalendarIntent("hash-two", { dueAt: "new-time" });
     expect(next.requestKey).not.toBe(first.requestKey);
     expect(JSON.parse(next.intentJson).dueAt).toBe("new-time");
+  });
+  it("self-rejection recovery requires the original live claim and preserves the frozen row", () => {
+    const now = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const deployment = reserveCalendarDeployment("owner-deployment", "config-a");
+    const definition = { instructions: "A" }, digest = `sha256:${"a".repeat(64)}`;
+    const accepted = reserveCalendarIntent("accepted-url", { template: { definition } }, deployment);
+    acceptCalendarIntent(accepted.requestKey, "accepted-a", "pending_review", digest);
+    const frozen = reserveCalendarIntent("rejected-url", { template: { definition }, predecessorTemplateDigest: digest }, deployment);
+    const options = { saltMinMinutes: 0, saltMaxMinutes: 0 };
+    const claim = claimSeedWithSchedule({ urlHash: "rejected-url", url: "https://x.com/acme/status/1" }, options)!;
+    expect(rejectCalendarIntent(frozen.requestKey, "other-deployment", claim.claimToken)).toBe(false);
+    expect(rejectCalendarIntent(frozen.requestKey, deployment.deploymentKey, "other-claim")).toBe(false);
+    clock.mockReturnValue(now + SNOWBALL_SEED_CLAIM_TTL_MS + 1000);
+    expect(rejectCalendarIntent(frozen.requestKey, deployment.deploymentKey, claim.claimToken)).toBe(false);
+    const replacement = claimSeedWithSchedule({ urlHash: "rejected-url", url: "https://x.com/acme/status/1" }, options)!;
+    expect(rejectCalendarIntent(frozen.requestKey, deployment.deploymentKey, claim.claimToken)).toBe(false);
+    expect(rejectCalendarIntent(frozen.requestKey, deployment.deploymentKey, replacement.claimToken)).toBe(true);
+    releaseSeedClaim("rejected-url", replacement.claimToken);
+    expect(retainedCalendarIntent("rejected-url")).toBeNull();
+    const next = reserveCalendarIntent("rejected-url", { template: { definition } }, deployment);
+    expect(next.requestKey).not.toBe(frozen.requestKey);
+    expect(frozen.intentJson).toContain(digest);
+  });
+  it("a different invalid predecessor never resolves an ambiguous original request", () => {
+    const deployment = reserveCalendarDeployment("owner-deployment", "config-a");
+    const definition = { instructions: "A" };
+    const accepted = reserveCalendarIntent("accepted-url", { template: { definition } }, deployment);
+    acceptCalendarIntent(accepted.requestKey, "accepted-a", "pending_review", `sha256:${"a".repeat(64)}`);
+    const frozen = reserveCalendarIntent("unknown-url", { template: { definition }, predecessorTemplateDigest: `sha256:${"b".repeat(64)}` }, deployment);
+    const claim = claimSeedWithSchedule({ urlHash: "unknown-url", url: "https://x.com/acme/status/2" }, { saltMinMinutes: 0, saltMaxMinutes: 0 })!;
+    expect(rejectCalendarIntent(frozen.requestKey, deployment.deploymentKey, claim.claimToken)).toBe(false);
+    expect(retainedCalendarIntent("unknown-url")).toMatchObject({ requestKey: frozen.requestKey, intentJson: frozen.intentJson, rejectedAt: null });
   });
 });
