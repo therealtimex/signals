@@ -20,6 +20,11 @@ jobs:
   release_plan:
     name: Release plan
     runs-on: ubuntu-24.04
+    # The source gate reads the merged PR and its head's check runs.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
     outputs:
       action: ${{ steps.plan.outputs.action }}
     steps:
@@ -41,6 +46,23 @@ jobs:
             ACTION="$(node scripts/ci/should-publish-marketplace-release.mjs --tag="${{ github.ref_name }}")"
           else
             ACTION="$(node scripts/ci/should-publish-marketplace-release.mjs --main)"
+          fi
+          if [[ "${ACTION}" != "publish" && "${ACTION}" != "skip" ]]; then
+            echo "Unexpected release plan answer: ${ACTION}" >&2
+            exit 1
+          fi
+          if [[ "${ACTION}" == "publish" ]]; then
+            # Fail closed before action=publish exists: this commit must be the merge of exactly one
+            # PR into main with the tree of the PR head CI checked, and every check run on that head
+            # green. A tag must point at such a commit on main. On failure no job downstream runs.
+            node scripts/ci/verify-release-source.mjs source \
+              --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}" --ref "${GITHUB_REF}" --require-head
+            # The release tag must be absent or already name this commit before anything publishes:
+            # plugin-package publishes to npm before the release job runs. The release job re-checks
+            # it just before Create GitHub Release and reads it back after.
+            VERSION="$(node -p "require('./package.json').version")"
+            node scripts/ci/verify-release-source.mjs tag \
+              --sha "${GITHUB_SHA}" --tag "v${VERSION}" --phase before --require-head
           fi
           echo "action=${ACTION}" >> "$GITHUB_OUTPUT"
 
@@ -267,6 +289,7 @@ jobs:
     needs: [release_plan, react-doctor, check, plugin-package]
     if: >-
       always() &&
+      needs.release_plan.result == 'success' &&
       needs.release_plan.outputs.action == 'publish' &&
       needs.react-doctor.result == 'success' &&
       needs.check.result == 'success' &&
@@ -294,9 +317,21 @@ jobs:
         id: release-version
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
+      - name: Verify the release tag is free or names this commit
+        run: >-
+          node scripts/ci/verify-release-source.mjs tag --sha "${GITHUB_SHA}"
+          --tag "v${{ steps.release-version.outputs.version }}" --phase before --require-head
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.release-version.outputs.version }}
+          # Tag the commit that triggered this run, never the default branch's tip at job time.
+          target_commitish: ${{ github.sha }}
           files: release-upload/*
           generate_release_notes: true
+
+      - name: Verify the published tag names this commit
+        run: >-
+          node scripts/ci/verify-release-source.mjs tag --sha "${GITHUB_SHA}"
+          --tag "v${{ steps.release-version.outputs.version }}" --phase after --require-head
