@@ -84,3 +84,17 @@ it("a new host installation cannot inherit another installation's predecessor", 
   await enqueueSnowballCalendarSeeds([{ url: "https://x.com/acme/status/2", platform: "x" }], { ...config(), snowballFocus: "Changed scope" }, env, next);
   expect(JSON.parse(String(next.mock.calls[0][1].body))).not.toHaveProperty("predecessorTemplateDigest");
 });
+
+it("a cold route learns host identity before journaling, without relying on instrumentation module state", async () => {
+  await connectCalendarTasks(env, vi.fn().mockResolvedValue({ ok: true }));
+  const fetchImpl = vi.fn().mockImplementation(async (url: string) => String(url).endsWith("/connect")
+    ? { ok: true, json: async () => ({ producerId: "host-producer", installationRef: "host-installation" }) }
+    : response("cold-route", digest("a")));
+  await enqueueSnowballCalendarSeeds([{ url: "https://x.com/acme/status/1", platform: "x" }], config(), env, fetchImpl);
+  expect(String(fetchImpl.mock.calls[0][0]).endsWith("/api/calendar-agent-submissions/connect")).toBe(true);
+  expect(fetchImpl.mock.calls[0][1]).toMatchObject({ redirect: "error", headers: { authorization: "RealtimeX-Local-App synthetic-deployment-only" } });
+  expect(db.select().from(snowballCalendarDeployments).all()).toHaveLength(1);
+  const next = vi.fn().mockResolvedValue(response("transition", digest("b")));
+  await enqueueSnowballCalendarSeeds([{ url: "https://x.com/acme/status/2", platform: "x" }], { ...config(), platforms: ["x"] }, env, next);
+  expect(JSON.parse(String(next.mock.calls[0][1].body)).predecessorTemplateDigest).toBe(digest("a"));
+});

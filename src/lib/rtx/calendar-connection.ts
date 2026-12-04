@@ -9,6 +9,15 @@ export function calendarConnectionBinding(env: EnvLike = process.env) {
     ? { producerId: confirmed.producerId, installationRef: confirmed.installationRef } : null;
 }
 
+/** Instrumentation and app routes can have separate module instances. Each
+ * route learns its identity through its own authenticated host receipt. */
+export async function ensureCalendarConnectionBinding(env: EnvLike = process.env, fetchImpl: typeof fetch = fetch) {
+  const existing = calendarConnectionBinding(env);
+  if (existing) return existing;
+  await connectCalendarTasks(env, fetchImpl);
+  return calendarConnectionBinding(env);
+}
+
 /** Consumes the spawn-only credential in this server; never sends it to a browser. */
 export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   const token = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;

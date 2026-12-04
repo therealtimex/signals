@@ -13,7 +13,7 @@ import {
 } from "@/lib/db/queries/snowball-seed-ledger";
 import { type EnvLike } from "@/lib/rtx/env";
 import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
-import { calendarConnectionBinding } from "@/lib/rtx/calendar-connection";
+import { ensureCalendarConnectionBinding } from "@/lib/rtx/calendar-connection";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
@@ -172,7 +172,7 @@ export async function enqueueSnowballCalendarSeeds(
       platform: { type: "string", minLength: 1, maxLength: 100, enum: platforms },
     } }, fieldLabels: { seedValue: "Post link", platform: "Platform" },
   };
-  const binding = calendarConnectionBinding(env);
+  const binding = scoutConfig.templateId ? await ensureCalendarConnectionBinding(env, fetchImpl) : null;
   const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
     hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
     hashUrl(JSON.stringify(definition)),
