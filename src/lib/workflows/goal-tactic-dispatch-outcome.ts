@@ -18,10 +18,9 @@
  * `runTemplateViaRtx` writes it only from its own typed input, never from caller config.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { contacts } from "@/lib/db/schema";
-import { getTaskById, updateTask } from "@/lib/db/queries/tasks";
+import { contacts, tasks } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -88,6 +87,35 @@ export function readGoalTacticDispatchRecord(
   };
 }
 
+/**
+ * Move the contact's goal to `goal` `in_progress` for a dispatch, only while its goal and status are
+ * still `expected` (#623 v3). Returns the `relationshipGoalUpdatedAt` it wrote, or null when the goal
+ * changed since it was read and nothing was written.
+ */
+export function claimRelationshipGoalForDispatch(
+  contactId: string,
+  expected: { relationshipGoal: RelationshipGoal | null; relationshipGoalStatus: RelationshipGoalStatus | null },
+  goal: RelationshipGoal,
+): number | null {
+  const now = Math.floor(Date.now() / 1000);
+  const claimed = db
+    .update(contacts)
+    .set({ relationshipGoal: goal, relationshipGoalStatus: "in_progress", relationshipGoalUpdatedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(contacts.id, contactId),
+        expected.relationshipGoal === null
+          ? isNull(contacts.relationshipGoal)
+          : eq(contacts.relationshipGoal, expected.relationshipGoal),
+        expected.relationshipGoalStatus === null
+          ? isNull(contacts.relationshipGoalStatus)
+          : eq(contacts.relationshipGoalStatus, expected.relationshipGoalStatus),
+      ),
+    )
+    .run();
+  return claimed.changes > 0 ? now : null;
+}
+
 /** The last error the run recorded, else its result summary. */
 function failureReason(run: Pick<WorkflowRun, "errors" | "result">): string | null {
   try {
@@ -140,18 +168,29 @@ export function settleGoalTacticDispatchFailure(
   record: GoalTacticDispatchRecord,
   failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
 ): GoalTacticDispatchSettlement {
-  let taskOutcome: GoalTacticDispatchSettlement["task"] = "unchanged";
-  const task = getTaskById(record.taskId);
-  if (task && task.relatedContactId === record.contactId && (task.status === "todo" || task.status === "in_progress")) {
-    const reason = failure.reason?.trim() || "no reason was recorded";
-    const subject = failure.runId ? `the dispatch run ${failure.runId}` : "the dispatch";
-    const note = `Blocked: ${subject} ended ${failure.outcome ?? "failed"}, so this tactic was not carried out. Reason: ${reason}`;
-    updateTask(task.id, {
+  // One conditional statement (#623 v3): the task changes only while it is still open and the
+  // contact's, and the note is appended in the same write, so a task completed after any earlier
+  // read is never set back to blocked.
+  const reason = failure.reason?.trim() || "no reason was recorded";
+  const subject = failure.runId ? `the dispatch run ${failure.runId}` : "the dispatch";
+  const note = `Blocked: ${subject} ended ${failure.outcome ?? "failed"}, so this tactic was not carried out. Reason: ${reason}`;
+  const blocked = db
+    .update(tasks)
+    .set({
       status: "blocked",
-      description: task.description ? `${task.description}\n\n${note}` : note,
-    });
-    taskOutcome = "blocked";
-  }
+      description: sql`CASE WHEN ${tasks.description} IS NULL OR ${tasks.description} = '' THEN ${note} ELSE ${tasks.description} || ${"\n\n" + note} END`,
+      completedAt: null,
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
+    .where(
+      and(
+        eq(tasks.id, record.taskId),
+        eq(tasks.relatedContactId, record.contactId),
+        inArray(tasks.status, ["todo", "in_progress"]),
+      ),
+    )
+    .run();
+  const taskOutcome: GoalTacticDispatchSettlement["task"] = blocked.changes > 0 ? "blocked" : "unchanged";
 
   let goalOutcome: GoalTacticDispatchSettlement["goal"] = "unchanged";
   if (record.goalSet && record.goalUpdatedAt !== null) {
