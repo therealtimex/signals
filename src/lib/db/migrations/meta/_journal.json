@@ -302,6 +302,13 @@
       "when": 1796294086796,
       "tag": "0042_calendar_submissions",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796349024755,
+      "tag": "0043_calendar_deployment_templates",
+      "breakpoints": true
     }
   ]
 }

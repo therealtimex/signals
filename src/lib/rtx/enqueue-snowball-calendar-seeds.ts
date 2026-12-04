@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { reserveCalendarIntent, acceptCalendarIntent } from "@/lib/db/queries/snowball-calendar-submissions";
+import { reserveCalendarIntent, acceptCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment } from "@/lib/db/queries/snowball-calendar-submissions";
 import {
   resolveNetworkSnowballDispatchThread,
   resolveSignalsRtxWorkspaceSlug,
@@ -13,12 +13,13 @@ import {
 } from "@/lib/db/queries/snowball-seed-ledger";
 import { type EnvLike } from "@/lib/rtx/env";
 import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
+import { calendarConnectionBinding } from "@/lib/rtx/calendar-connection";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
 } from "@/lib/workflows/network-snowball";
-import type { SnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
+import type { SnowballSeedScoutConfig, SnowballSeedScoutDeploymentState } from "@/lib/workflows/snowball-seed-scout";
 
 export interface EnqueueSnowballSeedInput {
   url: string;
@@ -105,7 +106,7 @@ export function snowballDispatchPrompt(signalsBaseUrl: string): string {
 
 export async function enqueueSnowballCalendarSeeds(
   seeds: EnqueueSnowballSeedInput[],
-  scoutConfig: SnowballSeedScoutConfig,
+  scoutConfig: SnowballSeedScoutConfig & Partial<Pick<SnowballSeedScoutDeploymentState, "templateId">>,
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EnqueueSnowballSeedsResult> {
@@ -155,6 +156,28 @@ export async function enqueueSnowballCalendarSeeds(
     };
   }
 
+  const platformHosts: Record<string, readonly string[]> = { x: ["x.com", "twitter.com"], linkedin: ["linkedin.com", "lnkd.in"], facebook: ["facebook.com"] };
+  const platforms = [...new Set(scoutConfig.platforms)].sort();
+  if (!platforms.length || platforms.some((platform) => !platformHosts[platform])) return { success: false, error: "The Scout configuration contains an unsupported platform." };
+  const hosts = [...new Set(platforms.flatMap((platform) => platformHosts[platform]))].sort();
+  const templateName = scoutConfig.networkSnowballTemplateName || NETWORK_SNOWBALL_TEMPLATE_NAME;
+  const signalsBaseUrl = resolveSignalsBaseUrlFromEnv(env);
+  const definition = {
+    version: 1, label: templateName, titleFormat: "[Signals] Snowball",
+    instructions: snowballDispatchPrompt(signalsBaseUrl), dispatchKind: "workflow.run", workflowTemplate: templateName,
+    callbackUrl: `${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch`,
+    workflowRunConfig: { seedType: "source_url", focus: scoutConfig.snowballFocus },
+    dataSchema: { type: "object", additionalProperties: false, required: ["seedValue", "platform"], properties: {
+      seedValue: { type: "string", minLength: 1, maxLength: 4096, format: "uri", schemes: ["https"], hosts },
+      platform: { type: "string", minLength: 1, maxLength: 100, enum: platforms },
+    } }, fieldLabels: { seedValue: "Post link", platform: "Platform" },
+  };
+  const binding = calendarConnectionBinding(env);
+  const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
+    hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
+    hashUrl(JSON.stringify(definition)),
+  ) : null;
+
   // Rows past the dedupe window can never match again; dropping them here keeps
   // the ledger bounded without needing a separate sweeper.
   pruneSnowballSeedLedger();
@@ -171,6 +194,16 @@ export async function enqueueSnowballCalendarSeeds(
       return;
     }
 
+    const dedupeKey = hashUrl(url);
+    const retained = retainedCalendarIntent(dedupeKey);
+    const hostname = new URL(url).hostname;
+    const inferred = Object.keys(platformHosts).find((platform) => platformHosts[platform].includes(hostname));
+    const platform = String(seed.platform || inferred || "").trim().toLowerCase();
+    if (!inferred || (!retained && (platform !== inferred || !platforms.includes(platform as typeof platforms[number])))) {
+      failed.push({ url, reason: "This post link and platform are not supported by the deployed Scout configuration." });
+      return;
+    }
+
     const remainingBudget = batchDeadline - Date.now();
     if (remainingBudget < MIN_POST_BUDGET_MS) {
       // Stop cleanly rather than overrunning the caller's deadline. Nothing has
@@ -183,7 +216,6 @@ export async function enqueueSnowballCalendarSeeds(
     // again: the scout has no memory across ticks and the calendar ingest path we
     // use does not enforce queueMeta.dedupeKey. Claim before the POST so two
     // overlapping runs cannot both queue the same URL.
-    const dedupeKey = hashUrl(url);
     const reservation = claimSeedWithSchedule(
       {
         urlHash: dedupeKey,
@@ -203,30 +235,11 @@ export async function enqueueSnowballCalendarSeeds(
     }
 
     const { claimToken, scheduledAtIso: scheduledAt } = reservation;
-    const templateName =
-      scoutConfig.networkSnowballTemplateName || NETWORK_SNOWBALL_TEMPLATE_NAME;
-    const signalsBaseUrl = resolveSignalsBaseUrlFromEnv(env);
-
-    const platform = seed.platform || new URL(url).hostname;
-    const body = {
-      dueAt: scheduledAt,
-      target: { workspaceSlug, threadSlug: dispatchThreadSlug },
-      template: { definition: {
-        version: 1, label: templateName, titleFormat: "[Signals] Snowball",
-        instructions: snowballDispatchPrompt(signalsBaseUrl),
-        dispatchKind: "workflow.run", workflowTemplate: templateName,
-        callbackUrl: `${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch`,
-        workflowRunConfig: { seedType: "source_url", focus: scoutConfig.snowballFocus },
-        dataSchema: { type: "object", additionalProperties: false,
-          required: ["seedValue", "platform"], properties: {
-            seedValue: { type: "string", minLength: 1, maxLength: 4096, format: "uri", schemes: ["https"], hosts: [new URL(url).hostname] },
-            platform: { type: "string", minLength: 1, maxLength: 100, enum: [platform] },
-          } },
-        fieldLabels: { seedValue: "Post link", platform: "Platform" },
-      } },
-      data: { seedValue: url, platform },
+    const body = { dueAt: scheduledAt, target: { workspaceSlug, threadSlug: dispatchThreadSlug },
+      template: { definition }, data: { seedValue: url, platform },
+      ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
     };
-    const intent = reserveCalendarIntent(dedupeKey, body);
+    const intent = reserveCalendarIntent(dedupeKey, body, deployment);
     const stableBody = intent.intentJson;
 
     try {
@@ -253,6 +266,7 @@ export async function enqueueSnowballCalendarSeeds(
       });
       const payload = (await response.json().catch(() => ({}))) as {
         eventUuid?: string;
+        templateDigest?: string;
         admissionState?: string;
         code?: string;
         reason?: string;
@@ -274,7 +288,7 @@ export async function enqueueSnowballCalendarSeeds(
       const calendarEventUuid = payload.eventUuid ?? null;
       const externalTaskUuid = payload.taskUuid ?? null;
       if (!calendarEventUuid || !payload.admissionState) throw new Error("Calendar did not return a submission receipt");
-      acceptCalendarIntent(intent.requestKey, calendarEventUuid, payload.admissionState);
+      acceptCalendarIntent(intent.requestKey, calendarEventUuid, payload.admissionState, payload.templateDigest);
       confirmSeed(dedupeKey, claimToken, calendarEventUuid, stableScheduledAt);
       queued.push({ url, calendarEventUuid, externalTaskUuid, scheduledAt: stableScheduledAt, admissionState: payload.admissionState });
     } catch (error) {

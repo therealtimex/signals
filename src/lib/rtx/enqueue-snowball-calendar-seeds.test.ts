@@ -92,7 +92,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
       ok: true,
       json: async () => ({ eventUuid: "evt-query", admissionState: "pending_review", taskUuid: "task-query" }),
     });
-    const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const scoutConfig = readSnowballSeedScoutConfig({ ...buildSnowballSeedScoutTemplateConfig(), platforms: ["facebook"] });
     const result = await enqueueSnowballCalendarSeeds(
       [{
         url: "https://facebook.com/story.php?story_fbid=456&id=123&tk=must-not-queue&utm_source=feed",

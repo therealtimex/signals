@@ -920,9 +920,23 @@ export const snowballCalendarSubmissions = sqliteTable("snowball_calendar_submis
   intentJson: text("intent_json").notNull(),
   calendarEventUuid: text("calendar_event_uuid"),
   admissionState: text("admission_state"),
+  templateDigest: text("template_digest"),
+  deploymentKey: text("deployment_key"),
+  deploymentRevision: text("deployment_revision"),
   acceptedAt: integer("accepted_at"),
   ...timestamps,
 }, (table) => [index("idx_snowball_calendar_submission_url").on(table.urlHash, table.createdAt)]);
+
+// One pointer per actual Scout deployment and host-confirmed installation.
+// Revision guards prevent delayed older responses from changing the current pointer.
+export const snowballCalendarDeployments = sqliteTable("snowball_calendar_deployments", {
+  deploymentKey: text("deployment_key").primaryKey(),
+  revision: text("revision").notNull(),
+  configurationDigest: text("configuration_digest").notNull(),
+  predecessorTemplateDigest: text("predecessor_template_digest"),
+  lastConfirmedTemplateDigest: text("last_confirmed_template_digest"),
+  ...timestamps,
+});
 
 // --- Scheduled Jobs ---
 

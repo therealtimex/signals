@@ -1,6 +1,14 @@
 import type { EnvLike } from "./env";
 import { trustedCalendarOrigin } from "./calendar-origin";
 
+let confirmed: { token: string; origin: string; producerId: string; installationRef: string } | null = null;
+/** Server-only opaque identity, learned through this process's dedicated credential. */
+export function calendarConnectionBinding(env: EnvLike = process.env) {
+  const origin = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL)?.origin;
+  return confirmed && confirmed.token === env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN && confirmed.origin === origin
+    ? { producerId: confirmed.producerId, installationRef: confirmed.installationRef } : null;
+}
+
 /** Consumes the spawn-only credential in this server; never sends it to a browser. */
 export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   const token = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
@@ -12,7 +20,15 @@ export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl
         method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `RealtimeX-Local-App ${token}` },
         body: JSON.stringify({ protocolVersion: 1 }), signal: AbortSignal.timeout(5000),
       });
-      if (response.ok) return true;
+      if (response.ok) {
+        const body = typeof response.json === "function" ? await response.json().catch(() => null) : null;
+        confirmed = null;
+        if (typeof body?.producerId === "string" && body.producerId.length > 0 && body.producerId.length <= 200
+          && typeof body?.installationRef === "string" && body.installationRef.length > 0 && body.installationRef.length <= 200) {
+          confirmed = { token, origin: endpoint.origin, producerId: body.producerId, installationRef: body.installationRef };
+        }
+        return true;
+      }
       if (response.status !== 503) return false;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }

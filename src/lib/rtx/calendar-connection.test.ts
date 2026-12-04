@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectCalendarTasks } from "./calendar-connection";
+import { calendarConnectionBinding, connectCalendarTasks } from "./calendar-connection";
 const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "private-test-sentinel", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" };
 afterEach(() => vi.useRealTimers());
 describe("private Calendar protocol announcement", () => {
@@ -22,5 +22,15 @@ describe("private Calendar protocol announcement", () => {
   it("returns a bounded failure without exposing request details", async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error("request retained a private-test-sentinel"));
     expect(await connectCalendarTasks(env, fetchImpl)).toBe(false);
+  });
+  it("retains only bounded host-confirmed identity for this credential and origin", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-a", installationRef: "installation-a" })));
+    expect(await connectCalendarTasks(env, fetchImpl)).toBe(true);
+    expect(calendarConnectionBinding(env)).toEqual({ producerId: "producer-a", installationRef: "installation-a" });
+    expect(calendarConnectionBinding({ ...env, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "another-credential" })).toBeNull();
+    expect(calendarConnectionBinding({ ...env, REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3102" })).toBeNull();
+    fetchImpl.mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-a", installationRef: "" })));
+    expect(await connectCalendarTasks(env, fetchImpl)).toBe(true);
+    expect(calendarConnectionBinding(env)).toBeNull();
   });
 });
