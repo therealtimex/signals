@@ -141,6 +141,15 @@ describe("deploySnowballSeedScout Local App id", () => {
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toMatchObject({ ...partial, httpStatus: 502 });
       }
+      // A complete JSON prefix can parse even when the HTTP body was truncated.
+      // Preserve its partial receipts while keeping the overall outcome unknown.
+      responseBody = JSON.stringify(partial) + " ".repeat(100_000);
+      for (const root of [bundled, deployed]) {
+        const result = await new Promise<string>((resolve, reject) => {
+          execFile("bash", ["-c", 'source "$1"; ROOT_DIR="$2"; scout_enqueue_urls "{}" "$3" x run-fixture "$4"', "scout-fixture", join(root, "lib/enqueue.sh"), root, "https://x.com/acme/status/1\nhttps://x.com/acme/status/2", `http://127.0.0.1:${address.port}`], (error, stdout) => error?.code === 1 ? resolve(stdout) : reject(error || new Error("Expected helper failure")));
+        });
+        expect(JSON.parse(result)).toMatchObject({ ...partial, httpStatus: 502, outcome: "unknown", responseBodyTruncated: true, attemptedUrls: ["https://x.com/acme/status/1", "https://x.com/acme/status/2"] });
+      }
       for (const body of ["upstream unavailable", "[]", "x".repeat(100_000)]) {
         responseBody = body;
         for (const root of [bundled, deployed]) {

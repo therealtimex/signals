@@ -73,6 +73,8 @@ except urllib.error.HTTPError as exc:
                   "outcome": "unknown", "attemptedUrls": urls}
     if truncated:
         parsed["responseBodyTruncated"] = True
+        parsed["outcome"] = "unknown"
+        parsed["attemptedUrls"] = urls
     parsed["httpStatus"] = exc.code
     parsed["rejectedNonPostUrls"] = (parsed.get("rejectedNonPostUrls") or []) + rejected
     parsed["skipped"] = int(parsed.get("skipped") or 0) + len(rejected)
