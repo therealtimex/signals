@@ -2,13 +2,15 @@
  * #623: a goal-tactic dispatch whose run ends failed (the agent refuses, the watchdog times it out
  * or loses it, or RealTimeX refuses the handoff) must not leave the contact's goal `in_progress`
  * and its high-priority agent task open. The task is marked blocked with the reason; the goal goes
- * back to what it was before the dispatch, unless something moved it since.
+ * back to what it was before the dispatch while its goal/status/timestamp still match. The
+ * timestamp has one-second resolution: the fixed-clock case documents that ownership limitation.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
+import { completeWorkflowRunSchema } from "@/lib/agent-tools/schemas";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getTaskById, updateTask } from "@/lib/db/queries/tasks";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
@@ -118,6 +120,7 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     rmSync(storageDir, { recursive: true, force: true });
   });
 
@@ -186,26 +189,85 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     expect(getTaskById(result.taskId)?.status).toBe("done");
   });
 
-  it("keeps a goal set again after the dispatch, even in the same second", async () => {
+  it("documents that same-second goal writes returning to the dispatched state can be reverted", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_795_000_000_100);
     const { contact, result } = await dispatchFor("Reset Contact", {
       relationshipGoal: "follow_back",
       relationshipGoalStatus: "not_started",
     });
-    // Another dispatch or the agent writes in_progress again; the timestamp moves.
-    const run = getWorkflowRun(result.workflowRunId!)!;
-    const config = JSON.parse(run.config ?? "{}") as Record<string, Record<string, unknown>>;
-    const record = config._goalTacticDispatch!;
-    updateWorkflowRun(run.id, {
-      config: JSON.stringify({
-        ...config,
-        _goalTacticDispatch: { ...record, goalUpdatedAt: Number(record.goalUpdatedAt) - 5 },
-      }),
-    });
+    const dispatchStamp = getContactById(contact.id)!.relationshipGoalUpdatedAt;
+    updateContact(contact.id, { relationshipGoalStatus: "achieved" });
+    updateContact(contact.id, { relationshipGoalStatus: "in_progress" });
+    expect(getContactById(contact.id)!.relationshipGoalUpdatedAt).toBe(dispatchStamp);
 
-    await handleCompleteWorkflowRun({ runId: run.id, status: "failed" });
+    await handleCompleteWorkflowRun({ runId: result.workflowRunId!, status: "failed" });
+
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+    expect(getTaskById(result.taskId)?.status).toBe("blocked");
+  });
+
+  it("keeps a goal written again in a later second", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_795_000_000_100);
+    const { contact, result } = await dispatchFor("Later Write Contact", {
+      relationshipGoal: "follow_back",
+      relationshipGoalStatus: "not_started",
+    });
+    const dispatchStamp = getContactById(contact.id)!.relationshipGoalUpdatedAt;
+    clock.mockReturnValue(1_795_000_001_100);
+    updateContact(contact.id, { relationshipGoalStatus: "in_progress" });
+    expect(getContactById(contact.id)!.relationshipGoalUpdatedAt).not.toBe(dispatchStamp);
+
+    await handleCompleteWorkflowRun({ runId: result.workflowRunId!, status: "failed" });
 
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("in_progress");
     expect(getTaskById(result.taskId)?.status).toBe("blocked");
+  });
+
+  it("settles a completed run explicitly reporting all writing refused and no draft", async () => {
+    const { contact, result } = await dispatchFor("Completed Refusal Contact", {
+      relationshipGoal: "follow_back",
+      relationshipGoalStatus: "not_started",
+    });
+    const input = completeWorkflowRunSchema.parse({
+      runId: result.workflowRunId!,
+      status: "completed",
+      errors: ["Writing gate refused: Personality drifted after dispatch"],
+      result: { writingOutcome: "refused_no_draft" },
+    });
+    await handleCompleteWorkflowRun(input);
+
+    const run = getWorkflowRun(result.workflowRunId!)!;
+    expect(run.status).toBe("completed");
+    expect(JSON.parse(run.result!)).toMatchObject({ writingOutcome: "refused_no_draft" });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+    expect(getTaskById(result.taskId)).toMatchObject({ status: "blocked" });
+    expect(getTaskById(result.taskId)?.description).toContain("ended refused");
+    expect(getTaskById(result.taskId)?.description).toContain("Personality drifted after dispatch");
+  });
+
+  it("does not infer refusal from a completed run's prose or zero drafts", async () => {
+    const { contact, result } = await dispatchFor("No Signal Contact", {
+      relationshipGoal: "follow_back",
+      relationshipGoalStatus: "not_started",
+    });
+    await handleCompleteWorkflowRun({
+      runId: result.workflowRunId!,
+      status: "completed",
+      errors: ["Writing gate refused: Personality drifted after dispatch"],
+      result: { summary: "Every writing intent refused; no proposal or draft was produced" },
+    });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("in_progress");
+    expect(getTaskById(result.taskId)?.status).toBe("todo");
+  });
+
+  it("keeps an already-done task after an explicit completed refusal", async () => {
+    const { result } = await dispatchFor("Done Task Refusal Contact");
+    updateTask(result.taskId, { status: "done" });
+    await handleCompleteWorkflowRun({
+      runId: result.workflowRunId!, status: "completed",
+      result: { writingOutcome: "refused_no_draft" },
+    });
+    expect(getTaskById(result.taskId)?.status).toBe("done");
   });
 
   it("reverts and blocks when the watchdog fails a timed-out run", async () => {
