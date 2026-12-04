@@ -18,6 +18,7 @@ vi.mock("@/lib/agents/run-template-via-rtx", async (importOriginal) => ({
 import { NextRequest } from "next/server";
 import { POST as runTemplateRoute } from "@/app/api/workflows/templates/[id]/run/route";
 import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
@@ -185,10 +186,9 @@ describe("start_workflow handler", () => {
         httpStatus: refusal.result.httpStatus,
         ...(refusal.recordsOwnRun ? { workflowRunId: runs[0]?.id } : {}),
         ...(refusal.result.details ? { details: refusal.result.details } : {}),
-        ...(refusal.result.eventReportCapability
-          ? { eventReportCapability: refusal.result.eventReportCapability }
-          : {}),
       });
+      // The owner-bound event-report capability stays out, as on a successful start.
+      expect(JSON.stringify(toolError.details)).not.toContain("cap-1");
       // Only the run RealTimeX's launcher recorded, if any; never the "orchestration removed" one.
       expect(runs).toHaveLength(refusal.recordsOwnRun ? 1 : 0);
       for (const run of runs) {
@@ -230,7 +230,6 @@ describe("start_workflow handler", () => {
       expect(details.errorCode).toBe(body.errorCode);
       expect(details.httpStatus).toBe(response.status);
       expect(details.details).toEqual(body.details);
-      expect(details.eventReportCapability).toEqual(body.eventReportCapability);
       // Each call's launcher recorded its own run; both carry a workflowRunId when one exists.
       expect(details.workflowRunId === undefined).toBe(body.workflowRunId === undefined);
     });
@@ -249,6 +248,10 @@ describe("start_workflow handler", () => {
       templateId: template.id,
       config: { seedValue: "https://example.com/thrown" },
     })).rejects.toThrow("RealTimeX socket hang up");
+    await expect(invokeAgentTool("start_workflow", { templateId: template.id })).rejects.toMatchObject({
+      code: "EXECUTION_ERROR",
+      message: "RealTimeX socket hang up",
+    });
     expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
   });
 
