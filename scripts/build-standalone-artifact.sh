@@ -75,6 +75,13 @@ cp -R "${STANDALONE}/.next/." "$STAGING/.next/"
 
 # Runtime content read directly from process.cwd().
 cp -R "${ROOT}/guide" "$STAGING/guide"
+SCOUT_DIR="scripts/snowball-seed-scout"
+mkdir -p "$STAGING/$SCOUT_DIR/lib"
+cp -p "$ROOT/$SCOUT_DIR/scout.sh" "$STAGING/$SCOUT_DIR/"
+for helper in browser.sh enqueue.sh extract.sh copy-link-harvest.sh resolve.py; do
+  cp -p "$ROOT/$SCOUT_DIR/lib/$helper" "$STAGING/$SCOUT_DIR/lib/"
+done
+
 mkdir -p "$STAGING/resources/migrations"
 cp "${ROOT}/src/lib/db/migrations/"*.sql "$STAGING/resources/migrations/"
 cp -R "${ROOT}/src/lib/db/migrations/meta" "$STAGING/resources/migrations/meta"
