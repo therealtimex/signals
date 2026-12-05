@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import SCOUT_SCRIPT_FILES from "./scout-script-files.json";
 import { getRtxAppId, type EnvLike } from "@/lib/rtx/env";
 import { ensureRtxWorkspace, getSignalsRtxWorkspaceSlug, resolveSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
 import {
@@ -21,15 +22,6 @@ import {
   toDeploymentState,
   type SnowballSeedScoutConfig,
 } from "@/lib/workflows/snowball-seed-scout";
-
-const SCOUT_SCRIPT_FILES = [
-  "scout.sh",
-  "lib/browser.sh",
-  "lib/enqueue.sh",
-  "lib/extract.sh",
-  "lib/copy-link-harvest.sh",
-  "lib/resolve.py",
-] as const;
 
 export type DeploySnowballSeedScoutResult =
   | {
