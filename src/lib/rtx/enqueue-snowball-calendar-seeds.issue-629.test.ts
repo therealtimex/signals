@@ -140,7 +140,7 @@ describe("#629 an unresolved Calendar intent stays bound to its producer", () =>
     const accepted = receipt();
     await enqueueSnowballCalendarSeeds(seeds, deployed(), { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: token }, accepted as unknown as typeof fetch);
     expect(accepted).toHaveBeenCalledOnce();
-    expect(db.select().from(snowballCalendarSubmissions).get()?.acceptedAt).not.toBeNull();
+    expect(db.select().from(snowballCalendarSubmissions).get()).toMatchObject({ acceptedAt: expect.anything() });
     db.delete(snowballSeedLedger).run();
     return String((accepted.mock.calls[0] as [string, RequestInit])[1].body);
   }

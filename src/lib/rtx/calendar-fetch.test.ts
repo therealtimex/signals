@@ -1,5 +1,20 @@
-import { createServer } from "node:http";
+import { createServer, type RequestOptions } from "node:http";
+import type { LookupFunction } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
+
+// Record the options calendarFetch passes to node:http, so a test can call the
+// lookup it installs; the real request still runs.
+const httpOptions = vi.hoisted(() => [] as RequestOptions[]);
+vi.mock("node:http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:http")>();
+  return {
+    ...actual,
+    request: ((...args: Parameters<typeof actual.request>) => {
+      if (args[1] && typeof args[1] === "object") httpOptions.push(args[1] as RequestOptions);
+      return actual.request(...args);
+    }) as typeof actual.request,
+  };
+});
 import { calendarFetch } from "./calendar-fetch";
 import { trustedCalendarOrigin } from "./calendar-origin";
 
@@ -72,9 +87,18 @@ it("reaches a localhost URL through its pinned loopback lookup", async () => {
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing listener");
+    httpOptions.length = 0;
     const response = await calendarFetch(`http://localhost:${address.port}/connect`, { method: "POST", body: "{}" });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
+    // The pin itself: whatever the system resolver says, the installed lookup
+    // answers 127.0.0.1 in both shapes Node asks for.
+    const lookup = httpOptions.at(-1)?.lookup as LookupFunction | undefined;
+    expect(lookup).toBeTypeOf("function");
+    const ask = (options: object) => new Promise<unknown[]>((resolve) =>
+      lookup!("localhost", options as never, (...answer: unknown[]) => resolve(answer)));
+    expect(await ask({ all: true })).toEqual([null, [{ address: "127.0.0.1", family: 4 }]]);
+    expect(await ask({})).toEqual([null, "127.0.0.1", 4]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
