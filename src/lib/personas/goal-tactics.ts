@@ -137,15 +137,17 @@ export function generateGoalTactic(
         recommendedActions: [
           `Check that ${name} is not already a 1st-degree connection.`,
           request,
-          `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
+          options?.dispatched
+            ? `When you observe ${name} accept the request, follow the acceptance rule in nurture step N3.`
+            : `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
         ],
         suggestedDraft: note,
         agentPrompt: `Prepare a LinkedIn connection request to ${handle} (${name}) from the acting profile:
-1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, mark the goal achieved with ${options?.dispatched ? "the run-tagged accepted-connection instruction in N3" : `update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" }`} and stop.
+1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, ${options?.dispatched ? "follow the existing-connection rule in nurture step N3" : `mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" }`} and stop.
 2. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
 3. WRITE BACK TO SIGNALS CRM (Required):
-   a. When ${name} accepts, log it; this marks the connect goal achieved:
-      ${options?.dispatched ? "Use the run-tagged accepted-connection instruction in N3." : `POST ${baseUrl}/api/agent-tools/invoke
+   a. When you observe ${name} accept the request, ${options?.dispatched ? "follow the acceptance rule in nurture step N3." : `log the acceptance to mark the goal achieved:
+      POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }`}
    b. Until then, keep the goal in progress:
       ${progressInstruction}${taskCompletion}`,
