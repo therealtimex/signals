@@ -81,6 +81,15 @@ for (const [prefix, label] of [
   }
 }
 
+const scoutScripts = new Set([
+  "scout.sh",
+  "lib/browser.sh",
+  "lib/enqueue.sh",
+  "lib/extract.sh",
+  "lib/copy-link-harvest.sh",
+  "lib/resolve.py",
+].map((file) => `scripts/snowball-seed-scout/${file}`));
+
 const allowedRootFiles = new Set([
   "LICENSE",
   "next-server.js",
@@ -99,7 +108,7 @@ const allowedRootDirectories = new Set([
 for (const entry of entries) {
   const [rootSegment] = entry.split("/");
   if (
-    (entry.includes("/") && !allowedRootDirectories.has(rootSegment)) ||
+    (entry.includes("/") && !allowedRootDirectories.has(rootSegment) && !scoutScripts.has(entry)) ||
     (!entry.includes("/") && !allowedRootFiles.has(entry))
   ) {
     errors.push(`Unexpected release entry: ${entry}`);
@@ -185,6 +194,17 @@ let logs = "";
 try {
   mkdirSync(extractDir, { recursive: true });
   execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
+
+  for (const entry of scoutScripts) {
+    const artifactFile = path.join(extractDir, entry);
+    if (!existsSync(artifactFile)) throw new Error(`Missing scout script: ${entry}`);
+    const expected = createHash("sha256").update(readFileSync(path.join(root, entry))).digest("hex");
+    const actual = createHash("sha256").update(readFileSync(artifactFile)).digest("hex");
+    if (actual !== expected) throw new Error(`Scout script checksum mismatch: ${entry}`);
+  }
+  if (process.platform !== "win32" && !(statSync(path.join(extractDir, "scripts/snowball-seed-scout/scout.sh")).mode & 0o100)) {
+    throw new Error("Packaged scout.sh is missing its executable bit");
+  }
 
   const artifactPackage = JSON.parse(
     readFileSync(path.join(extractDir, "package.json"), "utf8"),
