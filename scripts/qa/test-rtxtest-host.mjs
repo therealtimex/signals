@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync, chmodSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,10 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     assert.equal(ctx.baseUrl, `${state.endpoints.serverUrl}/cli`);
     assert.equal(ctx.dbPath, join(storage, "realtimex.db"));
     assert.equal(ctx.runtimeGeneration, "fixture-generation");
-    assertRtxtestHostUnchanged(ctx);
+    const fixtureAlive = options.alive;
+    assertRtxtestHostUnchanged(ctx, fixtureAlive);
+    // A runtime that exited is refused even when its handshake file is unchanged.
+    refused(() => assertRtxtestHostUnchanged(ctx, () => false));
     assertReceiptHost({ baseUrl: ctx.baseUrl }, ctx);
     const stoppedReceipt = { baseUrl: "http://127.0.0.1:58401/cli", dbPath: ctx.dbPath, hostWorktree: ctx.hostWorktree };
     assertReceiptHost(stoppedReceipt, ctx); // cleanup after a verified restart remains possible
@@ -57,11 +60,12 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     for (const [object, key, value] of [[status.dev, "ownership", "reachable_unowned"], [status.dev, "mine", false],
       [status.dev, "cdp_owned", false], [status.dev, "electron_renderer_ready", false],
       [status.target, "branch_mismatch", {}], [status.canonical_dev, "is_main_checkout", true],
-      [status.target, "worktree", main]]) {
+      [status.target, "worktree", main], [status, "ok", false], [status.target, "resolved", false],
+      [status.canonical_dev, "main_checkout", worktree]]) {
       const prior = object[key]; object[key] = value;
       refused(() => resolveRtxtestHost(options)); object[key] = prior;
     }
-    for (const url of ["http://127.0.0.1:3101", "http://127.0.0.1:3001", "http://127.0.0.1:3010", "https://outside.invalid", "http://127.0.0.1:58411/api"]) {
+    for (const url of ["http://127.0.0.1:3000", "http://127.0.0.1:9888", "http://127.0.0.1:3101", "http://127.0.0.1:3001", "http://127.0.0.1:3010", "https://outside.invalid", "http://127.0.0.1:58411/api"]) {
       state.endpoints.serverUrl = url; save(); refused(() => resolveRtxtestHost(options));
     }
     // A malformed URL or a non-positive pid is a refusal, not a TypeError or a process-group probe.
@@ -69,6 +73,18 @@ test("isolated host requires live RTXTest ownership and binds database, port and
       state.endpoints.serverUrl = url; save(); refused(() => resolveRtxtestHost(options));
     }
     state.endpoints.serverUrl = ctx.serverUrl;
+    // The CDP endpoint may not use a reserved canonical port either.
+    const priorDebug = state.endpoints.electronDebugUrl, priorCdpUrl = status.dev.cdp_url;
+    state.endpoints.electronDebugUrl = status.dev.cdp_url = "http://127.0.0.1:9888"; save();
+    refused(() => resolveRtxtestHost(options));
+    state.endpoints.electronDebugUrl = priorDebug; status.dev.cdp_url = priorCdpUrl; save();
+    // A missing, malformed or null current-user record is a refusal, not a TypeError.
+    const userPath = join(worktree, "tmp/dev-user-data/state/current-user.json");
+    for (const body of ["{not json", "null"]) {
+      writeFileSync(userPath, body); refused(() => resolveRtxtestHost(options));
+    }
+    rmSync(userPath); refused(() => resolveRtxtestHost(options));
+    writeFileSync(userPath, JSON.stringify({ userId: "fixture" }));
     const priorCdp = status.dev.cdp_url; status.dev.cdp_url = undefined; save();
     refused(() => resolveRtxtestHost(options)); status.dev.cdp_url = priorCdp;
     for (const pid of [0, -123]) {
@@ -78,9 +94,9 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     // A trailing slash on the same server is the same host, at resolve time and after it.
     state.endpoints.serverUrl = `${ctx.serverUrl}/`; save();
     assert.equal(resolveRtxtestHost(options).serverUrl, ctx.serverUrl);
-    assertRtxtestHostUnchanged(ctx);
+    assertRtxtestHostUnchanged(ctx, fixtureAlive);
     state.endpoints.serverUrl = ctx.serverUrl; state.generation = "new-generation"; save();
-    refused(() => assertRtxtestHostUnchanged(ctx));
+    refused(() => assertRtxtestHostUnchanged(ctx, fixtureAlive));
     state.generation = ctx.runtimeGeneration; save();
     // A copied or symlinked database must not redirect this host into another profile.
     rmSync(join(storage, "realtimex.db"));
@@ -123,6 +139,20 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     assert.equal(report.errorCode, "HOST_UNREACHABLE", unreachable.stdout);
     assert.match(report.error ?? report.message ?? unreachable.stdout, new RegExp(ctx.serverUrl.replace(/[.:/]/g, "\\$&")));
     assert.doesNotMatch(unreachable.stdout, /127\.0\.0\.1:3101|yarn dev:all/);
+    // An isolated run never falls back to the canonical Dev host's recorded wrapper.
+    const recordedCli = join(fixture, "recorded-cli");
+    const recordedCalled = join(fixture, "recorded-called");
+    writeFileSync(recordedCli, `#!${process.execPath}\nimport fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(recordedCalled)}, "called"); console.log('{"apps":[]}');`);
+    chmodSync(recordedCli, 0o755);
+    mkdirSync(join(fixture, "slots/.launcher"), { recursive: true });
+    writeFileSync(join(fixture, "slots/.launcher/host.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:3101/cli", cli: recordedCli }));
+    rmSync(received);
+    const defaultCli = spawnSync(process.execPath, [launcher, "status", "--host-worktree", worktree, "--rtxtest-cli", runnerPath], {
+      cwd: repoRoot, encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots"), REALTIMEX_PP_CLI: cliPath },
+    });
+    assert.notEqual(JSON.parse(defaultCli.stdout).errorCode, "RTXTEST_HOST_UNOWNED", defaultCli.stdout);
+    assert.equal(existsSync(recordedCalled), false, "the recorded canonical wrapper must not be called");
+    assert.equal(readFileSync(received, "utf8"), ctx.baseUrl);
     assert.equal(devAppEnv({ slot: "fixture", worktree, port: 3344, dataDir: storage, baseUrl: ctx.baseUrl }).REALTIMEX_BASE_URL, ctx.baseUrl);
   } finally { rmSync(fixture, { recursive: true, force: true }); }
 });

@@ -1,7 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { SlotError } from "./signals-dev-local-app.mjs";
+import { RESERVED_PORTS, SlotError } from "./signals-dev-local-app.mjs";
+
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// Ports the canonical hosts and their tools use; an isolated host never owns one.
+const reserved = (port) => RESERVED_PORTS.includes(Number(port));
 
 const refusal = (message) => new SlotError("RTXTEST_HOST_UNOWNED", message, {
   next: "Use a running RTXTest-owned isolated worktree; never adopt canonical or packaged RealTimeX.",
@@ -9,7 +13,7 @@ const refusal = (message) => new SlotError("RTXTEST_HOST_UNOWNED", message, {
 
 /** Resolve an explicitly selected test host through RTXTest's ordinary ownership guard. */
 export function resolveRtxtestHost({ worktree, runner, readJson = (path) => JSON.parse(readFileSync(path, "utf8")),
-  realpath = realpathSync, run = spawnSync, alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } } }) {
+  realpath = realpathSync, run = spawnSync, alive = isAlive }) {
   if (!worktree || !runner) throw refusal("--host-worktree and --rtxtest-cli are required together.");
   const root = realpath(worktree);
   const result = run(process.execPath, [resolve(runner), "status"], {
@@ -32,15 +36,16 @@ export function resolveRtxtestHost({ worktree, runner, readJson = (path) => JSON
   if (state.schemaVersion !== 1 || state.runtime !== "dev:all" || realpath(state.cwd) !== root ||
       !Number.isInteger(state.pid) || state.pid <= 0 || !alive(state.pid) || !state.generation ||
       state.endpoints?.electronDebugUrl !== cdp.origin ||
-      cdp.protocol !== "http:" || cdp.hostname !== "127.0.0.1" || !cdp.port ||
+      cdp.protocol !== "http:" || cdp.hostname !== "127.0.0.1" || !cdp.port || reserved(cdp.port) ||
       cdp.port === server.port ||
       server.protocol !== "http:" || server.hostname !== "127.0.0.1" || !server.port ||
-      ["3001", "3010", "3101"].includes(server.port) || server.username || server.password ||
+      reserved(server.port) || server.username || server.password ||
       server.pathname !== "/" || server.search || server.hash) throw refusal("The owned runtime handshake does not identify an isolated loopback server.");
   const profile = join(root, "tmp/dev-user-data");
   if (realpath(profile) !== profile) throw refusal("The isolated profile resolves outside the worktree.");
-  const user = readJson(join(profile, "state/current-user.json"));
-  if (!/^[A-Za-z0-9_-]+$/.test(user.userId || "")) throw refusal("The isolated profile has no safe current-user identifier.");
+  let user = null;
+  try { user = readJson(join(profile, "state/current-user.json")); } catch { /* refused below */ }
+  if (!/^[A-Za-z0-9_-]+$/.test(String(user?.userId ?? ""))) throw refusal("The isolated profile has no safe current-user identifier.");
   const dbPath = realpath(join(profile, "users", user.userId, "storage/realtimex.db"));
   if (!dbPath.startsWith(`${realpath(profile)}/`)) throw refusal("The host database escapes the isolated profile.");
   return { baseUrl: `${server.origin}/cli`, serverUrl: server.origin, dbPath, hostWorktree: root, rtxtestCli: resolve(runner),
@@ -48,10 +53,12 @@ export function resolveRtxtestHost({ worktree, runner, readJson = (path) => JSON
 }
 
 /** A restart must not silently redirect an in-progress launcher operation. */
-export function assertRtxtestHostUnchanged(ctx) {
+export function assertRtxtestHostUnchanged(ctx, alive = isAlive) {
   if (!ctx.hostWorktree) return;
   const state = JSON.parse(readFileSync(ctx.statePath, "utf8"));
-  if (state.pid !== ctx.runtimePid || state.generation !== ctx.runtimeGeneration ||
+  // A runtime that exited can leave its handshake behind while another service
+  // takes the port, so the recorded process must still be running.
+  if (state.pid !== ctx.runtimePid || !alive(state.pid) || state.generation !== ctx.runtimeGeneration ||
       URL.parse(String(state.endpoints?.serverUrl ?? ""))?.origin !== ctx.serverUrl) throw refusal("The isolated host restarted; rerun the launcher to verify ownership again.");
 }
 

@@ -204,7 +204,9 @@ function hostContext(flags) {
       { next: `Pass the Dev host database, e.g. --db ${realtimexDbPath("dev")}.` },
     );
   }
-  return { cli: flags.get("cli") || recorded.cli || "", dbPath, packagedDbPath,
+  // The recorded wrapper carries the canonical Dev host's key; an isolated host
+  // gets only an explicit --cli, so that key never reaches it.
+  return { cli: flags.get("cli") || (isolated ? "" : recorded.cli) || "", dbPath, packagedDbPath,
     baseUrl: DEV_HOST_BASE_URL, ...isolated };
 }
 
