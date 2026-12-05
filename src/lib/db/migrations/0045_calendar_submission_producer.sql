@@ -1,0 +1,1 @@
+ALTER TABLE `snowball_calendar_submissions` ADD `producer_binding` text;

@@ -179,6 +179,15 @@ export async function enqueueSnowballCalendarSeeds(
   if (scoutConfig.templateId && !binding) {
     return { success: false, error: "The host has not confirmed this Scout deployment's Calendar identity. Restart Signals through RealTimeX Local Apps and retry." };
   }
+  // Host idempotency is scoped to (owner, producer, requestKey). An unresolved
+  // intent may only be resent by the producer and installation that first sent
+  // it; a credential rotation under the same producer keeps the same binding.
+  const producerBindingOf = (value: { producerId: string; installationRef: string }) =>
+    hashUrl(JSON.stringify([value.producerId, value.installationRef]));
+  const sendingProducerBinding = binding ? producerBindingOf(binding) : null;
+  let currentProducerBinding: Promise<string | null> | null = binding ? Promise.resolve(sendingProducerBinding) : null;
+  const resolveCurrentProducerBinding = () => (currentProducerBinding ??= ensureCalendarConnectionBinding(env, fetchImpl)
+    .then((value) => (value ? producerBindingOf(value) : null), () => null));
   const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
     hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
     hashUrl(JSON.stringify(definition)),
@@ -245,7 +254,25 @@ export async function enqueueSnowballCalendarSeeds(
       template: { definition }, data: { seedValue: url, platform },
       ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
     };
-    const intent = reserveCalendarIntent(dedupeKey, body, deployment);
+    const intent = reserveCalendarIntent(dedupeKey, body, deployment, sendingProducerBinding);
+    if (intent.acceptedAt === null) {
+      // Intents stored before producer bindings carry only the deployment key,
+      // which also names the producer and installation.
+      const sameProducer = intent.producerBinding
+        ? intent.producerBinding === await resolveCurrentProducerBinding()
+        : !intent.deploymentKey || intent.deploymentKey === deployment?.deploymentKey;
+      if (!sameProducer) {
+        // Fail closed: resending under another producer could create a second
+        // event, and a new key could duplicate one the original host accepted.
+        releaseSeedClaim(dedupeKey, claimToken);
+        failed.push({
+          url,
+          reason: "An earlier Calendar proposal for this post was sent by a different RealTimeX installation and its outcome is unknown; it stays unresolved and is not sent again from this one.",
+          code: "CALENDAR_PRODUCER_CHANGED",
+        });
+        return;
+      }
+    }
     const stableBody = intent.intentJson;
 
     try {

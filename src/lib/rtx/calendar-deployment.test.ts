@@ -180,7 +180,9 @@ it("an invalid predecessor under another installation never retires the original
   const { onlyX, seed, hash, intent } = await frozenSelfPredecessor();
   await connectCalendarTasks(env, vi.fn().mockResolvedValue({ ok: true, json: async () => ({ producerId: "different", installationRef: "different" }) }));
   const rejected = vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => ({ code: "CALENDAR_PREDECESSOR_INVALID" }) });
-  await enqueueSnowballCalendarSeeds([seed], onlyX, env, rejected);
-  expect(rejected).toHaveBeenCalledOnce();
+  const result = await enqueueSnowballCalendarSeeds([seed], onlyX, env, rejected);
+  // The other installation may not resend the original producer's unresolved intent at all.
+  expect(rejected).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ success: true, failed: [{ code: "CALENDAR_PRODUCER_CHANGED" }] });
   expect(retainedCalendarIntent(hash)).toMatchObject({ requestKey: intent.requestKey, intentJson: intent.intentJson, rejectedAt: null });
 });

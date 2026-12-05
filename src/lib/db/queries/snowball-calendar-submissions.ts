@@ -24,7 +24,7 @@ export function retainedCalendarIntent(urlHash: string) {
     .orderBy(desc(snowballCalendarSubmissions.createdAt), desc(snowballCalendarSubmissions.requestKey)).get();
   return previous && (previous.acceptedAt === null || Math.floor(Date.now() / 1000) - previous.acceptedAt < SNOWBALL_SEED_DEDUPE_WINDOW_MS / 1000) ? previous : null;
 }
-export function reserveCalendarIntent(urlHash: string, intent: Record<string, unknown>, deployment: { deploymentKey: string; revision: string; configurationDigest?: string } | null = null) {
+export function reserveCalendarIntent(urlHash: string, intent: Record<string, unknown>, deployment: { deploymentKey: string; revision: string; configurationDigest?: string } | null = null, producerBinding: string | null = null) {
   return db.transaction(() => {
     const previous = retainedCalendarIntent(urlHash);
     const now = Math.floor(Date.now() / 1000);
@@ -34,7 +34,7 @@ export function reserveCalendarIntent(urlHash: string, intent: Record<string, un
     return db.insert(snowballCalendarSubmissions).values({ requestKey, urlHash,
       intentJson: JSON.stringify({ ...intent, requestKey }), deploymentKey: deployment?.deploymentKey, deploymentRevision: deployment?.revision,
       deploymentConfigurationDigest: deployment?.configurationDigest ?? configurationDigestFromIntent(JSON.stringify(intent)),
-      createdAt: now, updatedAt: now }).returning().get();
+      producerBinding, createdAt: now, updatedAt: now }).returning().get();
   });
 }
 export function acceptCalendarIntent(requestKey: string, calendarEventUuid: string, admissionState: string, templateDigest?: string) {

@@ -926,6 +926,9 @@ export const snowballCalendarSubmissions = sqliteTable("snowball_calendar_submis
   deploymentConfigurationDigest: text("deployment_configuration_digest"),
   rejectedAt: integer("rejected_at"),
   rejectionCode: text("rejection_code"),
+  // sha256 of the host-confirmed producer and installation that first sent this
+  // intent. Host idempotency is per producer, so only that producer may resend it.
+  producerBinding: text("producer_binding"),
   acceptedAt: integer("accepted_at"),
   ...timestamps,
 }, (table) => [index("idx_snowball_calendar_submission_url").on(table.urlHash, table.createdAt)]);
