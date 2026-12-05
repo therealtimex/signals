@@ -166,7 +166,7 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
 
       expect(result.tactic.goal).toBe("connect");
       expect(result.tactic.agentPrompt).toContain("connection request");
-      expect(result.tactic.agentPrompt).toContain('"interactionType": "connection_accepted"');
+      expect(result.tactic.agentPrompt).toContain("Use the run-tagged accepted-connection instruction in N3.");
       expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
       expect(getContactById(contact.id)).toMatchObject({
         relationshipGoal: "connect",
