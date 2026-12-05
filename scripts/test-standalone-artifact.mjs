@@ -198,8 +198,11 @@ try {
   for (const entry of scoutScripts) {
     const artifactFile = path.join(extractDir, entry);
     if (!existsSync(artifactFile)) throw new Error(`Missing scout script: ${entry}`);
-    const expected = createHash("sha256").update(readFileSync(path.join(root, entry))).digest("hex");
-    const actual = createHash("sha256").update(readFileSync(artifactFile)).digest("hex");
+    const bytes = readFileSync(artifactFile);
+    if (bytes.includes(0x0d)) throw new Error(`Packaged Scout helper contains a carriage return: ${entry}`);
+    const blob = execFileSync("git", ["show", `HEAD:${entry}`], { cwd: root });
+    const expected = createHash("sha256").update(blob).digest("hex");
+    const actual = createHash("sha256").update(bytes).digest("hex");
     if (actual !== expected) throw new Error(`Scout script checksum mismatch: ${entry}`);
   }
   if (process.platform !== "win32" && !(statSync(path.join(extractDir, "scripts/snowball-seed-scout/scout.sh")).mode & 0o100)) {
