@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { resetCoreTables } from "@/test/db";
+import { db } from "@/lib/db/client";
+import { snowballCalendarSubmissions } from "@/lib/db/schema";
 import { reserveCalendarIntent, acceptCalendarIntent, reserveCalendarDeployment, rejectCalendarIntent, retainedCalendarIntent } from "./snowball-calendar-submissions";
 import { claimSeedWithSchedule, pruneSnowballSeedLedger, releaseSeedClaim, SNOWBALL_SEED_CLAIM_TTL_MS, SNOWBALL_SEED_DEDUPE_WINDOW_MS } from "./snowball-seed-ledger";
 
@@ -48,7 +51,10 @@ describe("durable Calendar occurrence intent", () => {
     expect(retainedCalendarIntent("rejected-url")).toBeNull();
     const next = reserveCalendarIntent("rejected-url", { template: { definition } }, deployment);
     expect(next.requestKey).not.toBe(frozen.requestKey);
-    expect(frozen.intentJson).toContain(digest);
+    // Re-read the frozen row: rejection keeps its exact bytes and records why.
+    const stored = db.select().from(snowballCalendarSubmissions).where(eq(snowballCalendarSubmissions.requestKey, frozen.requestKey)).get();
+    expect(stored).toMatchObject({ intentJson: frozen.intentJson, rejectionCode: "CALENDAR_PREDECESSOR_INVALID", acceptedAt: null });
+    expect(stored?.intentJson).toContain(digest);
   });
   it("a different invalid predecessor never resolves an ambiguous original request", () => {
     const deployment = reserveCalendarDeployment("owner-deployment", "config-a");

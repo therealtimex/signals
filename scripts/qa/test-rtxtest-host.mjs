@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { assertReceiptHost, assertRtxtestHostUnchanged, resolveRtxtestHost } from "./rtxtest-host.mjs";
 import { devAppEnv } from "./signals-dev-local-app.mjs";
+
+// Resolve the launcher and its checkout from this file, so the test passes from any working directory.
+const launcher = join(dirname(fileURLToPath(import.meta.url)), "qa-local-app.mjs");
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("isolated host requires live RTXTest ownership and binds database, port and generation", () => {
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), "signals-rtxtest-host-")));
@@ -59,6 +64,21 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     for (const url of ["http://127.0.0.1:3101", "http://127.0.0.1:3001", "http://127.0.0.1:3010", "https://outside.invalid", "http://127.0.0.1:58411/api"]) {
       state.endpoints.serverUrl = url; save(); refused(() => resolveRtxtestHost(options));
     }
+    // A malformed URL or a non-positive pid is a refusal, not a TypeError or a process-group probe.
+    for (const url of [undefined, "not a url"]) {
+      state.endpoints.serverUrl = url; save(); refused(() => resolveRtxtestHost(options));
+    }
+    state.endpoints.serverUrl = ctx.serverUrl;
+    const priorCdp = status.dev.cdp_url; status.dev.cdp_url = undefined; save();
+    refused(() => resolveRtxtestHost(options)); status.dev.cdp_url = priorCdp;
+    for (const pid of [0, -123]) {
+      state.pid = pid; save(); refused(() => resolveRtxtestHost({ ...options, alive: () => true }));
+    }
+    state.pid = 123;
+    // A trailing slash on the same server is the same host, at resolve time and after it.
+    state.endpoints.serverUrl = `${ctx.serverUrl}/`; save();
+    assert.equal(resolveRtxtestHost(options).serverUrl, ctx.serverUrl);
+    assertRtxtestHostUnchanged(ctx);
     state.endpoints.serverUrl = ctx.serverUrl; state.generation = "new-generation"; save();
     refused(() => assertRtxtestHostUnchanged(ctx));
     state.generation = ctx.runtimeGeneration; save();
@@ -71,9 +91,9 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     const runnerPath = join(fixture, "runner.mjs");
     status.dev.ownership = "reachable_unowned";
     writeFileSync(runnerPath, `console.log(${JSON.stringify(JSON.stringify(status))});`);
-    const cli = spawnSync(process.execPath, ["scripts/qa/qa-local-app.mjs", "status", "--host-worktree", worktree,
+    const cli = spawnSync(process.execPath, [launcher, "status", "--host-worktree", worktree,
       "--rtxtest-cli", runnerPath, "--cli", join(fixture, "must-not-call-CLI")], {
-      encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots") },
+      cwd: repoRoot, encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots") },
     });
     assert.equal(cli.status, 1);
     assert.equal(JSON.parse(cli.stdout).errorCode, "RTXTEST_HOST_UNOWNED");
@@ -85,12 +105,24 @@ test("isolated host requires live RTXTest ownership and binds database, port and
     const received = join(fixture, "received-url");
     writeFileSync(cliPath, `#!${process.execPath}\nimport fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(received)}, process.env.REALTIMEX_BASE_URL); console.log('{"apps":[]}');`);
     chmodSync(cliPath, 0o755);
-    const routed = spawnSync(process.execPath, ["scripts/qa/qa-local-app.mjs", "status", "--host-worktree", worktree,
+    const routed = spawnSync(process.execPath, [launcher, "status", "--host-worktree", worktree,
       "--rtxtest-cli", runnerPath, "--cli", cliPath], {
-      encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots") },
+      cwd: repoRoot, encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots") },
     });
     assert.notEqual(JSON.parse(routed.stdout).errorCode, "RTXTEST_HOST_UNOWNED", routed.stdout);
     assert.equal(readFileSync(received, "utf8"), ctx.baseUrl);
+    // A failure on the isolated host names that host, not the canonical Dev host.
+    const refusedCli = join(fixture, "refused-cli");
+    writeFileSync(refusedCli, `#!${process.execPath}\nconsole.error('dial tcp 127.0.0.1: connect: connection refused'); process.exit(1);`);
+    chmodSync(refusedCli, 0o755);
+    const unreachable = spawnSync(process.execPath, [launcher, "status", "--host-worktree", worktree,
+      "--rtxtest-cli", runnerPath, "--cli", refusedCli], {
+      cwd: repoRoot, encoding: "utf8", env: { ...process.env, SIGNALS_DEV_ROOT: join(fixture, "slots") },
+    });
+    const report = JSON.parse(unreachable.stdout);
+    assert.equal(report.errorCode, "HOST_UNREACHABLE", unreachable.stdout);
+    assert.match(report.error ?? report.message ?? unreachable.stdout, new RegExp(ctx.serverUrl.replace(/[.:/]/g, "\\$&")));
+    assert.doesNotMatch(unreachable.stdout, /127\.0\.0\.1:3101|yarn dev:all/);
     assert.equal(devAppEnv({ slot: "fixture", worktree, port: 3344, dataDir: storage, baseUrl: ctx.baseUrl }).REALTIMEX_BASE_URL, ctx.baseUrl);
   } finally { rmSync(fixture, { recursive: true, force: true }); }
 });

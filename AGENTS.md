@@ -336,12 +336,13 @@ edit, or delete apps by hand around it.
 
 When testing an unmerged host change, use this checkout's updated launcher with
 `--host-worktree <host worktree> --rtxtest-cli <rtx-test-runner/scripts/bin/rtxtest>`.
-Select that host's loop in `RTXTEST_LOOP_COMMS` first. It requires RTXTest's normal
+First set `RTXTEST_LOOP_COMMS` to the path of that host loop's `LOOP_COMMS.md` (the
+rtx-test-runner skill describes how RTXTest discovers its loop). It requires RTXTest's normal
 ownership proof for an already running isolated Electron renderer, derives the matching
 private database and server URL, and refuses canonical/packaged hosts and changed runtime
 generations. Pass the same options to status, down and remove. It never changes the canonical
-launcher configuration; a checkout's receipt stays bound to its original host. Permission
-dialogs remain the owner's to answer. Global prune is unavailable with these options.
+launcher configuration; a checkout's receipt (`.launcher/receipt.json` in its slot) stays bound
+to its original host. Permission dialogs remain the owner's to answer. Global prune is unavailable with these options.
 If a verified restart allocates different host ports, `up` refuses stale app configuration;
 use its `remove` command on the same verified private profile, then create the fixture again.
 
@@ -466,8 +467,10 @@ Two things had to be fixed for this to work, so do not "helpfully" revert either
 - **Turbopack** rejects a `node_modules` symlink whose target sits outside the project root
   (`Symlink node_modules is invalid, it points out of the filesystem root`). `next.config.mjs`
   detects the symlink and widens `turbopack.root` to the deepest ancestor shared by the worktree
-  and the symlink target. It stays inert when `node_modules` is a real directory, so CI and
-  release builds keep the default root and their standalone output tracing.
+  and the symlink target. It does the same when `node_modules` is a real directory whose `next`
+  package is a symlink (a local native-module overlay). It stays inert for an ordinary install,
+  where neither is a symlink, so CI and release builds keep the default root and their
+  standalone output tracing.
 - **`.gitignore`** lists `node_modules` without a trailing slash. With the slash it matched only
   directories, so a symlink showed up as `?? node_modules` in every worktree.
 

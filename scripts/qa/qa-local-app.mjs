@@ -251,20 +251,24 @@ function followUp(action, checkout, ctx, { keepData = false, needs = [], profile
 
 // --- RealTimeX CLI -------------------------------------------------------------------------------
 
-function classifyCliError(error) {
+function classifyCliError(error, ctx) {
   const message = String(error?.message || error);
+  // Name the host this run actually targets: canonical Dev, or an isolated RTXTest host.
+  const isolated = Boolean(ctx?.hostWorktree);
+  const hostUrl = isolated ? ctx.serverUrl : DEV_HOST_BASE_URL;
   if (/connection refused|dial tcp|no such host|EHOSTUNREACH|ECONNREFUSED|i\/o timeout/i.test(message)) {
-    return new QaError("HOST_UNREACHABLE", `No RealTimeX Dev host answers at ${DEV_HOST_BASE_URL}.`, {
+    return new QaError("HOST_UNREACHABLE", `No RealTimeX ${isolated ? "isolated" : "Dev"} host answers at ${hostUrl}.`, {
       cliError: message,
-      next:
-        "Ask the owner to start RealTimeX Dev (yarn dev:all in the realtimex-ai-app checkout), then " +
-        "rerun. This launcher never starts it.",
+      next: isolated
+        ? "Start the isolated host through RTXTest, then rerun the launcher so it verifies ownership again."
+        : "Ask the owner to start RealTimeX Dev (yarn dev:all in the realtimex-ai-app checkout), then " +
+          "rerun. This launcher never starts it.",
     });
   }
   if (/HTTP 40[13]|LOCAL_APP_PEER_MANAGEMENT_FORBIDDEN|TERMINAL_SESSION_NOT_ACTIVE|scope/i.test(message)) {
     return new QaError(
       "LOCAL_APP_MANAGEMENT_REFUSED",
-      `The Dev host at ${DEV_HOST_BASE_URL} refuses Local App management from this identity.`,
+      `The ${isolated ? "isolated" : "Dev"} host at ${hostUrl} refuses Local App management from this identity.`,
       {
         cliError: message,
         next:
@@ -274,7 +278,7 @@ function classifyCliError(error) {
     );
   }
   return new QaError("HOST_ERROR", message, {
-    next: `Check that the Dev host at ${DEV_HOST_BASE_URL} is healthy, then rerun.`,
+    next: `Check that the ${isolated ? "isolated" : "Dev"} host at ${hostUrl} is healthy, then rerun.`,
   });
 }
 
@@ -283,7 +287,7 @@ function cli(args, ctx) {
   try {
     return runRealtimeXCli(args, { baseUrl: ctx.baseUrl, cli: ctx.cli });
   } catch (error) {
-    throw classifyCliError(error);
+    throw classifyCliError(error, ctx);
   }
 }
 
@@ -303,6 +307,8 @@ function appStatus(app) {
 // Scoped keys may not read logs (no scope maps to get-local-app-logs); failures read as a note.
 function recentLogs(appId, ctx, limit = 40) {
   try {
+    // Same restart guard as cli(): never send the credential to a host that changed.
+    assertRtxtestHostUnchanged(ctx);
     const payload = runRealtimeXCli(["get-local-app-logs", appId, "--limit", String(limit)], {
       baseUrl: ctx.baseUrl,
       cli: ctx.cli,

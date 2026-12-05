@@ -13,22 +13,22 @@ known self hint. A return to A after confirmed B can still declare B.
 Original occurrence keys, serialized bodies, due times and predecessor hints
 remain immutable. Recovery of an already-frozen self-reference is deliberately
 narrow: confirmed history must prove self-reference; the same producer must
-return400 CALENDAR_PREDECESSOR_INVALID followed by an authenticated same-key404
+return 400 CALENDAR_PREDECESSOR_INVALID followed by an authenticated same-key 404
 CALENDAR_SUBMISSION_NOT_FOUND; and the original worker must still own a live
 claim. The old journal row remains stored with rejection metadata. A later retry
 can reserve a new corrected intent. Other predecessors, uncertain status,
 another installation and expired/replaced claims never authorize this recovery.
-A404 alone does not resolve an ambiguous response.
+A 404 alone does not resolve an ambiguous response.
 
-Generated migration0044 is additive: one scoped history table and three nullable
+Generated migration 0044 is additive: one scoped history table and three nullable
 journal metadata columns. Host self/foreign/unknown validation is unchanged.
 The companion host also now requires a unique exact matching grant at automatic
 ingress; duplicate exact matches stay pending rather than selecting by row order.
 
 Both original independent Review probes pass. Focused Signals adapter/journal
-coverage passes35 tests and the host SQLite suite passes44. The permitted full
-gate passes499 unit files/4059 tests and coverage91.15%. Its unrelated embeddings
-latency stage initially measured272ms against the unchanged250ms bound and passed
+coverage passes 35 tests and the host SQLite suite passes 44. The permitted full
+gate passes 499 unit files / 4,059 tests and coverage 91.15%. Its unrelated embeddings
+latency stage initially measured 272 ms against the unchanged 250 ms bound and passed
 one isolated retry. All previously unrun package/isolation/migration and
 production-build stages then passed in their original order. This is staged
 gate recovery, not a single uninterrupted check:all success. Exact committed

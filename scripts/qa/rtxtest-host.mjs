@@ -25,10 +25,12 @@ export function resolveRtxtestHost({ worktree, runner, readJson = (path) => JSON
       status.dev.electron_renderer_ready !== true) throw refusal("RTXTest has not proved ownership of this exact isolated host.");
   const statePath = join(root, "tmp/dev-runtime/endpoints.json");
   const state = readJson(statePath);
-  const cdp = new URL(status.dev.cdp_url);
-  const server = new URL(state.endpoints?.serverUrl);
+  // A missing or malformed URL is a refusal, never a raw TypeError.
+  const cdp = URL.parse(String(status.dev.cdp_url ?? ""));
+  const server = URL.parse(String(state.endpoints?.serverUrl ?? ""));
+  if (!cdp || !server) throw refusal("The owned runtime handshake does not identify an isolated loopback server.");
   if (state.schemaVersion !== 1 || state.runtime !== "dev:all" || realpath(state.cwd) !== root ||
-      !Number.isInteger(state.pid) || !alive(state.pid) || !state.generation ||
+      !Number.isInteger(state.pid) || state.pid <= 0 || !alive(state.pid) || !state.generation ||
       state.endpoints?.electronDebugUrl !== cdp.origin ||
       cdp.protocol !== "http:" || cdp.hostname !== "127.0.0.1" || !cdp.port ||
       cdp.port === server.port ||
@@ -50,7 +52,7 @@ export function assertRtxtestHostUnchanged(ctx) {
   if (!ctx.hostWorktree) return;
   const state = JSON.parse(readFileSync(ctx.statePath, "utf8"));
   if (state.pid !== ctx.runtimePid || state.generation !== ctx.runtimeGeneration ||
-      state.endpoints?.serverUrl !== ctx.serverUrl) throw refusal("The isolated host restarted; rerun the launcher to verify ownership again.");
+      URL.parse(String(state.endpoints?.serverUrl ?? ""))?.origin !== ctx.serverUrl) throw refusal("The isolated host restarted; rerun the launcher to verify ownership again.");
 }
 
 export function assertReceiptHost(receipt, ctx) {
