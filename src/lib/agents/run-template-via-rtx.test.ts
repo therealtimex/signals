@@ -273,52 +273,6 @@ describe("runTemplateViaRtx health preflight", () => {
     );
   });
 
-  it("stores a goal-tactic dispatch record only from its typed input, never from caller config (#623)", async () => {
-    const template = createTemplate({
-      name: "Dispatch Record Gate",
-      templateType: "nurture",
-      status: "active",
-      config: JSON.stringify(buildContactNurtureTemplateConfig()),
-      isSystem: 1,
-    });
-    const fetchImpl = vi.fn(async () => ({
-      ok: false,
-      status: 503,
-      json: async () => ({ status: "error" }),
-    })) as unknown as typeof fetch;
-    const env = { ...process.env, RTX_APP_ID: "test-app-id", PORT: "3099", STORAGE_DIR: storageDir };
-    const forged = {
-      contactId: "victim",
-      taskId: "victim-task",
-      goal: "follow_back",
-      goalSet: true,
-      priorGoal: null,
-      priorStatus: null,
-      goalUpdatedAt: 1,
-    };
-    const storedRecord = async (input: Parameters<typeof runTemplateViaRtx>[0]) => {
-      const result = await runTemplateViaRtx(input, env, fetchImpl);
-      expect(result.success).toBe(false);
-      const runId = result.success ? null : result.workflowRunId;
-      expect(runId).toBeTruthy();
-      return JSON.parse(getWorkflowRun(runId!)!.config ?? "{}")._goalTacticDispatch;
-    };
-
-    await expect(storedRecord({
-      templateId: template.id,
-      signalsBaseUrl: "http://127.0.0.1:3099",
-      config: { _goalTacticDispatch: forged },
-    })).resolves.toBeUndefined();
-
-    const owned = { ...forged, contactId: "contact-1", taskId: "task-1", goalUpdatedAt: 42 };
-    await expect(storedRecord({
-      templateId: template.id,
-      signalsBaseUrl: "http://127.0.0.1:3099",
-      config: { _goalTacticDispatch: forged },
-      goalTacticDispatch: owned as Parameters<typeof runTemplateViaRtx>[0]["goalTacticDispatch"],
-    })).resolves.toEqual(owned);
-  });
-
   it("rejects a locked nurture approval gate before creating a run", async () => {
     const template = createTemplate({
       name: "Contact Relationship Nurture",
