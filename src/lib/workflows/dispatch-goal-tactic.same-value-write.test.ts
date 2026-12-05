@@ -124,4 +124,52 @@ describe("a failed dispatch run after the agent re-wrote the same goal (#623)", 
     expect(getTaskById(result.taskId)?.status).toBe("blocked");
     expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: null, relationshipGoalStatus: null });
   });
+
+  it("keeps a different goal the run set in a later second", async () => {
+    await seed("x");
+    const { contact, result, at } = await dispatchAt("x");
+
+    at(5);
+    await invokeAgentTool("update_contact", {
+      contactId: contact.id,
+      relationshipGoal: "repost_amplification",
+      relationshipGoalStatus: "in_progress",
+    });
+    at(10);
+    await invokeAgentTool("complete_workflow_run", { runId: result.workflowRunId!, status: "failed" });
+
+    expect(getTaskById(result.taskId)?.status).toBe("blocked");
+    expect(getContactById(contact.id)).toMatchObject({ relationshipGoal: "repost_amplification", relationshipGoalStatus: "in_progress" });
+  });
+
+  it("keeps a goal the run marked achieved in a later second", async () => {
+    await seed("x");
+    const { contact, result, dispatched, at } = await dispatchAt("x");
+
+    at(5);
+    await invokeAgentTool("update_contact", { contactId: contact.id, relationshipGoalStatus: "achieved" });
+    at(10);
+    await invokeAgentTool("complete_workflow_run", { runId: result.workflowRunId!, status: "failed" });
+
+    expect(getContactById(contact.id)).toMatchObject({
+      relationshipGoal: dispatched.relationshipGoal,
+      relationshipGoalStatus: "achieved",
+    });
+  });
+
+  it("keeps the goal of a run that completes after the same-value write", async () => {
+    await seed("x");
+    const { contact, result, dispatched, at } = await dispatchAt("x");
+
+    at(5);
+    await invokeAgentTool("update_contact", { contactId: contact.id, relationshipGoalStatus: "in_progress" });
+    at(10);
+    await invokeAgentTool("complete_workflow_run", { runId: result.workflowRunId!, status: "completed" });
+
+    expect(getTaskById(result.taskId)?.status).toBe("todo");
+    expect(getContactById(contact.id)).toMatchObject({
+      relationshipGoal: dispatched.relationshipGoal,
+      relationshipGoalStatus: "in_progress",
+    });
+  });
 });

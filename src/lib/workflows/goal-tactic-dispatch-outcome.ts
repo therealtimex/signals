@@ -10,9 +10,11 @@
  *   of what was tried, and why it stopped, on the contact page and the Tasks list;
  * - the goal goes back to the goal and status it had before the dispatch (none, or not started),
  *   but only while it is exactly as the dispatch set it: same goal, `in_progress`, and the same
- *   `relationshipGoalUpdatedAt`. The comparison uses a timestamp with one-second resolution;
- *   a later write that returns the goal to the same goal and in-progress status within that
- *   second can still be reverted.
+ *   `relationshipGoalUpdatedAt`. `updateContact` moves that stamp only when the goal or status
+ *   changes, so the run's own same-value write (the nurture brief's N7d re-sends `in_progress`)
+ *   keeps the restore (#623, second fix). The comparison uses a timestamp with one-second
+ *   resolution; a later write that returns the goal to the same goal and in-progress status within
+ *   that second can still be reverted.
  *
  * The record lives in the run's config under a `_` key, which the agent brief never shows;
  * `runTemplateViaRtx` writes it only from its own typed input, never from caller config.

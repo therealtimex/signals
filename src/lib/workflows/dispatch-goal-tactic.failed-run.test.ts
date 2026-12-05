@@ -206,7 +206,7 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     expect(getTaskById(result.taskId)?.status).toBe("blocked");
   });
 
-  it("keeps a goal written again in a later second", async () => {
+  it("keeps a goal moved away and back in a later second", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_795_000_000_100);
     const { contact, result } = await dispatchFor("Later Write Contact", {
       relationshipGoal: "follow_back",
@@ -214,6 +214,8 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     });
     const dispatchStamp = getContactById(contact.id)!.relationshipGoalUpdatedAt;
     clock.mockReturnValue(1_795_000_001_100);
+    updateContact(contact.id, { relationshipGoalStatus: "not_started" });
+    clock.mockReturnValue(1_795_000_002_100);
     updateContact(contact.id, { relationshipGoalStatus: "in_progress" });
     expect(getContactById(contact.id)!.relationshipGoalUpdatedAt).not.toBe(dispatchStamp);
 
