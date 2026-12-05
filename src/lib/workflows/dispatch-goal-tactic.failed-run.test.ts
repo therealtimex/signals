@@ -316,6 +316,15 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
       relationshipGoalStatus: "in_progress",
     })]);
     expect(getContactById(contact.id)).toMatchObject(restored);
+
+    // A tagged goal write must be refused by settlement, even with a valid goal/status pair.
+    await expect(invokeAgentTool("update_contact", {
+      contactId: contact.id,
+      runId: result.workflowRunId,
+      relationshipGoal: "connect",
+      relationshipGoalStatus: "in_progress",
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(getContactById(contact.id)).toMatchObject(restored);
   });
 
   it("rejects a settled run's writes to a restored goal and accepts other writers", async () => {

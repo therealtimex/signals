@@ -463,6 +463,9 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(brief).toContain("existing first-degree connection or an observed request acceptance");
       expect(rule).toContain("operator review");
       expect(rule).not.toMatch(/update_contact|log_interaction/);
+      const reviewRule = brief.split("\n").find((line) => line.includes("When the current contact’s goal is connect on LinkedIn"))!;
+      expect(reviewRule).toContain("Leave the goal and interaction history unchanged");
+      expect(reviewRule).not.toMatch(/update_contact|log_interaction/);
       return;
     }
 
