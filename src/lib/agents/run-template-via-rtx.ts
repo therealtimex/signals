@@ -57,6 +57,10 @@ import {
 } from "@/lib/rtx/workspace-brief-files";
 import type { TemplateThreadResolution } from "@/lib/rtx/template-thread";
 import type { WorkflowType } from "@/lib/workflows/types";
+import {
+  GOAL_TACTIC_DISPATCH_CONFIG_KEY,
+  type GoalTacticDispatchRecord,
+} from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { getWritingApprovalPolicy } from "@/lib/settings/writing-approval-policy";
 import { readWritingIntentComposition } from "@/lib/workflows/writing-composition";
 import { WRITING_INTENT_CONFIG_KEY } from "@/lib/writing/writing-intent";
@@ -132,6 +136,8 @@ export type RunTemplateViaRtxInput = {
   freshThread?: boolean;
   /** Existing run ID if already pre-created (e.g. by cascade dispatcher). */
   existingRunId?: string;
+  /** Set by `dispatchGoalTactic` only: what a failed run must undo (#623). */
+  goalTacticDispatch?: GoalTacticDispatchRecord;
 };
 
 /** What a caller is told when RealTimeX could not confirm a Contact Web Research handoff (#581). */
@@ -312,6 +318,12 @@ export async function runTemplateViaRtx(
   // and writing composition are structural template declarations too: determine them from the
   // stored template and restore them after merging untrusted run overrides.
   delete mergedConfig[NURTURE_APPROVAL_GATE_CONFIG_KEY];
+  // A goal-tactic dispatch's record of what a failed run must undo (#623) is server-owned too: only
+  // the dispatch writes it, through its typed input, never through caller config.
+  delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
+  if (input.goalTacticDispatch) {
+    mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY] = input.goalTacticDispatch;
+  }
   if (isContactNurture) {
     mergedConfig = {
       ...mergedConfig,

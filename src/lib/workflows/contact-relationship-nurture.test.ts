@@ -101,6 +101,19 @@ describe("buildContactNurtureRunConfig", () => {
   });
 });
 
+describe("nurture refusal completion contract", () => {
+  it("reports all-refused/no-draft separately from ordinary completion and skips task/goal write-back", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-nurture-refused",
+      config: buildContactNurtureTemplateConfig(),
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain('result.writingOutcome: "refused_no_draft"');
+    expect(brief).toContain("Skip N7c/d in that case");
+    expect(brief).toContain("zero drafts alone is not a refusal");
+  });
+});
+
 describe("buildContactNurtureBriefSection", () => {
   it("emits writing intents instead of drafting prose from its own instructions", () => {
     const brief = buildContactNurtureBriefSection({

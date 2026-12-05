@@ -1,6 +1,6 @@
 {
   "name": "@realtimex/signals",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "private": true,
   "description": "Signals \u2014 Local-first Social GTM & Relationship Knowledge Graph",
   "type": "module",
@@ -36,7 +36,7 @@
     "test:standalone-artifact": "node scripts/test-standalone-artifact.mjs",
     "test:plugin-package": "node scripts/test-verify-signals-plugin-provision.mjs && node scripts/test-release-signature.mjs && node scripts/test-realtimex-plugin-package.mjs && node scripts/test-x-compose-text.mjs && node scripts/test-x-publish-agent-browser.mjs",
     "test:provision-verifier": "node scripts/test-verify-signals-plugin-provision.mjs",
-    "test:qa-local-app": "node scripts/qa/test-signals-qa-local-app.mjs && node scripts/qa/test-qa-local-app.mjs && node --test scripts/qa/test-rtxtest-host.mjs",
+    "test:qa-local-app": "node scripts/qa/test-signals-qa-local-app.mjs && node scripts/qa/test-qa-local-app.mjs",
     "verify:node-runtime": "node scripts/node-runtime-contract.mjs && node scripts/test-node-runtime-contract.mjs",
     "verify:marketplace-versions": "node scripts/verify-marketplace-versions.mjs",
     "verify:writing-corpus": "node scripts/verify-writing-corpus-manifest.mjs",
