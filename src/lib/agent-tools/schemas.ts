@@ -674,6 +674,9 @@ export const completeWorkflowRunSchema = z.object({
   errors: z.array(z.string()).optional().describe("Any error messages encountered during the run"),
   result: z
     .object({
+      writingOutcome: z.literal("refused_no_draft").optional().describe(
+        "Set only when every writing intent was explicitly refused by the writing contract or Personality and no proposal or draft was produced. On a goal-tactic dispatch this settles its task and goal even when status is completed. Omit for ordinary completion, including zero drafts without a refusal.",
+      ),
       fieldsUpdated: z.array(z.string()).optional(),
       unresolvedFields: z.array(z.string()).optional(),
       identityLinked: z.boolean().optional(),

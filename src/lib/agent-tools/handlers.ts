@@ -6,6 +6,7 @@ import {
   updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
+import { settleFailedGoalTacticDispatch } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
@@ -2128,6 +2129,8 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
         }
       : {}),
   });
+  // Settle a failed goal-tactic run or an explicitly reported refusal with no draft (#623).
+  settleFailedGoalTacticDispatch(updatedRun);
 
   let browserSessionTeardown: Awaited<ReturnType<typeof stopRunningRtxBrowserSessions>> | null =
     null;
