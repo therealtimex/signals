@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
 import { completeWorkflowRunSchema } from "@/lib/agent-tools/schemas";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
@@ -298,6 +299,23 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     const task = getTaskById(result.taskId)!;
     expect(task.status).toBe("blocked");
     expect(task.description).toContain(result.workflowRunId!);
+  });
+
+  it("keeps the restored goal when N7d arrives after launch failure", async () => {
+    state.outcome = "refused";
+    const { contact, result } = await dispatchFor("Late Handoff Contact");
+    expect(result.rtxDispatched).toBe(false);
+    expect(getWorkflowRun(result.workflowRunId!)?.status).toBe("failed");
+    expect(getTaskById(result.taskId)?.status).toBe("blocked");
+    const restored = { relationshipGoal: null, relationshipGoalStatus: null };
+    expect(getContactById(contact.id)).toMatchObject(restored);
+
+    // A refused write and an ignored write both preserve the restored pair.
+    await Promise.allSettled([invokeAgentTool("update_contact", {
+      contactId: contact.id,
+      relationshipGoalStatus: "in_progress",
+    })]);
+    expect(getContactById(contact.id)).toMatchObject(restored);
   });
 
   it("reverts and blocks at once when RealTimeX refuses the handoff", async () => {
