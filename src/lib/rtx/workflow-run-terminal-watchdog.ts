@@ -1,6 +1,7 @@
 import {
   getRtxRuntimeSessionIdFromRunConfig,
 } from "@/lib/agents/run-template-via-rtx";
+import { settleFailedGoalTacticDispatch } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import {
   createWorkflowStep,
   failActiveWorkflowRunIfUnchanged,
@@ -114,6 +115,8 @@ export async function releaseTimedOutWorkflowTerminalRun(
   if (!updated) {
     return { released: false, runId, reason: "changed_concurrently" };
   }
+  // A failed goal-tactic dispatch run leaves no in-progress goal or open task behind (#623).
+  settleFailedGoalTacticDispatch(updated);
 
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
@@ -428,6 +431,8 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   if (!updated) {
     return { released: false, runId: run.id, reason: "changed_concurrently" };
   }
+  // A failed goal-tactic dispatch run leaves no in-progress goal or open task behind (#623).
+  settleFailedGoalTacticDispatch(updated);
 
   createWorkflowStep({
     workflowRunId: run.id,

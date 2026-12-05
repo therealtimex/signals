@@ -1787,6 +1787,10 @@
                           "result": {
                             "type": "object",
                             "properties": {
+                              "writingOutcome": {
+                                "const": "refused_no_draft",
+                                "description": "Set only when every writing intent was explicitly refused by the writing contract or Personality and no proposal or draft was produced. On a goal-tactic dispatch this settles its task and goal even when status is completed. Omit for ordinary completion, including zero drafts without a refusal."
+                              },
                               "fieldsUpdated": {
                                 "type": "array",
                                 "items": {

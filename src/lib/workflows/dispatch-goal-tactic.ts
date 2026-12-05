@@ -15,10 +15,10 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
-import { getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { getContactById } from "@/lib/db/queries/contacts";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
-import { createTask } from "@/lib/db/queries/tasks";
+import { createTask, getTaskById } from "@/lib/db/queries/tasks";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { seedTemplates } from "@/lib/db/seed-templates";
 import {
@@ -30,6 +30,11 @@ import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/pla
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
+import {
+  claimRelationshipGoalForDispatch,
+  settleGoalTacticDispatchFailure,
+  type GoalTacticDispatchRecord,
+} from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 
 export const DISPATCH_PREFLIGHT_FAILED = "dispatch_preflight_failed" as const;
@@ -275,18 +280,32 @@ function preflightOtherGoal(contact: PreflightContact): DispatchPreflightReason 
   };
 }
 
+/** The preflight's goal rules, which read only the contact's goal and connections (no await). */
+function preflightGoalState(goal: RelationshipGoal, contact: PreflightContact): DispatchPreflightReason[] {
+  if (goal !== "connect") return [];
+  const reasons: DispatchPreflightReason[] = [];
+  const otherGoal = preflightOtherGoal(contact);
+  if (otherGoal) reasons.push(otherGoal);
+  const connected = preflightConnect(contact);
+  if (connected) reasons.push(connected);
+  return reasons;
+}
+
+function refuseDispatch(reasons: DispatchPreflightReason[]): never {
+  throw new AgentToolError(
+    "CONFLICT",
+    reasons.map((reason) => reason.message).join(" "),
+    { reason: DISPATCH_PREFLIGHT_FAILED, preflight: reasons },
+  );
+}
+
 /** Every reason the dispatch refuses, known before the run starts. Empty means go. */
 export async function preflightGoalTacticDispatch(
   input: { platform: string; goal?: RelationshipGoal; contact?: PreflightContact },
   dependencies: DispatchGoalTacticDependencies = {},
 ): Promise<DispatchPreflightReason[]> {
   const reasons: DispatchPreflightReason[] = [];
-  if (input.goal === "connect" && input.contact) {
-    const otherGoal = preflightOtherGoal(input.contact);
-    if (otherGoal) reasons.push(otherGoal);
-    const connected = preflightConnect(input.contact);
-    if (connected) reasons.push(connected);
-  }
+  if (input.goal && input.contact) reasons.push(...preflightGoalState(input.goal, input.contact));
   const { status } = await getPersonalityBindingView(dependencies.personality);
   const hasTargetCheck = isPlatformTargetPlatform(input.platform);
   const personality = preflightPersonality(status, hasTargetCheck);
@@ -348,13 +367,19 @@ export async function dispatchGoalTactic(
     },
     dependencies,
   );
-  if (reasons.length > 0) {
-    throw new AgentToolError(
-      "CONFLICT",
-      reasons.map((reason) => reason.message).join(" "),
-      { reason: DISPATCH_PREFLIGHT_FAILED, preflight: reasons },
-    );
-  }
+  if (reasons.length > 0) refuseDispatch(reasons);
+
+  // The preflight awaited the Personality binding, so the contact's goal may have changed since it
+  // was read (#623 v3). Decide, record and write the goal from this read: nothing below awaits
+  // before the goal write, and the goal rules are checked again against it.
+  const current = getContactById(contact.id);
+  if (!current) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  const goalNow = {
+    relationshipGoal: current.relationshipGoal ?? null,
+    relationshipGoalStatus: current.relationshipGoalStatus ?? null,
+  };
+  const goalReasons = preflightGoalState(goal, { id: current.id, name: current.name, ...goalNow });
+  if (goalReasons.length > 0) refuseDispatch(goalReasons);
 
   // A local_only persona (made private by its evidence or by hand) reaches only the run's agent
   // prompt, which goes into the RealTimeX brief. The task, the response and the run rows use the
@@ -394,14 +419,24 @@ export async function dispatchGoalTactic(
     relatedTemplateId: template?.id,
   });
 
-  if (tactic.goal && (!contact.relationshipGoal || contact.relationshipGoalStatus === "not_started" || !contact.relationshipGoalStatus)) {
-    updateContact(contact.id, {
-      relationshipGoal: tactic.goal,
-      relationshipGoalStatus: "in_progress",
-    });
-  }
+  // A dispatch takes the goal only when it is free (none, or not started), and the write is
+  // conditional on the goal still being as read, so a goal started meanwhile is never replaced.
+  const goalFree = !goalNow.relationshipGoal || !goalNow.relationshipGoalStatus || goalNow.relationshipGoalStatus === "not_started";
+  const goalUpdatedAt = goalFree ? claimRelationshipGoalForDispatch(contact.id, goalNow, tactic.goal) : null;
+  const goalSet = goalUpdatedAt !== null;
+  // What a failed run must undo (#623): the run's config carries it, hidden from the agent.
+  const goalTacticDispatch: GoalTacticDispatchRecord = {
+    contactId: contact.id,
+    taskId: task.id,
+    goal: tactic.goal,
+    goalSet,
+    priorGoal: goalNow.relationshipGoal,
+    priorStatus: goalNow.relationshipGoalStatus,
+    goalUpdatedAt,
+  };
 
   let rtxResult = null;
+  let dispatchedTask = task;
   if (template) {
     rtxResult = await runTemplateViaRtx({
       templateId: template.id,
@@ -415,13 +450,22 @@ export async function dispatchGoalTactic(
       },
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
+      goalTacticDispatch,
     });
+    if (!rtxResult.success) {
+      // The handoff failed, so no run will report back: undo now what the dispatch set (#623).
+      settleGoalTacticDispatchFailure(goalTacticDispatch, {
+        runId: rtxResult.workflowRunId ?? null,
+        reason: rtxResult.error,
+      });
+      dispatchedTask = getTaskById(task.id) ?? task;
+    }
   }
 
   return {
     success: true as const,
     taskId: task.id,
-    task,
+    task: dispatchedTask,
     tactic,
     threadName: CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
     workflowRunId: rtxResult?.workflowRunId ?? null,
