@@ -1,0 +1,8 @@
+[
+  "scout.sh",
+  "lib/browser.sh",
+  "lib/enqueue.sh",
+  "lib/extract.sh",
+  "lib/copy-link-harvest.sh",
+  "lib/resolve.py"
+]

@@ -1,2 +1,5 @@
 # Go module-proxy files are hashed byte-for-byte by sum.golang.org; never convert line endings.
 tools/signals-pp-cli/goproxy-fallback/** -text
+
+# The heartbeat runs these deployed helpers with Bash and Python on every platform.
+scripts/snowball-seed-scout/** text eol=lf
