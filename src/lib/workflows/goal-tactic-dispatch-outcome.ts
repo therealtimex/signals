@@ -22,6 +22,9 @@
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { getWorkflowRun } from "@/lib/db/queries/workflows";
+import { getTaskById } from "@/lib/db/queries/tasks";
+import { AgentToolError } from "@/lib/agent-tools/types";
 import { contacts, tasks } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import {
@@ -68,6 +71,27 @@ function parseConfig(config: string | null | undefined): Record<string, unknown>
   } catch {
     return {};
   }
+}
+
+function refusedWithoutDraft(run: Pick<WorkflowRun, "status" | "result">) {
+  return run.status === "completed" && parseConfig(run.result).writingOutcome === "refused_no_draft";
+}
+
+/** Serialize the run check with goal writes so settlement cannot land between them. */
+export function withGoalWriteRun<T>(runId: string | undefined, write: () => T): T {
+  if (!runId) return write();
+  return db.transaction(() => {
+    const run = getWorkflowRun(runId);
+    if (!run) throw new AgentToolError("NOT_FOUND", `Workflow run not found: ${runId}`);
+    const record = readGoalTacticDispatchRecord(run.config);
+    const task = record && getTaskById(record.taskId);
+    const blockedBySettlement = task?.status === "blocked" &&
+      task.description?.includes(`Blocked: the dispatch run ${runId} ended `);
+    if (run.status === "failed" || refusedWithoutDraft(run) || blockedBySettlement) {
+      throw new AgentToolError("CONFLICT", `Workflow run ${runId} has settled. Stop this run.`);
+    }
+    return write();
+  }, { behavior: "immediate" });
 }
 
 export function readGoalTacticDispatchRecord(
@@ -146,7 +170,7 @@ export function settleFailedGoalTacticDispatch(
   run: Pick<WorkflowRun, "id" | "status" | "config" | "errors" | "result"> | null | undefined,
 ): GoalTacticDispatchSettlement | null {
   if (!run) return null;
-  const refused = run.status === "completed" && parseConfig(run.result).writingOutcome === "refused_no_draft";
+  const refused = refusedWithoutDraft(run);
   if (run.status !== "failed" && !refused) return null;
   const record = readGoalTacticDispatchRecord(run.config);
   if (!record) return null;

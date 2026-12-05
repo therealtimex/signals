@@ -1,3 +1,4 @@
+import { ContactGoalStatusError } from "@/lib/db/queries/contacts";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
@@ -76,6 +77,9 @@ export async function invokeAgentTool(tool: string, input: unknown) {
     }
     return result;
   } catch (error) {
+    if (error instanceof ContactGoalStatusError) {
+      throw new AgentToolError("VALIDATION_ERROR", error.message);
+    }
     if (error instanceof AgentToolError) {
       throw error;
     }

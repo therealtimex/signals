@@ -318,6 +318,29 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     expect(getContactById(contact.id)).toMatchObject(restored);
   });
 
+  it("rejects a settled run's writes to a restored goal and accepts other writers", async () => {
+    state.outcome = "refused";
+    const { contact, result } = await dispatchFor("Restored Goal", {
+      relationshipGoal: "follow_back", relationshipGoalStatus: "not_started",
+    });
+    const input = { contactId: contact.id, relationshipGoalStatus: "in_progress" };
+    await expect(invokeAgentTool("update_contact", { ...input, runId: result.workflowRunId }))
+      .rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("Stop this run") });
+    await expect(invokeAgentTool("log_interaction", {
+      contactId: contact.id, runId: result.workflowRunId, interactionType: "connection_accepted",
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+
+    await invokeAgentTool("update_contact", input);
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("in_progress");
+    state.outcome = "accepted";
+    const live = await dispatchFor("Live Run");
+    await invokeAgentTool("update_contact", {
+      ...input, runId: live.result.workflowRunId, relationshipGoalStatus: "achieved",
+    });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("achieved");
+  });
+
   it("reverts and blocks at once when RealTimeX refuses the handoff", async () => {
     state.outcome = "refused";
     const { contact, result } = await dispatchFor("Handoff Refused Contact", {

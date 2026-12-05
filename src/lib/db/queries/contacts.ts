@@ -611,7 +611,20 @@ export function createContact(
   return getContactById(id)!;
 }
 
+export class ContactGoalStatusError extends Error {}
+
 export function updateContact(
+  id: string,
+  data: ContactUpdateInput,
+  channelSource = "api:update_contact",
+): ContactDTO | undefined {
+  if (data.relationshipGoal !== undefined || data.relationshipGoalStatus !== undefined) {
+    return db.transaction(() => applyContactUpdate(id, data, channelSource), { behavior: "immediate" });
+  }
+  return applyContactUpdate(id, data, channelSource);
+}
+
+function applyContactUpdate(
   id: string,
   data: ContactUpdateInput,
   channelSource = "api:update_contact",
@@ -640,8 +653,14 @@ export function updateContact(
     // values already stored leaves it alone. A goal-tactic dispatch owns the goal while the stamp
     // is the one it wrote (#623); its own run re-sending `in_progress` must not take that away.
     const nextGoal = updates.relationshipGoal !== undefined ? updates.relationshipGoal : existing.relationshipGoal;
+    if (updates.relationshipGoal === null && updates.relationshipGoalStatus === undefined) {
+      updates.relationshipGoalStatus = null;
+    }
     const nextStatus =
       updates.relationshipGoalStatus !== undefined ? updates.relationshipGoalStatus : existing.relationshipGoalStatus;
+    if (!nextGoal && nextStatus) {
+      throw new ContactGoalStatusError("A relationship goal is required before setting its status.");
+    }
     if (nextGoal !== existing.relationshipGoal || nextStatus !== existing.relationshipGoalStatus) {
       updates.relationshipGoalUpdatedAt = now;
     }

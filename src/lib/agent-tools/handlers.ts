@@ -6,7 +6,7 @@ import {
   updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
-import { settleFailedGoalTacticDispatch } from "@/lib/workflows/goal-tactic-dispatch-outcome";
+import { settleFailedGoalTacticDispatch, withGoalWriteRun } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
@@ -907,7 +907,7 @@ function createContactWithResolvedEvidence(
 }
 
 export async function handleUpdateContact(input: z.infer<typeof updateContactSchema>) {
-  const { contactId, ...fields } = input;
+  const { contactId, runId, ...fields } = input;
   const existing = getContactById(contactId);
   if (!existing) {
     return { error: `Contact not found: ${contactId}` };
@@ -935,7 +935,10 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     updates[key] = value;
   }
 
-  const updated = updateContact(contactId, updates, "agent:update_contact");
+  const writesGoal = fields.relationshipGoal !== undefined || fields.relationshipGoalStatus !== undefined;
+  const updated = withGoalWriteRun(writesGoal ? runId : undefined, () =>
+    updateContact(contactId, updates, "agent:update_contact"),
+  );
   if (!updated) {
     return { error: `Failed to update contact: ${contactId}` };
   }

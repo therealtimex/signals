@@ -1,3 +1,4 @@
+import { withGoalWriteRun } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import {
   addOrgDomainAlias,
   createOrg,
@@ -666,7 +667,7 @@ export async function handleLogSeenPost(input: z.infer<typeof logSeenPostSchema>
 }
 
 export async function handleLogInteraction(input: z.infer<typeof logInteractionSchema>) {
-  const interaction = logInteraction({
+  const interaction = withGoalWriteRun(input.interactionType === "connection_accepted" ? input.runId : undefined, () => logInteraction({
     contactId: input.contactId,
     interactionType: input.interactionType,
     occurredAt: input.occurredAt,
@@ -679,7 +680,7 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
     attachmentIds: input.attachmentIds,
     metadata: input.metadata,
     source: "agent",
-  });
+  }));
 
   return {
     id: interaction.id,
