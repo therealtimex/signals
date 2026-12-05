@@ -121,7 +121,7 @@ import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
-import { AgentToolError } from "@/lib/agent-tools/types";
+import { AgentToolError, type AgentToolErrorCode } from "@/lib/agent-tools/types";
 import {
   resolveIdentityProvenanceWrite,
   serializeIdentityProvenance,
@@ -1570,6 +1570,32 @@ export async function handleListWorkflowTemplates(
   };
 }
 
+type RtxLaunchRefusal = Extract<Awaited<ReturnType<typeof runTemplateViaRtx>>, { success: false }>;
+
+/**
+ * The agent-tools error for a refused RealTimeX launch (#611). `message` and `details` carry what
+ * `POST /api/workflows/templates/{id}/run` answers for the same refusal (`error`, `errorCode`,
+ * `workflowRunId`, `details`, and its HTTP status as `httpStatus`); `code` is the closest
+ * agent-tools code. The route's owner-bound `eventReportCapability` stays out, as it does on a
+ * successful start.
+ */
+function startWorkflowRefusal(refusal: RtxLaunchRefusal): AgentToolError {
+  const code: AgentToolErrorCode =
+    refusal.errorCode === "approval_gate_locked" ? "APPROVAL_REQUIRED"
+    : refusal.httpStatus === 400 || refusal.httpStatus === 422 ? "VALIDATION_ERROR"
+    : refusal.httpStatus === 404 ? "NOT_FOUND"
+    : refusal.httpStatus === 409 ? "CONFLICT"
+    : refusal.httpStatus === 503 ? "WORKSPACE_UNAVAILABLE"
+    : "EXECUTION_ERROR";
+  return new AgentToolError(code, refusal.error, {
+    reason: "rtx_launch_refused",
+    errorCode: refusal.errorCode,
+    httpStatus: refusal.httpStatus,
+    ...(refusal.workflowRunId ? { workflowRunId: refusal.workflowRunId } : {}),
+    ...(refusal.details ? { details: refusal.details } : {}),
+  });
+}
+
 export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSchema>) {
   const template = getTemplate(input.templateId);
   if (template && isRetiredFromStartWorkflow(template)) {
@@ -1585,26 +1611,24 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
     );
   }
   if (isRtxEmbedded()) {
-    try {
-      const rtxResult = await runTemplateViaRtx({
-        templateId: input.templateId,
-        config: input.config,
-        systemPrompt: input.systemPrompt,
-        freshThread: input.freshThread,
-      });
-      if (rtxResult.success) {
-        return {
-          runId: rtxResult.workflowRunId,
-          status: "running",
-          workflowType: rtxResult.workflowRun.workflowType,
-          message: `Workflow launched in RealTimeX thread ${rtxResult.threadSlug}`,
-          threadSlug: rtxResult.threadSlug,
-          threadPath: rtxResult.threadPath,
-        };
-      }
-    } catch (err) {
-      console.warn("[handleStartWorkflow] RTX run failed, falling back to db record:", err);
+    const rtxResult = await runTemplateViaRtx({
+      templateId: input.templateId,
+      config: input.config,
+      systemPrompt: input.systemPrompt,
+      freshThread: input.freshThread,
+    });
+    if (!rtxResult.success) {
+      // #611: return the refusal as the run route does, instead of recording a second run.
+      throw startWorkflowRefusal(rtxResult);
     }
+    return {
+      runId: rtxResult.workflowRunId,
+      status: "running",
+      workflowType: rtxResult.workflowRun.workflowType,
+      message: `Workflow launched in RealTimeX thread ${rtxResult.threadSlug}`,
+      threadSlug: rtxResult.threadSlug,
+      threadPath: rtxResult.threadPath,
+    };
   }
 
   const run = startAgentWorkflow({
