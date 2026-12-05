@@ -9,7 +9,8 @@ import { resolve, sep } from "node:path";
  * shared by the worktree and the symlink target makes those builds work
  * without copying node_modules.
  *
- * This stays inert unless `node_modules` really is a symlink, so CI and release
+ * This also handles a native-module overlay with a locally built SQLite module
+ * and a linked Next package. It stays inert for ordinary installs, so CI and release
  * builds (where `npm ci` writes a real directory) keep the default root and the
  * standalone output tracing that depends on it.
  */
@@ -17,11 +18,11 @@ function resolveTurbopackRoot() {
   const projectRoot = import.meta.dirname;
   const modules = resolve(projectRoot, "node_modules");
 
-  if (!existsSync(modules) || !lstatSync(modules).isSymbolicLink()) {
-    return undefined;
-  }
-
-  const target = realpathSync(modules);
+  if (!existsSync(modules)) return undefined;
+  const linkedPackage = lstatSync(modules).isSymbolicLink()
+    ? modules : resolve(modules, "next");
+  if (!existsSync(linkedPackage) || !lstatSync(linkedPackage).isSymbolicLink()) return undefined;
+  const target = realpathSync(linkedPackage);
   const projectParts = projectRoot.split(sep);
   const targetParts = target.split(sep);
   const shared = [];

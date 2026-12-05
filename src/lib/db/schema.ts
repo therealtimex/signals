@@ -912,6 +912,48 @@ export const snowballSeedLedger = sqliteTable(
   ],
 );
 
+// Durable Calendar intent is separate from the expiring worker claim. No row is
+// pruned: an unresolved intent may already have created its Calendar event, and
+// a resolved one is the record of what was sent and what the host answered.
+export const snowballCalendarSubmissions = sqliteTable("snowball_calendar_submissions", {
+  requestKey: text("request_key").primaryKey(),
+  urlHash: text("url_hash").notNull(),
+  intentJson: text("intent_json").notNull(),
+  calendarEventUuid: text("calendar_event_uuid"),
+  admissionState: text("admission_state"),
+  templateDigest: text("template_digest"),
+  deploymentKey: text("deployment_key"),
+  deploymentRevision: text("deployment_revision"),
+  deploymentConfigurationDigest: text("deployment_configuration_digest"),
+  rejectedAt: integer("rejected_at"),
+  rejectionCode: text("rejection_code"),
+  // sha256 of the host-confirmed producer and installation that first sent this
+  // intent. Host idempotency is per producer, so only that producer may resend it.
+  producerBinding: text("producer_binding"),
+  acceptedAt: integer("accepted_at"),
+  ...timestamps,
+}, (table) => [index("idx_snowball_calendar_submission_url").on(table.urlHash, table.createdAt)]);
+
+// One pointer per actual Scout deployment and host-confirmed installation.
+// Revision guards prevent delayed older responses from changing the current pointer.
+export const snowballCalendarDeployments = sqliteTable("snowball_calendar_deployments", {
+  deploymentKey: text("deployment_key").primaryKey(),
+  revision: text("revision").notNull(),
+  configurationDigest: text("configuration_digest").notNull(),
+  predecessorTemplateDigest: text("predecessor_template_digest"),
+  lastConfirmedTemplateDigest: text("last_confirmed_template_digest"),
+  ...timestamps,
+});
+
+// Confirmed configuration history is scoped to the authenticated deployment.
+// It prevents a rollback from declaring its own host template as predecessor.
+export const snowballCalendarDeploymentTemplates = sqliteTable("snowball_calendar_deployment_templates", {
+  deploymentKey: text("deployment_key").notNull(),
+  configurationDigest: text("configuration_digest").notNull(),
+  templateDigest: text("template_digest").notNull(),
+  ...timestamps,
+}, (table) => [uniqueIndex("idx_snowball_calendar_deployment_template").on(table.deploymentKey, table.configurationDigest)]);
+
 // --- Scheduled Jobs ---
 
 export const scheduledJobs = sqliteTable("scheduled_jobs", {

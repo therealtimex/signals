@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
+import { reserveCalendarIntent, acceptCalendarIntent, rejectCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment } from "@/lib/db/queries/snowball-calendar-submissions";
 import {
-  NETWORK_SNOWBALL_DISPATCH_THREAD_SLUG,
   resolveNetworkSnowballDispatchThread,
   resolveSignalsRtxWorkspaceSlug,
 } from "@/lib/rtx/cli-provisioning";
@@ -11,13 +11,16 @@ import {
   pruneSnowballSeedLedger,
   releaseSeedClaim,
 } from "@/lib/db/queries/snowball-seed-ledger";
-import { getRtxAppId, resolveRtxApiBase, type EnvLike } from "@/lib/rtx/env";
+import { type EnvLike } from "@/lib/rtx/env";
+import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
+import { ensureCalendarConnectionBinding } from "@/lib/rtx/calendar-connection";
+import { calendarFetch } from "@/lib/rtx/calendar-fetch";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
 } from "@/lib/workflows/network-snowball";
-import type { SnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
+import type { SnowballSeedScoutConfig, SnowballSeedScoutDeploymentState } from "@/lib/workflows/snowball-seed-scout";
 
 export interface EnqueueSnowballSeedInput {
   url: string;
@@ -34,13 +37,15 @@ export type EnqueueSnowballSeedsResult =
         calendarEventUuid: string | null;
         externalTaskUuid: string | null;
         scheduledAt: string;
+        admissionState: string;
+        submissionRequestKey: string;
       }>;
       /** Seeds intentionally not queued (blank URL) — not an error. */
       skipped: string[];
       /** Seeds already queued inside the dedupe window — not an error. */
       deduped: string[];
       /** Seeds the calendar API rejected; the caller must surface these as failures. */
-      failed: Array<{ url: string; reason: string }>;
+      failed: Array<{ url: string; reason: string; status?: number; code?: string; rejection?: unknown }>;
       /** Seeds left unattempted because the batch ran out of time. */
       deferred: string[];
     }
@@ -96,20 +101,21 @@ export function snowballDispatchPrompt(signalsBaseUrl: string): string {
   return [
     "This is a dispatcher-only task. Do not inspect files, source code, package metadata, skills, or implementation details.",
     `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch.`,
-    "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow with workflowRunConfig.seedValue, acknowledges this Calendar task, and schedules release of this dispatcher terminal session.",
-    "Report the returned workflowRunId, then end this turn. Do not call the external-task webhook yourself and do not continue into the Snowball research workflow in this thread.",
+    "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow using the bounded post link in queueMeta.seedValue.",
+    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution: report completed through the assigned realtimex-task reporter with the workflowRunId. For dispatchState=failed report failed; for dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
   ].join("\n");
 }
 
 export async function enqueueSnowballCalendarSeeds(
   seeds: EnqueueSnowballSeedInput[],
-  scoutConfig: SnowballSeedScoutConfig,
+  scoutConfig: SnowballSeedScoutConfig & Partial<Pick<SnowballSeedScoutDeploymentState, "templateId">>,
   env: EnvLike = process.env,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = calendarFetch,
 ): Promise<EnqueueSnowballSeedsResult> {
-  const apiBase = resolveRtxApiBase(env);
-  if (!apiBase) {
-    return { success: false, error: "RealTimeX API base URL is not configured" };
+  const apiBase = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL);
+  const credential = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
+  if (!apiBase || !credential) {
+    return { success: false, error: "Signals is not connected for verified Calendar tasks. Restart it through RealTimeX Local Apps." };
   }
 
   const queued: Array<{
@@ -117,10 +123,12 @@ export async function enqueueSnowballCalendarSeeds(
     calendarEventUuid: string | null;
     externalTaskUuid: string | null;
     scheduledAt: string;
+    admissionState: string;
+    submissionRequestKey: string;
   }> = [];
   const skipped: string[] = [];
   const deduped: string[] = [];
-  const failed: Array<{ url: string; reason: string }> = [];
+  const failed: Array<{ url: string; reason: string; status?: number; code?: string; rejection?: unknown }> = [];
   const deferred: string[] = [];
   const batchDeadline = Date.now() + ENQUEUE_BATCH_BUDGET_MS;
   let workspaceSlug = env.SIGNALS_RTX_WORKSPACE_SLUG?.trim() || "signals";
@@ -151,6 +159,39 @@ export async function enqueueSnowballCalendarSeeds(
     };
   }
 
+  const platformHosts: Record<string, readonly string[]> = { x: ["x.com", "twitter.com"], linkedin: ["linkedin.com", "lnkd.in"], facebook: ["facebook.com"] };
+  const platforms = [...new Set(scoutConfig.platforms)].sort();
+  if (!platforms.length || platforms.some((platform) => !platformHosts[platform])) return { success: false, error: "The Scout configuration contains an unsupported platform." };
+  const hosts = [...new Set(platforms.flatMap((platform) => platformHosts[platform]))].sort();
+  const templateName = scoutConfig.networkSnowballTemplateName || NETWORK_SNOWBALL_TEMPLATE_NAME;
+  const signalsBaseUrl = resolveSignalsBaseUrlFromEnv(env);
+  const definition = {
+    version: 1, label: templateName, titleFormat: "[Signals] Snowball",
+    instructions: snowballDispatchPrompt(signalsBaseUrl), dispatchKind: "workflow.run", workflowTemplate: templateName,
+    callbackUrl: `${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch`,
+    workflowRunConfig: { seedType: "source_url", focus: scoutConfig.snowballFocus },
+    dataSchema: { type: "object", additionalProperties: false, required: ["seedValue", "platform"], properties: {
+      seedValue: { type: "string", minLength: 1, maxLength: 4096, format: "uri", schemes: ["https"], hosts },
+      platform: { type: "string", minLength: 1, maxLength: 100, enum: platforms },
+    } }, fieldLabels: { seedValue: "Post link", platform: "Platform" },
+  };
+  // Every new intent records the producer that sends it, deployed Scout or not:
+  // an unbound intent could later be resent under another producer.
+  const binding = await ensureCalendarConnectionBinding(env, fetchImpl);
+  if (scoutConfig.templateId && !binding) {
+    return { success: false, error: "The host has not confirmed this Scout deployment's Calendar identity. Restart Signals through RealTimeX Local Apps and retry." };
+  }
+  // Host idempotency is scoped to (owner, producer, requestKey). An unresolved
+  // intent may only be resent by the producer and installation that first sent
+  // it; a credential rotation under the same producer keeps the same binding.
+  const producerBindingOf = (value: { producerId: string; installationRef: string }) =>
+    hashUrl(JSON.stringify([value.producerId, value.installationRef]));
+  const sendingProducerBinding = binding ? producerBindingOf(binding) : null;
+  const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
+    hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
+    hashUrl(JSON.stringify(definition)),
+  ) : null;
+
   // Rows past the dedupe window can never match again; dropping them here keeps
   // the ledger bounded without needing a separate sweeper.
   pruneSnowballSeedLedger();
@@ -167,6 +208,27 @@ export async function enqueueSnowballCalendarSeeds(
       return;
     }
 
+    const dedupeKey = hashUrl(url);
+    const retained = retainedCalendarIntent(dedupeKey);
+    const hostname = new URL(url).hostname;
+    const inferred = Object.keys(platformHosts).find((platform) => platformHosts[platform].includes(hostname));
+    const platform = String(seed.platform || inferred || "").trim().toLowerCase();
+    if (!inferred || (!retained && (platform !== inferred || !platforms.includes(platform as typeof platforms[number])))) {
+      failed.push({ url, reason: "This post link and platform are not supported by the deployed Scout configuration." });
+      return;
+    }
+
+    if (!sendingProducerBinding) {
+      // Fail closed before any claim: without a confirmed producer, a new intent
+      // would be stored unbound and a retained one cannot be matched to its sender.
+      failed.push({
+        url,
+        reason: "The host has not confirmed which RealTimeX installation Signals sends Calendar proposals from, so nothing was sent. Restart Signals through RealTimeX Local Apps and retry.",
+        code: "CALENDAR_PRODUCER_UNCONFIRMED",
+      });
+      return;
+    }
+
     const remainingBudget = batchDeadline - Date.now();
     if (remainingBudget < MIN_POST_BUDGET_MS) {
       // Stop cleanly rather than overrunning the caller's deadline. Nothing has
@@ -179,7 +241,6 @@ export async function enqueueSnowballCalendarSeeds(
     // again: the scout has no memory across ticks and the calendar ingest path we
     // use does not enforce queueMeta.dedupeKey. Claim before the POST so two
     // overlapping runs cannot both queue the same URL.
-    const dedupeKey = hashUrl(url);
     const reservation = claimSeedWithSchedule(
       {
         urlHash: dedupeKey,
@@ -199,50 +260,48 @@ export async function enqueueSnowballCalendarSeeds(
     }
 
     const { claimToken, scheduledAtIso: scheduledAt } = reservation;
-    const title = formatSnowballCalendarTitle(url);
-    const templateName =
-      scoutConfig.networkSnowballTemplateName || NETWORK_SNOWBALL_TEMPLATE_NAME;
-    const signalsBaseUrl = resolveSignalsBaseUrlFromEnv(env);
-
-    const body = {
-      title,
-      description: `Queued by Snowball Seed Scout for ${templateName}.\nSeed URL: ${url}`,
-      startDate: scheduledAt,
-      color: "#22c55e",
-      sourceApp: "com.realtimex.signals",
-      sourceAppName: "Signals",
-      dispatchKind: "workflow.run",
-      workflowTemplate: templateName,
-      workflowRunConfig: {
-        seedType: "source_url",
-        seedValue: url,
-        focus: scoutConfig.snowballFocus,
-      },
-      agentHandlers: [
-        {
-          agent: "cursor",
-          agentName: "cursor",
-          workspace: workspaceSlug,
-          thread: dispatchThreadSlug,
-          prompt: snowballDispatchPrompt(signalsBaseUrl),
-        },
-      ],
-      queueMeta: {
-        producerRunId: seed.producerRunId ?? null,
-        platform: seed.platform ?? null,
-        dedupeKey,
-      },
+    const body = { dueAt: scheduledAt, target: { workspaceSlug, threadSlug: dispatchThreadSlug },
+      template: { definition }, data: { seedValue: url, platform },
+      ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
     };
+    const intent = reserveCalendarIntent(dedupeKey, body, deployment, sendingProducerBinding);
+    // Accepted or not, a stored intent is resent only by the producer that first
+    // sent it: host idempotency is per producer, so another producer's host would
+    // create a second event. An intent with no stored binding (written before
+    // bindings existed) cannot be matched to its sender, so it is treated as
+    // another producer's.
+    const sameProducer = intent.producerBinding !== null && intent.producerBinding === sendingProducerBinding;
+    if (!sameProducer) {
+      // Fail closed, and never mint a new key: it could duplicate an event the
+      // original host accepted.
+      releaseSeedClaim(dedupeKey, claimToken);
+      failed.push({
+        url,
+        reason: intent.acceptedAt === null
+          ? "An earlier Calendar proposal for this post was sent by a different RealTimeX installation and its outcome is unknown; it stays unresolved and is not sent again from this one."
+          : "An earlier Calendar proposal for this post was accepted through a different RealTimeX installation; it is not sent again from this one.",
+        code: "CALENDAR_PRODUCER_CHANGED",
+      });
+      return;
+    }
+    const stableBody = intent.intentJson;
 
     try {
-      const appId = getRtxAppId(env);
-      const response = await fetchImpl(`${apiBase}/api/calendar-events/schedule-agent`, {
+      const storedIntent: unknown = JSON.parse(stableBody);
+      if (!storedIntent || typeof storedIntent !== "object" || Array.isArray(storedIntent) ||
+          !("dueAt" in storedIntent) || typeof storedIntent.dueAt !== "string" ||
+          !Number.isFinite(new Date(storedIntent.dueAt).getTime())) {
+        throw new Error("The original Calendar intent cannot be read. Keep this occurrence unresolved.");
+      }
+      const stableScheduledAt = storedIntent.dueAt;
+      const response = await fetchImpl(new URL("/api/calendar-agent-submissions", apiBase).href, {
         method: "POST",
+        redirect: "error",
         headers: {
           "content-type": "application/json",
-          ...(appId ? { "x-app-id": appId } : {}),
+          authorization: `RealtimeX-Local-App ${credential}`,
         },
-        body: JSON.stringify(body),
+        body: stableBody,
         // Bound the request well inside the claim TTL: a POST that outlived its
         // own claim could be taken over mid-flight and queue the URL twice.
         signal: AbortSignal.timeout(
@@ -250,31 +309,55 @@ export async function enqueueSnowballCalendarSeeds(
         ),
       });
       const payload = (await response.json().catch(() => ({}))) as {
-        event?: { uuid?: string };
+        eventUuid?: string;
+        templateDigest?: string;
+        admissionState?: string;
+        code?: string;
+        reason?: string;
         taskUuid?: string;
         error?: string;
       };
 
       if (!response.ok) {
+        if (response.status === 400 && payload.code === "CALENDAR_PREDECESSOR_INVALID" && deployment?.deploymentKey === intent.deploymentKey) {
+          // A failed transport stays ambiguous. A typed rejection plus a status
+          // read under this same producer permit recovery only when confirmed
+          // history proves immutable self-reference. Other unknown outcomes
+          // retain their original intent. Keep the live claim during recovery.
+          try {
+            const status = await fetchImpl(new URL(`/api/calendar-agent-submissions/${encodeURIComponent(intent.requestKey)}`, apiBase).href, {
+              method: "GET", redirect: "error", headers: { authorization: `RealtimeX-Local-App ${credential}` },
+              signal: AbortSignal.timeout(Math.min(CALENDAR_POST_TIMEOUT_MS, Math.max(1, batchDeadline - Date.now()))),
+            });
+            const result = await status.json().catch(() => ({})) as { code?: string };
+            if (status.status === 404 && result.code === "CALENDAR_SUBMISSION_NOT_FOUND") {
+              rejectCalendarIntent(intent.requestKey, deployment.deploymentKey, claimToken);
+            }
+          } catch { /* Keep the original unresolved intent when reconciliation is unavailable. */ }
+        }
         // Release so the seed stays retryable rather than blocked by our own claim.
         releaseSeedClaim(dedupeKey, claimToken);
         failed.push({
           url,
           reason: payload.error || `calendar API responded ${response.status}`,
+          status: response.status, code: payload.code, rejection: payload,
         });
         return;
       }
 
-      const calendarEventUuid = payload.event?.uuid ?? null;
+      const calendarEventUuid = payload.eventUuid ?? null;
       const externalTaskUuid = payload.taskUuid ?? null;
-      confirmSeed(dedupeKey, claimToken, calendarEventUuid, scheduledAt);
-      queued.push({ url, calendarEventUuid, externalTaskUuid, scheduledAt });
+      if (!calendarEventUuid || !payload.admissionState) throw new Error("Calendar did not return a submission receipt");
+      acceptCalendarIntent(intent.requestKey, calendarEventUuid, payload.admissionState, payload.templateDigest);
+      confirmSeed(dedupeKey, claimToken, calendarEventUuid, stableScheduledAt);
+      queued.push({ url, calendarEventUuid, externalTaskUuid, scheduledAt: stableScheduledAt, admissionState: payload.admissionState, submissionRequestKey: intent.requestKey });
     } catch (error) {
       // Every thrown request error is ambiguous. A timeout, a connection reset,
       // and a bare `fetch failed` can all occur after the server committed but
       // before the response arrived, so none of them prove the event was not
-      // created. Only a non-OK HTTP response does, and that path is handled
-      // above. Keep the claim and let it lapse with the claim TTL rather than
+      // created. HTTP errors above release the worker claim but retain the
+      // original request unless the bounded self-reference recovery proves it
+      // could not have been accepted. Keep this ambiguous claim until TTL rather than
       // retrying straight into a duplicate.
       const detail = error instanceof Error ? error.message : "request failed";
       failed.push({

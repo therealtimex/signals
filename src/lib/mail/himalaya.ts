@@ -35,7 +35,7 @@ function execHimalaya(
     execFile(
       "himalaya",
       ["-c", configPath, ...args],
-      { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
+      { timeout: timeoutMs, maxBuffer: 1024 * 1024, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("REALTIMEX_CALENDAR_SUBMISSION_"))) as NodeJS.ProcessEnv },
       (error, stdout, stderr) => {
         if (error) {
           reject(error);

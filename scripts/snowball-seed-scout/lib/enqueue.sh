@@ -8,7 +8,7 @@ scout_enqueue_urls() {
   local signals_base_url="$5"
 
   python3 - <<'PY' "${urls}" "${platform}" "${producer_run_id}" "${signals_base_url}" "${ROOT_DIR}/lib/resolve.py"
-import json, os, sys, urllib.request, subprocess
+import json, os, sys, urllib.request, urllib.error, subprocess
 raw_urls = [line.strip() for line in sys.argv[1].splitlines() if line.strip()]
 platform = sys.argv[2]
 producer_run_id = sys.argv[3]
@@ -58,17 +58,40 @@ try:
             parsed["rejectedNonPostUrls"] = existing + rejected
             parsed["skipped"] = int(parsed.get("skipped") or 0) + len(rejected)
         print(json.dumps(parsed))
+except urllib.error.HTTPError as exc:
+    # Preserve the host's rejection and every per-seed partial result. A 502
+    # wrapper is not evidence that no event was accepted.
+    raw_bytes = exc.read(65537)
+    truncated = len(raw_bytes) > 65536
+    raw = raw_bytes[:65536].decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected an object")
+    except ValueError:
+        parsed = {"error": "Enqueue did not return a complete result", "responseBody": raw,
+                  "outcome": "unknown", "attemptedUrls": urls}
+    if truncated:
+        parsed["responseBodyTruncated"] = True
+        parsed["outcome"] = "unknown"
+        parsed["attemptedUrls"] = urls
+    parsed["httpStatus"] = exc.code
+    parsed["rejectedNonPostUrls"] = (parsed.get("rejectedNonPostUrls") or []) + rejected
+    parsed["skipped"] = int(parsed.get("skipped") or 0) + len(rejected)
+    print(json.dumps(parsed))
+    raise SystemExit(1)
 except Exception as exc:
     print(json.dumps({
         "error": str(exc),
         "queued": 0,
         "skipped": len(rejected),
         "deduped": 0,
-        "failed": len(urls),
+        "failed": 0,
+        "outcome": "unknown",
         "deferred": 0,
         "rejectedNonPostUrls": rejected,
         "attemptedUrls": urls,
-        "failures": [{"url": url, "error": str(exc)} for url in urls],
+        "failures": [{"url": url, "error": str(exc), "outcome": "unknown"} for url in urls],
     }))
     raise SystemExit(1)
 PY

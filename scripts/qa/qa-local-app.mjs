@@ -23,6 +23,7 @@ import net from "node:net";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { IssueLockBusyError, acquireIssueLock as acquireLockFile } from "./qa-issue-lock.mjs";
+import { assertReceiptHost, assertRtxtestHostUnchanged, resolveRtxtestHost } from "./rtxtest-host.mjs";
 import {
   CANONICAL_SIGNALS_APP_ID,
   appDisplayName,
@@ -103,6 +104,12 @@ function usage() {
   node scripts/qa/qa-local-app.mjs remove [--worktree <path>] [--keep-data] [--accept-packaged-change]
   node scripts/qa/qa-local-app.mjs prune  [--apply] [--legacy-qa]
 
+An isolated host additionally requires --host-worktree <host worktree> and
+--rtxtest-cli <rtx-test-runner/scripts/bin/rtxtest>. RTXTest must already own its
+running Electron renderer. The host's loop must be selected in RTXTEST_LOOP_COMMS.
+The launcher verifies its runtime handshake and derives its private database;
+it never starts, adopts, or stops the host. Use this checkout's launcher for this option.
+
 Each Signals checkout (default: the current directory, primary or linked) gets one
 "Signals Dev · <slot>" Local App on the RealTimeX Dev host (127.0.0.1:3101), with its own port,
 data under ~/.signals-dev/<slot>, and workspace signals-dev-<slot>. The app runs with
@@ -159,6 +166,9 @@ function writePrivateJson(path, value) {
 
 /** The CLI and databases this run uses. Explicit flags win over host.json; nothing reaches 3001. */
 function hostContext(flags) {
+  const isolated = flags.get("host-worktree") || flags.get("rtxtest-cli")
+    ? resolveRtxtestHost({ worktree: flags.get("host-worktree"), runner: flags.get("rtxtest-cli") })
+    : null;
   const hostFlag = flags.get("host");
   if (hostFlag === "packaged") {
     throw new QaError(
@@ -173,7 +183,7 @@ function hostContext(flags) {
     });
   }
   const recorded = readJsonFile(hostConfigPath()) ?? {};
-  if (recorded.baseUrl && recorded.baseUrl !== DEV_HOST_BASE_URL) {
+  if (!isolated && recorded.baseUrl && recorded.baseUrl !== DEV_HOST_BASE_URL) {
     throw new QaError(
       "HOST_PACKAGED_FORBIDDEN",
       `${hostConfigPath()} records ${recorded.baseUrl}; the launcher only manages ${DEV_HOST_BASE_URL}.`,
@@ -183,18 +193,26 @@ function hostContext(flags) {
   const packagedDbPath = resolve(
     flags.get("packaged-db") || recorded.packagedDbPath || realtimexDbPath("app"),
   );
-  const dbPath = resolve(flags.get("db") || recorded.dbPath || realtimexDbPath("dev"));
-  if (dbPath === packagedDbPath || dbPath.includes(`${sep}app${sep}users${sep}`)) {
+  const dbPath = resolve(flags.get("db") || isolated?.dbPath || recorded.dbPath || realtimexDbPath("dev"));
+  if (isolated && dbPath !== isolated.dbPath) {
+    throw new QaError("RTXTEST_HOST_UNOWNED", "--db must match the verified isolated host profile.");
+  }
+  if (dbPath === packagedDbPath || (!isolated && dbPath.includes(`${sep}app${sep}users${sep}`))) {
     throw new QaError(
       "HOST_PACKAGED_FORBIDDEN",
       `--db ${dbPath} is the installed app's database; Signals Dev apps live on the Dev host.`,
       { next: `Pass the Dev host database, e.g. --db ${realtimexDbPath("dev")}.` },
     );
   }
-  return { cli: flags.get("cli") || recorded.cli || "", dbPath, packagedDbPath };
+  // The recorded wrapper carries the canonical Dev host's key; an isolated host
+  // gets only an explicit --cli, so that key never reaches it.
+  return { cli: flags.get("cli") || (isolated ? "" : recorded.cli) || "", dbPath, packagedDbPath,
+    baseUrl: DEV_HOST_BASE_URL, ...isolated };
 }
 
 function recordHostContext(ctx) {
+  // A temporary owned host must never replace the operator's canonical CLI configuration.
+  if (ctx.hostWorktree) return;
   writePrivateJson(hostConfigPath(), {
     baseUrl: DEV_HOST_BASE_URL,
     cli: ctx.cli || null,
@@ -221,6 +239,7 @@ function followUp(action, checkout, ctx, { keepData = false, needs = [], profile
     action,
     "--worktree",
     shellQuote(checkout.path),
+    ...(ctx.hostWorktree ? ["--host-worktree", shellQuote(ctx.hostWorktree), "--rtxtest-cli", shellQuote(ctx.rtxtestCli)] : []),
     ...(ctx.cli ? ["--cli", shellQuote(ctx.cli)] : []),
     "--db",
     shellQuote(ctx.dbPath),
@@ -234,20 +253,24 @@ function followUp(action, checkout, ctx, { keepData = false, needs = [], profile
 
 // --- RealTimeX CLI -------------------------------------------------------------------------------
 
-function classifyCliError(error) {
+function classifyCliError(error, ctx) {
   const message = String(error?.message || error);
+  // Name the host this run actually targets: canonical Dev, or an isolated RTXTest host.
+  const isolated = Boolean(ctx?.hostWorktree);
+  const hostUrl = isolated ? ctx.serverUrl : DEV_HOST_BASE_URL;
   if (/connection refused|dial tcp|no such host|EHOSTUNREACH|ECONNREFUSED|i\/o timeout/i.test(message)) {
-    return new QaError("HOST_UNREACHABLE", `No RealTimeX Dev host answers at ${DEV_HOST_BASE_URL}.`, {
+    return new QaError("HOST_UNREACHABLE", `No RealTimeX ${isolated ? "isolated" : "Dev"} host answers at ${hostUrl}.`, {
       cliError: message,
-      next:
-        "Ask the owner to start RealTimeX Dev (yarn dev:all in the realtimex-ai-app checkout), then " +
-        "rerun. This launcher never starts it.",
+      next: isolated
+        ? "Start the isolated host through RTXTest, then rerun the launcher so it verifies ownership again."
+        : "Ask the owner to start RealTimeX Dev (yarn dev:all in the realtimex-ai-app checkout), then " +
+          "rerun. This launcher never starts it.",
     });
   }
   if (/HTTP 40[13]|LOCAL_APP_PEER_MANAGEMENT_FORBIDDEN|TERMINAL_SESSION_NOT_ACTIVE|scope/i.test(message)) {
     return new QaError(
       "LOCAL_APP_MANAGEMENT_REFUSED",
-      `The Dev host at ${DEV_HOST_BASE_URL} refuses Local App management from this identity.`,
+      `The ${isolated ? "isolated" : "Dev"} host at ${hostUrl} refuses Local App management from this identity.`,
       {
         cliError: message,
         next:
@@ -257,15 +280,16 @@ function classifyCliError(error) {
     );
   }
   return new QaError("HOST_ERROR", message, {
-    next: `Check that the Dev host at ${DEV_HOST_BASE_URL} is healthy, then rerun.`,
+    next: `Check that the ${isolated ? "isolated" : "Dev"} host at ${hostUrl} is healthy, then rerun.`,
   });
 }
 
 function cli(args, ctx) {
+  assertRtxtestHostUnchanged(ctx);
   try {
-    return runRealtimeXCli(args, { baseUrl: DEV_HOST_BASE_URL, cli: ctx.cli });
+    return runRealtimeXCli(args, { baseUrl: ctx.baseUrl, cli: ctx.cli });
   } catch (error) {
-    throw classifyCliError(error);
+    throw classifyCliError(error, ctx);
   }
 }
 
@@ -285,8 +309,10 @@ function appStatus(app) {
 // Scoped keys may not read logs (no scope maps to get-local-app-logs); failures read as a note.
 function recentLogs(appId, ctx, limit = 40) {
   try {
+    // Same restart guard as cli(): never send the credential to a host that changed.
+    assertRtxtestHostUnchanged(ctx);
     const payload = runRealtimeXCli(["get-local-app-logs", appId, "--limit", String(limit)], {
-      baseUrl: DEV_HOST_BASE_URL,
+      baseUrl: ctx.baseUrl,
       cli: ctx.cli,
     });
     const body = payload?.results ?? payload;
@@ -787,6 +813,14 @@ async function up(flags) {
   const slot = resolveSlot(checkout);
   const paths = slotPaths(slot);
 
+  const boundReceipt = readJsonFile(paths.receiptPath);
+  assertReceiptHost(boundReceipt, ctx);
+  if (boundReceipt && boundReceipt.baseUrl !== ctx.baseUrl) {
+    throw new QaError("HOST_RESTARTED", "The verified host has new ports. Remove this stopped fixture on the same verified profile, then rerun up.", {
+      next: followUp("remove", checkout, ctx),
+    });
+  }
+
   const apps = listApps(ctx);
   const devRows = readDevRows(ctx);
   const unsafe = devHostProblems(devRows);
@@ -878,7 +912,7 @@ async function up(flags) {
       let created;
       try {
         created = appFromCliPayload(
-          cli(buildDevCreateCliArgs({ slot, worktree: checkout.path, port, dataDir: paths.dataDir, tags }), ctx),
+          cli(buildDevCreateCliArgs({ slot, worktree: checkout.path, port, dataDir: paths.dataDir, tags, baseUrl: ctx.baseUrl }), ctx),
         );
       } catch (error) {
         if (error instanceof QaError && error.errorCode === "HOST_ERROR") {
@@ -908,7 +942,8 @@ async function up(flags) {
         profile,
         copied: data.copied,
         workspaceSlug: devWorkspaceSlug(slot),
-        baseUrl: DEV_HOST_BASE_URL,
+        baseUrl: ctx.baseUrl,
+        ...(ctx.hostWorktree ? { hostWorktree: ctx.hostWorktree } : {}),
         cli: ctx.cli || null,
         dbPath: ctx.dbPath,
         createdAt: now,
@@ -1109,6 +1144,7 @@ async function status(flags) {
   const slot = resolveSlot(checkout);
   const paths = slotPaths(slot);
   const receipt = readJsonFile(paths.receiptPath);
+  assertReceiptHost(receipt, ctx);
   const apps = listApps(ctx);
   const devRows = readDevRows(ctx);
   const app = receipt ? apps.find((candidate) => candidate.id === receipt.appId) ?? null : null;
@@ -1164,6 +1200,7 @@ async function down(flags) {
   const release = acquireSlotLock(slot, paths, "down");
   try {
     const receipt = readJsonFile(paths.receiptPath);
+    assertReceiptHost(receipt, ctx);
     const session = readJsonFile(paths.sessionPath);
     const failures = [];
     const warnings = [];
@@ -1211,6 +1248,7 @@ async function remove(flags) {
   const release = acquireSlotLock(slot, paths, "remove");
   try {
     const receipt = readJsonFile(paths.receiptPath);
+    assertReceiptHost(receipt, ctx);
     const session = readJsonFile(paths.sessionPath);
     const apps = listApps(ctx);
     const devRows = readDevRows(ctx);
@@ -1294,6 +1332,7 @@ async function remove(flags) {
 
 async function prune(flags) {
   const ctx = hostContext(flags);
+  if (ctx.hostWorktree) throw new QaError("USAGE", "Use remove for the selected isolated checkout; global prune is unavailable on an isolated host.");
   const legacy = flags.has("legacy-qa");
   const devRows = readDevRows(ctx);
   const { items, skipped } = buildPrunePlan(devRows, { legacy });

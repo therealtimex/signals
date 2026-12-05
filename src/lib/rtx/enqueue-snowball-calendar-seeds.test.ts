@@ -4,6 +4,9 @@ import {
   formatSnowballCalendarTitle,
 } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
+import { connectCalendarTasks } from "@/lib/rtx/calendar-connection";
+import { db } from "@/lib/db/client";
+import { snowballCalendarSubmissions } from "@/lib/db/schema";
 import { readSnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
 import { buildSnowballSeedScoutTemplateConfig } from "@/lib/workflows/snowball-seed-scout";
 
@@ -16,18 +19,52 @@ vi.mock("@/lib/rtx/cli-provisioning", () => ({
 }));
 
 describe("enqueueSnowballCalendarSeeds", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetCoreTables();
+    // Every send needs a host-confirmed producer; confirm the test credential's
+    // up front so each test's fetch mock sees only the submission requests.
+    await connectCalendarTasks(
+      { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" },
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-test", installationRef: "installation-test" }))),
+    );
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
+  it("claims nothing when the deployed Scout identity is not confirmed", async () => {
+    const config = { ...readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()), templateId: "deployment-unconfirmed" };
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "unavailable" }), { status: 401 }));
+    const result = await enqueueSnowballCalendarSeeds([{ url: "https://x.com/acme/status/1", platform: "x" }], config,
+      { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "unconfirmed-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" }, fetchImpl);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("not confirmed") });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(String(fetchImpl.mock.calls[0][0])).toContain("/connect");
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(0);
+  });
+
+  it("keeps an unreadable original intent unresolved without another POST or occurrence", async () => {
+    const now = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("lost response"));
+    const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101", SIGNALS_RTX_WORKSPACE_SLUG: "signals" };
+    const seeds = [{ url: "https://x.com/acme/status/123", platform: "x" }];
+    await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl as unknown as typeof fetch);
+    const original = db.select().from(snowballCalendarSubmissions).get();
+    db.update(snowballCalendarSubmissions).set({ intentJson: '{"dueAt":null}' }).run();
+    clock.mockReturnValue(now + 21 * 60_000);
+    const result = await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl as unknown as typeof fetch);
+    expect(result.success && result.failed[0].reason).toContain("outcome unknown");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+    expect(db.select().from(snowballCalendarSubmissions).get()?.requestKey).toBe(original?.requestKey);
+  });
+
   it("posts calendar events with snowball metadata", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-1" }, taskUuid: "task-1" }),
+      json: async () => ({ eventUuid: "evt-1", admissionState: "pending_review", taskUuid: "task-1" }),
     });
 
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
@@ -35,7 +72,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       [{ url: "https://x.com/acme/status/1", platform: "x" }],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         RTX_APP_ID: "signals-app",
         RTX_PORT: "3010",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
@@ -50,36 +88,31 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("http://127.0.0.1:3101/api/calendar-events/schedule-agent");
+    expect(url).toBe("http://127.0.0.1:3101/api/calendar-agent-submissions");
     expect(String(init?.method)).toBe("POST");
-    expect(init?.headers).toMatchObject({ "x-app-id": "signals-app" });
+    expect(init?.headers).toMatchObject({ authorization: "RealtimeX-Local-App test-private-launch-token" });
     const body = JSON.parse(String(init?.body));
-    expect(body.workflowRunConfig.seedValue).toBe("https://x.com/acme/status/1");
-    expect(body.dispatchKind).toBe("workflow.run");
-    expect(body.title).toBe("[Signals] Snowball: x.com/acme/status");
-    expect(body.description).toContain("https://x.com/acme/status/1");
-    expect(body.agentHandlers[0].workspace).toBe(
-      "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f",
-    );
-    expect(body.agentHandlers[0].thread).toBe(
-      "f0238db7-6620-4452-9a91-bcdb9dd23fdd",
-    );
-    expect(body.agentHandlers[0].prompt).toContain(
-      "http://127.0.0.1:3010/api/snowball-seed-scout/calendar-dispatch",
-    );
-    expect(body.agentHandlers[0].prompt).toContain("Do not inspect files");
+    expect(body.data.seedValue).toBe("https://x.com/acme/status/1");
+    expect(body.template.definition.dispatchKind).toBe("workflow.run");
+    expect(body.template.definition.titleFormat).toBe("[Signals] Snowball");
+    expect(body.target).toEqual({ workspaceSlug: "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f", threadSlug: "f0238db7-6620-4452-9a91-bcdb9dd23fdd" });
+    expect(body.template.definition.instructions).toContain("http://127.0.0.1:3010/api/snowball-seed-scout/calendar-dispatch");
+    expect(body.template.definition.instructions).toContain("realtimex-task");
+    expect(body.requestKey).toMatch(/^signals-scout-/);
     expect(result.queued[0]).toMatchObject({
       calendarEventUuid: "evt-1",
       externalTaskUuid: "task-1",
+      admissionState: "pending_review",
+      submissionRequestKey: body.requestKey,
     });
   });
 
   it("canonicalizes source URLs before they enter queue metadata or descriptions", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-query" }, taskUuid: "task-query" }),
+      json: async () => ({ eventUuid: "evt-query", admissionState: "pending_review", taskUuid: "task-query" }),
     });
-    const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const scoutConfig = readSnowballSeedScoutConfig({ ...buildSnowballSeedScoutTemplateConfig(), platforms: ["facebook"] });
     const result = await enqueueSnowballCalendarSeeds(
       [{
         url: "https://facebook.com/story.php?story_fbid=456&id=123&tk=must-not-queue&utm_source=feed",
@@ -87,7 +120,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       }],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         RTX_APP_ID: "signals-app",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
@@ -95,8 +129,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     );
     expect(result.success).toBe(true);
     const body = JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body));
-    expect(body.workflowRunConfig).toMatchObject({
-      seedType: "source_url",
+    expect(body.data).toMatchObject({
       seedValue: "https://facebook.com/story.php?id=123&story_fbid=456",
     });
     expect(JSON.stringify(body)).not.toContain("must-not-queue");
@@ -108,7 +141,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
       .fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ event: { uuid: "evt-1" } }),
+        json: async () => ({ eventUuid: "evt-1", admissionState: "pending_review" }),
       })
       .mockResolvedValueOnce({
         ok: false,
@@ -124,7 +157,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       ],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -149,7 +183,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       [{ url: "https://x.com/acme/status/1", platform: "x" }],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -168,7 +203,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("keeps the claim for a generic fetch rejection, not just timeouts", async () => {
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
@@ -184,7 +220,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const retry = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-dup" } }),
+      json: async () => ({ eventUuid: "evt-dup", admissionState: "pending_review" }),
     });
     const second = await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/reset", platform: "x" }],
@@ -202,13 +238,14 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("does not re-queue a seed already queued in a previous run", async () => {
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
     const okFetch = () =>
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ event: { uuid: "evt-1" } }),
+        json: async () => ({ eventUuid: "evt-1", admissionState: "pending_review" }),
       });
 
     const first = okFetch();
@@ -241,7 +278,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("collapses a url harvested twice within one batch", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-1" } }),
+      json: async () => ({ eventUuid: "evt-1", admissionState: "pending_review" }),
     });
 
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
@@ -252,7 +289,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       ],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -268,7 +306,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("does not record a seed the calendar rejected", async () => {
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
@@ -287,7 +326,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     // A failed enqueue must stay retryable on the next tick.
     const retry = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-2" } }),
+      json: async () => ({ eventUuid: "evt-2", admissionState: "pending_review" }),
     });
     const result = await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/500", platform: "x" }],
@@ -305,7 +344,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("keeps the claim when a calendar timeout leaves the outcome unknown", async () => {
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
@@ -329,7 +369,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     // risk a duplicate. The claim stays until it expires.
     const retry = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-dup" } }),
+      json: async () => ({ eventUuid: "evt-dup", admissionState: "pending_review" }),
     });
     const second = await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/timeout", platform: "x" }],
@@ -347,7 +387,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("releases the claim when the calendar definitively rejects", async () => {
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
@@ -366,7 +407,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const retry = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-ok" } }),
+      json: async () => ({ eventUuid: "evt-ok", admissionState: "pending_review" }),
     });
     const second = await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/reject", platform: "x" }],
@@ -391,7 +432,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
       inFlight -= 1;
       return {
         ok: true,
-        json: async () => ({ event: { uuid: "evt" } }),
+        json: async () => ({ eventUuid: "evt", admissionState: "pending_review" }),
       };
     });
 
@@ -405,7 +446,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       seeds,
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -424,7 +466,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
   it("still collapses duplicates when they run concurrently", async () => {
     const fetchImpl = vi.fn(async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
-      return { ok: true, json: async () => ({ event: { uuid: "evt" } }) };
+      return { ok: true, json: async () => ({ eventUuid: "evt", admissionState: "pending_review" }) };
     });
 
     const scoutConfig = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
@@ -437,7 +479,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       seeds,
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -466,7 +509,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt" } }),
+      json: async () => ({ eventUuid: "evt", admissionState: "pending_review" }),
     });
 
     const scoutConfig = readSnowballSeedScoutConfig({
@@ -483,7 +526,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       ],
       scoutConfig,
       {
-        RTX_API_BASE_URL: "http://127.0.0.1:3101",
+        REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
         SIGNALS_RTX_WORKSPACE_SLUG: "signals",
       },
       fetchImpl as unknown as typeof fetch,
@@ -492,7 +536,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     const starts = fetchImpl.mock.calls
       .map(([, init]) => {
         const body = JSON.parse(String(init?.body));
-        return new Date(body.startDate).getTime();
+        return new Date(body.dueAt).getTime();
       })
       .sort((a, b) => a - b);
 
@@ -514,13 +558,14 @@ describe("enqueueSnowballCalendarSeeds", () => {
       saltMaxMinutes: 15,
     });
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
     const firstRunFetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-prev" } }),
+      json: async () => ({ eventUuid: "evt-prev", admissionState: "pending_review" }),
     });
     await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/prev", platform: "x" }],
@@ -534,7 +579,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const secondRunFetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ event: { uuid: "evt-next" } }),
+      json: async () => ({ eventUuid: "evt-next", admissionState: "pending_review" }),
     });
     await enqueueSnowballCalendarSeeds(
       [{ url: "https://x.com/acme/status/next", platform: "x" }],
@@ -545,7 +590,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const [, init] = secondRunFetch.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.startDate).getTime()).toBe(twentyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(twentyMinutesLater);
   });
 
   it("does not let deduped seeds consume queue delay slots", async () => {
@@ -559,13 +604,14 @@ describe("enqueueSnowballCalendarSeeds", () => {
       saltMaxMinutes: 15,
     });
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
     const okFetch = () =>
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ event: { uuid: "evt" } }),
+        json: async () => ({ eventUuid: "evt", admissionState: "pending_review" }),
       });
 
     const existingUrls = Array.from({ length: 7 }, (_, index) => ({
@@ -591,7 +637,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(secondRun).toHaveBeenCalledTimes(1);
     const [, init] = secondRun.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.startDate).getTime()).toBe(eightyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(eightyMinutesLater);
   });
 
   it("reserves distinct schedule slots for overlapping enqueue batches", async () => {
@@ -605,7 +651,8 @@ describe("enqueueSnowballCalendarSeeds", () => {
       saltMaxMinutes: 15,
     });
     const env = {
-      RTX_API_BASE_URL: "http://127.0.0.1:3101",
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token",
+        REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
       SIGNALS_RTX_WORKSPACE_SLUG: "signals",
     };
 
@@ -616,16 +663,16 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
-      const seedValue = body.workflowRunConfig?.seedValue as string;
+      const seedValue = body.data?.seedValue as string;
       if (seedValue === "https://x.com/acme/status/overlap-a") {
         return firstBlocked.then(() => ({
           ok: true,
-          json: async () => ({ event: { uuid: "evt-a" } }),
+          json: async () => ({ eventUuid: "evt-a", admissionState: "pending_review" }),
         }));
       }
       return Promise.resolve({
         ok: true,
-        json: async () => ({ event: { uuid: "evt-b" } }),
+        json: async () => ({ eventUuid: "evt-b", admissionState: "pending_review" }),
       });
     });
 
@@ -649,7 +696,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     const starts = fetchImpl.mock.calls
       .map(([, init]) => {
         const body = JSON.parse(String(init?.body));
-        return new Date(body.startDate).getTime();
+        return new Date(body.dueAt).getTime();
       })
       .sort((a, b) => a - b);
 

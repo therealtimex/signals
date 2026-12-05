@@ -15,14 +15,14 @@ const work = mkdtempSync(join(tmpdir(), "signals-migrate-0041-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 /** The migration folder as it was at 0040: 0041's SQL, snapshot and journal entry removed. */
-function migrationsUpTo0040(): string {
-  const dir = join(work, "migrations-0040");
+function migrationsUpTo(maximum: number): string {
+  const dir = join(work, `migrations-${maximum}`);
   cpSync(MIGRATIONS_DIR, dir, { recursive: true });
-  unlinkSync(join(dir, "0041_events.sql"));
-  unlinkSync(join(dir, "meta", "0041_snapshot.json"));
+  if (maximum === 40) unlinkSync(join(dir, "0041_events.sql"));
+  if (maximum === 40) unlinkSync(join(dir, "meta", "0041_snapshot.json"));
   const journalPath = join(dir, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { idx: number }[] };
-  journal.entries = journal.entries.filter((entry) => entry.idx <= 40);
+  journal.entries = journal.entries.filter((entry) => entry.idx <= maximum);
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
   return dir;
 }
@@ -41,7 +41,7 @@ describe("0041 events migration", () => {
     const seededPath = join(work, "seeded-0040.db");
     const seeded = new Database(seededPath);
     seeded.pragma("foreign_keys = ON");
-    migrate(drizzle(seeded), { migrationsFolder: migrationsUpTo0040() });
+    migrate(drizzle(seeded), { migrationsFolder: migrationsUpTo(40) });
     expect(rowCounts(seeded)).not.toHaveProperty("events");
     seeded.exec(`
       INSERT INTO contacts (id, name) VALUES ('c1', 'Ann'), ('c2', 'Đinh Văn An'), ('c3', 'Bob');
@@ -65,7 +65,7 @@ describe("0041 events migration", () => {
     const before = rowCounts(copy);
     expect(before).toMatchObject({ contacts: 3, orgs: 2, graph_edges: 4, niches: 1, goals: 1, contact_employments: 1 });
 
-    migrate(drizzle(copy), { migrationsFolder: MIGRATIONS_DIR });
+    migrate(drizzle(copy), { migrationsFolder: migrationsUpTo(41) });
     const after = rowCounts(copy);
 
     // Printed for the gate log: every table's count before and after.

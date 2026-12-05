@@ -1,14 +1,8 @@
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
-import {
-  getSignalsRtxWorkspaceSlug,
-  resolveNetworkSnowballDispatchThread,
-  resolveSignalsRtxWorkspaceSlug,
-} from "@/lib/rtx/cli-provisioning";
-import { resolveRtxApiBase, type EnvLike } from "@/lib/rtx/env";
-import { scheduleWorkflowTerminalSessionRelease } from "@/lib/rtx/resource-teardown";
-import { resolveActiveTerminalSessionIdForThread } from "@/lib/rtx/runtime-sessions";
+import { type EnvLike } from "@/lib/rtx/env";
+import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
@@ -22,6 +16,7 @@ export type SnowballCalendarDispatchContext = {
   dispatchKind: "workflow.run";
   workflowTemplate: typeof NETWORK_SNOWBALL_TEMPLATE_NAME;
   workflowRunConfig: Record<string, unknown>;
+  queueMeta?: { seedValue?: string };
 };
 
 export type SnowballCalendarDispatchResult = {
@@ -29,6 +24,7 @@ export type SnowballCalendarDispatchResult = {
   workflowRunId: string | null;
   workflowStatus: string | null;
   duplicate: boolean;
+  dispatchState: "accepted" | "uncertain" | "failed";
   calendarTaskAcknowledged: boolean;
   calendarTaskError?: string;
   dispatcherTerminalSessionId: string | null;
@@ -76,105 +72,16 @@ function reserveCalendarWorkflowRun(
   }
 }
 
-async function acknowledgeCalendarTask(
-  input: {
-    taskUuid: string;
-    success: boolean;
-    workflowRunId: string | null;
-    error?: string;
-  },
-  env: EnvLike,
-  fetchImpl: typeof fetch,
-): Promise<{ acknowledged: boolean; error?: string }> {
-  const apiBase = resolveRtxApiBase(env);
-  if (!apiBase) {
-    return { acknowledged: false, error: "RealTimeX API base URL is not configured" };
-  }
-
-  const url = `${apiBase}/api/external-tasks/${encodeURIComponent(input.taskUuid)}/webhook`;
-  const body = JSON.stringify({
-    action: input.success ? "completed" : "failed",
-    machine_id: "signals",
-    data: {
-      agent_name: "cursor",
-      workflowRunId: input.workflowRunId,
-      ...(input.error ? { error: { message: input.error } } : {}),
-    },
-    timestamp: new Date().toISOString(),
-  });
-  let lastError = "Calendar task acknowledgement failed";
-
-  // The workflow launch is idempotently reserved before this callback. Retry the
-  // small local write here so a transient host response cannot strand the task.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const response = await fetchImpl(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        success?: boolean;
-        error?: string;
-      };
-      if (response.ok && payload.success !== false) {
-        return { acknowledged: true };
-      }
-      lastError = payload.error || `RealTimeX external-task webhook responded ${response.status}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : lastError;
-    }
-  }
-
-  return { acknowledged: false, error: lastError };
-}
-
-async function scheduleDispatcherRelease(
-  env: EnvLike,
-  fetchImpl: typeof fetch,
-): Promise<{
-  sessionId: string | null;
-  scheduled: boolean;
-  error?: string;
-}> {
-  try {
-    let workspaceSlug = getSignalsRtxWorkspaceSlug(env);
-    try {
-      workspaceSlug = await resolveSignalsRtxWorkspaceSlug(env, fetchImpl);
-    } catch {
-      // The configured workspace remains a valid fallback for cleanup.
-    }
-    const threadSlug = await resolveNetworkSnowballDispatchThread(
-      workspaceSlug,
-      env,
-      fetchImpl,
-    );
-    const sessionId = await resolveActiveTerminalSessionIdForThread(
-      workspaceSlug,
-      threadSlug,
-      env,
-      fetchImpl,
-    );
-    const release = scheduleWorkflowTerminalSessionRelease(sessionId, env, fetchImpl);
-    return {
-      sessionId,
-      scheduled: release.scheduled && Boolean(release.sessionId),
-    };
-  } catch (error) {
-    return {
-      sessionId: null,
-      scheduled: false,
-      error: error instanceof Error ? error.message : "Dispatcher cleanup failed",
-    };
-  }
-}
-
 export async function dispatchSnowballCalendarTask(
   context: SnowballCalendarDispatchContext,
   signalsBaseUrl: string,
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SnowballCalendarDispatchResult> {
+  context = { ...context, workflowRunConfig: { ...context.workflowRunConfig,
+    ...(context.queueMeta?.seedValue ? { seedValue: context.queueMeta.seedValue } : {}) } };
+  let launchConfirmed = false;
+  let dispatchState: SnowballCalendarDispatchResult["dispatchState"] = "failed";
   let workflowRunId: string | null = null;
   let workflowStatus: string | null = null;
   let duplicate = false;
@@ -203,53 +110,41 @@ export async function dispatchSnowballCalendarTask(
         signalsBaseUrl,
         existingRunId: reservation.run.id,
       }, env as NodeJS.ProcessEnv, fetchImpl);
+      dispatchState = launch.success
+        ? (launch.dispatchState === "uncertain" ? "uncertain" : "accepted")
+        : (launch.details?.dispatchState === "uncertain" ? "uncertain" : "failed");
+      launchConfirmed = dispatchState === "accepted";
       if (!launch.success) {
         launchError = launch.error;
       }
       const launchedRun = getWorkflowRun(reservation.run.id);
       workflowStatus = launchedRun?.status ?? (launch.success ? "running" : "failed");
-    } else if (
-      reservation.run.status === "failed" ||
-      reservation.run.status === "cancelled"
-    ) {
-      launchError = `Workflow run ${reservation.run.id} is already ${reservation.run.status}`;
+    } else {
+      const persistedState = readWorkflowTerminalLifecycle(reservation.run.config)?.dispatch.state;
+      if (persistedState === "uncertain" || persistedState === "dispatching") {
+        dispatchState = "uncertain";
+      } else if (["running", "completed"].includes(reservation.run.status)) {
+        // A run is set running before the terminal receives it. Only durable
+        // acceptance evidence permits a duplicate callback to report success.
+        launchConfirmed = persistedState === "accepted";
+        dispatchState = launchConfirmed ? "accepted" : "uncertain";
+      } else if (
+        reservation.run.status === "failed" ||
+        reservation.run.status === "cancelled"
+      ) {
+        launchError = `Workflow run ${reservation.run.id} is already ${reservation.run.status}`;
+      }
     }
   }
 
-  const launched = !launchError && Boolean(workflowRunId);
-  const [calendarTask, dispatcherRelease] = await Promise.all([
-    acknowledgeCalendarTask(
-      {
-        taskUuid: context.taskUuid,
-        success: launched,
-        workflowRunId,
-        error: launchError,
-      },
-      env,
-      fetchImpl,
-    ),
-    scheduleDispatcherRelease(env, fetchImpl),
-  ]);
-
-  const completed = launched && calendarTask.acknowledged;
-  const completionError = launchError ?? calendarTask.error;
-
+  // Reporting belongs to the assigned terminal's authenticated realtimex-task
+  // capability. Never acknowledge with a label or tear down a successor session.
   return {
-    success: completed,
-    workflowRunId,
-    workflowStatus,
-    duplicate,
-    calendarTaskAcknowledged: calendarTask.acknowledged,
-    ...(calendarTask.error ? { calendarTaskError: calendarTask.error } : {}),
-    dispatcherTerminalSessionId: dispatcherRelease.sessionId,
-    dispatcherReleaseScheduled: dispatcherRelease.scheduled,
-    ...(completionError ? { error: completionError } : {}),
-    ...(!dispatcherRelease.scheduled && dispatcherRelease.error
-      ? {
-          error: completionError
-            ? `${completionError} Dispatcher cleanup failed: ${dispatcherRelease.error}`
-            : `Dispatcher cleanup failed: ${dispatcherRelease.error}`,
-        }
-      : {}),
+    success: launchConfirmed && !launchError,
+    workflowRunId, workflowStatus, duplicate, dispatchState,
+    calendarTaskAcknowledged: false,
+    dispatcherTerminalSessionId: null,
+    dispatcherReleaseScheduled: false,
+    ...(!launchConfirmed ? { error: launchError || "Workflow launch is unresolved; reconcile this task before reporting success." } : {}),
   };
 }
