@@ -3,6 +3,7 @@
  * Validate and boot the release-ready Signals native-platform runtime archive.
  * Usage: node scripts/test-standalone-artifact.mjs [path-to-tar.gz]
  */
+import scoutScriptFiles from "../src/lib/rtx/scout-script-files.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -81,14 +82,7 @@ for (const [prefix, label] of [
   }
 }
 
-const scoutScripts = new Set([
-  "scout.sh",
-  "lib/browser.sh",
-  "lib/enqueue.sh",
-  "lib/extract.sh",
-  "lib/copy-link-harvest.sh",
-  "lib/resolve.py",
-].map((file) => `scripts/snowball-seed-scout/${file}`));
+const scoutScripts = new Set(scoutScriptFiles.map((file) => `scripts/snowball-seed-scout/${file}`));
 
 const allowedRootFiles = new Set([
   "LICENSE",
