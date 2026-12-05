@@ -265,21 +265,24 @@ export async function enqueueSnowballCalendarSeeds(
       ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
     };
     const intent = reserveCalendarIntent(dedupeKey, body, deployment, sendingProducerBinding);
-    if (intent.acceptedAt === null) {
-      // An intent with no stored binding (written before bindings existed)
-      // cannot be matched to its sender, so it is treated as another producer's.
-      const sameProducer = intent.producerBinding !== null && intent.producerBinding === sendingProducerBinding;
-      if (!sameProducer) {
-        // Fail closed: resending under another producer could create a second
-        // event, and a new key could duplicate one the original host accepted.
-        releaseSeedClaim(dedupeKey, claimToken);
-        failed.push({
-          url,
-          reason: "An earlier Calendar proposal for this post was sent by a different RealTimeX installation and its outcome is unknown; it stays unresolved and is not sent again from this one.",
-          code: "CALENDAR_PRODUCER_CHANGED",
-        });
-        return;
-      }
+    // Accepted or not, a stored intent is resent only by the producer that first
+    // sent it: host idempotency is per producer, so another producer's host would
+    // create a second event. An intent with no stored binding (written before
+    // bindings existed) cannot be matched to its sender, so it is treated as
+    // another producer's.
+    const sameProducer = intent.producerBinding !== null && intent.producerBinding === sendingProducerBinding;
+    if (!sameProducer) {
+      // Fail closed, and never mint a new key: it could duplicate an event the
+      // original host accepted.
+      releaseSeedClaim(dedupeKey, claimToken);
+      failed.push({
+        url,
+        reason: intent.acceptedAt === null
+          ? "An earlier Calendar proposal for this post was sent by a different RealTimeX installation and its outcome is unknown; it stays unresolved and is not sent again from this one."
+          : "An earlier Calendar proposal for this post was accepted through a different RealTimeX installation; it is not sent again from this one.",
+        code: "CALENDAR_PRODUCER_CHANGED",
+      });
+      return;
     }
     const stableBody = intent.intentJson;
 

@@ -16,7 +16,11 @@ export const calendarFetch: typeof fetch = async (input, init) => {
       // NODE_USE_ENV_PROXY. TLS still verifies the original server name.
       agent: false,
       ...(url.hostname === "localhost" ? {
-        lookup: (_hostname, _options, callback) => callback(null, "127.0.0.1", 4),
+        // Node asks for every address (options.all) when autoSelectFamily is on,
+        // its default since Node 20; answer in the shape each mode expects.
+        lookup: (_hostname, options, callback) => options.all
+          ? (callback as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [{ address: "127.0.0.1", family: 4 }])
+          : callback(null, "127.0.0.1", 4),
       } : {}),
     }, (response) => {
       const chunks: Buffer[] = [];
@@ -30,6 +34,9 @@ export const calendarFetch: typeof fetch = async (input, init) => {
         }
         chunks.push(chunk);
       });
+      // The result carries the status and body only: Calendar callers read
+      // nothing else, and upstream headers (for example a redirect's location)
+      // are deliberately not passed on.
       response.on("end", () => {
         const status = response.statusCode ?? 503;
         try {

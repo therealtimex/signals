@@ -8,7 +8,7 @@ import { claimSeedWithSchedule, pruneSnowballSeedLedger, releaseSeedClaim, SNOWB
 
 describe("durable Calendar occurrence intent", () => {
   beforeEach(() => { vi.restoreAllMocks(); resetCoreTables(); });
-  it("preserves the exact key, due time, template, target and data across TTL, pruning and configuration changes", () => {
+  it("preserves the exact key, due time, template, target and data across TTL and dedupe-window expiry", () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const intent = { dueAt: new Date(now + 60_000).toISOString(), target: { workspaceSlug: "signals", threadSlug: "scheduler" },

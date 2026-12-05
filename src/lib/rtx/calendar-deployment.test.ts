@@ -31,6 +31,8 @@ it("uses one stable deployment template for X, LinkedIn and their supported alia
     { url: "https://www.linkedin.com/posts/acme-3", platform: "linkedin" },
     { url: "https://lnkd.in/p/4", platform: "linkedin" },
   ], config(), env, fetchImpl);
+  // Assert the success shape first, so a failure shows the returned error.
+  expect(result).toMatchObject({ success: true, queued: expect.any(Array) });
   expect(result.success && result.queued).toHaveLength(4);
   const bodies = fetchImpl.mock.calls.map(([, options]) => JSON.parse(String(options.body)));
   expect(new Set(bodies.map((body) => JSON.stringify(body.template)))).toHaveProperty("size", 1);

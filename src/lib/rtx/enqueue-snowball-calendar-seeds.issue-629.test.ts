@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnowballCalendarSeeds } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
 import { db } from "@/lib/db/client";
-import { snowballCalendarSubmissions } from "@/lib/db/schema";
+import { snowballCalendarSubmissions, snowballSeedLedger } from "@/lib/db/schema";
 import { connectCalendarTasks } from "@/lib/rtx/calendar-connection";
 import { buildSnowballSeedScoutTemplateConfig, readSnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
 
@@ -132,6 +132,38 @@ describe("#629 an unresolved Calendar intent stays bound to its producer", () =>
     expect(unconfirmed.mock.calls.every(([url]) => String(url).endsWith("/connect"))).toBe(true);
     expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_UNCONFIRMED" }] });
     expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(0);
+  });
+
+  // An accepted proposal is re-sent only if its ledger row was lost within the
+  // dedupe window; the host replays its receipt for the same producer only.
+  async function acceptThenLoseLedger(token: string) {
+    const accepted = receipt();
+    await enqueueSnowballCalendarSeeds(seeds, deployed(), { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: token }, accepted as unknown as typeof fetch);
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(db.select().from(snowballCalendarSubmissions).get()?.acceptedAt).not.toBeNull();
+    db.delete(snowballSeedLedger).run();
+    return String((accepted.mock.calls[0] as [string, RequestInit])[1].body);
+  }
+
+  it("never re-sends an accepted proposal through a different producer or installation", async () => {
+    await connect("launch-a", "producer-a", "installation-a");
+    await acceptThenLoseLedger("launch-a");
+    await connect("launch-b", "producer-b", "installation-b");
+    const other = receipt();
+    const result = await enqueueSnowballCalendarSeeds(seeds, deployed(), { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-b" }, other as unknown as typeof fetch);
+    expect(other).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_CHANGED" }] });
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+  });
+
+  it("re-sends an accepted proposal's identical request under the same producer", async () => {
+    await connect("launch-a", "producer-a", "installation-a");
+    const original = await acceptThenLoseLedger("launch-a");
+    const same = receipt();
+    const result = await enqueueSnowballCalendarSeeds(seeds, deployed(), { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-a" }, same as unknown as typeof fetch);
+    expect(same).toHaveBeenCalledOnce();
+    expect((same.mock.calls[0] as [string, RequestInit])[1].body).toBe(original);
+    expect(result).toMatchObject({ success: true, queued: [{ calendarEventUuid: "evt-retry" }], failed: [] });
   });
 
   it("treats a stored proposal with no producer binding as another producer's", async () => {
