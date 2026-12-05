@@ -20,10 +20,12 @@ describe("#629 Scout seeds use the verified Calendar submission route", () => {
   beforeEach(() => resetCoreTables());
 
   it("posts a seed to /api/calendar-agent-submissions with the Local App credential", async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ eventUuid: "evt-629", admissionState: "pending_review", taskUuid: null, success: true, event: { uuid: "evt-629" } }),
-      { status: 200 },
-    ));
+    const fetchImpl = vi.fn().mockImplementation(async (url: string) => String(url).endsWith("/connect")
+      ? new Response(JSON.stringify({ producerId: "producer-629", installationRef: "installation-629" }))
+      : new Response(
+        JSON.stringify({ eventUuid: "evt-629", admissionState: "pending_review", taskUuid: null, success: true, event: { uuid: "evt-629" } }),
+        { status: 200 },
+      ));
     const env = {
       REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-token-629",
       REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101",
@@ -38,8 +40,9 @@ describe("#629 Scout seeds use the verified Calendar submission route", () => {
     );
 
     const posts = fetchImpl.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(posts).toHaveLength(1);
-    const [url, init] = posts[0] as [string, RequestInit];
+    const submissions = posts.filter(([url]) => !String(url).endsWith("/connect"));
+    expect(submissions).toHaveLength(1);
+    const [url, init] = submissions[0] as [string, RequestInit];
     expect(String(url)).toBe("http://127.0.0.1:3101/api/calendar-agent-submissions");
     expect(new Headers(init.headers).get("authorization")).toBe("RealtimeX-Local-App launch-token-629");
     expect(result).toMatchObject({ success: true, queued: [{ calendarEventUuid: "evt-629" }], failed: [] });
@@ -112,12 +115,74 @@ describe("#629 an unresolved Calendar intent stays bound to its producer", () =>
       await connect("launch-a", "producer-a", "installation-a");
       await loseFirstResponse("launch-a");
       clock.mockReturnValue(now + 21 * 60_000);
-      // An undeployed Scout call does not learn identity up front; the resend check must.
+      // An undeployed Scout call must still confirm its producer before it sends.
       const unconfirmed = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "unavailable" }), { status: 401 }));
       const result = await enqueueSnowballCalendarSeeds(seeds, readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()),
         { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-unknown" }, unconfirmed as unknown as typeof fetch);
       expect(unconfirmed.mock.calls.every(([url]) => String(url).endsWith("/connect"))).toBe(true);
+      expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_UNCONFIRMED" }] });
+      expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("does not store or send a new proposal when the producer cannot be confirmed", async () => {
+    const unconfirmed = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "unavailable" }), { status: 401 }));
+    const result = await enqueueSnowballCalendarSeeds(seeds, readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()),
+      { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-never-confirmed" }, unconfirmed as unknown as typeof fetch);
+    expect(unconfirmed.mock.calls.every(([url]) => String(url).endsWith("/connect"))).toBe(true);
+    expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_UNCONFIRMED" }] });
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(0);
+  });
+
+  it("treats a stored proposal with no producer binding as another producer's", async () => {
+    const now = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      await connect("launch-a", "producer-a", "installation-a");
+      await loseFirstResponse("launch-a");
+      // A row written before bindings existed (development databases only).
+      db.update(snowballCalendarSubmissions).set({ producerBinding: null, deploymentKey: null }).run();
+      clock.mockReturnValue(now + 21 * 60_000);
+      const same = receipt();
+      const result = await enqueueSnowballCalendarSeeds(seeds, deployed(), { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "launch-a" }, same as unknown as typeof fetch);
+      expect(same).not.toHaveBeenCalled();
       expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_CHANGED" }] });
     } finally { clock.mockRestore(); }
   });
+});
+
+// Verifier probe (task 629 v3), kept as a regression: a Scout call without a
+// templateId (none, or the "" a deployment can carry) must also bind its intent.
+describe("#629 an undeployed Scout call binds its intent to the producer too", () => {
+  beforeEach(() => resetCoreTables());
+
+  for (const templateId of [undefined, ""] as const) {
+    it(`does not resend an intent first sent with templateId=${JSON.stringify(templateId)} through another producer`, async () => {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      try {
+        const base = { REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101", SIGNALS_RTX_WORKSPACE_SLUG: "signals" };
+        const a = { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-launch-a" };
+        const b = { ...base, REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-launch-b" };
+        const config = { ...readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()), ...(templateId === undefined ? {} : { templateId }) };
+        const seeds = [{ url: "https://x.com/acme/status/6291", platform: "x" }];
+        await connectCalendarTasks(a, vi.fn().mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-a", installationRef: "installation-a" }))));
+        const lost = vi.fn().mockImplementation(async (url: string) => {
+          if (String(url).endsWith("/connect")) return new Response(JSON.stringify({ producerId: "producer-a", installationRef: "installation-a" }));
+          throw new Error("Host A committed the proposal but its response was lost");
+        });
+        await enqueueSnowballCalendarSeeds(seeds, config, a, lost as unknown as typeof fetch);
+        const stored = db.select().from(snowballCalendarSubmissions).all();
+        expect(stored).toHaveLength(1);
+        expect(stored[0].producerBinding).toMatch(/\S/);
+        clock.mockReturnValue(now + 21 * 60_000);
+        await connectCalendarTasks(b, vi.fn().mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-b", installationRef: "installation-b" }))));
+        const newProducer = vi.fn().mockImplementation(async (url: string) => String(url).endsWith("/connect")
+          ? new Response(JSON.stringify({ producerId: "producer-b", installationRef: "installation-b" }))
+          : new Response(JSON.stringify({ eventUuid: "second-event", admissionState: "pending_review" }), { status: 201 }));
+        const result = await enqueueSnowballCalendarSeeds(seeds, config, b, newProducer as unknown as typeof fetch);
+        expect(newProducer.mock.calls.filter(([url]) => !String(url).endsWith("/connect"))).toHaveLength(0);
+        expect(result).toMatchObject({ success: true, queued: [], failed: [{ code: "CALENDAR_PRODUCER_CHANGED" }] });
+      } finally { clock.mockRestore(); }
+    });
+  }
 });

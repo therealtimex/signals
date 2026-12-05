@@ -43,7 +43,7 @@ it.each([
   ["http://[::1]:3101/", "http://[::1]:3101"],
 ])("accepts explicit loopback %s and disables redirects on both requests", async (base, normalized) => {
   expect(trustedCalendarOrigin(base)?.origin).toBe(normalized);
-  const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ eventUuid: "receipt", admissionState: "pending_review" }) });
+  const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ eventUuid: "receipt", admissionState: "pending_review", producerId: "producer-transport", installationRef: "installation-transport" }) });
   const input = { ...env, REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: base };
   expect(await connectCalendarTasks(input, fetchImpl)).toBe(true);
   const result = await enqueueSnowballCalendarSeeds(seeds, config, input, fetchImpl);
@@ -56,10 +56,16 @@ it.each([
 
 it("never follows a real same-origin 307 on either credential-bearing transport", async () => {
   const received: Array<{ path: string; authorization: string | undefined }> = [];
+  let connectOk = false;
   const server = createServer((request, response) => {
     received.push({ path: request.url!, authorization: request.headers.authorization });
     request.resume();
-    if (request.url === "/unexpected-handler") {
+    if (connectOk && request.url === "/api/calendar-agent-submissions/connect") {
+      // Once the connect transport is proven, confirm a producer so the
+      // submission transport is reached and proven too.
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ producerId: "producer-transport", installationRef: "installation-transport" }));
+    } else if (request.url === "/unexpected-handler") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ eventUuid: "redirected", admissionState: "pending_review" }));
     } else {
@@ -73,10 +79,12 @@ it("never follows a real same-origin 307 on either credential-bearing transport"
     if (!address || typeof address === "string") throw new Error("Missing disposable listener");
     const input = { ...env, REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: `http://127.0.0.1:${address.port}` };
     expect(await connectCalendarTasks(input)).toBe(false);
+    connectOk = true;
     const result = await enqueueSnowballCalendarSeeds(seeds, config, input);
     expect(result.success && result.queued).toHaveLength(0);
     expect(result.success && result.failed).toHaveLength(1);
     expect(received).toEqual([
+      { path: "/api/calendar-agent-submissions/connect", authorization: "RealtimeX-Local-App synthetic-only" },
       { path: "/api/calendar-agent-submissions/connect", authorization: "RealtimeX-Local-App synthetic-only" },
       { path: "/api/calendar-agent-submissions", authorization: "RealtimeX-Local-App synthetic-only" },
     ]);

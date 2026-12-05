@@ -175,7 +175,9 @@ export async function enqueueSnowballCalendarSeeds(
       platform: { type: "string", minLength: 1, maxLength: 100, enum: platforms },
     } }, fieldLabels: { seedValue: "Post link", platform: "Platform" },
   };
-  const binding = scoutConfig.templateId ? await ensureCalendarConnectionBinding(env, fetchImpl) : null;
+  // Every new intent records the producer that sends it, deployed Scout or not:
+  // an unbound intent could later be resent under another producer.
+  const binding = await ensureCalendarConnectionBinding(env, fetchImpl);
   if (scoutConfig.templateId && !binding) {
     return { success: false, error: "The host has not confirmed this Scout deployment's Calendar identity. Restart Signals through RealTimeX Local Apps and retry." };
   }
@@ -185,9 +187,6 @@ export async function enqueueSnowballCalendarSeeds(
   const producerBindingOf = (value: { producerId: string; installationRef: string }) =>
     hashUrl(JSON.stringify([value.producerId, value.installationRef]));
   const sendingProducerBinding = binding ? producerBindingOf(binding) : null;
-  let currentProducerBinding: Promise<string | null> | null = binding ? Promise.resolve(sendingProducerBinding) : null;
-  const resolveCurrentProducerBinding = () => (currentProducerBinding ??= ensureCalendarConnectionBinding(env, fetchImpl)
-    .then((value) => (value ? producerBindingOf(value) : null), () => null));
   const deployment = binding && scoutConfig.templateId ? reserveCalendarDeployment(
     hashUrl(JSON.stringify([binding.producerId, binding.installationRef, workspaceSlug, dispatchThreadSlug, scoutConfig.templateId])),
     hashUrl(JSON.stringify(definition)),
@@ -216,6 +215,17 @@ export async function enqueueSnowballCalendarSeeds(
     const platform = String(seed.platform || inferred || "").trim().toLowerCase();
     if (!inferred || (!retained && (platform !== inferred || !platforms.includes(platform as typeof platforms[number])))) {
       failed.push({ url, reason: "This post link and platform are not supported by the deployed Scout configuration." });
+      return;
+    }
+
+    if (!sendingProducerBinding) {
+      // Fail closed before any claim: without a confirmed producer, a new intent
+      // would be stored unbound and a retained one cannot be matched to its sender.
+      failed.push({
+        url,
+        reason: "The host has not confirmed which RealTimeX installation Signals sends Calendar proposals from, so nothing was sent. Restart Signals through RealTimeX Local Apps and retry.",
+        code: "CALENDAR_PRODUCER_UNCONFIRMED",
+      });
       return;
     }
 
@@ -256,11 +266,9 @@ export async function enqueueSnowballCalendarSeeds(
     };
     const intent = reserveCalendarIntent(dedupeKey, body, deployment, sendingProducerBinding);
     if (intent.acceptedAt === null) {
-      // Intents stored before producer bindings carry only the deployment key,
-      // which also names the producer and installation.
-      const sameProducer = intent.producerBinding
-        ? intent.producerBinding === await resolveCurrentProducerBinding()
-        : !intent.deploymentKey || intent.deploymentKey === deployment?.deploymentKey;
+      // An intent with no stored binding (written before bindings existed)
+      // cannot be matched to its sender, so it is treated as another producer's.
+      const sameProducer = intent.producerBinding !== null && intent.producerBinding === sendingProducerBinding;
       if (!sameProducer) {
         // Fail closed: resending under another producer could create a second
         // event, and a new key could duplicate one the original host accepted.

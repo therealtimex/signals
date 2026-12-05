@@ -4,6 +4,7 @@ import {
   formatSnowballCalendarTitle,
 } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
+import { connectCalendarTasks } from "@/lib/rtx/calendar-connection";
 import { db } from "@/lib/db/client";
 import { snowballCalendarSubmissions } from "@/lib/db/schema";
 import { readSnowballSeedScoutConfig } from "@/lib/workflows/snowball-seed-scout";
@@ -18,8 +19,14 @@ vi.mock("@/lib/rtx/cli-provisioning", () => ({
 }));
 
 describe("enqueueSnowballCalendarSeeds", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetCoreTables();
+    // Every send needs a host-confirmed producer; confirm the test credential's
+    // up front so each test's fetch mock sees only the submission requests.
+    await connectCalendarTasks(
+      { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" },
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ producerId: "producer-test", installationRef: "installation-test" }))),
+    );
   });
 
   afterEach(() => {

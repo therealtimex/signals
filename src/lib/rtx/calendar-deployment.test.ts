@@ -141,7 +141,9 @@ async function frozenSelfPredecessor() {
   const seed = { url: "https://x.com/acme/status/22", platform: "x" };
   const hash = createHash("sha256").update(seed.url).digest("hex");
   const original = JSON.parse(String(first.mock.calls[0][1].body));
-  const intent = reserveCalendarIntent(hash, { ...original, data: { seedValue: seed.url, platform: "x" }, predecessorTemplateDigest: digest("a") }, deployment);
+  // Same producer as the first send: reuse its stored producer binding.
+  const producerBinding = db.select().from(snowballCalendarSubmissions).get()!.producerBinding;
+  const intent = reserveCalendarIntent(hash, { ...original, data: { seedValue: seed.url, platform: "x" }, predecessorTemplateDigest: digest("a") }, deployment, producerBinding);
   return { onlyX, seed, hash, intent };
 }
 
