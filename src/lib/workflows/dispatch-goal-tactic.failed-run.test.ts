@@ -323,6 +323,10 @@ describe("dispatchGoalTactic when the run ends failed (#623)", () => {
     const { contact, result } = await dispatchFor("Restored Goal", {
       relationshipGoal: "follow_back", relationshipGoalStatus: "not_started",
     });
+    updateTask(result.taskId, { status: "done", description: "Reviewed" });
+    await invokeAgentTool("complete_workflow_run", { runId: result.workflowRunId, status: "completed" });
+    expect(getWorkflowRun(result.workflowRunId!)?.status).toBe("completed");
+    expect(getTaskById(result.taskId)?.status).toBe("done");
     const input = { contactId: contact.id, relationshipGoalStatus: "in_progress" };
     await expect(invokeAgentTool("update_contact", { ...input, runId: result.workflowRunId }))
       .rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("Stop this run") });
