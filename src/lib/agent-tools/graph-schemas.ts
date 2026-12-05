@@ -218,6 +218,7 @@ const INTERACTION_TYPE_DESCRIPTION = `${Object.entries(INTERACTION_TYPE_GROUPS)
 
 export const logInteractionSchema = z.object({
   contactId: z.string().min(1),
+  runId: z.string().min(1).optional(),
   // The values logInteraction accepts (#593); an unknown one is a VALIDATION_ERROR naming them.
   interactionType: z
     .enum(INTERACTION_TYPES)

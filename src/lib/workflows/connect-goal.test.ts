@@ -166,7 +166,8 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
 
       expect(result.tactic.goal).toBe("connect");
       expect(result.tactic.agentPrompt).toContain("connection request");
-      expect(result.tactic.agentPrompt).toContain('"interactionType": "connection_accepted"');
+      expect(result.tactic.agentPrompt).toContain("already a 1st-degree connection, follow the existing-connection rule in nurture step N3 and stop");
+      expect(result.tactic.agentPrompt).toContain("accept the request, follow the acceptance rule in nurture step N3");
       expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
       expect(getContactById(contact.id)).toMatchObject({
         relationshipGoal: "connect",
@@ -427,17 +428,48 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     });
   });
 
+  it.each([
+    ["linkedin", "warm_conversation", false],
+    ["linkedin", "all", true],
+    ["x", "all", false],
+    ["", "all", true],
+  ] as const)("scopes the disabled connect rule for platform %s and goal %s", (platform, goal, applies) => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-review",
+      config: buildContactNurtureTemplateConfig({ relationshipGoalFilter: goal, autoAchieveOnMilestone: false }),
+      signalsBaseUrl: "http://127.0.0.1:3000",
+      platformTarget: platform ? { id: "target", platform, name: "Owner" } : null,
+    });
+    const milestone = brief.slice(brief.indexOf("N3."), brief.indexOf("N4."));
+    expect(milestone).toContain("Log observed milestone in thread for operator review.");
+    expect(milestone.includes("existing first-degree connection")).toBe(applies);
+    if (applies) {
+      expect(milestone).toContain("When the current contact’s goal is connect on LinkedIn");
+      expect(milestone).toContain("continue with the next contact");
+    }
+    expect(brief).toContain("N4. Touchpoint proposals");
+  });
+
   // #610 review: following or reposting is a milestone for other goals, never for connect.
-  it("auto-achieve marks connect achieved only on an accepted connection", () => {
+  it.each([true, false])("distinguishes a connected profile from an observed acceptance with auto-achieve %s", (enabled) => {
     const brief = buildContactNurtureBriefSection({
       workflowRunId: "run-connect",
-      config: buildContactNurtureTemplateConfig({ targetId: "tgt_linkedin", relationshipGoalFilter: "connect", autoAchieveOnMilestone: true }),
+      config: buildContactNurtureTemplateConfig({ targetId: "tgt_linkedin", relationshipGoalFilter: "connect", autoAchieveOnMilestone: enabled }),
       signalsBaseUrl: "http://127.0.0.1:3000",
       platformTarget: { id: "tgt_linkedin", platform: "linkedin", name: "Owner", handle: "owner" },
     });
-    const rule = brief.split("\n").find((line) => line.includes("Auto-achieve is ON"))!;
+    const rule = brief.split("\n").find((line) => line.includes("Auto-achieve is"))!;
+    if (!enabled) {
+      expect(brief).toContain("existing first-degree connection or an observed request acceptance");
+      expect(rule).toContain("operator review");
+      expect(rule).not.toMatch(/update_contact|log_interaction/);
+      return;
+    }
 
-    expect(rule).toContain("For a connect goal, only a connection request the contact accepted counts");
+    const [profile, acceptance] = rule.split("Only when you observe the contact accept a request");
+    expect(profile).toContain('first-degree connection, mark the goal achieved with update_contact({ contactId, runId: "run-connect", relationshipGoalStatus: "achieved" })');
+    expect(profile).not.toContain("log_interaction");
+    expect(acceptance).toContain('log_interaction({ contactId, runId: "run-connect", interactionType: "connection_accepted" })');
     expect(rule).toContain("following or reposting is not evidence for connect");
     expect(rule.indexOf("For other goals")).toBeLessThan(rule.indexOf("following the acting profile"));
     expect(rule.indexOf("For other goals")).toBeGreaterThan(rule.indexOf("For a connect goal"));

@@ -297,9 +297,12 @@ export function buildContactNurtureBriefSection(input: {
         : "N3. Observe only: inspect the contact's live social stream for milestone achievements. Read, never interact.",
     nurture.autoAchieveOnMilestone
       ? isLinkedIn
-        ? "    Auto-achieve is ON: For a connect goal, only a connection request the contact accepted counts: log it with log_interaction({ contactId, interactionType: \"connection_accepted\" }), which marks the goal achieved; following or reposting is not evidence for connect. For other goals, if contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
-        : "    Auto-achieve is ON: If contact is now following the acting profile or reposted our content, immediately call update_contact({ contactId, relationshipGoalStatus: \"achieved\" }) and record milestone."
+        ? `    Auto-achieve is ON: For a connect goal, if the profile already shows a first-degree connection, mark the goal achieved with update_contact({ contactId, runId: ${JSON.stringify(input.workflowRunId)}, relationshipGoalStatus: "achieved" }) and stop. Only when you observe the contact accept a request, log that event with log_interaction({ contactId, runId: ${JSON.stringify(input.workflowRunId)}, interactionType: \"connection_accepted\" }), which marks the goal achieved; following or reposting is not evidence for connect. For other goals, if contact is now connected / following the acting profile or reposted our content, immediately call update_contact({ contactId, runId: ${JSON.stringify(input.workflowRunId)}, relationshipGoalStatus: \"achieved\" }) and record milestone.`
+        : `    Auto-achieve is ON: If contact is now following the acting profile or reposted our content, immediately call update_contact({ contactId, runId: ${JSON.stringify(input.workflowRunId)}, relationshipGoalStatus: \"achieved\" }) and record milestone.`
       : "    Auto-achieve is OFF: Log observed milestone in thread for operator review.",
+    ...(!nurture.autoAchieveOnMilestone && goalsInScope.includes("connect") && (isLinkedIn || !resolvedPlatform)
+      ? ["    When the current contact’s goal is connect on LinkedIn and you observe an existing first-degree connection or an observed request acceptance, report it for operator review. Leave the goal and interaction history unchanged, skip further work on this contact, and continue with the next contact."]
+      : []),
     "N4. Touchpoint proposals — emit one writing intent per contact and follow the shared writing-intent contract below. Do not draft prose from these instructions:",
     ...touchpointRows,
     "    For each intent set `recipient` to the contact reference, `goal.id` to the relationship goal, `target` to the acting profile above, and `sourceRefs` to the allowlisted evidence you actually read. Attach the intent as `metadata.writing.intent` on upsert_variant.",
@@ -320,7 +323,7 @@ export function buildContactNurtureBriefSection(input: {
     `       { "tool": "update_task", "input": { "taskId": "<taskId>", "status": "done" } }`,
     `    d. Update contact relationship goal progress:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
-    `       { "tool": "update_contact", "input": { "contactId": "<contactId>", "relationshipGoalStatus": "in_progress" } }`,
+    `       { "tool": "update_contact", "input": { "contactId": "<contactId>", "runId": ${JSON.stringify(input.workflowRunId)}, "relationshipGoalStatus": "in_progress" } }`,
     `N8. Attribute all created items to workflow run ${input.workflowRunId} and report summary with links in this thread.`,
   ];
 

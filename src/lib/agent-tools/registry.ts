@@ -323,7 +323,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   update_contact: {
     name: "update_contact",
-    description: "Update fields on an existing contact by ID.",
+    description: "Update fields on an existing contact by ID. Include runId for workflow goal writes.",
     category: "contacts",
     schema: updateContactSchema,
     parameters: updateContactParameters(),

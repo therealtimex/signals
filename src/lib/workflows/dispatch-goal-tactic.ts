@@ -399,7 +399,7 @@ export async function dispatchGoalTactic(
     platform: contactPlatform,
     platformHandle: contact.identities?.[0]?.platformHandle ?? null,
   };
-  const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl };
+  const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl, dispatched: Boolean(template) };
   const tactic = generateGoalTactic(tacticContact, sharedPersona, goal, tacticOptions);
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");

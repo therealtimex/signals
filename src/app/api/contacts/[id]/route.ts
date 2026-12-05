@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getContactById, updateContact, deleteContact } from "@/lib/db/queries/contacts";
+import { ContactGoalStatusError, getContactById, updateContact, deleteContact } from "@/lib/db/queries/contacts";
 import { channelInputSchema, employmentInputSchema } from "@/lib/agent-tools/schemas";
 import { ChannelWriteError } from "@/lib/db/queries/contact-channel-writes";
 import { EmploymentWriteError } from "@/lib/db/queries/contact-employment-writes";
@@ -100,7 +100,7 @@ async function updateContactHandler(
     }
     return NextResponse.json(contact);
   } catch (error) {
-    if (error instanceof ChannelWriteError) {
+    if (error instanceof ChannelWriteError || error instanceof ContactGoalStatusError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     if (error instanceof EmploymentWriteError) {
