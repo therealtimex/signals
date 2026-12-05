@@ -636,7 +636,15 @@ export function updateContact(
     if (updates.relationshipGoal && !updates.relationshipGoalStatus && !existing.relationshipGoalStatus) {
       updates.relationshipGoalStatus = "not_started";
     }
-    updates.relationshipGoalUpdatedAt = now;
+    // The stamp records when the goal or its status last changed, so a write that sends the
+    // values already stored leaves it alone. A goal-tactic dispatch owns the goal while the stamp
+    // is the one it wrote (#623); its own run re-sending `in_progress` must not take that away.
+    const nextGoal = updates.relationshipGoal !== undefined ? updates.relationshipGoal : existing.relationshipGoal;
+    const nextStatus =
+      updates.relationshipGoalStatus !== undefined ? updates.relationshipGoalStatus : existing.relationshipGoalStatus;
+    if (nextGoal !== existing.relationshipGoal || nextStatus !== existing.relationshipGoalStatus) {
+      updates.relationshipGoalUpdatedAt = now;
+    }
   }
 
   if (data.isSelf === true) {
