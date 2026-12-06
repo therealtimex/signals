@@ -7,7 +7,11 @@ import {
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
-import { settleFailedGoalTacticDispatch, withGoalWriteRun } from "@/lib/workflows/goal-tactic-dispatch-outcome";
+import {
+  settleFailedGoalTacticDispatch,
+  updateGoalTacticDispatchTask,
+  withGoalWriteRun,
+} from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
@@ -91,6 +95,7 @@ import type {
   mergeContactsSchema,
   createContactSchema,
   createTaskSchema,
+  updateTaskSchema,
   enrichContactSchema,
   getContactSchema,
   listWorkflowTemplatesSchema,
@@ -1960,6 +1965,20 @@ export async function handleCreateTask(input: z.infer<typeof createTaskSchema>) 
     priority: task.priority,
     status: task.status,
     message: `Task "${task.title}" created successfully.`,
+  };
+}
+
+export async function handleUpdateTask(input: z.infer<typeof updateTaskSchema>) {
+  const { task, changed } = updateGoalTacticDispatchTask(input);
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    completedAt: task.completedAt ?? null,
+    changed,
+    message: changed
+      ? `Task "${task.title}" is now ${task.status}.`
+      : `Task "${task.title}" was already ${task.status}.`,
   };
 }
 

@@ -2783,6 +2783,42 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "update_task"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "taskId": {
+                            "type": "string"
+                          },
+                          "runId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "in_progress",
+                              "done"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "taskId",
+                          "runId",
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "get_persona"
                       },
                       "input": {
@@ -5931,6 +5967,7 @@
                       "query_goals",
                       "upsert_goal",
                       "create_task",
+                      "update_task",
                       "get_persona",
                       "upsert_persona",
                       "get_persona_evidence",
@@ -6135,6 +6172,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 103
+    "toolCount": 104
   }
 }

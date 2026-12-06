@@ -114,6 +114,19 @@ describe("nurture refusal completion contract", () => {
   });
 });
 
+describe("nurture task completion (#614)", () => {
+  it("closes the dispatch task with the run-tagged update_task", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-nurture-task",
+      config: buildContactNurtureTemplateConfig(),
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain(
+      '{ "tool": "update_task", "input": { "taskId": "<taskId>", "runId": "run-nurture-task", "status": "done" } }',
+    );
+  });
+});
+
 describe("buildContactNurtureBriefSection", () => {
   it("emits writing intents instead of drafting prose from its own instructions", () => {
     const brief = buildContactNurtureBriefSection({
