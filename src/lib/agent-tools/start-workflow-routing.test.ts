@@ -41,6 +41,8 @@ import { NextRequest } from "next/server";
 import { POST as runTemplateRoute } from "@/app/api/workflows/templates/[id]/run/route";
 import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-drain";
+import { seedActiveIdentity, seedCachedAvatar, seedSharedPersona } from "@/test/profile-pipeline-fixture";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
@@ -65,13 +67,13 @@ const pipelineConfig: PipelineConfig = {
   ],
 };
 
-function createPipelineTemplate() {
+function createPipelineTemplate(pipeline = pipelineConfig) {
   return createTemplate({
     name: "Contact profile pipeline",
     description: "Test pipeline",
     templateType: "enrichment",
     status: "active",
-    config: JSON.stringify({ pipeline: pipelineConfig }),
+    config: JSON.stringify({ pipeline }),
     systemPrompt: "",
   });
 }
@@ -202,6 +204,45 @@ describe("start_workflow routing (#612)", () => {
       expect(listWorkflowRuns({ templateId: template.id }).total).toBe(1);
     });
   }
+
+  it("runs one batch without scheduling a drain when the template enables it", async () => {
+    const template = createPipelineTemplate({ ...pipelineConfig, batchSize: 1, scheduleDrain: true });
+    for (const name of ["First", "Second"]) {
+      const contact = createContact({ name, platform: "x", platformUserId: name });
+      seedActiveIdentity(contact.id);
+      seedSharedPersona(contact.id);
+    }
+    stubPipelineSteps();
+    vi.spyOn(PIPELINE_STEP_HANDLERS, "enrich_contact_avatars").mockImplementation(async (ids, ctx) => {
+      ids.forEach(seedCachedAvatar);
+      return {
+        stepId: ctx.stepId,
+        outcomes: ids.map((contactId) => ({ contactId, status: "updated" as const })),
+        aborted: false,
+      };
+    });
+
+    const { runId } = await handleStartWorkflow({ templateId: template.id });
+    await waitForRunToSettle(runId);
+    expect(JSON.parse(getWorkflowRun(runId)?.result ?? "{}")).toMatchObject({
+      cleared: 1,
+      remainingBacklog: 1,
+    });
+    expect(getPendingProfilePipelineDrainJobId(template.id)).toBeNull();
+  });
+
+  it("refuses explicit scheduleDrain before recording a pipeline run", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { scheduleDrain: true },
+    }));
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("scheduleDrain");
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+    expect(getPendingProfilePipelineDrainJobId(template.id)).toBeNull();
+  });
 
   it("returns a pipeline refusal as the run route does", async () => {
     const template = createPipelineTemplate();
