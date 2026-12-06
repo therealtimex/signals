@@ -83,7 +83,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `rollback_personality_projection` | content | Propose retained historical managed blocks over current unmanaged prose |
 | `unbind_personality_projection` | content | Propose removal of Signals-managed blocks while preserving unmanaged prose |
 | `query_goals` | goals | List goals, each with the dashboard's `progressPct` and its links (`nicheIds`, `eventIds`, `launchIds`) |
-| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event and any number of launches; see "Goals" below |
+| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event and any number of launches; record progress with `currentValue` and mark achievement with `status`. See "Goals" below |
 | `create_task` | tasks | Create a follow-up task |
 | `update_task` | tasks | Inside a goal-tactic dispatch run, move the task that dispatch created to `in_progress` or `done`. Requires `runId` and that dispatch's `taskId` (any other task is a `VALIDATION_ERROR`). Moves only forward: a `done` or `blocked` task is never reopened or flipped (`CONFLICT`), a task no longer linked to the dispatch's contact is refused (`CONFLICT`), and a run that failed, reported a refusal, or whose task settlement blocked is refused (`CONFLICT`). Repeating the current status returns `changed: false` |
 | `get_persona` | contacts | Get active AI persona for a contact |

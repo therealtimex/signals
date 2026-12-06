@@ -55,7 +55,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `revoke_variant_approval` | Revoke approval and return an unqueued writing artifact to draft |
 | `set_target_representation` | Bind/unbind one acting target to the exact active self/org identity with thread-message evidence |
 | `query_goals` | List goals with `progressPct`, `nicheIds`, `eventIds`, `launchIds` |
-| `upsert_goal` | Create/update a goal; natural-key retry-safe; optional `nicheId` / `eventId` / `launchId` links |
+| `upsert_goal` | Create/update a goal; natural-key retry-safe; optional `nicheId` / `eventId` / `launchId` links. Template links are informational. Write `currentValue` to record progress and `status: "achieved"` to mark achievement. |
 | `upsert_event` | Create/update an event (#564); without `id`, matches by normalized `sourceUrl`; `provider` luma \| eventbrite \| meetup \| other |
 | `query_events` | List events with `phase`, `status`, `organizers`, member counts per role |
 | `query_event_members` | One call for an event's members and their roles; `orgId` + `employment` (`current` \| `past` \| `any`) = people at the event who work/worked at that org; `includeLocalOnly` adds private roles and is needed for a private event |
