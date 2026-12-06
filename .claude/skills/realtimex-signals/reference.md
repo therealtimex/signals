@@ -174,7 +174,7 @@ closed. Never reuse a stale materialization or bypass `materialize_variant`/send
 }
 ```
 Reuses an existing contact (`isExisting: true`) matched by identity or email, or by name and a
-current company when exactly one contact matches both. A new contact whose name other contacts already have returns
+current company (`company` or a current `employments` entry) when exactly one contact matches both. A new contact whose name other contacts already have returns
 `possibleDuplicates: [{id, name, company}]`; nothing is merged, so check them and use
 `merge_contacts` if one is the same person.
 

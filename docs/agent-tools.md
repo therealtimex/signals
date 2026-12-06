@@ -250,6 +250,7 @@ each row: a row that repeats an earlier row's identity or email matches that row
 `contactId: "row:<n>"`, where a real run reports the ID of the contact row `<n>` created. A conflict
 is skipped, not failed, so it doesn't change the exit code; read `conflicts`. Merging the duplicates
 a conflict names is left to the merge flow (`reconcile --merge`, or the dedupe panel).
+
 **Possible duplicates on the agent path** (#622). A contact imported with a name but no platform
 identity is invisible to identity lookups, so the agent path also compares names, the way
 `query_contacts.name` and the import's `possible_duplicate` do, and at the same company also in
@@ -257,7 +258,8 @@ either word order:
 
 - `create_contact` reuses an existing contact matched by its platform identity or its email, as
   before. It reuses a contact matched by its name and one of its current companies (folded the
-  same way) only when exactly one non-archived contact matches.
+  same way) only when exactly one non-archived contact matches. The company is the input's
+  `company` and every current entry of its `employments` (current unless `isCurrent` is false).
   Two or more contacts of that name at the company are ambiguous: none is reused and the identity
   is attached to none of them.
 - When nothing picks a contact, a new one is created. If non-archived contacts already have the
