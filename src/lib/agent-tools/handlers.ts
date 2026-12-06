@@ -2,6 +2,7 @@ import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
   getContactById,
+  getContactsByIds,
   createContact,
   updateContact,
   recalcEnrichment,
@@ -68,6 +69,14 @@ import { personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
 import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
+import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
+import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
+import { unionCohort } from "@/lib/workflows/run-cohort";
+import {
+  DEPLOY_ONLY_TEMPLATE_ERROR,
+  DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
+  resolveTemplateRunRoute,
+} from "@/lib/workflows/template-run-route";
 import { isRtxEmbedded } from "@/lib/rtx/env";
 import { getOrCreateOrchestratorThread } from "@/lib/rtx/orchestrator-thread";
 import { postOrchestratorDispatchThreadMessage } from "@/lib/rtx/orchestrator-completion-thread";
@@ -1579,15 +1588,20 @@ export async function handleListWorkflowTemplates(
 }
 
 type RtxLaunchRefusal = Extract<Awaited<ReturnType<typeof runTemplateViaRtx>>, { success: false }>;
+type PipelineRunRefusal = Extract<Awaited<ReturnType<typeof runPipelineTemplate>>, { success: false }>;
 
 /**
- * The agent-tools error for a refused RealTimeX launch (#611). `message` and `details` carry what
+ * The agent-tools error for a refused start. `message` and `details` carry what
  * `POST /api/workflows/templates/{id}/run` answers for the same refusal (`error`, `errorCode`,
  * `workflowRunId`, `details`, and its HTTP status as `httpStatus`); `code` is the closest
- * agent-tools code. The route's owner-bound `eventReportCapability` stays out, as it does on a
- * successful start.
+ * agent-tools code. `reason` says which runner refused: `rtx_launch_refused` (#611) or
+ * `pipeline_run_refused` (#612). The route's owner-bound `eventReportCapability` stays out, as it
+ * does on a successful start.
  */
-function startWorkflowRefusal(refusal: RtxLaunchRefusal): AgentToolError {
+function startWorkflowRefusal(
+  refusal: RtxLaunchRefusal | PipelineRunRefusal,
+  reason: "rtx_launch_refused" | "pipeline_run_refused" = "rtx_launch_refused",
+): AgentToolError {
   const code: AgentToolErrorCode =
     refusal.errorCode === "approval_gate_locked" ? "APPROVAL_REQUIRED"
     : refusal.httpStatus === 400 || refusal.httpStatus === 422 ? "VALIDATION_ERROR"
@@ -1595,15 +1609,55 @@ function startWorkflowRefusal(refusal: RtxLaunchRefusal): AgentToolError {
     : refusal.httpStatus === 409 ? "CONFLICT"
     : refusal.httpStatus === 503 ? "WORKSPACE_UNAVAILABLE"
     : "EXECUTION_ERROR";
+  const workflowRunId = "workflowRunId" in refusal ? refusal.workflowRunId : undefined;
   return new AgentToolError(code, refusal.error, {
-    reason: "rtx_launch_refused",
+    reason,
     errorCode: refusal.errorCode,
     httpStatus: refusal.httpStatus,
-    ...(refusal.workflowRunId ? { workflowRunId: refusal.workflowRunId } : {}),
+    ...(workflowRunId ? { workflowRunId } : {}),
     ...(refusal.details ? { details: refusal.details } : {}),
   });
 }
 
+/**
+ * `targetContactIds`, deduplicated and checked to exist (#612). A run an agent scopes to contacts
+ * must really be scoped, so an unknown id is refused before anything is recorded.
+ */
+function resolveStartWorkflowTargetContactIds(raw: string[] | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const ids = unionCohort(raw);
+  if (ids.length === 0) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      "targetContactIds must name at least one contact; omit it to run unscoped.",
+      { reason: "invalid_target_contact_ids", parameter: "targetContactIds", contactIds: [] },
+    );
+  }
+  const found = new Set(getContactsByIds(ids).map((contact) => contact.id));
+  const unknown = ids.filter((id) => !found.has(id));
+  if (unknown.length > 0) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `targetContactIds names contacts that do not exist: ${unknown.join(", ")}`,
+      { reason: "invalid_target_contact_ids", parameter: "targetContactIds", contactIds: unknown },
+    );
+  }
+  return ids;
+}
+
+function sameIdSet(a: string[], b: string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
+}
+
+/**
+ * #612: routes a template exactly as `POST /api/workflows/templates/{id}/run` does
+ * (`resolveTemplateRunRoute`), and honours or refuses each declared parameter:
+ * - `targetContactIds` scopes the run: a pipeline plans only those contacts (its `contactIds`
+ *   input); any other run carries them as `config.targetContactIds`, as a follow-on child run does.
+ * - `parentWorkflowId` is refused. A parent is recorded only by `dispatch_follow_on_workflow`.
+ */
 export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSchema>) {
   const template = getTemplate(input.templateId);
   if (template && isRetiredFromStartWorkflow(template)) {
@@ -1618,10 +1672,91 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       },
     );
   }
+  if (input.parentWorkflowId !== undefined) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      "parentWorkflowId is not supported by start_workflow. Start a child run of a finished run with dispatch_follow_on_workflow { parentWorkflowRunId, followOnAction, contactIds }.",
+      {
+        reason: "parameter_not_supported",
+        parameter: "parentWorkflowId",
+        use: "dispatch_follow_on_workflow",
+      },
+    );
+  }
+
+  const route = template ? resolveTemplateRunRoute(parseTemplateConfig(template.config)) : "agent";
+  if (route === "deploy_only") {
+    throw new AgentToolError("VALIDATION_ERROR", DEPLOY_ONLY_TEMPLATE_ERROR, {
+      reason: DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
+      errorCode: DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
+      httpStatus: 400,
+      templateId: input.templateId,
+    });
+  }
+
+  const targetContactIds = resolveStartWorkflowTargetContactIds(input.targetContactIds);
+
+  if (route === "pipeline") {
+    const pipelineInput: Record<string, unknown> = { ...(input.config ?? {}) };
+    if (targetContactIds) {
+      const configIds = pipelineInput.contactIds;
+      if (
+        configIds !== undefined
+        && !(Array.isArray(configIds)
+          && configIds.every((id): id is string => typeof id === "string")
+          && sameIdSet(unionCohort(configIds), targetContactIds))
+      ) {
+        throw new AgentToolError(
+          "VALIDATION_ERROR",
+          "targetContactIds and config.contactIds name different contacts; send one of them.",
+          { reason: "conflicting_target_contact_ids", parameter: "targetContactIds" },
+        );
+      }
+      // The planner would silently keep only the first PROFILE_PIPELINE_MAX_BATCH explicit ids.
+      if (targetContactIds.length > PROFILE_PIPELINE_MAX_BATCH) {
+        throw new AgentToolError(
+          "VALIDATION_ERROR",
+          `targetContactIds names ${targetContactIds.length} contacts; a pipeline run takes at most ${PROFILE_PIPELINE_MAX_BATCH}. Start one run per ${PROFILE_PIPELINE_MAX_BATCH} contacts.`,
+          {
+            reason: "too_many_target_contact_ids",
+            parameter: "targetContactIds",
+            max: PROFILE_PIPELINE_MAX_BATCH,
+          },
+        );
+      }
+      pipelineInput.contactIds = targetContactIds;
+    }
+    const result = await runPipelineTemplate({
+      templateId: input.templateId,
+      input: pipelineInput,
+      trigger: "template",
+      freshThread: input.freshThread,
+    });
+    if (!result.success) {
+      throw startWorkflowRefusal(result, "pipeline_run_refused");
+    }
+    return {
+      runId: result.workflowRunId,
+      status: result.workflowRun.status,
+      workflowType: result.workflowRun.workflowType,
+      message: `Pipeline run started in Signals for ${result.plan.selectedContactIds.length} contact(s)`,
+      ...(result.threadPath ? { threadPath: result.threadPath } : {}),
+      pipeline: {
+        backlogTotal: result.plan.backlogTotal,
+        batchSize: result.plan.batchSize,
+        selectedContactIds: result.plan.selectedContactIds,
+      },
+    };
+  }
+
+  const config = targetContactIds
+    ? { ...(input.config ?? {}), targetContactIds }
+    : input.config;
+
   if (isRtxEmbedded()) {
     const rtxResult = await runTemplateViaRtx({
       templateId: input.templateId,
-      config: input.config,
+      config,
       systemPrompt: input.systemPrompt,
       freshThread: input.freshThread,
     });
@@ -1642,7 +1777,7 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
   const run = startAgentWorkflow({
     templateId: input.templateId,
     workflowType: (input.workflowType as WorkflowType) ?? "agent",
-    config: input.config,
+    config,
   });
 
   return {

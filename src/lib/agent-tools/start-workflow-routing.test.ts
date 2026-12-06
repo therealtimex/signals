@@ -275,6 +275,23 @@ describe("start_workflow routing (#612)", () => {
     expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
   });
 
+  it("refuses more targetContactIds than one pipeline run takes, instead of dropping some", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+    const ids = Array.from({ length: 51 }, (_, index) =>
+      createContact({ name: `Many ${index}`, platform: "x", platformUserId: `many-${index}` }).id);
+
+    const error = await rejectionOf(handleStartWorkflow({ templateId: template.id, targetContactIds: ids }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.details).toMatchObject({
+      reason: "too_many_target_contact_ids",
+      parameter: "targetContactIds",
+      max: 50,
+    });
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
   it("scopes an agent template's run config and brief to targetContactIds", async () => {
     mocks.embedded = true;
     const template = createAgentTemplate();
