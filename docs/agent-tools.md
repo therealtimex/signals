@@ -470,8 +470,8 @@ event and launch links go with it. `eventId` links one event the same way `niche
   would reject.
 - **Progress.** `currentValue` is the same mover as the dashboard's manual ±. Like the dashboard,
   it never changes `status`: reaching `targetValue` leaves an active goal active and writes no
-  progress snapshot. Linked workflow templates are the other mover, and they do auto-achieve at
-  the target. Send `status: "achieved"` to mark it achieved yourself.
+  progress snapshot. Workflow template links are informational. Completing a linked run leaves the goal
+  value and status unchanged. Send `status: "achieved"` to mark it achieved yourself.
 - **Links are relationships only; they don't change how progress is counted.**
   - `nicheId` links the goal to the cohort it is about, with a `targets` edge goal → niche. A goal
     targets **at most one** niche: a different `nicheId` replaces the link, `null` removes it, and

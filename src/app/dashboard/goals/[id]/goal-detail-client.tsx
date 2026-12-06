@@ -256,9 +256,10 @@ export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
           </Button>
         </CardHeader>
         <CardContent>
+          <p className="mb-2 text-sm text-muted-foreground">Template links are informational. Use the ± controls to record progress.</p>
           {goal.linkedWorkflows.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-4">
-              No workflows linked. Link workflow templates to automatically track progress.
+              No workflows linked.
             </p>
           ) : (
             <Table>

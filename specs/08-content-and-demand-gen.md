@@ -876,9 +876,9 @@ export const goalProgress = sqliteTable("goal_progress", {
 ]);
 ```
 
-### 6.4 Progress Tracking — Automatic Updates
+### 6.4 Historical proposal for automatic progress
 
-Goals update automatically from workflow completions. The integration point is at the end of `executeAgentLoop()` in `src/lib/agents/run-agent-workflow.ts`:
+Template links in the shipped app are informational. Record progress with the dashboard’s ± controls or `upsert_goal`. The automatic updates and implementation checklist below describe an unshipped design. Its proposed integration point was at the end of `executeAgentLoop()` in `src/lib/agents/run-agent-workflow.ts`:
 
 ```ts
 // After updating the run as completed (line ~796-804):

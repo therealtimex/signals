@@ -303,7 +303,7 @@ signals-pp-cli agent-tools invoke --agent \
 
 - Progress is what you write in `currentValue`, like the dashboard's manual ±. The niche link (`targets`) and launch links (`contributes_to`, via `launchId`) are relationships only: they never count meetings or members for you.
 - Without `id`, an open goal with the same `name` (ignoring case and outer spaces) and `goalType` is updated, so retrying is safe. Check `created` / `matchedBy`, and read `note` when several goals matched.
-- Fields you leave out keep their values. A `currentValue` you write never changes `status`, even at the target; send `status: "achieved"`. Goals linked to a workflow template are the exception: that workflow's progress marks the goal achieved when it reaches the target, so read `status` before you set it back.
+- Fields you leave out keep their values. A `currentValue` you write never changes `status`, even at the target; send `status: "achieved"`. Workflow template links are informational. Record measured progress with the dashboard’s ± controls or by setting `currentValue` with `upsert_goal`.
 - Read back with `query_goals` (`progressPct`, `nicheIds`, `launchIds`) or `query_analytics` (`goals`).
 
 ### Research → CRM (with RTX browser)

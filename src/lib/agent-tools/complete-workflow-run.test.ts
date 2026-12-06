@@ -136,7 +136,7 @@ describe("complete_workflow_run terminal teardown", () => {
     vi.restoreAllMocks();
   });
 
-  it("advances a linked goal when an enrichment run completes", async () => {
+  it("keeps a template link informational when an enrichment run completes", async () => {
     const template = createTemplate({ name: "Research", templateType: "enrichment", status: "active" });
     const goal = createGoal({
       name: "Enrich contacts", goalType: "lead_generation", platform: "x",
@@ -150,7 +150,8 @@ describe("complete_workflow_run terminal teardown", () => {
 
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
     expect(result.success).toBe(true);
-    expect(getGoal(goal.id)).toMatchObject({ currentValue: 1, status: "achieved" });
+    expect(getWorkflowRun(run.id)?.status).toBe("completed");
+    expect(getGoal(goal.id)).toMatchObject({ currentValue: 0, status: "active", latestProgress: null });
   });
 
   it("stops browsers and schedules workflow terminal release on completion", async () => {

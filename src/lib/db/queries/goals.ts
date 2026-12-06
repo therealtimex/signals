@@ -28,8 +28,7 @@ export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const
 
 /**
  * Goal links (#565). Relationships only: neither edge moves `currentValue`, which changes only
- * through linked workflow templates (`updateGoalProgressFromWorkflow`) or a direct write (the
- * dashboard's manual ± and `upsert_goal`).
+ * through direct writes such as the dashboard’s manual ± and `upsert_goal`. Template links are informational.
  *
  * - `targets` goal → niche: the cohort the goal is about. The spec catalogues `targets` for
  *   launch|variant sources; #565 widens it to goals. A goal targets at most one niche.
@@ -444,11 +443,11 @@ export function listGoalProgress(
     .all();
 }
 
-// ── Auto-Progress (called from agent runner) ───
+// ── Legacy progress calculation ───
 
 /**
  * Compute delta from workflow completion and update linked goals.
- * Called passively after any template-driven workflow completes.
+ * Only called by tests. Completed runs have no agreed mapping from steps to goal units.
  */
 export function updateGoalProgressFromWorkflow(
   templateId: string,
