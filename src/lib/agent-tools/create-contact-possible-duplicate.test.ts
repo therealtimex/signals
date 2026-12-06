@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { archiveContact, getContactById } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, getContactById } from "@/lib/db/queries/contacts";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { resetCoreTables } from "@/test/db";
 
@@ -92,8 +92,10 @@ describe("agent create and match path flags a likely duplicate by name (#622)", 
   });
 
   it("does not attach the identity to either of two contacts with the same name and company", async () => {
-    const first = await imported("Nguyễn Minh Anh", "Sao Mai Corp");
-    const second = await imported("Nguyen Minh Anh", "Sao Mai");
+    // Two people of one name at one company. create_contact would reuse the first for the second,
+    // so both are written with the query layer directly.
+    const first = createContact({ name: "Nguyễn Minh Anh", company: "Sao Mai Corp" }).id;
+    const second = createContact({ name: "Nguyen Minh Anh", company: "Sao Mai" }).id;
 
     const created = (await invokeAgentTool("create_contact", {
       name: "nguyen minh anh",

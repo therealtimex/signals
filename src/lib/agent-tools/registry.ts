@@ -270,7 +270,9 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "org identity. This is the same resolution upsert_contact_identity enforces, so use " +
       "it before creating a contact for an imported platform handle. Returns " +
       "{claimed:false} or {claimed:true, claimant:{kind:'contact'|'org', ...}}; a contact " +
-      "claimant reports whether it is archived.",
+      "claimant reports whether it is archived. Pass the person's name too: an unclaimed " +
+      "account then also lists existing contacts with the same name in possibleDuplicates " +
+      "[{id, name, company}], such as a contact imported without identities.",
     category: "contacts",
     schema: resolvePlatformClaimSchema,
     parameters: zodToParameters(resolvePlatformClaimSchema),
@@ -315,7 +317,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   create_contact: {
     name: "create_contact",
     description:
-      "Create a new contact record. At minimum a name is required. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity; Signals derives the identity from that browser evidence before Auto-commit. Optional provenance applies to the platform identity, with the same rules as upsert_contact_identity.",
+      "Create a new contact record. At minimum a name is required. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity; Signals derives the identity from that browser evidence before Auto-commit. Optional provenance applies to the platform identity, with the same rules as upsert_contact_identity. An existing contact is reused (isExisting: true) when the platform identity, the email, or the name and a current company match exactly one contact. Otherwise a new contact is created, and existing contacts with the same name are listed in possibleDuplicates [{id, name, company}] and the message: nothing is merged and the identity is not attached to them, so check them with get_contact and use merge_contacts if one is the same person.",
     category: "contacts",
     schema: createContactSchema,
     parameters: zodToParameters(createContactSchema),

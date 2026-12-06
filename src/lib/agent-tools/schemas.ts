@@ -219,6 +219,9 @@ export const scoreContactFitDocumentedSchema = z.object({
 export const resolvePlatformClaimSchema = z.object({
   platform: platform,
   platformUserId: z.string().min(1),
+  name: z.string().optional().describe(
+    "The person's name. When the account is unclaimed, the response lists existing contacts with the same name (as query_contacts name compares it) in possibleDuplicates, e.g. one imported without identities (#622).",
+  ),
 });
 
 export const getContactSchema = z.object({
