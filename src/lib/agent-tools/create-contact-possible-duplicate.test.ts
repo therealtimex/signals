@@ -96,6 +96,8 @@ describe("agent create and match path flags a likely duplicate by name (#622)", 
     // so both are written with the query layer directly.
     const first = createContact({ name: "Nguyễn Minh Anh", company: "Sao Mai Corp" }).id;
     const second = createContact({ name: "Nguyen Minh Anh", company: "Sao Mai" }).id;
+    expect(second).not.toBe(first);
+    expect([getContactById(first)?.company, getContactById(second)?.company]).toEqual(["Sao Mai Corp", "Sao Mai"]);
 
     const created = (await invokeAgentTool("create_contact", {
       name: "nguyen minh anh",
