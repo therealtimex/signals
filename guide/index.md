@@ -23,7 +23,7 @@ Signals takes a different approach. It's an AI-native CRM built for founders and
 - **Local-first, your data** — Everything lives on your machine in SQLite. No vendor lock-in, no data hostage situations. Encrypted credentials, portable database.
 - **RealTimeX agent integration** — Terminal agents call Signals via `/api/agent-tools` for prospecting, enrichment, content, and graph operations.
 - **Browser-based publishing** — Post to X and LinkedIn through actual browser automation. Bypasses expensive APIs and platform restrictions. Choose between full auto or human-in-the-loop review mode.
-- **Goal-driven demand generation** — Set targets (100 new leads, 50 published posts), link workflows, and track auto-computed progress. Outcomes, not just activity.
+- **Goal-driven demand generation** — Set targets (100 new leads, 50 published posts), link workflows, and record progress toward each target.
 
 ## Guide Directory
 
