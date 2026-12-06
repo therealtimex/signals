@@ -61,6 +61,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `query_event_members` | One call for an event's members and their roles; `orgId` + `employment` (`current` \| `past` \| `any`) = people at the event who work/worked at that org; `includeLocalOnly` adds private roles and is needed for a private event |
 | `delete_event` | Delete an event and all its links (roles, goal targets); irreversible |
 | `create_task` | Follow-up task |
+| `update_task` | In a goal-tactic dispatch run, mark its task `in_progress` or `done` (`taskId`, `runId`); never reopens a done or blocked task |
 | `create_simulation_run` | Wind Tunnel: create + start a simulation run for a variant |
 | `query_simulations` | List runs; `includeAgents: true` returns public grounding |
 | `record_simulation_results` | Per-agent scores/outcomes on a running simulation |

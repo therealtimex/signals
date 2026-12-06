@@ -28,7 +28,7 @@ import { buildWritingTemplateConfig } from "@/lib/workflows/signals-writing";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
 
 /** Bump this when seed template prompts change to trigger updates on existing installs. */
-const SEED_VERSION = 40;
+const SEED_VERSION = 41;
 
 export const CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME = "Contact profile pipeline";
 export const DEDUPE_MERGE_ORGS_TEMPLATE_NAME = "Deduplicate & Merge Companies";
@@ -296,7 +296,7 @@ Review contacts and archive those that meet the pruning criteria:
 1. Review each contact's data and check their profiles
 2. Determine if they appear active or inactive
 3. Use \`archive_contact\` to archive contacts that meet the criteria, with a clear reason
-4. Use \`report_progress\` after processing each batch
+4. Report progress in this thread after processing each batch
 
 ## Rules
 - Use \`archive_contact\` for each contact you decide to prune — provide a clear reason
@@ -320,7 +320,7 @@ those that should be removed from the active list.
 1. Review each contact's company, title, and relationship data
 2. Check if they're still at the specified company
 3. Use \`archive_contact\` for contacts that should be pruned, with a clear reason
-4. Use \`report_progress\` after processing each batch
+4. Report progress in this thread after processing each batch
 
 ## Rules
 - Use \`archive_contact\` for each contact you decide to prune
@@ -355,7 +355,7 @@ identities. Find those duplicates and merge them into a single surviving record.
 3. Call \`merge_contacts\` with the primary and the secondaries you confirmed. Pass
    \`options.dryRun: true\` first for any group you are unsure about — it reports the plan
    without writing.
-4. Use \`report_progress\` after each batch.
+4. Report progress in this thread after each batch.
 
 ## Rules
 - Tier 1 evidence is strong but not proof. A shared *platform handle* is safe to merge directly;
@@ -464,16 +464,18 @@ platform surface. Preserve claims and voice while adapting delivery to each plat
 
 ## Objective
 Find recent mentions and replies on X, then engage with them appropriately.
-Use \`search_web\` to find mentions, \`fetch_url\` to read post context, and
-\`engage_post\` to like or reply to posts.
+Find mentions with RealTimeX web search or X search in RealTimeX Browser, open each post in
+RealTimeX Browser to read its context, and like or reply from the browser under the acting profile.
+On X, post a reply with \`.claude/skills/signals-publish/scripts/x-reply.cjs\` rather than typing
+it into the composer.
 
 If no user handle is configured, search for recent trending posts in technology to engage with instead.
 
 ## Process
 1. Search for recent mentions of the configured handle, or trending posts if no handle is set
 2. For each mention/post, assess if it's positive, neutral, or negative
-3. Like positive posts using \`engage_post\` with action "like"
-4. Reply to thoughtful posts using \`engage_post\` with action "reply"
+3. Like positive posts in RealTimeX Browser
+4. Reply to thoughtful posts in RealTimeX Browser
 5. Skip spam, irrelevant, or negative posts
 6. Report progress after each batch
 
@@ -503,10 +505,10 @@ Search for their content, then like and comment with thoughtful, relevant respon
 If no specific target contacts are configured, search for recent posts from influential accounts in technology and business.
 
 ## Process
-1. For each target contact (or discovered account), search for their recent posts on X
+1. For each target contact (or discovered account), search for their recent posts on X in RealTimeX Browser
 2. Read the posts to understand the context and topic
-3. Like each post using \`engage_post\` with action "like"
-4. Reply to the most relevant post with an insightful comment using \`engage_post\` with action "reply"
+3. Like each post in RealTimeX Browser
+4. Reply to the most relevant post with an insightful comment in RealTimeX Browser (on X, with \`.claude/skills/signals-publish/scripts/x-reply.cjs\`)
 5. Move to the next contact
 6. Report progress after each contact
 

@@ -579,6 +579,12 @@ export const createTaskSchema = z.object({
   relatedOrgId: z.string().optional(),
 });
 
+export const updateTaskSchema = z.object({
+  taskId: z.string().min(1),
+  runId: z.string().min(1),
+  status: z.enum(["in_progress", "done"]),
+});
+
 export const listWorkflowTemplatesSchema = z.object({
   status: z.enum(["active", "paused", "draft", "completed"]).optional(),
 });

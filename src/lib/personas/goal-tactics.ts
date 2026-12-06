@@ -74,7 +74,7 @@ export function generateGoalTactic(
   contact: ContactGoalContext,
   persona?: PersonaGoalContext | null,
   overrideGoal?: RelationshipGoal | null,
-  options?: { signalsBaseUrl?: string; taskId?: string; dispatched?: boolean },
+  options?: { signalsBaseUrl?: string; dispatched?: boolean },
 ): GoalTactic | null {
   const goal = (overrideGoal ?? contact.relationshipGoal) as RelationshipGoal | null;
   if (!goal || !(goal in RELATIONSHIP_GOAL_LABELS)) {
@@ -102,9 +102,6 @@ export function generateGoalTactic(
     ? "Use the run-tagged update in nurture step N7d."
     : `POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }`;
-  const taskCompletion = options?.taskId
-    ? `\n   d. Mark CRM task done: POST ${baseUrl}/api/agent-tools/invoke with { "tool": "update_task", "input": { "taskId": "${options.taskId}", "status": "done" } }`
-    : "";
 
   const platform = (contact.platform || "x").toLowerCase();
   const platformTarget = platform === "linkedin" ? "linkedin" : platform === "facebook" ? "facebook" : "x";
@@ -150,7 +147,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }`}
    b. Until then, keep the goal in progress:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
 
@@ -178,7 +175,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Commented on ${handle}'s post on ${interestsList} and ${isLinkedIn ? "sent connection request" : "followed"}" } }
    c. Update contact goal status:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
 
@@ -205,7 +202,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "comment" : "quote"}", "summary": "Published spotlight breakdown tagging ${handle}" } }
    c. Update contact goal status:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
 
@@ -232,7 +229,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Contributed domain answer to ${handle}'s thread" } }
    c. Update contact status:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
 
@@ -258,7 +255,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "message" : "dm"}", "summary": "Sent warm ${isLinkedIn ? "message" : "DM"} to ${handle} regarding ${interestsList}" } }
    c. Update contact status:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
 
@@ -282,7 +279,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "email", "summary": "Staged partnership proposal for ${name} on ${interestsList}" } }
    b. Update contact status:
-      ${progressInstruction}${taskCompletion}`,
+      ${progressInstruction}`,
       };
     }
   }
