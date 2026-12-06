@@ -22,7 +22,10 @@
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { contacts, tasks } from "@/lib/db/schema";
+import { getWorkflowRun, nextStepIndex } from "@/lib/db/queries/workflows";
+import { getTaskById } from "@/lib/db/queries/tasks";
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { contacts, tasks, workflowSteps } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -68,6 +71,34 @@ function parseConfig(config: string | null | undefined): Record<string, unknown>
   } catch {
     return {};
   }
+}
+
+function refusedWithoutDraft(run: Pick<WorkflowRun, "status" | "result">) {
+  return run.status === "completed" && parseConfig(run.result).writingOutcome === "refused_no_draft";
+}
+
+// Agent-reported steps receive generated IDs. Only server settlement writes this ID.
+function settlementStepId(runId: string) {
+  return `goal-tactic-settlement:${runId}`;
+}
+
+/** Serialize the run check with goal writes so settlement cannot land between them. */
+export function withGoalWriteRun<T>(runId: string | undefined, write: () => T): T {
+  if (!runId) return write();
+  return db.transaction(() => {
+    const run = getWorkflowRun(runId);
+    if (!run) throw new AgentToolError("NOT_FOUND", `Workflow run not found: ${runId}`);
+    const record = readGoalTacticDispatchRecord(run.config);
+    const task = record && getTaskById(record.taskId);
+    const blockedBySettlement = task?.status === "blocked" &&
+      task.description?.includes(`Blocked: the dispatch run ${runId} ended `);
+    const settlement = db.select({ id: workflowSteps.id }).from(workflowSteps)
+      .where(eq(workflowSteps.id, settlementStepId(runId))).get();
+    if (settlement || run.status === "failed" || refusedWithoutDraft(run) || blockedBySettlement) {
+      throw new AgentToolError("CONFLICT", `Workflow run ${runId} has settled. Stop this run.`);
+    }
+    return write();
+  }, { behavior: "immediate" });
 }
 
 export function readGoalTacticDispatchRecord(
@@ -146,7 +177,7 @@ export function settleFailedGoalTacticDispatch(
   run: Pick<WorkflowRun, "id" | "status" | "config" | "errors" | "result"> | null | undefined,
 ): GoalTacticDispatchSettlement | null {
   if (!run) return null;
-  const refused = run.status === "completed" && parseConfig(run.result).writingOutcome === "refused_no_draft";
+  const refused = refusedWithoutDraft(run);
   if (run.status !== "failed" && !refused) return null;
   const record = readGoalTacticDispatchRecord(run.config);
   if (!record) return null;
@@ -167,6 +198,26 @@ export function settleFailedGoalTacticDispatch(
  * returned `success: false`, with or without a run id.
  */
 export function settleGoalTacticDispatchFailure(
+  record: GoalTacticDispatchRecord,
+  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
+): GoalTacticDispatchSettlement {
+  return db.transaction(() => {
+    if (failure.runId && getWorkflowRun(failure.runId)) {
+      db.insert(workflowSteps).values({
+        id: settlementStepId(failure.runId),
+        workflowRunId: failure.runId,
+        stepIndex: nextStepIndex(failure.runId),
+        stepType: "decision",
+        status: "completed",
+        tool: "settle_goal_tactic_dispatch",
+        output: JSON.stringify({ outcome: failure.outcome ?? "failed", taskId: record.taskId }),
+      }).onConflictDoNothing().run();
+    }
+    return settleTaskAndGoal(record, failure);
+  }, { behavior: "immediate" });
+}
+
+function settleTaskAndGoal(
   record: GoalTacticDispatchRecord,
   failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
 ): GoalTacticDispatchSettlement {

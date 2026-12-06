@@ -276,6 +276,7 @@ const contactTagArraySchema = z.array(z.string().trim().min(1).max(CONTACT_TAG_M
 
 export const updateContactSchema = z.object({
   contactId: z.string().min(1),
+  runId: z.string().min(1).optional(),
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
   channels: z.array(channelInputSchema).optional(),

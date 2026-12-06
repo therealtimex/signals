@@ -186,7 +186,12 @@ function expectPrivateTextInAgentPrompt(responseText: string) {
   const runId = dispatchRunId(responseText);
   const briefPath = join(state.storageDir, "working-data/signals/workflow-runs", runId, "brief.md");
   expect(existsSync(briefPath)).toBe(true);
-  expect(readFileSync(briefPath, "utf8")).toContain(SENTINEL);
+  const brief = readFileSync(briefPath, "utf8");
+  expect(brief).toContain(SENTINEL);
+  expect(brief).toContain("Use the run-tagged update in nurture step N7d.");
+  const writes = brief.match(/update_contact\s*\(?(?:\{[^}]*\})|"tool": "update_contact", "input": \{[^}]*\}|log_interaction\(\{[^}]*connection_accepted[^}]*\}|"tool": "log_interaction", "input": \{[^}]*connection_accepted[^}]*\}/g) ?? [];
+  expect(writes.length).toBeGreaterThan(0);
+  for (const write of writes) expect(write).toContain(JSON.stringify(runId));
 }
 
 describe("dispatch_goal_tactic keeps a private persona out of what Signals stores and returns (#593 H1)", () => {

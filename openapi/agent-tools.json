@@ -700,6 +700,9 @@
                           "contactId": {
                             "type": "string"
                           },
+                          "runId": {
+                            "type": "string"
+                          },
                           "email": {
                             "description": "union"
                           },
@@ -4209,6 +4212,9 @@
                         "type": "object",
                         "properties": {
                           "contactId": {
+                            "type": "string"
+                          },
+                          "runId": {
                             "type": "string"
                           },
                           "interactionType": {

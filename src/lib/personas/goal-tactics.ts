@@ -74,7 +74,7 @@ export function generateGoalTactic(
   contact: ContactGoalContext,
   persona?: PersonaGoalContext | null,
   overrideGoal?: RelationshipGoal | null,
-  options?: { signalsBaseUrl?: string; taskId?: string },
+  options?: { signalsBaseUrl?: string; taskId?: string; dispatched?: boolean },
 ): GoalTactic | null {
   const goal = (overrideGoal ?? contact.relationshipGoal) as RelationshipGoal | null;
   if (!goal || !(goal in RELATIONSHIP_GOAL_LABELS)) {
@@ -98,6 +98,10 @@ export function generateGoalTactic(
   const trigger = conversionTriggers[0] ?? null;
 
   const baseUrl = options?.signalsBaseUrl || "$SIGNALS_BASE_URL";
+  const progressInstruction = options?.dispatched
+    ? "Use the run-tagged update in nurture step N7d."
+    : `POST ${baseUrl}/api/agent-tools/invoke
+      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }`;
   const taskCompletion = options?.taskId
     ? `\n   d. Mark CRM task done: POST ${baseUrl}/api/agent-tools/invoke with { "tool": "update_task", "input": { "taskId": "${options.taskId}", "status": "done" } }`
     : "";
@@ -133,19 +137,20 @@ export function generateGoalTactic(
         recommendedActions: [
           `Check that ${name} is not already a 1st-degree connection.`,
           request,
-          `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
+          options?.dispatched
+            ? `When you observe ${name} accept the request, follow the acceptance rule in nurture step N3.`
+            : `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
         ],
         suggestedDraft: note,
         agentPrompt: `Prepare a LinkedIn connection request to ${handle} (${name}) from the acting profile:
-1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" } and stop.
+1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, ${options?.dispatched ? "follow the existing-connection rule in nurture step N3" : `mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" }`} and stop.
 2. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
 3. WRITE BACK TO SIGNALS CRM (Required):
-   a. When ${name} accepts, log it; this marks the connect goal achieved:
+   a. When you observe ${name} accept the request, ${options?.dispatched ? "follow the acceptance rule in nurture step N3." : `log the acceptance to mark the goal achieved:
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }`}
    b. Until then, keep the goal in progress:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
 
@@ -173,8 +178,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Commented on ${handle}'s post on ${interestsList} and ${isLinkedIn ? "sent connection request" : "followed"}" } }
    c. Update contact goal status:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
 
@@ -201,8 +205,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "comment" : "quote"}", "summary": "Published spotlight breakdown tagging ${handle}" } }
    c. Update contact goal status:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
 
@@ -229,8 +232,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Contributed domain answer to ${handle}'s thread" } }
    c. Update contact status:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
 
@@ -256,8 +258,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "message" : "dm"}", "summary": "Sent warm ${isLinkedIn ? "message" : "DM"} to ${handle} regarding ${interestsList}" } }
    c. Update contact status:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
 
@@ -281,8 +282,7 @@ export function generateGoalTactic(
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "email", "summary": "Staged partnership proposal for ${name} on ${interestsList}" } }
    b. Update contact status:
-      POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "update_contact", "input": { "contactId": "${contact.id}", "relationshipGoalStatus": "in_progress" } }${taskCompletion}`,
+      ${progressInstruction}${taskCompletion}`,
       };
     }
   }
