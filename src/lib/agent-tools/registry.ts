@@ -6,6 +6,7 @@ import {
   mergeOrgsSchema,
   mergeContactsSchema,
   createTaskSchema,
+  updateTaskSchema,
   enrichContactSchema,
   getContactSchema,
   getContactArppSchema,
@@ -163,6 +164,7 @@ import {
   handleMergeOrgs,
   handleMergeContacts,
   handleCreateTask,
+  handleUpdateTask,
   handleEnrichContact,
   handleGetContact,
   handleListWorkflowTemplates,
@@ -650,6 +652,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: createTaskSchema,
     parameters: zodToParameters(createTaskSchema),
     execute: handleCreateTask,
+  },
+  update_task: {
+    name: "update_task",
+    description:
+      "Move the task a goal-tactic dispatch created forward, from inside that dispatch's run (#614). runId is the workflow run; taskId must be the task its dispatch created (the brief's taskId), or VALIDATION_ERROR. status in_progress moves a todo task; done completes a todo or in_progress task and stamps completedAt. A task already done or blocked is never reopened or flipped: CONFLICT. A run that failed, reported a refusal, or whose task settlement blocked is refused with CONFLICT. Repeating the current status is a no-op (changed: false).",
+    category: "tasks",
+    schema: updateTaskSchema,
+    parameters: zodToParameters(updateTaskSchema),
+    execute: handleUpdateTask,
   },
   get_persona: {
     name: "get_persona",

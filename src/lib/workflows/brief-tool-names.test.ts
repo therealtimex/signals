@@ -140,19 +140,17 @@ function goalTacticTexts(): { label: string; text: string }[] {
   for (const goal of RELATIONSHIP_GOAL_ENUM) {
     for (const platform of PLATFORMS) {
       for (const dispatched of [false, true]) {
-        for (const taskId of [undefined, "task-1"]) {
-          const tactic = generateGoalTactic(
-            { id: "contact-1", name: "Ada Example", platform, platformHandle: "ada" },
-            { interests: ["agents"], conversionTriggers: ["launch"], tone: "direct" },
-            goal,
-            { signalsBaseUrl: "http://127.0.0.1:3999", dispatched, ...(taskId ? { taskId } : {}) },
-          );
-          if (!tactic) continue;
-          texts.push({
-            label: `goal tactic ${goal}/${platform}/${dispatched ? "dispatched" : "manual"}${taskId ? "/task" : ""}`,
-            text: [tactic.strategy, ...tactic.recommendedActions, tactic.suggestedDraft, tactic.agentPrompt].join("\n"),
-          });
-        }
+        const tactic = generateGoalTactic(
+          { id: "contact-1", name: "Ada Example", platform, platformHandle: "ada" },
+          { interests: ["agents"], conversionTriggers: ["launch"], tone: "direct" },
+          goal,
+          { signalsBaseUrl: "http://127.0.0.1:3999", dispatched },
+        );
+        if (!tactic) continue;
+        texts.push({
+          label: `goal tactic ${goal}/${platform}/${dispatched ? "dispatched" : "manual"}`,
+          text: [tactic.strategy, ...tactic.recommendedActions, tactic.suggestedDraft, tactic.agentPrompt].join("\n"),
+        });
       }
     }
   }

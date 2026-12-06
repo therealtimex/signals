@@ -149,6 +149,61 @@ export function claimRelationshipGoalForDispatch(
   return claimed.changes > 0 ? now : null;
 }
 
+export type DispatchTaskStatus = "in_progress" | "done";
+
+/**
+ * The agent's own write to its dispatch's task (#614): `update_task`.
+ *
+ * A run can change only the task its dispatch created (the record in the run's hidden config), and
+ * only forward: `todo` → `in_progress`, or `todo`/`in_progress` → `done`. It runs under
+ * `withGoalWriteRun`, so once settlement has blocked the task, or the run failed or reported a
+ * refusal, the write is refused; and the update itself is conditional on the task still being open,
+ * so a task already `done` or `blocked` is never reopened or flipped. Repeating the same status is a
+ * no-op (`changed: false`), so a retry is safe.
+ */
+export function updateGoalTacticDispatchTask(input: {
+  runId: string;
+  taskId: string;
+  status: DispatchTaskStatus;
+}) {
+  return withGoalWriteRun(input.runId, () => {
+    const run = getWorkflowRun(input.runId);
+    const record = run ? readGoalTacticDispatchRecord(run.config) : null;
+    if (!record || record.taskId !== input.taskId) {
+      throw new AgentToolError(
+        "VALIDATION_ERROR",
+        `Task ${input.taskId} is not the task of workflow run ${input.runId}. A run can update only the task its goal-tactic dispatch created.`,
+      );
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const from: ("todo" | "in_progress")[] = input.status === "done" ? ["todo", "in_progress"] : ["todo"];
+    const result = db
+      .update(tasks)
+      .set({
+        status: input.status,
+        ...(input.status === "done" ? { completedAt: now } : {}),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(tasks.id, record.taskId),
+          eq(tasks.relatedContactId, record.contactId),
+          inArray(tasks.status, from),
+        ),
+      )
+      .run();
+    const task = getTaskById(record.taskId);
+    if (!task) throw new AgentToolError("NOT_FOUND", `Task not found: ${input.taskId}`);
+    if (result.changes === 0 && task.status !== input.status) {
+      throw new AgentToolError(
+        "CONFLICT",
+        `Task ${task.id} is ${task.status}; a run cannot move it to ${input.status}.`,
+      );
+    }
+    return { task, changed: result.changes > 0 };
+  });
+}
+
 /** The last error the run recorded, else its result summary. */
 function failureReason(run: Pick<WorkflowRun, "errors" | "result">): string | null {
   try {

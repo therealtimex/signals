@@ -77,7 +77,7 @@ const TOOLS_BY_TYPE: Record<string, string[]> = {
   ],
   engagement: ["query_contacts", "create_task"],
   outreach: ["query_contacts", "create_task"],
-  nurture: ["query_contacts", "get_contact", "update_contact", "query_goals", "create_task"],
+  nurture: ["query_contacts", "get_contact", "update_contact", "query_goals", "create_task", "update_task"],
 };
 
 /**
