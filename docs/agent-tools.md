@@ -252,7 +252,8 @@ is skipped, not failed, so it doesn't change the exit code; read `conflicts`. Me
 a conflict names is left to the merge flow (`reconcile --merge`, or the dedupe panel).
 **Possible duplicates on the agent path** (#622). A contact imported with a name but no platform
 identity is invisible to identity lookups, so the agent path also compares names, the way
-`query_contacts.name` and the import's `possible_duplicate` do:
+`query_contacts.name` and the import's `possible_duplicate` do, and at the same company also in
+either word order:
 
 - `create_contact` reuses an existing contact matched by its platform identity or its email, as
   before. It reuses a contact matched by its name and one of its current companies (folded the
@@ -261,7 +262,8 @@ identity is invisible to identity lookups, so the agent path also compares names
   is attached to none of them.
 - When nothing picks a contact, a new one is created. If non-archived contacts already have the
   same name (or the same name at that company), the result adds `possibleDuplicates:
-  [{id, name, company}]` (at most 25, `query_contacts {name}` lists them all) and the `message`
+  [{id, name, company}]` (at most 25; `query_contacts {name}` lists them all, except a
+  same-company contact whose name is in another word order) and the `message`
   names them. A name alone never merges: check them with `get_contact`, and merge with
   `merge_contacts` if one is the same person.
 - `resolve_platform_claim` takes an optional `name`. When the account is unclaimed, the result is
