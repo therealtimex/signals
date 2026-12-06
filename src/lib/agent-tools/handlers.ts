@@ -1697,7 +1697,18 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
   const targetContactIds = resolveStartWorkflowTargetContactIds(input.targetContactIds);
 
   if (route === "pipeline") {
-    const pipelineInput: Record<string, unknown> = { ...(input.config ?? {}) };
+    if (input.config?.scheduleDrain === true) {
+      throw new AgentToolError(
+        "VALIDATION_ERROR",
+        "start_workflow runs one pipeline batch. Omit scheduleDrain or set it to false.",
+        { reason: "parameter_not_supported", parameter: "scheduleDrain" },
+      );
+    }
+    // Override the template default. The pipeline validator still rejects non-boolean inputs.
+    const pipelineInput: Record<string, unknown> = {
+      ...input.config,
+      scheduleDrain: input.config?.scheduleDrain === undefined ? false : input.config.scheduleDrain,
+    };
     if (targetContactIds) {
       const configIds = pipelineInput.contactIds;
       if (
