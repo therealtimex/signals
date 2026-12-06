@@ -264,8 +264,9 @@ either word order:
   is attached to none of them.
 - When nothing picks a contact, a new one is created. If non-archived contacts already have the
   same name (or the same name at that company), the result adds `possibleDuplicates:
-  [{id, name, company}]` (at most 25; `query_contacts {name}` lists them all, except a
-  same-company contact whose name is in another word order) and the `message`
+  [{id, name, company}]` (at most 25; `query_contacts {name}` lists them all across pages, 20 a
+  page by default and up to 100 with `pageSize`, except a same-company contact whose name is in
+  another word order) and the `message`
   names them. A name alone never merges: check them with `get_contact`, and merge with
   `merge_contacts` if one is the same person.
 - `resolve_platform_claim` takes an optional `name`. When the account is unclaimed, the result is
