@@ -7,6 +7,7 @@ import {
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -456,7 +457,7 @@ export async function handleResolvePlatformClaim(
   const claim = resolvePlatformClaim(assertPlatform(input.platform), input.platformUserId);
   if (!claim.claimed) {
     // An unclaimed account may still belong to a contact imported without identities (#622).
-    const possibleDuplicates = possibleDuplicatesFor({ name: input.name });
+    const possibleDuplicates = possibleDuplicatesFor(input.name);
     return possibleDuplicates.length > 0 ? { claimed: false, possibleDuplicates } : { claimed: false };
   }
   return { claimed: true, claimant: claim.claimant };
@@ -577,7 +578,8 @@ function isContactArchived(contact: { metadata?: string | null }): boolean {
 }
 
 function findMatchingExistingContact(
-  input: z.infer<typeof createContactSchema>
+  input: z.infer<typeof createContactSchema>,
+  sameNameAndCompany: () => ContactDTO[],
 ): ReturnType<typeof getContactById> | undefined {
   // 1. By platform identity claim
   if (input.platform) {
@@ -633,19 +635,46 @@ function findMatchingExistingContact(
   // `company` shows, so it is the only check here. listContacts orders the matches the same way
   // as before (self first, then newest). Only an unambiguous match is reused: with two or more
   // contacts of that name at the company, the name can't say which one this is, so none is
-  // chosen and `possibleDuplicatesFor` reports them all (#622).
-  const sameNameAndCompany = listSameNameAndCompany(input);
-  if (sameNameAndCompany.length === 1) return getContactById(sameNameAndCompany[0].id);
+  // chosen and `possibleDuplicatesFor` reports them all (#622). The caller computes the list once
+  // and passes it to both.
+  const candidates = sameNameAndCompany();
+  if (candidates.length === 1) return getContactById(candidates[0].id);
 
   return undefined;
 }
 
-/** Non-archived contacts with `input.name`'s `personNameKey` currently at `input.company`. */
-function listSameNameAndCompany(input: { name?: string; company?: string | null }): ContactDTO[] {
-  if (!input.name || !input.company) return [];
-  const ids = listContactIdsByNameAndCompanyKey(personNameKey(input.name), orgNameKey(input.company));
-  if (ids.length === 0) return [];
-  return listContacts({ ids, pageSize: ids.length }).data.filter((cand) => !isContactArchived(cand));
+type CompanyInput = {
+  company?: string | null;
+  employments?: z.infer<typeof createContactSchema>["employments"];
+};
+
+/**
+ * The companies the input says the person currently works at: `company`, and every current entry
+ * of `employments[]`. An entry is current unless `isCurrent` is false, and its org is `orgId` when
+ * given, else `orgName`, as create_contact stores them.
+ */
+function currentCompanyNames(input: CompanyInput): string[] {
+  const names: string[] = [];
+  if (input.company?.trim()) names.push(input.company);
+  for (const employment of input.employments ?? []) {
+    if (employment.isCurrent === false) continue;
+    const orgId = employment.orgId?.trim();
+    const name = orgId ? getOrgById(orgId)?.name : employment.orgName?.trim();
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/** Non-archived contacts with `input.name`'s `personNameKey` currently at one of the input's current companies. */
+function listSameNameAndCompany(input: { name?: string } & CompanyInput): ContactDTO[] {
+  if (!input.name) return [];
+  const personKey = personNameKey(input.name);
+  const ids = new Set<string>();
+  for (const companyKey of new Set(currentCompanyNames(input).map(orgNameKey))) {
+    for (const id of listContactIdsByNameAndCompanyKey(personKey, companyKey)) ids.add(id);
+  }
+  if (ids.size === 0) return [];
+  return listContacts({ ids: [...ids], pageSize: ids.size }).data.filter((cand) => !isContactArchived(cand));
 }
 
 /** At most this many possible duplicates are returned; the agent can list the rest with query_contacts {name}. */
@@ -659,11 +688,11 @@ type PossibleDuplicate = { id: string; name: string; company: string | null };
  * plus any same-name contacts at the same company (`personNameKey`, so also "Fan Linxi" for
  * "Linxi Fan"). Archived contacts are left out. A name alone never merges: these are only reported.
  */
-function possibleDuplicatesFor(input: { name?: string; company?: string | null }): PossibleDuplicate[] {
-  const nameKey = exactPersonNameKey(input.name ?? "");
+function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = []): PossibleDuplicate[] {
+  const nameKey = exactPersonNameKey(name ?? "");
   if (!nameKey) return [];
   const byId = new Map<string, ContactDTO>();
-  for (const cand of listSameNameAndCompany(input)) byId.set(cand.id, cand);
+  for (const cand of sameNameAndCompany) byId.set(cand.id, cand);
   for (const cand of listContacts({ nameKey, pageSize: POSSIBLE_DUPLICATE_LIMIT }).data) {
     if (!isContactArchived(cand)) byId.set(cand.id, cand);
   }
@@ -799,7 +828,11 @@ function createContactWithResolvedEvidence(
   }
 
   // Auto-deduplication check: enrich existing contact if found
-  const existing = findMatchingExistingContact(effectiveInput);
+  // The same-name-at-the-same-company lookup runs at most once: reuse reads it, and so does the
+  // possible-duplicate list below.
+  let sameNameAndCompany: ContactDTO[] | undefined;
+  const getSameNameAndCompany = () => (sameNameAndCompany ??= listSameNameAndCompany(effectiveInput));
+  const existing = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
   if (existing) {
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     if (rest.platform && (rest.platformUserId || rest.platformHandle)) {
@@ -881,7 +914,7 @@ function createContactWithResolvedEvidence(
   }
 
   // Nothing chose an existing contact. Same-name contacts are reported, never merged into (#622).
-  const possibleDuplicates = possibleDuplicatesFor(rest);
+  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany());
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,

@@ -196,4 +196,84 @@ describe("agent create and match path flags a likely duplicate by name (#622)", 
     expect(byIdentity.possibleDuplicates).toBeUndefined();
     expect(identityKeys(other)).toEqual([]);
   });
+
+  it("lists at most 25 possible duplicates and never an archived one", async () => {
+    // 28 at the company the agent names, so the same-company part alone exceeds the cap, and 6
+    // archived ones written last, so they would come first (newest) if they were not left out.
+    const active = Array.from({ length: 28 }, () => createContact({ name: "Hoàng Văn Bình", company: "Sao Mai" }).id);
+    const archived = Array.from({ length: 6 }, () => {
+      const id = createContact({ name: "Hoang Van Binh", company: "Sao Mai" }).id;
+      archiveContact(id, "test");
+      return id;
+    });
+
+    const created = (await invokeAgentTool("create_contact", {
+      name: "Hoang Van Binh",
+      company: "Sao Mai",
+      platform: "x",
+      platformUserId: "hoangvanbinh",
+    })) as CreateResult;
+    expect(created.isExisting).toBe(false);
+    const listed = ids(created.possibleDuplicates);
+    expect(listed).toHaveLength(25);
+    expect(listed.filter((id) => archived.includes(id))).toEqual([]);
+    expect(listed.every((id) => active.includes(id))).toBe(true);
+    expect(created.message).toContain("25 existing contacts");
+
+    const claim = (await invokeAgentTool("resolve_platform_claim", {
+      platform: "x",
+      platformUserId: "someone-else",
+      name: "Hoang Van Binh",
+    })) as ClaimResult;
+    expect(ids(claim.possibleDuplicates)).toHaveLength(25);
+    expect(ids(claim.possibleDuplicates).filter((id) => archived.includes(id))).toEqual([]);
+  });
+
+  it("reads the current employer from employments[] as well as company", async () => {
+    const importedId = await imported("Lý Thu Hà", "Hải Âu Logistics");
+    const org = getContactById(importedId)?.currentEmployment?.orgId;
+    expect(org).toBeTruthy();
+
+    // A past job at the company is not a current one: no reuse, only the flag.
+    const past = (await invokeAgentTool("create_contact", {
+      name: "Ly Thu Ha",
+      employments: [{ orgName: "Hai Au Logistics", isCurrent: false }],
+      platform: "x",
+      platformUserId: "lythuha_past",
+    })) as CreateResult;
+    expect(past.isExisting).toBe(false);
+    expect(ids(past.possibleDuplicates)).toEqual([importedId]);
+    expect(identityKeys(importedId)).toEqual([]);
+    archiveContact(past.id, "test");
+
+    // A current job by orgName (current by default), or by orgId, picks the one contact.
+    const byName = (await invokeAgentTool("create_contact", {
+      name: "Ly Thu Ha",
+      employments: [{ orgName: "Hai Au Logistics", title: "COO" }],
+      platform: "x",
+      platformUserId: "lythuha",
+    })) as CreateResult;
+    expect(byName).toMatchObject({ id: importedId, isExisting: true });
+    expect(identityKeys(importedId)).toEqual(["x:lythuha"]);
+
+    const byOrgId = (await invokeAgentTool("create_contact", {
+      name: "Ly Thu Ha",
+      employments: [{ orgId: org, isCurrent: true }],
+      platform: "linkedin",
+      platformUserId: "ly-thu-ha",
+    })) as CreateResult;
+    expect(byOrgId).toMatchObject({ id: importedId, isExisting: true });
+
+    // Two of that name at the company: neither is reused nor gets the identity.
+    const second = createContact({ name: "Lý Thu Hà", company: "Hải Âu Logistics" }).id;
+    const ambiguous = (await invokeAgentTool("create_contact", {
+      name: "Ly Thu Ha",
+      employments: [{ orgName: "Hai Au Logistics" }],
+      platform: "x",
+      platformUserId: "lythuha_2",
+    })) as CreateResult;
+    expect([importedId, second]).not.toContain(ambiguous.id);
+    expect(ids(ambiguous.possibleDuplicates)).toEqual([importedId, second].sort());
+    expect(identityKeys(second)).toEqual([]);
+  });
 });
