@@ -43,12 +43,12 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | Tool | Category | Description |
 |------|----------|-------------|
 | `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim` |
-| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}` |
+| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below) |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
 | `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null), and `events[]` (at most 50, newest first: `eventId`, `name`, `startsAt`, `endsAt`, `timezone`, `phase`, `status`, `roles`) with `eventsTotal`; local_only events and roles only with `includeLocalOnly: true`; see "Events" below |
 | `get_contact_arpp` | contacts | Project a contact as ARPP with internal or public visibility |
-| `create_contact` | contacts | Create a contact (`channels[]`, `employments[]` supported); optional `provenance` for its platform identity |
+| `create_contact` | contacts | Create a contact (`channels[]`, `employments[]` supported); optional `provenance` for its platform identity. Reuses an existing contact (`isExisting: true`) matched by identity, email, or name and a current company when exactly one contact matches; otherwise a new contact may carry `possibleDuplicates` (see below) |
 | `update_contact` | contacts | Update contact fields. `channels[]` is a full replace: a channel left out of the list is deleted, so send every channel to keep (or add one with `enrich_contact`'s `email` / `phone`). `company` sets the current employer and keeps the previous one as a past employment; naming the current employer again without `title` keeps its title (`title: ""` clears it); clearing `company` ends the current employment without deleting it. An employment that ends gets `endedAt` = the time of the write, unless it already had one. `title` on its own updates only the current employment's title: a whitespace-only title is ignored, `""` clears it, and with no current employment the title is dropped (a past employment is never edited). A past employment doesn't link the contact to that org: org people counts and filters, org dedupe, simulation populations by org and company search count current employees only, and `list_org_contacts { employment: "former" }` lists the former ones. `employments[]` stays a full replace. `tags` replaces the contact's tags: an array of non-empty strings (`["gtm","cohort-4"]`, each ≤200 characters), or any string, as before. A JSON-encoded array string is stored as the array (string entries trimmed, empty ones and duplicates dropped; `"[]"` clears); entries that aren't strings are dropped, with a warning. `""` or a whitespace-only string clears the tags, with a warning. Any other string, invalid JSON or a JSON value that isn't an array, is read as `enrich_contact` reads a legacy tags value: a JSON-encoded string is unwrapped, then the string is split on commas, trimmed and deduped (`"gtm"` → `["gtm"]`, `"gtm, ops"` → `["gtm","ops"]`, `"\"gtm\""` → `["gtm"]`), with a warning; send the array form for a tag that contains a comma. Warnings come back in the optional `warnings[]`. A non-string, non-array `tags`, or an array with a non-string or empty entry, is a `VALIDATION_ERROR` naming the accepted shapes. For goal or status updates, include the workflow’s optional `runId`. A tagged goal write returns `CONFLICT` for a settled run or `NOT_FOUND` for an unknown run ID. Setting a non-null status through `update_contact` without a goal returns `VALIDATION_ERROR`. |
 | `upsert_contact_identity` | contacts | Create or update a platform identity for a contact; optional `provenance` (`self_declared` / `agent_verified` / `inferred`). Account values are checked per platform; see "Identity values" below |
 | `remove_contact_identity` | contacts | Remove one identity from a contact (`contactId` + `identityId`). Releases its claim and drops it from every lookup; see "Removing an identity" below |
@@ -249,6 +249,26 @@ each row: a row that repeats an earlier row's identity or email matches that row
 `contactId: "row:<n>"`, where a real run reports the ID of the contact row `<n>` created. A conflict
 is skipped, not failed, so it doesn't change the exit code; read `conflicts`. Merging the duplicates
 a conflict names is left to the merge flow (`reconcile --merge`, or the dedupe panel).
+**Possible duplicates on the agent path** (#622). A contact imported with a name but no platform
+identity is invisible to identity lookups, so the agent path also compares names, the way
+`query_contacts.name` and the import's `possible_duplicate` do:
+
+- `create_contact` reuses an existing contact when its platform identity, its email, or its name
+  and one of its current companies (folded the same way) pick exactly one non-archived contact.
+  Two or more contacts of that name at the company are ambiguous: none is reused and the identity
+  is attached to none of them.
+- When nothing picks a contact, a new one is created. If non-archived contacts already have the
+  same name (or the same name at that company), the result adds `possibleDuplicates:
+  [{id, name, company}]` (at most 25, `query_contacts {name}` lists them all) and the `message`
+  names them. A name alone never merges: check them with `get_contact`, and merge with
+  `merge_contacts` if one is the same person.
+- `resolve_platform_claim` takes an optional `name`. When the account is unclaimed, the result is
+  `{claimed:false, possibleDuplicates:[…]}` with the same list, so an agent can pick the contact
+  and attach the identity with `upsert_contact_identity` before it creates anything. A claimed
+  account returns its claimant as before, with no list.
+
+Both fields are left out when there is nothing to report.
+
 Outside a Network Snowball run, `create_contact` commits the contact, its identity and its fields in
 one transaction, so a failure after the insert leaves nothing behind.
 
