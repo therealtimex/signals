@@ -158,8 +158,9 @@ export type DispatchTaskStatus = "in_progress" | "done";
  * only forward: `todo` → `in_progress`, or `todo`/`in_progress` → `done`. It runs under
  * `withGoalWriteRun`, so once settlement has blocked the task, or the run failed or reported a
  * refusal, the write is refused; and the update itself is conditional on the task still being open,
- * so a task already `done` or `blocked` is never reopened or flipped. Repeating the same status is a
- * no-op (`changed: false`), so a retry is safe.
+ * so a task already `done` or `blocked` is never reopened or flipped. A task no longer linked to the
+ * dispatch's contact is refused. Repeating the same status is a no-op (`changed: false`), so a retry
+ * is safe.
  */
 export function updateGoalTacticDispatchTask(input: {
   runId: string;
@@ -194,6 +195,14 @@ export function updateGoalTacticDispatchTask(input: {
       .run();
     const task = getTaskById(record.taskId);
     if (!task) throw new AgentToolError("NOT_FOUND", `Task not found: ${input.taskId}`);
+    // Checked before the idempotent-retry branch: a task moved to another contact is no longer this
+    // dispatch's task, even when it already has the requested status.
+    if (task.relatedContactId !== record.contactId) {
+      throw new AgentToolError(
+        "CONFLICT",
+        `Task ${task.id} is no longer linked to the dispatch's contact ${record.contactId}; a run cannot update it.`,
+      );
+    }
     if (result.changes === 0 && task.status !== input.status) {
       throw new AgentToolError(
         "CONFLICT",

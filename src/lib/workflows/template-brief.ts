@@ -53,7 +53,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   nurture: "Nurture",
 };
 
-const TOOLS_BY_TYPE: Record<string, string[]> = {
+/** Per-category tool hints printed in the brief's "invoke tools (…)" line. */
+export const TOOLS_BY_TYPE: Record<string, string[]> = {
   prospecting: ["query_contacts", "enrich_contact", "create_task"],
   enrichment: ["query_contacts", "enrich_contact"],
   pruning: ["query_contacts", "find_duplicate_contacts", "merge_contacts", "create_task"],
@@ -86,7 +87,7 @@ const TOOLS_BY_TYPE: Record<string, string[]> = {
  * A composed workflow prints its category tools *and* these; otherwise requirement 8 would list a
  * CRM-only tool set while the contract below it calls for the whole writing pipeline.
  */
-const WRITING_COMPOSITION_TOOLS = [
+export const WRITING_COMPOSITION_TOOLS = [
   "get_writing_context",
   "get_content",
   "list_voice_profiles",

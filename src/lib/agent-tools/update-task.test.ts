@@ -138,6 +138,46 @@ describe("update_task (#614)", () => {
     expect(getTaskById(task.id)).toMatchObject({ status: "blocked", completedAt: null });
   });
 
+  it("refuses a late write after a completed run reported refused_no_draft", async () => {
+    const { task, run } = dispatch();
+    await handleCompleteWorkflowRun({
+      runId: run.id,
+      status: "completed",
+      summary: "every intent refused",
+      result: { writingOutcome: "refused_no_draft" },
+    });
+    expect(getTaskById(task.id)?.status).toBe("blocked");
+
+    await expect(
+      invokeAgentTool("update_task", { taskId: task.id, runId: run.id, status: "done" }),
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("has settled") });
+    expect(getTaskById(task.id)).toMatchObject({ status: "blocked", completedAt: null });
+  });
+
+  it("refuses a failed run even after its blocked task was reopened by hand", async () => {
+    // The task is open again, so only the run check (not the conditional update) can refuse.
+    const { task, run } = dispatch();
+    await handleCompleteWorkflowRun({ runId: run.id, status: "failed", errors: ["browser lost"] });
+    expect(getTaskById(task.id)?.status).toBe("blocked");
+    updateTask(task.id, { status: "todo" });
+
+    await expect(
+      invokeAgentTool("update_task", { taskId: task.id, runId: run.id, status: "done" }),
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("has settled") });
+    expect(getTaskById(task.id)).toMatchObject({ status: "todo", completedAt: null });
+  });
+
+  it("refuses a task moved to another contact, even at the requested status", async () => {
+    const { task, run } = dispatch("Ada Example");
+    const other = createContact({ name: "Grace Other" });
+    updateTask(task.id, { relatedContactId: other.id, status: "done" });
+
+    await expect(
+      invokeAgentTool("update_task", { taskId: task.id, runId: run.id, status: "done" }),
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("no longer linked") });
+    expect(getTaskById(task.id)).toMatchObject({ status: "done", relatedContactId: other.id });
+  });
+
   it("does not flip a task blocked by hand", async () => {
     const { task, run } = dispatch();
     updateTask(task.id, { status: "blocked" });

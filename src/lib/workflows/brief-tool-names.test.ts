@@ -15,7 +15,13 @@ import { seedTemplates } from "@/lib/db/seed-templates";
 import { eq } from "drizzle-orm";
 import { generateGoalTactic } from "@/lib/personas/goal-tactics";
 import { RELATIONSHIP_GOAL_ENUM } from "@/lib/relationship-goals";
-import { buildAgentWorkflowBrief } from "@/lib/workflows/template-brief";
+import {
+  TOOLS_BY_TYPE,
+  WRITING_COMPOSITION_TOOLS,
+  buildAgentWorkflowBrief,
+} from "@/lib/workflows/template-brief";
+import { CONTACT_WEB_RESEARCH_TOOLS } from "@/lib/workflows/contact-web-research";
+import { NETWORK_SNOWBALL_TOOLS } from "@/lib/workflows/network-snowball";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import type { ContactWebResearchPreparedTarget } from "@/lib/workflows/contact-web-research-target";
 import { resetCoreTables } from "@/test/db";
@@ -59,6 +65,19 @@ function collectToolMentions(text: string): string[] {
   }
   for (const m of unescaped.matchAll(new RegExp(String.raw`\x60(${SNAKE})\x60`, "g"))) {
     found.push(m[1]!);
+  }
+  // The rendered tool hint: "invoke tools (a, b, c) via POST …". Every entry is a tool.
+  for (const m of unescaped.matchAll(/\binvoke tools \(([^)]*)\)/g)) {
+    found.push(...m[1]!.split(",").map((name) => name.trim()).filter(Boolean));
+  }
+  // Step sequences: "1. get_contact → 2. get_contact_arpp (…) → 3. RTX Browser triage → …". A step
+  // that starts with a snake-case word names a tool; a prose step does not.
+  for (const line of unescaped.split("\n")) {
+    if (!line.includes("→")) continue;
+    for (const step of line.split("→")) {
+      const head = new RegExp(String.raw`^\s*(?:\d+\.\s*)?\x60?(${SNAKE})\b`).exec(step);
+      if (head) found.push(head[1]!);
+    }
   }
   return found;
 }
@@ -171,6 +190,15 @@ describe("workflow briefs name only tools and values that exist (#614)", () => {
     ]);
     expect(collectToolMentions("Call query_contacts({ a: 1 })")).toContain("query_contacts");
     expect(collectToolMentions("Use \x60search_web\x60 to find")).toContain("search_web");
+    expect(collectToolMentions("8. For single-record edits, invoke tools (query_contacts, create_task) via POST")).toEqual([
+      "query_contacts",
+      "create_task",
+    ]);
+    expect(
+      collectToolMentions("1. get_contact → 2. get_contact_arpp (visibility: internal) → 3. RTX Browser triage → 4. enrich_contact with gaps"),
+    ).toEqual(["get_contact", "get_contact_arpp", "enrich_contact"]);
+    // Values in prose lists are not tools.
+    expect(collectToolMentions("status (todo, in_progress) and goals follow_back, partnership; writingOutcome refused_no_draft")).toEqual([]);
     expect(collectInteractionTypes('{ \\"interactionType\\": \\"linkedin_comment\\" }')).toEqual(["linkedin_comment"]);
     expect(collectInteractionTypes('log_interaction({ interactionType: "connection_accepted" })')).toEqual([
       "connection_accepted",
@@ -178,6 +206,9 @@ describe("workflow briefs name only tools and values that exist (#614)", () => {
   });
 
   it("names only registered agent tools", () => {
+    // The list forms the collector parses are really present in the briefs.
+    expect(texts.filter(({ text }) => /\binvoke tools \(/.test(text)).length).toBeGreaterThan(20);
+    expect(texts.some(({ text }) => /\b[a-z]+_[a-z_]+ → /.test(text))).toBe(true);
     const unknown = new Map<string, Set<string>>();
     for (const { label, text } of texts) {
       for (const tool of collectToolMentions(text)) {
@@ -188,6 +219,20 @@ describe("workflow briefs name only tools and values that exist (#614)", () => {
       }
     }
     expect(Object.fromEntries([...unknown].map(([tool, where]) => [tool, [...where].sort()]))).toEqual({});
+  });
+
+  it("lists only registered tools in every tool hint the briefs print", () => {
+    // The source lists, whole: an entry is caught even when no seeded template renders it.
+    const lists: Record<string, readonly string[]> = {
+      ...Object.fromEntries(Object.entries(TOOLS_BY_TYPE).map(([type, tools]) => [`TOOLS_BY_TYPE.${type}`, tools])),
+      WRITING_COMPOSITION_TOOLS,
+      CONTACT_WEB_RESEARCH_TOOLS,
+      NETWORK_SNOWBALL_TOOLS,
+    };
+    const unknown = Object.entries(lists).flatMap(([list, tools]) =>
+      tools.filter((tool) => !(tool in AGENT_TOOLS)).map((tool) => `${list}: ${tool}`),
+    );
+    expect(unknown).toEqual([]);
   });
 
   it("logs only interaction types that log_interaction accepts", () => {
