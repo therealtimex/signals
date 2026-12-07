@@ -95,11 +95,11 @@ describe("connection writes (#617)", () => {
     expect(findOwnerConnection(contact.id)).not.toBeNull();
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] }))
       .toEqual([expect.objectContaining({ srcId: max, dstId: min })]);
+    expect(deriveRelationship(contact.id, owner.id)).toEqual({ label: "Connected", edgeType: "connected_to" });
     upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min, edgeType: "follows" });
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["follows"] })).toHaveLength(0);
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to", "follows"] }))
       .toEqual([expect.objectContaining({ edgeType: "connected_to" })]);
-    expect(deriveRelationship(contact.id, owner.id)).toEqual({ label: "Connected", edgeType: "connected_to" });
   });
 
   it("cannot achieve a goal through upsert_edge, even with a spoofed import source and settled run", async () => {
