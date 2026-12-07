@@ -7,6 +7,8 @@ import { queryGraphEdges, upsertGraphEdge } from "@/lib/db/queries/graph";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
 import { resetCoreTables } from "@/test/db";
+import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { deriveRelationship } from "@/lib/db/queries/contact-explore";
 
 beforeEach(() => resetCoreTables());
 
@@ -51,6 +53,62 @@ describe("connection writes (#617)", () => {
       edgeType: "connected_to", scope: "local_only", source: "agent" });
     expect(findOwnerConnection(contact.id)).toEqual({ source: "agent" });
     expect(db.select().from(graphEdges).get()).toMatchObject({ srcId: max, dstId: min, scope: "local_only" });
+    expect(deriveRelationship(contact.id, min === contact.id ? max : min)).toBeNull();
+  });
+
+  it("canonicalizes non-owner pairs and preserves directed follows and their origin", async () => {
+    const a = createContact({ name: "A" });
+    const b = createContact({ name: "B" });
+    const [min, max] = [a.id, b.id].sort();
+    for (const [srcId, dstId] of [[max, min], [min, max]]) {
+      await invokeAgentTool("upsert_edge", { srcType: "contact", srcId, dstType: "contact", dstId, edgeType: "connected_to", weight: 0.8 });
+    }
+    expect(queryGraphEdges({ edgeTypes: ["connected_to"] })).toEqual([
+      expect.objectContaining({ srcId: min, dstId: max, weight: 0.8 }),
+    ]);
+    await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+      edgeType: "follows", source: "sync:linkedin" });
+    expect(queryGraphEdges({ edgeTypes: ["follows"] })).toEqual([
+      expect.objectContaining({ srcId: max, dstId: min, source: "agent:upsert_edge" }),
+    ]);
+  });
+
+  it("does not widen a legacy private edge when a canonical write omits scope", async () => {
+    const { min, max } = pair();
+    upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+      edgeType: "connected_to", scope: "local_only" });
+    await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: min, dstType: "contact", dstId: max, edgeType: "connected_to" });
+    expect(queryGraphEdges({ edgeTypes: ["connected_to"] })).toHaveLength(0);
+    expect(queryGraphEdges({ srcId: min, dstId: max, includeLocalOnly: true })).toEqual([
+      expect.objectContaining({ scope: "local_only" }),
+    ]);
+  });
+
+  it("reads a legacy shared reverse edge in preflight and contact Explore", () => {
+    const { owner, contact, min, max } = pair();
+    upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+      edgeType: "connected_to", source: "agent" });
+    expect(findOwnerConnection(contact.id)).not.toBeNull();
+    expect(deriveRelationship(contact.id, owner.id)).toEqual({ label: "Connected", edgeType: "connected_to" });
+  });
+
+  it("cannot achieve a goal through upsert_edge, even with a spoofed import source and settled run", async () => {
+    const { contact, min, max } = pair();
+    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "manual" });
+    await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+      edgeType: "connected_to", source: "import:linkedin_csv", runId: run.id });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+    expect(findOwnerConnection(contact.id)).toEqual({ source: "agent:upsert_edge" });
+  });
+
+  it("refuses an import goal write from a settled run before enrichment or edge writes", async () => {
+    const { contact } = pair();
+    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "manual" });
+    await expect(invokeAgentTool("enrich_contact", {
+      contactId: contact.id, linkedinConnection: true, runId: run.id, company: "Must not be stored",
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(getContactById(contact.id)).toMatchObject({ company: null, relationshipGoalStatus: "not_started" });
+    expect(queryGraphEdges({ edgeTypes: ["connected_to"], includeLocalOnly: true })).toHaveLength(0);
   });
 
   it("gives the CLI import signal the same edge and goal effects as the dashboard import", async () => {

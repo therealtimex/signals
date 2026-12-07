@@ -13,17 +13,31 @@ func TestLinkedInConnectionsImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := readContactCSV(path, 10, io.Discard)
-	if err != nil { t.Fatal(err) }
-	if len(rows) != 1 { t.Fatalf("got %d rows; want one LinkedIn connection", len(rows)) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows; want one LinkedIn connection", len(rows))
+	}
 	f := newFakeSignals(t)
 	for i := 0; i < 2; i++ {
 		summary := newSummary()
-		if err := importContactChunkWithInvoker(rows, true, false, &summary, f.invoke); err != nil { t.Fatal(err) }
-		if summary.Failed != 0 { t.Fatalf("import failed: %+v", summary) }
+		if err := importContactChunkWithInvoker(rows, true, false, &summary, f.invoke); err != nil {
+			t.Fatal(err)
+		}
+		if summary.Failed != 0 {
+			t.Fatalf("import failed: %+v", summary)
+		}
 	}
-	if len(f.creates) != 1 { t.Fatalf("rerun created duplicates: %d", len(f.creates)) }
-	if len(f.enriches) != 2 { t.Fatalf("got %d enriches; want connection signal on create and match", len(f.enriches)) }
+	if len(f.creates) != 1 {
+		t.Fatalf("rerun created duplicates: %d", len(f.creates))
+	}
+	if len(f.enriches) != 2 {
+		t.Fatalf("got %d enriches; want connection signal on create and match", len(f.enriches))
+	}
 	for _, input := range f.enriches {
-		if input["linkedinConnection"] != true { t.Fatalf("missing connection import signal: %#v", input) }
+		if input["linkedinConnection"] != true {
+			t.Fatalf("missing connection import signal: %#v", input)
+		}
 	}
 }
