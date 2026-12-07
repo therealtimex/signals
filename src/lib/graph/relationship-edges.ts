@@ -58,12 +58,15 @@ export function projectContactFollowsOwner(
 export function upsertContactConnection(
   firstId: string,
   secondId: string,
-  options: Omit<UpsertGraphEdgeInput, "srcType" | "srcId" | "dstType" | "dstId" | "edgeType"> = {},
+  options: Omit<UpsertGraphEdgeInput, "srcType" | "srcId" | "dstType" | "dstId" | "edgeType">
+    & { preservePrivate?: boolean } = {},
 ) {
+  const { preservePrivate = false, ...edgeOptions } = options;
   const [srcId, dstId] = firstId < secondId ? [firstId, secondId] : [secondId, firstId];
   // Old rows may point the other way. A scope-less retry must not make that private
-  // relationship visible by inserting a new, shared canonical row.
-  const privateEdge = options.scope === undefined && db.select({ id: graphEdges.id })
+  // relationship visible. Imports/sync also keep the existing private row in place.
+  const privateEdge = edgeOptions.scope === undefined || preservePrivate
+    ? db.select({ srcId: graphEdges.srcId, dstId: graphEdges.dstId })
     .from(graphEdges).where(and(
       eq(graphEdges.edgeType, "connected_to"),
       eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "contact"),
@@ -72,15 +75,18 @@ export function upsertContactConnection(
         and(eq(graphEdges.srcId, srcId), eq(graphEdges.dstId, dstId)),
         and(eq(graphEdges.srcId, dstId), eq(graphEdges.dstId, srcId)),
       ),
-    )).get();
+    )).get()
+    : undefined;
+  const keptPrivateRow = preservePrivate ? privateEdge : undefined;
   return upsertGraphEdge({
-    ...options,
-    srcType: "contact", srcId, dstType: "contact", dstId, edgeType: "connected_to",
-    scope: options.scope ?? (privateEdge ? "local_only" : undefined),
+    ...edgeOptions,
+    srcType: "contact", srcId: keptPrivateRow?.srcId ?? srcId,
+    dstType: "contact", dstId: keptPrivateRow?.dstId ?? dstId, edgeType: "connected_to",
+    scope: privateEdge ? "local_only" : edgeOptions.scope,
   });
 }
 
-/** First-degree import/sync signal: canonical connection and connect-goal achievement. */
+/** First-degree import/sync signal: default shared, retain private pairs, achieve connect goal. */
 export function projectOwnerConnectedTo(
   contactId: string,
   source: AudienceEdgeSource,
@@ -93,7 +99,7 @@ export function projectOwnerConnectedTo(
   // `connect` goal (#593), in the same transaction as the edge. A caller already inside one
   // (better-sqlite3 can't nest BEGIN) gets both writes in its own.
   const write = () => {
-    const edge = upsertContactConnection(ownerId, contactId, { scope, source });
+    const edge = upsertContactConnection(ownerId, contactId, { scope, source, preservePrivate: true });
     markConnectGoalAchieved(contactId);
     return edge;
   };

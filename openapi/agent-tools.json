@@ -968,7 +968,7 @@
                           },
                           "linkedinConnection": {
                             "type": "boolean",
-                            "description": "An actual LinkedIn Connections CSV import signal. With a configured owner, writes a canonical shared connected_to edge and achieves a connect goal atomically. Does not imply follows. Omit for ordinary profile enrichment."
+                            "description": "An actual LinkedIn Connections CSV import signal. With a configured owner, creates a shared connected_to for a new connection or keeps an existing private connection private, including a reverse row, and achieves a connect goal atomically. Does not imply follows. Omit for ordinary profile enrichment."
                           },
                           "runId": {
                             "type": "string",
