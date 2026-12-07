@@ -65,7 +65,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `dispatch_follow_on_workflow` | workflows | Cascade a completed parent run into a configured follow-on workflow |
 | `complete_workflow_run` | workflows | Persist terminal status and structured results, then dispatch configured or conditional cascades. Optional `result.writingOutcome: "refused_no_draft"` reports that every writing intent was explicitly refused by the writing contract or Personality and no proposal or draft was produced; include the refusal reason in `errors` or `summary`. On a goal-tactic dispatch, that signal settles the open task and conditionally restores the goal even with `status: "completed"`; the run status stays completed. Omit the signal if any proposal or draft was produced, or there was no explicit refusal. Zero drafts or refusal prose alone do not trigger settlement |
 | `record_workflow_run_contacts` | workflows | Validate a workflow run/template pair and idempotently add existing contact IDs to the run's durable cohort |
-| `query_content` | content | List content items; optional `contactId` filters existing content by contact |
+| `query_content` | content | List content items; optional `contactId` filters existing content by contact (surrounding whitespace is trimmed; whitespace-only IDs return `VALIDATION_ERROR`) |
 | `get_content` | content | Read one content item with an untruncated body and durable privacy redaction |
 | `create_content_draft` | content | Idempotently create one platform-native writing draft with ordered units |
 | `update_content_draft` | content | Revise an editable writing draft with optional optimistic concurrency |
