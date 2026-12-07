@@ -28,7 +28,8 @@ export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const
 
 /**
  * Goal links (#565). Relationships only: neither edge moves `currentValue`, which changes only
- * through direct writes such as the dashboard’s Add Progress control and `upsert_goal`. Template links are informational.
+ * through direct writes. Add Progress adds the entered increment to the current value;
+ * `upsert_goal.currentValue` replaces it with the new absolute total. Template links are informational.
  *
  * - `targets` goal → niche: the cohort the goal is about. The spec catalogues `targets` for
  *   launch|variant sources; #565 widens it to goals. A goal targets at most one niche.

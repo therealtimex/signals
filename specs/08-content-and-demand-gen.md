@@ -878,7 +878,7 @@ export const goalProgress = sqliteTable("goal_progress", {
 
 ### 6.4 Historical proposal for automatic progress
 
-Template links in the shipped app are informational. Record progress with the dashboard’s **Add Progress** control or `upsert_goal`. The automatic-update pseudocode below describes an unshipped design. Its proposed integration point was at the end of `executeAgentLoop()` in `src/lib/agents/run-agent-workflow.ts`:
+Template links in the shipped app are informational. Enter the change (the increment) with the dashboard’s **Add Progress** control, or write the new absolute total with `upsert_goal.currentValue`. The automatic-update pseudocode below describes an unshipped design. Its proposed integration point was at the end of `executeAgentLoop()` in `src/lib/agents/run-agent-workflow.ts`:
 
 ```ts
 // After updating the run as completed (line ~796-804):
@@ -1003,7 +1003,7 @@ createGoalWorkflow(data): GoalWorkflow
 listGoalWorkflows(opts?): GoalWorkflow[]
 deleteGoalWorkflow(id): boolean
 
-// Auto-progress integration
+// Historical proposal (§6.4): no production caller in the shipped app
 updateGoalProgressFromWorkflow(templateId, runId, workflowType, resultData): void
 computeGoalDelta(goal, workflowType, resultData): number
 ```
@@ -1489,7 +1489,7 @@ src/lib/agents/tools/
 ```
 src/lib/db/queries/
   media.ts                     — MediaAsset CRUD (create, get, list, delete, link/unlink)
-  goals.ts                     — Goal + GoalProgress + GoalWorkflow CRUD + auto-progress computation
+  goals.ts                     — Goal + GoalProgress + GoalWorkflow CRUD; legacy progress helper has no production caller (§6.4)
 ```
 
 ### 9.4 API Routes
@@ -1607,13 +1607,13 @@ src/app/dashboard/goals/
 **Modified files:**
 - `src/lib/db/schema.ts` — add `goals`, `goalWorkflows`, `goalProgress` tables
 - `src/lib/db/types.ts` — add Goal types
-- `src/lib/agents/run-agent-workflow.ts` — add goal progress update at end of `executeAgentLoop()`
+- Historical proposal (§6.4): `src/lib/agents/run-agent-workflow.ts` would add a goal progress update at the end of `executeAgentLoop()`; this integration never shipped
 
 **Deliverables:**
 - Goals CRUD with progress tracking
 - Goal dashboard UI with progress bars and trend charts
 - Goal-workflow linking
-- Auto-progress updates from workflow completions
+- Historical proposal (§6.4), never shipped: auto-progress updates from workflow completions
 
 ### Phase 6E — User Templates + New Workflow Types
 

@@ -296,14 +296,14 @@ signals-pp-cli agent-tools invoke --agent \
 .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_goal","input":{"name":"Book 10 meetings from HackwithBay 4.0","goalType":"pipeline_progression","targetValue":10,"unit":"meetings","nicheId":"<niche id>"}}'
 
-# Record progress yourself when a meeting is booked:
+# Record the absolute total: three meetings booked so far:
 .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_goal","input":{"id":"<goal id>","currentValue":3}}'
 ```
 
-- Progress is what you write in `currentValue`, like the dashboard's **Add Progress** control. The niche link (`targets`) and launch links (`contributes_to`, via `launchId`) are relationships only: they never count meetings or members for you.
+- `upsert_goal.currentValue` replaces the stored value with the new absolute total. The dashboard's **Add Progress** control adds the entered increment instead: from 2 meetings to 3, enter 1 there or send `currentValue: 3` here. The niche link (`targets`) and launch links (`contributes_to`, via `launchId`) are relationships only: they never count meetings or members for you.
 - Without `id`, an open goal with the same `name` (ignoring case and outer spaces) and `goalType` is updated, so retrying is safe. Check `created` / `matchedBy`, and read `note` when several goals matched.
-- Fields you leave out keep their values. A `currentValue` you write never changes `status`, even at the target; send `status: "achieved"`. Workflow template links are informational. Record measured progress with the dashboard’s **Add Progress** control or by setting `currentValue` with `upsert_goal`.
+- Fields you leave out keep their values. A `currentValue` you write never changes `status`, even at the target; send `status: "achieved"`. Workflow template links are informational. Enter the measured increment with **Add Progress**, or write the new absolute total with `upsert_goal.currentValue`.
 - Read back with `query_goals` (`progressPct`, `nicheIds`, `launchIds`) or `query_analytics` (`goals`).
 
 ### Research → CRM (with RTX browser)

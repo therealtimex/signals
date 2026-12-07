@@ -113,13 +113,13 @@ The detail page has three sections:
 ### Progress Tracker
 - **Current value** — How much you've achieved so far
 - **Progress bar** — Visual percentage
-- **Manual adjustment** — Add progress manually with a +/- input and "Add Progress" button
+- **Manual adjustment** — Enter the change (the increment) in the number field, then click **Add Progress**
 
 ### Progress Over Time
-The chart shows saved progress snapshots from the last 30 days. The dashboard’s **Add Progress** control and `upsert_goal` update the current value without creating snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
+The chart shows saved progress snapshots from the last 30 days. **Add Progress** adds the entered increment to the current value; `upsert_goal.currentValue` replaces it with the new absolute total. Neither creates snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
 
 ### Linked Workflows
-Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes and record the measured value with the dashboard’s **Add Progress** control or `upsert_goal.currentValue`. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
+Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes: enter the change (the increment) with **Add Progress**, or write the new absolute total with `upsert_goal.currentValue`. For example, from 40 leads to 45, enter 5 with **Add Progress** or set `currentValue` to 45. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
 
 ### Editing and Managing Goals
 
@@ -136,7 +136,7 @@ Here's how a founder would use goals and analytics together:
 2. **Link workflows** — Attach RTX Agent Flows or migrated search templates
 3. **Run agents in RTX** — Weekly prospecting via terminal agents + agent-tools
 4. **Monitor analytics** — Check the Overview tab for contact growth, Agents tab for run history
-5. **Check goal progress** — Count the new leads and record the updated total
+5. **Check goal progress** — Enter the newly counted leads with **Add Progress**, or write the updated absolute total with `upsert_goal.currentValue`
 6. **Adjust** — If you're behind pace, increase RTX agent frequency or add more flows. If you're ahead, redirect effort to enrichment or content.
 
 The goal becomes the organizing principle. Instead of randomly running agents, every run serves a measurable target.

@@ -122,7 +122,7 @@ Edge multiplicity rule unchanged: one edge per `(edge_type, src, dst)`; repeated
 `contributes_to` edge (`launchId`); `upsert_edge` can write both too, but refuses a goal → niche
 `targets` edge when the goal already targets another niche (`CONFLICT`). Neither edge moves goal
 progress yet: the `delta_rule` evaluation of `contributes_to` was never implemented, and goal
-progress is recorded through direct `currentValue` writes. Changing `currentValue` never changes
+progress is recorded through direct `currentValue` writes: **Add Progress** adds the entered increment, while `upsert_goal.currentValue` replaces the value with the new absolute total. Changing `currentValue` never changes
 `status`; ask the agent to set `status: "achieved"` explicitly with `upsert_goal`. Workflow template links are informational.
 
 ---
@@ -597,7 +597,7 @@ Current direct readers on `main` (audit 2026-08-14):
 | Reader | What it reads | Port target |
 |---|---|---|
 | `src/lib/db/queries/analytics.ts` | engagement trends, inbound/outbound by week, top engaged contacts | same functions over `interactions` |
-| `src/lib/db/queries/goals.ts` (auto-progress metric) | engagement counts per goal window / workflow run | `interactions` (needs `workflow_run_id`) |
+| `src/lib/db/queries/goals.ts` (historical auto-progress proposal; no production caller) | proposed engagement counts per goal window / workflow run | `interactions` (needs `workflow_run_id`) |
 | `src/lib/db/queries/engagements.ts` | list by content post; dedup lookup; record | reads → `interactions` (needs `content_post_id`); `record` + dedup lookup **stay** (write path) |
 | `src/app/dashboard/content/[id]/page.tsx` | per-post engagement list | via ported query |
 | `src/app/dashboard/goals/goal-dialog.tsx`, `workflows/activate-dialog.tsx` | engagement-derived counts via API | via ported queries |
