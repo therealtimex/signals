@@ -491,10 +491,10 @@ event and launch links go with it. `eventId` links one event the same way `niche
   whether a call creates depends on the goals already stored.
 - **Validation** (this tool): `targetValue` is a positive integer, `currentValue` an integer ≥ 0,
   `unit` non-blank. A past `deadline` is allowed. The dashboard's forms check `targetValue` and
-  `unit` the same way, but its edit route (`PUT /api/goals/:id`, behind the manual ±) accepts any
+  `unit` the same way, but its edit route (`PUT /api/goals/:id`, used by **Add Progress**) accepts any
   integer `currentValue`, negatives included, so a goal edited there can hold a value this tool
   would reject.
-- **Progress.** `currentValue` is the same mover as the dashboard's manual ±. Like the dashboard,
+- **Progress.** `currentValue` is the same mover as the dashboard's **Add Progress** control. Like the dashboard,
   it never changes `status`: reaching `targetValue` leaves an active goal active and writes no
   progress snapshot. Workflow template links are informational. Completing a linked run leaves the goal
   value and status unchanged. Send `status: "achieved"` to mark it achieved yourself.

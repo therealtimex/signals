@@ -116,10 +116,10 @@ The detail page has three sections:
 - **Manual adjustment** — Add progress manually with a +/- input and "Add Progress" button
 
 ### Progress Over Time
-The chart shows saved progress snapshots from the last 30 days. The dashboard’s ± controls and `upsert_goal` update the current value without creating snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
+The chart shows saved progress snapshots from the last 30 days. The dashboard’s **Add Progress** control and `upsert_goal` update the current value without creating snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
 
 ### Linked Workflows
-Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes and record the measured value with the dashboard’s ± controls or `upsert_goal.currentValue`. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
+Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes and record the measured value with the dashboard’s **Add Progress** control or `upsert_goal.currentValue`. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
 
 ### Editing and Managing Goals
 

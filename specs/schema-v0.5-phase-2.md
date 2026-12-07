@@ -122,7 +122,8 @@ Edge multiplicity rule unchanged: one edge per `(edge_type, src, dst)`; repeated
 `contributes_to` edge (`launchId`); `upsert_edge` can write both too, but refuses a goal → niche
 `targets` edge when the goal already targets another niche (`CONFLICT`). Neither edge moves goal
 progress yet: the `delta_rule` evaluation of `contributes_to` was never implemented, and goal
-progress is recorded through direct `currentValue` writes. Workflow template links are informational.
+progress is recorded through direct `currentValue` writes. Changing `currentValue` never changes
+`status`; ask the agent to set `status: "achieved"` explicitly with `upsert_goal`. Workflow template links are informational.
 
 ---
 
