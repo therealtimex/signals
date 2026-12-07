@@ -106,6 +106,15 @@ describe("relationship-edges", () => {
     expect(db.select().from(graphEdges).all()).toHaveLength(0);
   });
 
+  it("keeps an explicit private scope on the canonical import/sync writer", () => {
+    seedOwner();
+    const contact = createContact({ name: "Private connection" });
+    projectOwnerConnectedTo(contact.id, "sync:linkedin", "local_only");
+    expect(db.select().from(graphEdges).get()).toMatchObject({
+      edgeType: "connected_to", source: "sync:linkedin", scope: "local_only",
+    });
+  });
+
   it("projectXArchiveRelationships maps follower and following flags", () => {
     const owner = seedOwner();
     const followerOnly = createContact({ name: "Follower only" });

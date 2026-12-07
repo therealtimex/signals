@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { graphEdges } from "@/lib/db/schema";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
@@ -113,7 +113,8 @@ describe("connection writes (#617)", () => {
 
   it("gives the CLI import signal the same edge and goal effects as the dashboard import", async () => {
     const { contact, min, max } = pair();
-    await invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true });
+    const run = createWorkflowRun({ workflowType: "import", status: "running", trigger: "manual" });
+    await invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true, runId: run.id });
     expect(queryGraphEdges({ srcId: min, dstId: max })).toEqual([
       expect.objectContaining({ edgeType: "connected_to", source: "import:linkedin_csv", scope: "shared" }),
     ]);
@@ -123,5 +124,25 @@ describe("connection writes (#617)", () => {
     expect(result.errors).toHaveLength(0);
     expect(db.select().from(graphEdges).all().filter(e => e.edgeType === "connected_to"))
       .toHaveLength(2);
+  });
+
+  it("rolls enrichment and goal changes back when the import edge cannot be stored", async () => {
+    const { contact } = pair();
+    sqlite.exec("CREATE TEMP TRIGGER reject_connection BEFORE INSERT ON graph_edges WHEN NEW.edge_type = 'connected_to' BEGIN SELECT RAISE(ABORT, 'test rejects connection'); END");
+    try {
+      await expect(invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true, company: "Must roll back" }))
+        .rejects.toThrow("test rejects connection");
+      expect(getContactById(contact.id)).toMatchObject({ company: null, relationshipGoalStatus: "not_started" });
+    } finally {
+      sqlite.exec("DROP TRIGGER reject_connection");
+    }
+  });
+
+  it("reports no projection without an owner and leaves the goal unchanged", async () => {
+    const contact = createContact({ name: "No owner", relationshipGoal: "connect" });
+    await expect(invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true }))
+      .resolves.toMatchObject({ connectionProjected: false });
+    expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+    expect(queryGraphEdges({ edgeTypes: ["connected_to"] })).toHaveLength(0);
   });
 });

@@ -1,7 +1,9 @@
 import { db, sqlite } from "@/lib/db/client";
+import { and, eq, or } from "drizzle-orm";
+import { graphEdges } from "@/lib/db/schema";
 import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
-import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { upsertGraphEdge, type UpsertGraphEdgeInput } from "@/lib/db/queries/graph";
 
 /** Pipeline source tags for audience graph edges (surgical delete / re-sync). */
 export type AudienceEdgeSource =
@@ -52,34 +54,50 @@ export function projectContactFollowsOwner(
   });
 }
 
-/** First-degree connection (`connected_to`, canonical min-id → max-id). */
+/** Symmetric contact connection. This writes evidence only; it never changes a goal. */
+export function upsertContactConnection(
+  firstId: string,
+  secondId: string,
+  options: Omit<UpsertGraphEdgeInput, "srcType" | "srcId" | "dstType" | "dstId" | "edgeType"> = {},
+) {
+  const [srcId, dstId] = firstId < secondId ? [firstId, secondId] : [secondId, firstId];
+  // Old rows may point the other way. A scope-less retry must not make that private
+  // relationship visible by inserting a new, shared canonical row.
+  const privateEdge = options.scope === undefined && db.select({ id: graphEdges.id })
+    .from(graphEdges).where(and(
+      eq(graphEdges.edgeType, "connected_to"),
+      eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "contact"),
+      eq(graphEdges.scope, "local_only"),
+      or(
+        and(eq(graphEdges.srcId, srcId), eq(graphEdges.dstId, dstId)),
+        and(eq(graphEdges.srcId, dstId), eq(graphEdges.dstId, srcId)),
+      ),
+    )).get();
+  return upsertGraphEdge({
+    ...options,
+    srcType: "contact", srcId, dstType: "contact", dstId, edgeType: "connected_to",
+    scope: options.scope ?? (privateEdge ? "local_only" : undefined),
+  });
+}
+
+/** First-degree import/sync signal: canonical connection and connect-goal achievement. */
 export function projectOwnerConnectedTo(
   contactId: string,
   source: AudienceEdgeSource,
-): void {
+  scope: "shared" | "local_only" = "shared",
+) {
   const ownerId = getOwnerContactId();
   if (!ownerId || shouldSkipEdge(ownerId, contactId)) return;
-
-  const [srcId, dstId] =
-    ownerId < contactId ? [ownerId, contactId] : [contactId, ownerId];
 
   // A 1st-degree connection seen by an existing signal (LinkedIn import or sync) achieves a
   // `connect` goal (#593), in the same transaction as the edge. A caller already inside one
   // (better-sqlite3 can't nest BEGIN) gets both writes in its own.
   const write = () => {
-    upsertGraphEdge({
-      srcType: "contact",
-      srcId,
-      dstType: "contact",
-      dstId,
-      edgeType: "connected_to",
-      scope: "shared",
-      source,
-    });
+    const edge = upsertContactConnection(ownerId, contactId, { scope, source });
     markConnectGoalAchieved(contactId);
+    return edge;
   };
-  if (sqlite.inTransaction) write();
-  else db.transaction(() => write());
+  return sqlite.inTransaction ? write() : db.transaction(() => write());
 }
 
 /** X archive follower / following flags → owner-adjacent `follows` edges. */

@@ -201,8 +201,12 @@ export const upsertEdgeSchema = z.object({
   weight: z.number().optional(),
   properties: z.record(z.unknown()).optional(),
   propertiesPrivate: z.record(z.unknown()).optional(),
-  scope: z.enum(["shared", "local_only"]).optional(),
-  source: z.string().optional(),
+  scope: z.enum(["shared", "local_only"]).optional().describe(
+    "Kept as given. For contact connected_to, omission preserves an existing private connection; new edges use the current type default.",
+  ),
+  source: z.string().optional().describe(
+    "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types.",
+  ),
 });
 
 // "Communication: meeting, call, …. Social: …", built from the groups so it can't drift from the enum.

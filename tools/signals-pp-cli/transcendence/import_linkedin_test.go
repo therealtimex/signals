@@ -41,3 +41,51 @@ func TestLinkedInConnectionsImport(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedInConnectionsPreambleAndDryRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Connections.csv")
+	data := "\ufeffNotes:\n\"Export notes, not contacts\"\n\nFirst Name,Last Name,URL,Email Address,Company,Position,Connected On\nJane,Doe,https://www.linkedin.com/in/jane-doe,,Example,Founder,01 Dec 2026\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := readContactCSV(path, 10, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Name != "Jane Doe" || rows[0].PlatformUserID != "jane-doe" {
+		t.Fatalf("native CSV parse = %+v", rows)
+	}
+	f := newFakeSignals(t)
+	summary := newSummary()
+	var skipped []string
+	if err := importContactChunkWithInvoker(rows, true, true, &summary, dryRunInvoker(f.invoke, &skipped)); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Failed != 0 || len(f.writes) != 0 {
+		t.Fatalf("dry run wrote or failed: %+v, %v", summary, f.writes)
+	}
+	if len(skipped) < 2 {
+		t.Fatalf("missing planned contact/connection writes: %v", skipped)
+	}
+	if _, err := enrichExistingContact("existing", rows[0], rowMatch{}, "import-run", "", false, f.invoke); err != nil {
+		t.Fatal(err)
+	}
+	last := f.enriches[len(f.enriches)-1]
+	if last["linkedinConnection"] != true || last["runId"] != "import-run" {
+		t.Fatalf("lost import run guard: %#v", last)
+	}
+}
+
+func TestGenericLinkedInProfileIsNotConnectionEvidence(t *testing.T) {
+	f := newFakeSignals(t)
+	row := contactRow{Name: "A Profile", Platform: "linkedin", PlatformUserID: "a-profile", Company: "Example"}
+	summary := newSummary()
+	if err := importContactChunkWithInvoker([]contactRow{row}, false, false, &summary, f.invoke); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range f.enriches {
+		if input["linkedinConnection"] == true {
+			t.Fatalf("profile treated as connection: %#v", input)
+		}
+	}
+}

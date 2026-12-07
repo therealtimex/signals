@@ -12,7 +12,8 @@ import {
   withGoalWriteRun,
 } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
+import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
 import {
@@ -965,7 +966,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
 }
 
 export async function handleEnrichContact(input: z.infer<typeof enrichContactSchema>) {
-  const { contactId, ...data } = input;
+  const { contactId, linkedinConnection, runId, ...data } = input;
   const contact = getContactById(contactId);
   if (!contact) {
     throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
@@ -989,7 +990,13 @@ export async function handleEnrichContact(input: z.infer<typeof enrichContactSch
       );
     }
   }
-  return enrichContact(contactId, data);
+  if (!linkedinConnection) return enrichContact(contactId, data);
+  const write = () => {
+    const result = enrichContactSync(contactId, data);
+    const edge = projectOwnerConnectedTo(contactId, "import:linkedin_csv");
+    return { ...result, connectionProjected: Boolean(edge) };
+  };
+  return withGoalWriteRun(runId, () => sqlite.inTransaction ? write() : db.transaction(write));
 }
 
 function resolveSnowballEvidenceReplayIdentity(

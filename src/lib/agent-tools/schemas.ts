@@ -305,6 +305,12 @@ export const updateContactSchema = z.object({
 
 export const enrichContactSchema = z.object({
   contactId: z.string().min(1),
+  linkedinConnection: z.boolean().optional().describe(
+    "An actual LinkedIn Connections CSV import signal. With a configured owner, writes a canonical shared connected_to edge and achieves a connect goal atomically. Does not imply follows. Omit for ordinary profile enrichment.",
+  ),
+  runId: z.string().min(1).optional().describe(
+    "Workflow run responsible for the connection import. A settled run cannot write this signal; an unknown run is NOT_FOUND. Used only with linkedinConnection: true.",
+  ),
   company: z.string().optional(),
   title: z.string().optional(),
   headline: z.string().optional(),

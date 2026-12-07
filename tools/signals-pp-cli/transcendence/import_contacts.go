@@ -79,6 +79,8 @@ type contactRow struct {
 	RejectedIdentities []identityViolation
 	// AllowUnusualHandle forwards --allow-unusual-handles to the identity writes.
 	AllowUnusualHandle bool
+	// Set only by the native LinkedIn Connections CSV reader, never inferred from a profile.
+	LinkedInConnection bool
 }
 
 // identityProvenance mirrors the agent-tools `provenance` input: kind is required, sourceUrl
@@ -566,6 +568,8 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 
 	reader := csv.NewReader(f)
 	reader.TrimLeadingSpace = true
+	// A LinkedIn Notes preamble has a different width from the actual table.
+	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
 	if err != nil {
 		return nil, fmt.Errorf("reading CSV header: %w", err)
@@ -576,6 +580,17 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 	if len(header) > 0 {
 		header[0] = strings.TrimPrefix(header[0], "\ufeff")
 	}
+	if len(header) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(header[0])), "notes:") {
+		for !isLinkedInConnectionsHeader(header) {
+			header, err = reader.Read()
+			if err != nil {
+				return nil, fmt.Errorf("reading LinkedIn Connections CSV header: %w", err)
+			}
+		}
+	}
+	linkedinConnections := isLinkedInConnectionsHeader(header)
+	// Keep the existing table-width validation after the optional preamble.
+	reader.FieldsPerRecord = len(header)
 	colIndex, ignored := csvColumnIndex(header)
 	for _, alias := range ignored {
 		fmt.Fprintf(warn, "warning: CSV header %q ignored: the file also has the %s column, which is used\n", alias.header, alias.column)
@@ -596,6 +611,22 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 				item[key] = strings.TrimSpace(record[idx])
 			}
 		}
+		if linkedinConnections {
+			item["name"] = strings.TrimSpace(fmt.Sprint(item["first name"]) + " " + fmt.Sprint(item["last name"]))
+			item["email"] = item["email address"]
+			item["title"] = item["position"]
+			profileURL, _ := item["url"].(string)
+			parsed, parseErr := url.Parse(profileURL)
+			if parseErr == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") &&
+				(parsed.Hostname() == "linkedin.com" || strings.HasSuffix(parsed.Hostname(), ".linkedin.com")) {
+				parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+				if len(parts) >= 2 && parts[0] == "in" && parts[1] != "" {
+					item["platform"] = "linkedin"
+					item["platform_user_id"] = parts[1]
+					item["profile_url"] = profileURL
+				}
+			}
+		}
 		row, err := mapContactRow(item)
 		if err != nil {
 			return nil, err
@@ -603,12 +634,21 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 		if row.Name == "" {
 			continue
 		}
+		row.LinkedInConnection = linkedinConnections
 		if len(rows) >= limit {
 			return nil, usageErr(fmt.Errorf("file exceeds %d rows; split the import", limit))
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func isLinkedInConnectionsHeader(header []string) bool {
+	columns := map[string]bool{}
+	for _, name := range header {
+		columns[csvHeaderKey(name)] = true
+	}
+	return columns["first name"] && columns["last name"] && columns["connected on"]
 }
 
 // ignoredCSVAlias is a camelCase header the reader skipped because the snake_case column is there too.
@@ -1525,6 +1565,12 @@ func enrichExistingContact(
 
 	enrichInput := map[string]any{
 		"contactId": contactID,
+	}
+	if row.LinkedInConnection {
+		enrichInput["linkedinConnection"] = true
+		if workflowRunID != "" {
+			enrichInput["runId"] = workflowRunID
+		}
 	}
 	if row.Company != "" {
 		enrichInput["company"] = row.Company
