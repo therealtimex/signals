@@ -581,10 +581,22 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 		header[0] = strings.TrimPrefix(header[0], "\ufeff")
 	}
 	if len(header) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(header[0])), "notes:") {
-		for !isLinkedInConnectionsHeader(header) {
-			header, err = reader.Read()
-			if err != nil {
-				return nil, fmt.Errorf("reading LinkedIn Connections CSV header: %w", err)
+		dataOffset := reader.InputOffset()
+		for {
+			candidate, scanErr := reader.Read()
+			if scanErr != nil {
+				// A generic CSV may have a Notes: column too. Restore its original
+				// header and re-read the data if no LinkedIn header was found.
+				if _, err := f.Seek(dataOffset, io.SeekStart); err != nil {
+					return nil, fmt.Errorf("restoring CSV after Notes header scan: %w", err)
+				}
+				reader = csv.NewReader(f)
+				reader.TrimLeadingSpace = true
+				break
+			}
+			if isLinkedInConnectionsHeader(candidate) {
+				header = candidate
+				break
 			}
 		}
 	}
