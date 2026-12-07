@@ -1,4 +1,4 @@
-import { eq, and, desc, count } from "drizzle-orm";
+import { eq, ne, and, desc, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { type Platform, assertPlatform } from "@/lib/db/platforms";
@@ -7,6 +7,7 @@ import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { touchContactLastInteraction } from "@/lib/db/queries/contact-interaction-projection";
 import { touchRelationshipLastMeaningfulInteraction } from "@/lib/db/queries/contact-relationship";
 import { interactions, mediaAssets, mediaAttachments } from "@/lib/db/schema";
+import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 import type { Interaction, NewInteraction } from "@/lib/db/types";
 
 export class InteractionError extends Error {
@@ -174,6 +175,7 @@ export function listInteractions(input: {
   const pageSize = input.pageSize ?? 25;
   const where = and(
     eq(interactions.contactId, input.contactId),
+    ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
     input.interactionType ? eq(interactions.interactionType, input.interactionType) : undefined,
     input.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
   );

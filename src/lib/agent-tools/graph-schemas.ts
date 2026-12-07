@@ -238,7 +238,7 @@ export const logInteractionSchema = z.object({
 });
 
 export const listInteractionsSchema = z.object({
-  contactId: z.string().min(1),
+  contactId: z.string().trim().min(1),
   interactionType: z.enum(INTERACTION_TYPES).optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
