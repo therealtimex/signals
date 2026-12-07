@@ -1714,7 +1714,14 @@ function resolveStartWorkflowTargetContactIds(raw: string[] | undefined): string
       { reason: "invalid_target_contact_ids", parameter: "targetContactIds", contactIds: [] },
     );
   }
-  const found = new Set(getContactsByIds(ids).map((contact) => contact.id));
+  // Bound each SQLite IN query without adding a limit to valid agent-run cohorts.
+  const lookupBatchSize = 500;
+  const found = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += lookupBatchSize) {
+    for (const contact of getContactsByIds(ids.slice(offset, offset + lookupBatchSize))) {
+      found.add(contact.id);
+    }
+  }
   const unknown = ids.filter((id) => !found.has(id));
   if (unknown.length > 0) {
     throw new AgentToolError(

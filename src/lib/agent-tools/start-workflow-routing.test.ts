@@ -392,6 +392,7 @@ describe("start_workflow routing (#612)", () => {
     it(`returns a validation error for 40,000 targetContactIds on a ${mode} run`, async () => {
       mocks.embedded = mode === "embedded agent";
       const template = mode === "pipeline" ? createPipelineTemplate() : createAgentTemplate();
+      stubPipelineSteps();
       const known = createContact({ name: "Known target", platform: "x", platformUserId: "known-large" });
       const ids = Array.from({ length: 39_999 }, (_, index) => `missing-${index}`);
       ids.push(known.id);
