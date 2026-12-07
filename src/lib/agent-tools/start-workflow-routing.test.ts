@@ -1,0 +1,467 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// #612: start_workflow must route a template as the run route does (deploy-only refused, pipeline
+// in-process, everything else through RealTimeX) and must honour or refuse targetContactIds and
+// parentWorkflowId instead of dropping them.
+
+const mocks = vi.hoisted(() => ({
+  embedded: false,
+  runTemplateViaRtx: vi.fn(),
+  ensureRtxWorkspace: vi.fn(),
+  getOrCreateTemplateThread: vi.fn(),
+  appendRtxThreadMessage: vi.fn(),
+}));
+
+vi.mock("@/lib/rtx/env", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/rtx/env")>(),
+  isRtxEmbedded: () => mocks.embedded,
+}));
+
+vi.mock("@/lib/agents/run-template-via-rtx", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/agents/run-template-via-rtx")>(),
+  runTemplateViaRtx: mocks.runTemplateViaRtx,
+}));
+
+vi.mock("@/lib/rtx/cli-provisioning", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/rtx/cli-provisioning")>(),
+  ensureRtxWorkspace: mocks.ensureRtxWorkspace,
+}));
+
+vi.mock("@/lib/rtx/template-thread", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/rtx/template-thread")>(),
+  getOrCreateTemplateThread: mocks.getOrCreateTemplateThread,
+}));
+
+vi.mock("@/lib/rtx/runtime-sessions", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/rtx/runtime-sessions")>(),
+  appendRtxThreadMessage: mocks.appendRtxThreadMessage,
+}));
+
+import { NextRequest } from "next/server";
+import { POST as runTemplateRoute } from "@/app/api/workflows/templates/[id]/run/route";
+import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-drain";
+import { seedActiveIdentity, seedCachedAvatar, seedSharedPersona } from "@/test/profile-pipeline-fixture";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createTemplate } from "@/lib/db/queries/workflow-templates";
+import { createWorkflowRun, getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
+import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
+import type { PipelineConfig } from "@/lib/workflows/pipeline/types";
+import {
+  SNOWBALL_SEED_SCOUT_CONFIG_KEY,
+  SNOWBALL_SEED_SCOUT_EXECUTION_KIND,
+} from "@/lib/workflows/snowball-seed-scout";
+import { buildAgentWorkflowBrief } from "@/lib/workflows/template-brief";
+import { resetCoreTables } from "@/test/db";
+
+const pipelineConfig: PipelineConfig = {
+  version: 2,
+  planner: "contact_profile",
+  batchSize: 20,
+  filters: { needsAvatar: true, needsPersona: true, personaStale: false },
+  steps: [
+    { id: "hydrate", executor: "code", handler: "hydrate_x_profiles" },
+    { id: "avatar", executor: "code", handler: "enrich_contact_avatars" },
+    { id: "persona", executor: "llm", handler: "generate_persona" },
+  ],
+};
+
+function createPipelineTemplate(pipeline = pipelineConfig) {
+  return createTemplate({
+    name: "Contact profile pipeline",
+    description: "Test pipeline",
+    templateType: "enrichment",
+    status: "active",
+    config: JSON.stringify({ pipeline }),
+    systemPrompt: "",
+  });
+}
+
+function createDeployOnlyTemplate() {
+  return createTemplate({
+    name: "Snowball seed scout",
+    templateType: "prospecting",
+    status: "active",
+    config: JSON.stringify({
+      [SNOWBALL_SEED_SCOUT_CONFIG_KEY]: { executionKind: SNOWBALL_SEED_SCOUT_EXECUTION_KIND },
+    }),
+  });
+}
+
+function createAgentTemplate() {
+  return createTemplate({
+    name: "Agent workflow",
+    templateType: "prospecting",
+    status: "active",
+    config: "{}",
+  });
+}
+
+/** Stub every pipeline step so no step reaches the network; record the ids each one is given. */
+function stubPipelineSteps(): Record<string, string[][]> {
+  const calls: Record<string, string[][]> = {};
+  for (const handler of Object.keys(PIPELINE_STEP_HANDLERS)) {
+    calls[handler] = [];
+    vi.spyOn(PIPELINE_STEP_HANDLERS, handler).mockImplementation(async (ids, ctx) => {
+      calls[handler].push([...ids]);
+      return {
+        stepId: ctx.stepId,
+        outcomes: ids.map((contactId) => ({ contactId, status: "skipped" as const, reason: "stub" })),
+        aborted: false,
+      };
+    });
+  }
+  return calls;
+}
+
+async function rejectionOf(promise: Promise<unknown>): Promise<AgentToolError> {
+  const error = await promise.then(() => null, (err: unknown) => err);
+  expect(error).toBeInstanceOf(AgentToolError);
+  return error as AgentToolError;
+}
+
+async function waitForRunToSettle(runId: string) {
+  await vi.waitFor(() => {
+    expect(getWorkflowRun(runId)?.status).not.toBe("running");
+  });
+}
+
+describe("start_workflow routing (#612)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    vi.restoreAllMocks();
+    mocks.embedded = false;
+    mocks.runTemplateViaRtx.mockReset();
+    mocks.ensureRtxWorkspace.mockReset().mockResolvedValue("signals");
+    mocks.getOrCreateTemplateThread.mockReset().mockResolvedValue({ threadSlug: "pipeline-thread" });
+    mocks.appendRtxThreadMessage.mockReset().mockResolvedValue({ success: true });
+  });
+
+  for (const embedded of [true, false]) {
+    const where = embedded ? "embedded in RealTimeX" : "standalone";
+
+    it(`refuses a deploy-only template with the run route's deploy_only_template (${where})`, async () => {
+      mocks.embedded = embedded;
+      const template = createDeployOnlyTemplate();
+
+      const response = await runTemplateRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/workflows/templates/${template.id}/run`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        }),
+        { params: Promise.resolve({ id: template.id }) },
+      );
+      const body = await response.json() as Record<string, unknown>;
+      const error = await rejectionOf(handleStartWorkflow({ templateId: template.id }));
+
+      expect(response.status).toBe(400);
+      expect(body.errorCode).toBe("deploy_only_template");
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toBe(body.error);
+      expect(error.details).toEqual({
+        reason: "deploy_only_template",
+        errorCode: "deploy_only_template",
+        httpStatus: 400,
+        templateId: template.id,
+      });
+      expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+      expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+    });
+
+    it(`runs a pipeline template in-process and returns its run id and status (${where})`, async () => {
+      mocks.embedded = embedded;
+      const template = createPipelineTemplate();
+      const contact = createContact({ name: "Pipeline contact", platform: "x", platformUserId: "pc-1" });
+      const steps = stubPipelineSteps();
+
+      const result = await handleStartWorkflow({
+        templateId: template.id,
+        config: { contactIds: [contact.id] },
+      }) as Record<string, unknown>;
+
+      expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+      expect(result.status).toBe("running");
+      const runId = result.runId as string;
+      const run = getWorkflowRun(runId);
+      expect(run?.templateId).toBe(template.id);
+      expect(JSON.parse(run?.config ?? "{}")).toMatchObject({
+        pipeline: { planner: "contact_profile" },
+        selectedContactIds: [contact.id],
+      });
+      expect(result.pipeline).toEqual({
+        backlogTotal: 1,
+        batchSize: 1,
+        selectedContactIds: [contact.id],
+      });
+      if (embedded) {
+        expect(result.threadPath).toBe("/workspace/signals/t/pipeline-thread");
+      } else {
+        expect(result.threadPath).toBeUndefined();
+      }
+      await waitForRunToSettle(runId);
+      expect(steps.hydrate_x_profiles).toEqual([[contact.id]]);
+      expect(listWorkflowRuns({ templateId: template.id }).total).toBe(1);
+    });
+  }
+
+  it("runs one batch without scheduling a drain when the template enables it", async () => {
+    const template = createPipelineTemplate({ ...pipelineConfig, batchSize: 1, scheduleDrain: true });
+    for (const name of ["First", "Second"]) {
+      const contact = createContact({ name, platform: "x", platformUserId: name });
+      seedActiveIdentity(contact.id);
+      seedSharedPersona(contact.id);
+    }
+    stubPipelineSteps();
+    vi.spyOn(PIPELINE_STEP_HANDLERS, "enrich_contact_avatars").mockImplementation(async (ids, ctx) => {
+      ids.forEach(seedCachedAvatar);
+      return {
+        stepId: ctx.stepId,
+        outcomes: ids.map((contactId) => ({ contactId, status: "updated" as const })),
+        aborted: false,
+      };
+    });
+
+    const { runId } = await handleStartWorkflow({ templateId: template.id });
+    await waitForRunToSettle(runId);
+    expect(JSON.parse(getWorkflowRun(runId)?.result ?? "{}")).toMatchObject({
+      cleared: 1,
+      remainingBacklog: 1,
+    });
+    expect(getPendingProfilePipelineDrainJobId(template.id)).toBeNull();
+  });
+
+  it("refuses explicit scheduleDrain before recording a pipeline run", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { scheduleDrain: true },
+    }));
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("scheduleDrain");
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+    expect(getPendingProfilePipelineDrainJobId(template.id)).toBeNull();
+  });
+
+  it("returns a pipeline refusal as the run route does", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+
+    const response = await runTemplateRoute(
+      new NextRequest(`http://127.0.0.1:3000/api/workflows/templates/${template.id}/run`, {
+        method: "POST",
+        body: JSON.stringify({ config: { contactIds: ["missing-contact"] } }),
+      }),
+      { params: Promise.resolve({ id: template.id }) },
+    );
+    const body = await response.json() as Record<string, unknown>;
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { contactIds: ["missing-contact"] },
+    }));
+
+    expect(response.status).toBe(400);
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toBe(body.error);
+    expect(error.details).toEqual({
+      reason: "pipeline_run_refused",
+      errorCode: body.errorCode,
+      httpStatus: 400,
+      details: body.details,
+    });
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  it("scopes a pipeline run to targetContactIds only", async () => {
+    const template = createPipelineTemplate();
+    const chosen = createContact({ name: "Chosen", platform: "x", platformUserId: "chosen-1" });
+    const other = createContact({ name: "Other", platform: "x", platformUserId: "other-1" });
+    const steps = stubPipelineSteps();
+
+    const result = await handleStartWorkflow({
+      templateId: template.id,
+      targetContactIds: [chosen.id],
+    }) as Record<string, unknown>;
+
+    const runId = result.runId as string;
+    expect(JSON.parse(getWorkflowRun(runId)?.config ?? "{}")).toMatchObject({
+      explicit: true,
+      selectedContactIds: [chosen.id],
+    });
+    await waitForRunToSettle(runId);
+    for (const handler of Object.keys(steps)) {
+      for (const ids of steps[handler]) {
+        expect(ids).toEqual([chosen.id]);
+        expect(ids).not.toContain(other.id);
+      }
+    }
+    expect(steps.hydrate_x_profiles).toHaveLength(1);
+  });
+
+  it("refuses targetContactIds that disagree with a pipeline's config.contactIds", async () => {
+    const template = createPipelineTemplate();
+    const first = createContact({ name: "First", platform: "x", platformUserId: "first-1" });
+    const second = createContact({ name: "Second", platform: "x", platformUserId: "second-1" });
+    stubPipelineSteps();
+
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { contactIds: [first.id] },
+      targetContactIds: [second.id],
+    }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("targetContactIds");
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  it("refuses more targetContactIds than one pipeline run takes, instead of dropping some", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+    const ids = Array.from({ length: 51 }, (_, index) =>
+      createContact({ name: `Many ${index}`, platform: "x", platformUserId: `many-${index}` }).id);
+
+    const error = await rejectionOf(handleStartWorkflow({ templateId: template.id, targetContactIds: ids }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.details).toMatchObject({
+      reason: "too_many_target_contact_ids",
+      parameter: "targetContactIds",
+      max: 50,
+    });
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  it("scopes an agent template's run config and brief to targetContactIds", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+    const chosen = createContact({ name: "Chosen", platform: "x", platformUserId: "chosen-2" });
+    const other = createContact({ name: "Other", platform: "x", platformUserId: "other-2" });
+    mocks.runTemplateViaRtx.mockResolvedValue({
+      success: true,
+      workflowRunId: "run-scoped",
+      workspaceSlug: "signals",
+      threadSlug: "thread-scoped",
+      threadPath: "/workspace/signals/t/thread-scoped",
+      threadResolution: { created: true },
+      workflowRun: { workflowType: "search" },
+    });
+
+    await handleStartWorkflow({
+      templateId: template.id,
+      config: { maxContacts: 3 },
+      targetContactIds: [chosen.id, chosen.id],
+    });
+
+    expect(mocks.runTemplateViaRtx).toHaveBeenCalledOnce();
+    const launched = mocks.runTemplateViaRtx.mock.calls[0][0] as { config: Record<string, unknown> };
+    expect(launched.config).toEqual({ maxContacts: 3, targetContactIds: [chosen.id] });
+    const brief = buildAgentWorkflowBrief({
+      template: { ...template, systemPrompt: null, targetPersona: null },
+      workflowRunId: "run-scoped",
+      config: launched.config,
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain(chosen.id);
+    expect(brief).not.toContain(other.id);
+  });
+
+  it("refuses unknown targetContactIds before anything is recorded", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      targetContactIds: ["no-such-contact"],
+    }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("targetContactIds");
+    expect(error.details).toMatchObject({
+      reason: "invalid_target_contact_ids",
+      parameter: "targetContactIds",
+      contactIds: ["no-such-contact"],
+    });
+    expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  for (const mode of ["pipeline", "embedded agent", "standalone agent"] as const) {
+    it(`returns a validation error for 40,000 targetContactIds on a ${mode} run`, async () => {
+      mocks.embedded = mode === "embedded agent";
+      const template = mode === "pipeline" ? createPipelineTemplate() : createAgentTemplate();
+      stubPipelineSteps();
+      const known = createContact({ name: "Known target", platform: "x", platformUserId: "known-large" });
+      const ids = Array.from({ length: 39_999 }, (_, index) => `missing-${index}`);
+      ids.push(known.id);
+
+      const error = await rejectionOf(invokeAgentTool("start_workflow", {
+        templateId: template.id,
+        targetContactIds: ids,
+      }));
+
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.details).toMatchObject({
+        reason: "invalid_target_contact_ids",
+        parameter: "targetContactIds",
+      });
+      const unknown = (error.details as { contactIds: string[] }).contactIds;
+      expect(unknown).toHaveLength(39_999);
+      expect(unknown).not.toContain(known.id);
+      expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+      expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+    });
+  }
+
+  it("keeps a valid agent cohort larger than one contact lookup batch", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+    const ids = Array.from({ length: 1_001 }, (_, index) =>
+      createContact({ name: `Cohort ${index}`, platform: "x", platformUserId: `cohort-${index}` }).id);
+    mocks.runTemplateViaRtx.mockResolvedValue({
+      success: true,
+      workflowRunId: "run-large-cohort",
+      workspaceSlug: "signals",
+      threadSlug: "thread-large-cohort",
+      workflowRun: { workflowType: "search" },
+    });
+
+    await expect(invokeAgentTool("start_workflow", {
+      templateId: template.id,
+      targetContactIds: ids,
+    })).resolves.toMatchObject({ runId: "run-large-cohort", status: "running" });
+
+    expect(mocks.runTemplateViaRtx).toHaveBeenCalledWith(expect.objectContaining({
+      config: { targetContactIds: ids },
+    }));
+  });
+
+  it("refuses parentWorkflowId and points to dispatch_follow_on_workflow", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+    const parent = createWorkflowRun({
+      workflowType: "search",
+      templateId: template.id,
+      status: "completed",
+      trigger: "template",
+      config: "{}",
+    });
+
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      parentWorkflowId: parent.id,
+    }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("parentWorkflowId");
+    expect(error.details).toMatchObject({
+      reason: "parameter_not_supported",
+      parameter: "parentWorkflowId",
+      use: "dispatch_follow_on_workflow",
+    });
+    expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(1);
+  });
+});

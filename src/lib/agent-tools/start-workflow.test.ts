@@ -20,6 +20,7 @@ import { POST as runTemplateRoute } from "@/app/api/workflows/templates/[id]/run
 import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { createContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
@@ -31,7 +32,14 @@ describe("start_workflow handler", () => {
     mocks.runTemplateViaRtx.mockReset();
   });
 
-  it("forwards only the public RTX launch options", async () => {
+  it("forwards only the public RTX launch options, with targetContactIds as run scope", async () => {
+    const template = createTemplate({
+      name: "Forwarded workflow",
+      templateType: "prospecting",
+      status: "active",
+      config: "{}",
+    });
+    const contact = createContact({ name: "Forwarded contact", platform: "x", platformUserId: "fwd-1" });
     mocks.runTemplateViaRtx.mockResolvedValue({
       success: true,
       workflowRunId: "run-forwarded",
@@ -43,13 +51,12 @@ describe("start_workflow handler", () => {
     });
 
     await expect(handleStartWorkflow({
-      templateId: "template-snowball",
+      templateId: template.id,
       workflowType: "search",
       config: { seedValue: "https://example.com/post", maxContacts: 12 },
       systemPrompt: "Use the supplied run constraints.",
       freshThread: true,
-      parentWorkflowId: "not-a-launch-option",
-      targetContactIds: ["also-not-a-launch-option"],
+      targetContactIds: [contact.id],
     })).resolves.toMatchObject({
       runId: "run-forwarded",
       status: "running",
@@ -57,8 +64,8 @@ describe("start_workflow handler", () => {
     });
 
     expect(mocks.runTemplateViaRtx).toHaveBeenCalledWith({
-      templateId: "template-snowball",
-      config: { seedValue: "https://example.com/post", maxContacts: 12 },
+      templateId: template.id,
+      config: { seedValue: "https://example.com/post", maxContacts: 12, targetContactIds: [contact.id] },
       systemPrompt: "Use the supplied run constraints.",
       freshThread: true,
     });
