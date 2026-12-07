@@ -94,7 +94,7 @@ describe("connection writes (#617)", () => {
 
   it("cannot achieve a goal through upsert_edge, even with a spoofed import source and settled run", async () => {
     const { contact, min, max } = pair();
-    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "manual" });
+    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "user" });
     await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", source: "import:linkedin_csv", runId: run.id });
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
@@ -103,7 +103,7 @@ describe("connection writes (#617)", () => {
 
   it("refuses an import goal write from a settled run before enrichment or edge writes", async () => {
     const { contact } = pair();
-    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "manual" });
+    const run = createWorkflowRun({ workflowType: "import", status: "failed", trigger: "user" });
     await expect(invokeAgentTool("enrich_contact", {
       contactId: contact.id, linkedinConnection: true, runId: run.id, company: "Must not be stored",
     })).rejects.toMatchObject({ code: "CONFLICT" });
@@ -113,7 +113,7 @@ describe("connection writes (#617)", () => {
 
   it("gives the CLI import signal the same edge and goal effects as the dashboard import", async () => {
     const { contact, min, max } = pair();
-    const run = createWorkflowRun({ workflowType: "import", status: "running", trigger: "manual" });
+    const run = createWorkflowRun({ workflowType: "import", status: "running", trigger: "user" });
     await invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true, runId: run.id });
     expect(queryGraphEdges({ srcId: min, dstId: max })).toEqual([
       expect.objectContaining({ edgeType: "connected_to", source: "import:linkedin_csv", scope: "shared" }),
