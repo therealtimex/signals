@@ -27,6 +27,7 @@ describe("connection writes (#617)", () => {
       srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", source: "sync:linkedin",
     });
+    expect(db.select().from(graphEdges).get()).toMatchObject({ srcId: min, dstId: max });
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] }))
       .toEqual([expect.objectContaining({ source: "agent:upsert_edge" })]);
     expect(findOwnerConnection(contact.id)).toEqual({ source: "agent:upsert_edge" });
@@ -52,6 +53,9 @@ describe("connection writes (#617)", () => {
     upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", scope: "local_only", source: "agent" });
     expect(findOwnerConnection(contact.id)).toEqual({ source: "agent" });
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] })).toHaveLength(0);
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"], includeLocalOnly: true }))
+      .toEqual([expect.objectContaining({ srcId: max, dstId: min, scope: "local_only" })]);
     expect(db.select().from(graphEdges).get()).toMatchObject({ srcId: max, dstId: min, scope: "local_only" });
     expect(deriveRelationship(contact.id, min === contact.id ? max : min)).toBeNull();
   });
@@ -89,6 +93,12 @@ describe("connection writes (#617)", () => {
     upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", source: "agent" });
     expect(findOwnerConnection(contact.id)).not.toBeNull();
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] }))
+      .toEqual([expect.objectContaining({ srcId: max, dstId: min })]);
+    upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min, edgeType: "follows" });
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["follows"] })).toHaveLength(0);
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to", "follows"] }))
+      .toEqual([expect.objectContaining({ edgeType: "connected_to" })]);
     expect(deriveRelationship(contact.id, owner.id)).toEqual({ label: "Connected", edgeType: "connected_to" });
   });
 

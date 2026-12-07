@@ -257,9 +257,22 @@ export function queryGraphEdges(params: {
   if (scope) conditions.push(scope);
 
   if (params.srcType) conditions.push(eq(graphEdges.srcType, params.srcType));
-  if (params.srcId) conditions.push(eq(graphEdges.srcId, params.srcId));
   if (params.dstType) conditions.push(eq(graphEdges.dstType, params.dstType));
-  if (params.dstId) conditions.push(eq(graphEdges.dstId, params.dstId));
+  if (params.srcId && params.dstId && params.edgeTypes?.includes("connected_to")) {
+    // A connection pair is symmetric, including legacy rows stored in reverse. Other
+    // edge types keep literal endpoints, as do node queries' explicit direction filters.
+    conditions.push(or(
+      and(eq(graphEdges.srcId, params.srcId), eq(graphEdges.dstId, params.dstId)),
+      and(
+        eq(graphEdges.edgeType, "connected_to"),
+        eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "contact"),
+        eq(graphEdges.srcId, params.dstId), eq(graphEdges.dstId, params.srcId),
+      ),
+    )!);
+  } else {
+    if (params.srcId) conditions.push(eq(graphEdges.srcId, params.srcId));
+    if (params.dstId) conditions.push(eq(graphEdges.dstId, params.dstId));
+  }
 
   if (params.edgeTypes?.length) {
     const typeFilters = params.edgeTypes.map((edgeType) => eq(graphEdges.edgeType, edgeType));

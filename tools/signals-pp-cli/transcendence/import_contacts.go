@@ -619,10 +619,16 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 			parsed, parseErr := url.Parse(profileURL)
 			if parseErr == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") &&
 				(parsed.Hostname() == "linkedin.com" || strings.HasSuffix(parsed.Hostname(), ".linkedin.com")) {
-				parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-				if len(parts) >= 2 && parts[0] == "in" && parts[1] != "" {
+				// Keep the exported spelling, as the dashboard CSV importer does. Path is
+				// decoded by net/url; using it would change an encoded vanity account key.
+				rawPath := strings.TrimPrefix(profileURL, parsed.Scheme+"://"+parsed.Host)
+				account := ""
+				if strings.HasPrefix(rawPath, "/in/") {
+					account = pathSplit.Split(strings.TrimPrefix(rawPath, "/in/"), 2)[0]
+				}
+				if account != "" {
 					item["platform"] = "linkedin"
-					item["platform_user_id"] = parts[1]
+					item["platform_user_id"] = account
 					item["profile_url"] = profileURL
 				}
 			}

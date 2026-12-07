@@ -1,11 +1,31 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestLinkedInConnectionKeepsExportedAccountKey(t *testing.T) {
+	for _, account := range []string{"jane%2Ddoe", "jos%C3%A9", "josé"} {
+		t.Run(account, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "Connections.csv")
+			data := fmt.Sprintf("First Name,Last Name,URL,Connected On\nJane,Doe,https://www.linkedin.com/in/%s/?ref=export,01 Dec 2026\n", account)
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := readContactCSV(path, 10, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].PlatformUserID != account {
+				t.Fatalf("exported account changed: %+v", rows)
+			}
+		})
+	}
+}
 
 func TestLinkedInConnectionsImport(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Connections.csv")
