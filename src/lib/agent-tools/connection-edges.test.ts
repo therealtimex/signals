@@ -136,6 +136,32 @@ describe("connection writes (#617)", () => {
       .toHaveLength(2);
   });
 
+  it.each(["canonical", "legacy reverse"] as const)(
+    "keeps an existing %s private connection when the CLI import signal achieves a goal",
+    async (direction) => {
+      const { contact, min, max } = pair();
+      const [srcId, dstId] = direction === "canonical" ? [min, max] : [max, min];
+      const existing = upsertGraphEdge({
+        srcType: "contact", srcId, dstType: "contact", dstId,
+        edgeType: "connected_to", scope: "local_only", source: "agent:upsert_edge",
+      });
+      const run = createWorkflowRun({ workflowType: "import", status: "running", trigger: "user" });
+
+      await expect(invokeAgentTool("enrich_contact", {
+        contactId: contact.id, linkedinConnection: true, runId: run.id, company: "Imported company",
+      })).resolves.toMatchObject({ connectionProjected: true });
+
+      expect(getContactById(contact.id)).toMatchObject({
+        company: "Imported company", relationshipGoalStatus: "achieved",
+      });
+      const connections = db.select().from(graphEdges).all().filter(e => e.edgeType === "connected_to");
+      expect(connections.filter(e => e.scope === "shared")).toEqual([]);
+      expect(connections).toEqual([
+        expect.objectContaining({ id: existing.id, srcId, dstId, scope: "local_only" }),
+      ]);
+    },
+  );
+
   it("rolls enrichment and goal changes back when the import edge cannot be stored", async () => {
     const { contact } = pair();
     sqlite.exec("CREATE TEMP TRIGGER reject_connection BEFORE INSERT ON graph_edges WHEN NEW.edge_type = 'connected_to' BEGIN SELECT RAISE(ABORT, 'test rejects connection'); END");
