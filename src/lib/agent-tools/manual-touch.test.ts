@@ -3,6 +3,8 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { getContactById, createContact } from "@/lib/db/queries/contacts";
 import { createContentItem } from "@/lib/db/queries/content";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { listInteractions } from "@/lib/db/queries/interactions";
+import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { db } from "@/lib/db/client";
 import { interactions } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -114,4 +116,42 @@ it("filters existing content by contact through query_content", async () => {
   createContentItem({ contactId: other.id, contentType: "post", status: "published", body: "other" });
   expect(await invokeAgentTool("query_content", { contactId: contact.id, status: "published" }))
     .toMatchObject({ total: 1, items: [{ id: item.id }] });
+});
+
+
+it.each([false, true])("excludes seen-post observations from interaction rows and counts (includeLocalOnly=%s)", async (includeLocalOnly) => {
+  const contact = createContact({ name: "Real interactions only" });
+  await invokeAgentTool("log_interaction", { contactId: contact.id, interactionType: "comment", scope: "shared", occurredAt: 1 });
+  await invokeAgentTool("log_interaction", { contactId: contact.id, interactionType: "message", scope: "shared", occurredAt: 2 });
+  logSeenPost({ contactId: contact.id, url: "https://example.org/shared-observation", excerpt: "Shared observed post", scope: "shared", seenAt: 3 });
+  logSeenPost({ contactId: contact.id, url: "https://example.org/private-observation", excerpt: "Private observed post", scope: "local_only", seenAt: 4 });
+  expect(await invokeAgentTool("list_interactions", { contactId: contact.id, includeLocalOnly }))
+    .toMatchObject({ total: 2, interactions: [{ interactionType: "message" }, { interactionType: "comment" }] });
+  expect(await invokeAgentTool("list_interactions", { contactId: contact.id, includeLocalOnly, page: 2, pageSize: 1 }))
+    .toMatchObject({ total: 2, interactions: [{ interactionType: "comment" }] });
+});
+
+it("keeps seen-post rows excluded even from an explicit database-reader type filter", () => {
+  const contact = createContact({ name: "Observed content is not a touch" });
+  logSeenPost({ contactId: contact.id, url: "https://example.org/observation", excerpt: "Observed post", scope: "shared" });
+  expect(listInteractions({ contactId: contact.id, interactionType: "post_seen", includeLocalOnly: true }))
+    .toEqual({ total: 0, interactions: [] });
+});
+
+it("continues to reject an explicit post_seen agent-tool filter", async () => {
+  const contact = createContact({ name: "Separate seen-post contract" });
+  await expect(invokeAgentTool("list_interactions", { contactId: contact.id, interactionType: "post_seen" }))
+    .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+});
+
+it.each(["   ", "\t\n"])("rejects a whitespace-only interaction-query contact ID %j", async (contactId) => {
+  await expect(invokeAgentTool("list_interactions", { contactId }))
+    .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+});
+
+it("trims surrounding whitespace from an interaction-query contact ID", async () => {
+  const contact = createContact({ name: "Padded contact identifier" });
+  await invokeAgentTool("log_interaction", { contactId: contact.id, interactionType: "comment", scope: "shared" });
+  expect(await invokeAgentTool("list_interactions", { contactId: `  ${contact.id}\t` }))
+    .toMatchObject({ total: 1, interactions: [{ contactId: contact.id, interactionType: "comment" }] });
 });
