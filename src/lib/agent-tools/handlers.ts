@@ -6,6 +6,8 @@ import {
   updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
+import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -453,7 +455,11 @@ export async function handleResolvePlatformClaim(
   input: z.infer<typeof resolvePlatformClaimSchema>,
 ) {
   const claim = resolvePlatformClaim(assertPlatform(input.platform), input.platformUserId);
-  if (!claim.claimed) return { claimed: false };
+  if (!claim.claimed) {
+    // An unclaimed account may still belong to a contact imported without identities (#622).
+    const possibleDuplicates = possibleDuplicatesFor(input.name);
+    return possibleDuplicates.length > 0 ? { claimed: false, possibleDuplicates } : { claimed: false };
+  }
   return { claimed: true, claimant: claim.claimant };
 }
 
@@ -572,7 +578,8 @@ function isContactArchived(contact: { metadata?: string | null }): boolean {
 }
 
 function findMatchingExistingContact(
-  input: z.infer<typeof createContactSchema>
+  input: z.infer<typeof createContactSchema>,
+  sameNameAndCompany: () => ContactDTO[],
 ): ReturnType<typeof getContactById> | undefined {
   // 1. By platform identity claim
   if (input.platform) {
@@ -626,16 +633,80 @@ function findMatchingExistingContact(
   // name can't, so the candidates come from the company's current employees. The query already
   // matched the name key and a current job at the company, any current job and not only the one
   // `company` shows, so it is the only check here. listContacts orders the matches the same way
-  // as before (self first, then newest), and the first one that is not archived wins.
-  if (input.name && input.company) {
-    const ids = listContactIdsByNameAndCompanyKey(personNameKey(input.name), orgNameKey(input.company));
-    if (ids.length > 0) {
-      const match = listContacts({ ids, pageSize: ids.length }).data.find((cand) => !isContactArchived(cand));
-      if (match) return getContactById(match.id);
-    }
-  }
+  // as before (self first, then newest). Only an unambiguous match is reused: with two or more
+  // contacts of that name at the company, the name can't say which one this is, so none is
+  // chosen and `possibleDuplicatesFor` reports them all (#622). The caller computes the list once
+  // and passes it to both.
+  const candidates = sameNameAndCompany();
+  if (candidates.length === 1) return getContactById(candidates[0].id);
 
   return undefined;
+}
+
+type CompanyInput = {
+  company?: string | null;
+  employments?: z.infer<typeof createContactSchema>["employments"];
+};
+
+/**
+ * The companies the input says the person currently works at: `company`, and every current entry
+ * of `employments[]`. An entry is current unless `isCurrent` is false, and its org is `orgId` when
+ * given, else `orgName`, as create_contact stores them.
+ */
+function currentCompanyNames(input: CompanyInput): string[] {
+  const names: string[] = [];
+  if (input.company?.trim()) names.push(input.company);
+  for (const employment of input.employments ?? []) {
+    if (employment.isCurrent === false) continue;
+    const orgId = employment.orgId?.trim();
+    const name = orgId ? getOrgById(orgId)?.name : employment.orgName?.trim();
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/** Non-archived contacts with `input.name`'s `personNameKey` currently at one of the input's current companies. */
+function listSameNameAndCompany(input: { name?: string } & CompanyInput): ContactDTO[] {
+  if (!input.name) return [];
+  const personKey = personNameKey(input.name);
+  const ids = new Set<string>();
+  for (const companyKey of new Set(currentCompanyNames(input).map(orgNameKey))) {
+    for (const id of listContactIdsByNameAndCompanyKey(personKey, companyKey)) ids.add(id);
+  }
+  if (ids.size === 0) return [];
+  return listContacts({ ids: [...ids], pageSize: ids.size }).data.filter((cand) => !isContactArchived(cand));
+}
+
+/** At most this many possible duplicates are returned; the agent can list the rest with query_contacts {name}. */
+const POSSIBLE_DUPLICATE_LIMIT = 25;
+
+type PossibleDuplicate = { id: string; name: string; company: string | null };
+
+/**
+ * Existing contacts a new contact by this name may duplicate (#622): the same name as
+ * `query_contacts {name}` and the CLI import's `possible_duplicate` compare it (`exactPersonNameKey`),
+ * plus any same-name contacts at the same company (`personNameKey`, so also "Fan Linxi" for
+ * "Linxi Fan"). Archived contacts are left out. A name alone never merges: these are only reported.
+ */
+function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = []): PossibleDuplicate[] {
+  const nameKey = exactPersonNameKey(name ?? "");
+  if (!nameKey) return [];
+  const byId = new Map<string, ContactDTO>();
+  for (const cand of sameNameAndCompany) byId.set(cand.id, cand);
+  for (const cand of listContacts({ nameKey, pageSize: POSSIBLE_DUPLICATE_LIMIT }).data) {
+    if (!isContactArchived(cand)) byId.set(cand.id, cand);
+  }
+  return [...byId.values()]
+    .slice(0, POSSIBLE_DUPLICATE_LIMIT)
+    .map((cand) => ({ id: cand.id, name: cand.name, company: cand.company ?? null }));
+}
+
+function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
+  return (
+    ` Possible duplicate of ${candidates.length} existing contact${candidates.length === 1 ? "" : "s"} with the same name ` +
+    `(${candidates.map((c) => c.id).join(", ")}); nothing was merged. Check them with get_contact and, ` +
+    "if one is the same person, merge with merge_contacts."
+  );
 }
 
 export async function handleCreateContact(input: z.infer<typeof createContactSchema>) {
@@ -757,7 +828,11 @@ function createContactWithResolvedEvidence(
   }
 
   // Auto-deduplication check: enrich existing contact if found
-  const existing = findMatchingExistingContact(effectiveInput);
+  // The same-name-at-the-same-company lookup runs at most once: reuse reads it, and so does the
+  // possible-duplicate list below.
+  let sameNameAndCompany: ContactDTO[] | undefined;
+  const getSameNameAndCompany = () => (sameNameAndCompany ??= listSameNameAndCompany(effectiveInput));
+  const existing = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
   if (existing) {
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     if (rest.platform && (rest.platformUserId || rest.platformHandle)) {
@@ -838,6 +913,9 @@ function createContactWithResolvedEvidence(
     };
   }
 
+  // Nothing chose an existing contact. Same-name contacts are reported, never merged into (#622).
+  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany());
+
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,
     firstName: rest.firstName,
@@ -906,7 +984,10 @@ function createContactWithResolvedEvidence(
     ...(createdIdentity && rest.provenance
       ? { identityProvenanceWrite: createdIdentity.provenanceWrite }
       : {}),
-    message: `Contact "${result.name}" created successfully.`,
+    ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
+    message:
+      `Contact "${result.name}" created successfully.` +
+      (possibleDuplicates.length > 0 ? possibleDuplicateMessage(possibleDuplicates) : ""),
     ...serializeContactBirthFields(result),
   };
 }
