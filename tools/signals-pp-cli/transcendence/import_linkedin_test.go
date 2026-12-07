@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -84,7 +85,7 @@ func TestLinkedInConnectionsPreambleAndDryRun(t *testing.T) {
 	if summary.Failed != 0 || len(f.writes) != 0 {
 		t.Fatalf("dry run wrote or failed: %+v, %v", summary, f.writes)
 	}
-	if len(skipped) < 2 {
+	if !slices.Contains(skipped, "create_contact") || !slices.Contains(skipped, "enrich_contact") {
 		t.Fatalf("missing planned contact/connection writes: %v", skipped)
 	}
 	if _, err := enrichExistingContact("existing", rows[0], rowMatch{}, "import-run", "", false, f.invoke); err != nil {
@@ -93,6 +94,30 @@ func TestLinkedInConnectionsPreambleAndDryRun(t *testing.T) {
 	last := f.enriches[len(f.enriches)-1]
 	if last["linkedinConnection"] != true || last["runId"] != "import-run" {
 		t.Fatalf("lost import run guard: %#v", last)
+	}
+}
+
+func TestGenericCSVNotesHeaderFallsBackWithoutLinkedInHeader(t *testing.T) {
+	for _, header := range []string{"notes: category", "\ufeffNotes:"} {
+		t.Run(header, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "contacts.csv")
+			data := header + ",name,company\nFollow up,Jane Doe,Example\nLater,John Doe,Other\n"
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := readContactCSV(path, 10, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 2 || rows[0].Name != "Jane Doe" || rows[0].Company != "Example" || rows[1].Name != "John Doe" {
+				t.Fatalf("generic Notes header consumed contacts: %+v", rows)
+			}
+			for _, row := range rows {
+				if row.LinkedInConnection {
+					t.Fatalf("generic Notes header became connection evidence: %+v", row)
+				}
+			}
+		})
 	}
 }
 

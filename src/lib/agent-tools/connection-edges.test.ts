@@ -48,6 +48,44 @@ describe("connection writes (#617)", () => {
     expect(queryGraphEdges({ srcId: min, dstId: max })).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    "narrows every stored orientation when explicitly made private (canonical exists: %s)",
+    async (canonicalExists) => {
+      const { contact, min, max } = pair();
+      const reverse = upsertGraphEdge({
+        srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+        edgeType: "connected_to", scope: "shared", source: "legacy", weight: 0.4,
+      });
+      const canonical = canonicalExists ? upsertGraphEdge({
+        srcType: "contact", srcId: min, dstType: "contact", dstId: max,
+        edgeType: "connected_to", scope: "shared",
+      }) : undefined;
+      const follows = upsertGraphEdge({
+        srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+        edgeType: "follows", scope: "shared",
+      });
+
+      await invokeAgentTool("upsert_edge", {
+        srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+        edgeType: "connected_to", scope: "local_only",
+      });
+
+      expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] })).toEqual([]);
+      const stored = queryGraphEdges({
+        srcId: min, dstId: max, edgeTypes: ["connected_to"], includeLocalOnly: true,
+      });
+      expect(stored).toHaveLength(2);
+      expect(stored.every(edge => edge.scope === "local_only")).toBe(true);
+      expect(stored).toContainEqual(expect.objectContaining({
+        id: reverse.id, srcId: max, dstId: min, source: "legacy", weight: 0.4,
+      }));
+      if (canonical) expect(stored).toContainEqual(expect.objectContaining({ id: canonical.id }));
+      expect(queryGraphEdges({ edgeTypes: ["follows"] }))
+        .toEqual([expect.objectContaining({ id: follows.id, scope: "shared" })]);
+      expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
+    },
+  );
+
   it("already reads a legacy reverse private connection without rewriting it", () => {
     const { contact, min, max } = pair();
     upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
@@ -125,15 +163,18 @@ describe("connection writes (#617)", () => {
     const { contact, min, max } = pair();
     const run = createWorkflowRun({ workflowType: "import", status: "running", trigger: "user" });
     await invokeAgentTool("enrich_contact", { contactId: contact.id, linkedinConnection: true, runId: run.id });
-    expect(queryGraphEdges({ srcId: min, dstId: max })).toEqual([
+    const cliEdges = queryGraphEdges({ srcId: min, dstId: max });
+    expect(cliEdges).toEqual([
       expect.objectContaining({ edgeType: "connected_to", source: "import:linkedin_csv", scope: "shared" }),
     ]);
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("achieved");
     const result = importLinkedInCsv([{ firstName: "Dashboard", lastName: "Peer", email: "",
       url: "https://www.linkedin.com/in/dashboard-peer", company: "", position: "", connectedOn: "01 Dec 2026" }]);
     expect(result.errors).toHaveLength(0);
-    expect(db.select().from(graphEdges).all().filter(e => e.edgeType === "connected_to"))
-      .toHaveLength(2);
+    const edges = db.select().from(graphEdges).all().filter(e => e.edgeType === "connected_to");
+    expect(edges).toHaveLength(2);
+    const dashboardEdge = edges.find(edge => edge.id !== cliEdges[0].id);
+    expect(dashboardEdge).toMatchObject({ source: cliEdges[0].source, scope: cliEdges[0].scope });
   });
 
   it.each(["canonical", "legacy reverse"] as const)(
