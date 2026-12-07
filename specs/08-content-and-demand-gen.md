@@ -1607,13 +1607,13 @@ src/app/dashboard/goals/
 **Modified files:**
 - `src/lib/db/schema.ts` — add `goals`, `goalWorkflows`, `goalProgress` tables
 - `src/lib/db/types.ts` — add Goal types
-- Historical proposal (§6.4): `src/lib/agents/run-agent-workflow.ts` would add a goal progress update at the end of `executeAgentLoop()`; this integration never shipped
+- Historical plan (§6.4): `src/lib/agents/run-agent-workflow.ts` would add a goal progress update at the end of `executeAgentLoop()`; this integration is absent from the current app
 
 **Deliverables:**
 - Goals CRUD with progress tracking
 - Goal dashboard UI with progress bars and trend charts
 - Goal-workflow linking
-- Historical proposal (§6.4), never shipped: auto-progress updates from workflow completions
+- Historical plan (§6.4): auto-progress updates from workflow completions; absent from the current app
 
 ### Phase 6E — User Templates + New Workflow Types
 
