@@ -308,6 +308,10 @@
                           },
                           "platformUserId": {
                             "type": "string"
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "The person's name. When the account is unclaimed, the response lists existing contacts with the same name (as query_contacts name compares it) in possibleDuplicates, e.g. one imported without identities (#622)."
                           }
                         },
                         "required": [
