@@ -5,7 +5,11 @@ import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { resolveSignalsBaseUrlFromRequest } from "@/lib/rtx/resolve-signals-base-url";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
-import { isHeartbeatShellTemplateConfig } from "@/lib/workflows/snowball-seed-scout";
+import {
+  DEPLOY_ONLY_TEMPLATE_ERROR,
+  DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
+  resolveTemplateRunRoute,
+} from "@/lib/workflows/template-run-route";
 
 const runSchema = z.object({
   config: z.record(z.unknown()).optional(),
@@ -36,21 +40,17 @@ export async function POST(
       );
     }
 
-    const templateConfig = parseTemplateConfig(template.config);
+    const route = resolveTemplateRunRoute(parseTemplateConfig(template.config));
     // Heartbeat-shell templates are provisioned via Deploy, not launched as a
     // terminal-agent run. Running one through RTX would do nothing useful.
-    if (isHeartbeatShellTemplateConfig(templateConfig)) {
+    if (route === "deploy_only") {
       return NextResponse.json(
-        {
-          error:
-            "This template is deployed to the RealTimeX workspace heartbeat and cannot be run directly. Use Deploy instead.",
-          errorCode: "deploy_only_template",
-        },
+        { error: DEPLOY_ONLY_TEMPLATE_ERROR, errorCode: DEPLOY_ONLY_TEMPLATE_ERROR_CODE },
         { status: 400 },
       );
     }
 
-    if (templateConfig.pipeline) {
+    if (route === "pipeline") {
       const result = await runPipelineTemplate({
         templateId: id,
         input: data.config,
