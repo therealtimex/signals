@@ -63,27 +63,35 @@ export function upsertContactConnection(
 ) {
   const { preservePrivate = false, ...edgeOptions } = options;
   const [srcId, dstId] = firstId < secondId ? [firstId, secondId] : [secondId, firstId];
-  // Old rows may point the other way. A scope-less retry must not make that private
-  // relationship visible. Imports/sync also keep the existing private row in place.
-  const privateEdge = edgeOptions.scope === undefined || preservePrivate
-    ? db.select({ srcId: graphEdges.srcId, dstId: graphEdges.dstId })
-    .from(graphEdges).where(and(
-      eq(graphEdges.edgeType, "connected_to"),
-      eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "contact"),
-      eq(graphEdges.scope, "local_only"),
-      or(
-        and(eq(graphEdges.srcId, srcId), eq(graphEdges.dstId, dstId)),
-        and(eq(graphEdges.srcId, dstId), eq(graphEdges.dstId, srcId)),
-      ),
-    )).get()
-    : undefined;
-  const keptPrivateRow = preservePrivate ? privateEdge : undefined;
-  return upsertGraphEdge({
-    ...edgeOptions,
-    srcType: "contact", srcId: keptPrivateRow?.srcId ?? srcId,
-    dstType: "contact", dstId: keptPrivateRow?.dstId ?? dstId, edgeType: "connected_to",
-    scope: privateEdge ? "local_only" : edgeOptions.scope,
-  });
+  const pairCondition = and(
+    eq(graphEdges.edgeType, "connected_to"),
+    eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "contact"),
+    or(
+      and(eq(graphEdges.srcId, srcId), eq(graphEdges.dstId, dstId)),
+      and(eq(graphEdges.srcId, dstId), eq(graphEdges.dstId, srcId)),
+    ),
+  );
+  const write = () => {
+    // Old rows may point the other way. A scope-less retry must not make that private
+    // relationship visible. Imports/sync also keep the existing private row in place.
+    const privateEdge = edgeOptions.scope === undefined || preservePrivate
+      ? db.select({ srcId: graphEdges.srcId, dstId: graphEdges.dstId })
+        .from(graphEdges).where(and(pairCondition, eq(graphEdges.scope, "local_only"))).get()
+      : undefined;
+    const keptPrivateRow = preservePrivate ? privateEdge : undefined;
+    // Explicit narrowing covers every stored orientation without deleting legacy evidence.
+    if (edgeOptions.scope === "local_only") {
+      db.update(graphEdges).set({ scope: "local_only", updatedAt: Math.floor(Date.now() / 1000) })
+        .where(pairCondition).run();
+    }
+    return upsertGraphEdge({
+      ...edgeOptions,
+      srcType: "contact", srcId: keptPrivateRow?.srcId ?? srcId,
+      dstType: "contact", dstId: keptPrivateRow?.dstId ?? dstId, edgeType: "connected_to",
+      scope: privateEdge ? "local_only" : edgeOptions.scope,
+    });
+  };
+  return sqlite.inTransaction ? write() : db.transaction(() => write());
 }
 
 /** First-degree import/sync signal: default shared, retain private pairs, achieve connect goal. */

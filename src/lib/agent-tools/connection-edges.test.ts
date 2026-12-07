@@ -98,6 +98,26 @@ describe("connection writes (#617)", () => {
     expect(deriveRelationship(contact.id, min === contact.id ? max : min)).toBeNull();
   });
 
+  it("rolls reverse-row narrowing back when the canonical private write fails", async () => {
+    const { min, max } = pair();
+    const reverse = upsertGraphEdge({
+      srcType: "contact", srcId: max, dstType: "contact", dstId: min,
+      edgeType: "connected_to", scope: "shared", source: "legacy",
+    });
+    sqlite.exec("CREATE TEMP TRIGGER reject_private_connection BEFORE INSERT ON graph_edges WHEN NEW.edge_type = 'connected_to' BEGIN SELECT RAISE(ABORT, 'test rejects private connection'); END");
+    try {
+      await expect(invokeAgentTool("upsert_edge", {
+        srcType: "contact", srcId: min, dstType: "contact", dstId: max,
+        edgeType: "connected_to", scope: "local_only",
+      })).rejects.toThrow("test rejects private connection");
+      expect(db.select().from(graphEdges).all()).toEqual([
+        expect.objectContaining({ id: reverse.id, srcId: max, dstId: min, scope: "shared" }),
+      ]);
+    } finally {
+      sqlite.exec("DROP TRIGGER reject_private_connection");
+    }
+  });
+
   it("canonicalizes non-owner pairs and preserves directed follows and their origin", async () => {
     const a = createContact({ name: "A" });
     const b = createContact({ name: "B" });
