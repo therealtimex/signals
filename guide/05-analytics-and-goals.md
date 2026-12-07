@@ -116,7 +116,7 @@ The detail page has three sections:
 - **Manual adjustment** — Add progress manually with a +/- input and "Add Progress" button
 
 ### Progress Over Time
-An area chart showing goal value tracked over the last 30 days. This shows whether you're on pace — a flat line means stalled progress, a steep curve means you're ahead of schedule.
+The chart shows saved progress snapshots from the last 30 days. The dashboard’s ± controls and `upsert_goal` update the current value without creating snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
 
 ### Linked Workflows
 Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes and record the measured value with the dashboard’s ± controls or `upsert_goal.currentValue`. Reaching the target keeps an active goal active. Set `status: "achieved"` to mark it achieved.
