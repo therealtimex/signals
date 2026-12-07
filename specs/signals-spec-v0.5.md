@@ -94,7 +94,7 @@ Goals are first-class Nodes.
 
 Types include: Audience Growth, Niche Coverage, Content Publishing, Engagement Lift, Org Penetration, Simulation Accuracy, Relationship Deepening, New Friendships, Re-engagement, Network Maintenance, Custom.
 
-Auto-progress via contribution edges. Manual override available. Goals organize the system.
+Historical proposal: auto-progress via contribution edges. In the current app, contribution edges and workflow-template links are informational. Enter the increment with **Add Progress**, or write the new absolute total with `upsert_goal.currentValue`; set `status: "achieved"` explicitly. Goals organize the system.
 
 ### 5. Recommended Tech Stack
 
@@ -133,7 +133,7 @@ Unified contacts with platform_identities, first-class orgs, flexible property-g
 Multi-source identity, living graph, niche clustering, interactive map, basic org detection, Goal nodes.
 
 **Phase 2** — Creative Studio + Wind Tunnel  
-Variant generation, Contact+Org-aware simulation, publish, real metrics, core GTM Goal auto-progress.
+Variant generation, Contact+Org-aware simulation, publish, real metrics. Core GTM Goal auto-progress remains a historical proposal, absent from the current app (see the Goals System above).
 
 **Phase 3** — Relationship Management + Org Intelligence  
 Relationship edges, stages, strength scoring, Dashboard & Timeline, interaction logging, AI suggestions, Relationship Goal types, expanded Analytics.
@@ -150,7 +150,7 @@ Large-account handling, continuous improvement of simulations, advanced suggesti
 - Developed and distributed as proprietary software through the RealTimeX Marketplace.
 
 ### 9. Example Flows
-**GTM Launch**: Sync → cluster niches → brief → generate variants → Wind Tunnel → ship → outcomes advance Goals.
+**GTM Launch**: Sync → cluster niches → brief → generate variants → Wind Tunnel → ship → review outcomes → record the goal increment with **Add Progress** or the new absolute total with `upsert_goal.currentValue`.
 
 **Build a Friendship**: Identify Contact → set relationship edge (stage + desired direction + context) → system tracks & suggests → log interactions → strength/stage update → progress visible in Relationship Goals and timeline.
 

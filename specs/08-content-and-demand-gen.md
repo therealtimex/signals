@@ -1662,7 +1662,7 @@ src/app/dashboard/goals/
 - **04-frontend-design**: UI patterns consistent (shadcn/ui, Tailwind v4)
 - **05-browser-enrichment**: Session infrastructure reused, not modified
 - **06-unified-workflows**: Workflow system extended with new types
-- **07-agentic-workflows**: Agent tools extended, runner loop gets goal integration point
+- **07-agentic-workflows**: Agent tools extended; the runner goal integration point is historical (§6.4) and absent from the current app
 
 ### 11.4 Browser Publisher Compatibility
 
