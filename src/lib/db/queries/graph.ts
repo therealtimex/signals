@@ -243,7 +243,12 @@ export function getNeighbors(
     .map((edge) => serializeGraphEdge(edge, { includeLocalOnly: opts?.includeLocalOnly }));
 }
 
-/** Filter edges by endpoint and optional edge types with privacy defaults applied. */
+/**
+ * Filter physical edge rows by endpoint and optional edge types with privacy defaults.
+ * A contact-pair filter containing connected_to returns every stored orientation that
+ * passes the scope filter, including both rows when canonical and legacy reverse coexist.
+ * It does not promise one row per relationship; other edge types keep literal endpoints.
+ */
 export function queryGraphEdges(params: {
   srcType?: GraphNodeType;
   srcId?: string;

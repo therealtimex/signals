@@ -202,7 +202,7 @@ export const upsertEdgeSchema = z.object({
   properties: z.record(z.unknown()).optional(),
   propertiesPrivate: z.record(z.unknown()).optional(),
   scope: z.enum(["shared", "local_only"]).optional().describe(
-    "Kept as given. For contact connected_to, omission preserves an existing private connection; new edges use the current type default.",
+    "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. Other scopes are kept as given; new edges use the current type default.",
   ),
   source: z.string().optional().describe(
     "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types.",

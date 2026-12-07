@@ -899,7 +899,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_edge: {
     name: "upsert_edge",
     description:
-      "Create or update a typed graph edge between two nodes. Contact connected_to is symmetric and stored min id → max id, including non-owner pairs; scope is kept as given and omission preserves an existing private connection. Contact connected_to and follows store source agent:upsert_edge; follows stays directed. These connections count for local already_connected preflight, including local_only edges, but never achieve a goal; log connection_accepted for an observed acceptance. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
+      "Create or update a typed graph edge between two nodes. Contact connected_to is symmetric and stored min id → max id, including non-owner pairs; explicit local_only makes every stored orientation private in place, and omission preserves an existing private connection. Contact connected_to and follows store source agent:upsert_edge; follows stays directed. Only owner↔contact connected_to edges count for local already_connected preflight when an owner is configured, including local_only edges, but never achieve a goal; log connection_accepted for an observed acceptance. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
     category: "graph",
     schema: upsertEdgeSchema,
     parameters: zodToParameters(upsertEdgeSchema),

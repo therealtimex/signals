@@ -4230,7 +4230,7 @@
                               "shared",
                               "local_only"
                             ],
-                            "description": "Kept as given. For contact connected_to, omission preserves an existing private connection; new edges use the current type default."
+                            "description": "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. Other scopes are kept as given; new edges use the current type default."
                           },
                           "source": {
                             "type": "string",
