@@ -1955,6 +1955,9 @@
                       "input": {
                         "type": "object",
                         "properties": {
+                          "contactId": {
+                            "type": "string"
+                          },
                           "contentType": {
                             "type": "string",
                             "enum": [
@@ -4274,6 +4277,8 @@
                               "quote",
                               "bookmark",
                               "restack",
+                              "post",
+                              "connection_request",
                               "connection_accepted",
                               "view",
                               "impression",
@@ -4281,7 +4286,28 @@
                               "open",
                               "note"
                             ],
-                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post."
+                            "description": "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, post, connection_request, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved). Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post."
+                          },
+                          "url": {
+                            "type": "string",
+                            "description": "Link to the action. Normalized with URL.href, never fetched. Repeated links append separate interactions."
+                          },
+                          "platform": {
+                            "type": "string",
+                            "enum": [
+                              "x",
+                              "linkedin",
+                              "gmail",
+                              "substack",
+                              "instagram",
+                              "facebook",
+                              "threads",
+                              "tiktok",
+                              "youtube",
+                              "bluesky",
+                              "telegram",
+                              "whatsapp"
+                            ]
                           },
                           "occurredAt": {
                             "type": "number"
@@ -4329,6 +4355,66 @@
                         "required": [
                           "contactId",
                           "interactionType"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "list_interactions"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contactId": {
+                            "type": "string"
+                          },
+                          "interactionType": {
+                            "type": "string",
+                            "enum": [
+                              "meeting",
+                              "call",
+                              "message",
+                              "dm",
+                              "email",
+                              "reply",
+                              "intro",
+                              "like",
+                              "comment",
+                              "share",
+                              "follow",
+                              "quote",
+                              "bookmark",
+                              "restack",
+                              "post",
+                              "connection_request",
+                              "connection_accepted",
+                              "view",
+                              "impression",
+                              "click",
+                              "open",
+                              "note"
+                            ]
+                          },
+                          "page": {
+                            "type": "number"
+                          },
+                          "pageSize": {
+                            "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "contactId"
                         ],
                         "additionalProperties": false
                       }
@@ -5998,6 +6084,7 @@
                       "query_graph",
                       "upsert_edge",
                       "log_interaction",
+                      "list_interactions",
                       "log_seen_post",
                       "query_niches",
                       "upsert_niche",
@@ -6172,6 +6259,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 104
+    "toolCount": 105
   }
 }

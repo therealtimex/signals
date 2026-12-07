@@ -39,6 +39,7 @@ import {
 } from "@/lib/agent-tools/schemas";
 import {
   logInteractionSchema,
+  listInteractionsSchema,
   logSeenPostSchema,
   queryGraphSchema,
   queryNichesSchema,
@@ -107,6 +108,7 @@ import {
 } from "@/lib/agent-tools/persona-job-handlers";
 import {
   handleLogInteraction,
+  handleListInteractions,
   handleLogSeenPost,
   handleQueryGraph,
   handleQueryLaunches,
@@ -490,7 +492,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_content: {
     name: "query_content",
     description:
-      "List content items. Filter by content type (post, thread, article, newsletter, dm, reply) or status.",
+      "List content items. Filter by contactId, content type (post, thread, article, newsletter, dm, reply) or status.",
     category: "content",
     schema: queryContentSchema,
     parameters: zodToParameters(queryContentSchema),
@@ -907,11 +909,19 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   log_interaction: {
     name: "log_interaction",
-    description: "Append an interaction event for a contact (meetings, calls, messages, notes).",
+    description: "Append an interaction event for a contact, including manual comments, posts, messages and connection requests. Optional url/platform record the action; repeated links append separate events. A connection request does not achieve a connect goal.",
     category: "graph",
     schema: logInteractionSchema,
     parameters: zodToParameters(logInteractionSchema),
     execute: handleLogInteraction,
+  },
+  list_interactions: {
+    name: "list_interactions",
+    description: "Find a contact's interactions with their typed link and platform, newest first. Private interactions excluded unless includeLocalOnly is true; paginated, at most 100 per page.",
+    category: "graph",
+    schema: listInteractionsSchema,
+    parameters: zodToParameters(listInteractionsSchema),
+    execute: handleListInteractions,
   },
   log_seen_post: {
     name: "log_seen_post",

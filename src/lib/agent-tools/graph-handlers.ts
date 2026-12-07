@@ -60,13 +60,14 @@ import {
   upsertEvent,
   type EventSummary,
 } from "@/lib/db/queries/events";
-import { logInteraction, countInteractionAttachments } from "@/lib/db/queries/interactions";
+import { logInteraction, listInteractions, interactionUrl, countInteractionAttachments } from "@/lib/db/queries/interactions";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
 import { rtxEmbed } from "@/lib/rtx/llm";
 import type {
   logInteractionSchema,
+  listInteractionsSchema,
   logSeenPostSchema,
   queryGraphSchema,
   queryLaunchesSchema,
@@ -670,6 +671,8 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
   const interaction = withGoalWriteRun(input.interactionType === "connection_accepted" ? input.runId : undefined, () => logInteraction({
     contactId: input.contactId,
     interactionType: input.interactionType,
+    url: input.url,
+    platform: input.platform,
     occurredAt: input.occurredAt,
     orgId: input.orgId,
     direction: input.direction,
@@ -686,10 +689,34 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
     id: interaction.id,
     contactId: interaction.contactId,
     interactionType: interaction.interactionType,
+    direction: interaction.direction,
+    platform: interaction.platform,
+    url: interactionUrl(interaction),
     occurredAt: interaction.occurredAt,
     scope: interaction.scope,
     attachmentCount: countInteractionAttachments(interaction.id),
     message: "Interaction logged.",
+  };
+}
+
+export async function handleListInteractions(input: z.infer<typeof listInteractionsSchema>) {
+  if (!getContactById(input.contactId)) {
+    throw new AgentToolError("NOT_FOUND", `Contact not found: ${input.contactId}`);
+  }
+  const result = listInteractions(input);
+  return {
+    total: result.total,
+    interactions: result.interactions.map((interaction) => ({
+      id: interaction.id,
+      contactId: interaction.contactId,
+      interactionType: interaction.interactionType,
+      direction: interaction.direction,
+      summary: interaction.summary,
+      platform: interaction.platform,
+      url: interactionUrl(interaction),
+      occurredAt: interaction.occurredAt,
+      scope: interaction.scope,
+    })),
   };
 }
 

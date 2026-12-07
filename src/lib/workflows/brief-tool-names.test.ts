@@ -235,6 +235,16 @@ describe("workflow briefs name only tools and values that exist (#614)", () => {
     expect(unknown).toEqual([]);
   });
 
+  it("records manual touches through tools and creates publishing drafts through a real tool (#616)", () => {
+    const positiveContentPost = /(?<!Do not )POST\s+[^\s]*\/api\/content(?:\s|$)/i;
+    for (const { label, text } of texts) {
+      expect(text, label).not.toMatch(positiveContentPost);
+    }
+    for (const { text } of goalTacticTexts()) {
+      expect(text).not.toContain("/api/content");
+    }
+  });
+
   it("logs only interaction types that log_interaction accepts", () => {
     const allowed = new Set<string>(INTERACTION_TYPES);
     const rejected = new Set<string>();

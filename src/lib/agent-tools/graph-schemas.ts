@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLATFORMS } from "@/lib/db/platforms";
 import { INTERACTION_TYPE_GROUPS, INTERACTION_TYPES } from "@/lib/db/interaction-types";
 import { launchWritingPatchSchema } from "@/lib/writing/contracts";
 import {
@@ -223,6 +224,8 @@ export const logInteractionSchema = z.object({
   interactionType: z
     .enum(INTERACTION_TYPES)
     .describe(INTERACTION_TYPE_DESCRIPTION),
+  url: z.string().url().regex(/^https?:\/\//i, "url must be an http(s) link").optional().describe("Link to the action. Normalized with URL.href, never fetched. Repeated links append separate interactions."),
+  platform: z.enum(PLATFORMS).optional(),
   occurredAt: z.number().int().optional(),
   orgId: z.string().optional(),
   direction: z.enum(["inbound", "outbound", "mutual"]).optional(),
@@ -233,6 +236,14 @@ export const logInteractionSchema = z.object({
   attachmentIds: z.array(z.string().min(1)).optional(),
   metadata: z.record(z.unknown()).optional(),
 });
+
+export const listInteractionsSchema = z.object({
+  contactId: z.string().min(1),
+  interactionType: z.enum(INTERACTION_TYPES).optional(),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: z.boolean().optional(),
+}).strict();
 
 // A post the agent saw on a contact (#593): its own tool, so a seen post always has its URL.
 export const logSeenPostSchema = z.object({

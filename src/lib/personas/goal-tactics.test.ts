@@ -39,7 +39,10 @@ describe("generateGoalTactic", () => {
     expect(tactic?.recommendedActions.length).toBeGreaterThanOrEqual(3);
     expect(tactic?.suggestedDraft).toContain("@naxisty");
     expect(tactic?.agentPrompt).toContain("@naxisty");
-    expect(tactic?.agentPrompt).toContain("Signals");
+    expect(tactic?.agentPrompt).toContain('"tool": "log_interaction"');
+    expect(tactic?.agentPrompt).toContain('"interactionType": "post"');
+    expect(tactic?.agentPrompt).toContain('"url": "<published post url>"');
+    expect(tactic?.agentPrompt).not.toContain("/api/content");
   });
 
   it("supports all 5 goals with distinct tactical recommendations", () => {
@@ -74,7 +77,7 @@ describe("generateGoalTactic", () => {
     expect(tactic?.recommendedActions.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("generates platform-native LinkedIn tactics with valid interactionType and platformTarget", () => {
+  it("generates platform-native LinkedIn tactics with a typed interaction and platform", () => {
     const linkedInContact = {
       id: "c-li-1",
       name: "Sarah Chen",
@@ -94,7 +97,7 @@ describe("generateGoalTactic", () => {
 
     expect(tactic).not.toBeNull();
     expect(tactic?.headline).toContain("Connection");
-    expect(tactic?.agentPrompt).toContain('"platformTarget": "linkedin"');
+    expect(tactic?.agentPrompt).toContain('"platform": "linkedin"');
     expect(tactic?.agentPrompt).toContain('"interactionType": "comment"');
     expect(tactic?.agentPrompt).toContain("Send connection request to");
   });

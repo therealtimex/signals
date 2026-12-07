@@ -22,7 +22,7 @@ describe("log_interaction interactionType description", () => {
     const field = logInteractionSchema.shape.interactionType;
     expect(field.options).toContain("probe_repost");
     expect(field.description).toBe(
-      "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved), probe_repost. Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post.",
+      "Communication: meeting, call, message, dm, email, reply, intro. Social: like, comment, share, follow, quote, bookmark, restack, post, connection_request, connection_accepted (the contact accepted a LinkedIn connection; marks a connect goal achieved), probe_repost. Passive: view, impression, click, open. Manual: note. A post seen on the contact is not one of these: record it with log_seen_post.",
     );
   });
 });

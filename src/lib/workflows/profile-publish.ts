@@ -230,7 +230,7 @@ export function buildProfilePublishBriefSection(input: {
       ? "B8. Approval gate is ON: post every draft in this thread grouped by target profile and wait for explicit confirmation before publishing anything."
       : "B8. Approval gate is OFF: publish the drafts directly, and log each one in this thread as it goes out.",
     "B9. Publish every draft through the deterministic publish-job lane (original posts on any selected platform; X reposts and quote-posts):",
-    `    a. POST ${input.signalsBaseUrl}/api/content with the draft (contentType "post" or "thread", status "draft", origin "authored", direction "outbound").`,
+    '    a. Use create_content_draft with a stable idempotencyKey, platform, targetId, contentType "post" or "thread", body, and mediaAssetIds from B4; for a thread also include ordered threadTexts. It creates a draft only, never an already-published record.',
     `    b. POST ${input.signalsBaseUrl}/api/content/send-to-agent with { contentItemId, targets: [{ targetId }], text, mediaAssetIds, kind, sourcePostUrl? | sourcePostId? }.`,
     "       - Original posts: omit kind (defaults to \"original\") or set kind: \"original\"; include text and mediaAssetIds from B4.",
     "       - X reposts: kind: \"repost\" plus sourcePostUrl or sourcePostId for the post to amplify; text may be empty.",
