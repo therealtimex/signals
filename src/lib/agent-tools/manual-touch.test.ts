@@ -155,3 +155,20 @@ it("trims surrounding whitespace from an interaction-query contact ID", async ()
   expect(await invokeAgentTool("list_interactions", { contactId: `  ${contact.id}\t` }))
     .toMatchObject({ total: 1, interactions: [{ contactId: contact.id, interactionType: "comment" }] });
 });
+
+
+it.each(["   ", "\t\n"])("rejects a whitespace-only content-query contact ID %j", async (contactId) => {
+  await expect(invokeAgentTool("query_content", { contactId }))
+    .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+});
+
+it("trims the optional content contact filter while preserving an omitted filter", async () => {
+  const contact = createContact({ name: "Padded content owner" });
+  const other = createContact({ name: "Other content owner" });
+  const wanted = createContentItem({ contactId: contact.id, contentType: "post", status: "published", body: "wanted" });
+  createContentItem({ contactId: other.id, contentType: "post", status: "published", body: "other" });
+  expect(await invokeAgentTool("query_content", { contactId: `  ${contact.id}\t`, status: "published" }))
+    .toMatchObject({ total: 1, items: [{ id: wanted.id }] });
+  expect(await invokeAgentTool("query_content", { status: "published" }))
+    .toMatchObject({ total: 2 });
+});
