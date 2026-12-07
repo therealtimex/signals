@@ -40,6 +40,7 @@ vi.mock("@/lib/rtx/runtime-sessions", async (importOriginal) => ({
 import { NextRequest } from "next/server";
 import { POST as runTemplateRoute } from "@/app/api/workflows/templates/[id]/run/route";
 import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-drain";
 import { seedActiveIdentity, seedCachedAvatar, seedSharedPersona } from "@/test/profile-pipeline-fixture";
@@ -385,6 +386,55 @@ describe("start_workflow routing (#612)", () => {
     });
     expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
     expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  for (const mode of ["pipeline", "embedded agent", "standalone agent"] as const) {
+    it(`returns a validation error for 40,000 targetContactIds on a ${mode} run`, async () => {
+      mocks.embedded = mode === "embedded agent";
+      const template = mode === "pipeline" ? createPipelineTemplate() : createAgentTemplate();
+      const known = createContact({ name: "Known target", platform: "x", platformUserId: "known-large" });
+      const ids = Array.from({ length: 39_999 }, (_, index) => `missing-${index}`);
+      ids.push(known.id);
+
+      const error = await rejectionOf(invokeAgentTool("start_workflow", {
+        templateId: template.id,
+        targetContactIds: ids,
+      }));
+
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.details).toMatchObject({
+        reason: "invalid_target_contact_ids",
+        parameter: "targetContactIds",
+      });
+      const unknown = (error.details as { contactIds: string[] }).contactIds;
+      expect(unknown).toHaveLength(39_999);
+      expect(unknown).not.toContain(known.id);
+      expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+      expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+    });
+  }
+
+  it("keeps a valid agent cohort larger than one contact lookup batch", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+    const ids = Array.from({ length: 1_001 }, (_, index) =>
+      createContact({ name: `Cohort ${index}`, platform: "x", platformUserId: `cohort-${index}` }).id);
+    mocks.runTemplateViaRtx.mockResolvedValue({
+      success: true,
+      workflowRunId: "run-large-cohort",
+      workspaceSlug: "signals",
+      threadSlug: "thread-large-cohort",
+      workflowRun: { workflowType: "search" },
+    });
+
+    await expect(invokeAgentTool("start_workflow", {
+      templateId: template.id,
+      targetContactIds: ids,
+    })).resolves.toMatchObject({ runId: "run-large-cohort", status: "running" });
+
+    expect(mocks.runTemplateViaRtx).toHaveBeenCalledWith(expect.objectContaining({
+      config: { targetContactIds: ids },
+    }));
   });
 
   it("refuses parentWorkflowId and points to dispatch_follow_on_workflow", async () => {
