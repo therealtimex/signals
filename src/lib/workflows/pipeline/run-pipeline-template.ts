@@ -50,6 +50,7 @@ import {
   profilePipelineRunInputSchema,
 } from "@/lib/workflows/pipeline/validate-pipeline-config";
 import type { WorkflowType } from "@/lib/workflows/types";
+import { sampleIdList } from "@/lib/id-list-sample";
 
 const TEMPLATE_TO_WORKFLOW_TYPE: Record<string, WorkflowType> = {
   prospecting: "search",
@@ -391,6 +392,15 @@ function countSkippedOnlyContacts(
   return skippedOnly;
 }
 
+/**
+ * #660: a refused explicit run names the first 20 invalid contact ids, with how many there are in
+ * all, instead of echoing a whole cohort.
+ */
+function invalidContactIdsDetails(invalidContactIds: readonly string[]) {
+  const sample = sampleIdList(invalidContactIds);
+  return { contactIds: sample.ids, invalidCount: sample.count, truncated: sample.truncated };
+}
+
 export async function runPipelineTemplate(
   input: RunPipelineTemplateInput,
 ): Promise<RunPipelineTemplateResult> {
@@ -477,7 +487,7 @@ export async function runPipelineTemplate(
         error: error.message,
         errorCode: error.code,
         httpStatus: 400,
-        details: { contactIds: error.invalidContactIds },
+        details: invalidContactIdsDetails(error.invalidContactIds),
       };
     }
     throw error;

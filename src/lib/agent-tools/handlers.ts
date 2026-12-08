@@ -208,6 +208,7 @@ import {
   releaseNetworkSnowballTargetForRun,
 } from "@/lib/workflows/network-snowball-target";
 import { readTagsString } from "@/lib/agent-tools/update-contact-tags";
+import { sampleIdList } from "@/lib/id-list-sample";
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -1733,10 +1734,18 @@ function resolveStartWorkflowTargetContactIds(raw: string[] | undefined): string
   }
   const unknown = ids.filter((id) => !found.has(id));
   if (unknown.length > 0) {
+    // #660: name the first 20 unknown ids and count the rest; a cohort can hold 40,000.
+    const sample = sampleIdList(unknown);
     throw new AgentToolError(
       "VALIDATION_ERROR",
-      `targetContactIds names contacts that do not exist: ${unknown.join(", ")}`,
-      { reason: "invalid_target_contact_ids", parameter: "targetContactIds", contactIds: unknown },
+      `targetContactIds names contacts that do not exist: ${sample.text}`,
+      {
+        reason: "invalid_target_contact_ids",
+        parameter: "targetContactIds",
+        contactIds: sample.ids,
+        unknownCount: sample.count,
+        truncated: sample.truncated,
+      },
     );
   }
   return ids;
