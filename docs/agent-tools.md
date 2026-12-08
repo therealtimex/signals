@@ -509,11 +509,17 @@ event, contact and launch links go with it. `eventId` links one event the same w
   - `launchId` adds a `contributes_to` edge launch → goal, the catalogued launch link. A goal can
     have **several** launches, so each call adds one, and there's no unlink through this tool.
   - `contactIds` (#620) links the goal to the people it is about, with a `targets` edge goal →
-    contact per id. A goal can target **any number** of contacts: each call adds the ids it sends
-    (duplicates dropped) and `removeContactIds` removes links, private ones included; an id that
-    isn't linked is skipped. Each list takes at most 100 ids, and one id can't be in both
-    (`VALIDATION_ERROR`). A goal → contact `targets` edge written earlier with `upsert_edge` is the
-    same link and is listed too. Merging contacts moves the link to the surviving contact.
+    contact per id. A goal can target **any number** of contacts: like `launchId`, and unlike
+    `nicheId` and `eventId`, which replace, each call adds the ids it sends (duplicates dropped).
+    `removeContactIds` removes links, private ones included; an id that isn't linked is skipped.
+    Each list takes at most 100 ids, and one id can't be in both (`VALIDATION_ERROR`). A new link
+    is `shared`, like the goal's other links; there is no scope field, and re-sending a link
+    never widens a `local_only` one. For a private link, write the edge with `upsert_edge` and
+    `scope: "local_only"`. A goal → contact `targets` edge written that way is the same link and
+    is listed too. An archived contact can't be linked (`VALIDATION_ERROR`; for a merged-away
+    contact the message and `details.mergedIntoContactId` name the contact it was merged into),
+    because archiving a contact deletes its graph edges, goal links included. Merging contacts
+    moves the link to the surviving contact, one link even when both were linked.
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or
     contact is `NOT_FOUND` before anything is written, goal fields included.
 - **A person's outcome lives on the contact, not the goal.** Linking contacts never moves the
