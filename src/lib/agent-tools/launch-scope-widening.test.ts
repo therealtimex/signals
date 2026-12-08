@@ -125,7 +125,7 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
     });
     const before = await invokeAgentTool("get_writing_context", { launchId: created.id }) as { launch: Record<string, unknown> };
     expect(before.launch).toMatchObject({ scope: "local_only", brief: null, briefRedacted: true });
-    expect((await invokeAgentTool("query_launches", {}) as { data: unknown[] }).data).toHaveLength(0);
+    expect((await invokeAgentTool("query_launches", {}) as { launches: unknown[] }).launches).toHaveLength(0);
 
     // A variant written while private gets local_only lineage.
     const early = await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft.")) as { id: string };
@@ -152,7 +152,7 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
     expect(after.launch).toMatchObject({ scope: "shared", brief: BRIEF });
     expect(after.launch).not.toHaveProperty("briefRedacted");
     // Default (shared-only) readers now list it.
-    expect((await invokeAgentTool("query_launches", {}) as { data: Array<{ id: string }> }).data.map((l) => l.id)).toEqual([created.id]);
+    expect((await invokeAgentTool("query_launches", {}) as { launches: Array<{ id: string }> }).launches.map((l) => l.id)).toEqual([created.id]);
 
     // Edges written before the widening stay local_only.
     expect(variantEdges(early.id)).toEqual([{ edgeType: "sourced_from", scope: "local_only" }]);
