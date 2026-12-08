@@ -532,14 +532,14 @@ event, contact and launch links go with it. `eventId` links one event the same w
   by a LinkedIn import or sync mark a `connect` goal `achieved` in the same write. The
   `signals-pp-cli` contact import of a LinkedIn Connections file takes the `enrich_contact`
   `linkedinConnection: true` path.
-- **A single-person goal is achieved when that person connects** (#620, the Human's decision). A
+- **A single-person goal is achieved when that person connects** (#620). A
   goal is a single-person goal when it is `active` and has exactly one goal → contact `targets` link
   at that moment; its `goalType` doesn't matter. A private (`local_only`) link counts toward that
   one, although `query_goals` lists private links only with `includeLocalOnly: true`, so a goal can
   look unlinked or single-linked there and still count differently. When one of the writes above
   achieves that contact's `connect` goal, the same transaction sets the goal's `status` to
   `achieved` and raises `currentValue` to `targetValue` if it is lower (it is never lowered),
-  stamping `updatedAt`. No progress snapshot is written, as no other goal write writes one. With
+  stamping `updatedAt`. By design no progress snapshot is written (workflow auto-tracking is the goal write that writes one). With
   a workflow `runId`, a settled run is `CONFLICT` and neither the contact nor the goal changes.
   Nothing else achieves the goal: a goal with two or more linked contacts, or a `paused`, `missed`
   or `achieved` one, is left alone; an agent's `upsert_edge connected_to` doesn't achieve the

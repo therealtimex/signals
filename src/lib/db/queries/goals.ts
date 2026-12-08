@@ -330,8 +330,8 @@ export function removeGoalContacts(goalId: string, contactIds: string[]): void {
  * contact link (`targets` goal → contact, any scope) is `contactId` becomes `achieved`, with
  * `currentValue` raised to `targetValue` (never lowered). Goals linked to two or more contacts, and
  * paused, missed or achieved ones, are left alone. Called from `markConnectGoalAchieved` with its
- * runner, so it lands in the transaction that achieves the contact. Writes no progress row, as no
- * other goal write does. Returns the ids of the goals it achieved.
+ * runner, so it lands in the transaction that achieves the contact. By design it writes no progress
+ * snapshot (workflow auto-tracking is the goal write that does). Returns the ids of the goals it achieved.
  */
 export function achieveSinglePersonGoals(contactId: string, runner: DbRunner = db): string[] {
   const contactLinks = (goalId: string) =>
@@ -341,7 +341,7 @@ export function achieveSinglePersonGoals(contactId: string, runner: DbRunner = d
       eq(graphEdges.srcId, goalId),
       eq(graphEdges.dstType, "contact"),
     );
-  const candidates = runner
+  const linked = runner
     .select({ goalId: graphEdges.srcId })
     .from(graphEdges)
     .where(
@@ -352,9 +352,12 @@ export function achieveSinglePersonGoals(contactId: string, runner: DbRunner = d
         eq(graphEdges.dstId, contactId),
       ),
     )
-    .all()
-    .map((row) => row.goalId)
-    .filter((goalId) => (runner.select({ value: count() }).from(graphEdges).where(contactLinks(goalId)).get()?.value ?? 0) === 1);
+    .all();
+  const candidates: string[] = [];
+  for (const { goalId } of linked) {
+    const links = runner.select({ value: count() }).from(graphEdges).where(contactLinks(goalId)).get()?.value ?? 0;
+    if (links === 1) candidates.push(goalId);
+  }
   if (candidates.length === 0) return [];
   const active = runner
     .select({ id: goals.id })
