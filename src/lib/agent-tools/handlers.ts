@@ -2070,21 +2070,10 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       { contactIds: both },
     );
   }
-  for (const contactId of new Set(input.contactIds ?? [])) {
-    const contact = getContactById(contactId);
-    if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
-    // Archiving deletes every edge touching a contact, so a link to an archived one wouldn't hold.
-    if (isContactArchived(contact)) {
-      const into = mergedIntoContactId(contact.metadata);
-      throw new AgentToolError(
-        "VALIDATION_ERROR",
-        into
-          ? `Contact ${contactId} was merged into ${into}; link ${into} instead.`
-          : `Contact ${contactId} is archived; restore it before linking it to a goal.`,
-        { contactId, ...(into ? { mergedIntoContactId: into } : {}) },
-      );
-    }
-  }
+  // The contact lookup the other contact tools use (get_contact, log_interaction, enrich_contact):
+  // a missing contact is NOT_FOUND; it doesn't refuse an archived one, so neither does this.
+  const missingContact = [...new Set(input.contactIds ?? [])].find((id) => !getContactById(id));
+  if (missingContact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${missingContact}`);
 
   return db.transaction(() => {
     let existing: ReturnType<typeof getGoalRow>;

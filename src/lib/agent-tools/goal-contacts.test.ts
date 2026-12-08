@@ -184,17 +184,33 @@ describe("upsert_goal contactIds (#620)", () => {
     expect(contactEdges().filter((e) => e.dstId === dup)).toHaveLength(0);
   });
 
-  it("refuses an archived or merged-away contact before any write, naming the survivor", async () => {
-    const [keep, dup, gone] = [await contact("Ada Judge"), await contact("Ada J."), await contact("Gone Judge")];
+  it("merging when both duplicates are linked keeps one link, private if either link was", async () => {
+    const edge = (goalId: string, contactId: string, scope: "shared" | "local_only") =>
+      ok("upsert_edge", { srcType: "goal", srcId: goalId, dstType: "contact", dstId: contactId, edgeType: "targets", scope });
+    const [keep, dup] = [await contact("Ada Judge"), await contact("Ada J.")];
+    const [keep2, dup2] = [await contact("Bao Judge"), await contact("Bao J.")];
+    const g1 = await ok("upsert_goal", personGoal);
+    const g2 = await ok("upsert_goal", { ...personGoal, name: "Second goal" });
+    await edge(g1.id, keep, "shared");
+    await edge(g1.id, dup, "local_only");
+    await edge(g2.id, keep2, "local_only");
+    await edge(g2.id, dup2, "shared");
     await ok("merge_contacts", { primaryContactId: keep, secondaryContactIds: [dup] });
-    archiveContact(gone, "test");
+    await ok("merge_contacts", { primaryContactId: keep2, secondaryContactIds: [dup2] });
+    expect(contactEdges(g1.id)).toEqual([expect.objectContaining({ dstId: keep, scope: "local_only" })]);
+    expect(contactEdges(g2.id)).toEqual([expect.objectContaining({ dstId: keep2, scope: "local_only" })]);
+    expect((await queryGoal(g1.id)).contactIds).toEqual([]);
+    expect((await queryGoal(g1.id, true)).contactIds).toEqual([keep]);
+  });
 
-    const merged = await fails("upsert_goal", { ...personGoal, contactIds: [dup] }, "VALIDATION_ERROR");
-    expect(merged.body.details).toMatchObject({ contactId: dup, mergedIntoContactId: keep });
-    expect(merged.body.error).toContain(keep);
-    const archived = await fails("upsert_goal", { ...personGoal, contactIds: [gone] }, "VALIDATION_ERROR");
-    expect(archived.body.details).toEqual({ contactId: gone });
-    expect(goalRows()).toHaveLength(0);
+  it("looks contacts up like get_contact: an archived contact can be linked, listed and unlinked", async () => {
+    const gone = await contact("Gone Judge");
+    archiveContact(gone, "test");
+    expect((await ok("get_contact", { contactId: gone })).id).toBe(gone);
+    const goal = await ok("upsert_goal", { ...personGoal, contactIds: [gone] });
+    expect(goal.contactIds).toEqual([gone]);
+    expect((await queryGoal(goal.id)).contactIds).toEqual([gone]);
+    expect((await ok("upsert_goal", { id: goal.id, removeContactIds: [gone] })).contactIds).toEqual([]);
     expect(contactEdges()).toHaveLength(0);
   });
 
