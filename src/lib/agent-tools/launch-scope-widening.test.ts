@@ -140,7 +140,8 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
     }) as { scope: string; writing?: { revokedVariantIds: string[] } };
     expect(widened.scope).toBe("shared");
     expect(getLaunchById(created.id)!.scope).toBe("shared");
-    expect(widened.writing?.revokedVariantIds).toEqual([]);
+    // The spine change in the same call revokes the variant written while private.
+    expect(widened.writing?.revokedVariantIds).toEqual([early.id]);
 
     // Stored sources keep level private but lose the launch_local_only reason.
     expect(storedSensitivities(created.id)).toEqual({
