@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Picks the Native runtime smoke matrix for a pull request from its head branch.
 //
-// A release PR (head branch `release/v*`) carries only the version bump: its code already
-// passed the six-target smoke on its own PR, and release.yml builds and boots all six
-// targets again before it publishes. So a release PR smokes two targets, one per OS family
-// the farm and CI already cover (macOS arm64 and Linux x64). Every other PR keeps all six,
-// so a runtime change still meets every release target before the release (#580).
+// A release PR (head branch `release/v*`) carries only the version bump and the release-note
+// rename: its code already passed the six-target smoke on its own PR, and release.yml builds
+// and boots all six targets again before it publishes. So a release PR smokes two targets,
+// one per OS family the farm and CI already cover (macOS arm64 and Linux x64). Every other
+// PR keeps all six, so a runtime change still meets every release target before the release (#580).
 //
 // Usage (the workflow's plan job): HEAD_REF=<branch> node scripts/ci/native-smoke-matrix.mjs
 // Prints `matrix=<json>` to $GITHUB_OUTPUT when set, and the JSON to stdout.
