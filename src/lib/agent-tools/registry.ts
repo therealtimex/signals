@@ -350,7 +350,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   enrich_contact: {
     name: "enrich_contact",
     description:
-      "Fill missing contact fields without overwriting existing data, append name aliases, add visible employment observations, and record explicitly self-published email addresses with source evidence. Recalculates enrichment score. fieldsUpdated lists only fields actually stored; a field that already has a value is skipped without a warning. A title is stored only with company or on a current employment, and headline/location/website/bio only on a contact with a platform identity; those storage-prerequisite skips are explained in warnings[]. get_contact doesn't return metadata.",
+      "Fill missing contact fields without overwriting existing data, append name aliases, add visible employment observations, and record explicitly self-published email addresses with source evidence. Recalculates enrichment score. fieldsUpdated lists only fields actually stored; a field that already has a value is skipped without a warning. A title is stored only with company or on a current employment, and headline/location/website/bio only on a contact with a platform identity; those storage-prerequisite skips are explained in warnings[]. get_contact doesn't return metadata. Optional linkedinConnection records an actual LinkedIn Connections CSV import through the canonical import writer, including connect-goal achievement. New import connections are shared; an existing private connection stays private, including a legacy reverse row. Pass runId for workflow imports; settled runs are refused before writes. connectionProjected reports whether an owner connection was written.",
     category: "contacts",
     schema: enrichContactSchema,
     parameters: zodToParameters(enrichContactSchema),
@@ -899,7 +899,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_edge: {
     name: "upsert_edge",
     description:
-      "Create or update a typed graph edge between two nodes. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
+      "Create or update a typed graph edge between two nodes. Contact connected_to is symmetric and stored min id → max id, including non-owner pairs; explicit local_only makes every stored orientation private in place, and omission preserves an existing private connection. Contact connected_to and follows store source agent:upsert_edge; follows stays directed. Only owner↔contact connected_to edges count for local already_connected preflight when an owner is configured, including local_only edges, but never achieve a goal; log connection_accepted for an observed acceptance. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
     category: "graph",
     schema: upsertEdgeSchema,
     parameters: zodToParameters(upsertEdgeSchema),
