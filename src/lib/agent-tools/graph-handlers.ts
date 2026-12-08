@@ -47,6 +47,7 @@ import {
   recordSimulationAgentResults,
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
+import { upsertContactConnection } from "@/lib/graph/relationship-edges";
 import { findOtherGoalEvent, findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
 import {
   EventNotFoundError,
@@ -514,7 +515,8 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     );
   }
 
-  const edge = upsertGraphEdge({
+  const contactRelationship = input.srcType === "contact" && input.dstType === "contact";
+  const edgeInput = {
     srcType: input.srcType,
     srcId: input.srcId,
     dstType: input.dstType,
@@ -526,8 +528,12 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
       ? JSON.stringify(input.propertiesPrivate)
       : undefined,
     scope: input.scope,
-    source: input.source ?? "agent",
-  });
+    source: contactRelationship && ["connected_to", "follows"].includes(input.edgeType)
+      ? "agent:upsert_edge" : input.source ?? "agent",
+  };
+  const edge = contactRelationship && input.edgeType === "connected_to"
+    ? upsertContactConnection(input.srcId, input.dstId, edgeInput)
+    : upsertGraphEdge(edgeInput);
 
   return {
     id: edge.id,
