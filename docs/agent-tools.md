@@ -518,8 +518,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
     contact is `NOT_FOUND` before anything is written, goal fields included.
 - **A person's outcome lives on the contact, not the goal.** Linking contacts never moves the
   goal's `currentValue` or `status`. Each person's outcome is the contact's own `relationshipGoal`
-  and `relationshipGoalStatus`: `log_interaction` `connection_accepted`, and a connection seen by a
-  LinkedIn import or sync, mark a `connect` goal `achieved` in the same write. To count the people
+  and `relationshipGoalStatus`: `log_interaction` `connection_accepted`, and, with an owner configured,
+  a connection seen by a LinkedIn import or sync, mark a `connect` goal `achieved` in the same write. To count the people
   who got there, read the contacts: `query_contacts` with `relationshipGoal` and
   `relationshipGoalStatus` filters (and `nicheId` for a cohort) returns that `total`, and
   `get_contact` or `query_contacts { contactId }` reads one linked person. Then record the number
