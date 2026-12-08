@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** GOPROXY composition for the vanished github.com/enetx/http3 and enetx/http fallback (build-signals-pp-cli.mjs). */
+/** GOPROXY composition for the fallback of vanished github.com/enetx modules (build-signals-pp-cli.mjs). */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import {
   DEFAULT_GOPROXY,
   GOPROXY_FALLBACK_DIR,
@@ -286,8 +287,11 @@ if (goEnvProbe.error || goEnvProbe.status !== 0) {
 // The default fallback directory is the committed one, and its bytes are the ones whose
 // zip hash matches sum.golang.org (see its README).
 assert.equal(GOPROXY_FALLBACK_DIR, path.join(root, "tools", "signals-pp-cli", "goproxy-fallback"));
-// One entry per module the fallback serves: each file's sha256, and the go.mod h1 that
-// sum.golang.org records (lookup/<module>@<version>).
+// One entry per module the fallback serves: each file's sha256, the zip and go.mod h1 that
+// sum.golang.org records (lookup/<module>@<version>), and why the module is here (the README
+// must say the same).
+const PROXY_404 = "proxy 404";
+const REPO_GONE = "repo gone, proxy still served on 2026-12-08";
 const fallbackModules = [
   {
     module: "github.com/enetx/http3",
@@ -298,7 +302,9 @@ const fallbackModules = [
       "v1.0.7.mod": "372356d40464660badc2cbbc1814e86be88aaaa7ff575f9113c9ad4196cab086",
       "v1.0.7.zip": "5d171af8604f2948d00fd6a497641b22dd31f0fe31bd3f3be6cae8f00db82cc1",
     },
+    zipH1: "h1:daFhveKBtv8rRallCjaHErzzSHIrq07ovoSvVkvhcMM=",
     modH1: "h1:sqpVGZ9F1/wCiW6sjBUS2errKAh3SUYn6VlWE7LL6KM=",
+    reason: PROXY_404,
   },
   {
     module: "github.com/enetx/http",
@@ -309,9 +315,100 @@ const fallbackModules = [
       "v1.0.28.mod": "b725a871f1324b493d10796c72819c2a77c6c404af499b80736841b31a25365f",
       "v1.0.28.zip": "59333c182043a446680c7bf4bc1028a02d5223bce485dcf86b429500437120df",
     },
+    zipH1: "h1:IaNSSDFlAVVdHnYhNIR9wAN7GY4TWL/kkvYC3jOaueY=",
     modH1: "h1:1f4mytfF/SfjATEJnynpwGS6aa1ALjb8DtmYgFVblY0=",
+    reason: PROXY_404,
+  },
+  {
+    module: "github.com/enetx/http2",
+    version: "v1.0.26",
+    sha256: {
+      list: "b5aa8f33003aaaabe1a615d3e03700e9233c5af0d483b1cee59b1115296be413",
+      "v1.0.26.info": "0ad68c468cc92f4b03b8d4a03d2b0f5f3ef2634d1eb32a3cff6fdf78fb785396",
+      "v1.0.26.mod": "aa733875c972122f017fe04d51c1fbba5104bd21dd2968674adac9619ff39e44",
+      "v1.0.26.zip": "6ac14ceacaff0d547470f8d60d28bf44eb6f58c98dfdbede6d22e311e8e35856",
+    },
+    zipH1: "h1:wy3lYGVwnIUY4Q+gyPPQCJ1a+BMXD1B7Unpyc/Csrxc=",
+    modH1: "h1:t54ex5HIS8V1+2j6cvEOv6umlrHsbUPFKQ54nYB58Nk=",
+    reason: PROXY_404,
+  },
+  {
+    module: "github.com/enetx/g",
+    version: "v1.0.224",
+    sha256: {
+      list: "7fc0b2b43f3108786fdf4508c5aeb214493c738272f2615f2e048623f12b1a27",
+      "v1.0.224.info": "7cbb57c8ef571a4d1d7ac539541ee9d3ae8fd0fb4eb55cda0f0ff1452deae9c8",
+      "v1.0.224.mod": "c1f11398a412f1f731555aad725fd8fa5cc5db718e154178b175fb9f8c1e499b",
+      "v1.0.224.zip": "5713f5821c6d039a8aa4be4afb380552e27be07ca187b6f7fd1320cbd2c6f406",
+    },
+    zipH1: "h1:H/uonguFE4qG8YCn5bSpZX5Wh+wTSb+jgf3I2ZM25XM=",
+    modH1: "h1:lxhby3LjP8jOTGbxJ/PCd+2Zq1gYiSBbtL/llPhAg5c=",
+    reason: REPO_GONE,
+  },
+  {
+    module: "github.com/enetx/iter",
+    version: "v0.0.0-20250912135656-f1583323588f",
+    sha256: {
+      list: "5928329c7f00ef6a7f07d569b27b2a4624d83e5a9bcf06ed741f0b1c282df6e2",
+      "v0.0.0-20250912135656-f1583323588f.info": "458b0ac742577542abdf6023c14f8cbf3e6931d05ac25cfaf836fc16950ee3de",
+      "v0.0.0-20250912135656-f1583323588f.mod": "1f0855174d789881c9b937b153b19c0b62e55f56e15f5a4f1cdff8facd82c655",
+      "v0.0.0-20250912135656-f1583323588f.zip": "f0186b7dce35969306928ae812d677b62a253b67c33b373bf1cb41e9945fd608",
+    },
+    zipH1: "h1:GUW+4AWfECIEJ9oAxgEAVGCpaozMCjRiUYnuR6Q0bCQ=",
+    modH1: "h1:oMZN8hGLUpi7QBlMEUqailocNy0NFAO/7Lu+Nwh9HMM=",
+    reason: REPO_GONE,
+  },
+  {
+    module: "github.com/enetx/surf",
+    version: "v1.0.199",
+    sha256: {
+      list: "bf9d525ce2756e1f8a7da9fc5f208bff6bb4b8001972d87d002167947e8a06be",
+      "v1.0.199.info": "bad3e91915216a19aff6fd00cf04c526a20c983b5b8544e4da84eced696cc572",
+      "v1.0.199.mod": "7fd01c6502bb84654d5203a245787675988c933e236a31704cf4491f1cddf27d",
+      "v1.0.199.zip": "f5617396760503b74cd57627b4d6d7c53bb92f885f72a4644edacc60eeca39ab",
+    },
+    zipH1: "h1:RtqcwlyLM8O4U+43laNnNJwx5hALkH5cJRxDX1F2VjM=",
+    modH1: "h1:c6g53gi273RBiZFO4THWIqpn5n9RLC6vw5WpUwHrT4U=",
+    reason: REPO_GONE,
   },
 ];
+
+/** Go's dirhash Hash1: sha256 over the sorted lines "<sha256 hex>  <name>\n", base64. */
+function hash1(files) {
+  const lines = [...files]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, data]) => `${crypto.createHash("sha256").update(data).digest("hex")}  ${name}\n`)
+    .join("");
+  return `h1:${crypto.createHash("sha256").update(lines).digest("base64")}`;
+}
+
+/** The entries of a zip (stored or deflated, no zip64), read from its central directory. */
+function readZipEntries(buf) {
+  let eocd = buf.length - 22;
+  while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd -= 1;
+  assert.ok(eocd >= 0, "zip: no end of central directory");
+  const count = buf.readUInt16LE(eocd + 10);
+  let at = buf.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let i = 0; i < count; i += 1) {
+    assert.equal(buf.readUInt32LE(at), 0x02014b50, "zip: bad central directory entry");
+    const method = buf.readUInt16LE(at + 10);
+    const compressedSize = buf.readUInt32LE(at + 20);
+    const nameLength = buf.readUInt16LE(at + 28);
+    const extraLength = buf.readUInt16LE(at + 30);
+    const commentLength = buf.readUInt16LE(at + 32);
+    const localAt = buf.readUInt32LE(at + 42);
+    const name = buf.subarray(at + 46, at + 46 + nameLength).toString("utf8");
+    assert.equal(buf.readUInt32LE(localAt), 0x04034b50, `zip: bad local header for ${name}`);
+    const dataAt = localAt + 30 + buf.readUInt16LE(localAt + 26) + buf.readUInt16LE(localAt + 28);
+    const raw = buf.subarray(dataAt, dataAt + compressedSize);
+    assert.ok(method === 0 || method === 8, `zip: ${name} uses method ${method}`);
+    entries.push([name, method === 8 ? zlib.inflateRawSync(raw) : raw]);
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
 const enetxDir = path.join(GOPROXY_FALLBACK_DIR, "github.com", "enetx");
 assert.deepEqual(
   fs.readdirSync(enetxDir).sort(),
@@ -320,13 +417,23 @@ assert.deepEqual(
 );
 const moduleDirOf = (module) => path.join(GOPROXY_FALLBACK_DIR, ...module.split("/"), "@v");
 const textFilesOf = (version) => ["list", `${version}.info`, `${version}.mod`];
-for (const { module, version, sha256: expectedSha256, modH1: expectedModH1 } of fallbackModules) {
+const readme = fs.readFileSync(path.join(GOPROXY_FALLBACK_DIR, "README.md"), "utf8");
+for (const {
+  module,
+  version,
+  sha256: expectedSha256,
+  zipH1: expectedZipH1,
+  modH1: expectedModH1,
+  reason,
+} of fallbackModules) {
   const moduleDir = moduleDirOf(module);
   assert.deepEqual(fs.readdirSync(moduleDir).sort(), Object.keys(expectedSha256).sort(), module);
   for (const [file, sha256] of Object.entries(expectedSha256)) {
     const actual = crypto.createHash("sha256").update(fs.readFileSync(path.join(moduleDir, file))).digest("hex");
     assert.equal(actual, sha256, `${module} ${file}`);
   }
+  // Each list names only the version this directory holds.
+  assert.equal(fs.readFileSync(path.join(moduleDir, "list"), "utf8"), `${version}\n`, `${module} list`);
 
   // Line endings. sum.golang.org hashes the .mod byte for byte, so a checkout that turns LF
   // into CRLF (core.autocrlf=true, the Windows default) fails the release with
@@ -335,10 +442,32 @@ for (const { module, version, sha256: expectedSha256, modH1: expectedModH1 } of 
     assert.ok(!fs.readFileSync(path.join(moduleDir, file)).includes(0x0d), `${module} ${file} must have no CR in the checkout`);
   }
   // Go's go.mod hash (dirhash Hash1 over the single file "go.mod"), as sum.golang.org records it.
-  const modSha256 = crypto.createHash("sha256").update(fs.readFileSync(path.join(moduleDir, `${version}.mod`))).digest("hex");
-  const modH1 = `h1:${crypto.createHash("sha256").update(`${modSha256}  go.mod\n`).digest("base64")}`;
+  const modH1 = hash1([["go.mod", fs.readFileSync(path.join(moduleDir, `${version}.mod`))]]);
   assert.equal(modH1, expectedModH1, `${module} go.mod h1 must match sum.golang.org`);
+  // Go's zip hash (dirhash HashZip over the zip's entries), as sum.golang.org records it.
+  const zipEntries = readZipEntries(fs.readFileSync(path.join(moduleDir, `${version}.zip`)));
+  assert.ok(zipEntries.length > 0, `${module} zip is empty`);
+  for (const [name] of zipEntries) {
+    assert.ok(name.startsWith(`${module}@${version}/`), `${module} zip entry ${name} is outside ${module}@${version}/`);
+  }
+  assert.equal(hash1(zipEntries), expectedZipH1, `${module} zip h1 must match sum.golang.org`);
+
+  // The README lists every module with its version, the reason it is here and both h1s,
+  // and every file's sha256.
+  const row = readme.split("\n").find((line) => line.startsWith(`| \`${module}\` | \`${version}\` |`));
+  assert.ok(row, `README must list ${module} ${version} in the module table`);
+  for (const expected of [reason, expectedZipH1, expectedModH1]) {
+    assert.ok(row.includes(expected), `README row for ${module} must name ${expected}`);
+  }
+  for (const [file, sha256] of Object.entries(expectedSha256)) {
+    assert.ok(
+      readme.includes(`| \`${module}/@v/${file}\` | \`${sha256}\` |`),
+      `README must list ${module}/@v/${file} with its sha256`
+    );
+  }
 }
+const readmeModuleRows = readme.split("\n").filter((line) => /^\| `github\.com\/enetx\//.test(line) && !line.includes("/@v/"));
+assert.equal(readmeModuleRows.length, fallbackModules.length, "README module table must list exactly the fallback modules");
 
 /**
  * Reads `git rev-parse --is-inside-work-tree` (run with LC_ALL=C). Returns "inside" for a
@@ -440,7 +569,7 @@ assert.ok(
 console.log(
   `signals-pp-cli GOPROXY fallback ok (${cases.length + 1} compositions, configured-GOPROXY cases, real go env: ${
     realGoChecked ? "checked" : "skipped"
-  }, build-script read: ${buildScriptChecked ? "checked" : "skipped"}, LF and go.mod h1, git -text: ${
+  }, build-script read: ${buildScriptChecked ? "checked" : "skipped"}, LF, zip and go.mod h1, README, git -text: ${
     gitAttributesChecked ? "checked" : "skipped"
   })`
 );
