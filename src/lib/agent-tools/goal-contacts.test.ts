@@ -1,18 +1,32 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { POST as invokeRoute } from "@/app/api/agent-tools/invoke/route";
 import { DELETE as dashboardDelete } from "@/app/api/goals/[id]/route";
-import { db } from "@/lib/db/client";
-import { contacts, goals, graphEdges } from "@/lib/db/schema";
+import { db, sqlite } from "@/lib/db/client";
+import { contacts, goals, graphEdges, interactions } from "@/lib/db/schema";
 import { archiveContact, updateContact } from "@/lib/db/queries/contacts";
+import { createPlatformAccount } from "@/lib/db/queries/platform-accounts";
+import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
+import { importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
+import { syncContactsFromLinkedIn } from "@/lib/platforms/sync-linkedin-contacts";
 import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
 import { resetCoreTables } from "@/test/db";
 
+const linkedin = vi.hoisted(() => ({ connections: [] as Array<Record<string, unknown>> }));
+
+vi.mock("@/lib/platforms/linkedin/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platforms/linkedin/client")>()),
+  getConnections: vi.fn(async (_accountId: string, opts: { start?: number }) => ({
+    elements: (opts.start ?? 0) === 0 ? linkedin.connections : [],
+  })),
+}));
+
 // #620: a goal can target the people it is about, through a `targets` edge goal → contact that
-// upsert_goal writes (contactIds / removeContactIds) and query_goals reads. Link only: the edge
-// never moves a goal's currentValue or status (#565 option A, #613).
+// upsert_goal writes (contactIds / removeContactIds) and query_goals reads. A goal linked to exactly
+// one contact is achieved when that contact's connect goal is (the Human's answer, b6981d81); every
+// other goal number moves only by Add Progress or upsert_goal.currentValue (#565 option A, #613).
 
 async function invoke(tool: string, input: object) {
   const response = await invokeRoute(
@@ -227,52 +241,172 @@ describe("upsert_goal contactIds (#620)", () => {
     expect((await ok("upsert_goal", { id: goal.id, removeContactIds: [c1] })).contactIds).toEqual([c2]);
   });
 
-  describe("link only: outcomes never move the goal", () => {
-    async function linkedConnectGoal() {
-      const c1 = await contact("Ada Judge", { relationshipGoal: "connect" });
-      const goal = await ok("upsert_goal", { ...personGoal, currentValue: 1, contactIds: [c1] });
-      return { c1, goal };
+  describe("single-person goals: achieved when that person connects (Addendum 2)", () => {
+    async function owner() {
+      const id = await contact("Owner Self");
+      updateContact(id, { isSelf: true });
+      return id;
     }
 
-    function expectGoalUnchanged(goalId: string) {
-      expect(db.select().from(goals).where(eq(goals.id, goalId)).get()).toMatchObject({
-        currentValue: 1,
-        targetValue: 3,
-        status: "active",
-      });
+    async function connectContact(name = "Ada Judge") {
+      return contact(name, { relationshipGoal: "connect" });
     }
 
-    it("log_interaction connection_accepted achieves the contact's goal and leaves the linked goal alone", async () => {
-      const { c1, goal } = await linkedConnectGoal();
+    async function goalFor(contactIds: string[], extra: object = {}) {
+      return ok("upsert_goal", { ...personGoal, currentValue: 1, contactIds, ...extra });
+    }
+
+    const goalRow = (id: string) => db.select().from(goals).where(eq(goals.id, id)).get()!;
+    const contactRow = (id: string) => db.select().from(contacts).where(eq(contacts.id, id)).get()!;
+
+    function expectGoalUnchanged(goalId: string, status = "active", currentValue = 1) {
+      expect(goalRow(goalId)).toMatchObject({ currentValue, targetValue: 3, status });
+    }
+
+    function expectGoalAchieved(goalId: string, currentValue = 3) {
+      expect(goalRow(goalId)).toMatchObject({ status: "achieved", currentValue, targetValue: 3 });
+    }
+
+    it("(a) connection_accepted on the only linked contact achieves the goal at its target", async () => {
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      const before = goalRow(goal.id).updatedAt;
       await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
-      expect(db.select().from(contacts).where(eq(contacts.id, c1)).get()).toMatchObject({
-        relationshipGoal: "connect",
-        relationshipGoalStatus: "achieved",
-      });
-      expectGoalUnchanged(goal.id);
-      expect(await queryGoal(goal.id)).toMatchObject({ currentValue: 1, status: "active", progressPct: 33, contactIds: [c1] });
+      expect(contactRow(c1)).toMatchObject({ relationshipGoal: "connect", relationshipGoalStatus: "achieved" });
+      expectGoalAchieved(goal.id);
+      expect(goalRow(goal.id).updatedAt).toBeGreaterThanOrEqual(before);
+      expect(await queryGoal(goal.id)).toMatchObject({ status: "achieved", currentValue: 3, progressPct: 100 });
     });
 
-    it("the canonical owner connected_to writer achieves the contact's goal and leaves the linked goal alone", async () => {
-      const owner = await contact("Owner Self");
-      updateContact(owner, { isSelf: true });
-      const { c1, goal } = await linkedConnectGoal();
-      projectOwnerConnectedTo(c1, "sync:linkedin");
-      expect(db.select().from(contacts).where(eq(contacts.id, c1)).get()).toMatchObject({
-        relationshipGoalStatus: "achieved",
-      });
+    it("(a) achieves the contact and the goal in one transaction: a failed goal write leaves both", async () => {
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      sqlite.exec(`CREATE TEMP TRIGGER fail_goal BEFORE UPDATE OF status ON goals
+        BEGIN SELECT RAISE(ABORT, 'goal write failed'); END;`);
+      try {
+        const { body } = await invoke("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+        expect(body.success).toBe(false);
+      } finally {
+        sqlite.exec("DROP TRIGGER IF EXISTS fail_goal");
+      }
+      expect(contactRow(c1).relationshipGoalStatus).toBe("not_started");
+      expect(db.select().from(interactions).where(eq(interactions.contactId, c1)).all()).toHaveLength(0);
       expectGoalUnchanged(goal.id);
     });
 
-    it("enrich_contact linkedinConnection achieves the contact's goal and leaves the linked goal alone", async () => {
-      const owner = await contact("Owner Self");
-      updateContact(owner, { isSelf: true });
-      const { c1, goal } = await linkedConnectGoal();
-      const result = await ok("enrich_contact", { contactId: c1, linkedinConnection: true });
-      expect(result.connectionProjected).toBe(true);
-      expect(db.select().from(contacts).where(eq(contacts.id, c1)).get()).toMatchObject({
-        relationshipGoalStatus: "achieved",
+    it("(b) a goal linked to two contacts never moves, on any achieving path", async () => {
+      await owner();
+      const [c1, c2, c3] = [await connectContact(), await connectContact("Bao Judge"), await connectContact("Chi Judge")];
+      const goal = await goalFor([c1, c2, c3]);
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      projectOwnerConnectedTo(c2, "sync:linkedin");
+      await ok("enrich_contact", { contactId: c3, linkedinConnection: true });
+      for (const id of [c1, c2, c3]) expect(contactRow(id).relationshipGoalStatus).toBe("achieved");
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("(c) paused, missed and already-achieved goals are left alone", async () => {
+      const [c1, c2, c3] = [await connectContact(), await connectContact("Bao Judge"), await connectContact("Chi Judge")];
+      const paused = await goalFor([c1], { name: "Paused goal", status: "paused" });
+      const missed = await goalFor([c2], { name: "Missed goal", status: "missed" });
+      const done = await goalFor([c3], { name: "Done goal", status: "achieved" });
+      for (const id of [c1, c2, c3]) await ok("log_interaction", { contactId: id, interactionType: "connection_accepted" });
+      expectGoalUnchanged(paused.id, "paused");
+      expectGoalUnchanged(missed.id, "missed");
+      expectGoalUnchanged(done.id, "achieved");
+    });
+
+    it("(d) a contact already achieved, then linked, then logged again: the goal is unchanged", async () => {
+      const c1 = await connectContact();
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      const goal = await goalFor([c1]);
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("(e) a settled run is CONFLICT and changes neither the contact nor the goal", async () => {
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      const run = createWorkflowRun({ workflowType: "agent", status: "failed", trigger: "user" });
+      await fails("log_interaction", { contactId: c1, interactionType: "connection_accepted", runId: run.id }, "CONFLICT");
+      await owner();
+      await fails("enrich_contact", { contactId: c1, linkedinConnection: true, runId: run.id }, "CONFLICT");
+      expect(contactRow(c1).relationshipGoalStatus).toBe("not_started");
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("(f) a LinkedIn Connections CSV import of that contact achieves the goal", async () => {
+      await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      const result = importLinkedInCsv([{
+        firstName: "Ada", lastName: "Judge", url: "https://www.linkedin.com/in/ada-judge",
+        email: "", company: "", position: "", connectedOn: "",
+      }]);
+      expect(result).toMatchObject({ updated: 1, errors: [] });
+      expect(contactRow(c1).relationshipGoalStatus).toBe("achieved");
+      expectGoalAchieved(goal.id);
+    });
+
+    it("(f) a LinkedIn sync of that contact achieves the goal", async () => {
+      await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      const account = createPlatformAccount({
+        platform: "linkedin", displayName: "Owner", authType: "oauth", credentialsEncrypted: null, status: "active",
       });
+      linkedin.connections = [{ id: "ada-judge", localizedFirstName: "Ada", localizedLastName: "Judge" }];
+      try {
+        const result = await syncContactsFromLinkedIn(account.id, { maxPages: 1 });
+        expect(result).toMatchObject({ updated: 1, errors: [] });
+      } finally {
+        linkedin.connections = [];
+      }
+      expect(contactRow(c1).relationshipGoalStatus).toBe("achieved");
+      expectGoalAchieved(goal.id);
+    });
+
+    it("(g) enrich_contact linkedinConnection achieves the goal", async () => {
+      await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      expect((await ok("enrich_contact", { contactId: c1, linkedinConnection: true })).connectionProjected).toBe(true);
+      expect(contactRow(c1).relationshipGoalStatus).toBe("achieved");
+      expectGoalAchieved(goal.id);
+    });
+
+    it("(h) an agent's upsert_edge connected_to achieves neither the contact nor the goal", async () => {
+      const ownerId = await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      await ok("upsert_edge", { srcType: "contact", srcId: ownerId, dstType: "contact", dstId: c1, edgeType: "connected_to" });
+      expect(contactRow(c1).relationshipGoalStatus).toBe("not_started");
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("(i) a currentValue above targetValue is never lowered", async () => {
+      const c1 = await connectContact();
+      const goal = await goalFor([c1], { currentValue: 5 });
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      expectGoalAchieved(goal.id, 5);
+    });
+
+    it("(j) a local_only link counts as the goal's one contact", async () => {
+      const c1 = await connectContact();
+      const goal = await ok("upsert_goal", { ...personGoal, currentValue: 1 });
+      await ok("upsert_edge", {
+        srcType: "goal", srcId: goal.id, dstType: "contact", dstId: c1, edgeType: "targets", scope: "local_only",
+      });
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      expectGoalAchieved(goal.id);
+    });
+
+    it("leaves a goal with no contact links alone, and a non-connect relationship goal achieves nothing", async () => {
+      const plain = await ok("upsert_goal", { ...personGoal, name: "No people", currentValue: 1 });
+      const c1 = await contact("Ada Judge", { relationshipGoal: "follow_back" });
+      const goal = await goalFor([c1]);
+      await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
+      expectGoalUnchanged(plain.id);
       expectGoalUnchanged(goal.id);
     });
   });
