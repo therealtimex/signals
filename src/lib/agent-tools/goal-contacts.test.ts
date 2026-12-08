@@ -148,7 +148,7 @@ describe("upsert_goal contactIds (#620)", () => {
     expect((await ok("upsert_goal", { id: goal.id })).contactIds).toEqual([c1]);
   });
 
-  it("re-adding a private link keeps it private and adds no second edge", async () => {
+  it("re-adding a private link keeps it private and adds no second edge; removeContactIds removes it", async () => {
     const c1 = await contact("Ada Judge");
     const goal = await ok("upsert_goal", personGoal);
     await ok("upsert_edge", {
@@ -156,6 +156,8 @@ describe("upsert_goal contactIds (#620)", () => {
     });
     await ok("upsert_goal", { id: goal.id, contactIds: [c1] });
     expect(contactEdges(goal.id)).toEqual([expect.objectContaining({ dstId: c1, scope: "local_only" })]);
+    await ok("upsert_goal", { id: goal.id, removeContactIds: [c1] });
+    expect(contactEdges(goal.id)).toHaveLength(0);
   });
 
   it("deleting the goal removes its contact links", async () => {
