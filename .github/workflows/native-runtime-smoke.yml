@@ -1,13 +1,20 @@
-# Six-target native runtime smoke for pull requests that touch the Node runtime.
+# Native runtime smoke for pull requests that touch the Node runtime.
 #
 # release.yml builds and boots the per-target artifacts only on a publishing push
 # to main, so a runtime change (a Node re-pin, a native dependency, the artifact
 # build or entry) used to meet win32, darwin-x64 and linux-arm64 for the first time
-# in the release itself (#580). This builds and boots the extracted artifact on
-# every release target, with no upload, signing or publishing.
+# in the release itself (#580). This builds and boots the extracted artifact, with
+# no upload, signing or publishing.
+#
+# Which targets (Human decision, workspace_chats 143947; scripts/ci/native-smoke-matrix.mjs):
+# - every PR except a release PR: all six release targets, so a runtime change meets every
+#   platform before it can be released. Keep this six-target matrix in 1:1 parity with
+#   release.yml `standalone-artifacts` (scripts/ci/test-native-smoke-matrix.mjs checks it);
+# - a release PR (head branch `release/v*`): darwin-arm64 and linux-x64 only. Its code
+#   already passed the six-target smoke on its own PR, and release.yml builds and boots
+#   all six targets again before it publishes.
 #
 # It is its own workflow because `paths:` filters a whole workflow, not a job.
-# Keep the matrix in 1:1 parity with release.yml `standalone-artifacts`.
 
 name: Native runtime smoke
 
@@ -17,8 +24,8 @@ on:
     # Every file the steps below read, traced from the commands they run, except:
     # - the application source and its content assets (src/, guide/, public/, migrations): they
     #   are platform-independent, and pr-ci.yml builds and tests them on every PR;
-    # - release.yml: no step reads it. Its matrix is copied above by hand (keep them 1:1), and a
-    #   change to it alone would rerun this unchanged matrix, proving nothing about release.
+    # - release.yml: no step reads it. Its matrix is copied by hand into the plan script (keep them
+    #   1:1), and a change to it alone would rerun this unchanged matrix, proving nothing about release.
     paths:
       # Runtime pin, install (npm ci reads .npmrc) and the runtime contract check.
       - ".nvmrc"
@@ -52,6 +59,7 @@ on:
       - "openapi/agent-tools.json"
       - "tools/signals-pp-cli/**"
       - "test/fixtures/contacts-import.csv"
+      - "scripts/ci/native-smoke-matrix.mjs"
       - ".github/workflows/native-runtime-smoke.yml"
 
 permissions:
@@ -62,24 +70,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Emits the smoke matrix from the PR's head branch: two targets for a release PR, else six.
+  plan:
+    name: Plan runtime smoke
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/ci/native-smoke-matrix.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Plan smoke targets
+        id: plan
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: node scripts/ci/native-smoke-matrix.mjs
+
   native-runtime-smoke:
     name: Runtime smoke (${{ matrix.target }})
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: darwin-x64
-            runner: macos-15-intel
-          - target: darwin-arm64
-            runner: macos-15
-          - target: linux-x64
-            runner: ubuntu-24.04
-          - target: linux-arm64
-            runner: ubuntu-24.04-arm
-          - target: win32-x64
-            runner: windows-2025
-          - target: win32-arm64
-            runner: windows-11-arm
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5

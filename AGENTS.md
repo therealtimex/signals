@@ -108,7 +108,9 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   migrations (`src/`, `guide/`, `public/`, migrations). Its steps read those too, but `pr-ci.yml`
   builds and tests them on every PR, so a change only there does not rerun this matrix. It
   builds and tests `signals-pp-cli` and builds and boots the native artifact on all six release
-  targets.
+  targets. A release PR (head branch `release/v*`) runs two of them, `darwin-arm64` and
+  `linux-x64`: its code already passed the six on its own PR, and `release.yml` builds all six
+  before publishing (`scripts/ci/native-smoke-matrix.mjs` picks the targets).
 - `.github/workflows/release.yml` runs only on `main` pushes and `v*` tags. Never on PRs.
 - Coverage thresholds gate the build (`vitest.config.ts`: lines 80 / functions 75 / branches 48 /
   statements 80) over an explicit `COVERAGE_INCLUDE` file list. Adding a file to that list without
