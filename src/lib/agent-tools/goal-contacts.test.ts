@@ -270,11 +270,12 @@ describe("upsert_goal contactIds (#620)", () => {
     it("(a) connection_accepted on the only linked contact achieves the goal at its target", async () => {
       const c1 = await connectContact();
       const goal = await goalFor([c1]);
-      const before = goalRow(goal.id).updatedAt;
+      const staleUpdatedAt = 1_000;
+      db.update(goals).set({ updatedAt: staleUpdatedAt }).where(eq(goals.id, goal.id)).run();
       await ok("log_interaction", { contactId: c1, interactionType: "connection_accepted" });
       expect(contactRow(c1)).toMatchObject({ relationshipGoal: "connect", relationshipGoalStatus: "achieved" });
       expectGoalAchieved(goal.id);
-      expect(goalRow(goal.id).updatedAt).toBeGreaterThanOrEqual(before);
+      expect(goalRow(goal.id).updatedAt).toBeGreaterThan(staleUpdatedAt);
       expect(await queryGoal(goal.id)).toMatchObject({ status: "achieved", currentValue: 3, progressPct: 100 });
     });
 
