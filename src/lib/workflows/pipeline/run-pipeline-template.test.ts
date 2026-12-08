@@ -165,6 +165,48 @@ describe("runPipelineTemplate", () => {
     expect(completed?.steps.some((s) => s.tool === "profile_pipeline_summary")).toBe(true);
   });
 
+  it("completes the run and records the error when RealTimeX refuses a status note (#646)", async () => {
+    vi.spyOn(await import("@/lib/rtx/env"), "isRtxEmbedded").mockReturnValue(true);
+    vi.spyOn(await import("@/lib/rtx/cli-provisioning"), "ensureRtxWorkspace").mockResolvedValue(
+      "signals",
+    );
+    vi.spyOn(await import("@/lib/rtx/cli-provisioning"), "createRtxPublishThread").mockResolvedValue(
+      "pipeline-thread",
+    );
+    const refusal =
+      "externalSource is adapter-owned provenance and cannot be supplied by CLI callers.";
+    const env = { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
+    const refusingFetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/cli/send-message/")
+        ? new Response(JSON.stringify({ success: false, error: refusal }), { status: 400 })
+        : new Response(JSON.stringify({ success: true }), { status: 200 }),
+    ) as typeof fetch;
+
+    const template = createPipelineTemplate();
+    const contact = createContact({ name: "Pipeline Subject", platform: "x", platformUserId: "u1" });
+    const result = await runPipelineTemplate({
+      templateId: template.id,
+      input: { contactIds: [contact.id] },
+      waitForCompletion: true,
+      env,
+      fetchImpl: refusingFetch,
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    const completed = getWorkflowRun(result.workflowRunId);
+    expect(completed?.status).toBe("completed");
+    expect(completed?.completedAt).toBeTypeOf("number");
+    expect(completed?.steps.some((step) => step.tool === "profile_pipeline_summary")).toBe(true);
+    const refusedPosts = vi.mocked(refusingFetch).mock.calls.filter(([url]) =>
+      String(url).includes("/cli/send-message/"),
+    );
+    expect(refusedPosts).toHaveLength(2 + pipelineConfig.steps.length);
+    expect(JSON.parse(completed?.errors ?? "[]")).toEqual(
+      refusedPosts.map(() => refusal),
+    );
+  });
+
   it("reuses the template's dedicated thread across runs", async () => {
     vi.spyOn(await import("@/lib/rtx/env"), "isRtxEmbedded").mockReturnValue(true);
     vi.spyOn(await import("@/lib/rtx/cli-provisioning"), "ensureRtxWorkspace").mockResolvedValue(

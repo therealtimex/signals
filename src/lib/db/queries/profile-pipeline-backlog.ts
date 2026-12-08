@@ -11,6 +11,7 @@ import {
 } from "@/lib/db/schema";
 import type { ContactIdentity } from "@/lib/db/types";
 import { PERSONA_STALE_AFTER_SECONDS } from "@/lib/persona/staleness";
+import { sampleIdList } from "@/lib/id-list-sample";
 
 export const AVATAR_ENRICH_RETRY_SECONDS = 30 * 24 * 60 * 60;
 
@@ -262,8 +263,9 @@ function validateExplicitContactIds(contactIds: string[]): string[] {
   }
 
   if (invalid.length > 0) {
+    // #660: the message names the first 20 and counts the rest.
     throw new ProfilePipelineValidationError(
-      `Invalid contact ids: ${invalid.join(", ")}`,
+      `Invalid contact ids: ${sampleIdList(invalid).text}`,
       invalid,
     );
   }
