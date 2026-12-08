@@ -10,7 +10,7 @@
   "scripts": {
     "check:fast": "npm run typecheck && npm run lint && npm run check:migration-drop-table && vitest run --project unit",
     "check:migration-drop-table": "node scripts/check-migration-drop-table.mjs",
-    "check": "npm run typecheck && npm run lint && npm run check:migration-drop-table && npm run check:agent-tools-openapi && npm run automation:test && npm run verify:writing-corpus && npm run test:writing-corpus && npm run test:writing-skill && npm run test:coverage && npm run test:skill-package && npm run test:signals-skill-resolver && npm run test:provision-verifier && npm run test:test-isolation && npm run test:release-signature && npm run test:qa-local-app && npm run db:migrate",
+    "check": "npm run typecheck && npm run lint && npm run check:migration-drop-table && npm run check:agent-tools-openapi && npm run automation:test && npm run verify:writing-corpus && npm run test:writing-corpus && npm run test:writing-skill && npm run test:coverage && npm run test:skill-package && npm run test:signals-skill-resolver && npm run test:provision-verifier && npm run test:test-isolation && npm run test:release-signature && npm run test:native-smoke-matrix && npm run test:qa-local-app && npm run db:migrate",
     "check:build": "npm run db:migrate && npm run build",
     "check:all": "npm run check && npm run check:build",
     "reseed": "vite-node --config vitest.config.ts scripts/reseed-templates.ts",
@@ -47,6 +47,7 @@
     "sign:release-manifest": "node scripts/sign-release-manifest.mjs",
     "verify:release-signature": "node scripts/verify-release-signature.mjs",
     "test:release-signature": "node scripts/test-release-signature.mjs",
+    "test:native-smoke-matrix": "node scripts/ci/test-native-smoke-matrix.mjs",
     "test:test-isolation": "node scripts/test-test-isolation.mjs",
     "verify:fresh-import": "vitest run --project import-safety",
     "test:time-zones": "node scripts/test-unit-time-zones.mjs",
