@@ -2044,9 +2044,9 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
 
 /**
  * Create or update a goal (#565). Writes the existing goal fields only; omitted fields keep
- * their stored values. Progress semantics are unchanged: `currentValue` is the dashboard's
- * manual mover, and like the dashboard it never changes `status` (the workflow mover's
- * auto-achieve is not applied).
+ * their stored values. `currentValue` replaces the stored value with an absolute total;
+ * the dashboard's Add Progress control adds the entered increment to the current value.
+ * Neither changes `status`; template links are informational.
  */
 export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) {
   if (input.nicheId && !nodeExists("niche", input.nicheId)) {

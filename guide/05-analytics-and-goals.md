@@ -8,7 +8,7 @@
 
 Running agents is activity. Generating leads, publishing content, and building relationships are outcomes. Most CRMs blur this distinction — they show you dashboards full of activity metrics (emails sent, calls logged, workflows run) without connecting them to business results.
 
-Sam Blond, former CRO of Brex, has [argued](https://www.saastr.com/5-interesting-learnings-brex/) that today's top CRM players were built in another era — before AI, before solo founders, before the metrics that matter changed. Signals's analytics and goals system is designed for the way builders actually work: set a target, link the workflows that drive it, and watch auto-computed progress close the gap.
+Sam Blond, former CRO of Brex, has [argued](https://www.saastr.com/5-interesting-learnings-brex/) that today's top CRM players were built in another era — before AI, before solo founders, before the metrics that matter changed. Signals's analytics and goals system is designed for the way builders actually work: set a target, link the workflows that drive it, and record measured progress.
 
 ## The Analytics Dashboard
 
@@ -101,7 +101,7 @@ Filter goals by status:
 - **Paused** — Temporarily suspended
 - **Missed** — Deadline passed without hitting the target
 
-## Goal Detail and Auto-Progress
+## Goal Detail and Progress
 
 Click into any goal to see its detail page.
 
@@ -113,23 +113,13 @@ The detail page has three sections:
 ### Progress Tracker
 - **Current value** — How much you've achieved so far
 - **Progress bar** — Visual percentage
-- **Manual adjustment** — Add progress manually with a +/- input and "Add Progress" button
+- **Manual adjustment** — Enter the change (the increment) in the number field, then click **Add Progress**
 
 ### Progress Over Time
-An area chart showing goal value tracked over the last 30 days. This shows whether you're on pace — a flat line means stalled progress, a steep curve means you're ahead of schedule.
+The chart shows saved progress snapshots from the last 30 days. **Add Progress** adds the entered increment to the current value; `upsert_goal.currentValue` replaces it with the new absolute total. Neither creates snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
 
 ### Linked Workflows
-The most powerful feature: **connecting workflows to goals**. Click **Link Workflow** to attach an agent template. When a linked workflow completes a run, Signals automatically computes progress and updates the goal.
-
-The auto-progress system counts specific workflow step types per goal type:
-
-| Goal Type | What Counts as Progress |
-|-----------|------------------------|
-| Lead Generation | New contacts created (`contact_create` steps) |
-| Content Publishing | Posts published (`content_publish` steps) |
-| Engagement | Contact interactions (`contact_merge`, engagement steps) |
-
-So if your "Generate 100 new leads" goal is linked to the "Top AI Influencers" search agent, every time that agent discovers and creates a new contact, the goal progress increments automatically. No manual tracking. The workflows feed the goal.
+Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes: enter the change (the increment) with **Add Progress**, or write the new absolute total with `upsert_goal.currentValue`. For example, from 40 leads to 45, enter 5 with **Add Progress** or set `currentValue` to 45. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
 
 ### Editing and Managing Goals
 
@@ -146,7 +136,7 @@ Here's how a founder would use goals and analytics together:
 2. **Link workflows** — Attach RTX Agent Flows or migrated search templates
 3. **Run agents in RTX** — Weekly prospecting via terminal agents + agent-tools
 4. **Monitor analytics** — Check the Overview tab for contact growth, Agents tab for run history
-5. **Check goal progress** — The progress chart shows daily increments as contacts are created
+5. **Check goal progress** — Enter the newly counted leads with **Add Progress**, or write the updated absolute total with `upsert_goal.currentValue`
 6. **Adjust** — If you're behind pace, increase RTX agent frequency or add more flows. If you're ahead, redirect effort to enrichment or content.
 
 The goal becomes the organizing principle. Instead of randomly running agents, every run serves a measurable target.

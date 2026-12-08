@@ -256,9 +256,10 @@ export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
           </Button>
         </CardHeader>
         <CardContent>
+          <p className="mb-2 text-sm text-muted-foreground">Template links are informational. Enter a change in the number field above, then click Add Progress.</p>
           {goal.linkedWorkflows.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-4">
-              No workflows linked. Link workflow templates to automatically track progress.
+              No workflows linked.
             </p>
           ) : (
             <Table>

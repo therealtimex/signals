@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCoreTables } from "@/test/db";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
-import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { createGoal, getGoal, linkWorkflowToGoal } from "@/lib/db/queries/goals";
+import { createWorkflowStep, createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
@@ -133,6 +134,24 @@ describe("complete_workflow_run terminal teardown", () => {
   beforeEach(() => {
     resetCoreTables();
     vi.restoreAllMocks();
+  });
+
+  it("keeps a template link informational when an enrichment run completes", async () => {
+    const template = createTemplate({ name: "Research", templateType: "enrichment", status: "active" });
+    const goal = createGoal({
+      name: "Enrich contacts", goalType: "lead_generation", platform: "x",
+      targetValue: 1, currentValue: 0, unit: "contacts", status: "active", deadline: null,
+    });
+    linkWorkflowToGoal(goal.id, template.id);
+    const run = createWorkflowRun({ templateId: template.id, workflowType: "enrich", trigger: "template", status: "running" });
+    createWorkflowStep({ workflowRunId: run.id, stepIndex: 0, stepType: "contact_merge", status: "completed" });
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(mockWorkflowCompletedEvent);
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({ stopped: [], failed: [] });
+
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    expect(result.success).toBe(true);
+    expect(getWorkflowRun(run.id)?.status).toBe("completed");
+    expect(getGoal(goal.id)).toMatchObject({ currentValue: 0, status: "active", latestProgress: null });
   });
 
   it("stops browsers and schedules workflow terminal release on completion", async () => {

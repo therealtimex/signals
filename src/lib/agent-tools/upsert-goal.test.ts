@@ -382,7 +382,7 @@ describe("upsert_goal (#565)", () => {
   });
 
   describe("status follows the dashboard's manual path", () => {
-    it("reaching the target leaves an active goal active, exactly like the dashboard's ±", async () => {
+    it("reaching the target leaves an active goal active, exactly like the dashboard's goal edit route", async () => {
       const viaTool = await ok("upsert_goal", customerGoal);
       const viaDashboard = await dashboardPost({ ...customerGoal, name: "Dashboard goal" });
 
@@ -396,9 +396,9 @@ describe("upsert_goal (#565)", () => {
       expect((await ok("upsert_goal", { id: viaTool.id, status: "achieved" })).status).toBe("achieved");
     });
 
-    it("differs from the workflow mover, which auto-achieves at the target", async () => {
-      // Pinned so a change to either mover is noticed: the workflow path achieves (and writes a
-      // snapshot); the manual paths, dashboard ± and upsert_goal, do neither.
+    it("differs from the legacy progress helper, which only tests call", async () => {
+      // The legacy helper achieves (and writes a
+      // snapshot); the goal edit route and upsert_goal do neither.
       const template = createTemplate({ name: "Follower sync", templateType: "prospecting", status: "active", config: "{}" });
       const viaWorkflow = await ok("upsert_goal", { ...customerGoal, name: "Workflow", goalType: "audience_growth", targetValue: 5, unit: "followers" });
       const viaTool = await ok("upsert_goal", { ...customerGoal, name: "Tool", goalType: "audience_growth", targetValue: 5, unit: "followers" });

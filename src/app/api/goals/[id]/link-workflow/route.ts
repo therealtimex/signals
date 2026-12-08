@@ -11,6 +11,7 @@ const unlinkSchema = z.object({
   linkId: z.string().min(1),
 });
 
+/** Record an informational association between a goal and a template. */
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

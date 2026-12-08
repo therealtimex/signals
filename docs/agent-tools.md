@@ -83,7 +83,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `rollback_personality_projection` | content | Propose retained historical managed blocks over current unmanaged prose |
 | `unbind_personality_projection` | content | Propose removal of Signals-managed blocks while preserving unmanaged prose |
 | `query_goals` | goals | List goals, each with the dashboard's `progressPct` and its links (`nicheIds`, `eventIds`, `launchIds`) |
-| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event and any number of launches; see "Goals" below |
+| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event and any number of launches; write the absolute total with `currentValue` and mark achievement with `status`. See "Goals" below |
 | `create_task` | tasks | Create a follow-up task |
 | `update_task` | tasks | Inside a goal-tactic dispatch run, move the task that dispatch created to `in_progress` or `done`. Requires `runId` and that dispatch's `taskId` (any other task is a `VALIDATION_ERROR`). Moves only forward: a `done` or `blocked` task is never reopened or flipped (`CONFLICT`), a task no longer linked to the dispatch's contact is refused (`CONFLICT`), and a run that failed, reported a refusal, or whose task settlement blocked is refused (`CONFLICT`). Repeating the current status returns `changed: false` |
 | `get_persona` | contacts | Get active AI persona for a contact |
@@ -492,13 +492,14 @@ event and launch links go with it. `eventId` links one event the same way `niche
   whether a call creates depends on the goals already stored.
 - **Validation** (this tool): `targetValue` is a positive integer, `currentValue` an integer ≥ 0,
   `unit` non-blank. A past `deadline` is allowed. The dashboard's forms check `targetValue` and
-  `unit` the same way, but its edit route (`PUT /api/goals/:id`, behind the manual ±) accepts any
+  `unit` the same way, but its edit route (`PUT /api/goals/:id`, used by **Add Progress**) accepts any
   integer `currentValue`, negatives included, so a goal edited there can hold a value this tool
   would reject.
-- **Progress.** `currentValue` is the same mover as the dashboard's manual ±. Like the dashboard,
-  it never changes `status`: reaching `targetValue` leaves an active goal active and writes no
-  progress snapshot. Linked workflow templates are the other mover, and they do auto-achieve at
-  the target. Send `status: "achieved"` to mark it achieved yourself.
+- **Progress.** `currentValue` replaces the stored value with the new absolute total. The dashboard's
+  **Add Progress** control instead adds the entered increment to the current value: from 40 to 45,
+  enter 5 there or send `currentValue: 45` here. Neither changes `status`: reaching `targetValue` leaves an active goal active and writes no
+  progress snapshot. Workflow template links are informational. Completing a linked run leaves the goal
+  value and status unchanged. Send `status: "achieved"` to mark it achieved yourself.
 - **Links are relationships only; they don't change how progress is counted.**
   - `nicheId` links the goal to the cohort it is about, with a `targets` edge goal → niche. A goal
     targets **at most one** niche: a different `nicheId` replaces the link, `null` removes it, and
