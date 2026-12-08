@@ -378,13 +378,103 @@ describe("start_workflow routing (#612)", () => {
     }));
 
     expect(error.code).toBe("VALIDATION_ERROR");
-    expect(error.message).toContain("targetContactIds");
-    expect(error.details).toMatchObject({
+    expect(error.message).toBe("targetContactIds names contacts that do not exist: no-such-contact");
+    expect(error.details).toEqual({
       reason: "invalid_target_contact_ids",
       parameter: "targetContactIds",
       contactIds: ["no-such-contact"],
+      unknownCount: 1,
+      truncated: false,
     });
     expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  // #660: a large cohort with few known contacts used to echo every unknown id twice (about 1 MB
+  // for 40,000 ids). 20 ids of up to 36 characters (a UUID), listed in the message and in details,
+  // are about 1.6 KB, plus fixed text; 4 KB bounds that with room and stays independent of the
+  // cohort's size.
+  const REFUSAL_BYTE_LIMIT = 4_096;
+
+  function refusalBytes(error: AgentToolError): number {
+    return Buffer.byteLength(JSON.stringify({ message: error.message, details: error.details }), "utf8");
+  }
+
+  it("bounds the refusal for 5,000 unknown targetContactIds to the count and the first 20 ids", async () => {
+    mocks.embedded = true;
+    const template = createAgentTemplate();
+    const ids = Array.from({ length: 5_000 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+
+    const error = await rejectionOf(invokeAgentTool("start_workflow", {
+      templateId: template.id,
+      targetContactIds: ids,
+    }));
+
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(refusalBytes(error)).toBeLessThanOrEqual(REFUSAL_BYTE_LIMIT);
+    expect(error.details).toEqual({
+      reason: "invalid_target_contact_ids",
+      parameter: "targetContactIds",
+      contactIds: ids.slice(0, 20),
+      unknownCount: 5_000,
+      truncated: true,
+    });
+    expect(error.message).toContain("5000");
+    expect(error.message).toContain(ids[19]);
+    expect(error.message).not.toContain(ids[20]);
+    expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  it("bounds a pipeline refusal for 5,000 unknown config.contactIds, from the tool and the run route", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+    const ids = Array.from({ length: 5_000 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+
+    const response = await runTemplateRoute(
+      new NextRequest(`http://127.0.0.1:3000/api/workflows/templates/${template.id}/run`, {
+        method: "POST",
+        body: JSON.stringify({ config: { contactIds: ids } }),
+      }),
+      { params: Promise.resolve({ id: template.id }) },
+    );
+    const body = await response.json() as Record<string, unknown>;
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { contactIds: ids },
+    }));
+
+    expect(response.status).toBe(400);
+    expect(body.details).toEqual({ contactIds: ids.slice(0, 20), invalidCount: 5_000, truncated: true });
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(refusalBytes(error)).toBeLessThanOrEqual(REFUSAL_BYTE_LIMIT);
+    expect(error.message).toBe(body.error);
+    expect(error.message).toContain("5000");
+    expect(error.message).toContain(ids[19]);
+    expect(error.message).not.toContain(ids[20]);
+    expect(error.details).toEqual({
+      reason: "pipeline_run_refused",
+      errorCode: "VALIDATION_ERROR",
+      httpStatus: 400,
+      details: { contactIds: ids.slice(0, 20), invalidCount: 5_000, truncated: true },
+    });
+    expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
+  });
+
+  it("lists a small pipeline refusal's invalid ids in full, with the count", async () => {
+    const template = createPipelineTemplate();
+    stubPipelineSteps();
+
+    const error = await rejectionOf(handleStartWorkflow({
+      templateId: template.id,
+      config: { contactIds: ["missing-contact"] },
+    }));
+
+    expect(error.message).toBe("Invalid contact ids: missing-contact");
+    expect(error.details).toMatchObject({
+      reason: "pipeline_run_refused",
+      details: { contactIds: ["missing-contact"], invalidCount: 1, truncated: false },
+    });
     expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
   });
 
@@ -407,9 +497,16 @@ describe("start_workflow routing (#612)", () => {
         reason: "invalid_target_contact_ids",
         parameter: "targetContactIds",
       });
-      const unknown = (error.details as { contactIds: string[] }).contactIds;
-      expect(unknown).toHaveLength(39_999);
+      const { contactIds: unknown, unknownCount, truncated } = error.details as {
+        contactIds: string[];
+        unknownCount: number;
+        truncated: boolean;
+      };
+      expect(unknown).toEqual(ids.slice(0, 20));
+      expect(unknownCount).toBe(39_999);
+      expect(truncated).toBe(true);
       expect(unknown).not.toContain(known.id);
+      expect(refusalBytes(error)).toBeLessThanOrEqual(REFUSAL_BYTE_LIMIT);
       expect(mocks.runTemplateViaRtx).not.toHaveBeenCalled();
       expect(listWorkflowRuns({ templateId: template.id }).total).toBe(0);
     });
