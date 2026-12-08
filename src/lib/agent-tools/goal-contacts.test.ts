@@ -203,14 +203,17 @@ describe("upsert_goal contactIds (#620)", () => {
     expect((await queryGoal(g1.id, true)).contactIds).toEqual([keep]);
   });
 
-  it("looks contacts up like get_contact: an archived contact can be linked, listed and unlinked", async () => {
-    const gone = await contact("Gone Judge");
+  it("refuses an archived or merged-away contact with NOT_FOUND before any write", async () => {
+    const [keep, dup, gone] = [await contact("Ada Judge"), await contact("Ada J."), await contact("Gone Judge")];
+    await ok("merge_contacts", { primaryContactId: keep, secondaryContactIds: [dup] });
     archiveContact(gone, "test");
-    expect((await ok("get_contact", { contactId: gone })).id).toBe(gone);
-    const goal = await ok("upsert_goal", { ...personGoal, contactIds: [gone] });
-    expect(goal.contactIds).toEqual([gone]);
-    expect((await queryGoal(goal.id)).contactIds).toEqual([gone]);
-    expect((await ok("upsert_goal", { id: goal.id, removeContactIds: [gone] })).contactIds).toEqual([]);
+
+    const merged = await fails("upsert_goal", { ...personGoal, contactIds: [dup] }, "NOT_FOUND");
+    expect(merged.status).toBe(404);
+    expect(merged.body.details).toMatchObject({ contactId: dup, archived: true, mergedIntoContactId: keep });
+    const archived = await fails("upsert_goal", { ...personGoal, contactIds: [keep, gone] }, "NOT_FOUND");
+    expect(archived.body.details).toEqual({ contactId: gone, archived: true });
+    expect(goalRows()).toHaveLength(0);
     expect(contactEdges()).toHaveLength(0);
   });
 
@@ -219,6 +222,9 @@ describe("upsert_goal contactIds (#620)", () => {
     const goal = await ok("upsert_goal", { ...personGoal, contactIds: [c1, c2] });
     archiveContact(c1, "test");
     expect((await queryGoal(goal.id)).contactIds).toEqual([c2]);
+    expect((await queryGoal(goal.id, true)).contactIds).toEqual([c2]);
+    // Removing an id that is no longer linked (here, an archived contact) is a no-op, not an error.
+    expect((await ok("upsert_goal", { id: goal.id, removeContactIds: [c1] })).contactIds).toEqual([c2]);
   });
 
   describe("link only: outcomes never move the goal", () => {

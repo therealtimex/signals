@@ -2728,7 +2728,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links, like launchId (nicheId and eventId replace instead); duplicate ids are linked once. A contact already linked keeps its link and its scope (a private link stays private), and a new link gets the same scope as the goal's other links (shared). At most 100 per call. A missing contact is NOT_FOUND before any write. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus."
+                            "description": "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links, like launchId (nicheId and eventId replace instead); duplicate ids are linked once. A contact already linked keeps its link and its scope (a private link stays private), and a new link gets the same scope as the goal's other links (shared). At most 100 per call. A missing or archived contact (merged-away included) is NOT_FOUND before any write; archiving a contact removes its goal links. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus."
                           },
                           "removeContactIds": {
                             "type": "array",
