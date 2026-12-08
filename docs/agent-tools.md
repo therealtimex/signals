@@ -516,10 +516,12 @@ event, contact and launch links go with it. `eventId` links one event the same w
     is `shared`, like the goal's other links; there is no scope field, and re-sending a link
     never widens a `local_only` one. For a private link, write the edge with `upsert_edge` and
     `scope: "local_only"`. A goal → contact `targets` edge written that way is the same link and
-    is listed too. Contacts are looked up as `get_contact` looks them up: a missing one is
-    `NOT_FOUND`, and an archived one can be linked and unlinked. Archiving a contact deletes its
-    graph edges, goal links included. Merging contacts moves the link to the surviving contact;
-    when both were linked, one link is left, private if either was.
+    is listed too. A missing or archived contact is `NOT_FOUND` before anything is written; for
+    a merged-away contact, `details.mergedIntoContactId` names the contact to link instead.
+    **Archiving a contact removes its goal links** (it deletes every graph edge touching the
+    contact), and restoring it doesn't bring them back. `removeContactIds` never looks the contact
+    up, so it works for any id. Merging contacts moves the link to the surviving contact; when
+    both were linked, one link is left, private if either was.
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or
     contact is `NOT_FOUND` before anything is written, goal fields included.
 - **A person's outcome lives on the contact, not the goal.** Linking contacts never moves the
