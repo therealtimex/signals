@@ -2049,7 +2049,8 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
  * Create or update a goal (#565). Writes the existing goal fields only; omitted fields keep
  * their stored values. `currentValue` replaces the stored value with an absolute total;
  * the dashboard's Add Progress control adds the entered increment to the current value.
- * Neither changes `status`; template links are informational.
+ * Neither changes `status`; template links are informational. Separately, an active goal linked to
+ * exactly one contact is achieved when that contact's connection is (#620, `markConnectGoalAchieved`).
  */
 export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) {
   if (input.nicheId && !nodeExists("niche", input.nicheId)) {

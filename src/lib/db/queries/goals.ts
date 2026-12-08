@@ -1,6 +1,6 @@
 import { eq, and, or, desc, count, SQL, gte, inArray, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { db } from "@/lib/db/client";
+import { db, type DbRunner } from "@/lib/db/client";
 import {
   goals,
   goalWorkflows,
@@ -27,8 +27,9 @@ export const GOAL_TYPES = [
 export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const;
 
 /**
- * Goal links (#565). Relationships only: neither edge moves `currentValue`, which changes only
- * through direct writes. Add Progress adds the entered increment to the current value;
+ * Goal links (#565). Relationships: no link moves `currentValue` by counting, which otherwise changes
+ * only through direct writes, except that a single-person goal is achieved by its contact's connection
+ * (#620, `achieveSinglePersonGoals`). Add Progress adds the entered increment to the current value;
  * `upsert_goal.currentValue` replaces it with the new absolute total. Template links are informational.
  *
  * - `targets` goal → niche: the cohort the goal is about. The spec catalogues `targets` for
@@ -37,7 +38,8 @@ export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const
  *   the niche link.
  * - `contributes_to` launch → goal: the catalogued launch link. A goal can have several.
  * - `targets` goal → contact (#620): the people the goal is about. Any number. Each person's own
- *   outcome stays in the contact's `relationshipGoal`; the link never moves the goal.
+ *   outcome stays in the contact's `relationshipGoal`. An active goal with exactly one contact link is
+ *   achieved when that contact's `connect` goal is (`achieveSinglePersonGoals`); others never move.
  */
 export const GOAL_NICHE_EDGE_TYPE = "targets";
 export const GOAL_LAUNCH_EDGE_TYPE = "contributes_to";
@@ -321,6 +323,56 @@ export function removeGoalContacts(goalId: string, contactIds: string[]): void {
       ),
     )
     .run();
+}
+
+/**
+ * A single-person goal reached (#620, the Human's answer to b6981d81): every `active` goal whose only
+ * contact link (`targets` goal → contact, any scope) is `contactId` becomes `achieved`, with
+ * `currentValue` raised to `targetValue` (never lowered). Goals linked to two or more contacts, and
+ * paused, missed or achieved ones, are left alone. Called from `markConnectGoalAchieved` with its
+ * runner, so it lands in the transaction that achieves the contact. Writes no progress row, as no
+ * other goal write does. Returns the ids of the goals it achieved.
+ */
+export function achieveSinglePersonGoals(contactId: string, runner: DbRunner = db): string[] {
+  const contactLinks = (goalId: string) =>
+    and(
+      eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+      eq(graphEdges.srcType, "goal"),
+      eq(graphEdges.srcId, goalId),
+      eq(graphEdges.dstType, "contact"),
+    );
+  const candidates = runner
+    .select({ goalId: graphEdges.srcId })
+    .from(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+        eq(graphEdges.srcType, "goal"),
+        eq(graphEdges.dstType, "contact"),
+        eq(graphEdges.dstId, contactId),
+      ),
+    )
+    .all()
+    .map((row) => row.goalId)
+    .filter((goalId) => (runner.select({ value: count() }).from(graphEdges).where(contactLinks(goalId)).get()?.value ?? 0) === 1);
+  if (candidates.length === 0) return [];
+  const active = runner
+    .select({ id: goals.id })
+    .from(goals)
+    .where(and(inArray(goals.id, candidates), eq(goals.status, "active")))
+    .all()
+    .map((row) => row.id);
+  if (active.length === 0) return [];
+  runner
+    .update(goals)
+    .set({
+      status: "achieved",
+      currentValue: sql`max(${goals.currentValue}, ${goals.targetValue})`,
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
+    .where(and(inArray(goals.id, active), eq(goals.status, "active")))
+    .run();
+  return active;
 }
 
 /** Add a `contributes_to` edge from the launch to the goal; an existing one is kept. */

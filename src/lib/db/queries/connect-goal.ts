@@ -11,8 +11,13 @@ import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
 import { contacts, graphEdges } from "@/lib/db/schema";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
+import { achieveSinglePersonGoals } from "@/lib/db/queries/goals";
 
-/** Move a contact's `connect` goal to achieved. Any other goal, or one already achieved, is left alone. */
+/**
+ * Move a contact's `connect` goal to achieved. Any other goal, or one already achieved, is left alone.
+ * When it does achieve it, an active goal linked to this contact alone is achieved in the same write
+ * (#620, `achieveSinglePersonGoals`).
+ */
 export function markConnectGoalAchieved(contactId: string, runner: DbRunner = db): boolean {
   const now = Math.floor(Date.now() / 1000);
   const result = runner
@@ -26,7 +31,9 @@ export function markConnectGoalAchieved(contactId: string, runner: DbRunner = db
       ),
     )
     .run();
-  return result.changes > 0;
+  if (result.changes === 0) return false;
+  achieveSinglePersonGoals(contactId, runner);
+  return true;
 }
 
 /** The source of the owner↔contact `connected_to` edge, or null when no signal shows a 1st-degree connection. */
