@@ -1,0 +1,6 @@
+{
+  "_capture": "HTTP 400 body of POST /cli/send-message/:workspace/:thread when a CLI or Local App caller sends externalSource. Copied from EXTERNAL_SOURCE_FORBIDDEN in realtimex-ai-app server/endpoints/cli/threads.js (realtimex-dev 019f9511e6, identical in the installed RealTimeX 1.2.325-dev). The contract probe send-message-external-source.contract.test.ts checks the host still sends this text.",
+  "success": false,
+  "error": "externalSource is adapter-owned provenance and cannot be supplied by CLI callers.",
+  "code": "CLI_EXTERNAL_SOURCE_FORBIDDEN"
+}
