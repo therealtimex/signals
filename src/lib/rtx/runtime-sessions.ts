@@ -388,16 +388,15 @@ export async function appendRtxThreadMessage(
       {
         method: "POST",
         headers: buildAppHeaders(appId),
+        // A passive status note: `skipTerminalDispatch` stores it without starting an
+        // agent or LLM turn. No `externalSource` — RealTimeX refuses that field from
+        // Local App callers and records its own CLI provenance instead (#646).
         body: JSON.stringify({
           message: input.message,
           requireTerminalDispatch: false,
           skipTerminalDispatch: true,
           broadcastThreadEvents: true,
           reason: input.reason,
-          externalSource: {
-            type: "signals-pipeline-status",
-            origin: "signals",
-          },
         }),
       },
     );
