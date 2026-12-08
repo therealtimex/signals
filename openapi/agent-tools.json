@@ -2626,7 +2626,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include local_only niche, event and launch links in nicheIds, eventIds and launchIds. Default false, as in query_launches."
+                            "description": "Include local_only niche, event, contact and launch links in nicheIds, eventIds, contactIds and launchIds. Default false, as in query_launches."
                           }
                         },
                         "additionalProperties": false
@@ -2722,6 +2722,20 @@
                           "launchId": {
                             "type": "string",
                             "description": "Link a launch to the goal (a `contributes_to` edge, launch → goal). Adds to any existing launch links. The link does not change how progress is counted."
+                          },
+                          "contactIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links; a contact already linked keeps its link. At most 100 per call. A missing contact is NOT_FOUND before any write. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus."
+                          },
+                          "removeContactIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Remove the goal's links to these contacts, private ones included. A contact that isn't linked is skipped. At most 100 per call; an id can't be in both contactIds and removeContactIds."
                           }
                         },
                         "additionalProperties": false,

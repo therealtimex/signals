@@ -50,6 +50,8 @@ import {
   listGoals,
   setGoalEvent,
   setGoalNiche,
+  addGoalContacts,
+  removeGoalContacts,
   summarizeGoals,
   updateGoal,
 } from "@/lib/db/queries/goals";
@@ -2036,6 +2038,7 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
         progressPct: goalProgressPct(g.currentValue, g.targetValue),
         nicheIds: links.get(g.id)?.nicheIds ?? [],
         eventIds: links.get(g.id)?.eventIds ?? [],
+        contactIds: links.get(g.id)?.contactIds ?? [],
         launchIds: links.get(g.id)?.launchIds ?? [],
       }));
     })(),
@@ -2057,6 +2060,19 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
   }
   if (input.eventId && !nodeExists("event", input.eventId)) {
     throw new AgentToolError("NOT_FOUND", `Event not found: ${input.eventId}`);
+  }
+  const removing = new Set(input.removeContactIds ?? []);
+  const both = [...new Set(input.contactIds ?? [])].filter((id) => removing.has(id));
+  if (both.length > 0) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `A contact can't be both added and removed in one call: ${both.join(", ")}.`,
+      { contactIds: both },
+    );
+  }
+  const missingContact = (input.contactIds ?? []).find((id) => !nodeExists("contact", id));
+  if (missingContact) {
+    throw new AgentToolError("NOT_FOUND", `Contact not found: ${missingContact}`);
   }
 
   return db.transaction(() => {
@@ -2118,6 +2134,8 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     if (input.nicheId !== undefined) setGoalNiche(goal.id, input.nicheId);
     if (input.eventId !== undefined) setGoalEvent(goal.id, input.eventId);
     if (input.launchId) linkLaunchToGoal(goal.id, input.launchId);
+    if (input.removeContactIds) removeGoalContacts(goal.id, input.removeContactIds);
+    if (input.contactIds) addGoalContacts(goal.id, input.contactIds);
     const links = listGoalLinks([goal.id]).get(goal.id)!;
 
     return {
@@ -2133,6 +2151,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       progressPct: goalProgressPct(goal.currentValue, goal.targetValue),
       nicheIds: links.nicheIds,
       eventIds: links.eventIds,
+      contactIds: links.contactIds,
       launchIds: links.launchIds,
       created: !existing,
       matchedBy,

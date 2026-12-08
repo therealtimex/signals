@@ -524,6 +524,12 @@ export const upsertGoalSchema = z
     launchId: z.string().min(1).optional().describe(
       "Link a launch to the goal (a `contributes_to` edge, launch → goal). Adds to any existing launch links. The link does not change how progress is counted.",
     ),
+    contactIds: z.array(z.string().min(1)).max(100).optional().describe(
+      "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links; a contact already linked keeps its link. At most 100 per call. A missing contact is NOT_FOUND before any write. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus.",
+    ),
+    removeContactIds: z.array(z.string().min(1)).max(100).optional().describe(
+      "Remove the goal's links to these contacts, private ones included. A contact that isn't linked is skipped. At most 100 per call; an id can't be in both contactIds and removeContactIds.",
+    ),
   })
   .refine((data) => data.id || (data.name && data.goalType), {
     message: "name and goalType are required when no id is given",
@@ -537,7 +543,7 @@ export const queryGoalsSchema = z.object({
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional().describe(
-    "Include local_only niche, event and launch links in nicheIds, eventIds and launchIds. Default false, as in query_launches.",
+    "Include local_only niche, event, contact and launch links in nicheIds, eventIds, contactIds and launchIds. Default false, as in query_launches.",
   ),
 });
 

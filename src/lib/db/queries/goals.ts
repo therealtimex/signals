@@ -36,6 +36,8 @@ export const GOAL_STATUSES = ["active", "achieved", "missed", "paused"] as const
  * - `targets` goal → event (#564): the event the goal is about. At most one event, independent of
  *   the niche link.
  * - `contributes_to` launch → goal: the catalogued launch link. A goal can have several.
+ * - `targets` goal → contact (#620): the people the goal is about. Any number. Each person's own
+ *   outcome stays in the contact's `relationshipGoal`; the link never moves the goal.
  */
 export const GOAL_NICHE_EDGE_TYPE = "targets";
 export const GOAL_LAUNCH_EDGE_TYPE = "contributes_to";
@@ -167,10 +169,10 @@ export function findGoalsByNaturalKey(name: string, goalType: Goal["goalType"]):
     .filter((goal) => goal.name.trim().toLowerCase() === key);
 }
 
-export type GoalLinks = { nicheIds: string[]; eventIds: string[]; launchIds: string[] };
+export type GoalLinks = { nicheIds: string[]; eventIds: string[]; launchIds: string[]; contactIds: string[] };
 
 /**
- * The goals' niche and launch links. Like the other graph and launch reads, `local_only` edges are
+ * The goals' niche, event, contact and launch links. Like the other graph and launch reads, `local_only` edges are
  * left out unless `includeLocalOnly` is set.
  */
 export function listGoalLinks(
@@ -179,7 +181,7 @@ export function listGoalLinks(
 ): Map<string, GoalLinks> {
   const shared = opts?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
   const links = new Map<string, GoalLinks>(
-    goalIds.map((id) => [id, { nicheIds: [], eventIds: [], launchIds: [] }]),
+    goalIds.map((id) => [id, { nicheIds: [], eventIds: [], launchIds: [], contactIds: [] }]),
   );
   if (goalIds.length === 0) return links;
   const targets = db
@@ -190,7 +192,7 @@ export function listGoalLinks(
         eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
         eq(graphEdges.srcType, "goal"),
         inArray(graphEdges.srcId, goalIds),
-        inArray(graphEdges.dstType, ["niche", "event"]),
+        inArray(graphEdges.dstType, ["niche", "event", "contact"]),
         shared,
       ),
     )
@@ -200,7 +202,10 @@ export function listGoalLinks(
   for (const row of targets) {
     const goalLinks = links.get(row.goalId);
     if (!goalLinks) continue;
-    (row.dstType === "event" ? goalLinks.eventIds : goalLinks.nicheIds).push(row.dstId);
+    const list = row.dstType === "event" ? goalLinks.eventIds
+      : row.dstType === "contact" ? goalLinks.contactIds
+        : goalLinks.nicheIds;
+    list.push(row.dstId);
   }
   const launches = db
     .select({ goalId: graphEdges.dstId, launchId: graphEdges.srcId })
@@ -283,6 +288,39 @@ function setGoalTarget(goalId: string, dstType: "niche" | "event", dstId: string
       source: "agent",
     });
   }
+}
+
+/**
+ * Add a `targets` edge from the goal to each contact (#620). An existing link is kept, scope
+ * included, so re-adding a private link leaves it private. The caller checks the contacts exist.
+ */
+export function addGoalContacts(goalId: string, contactIds: string[]): void {
+  for (const contactId of new Set(contactIds)) {
+    upsertGraphEdge({
+      srcType: "goal",
+      srcId: goalId,
+      dstType: "contact",
+      dstId: contactId,
+      edgeType: GOAL_NICHE_EDGE_TYPE,
+      source: "agent",
+    });
+  }
+}
+
+/** Remove the goal's `targets` edges to these contacts, in any scope. An id with no link is a no-op. */
+export function removeGoalContacts(goalId: string, contactIds: string[]): void {
+  if (contactIds.length === 0) return;
+  db.delete(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+        eq(graphEdges.srcType, "goal"),
+        eq(graphEdges.srcId, goalId),
+        eq(graphEdges.dstType, "contact"),
+        inArray(graphEdges.dstId, contactIds),
+      ),
+    )
+    .run();
 }
 
 /** Add a `contributes_to` edge from the launch to the goal; an existing one is kept. */
