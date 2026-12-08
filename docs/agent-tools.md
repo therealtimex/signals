@@ -527,9 +527,9 @@ event, contact and launch links go with it. `eventId` links one event the same w
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or
     contact is `NOT_FOUND` before anything is written, goal fields included.
 - **A person's outcome lives on the contact.** Each person's outcome is the contact's own
-  `relationshipGoal` and `relationshipGoalStatus`: `log_interaction` `connection_accepted`,
-  `enrich_contact` with `linkedinConnection: true`, and, with an owner configured, a connection seen
-  by a LinkedIn import or sync, mark a `connect` goal `achieved` in the same write. The
+  `relationshipGoal` and `relationshipGoalStatus`: `log_interaction` `connection_accepted`
+  and, with an owner configured, `enrich_contact` with `linkedinConnection: true` or a connection seen
+  by a LinkedIn import or sync mark a `connect` goal `achieved` in the same write. The
   `signals-pp-cli` contact import of a LinkedIn Connections file takes the `enrich_contact`
   `linkedinConnection: true` path.
 - **A single-person goal is achieved when that person connects** (#620, the Human's decision). A

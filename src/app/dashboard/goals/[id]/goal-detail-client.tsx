@@ -235,7 +235,7 @@ export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
             </Button>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            A goal linked to exactly one person is marked achieved when that person&apos;s connection is accepted or imported. Otherwise the value changes only with Add Progress or your agent&apos;s updates.
+            A goal linked to exactly one person is marked achieved when that person&apos;s LinkedIn connect goal is achieved by an accepted or imported connection. Otherwise the value changes only with Add Progress or your agent&apos;s updates.
           </p>
         </CardContent>
       </Card>

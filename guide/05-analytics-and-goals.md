@@ -121,7 +121,7 @@ The chart shows saved progress snapshots from the last 30 days. **Add Progress**
 ### Linked Workflows
 Click **Link Workflow** to record which templates support this goal. After a run, review its outcomes: enter the change (the increment) with **Add Progress**, or write the new absolute total with `upsert_goal.currentValue`. For example, from 40 leads to 45, enter 5 with **Add Progress** or set `currentValue` to 45. Reaching the target keeps an active goal active. Ask your agent to mark the goal achieved with `upsert_goal`.
 
-A goal can also name the people it is about. When an active goal names exactly one person, it is marked achieved as soon as that person's LinkedIn connection is accepted or imported, and its value is raised to the target. A goal that names two or more people, or that is paused, never changes this way.
+A goal can also name the people it is about. When an active goal names exactly one person whose relationship goal is to connect on LinkedIn, it is marked achieved as soon as that connection is accepted or, with a configured owner, imported, and its value is raised to the target. A goal that names two or more people, or that is paused, never changes this way.
 
 ### Editing and Managing Goals
 
