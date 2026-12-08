@@ -1988,6 +1988,7 @@ export async function handleDispatchFollowOnWorkflow(
 
 export async function handleQueryContent(input: z.infer<typeof queryContentSchema>) {
   const result = listContentItems({
+    contactId: input.contactId,
     contentType: input.contentType,
     status: input.status,
     page: input.page,

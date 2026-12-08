@@ -143,10 +143,11 @@ export function generateGoalTactic(
 1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, ${options?.dispatched ? "follow the existing-connection rule in nurture step N3" : `mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" }`} and stop.
 2. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
 3. WRITE BACK TO SIGNALS CRM (Required):
-   a. When you observe ${name} accept the request, ${options?.dispatched ? "follow the acceptance rule in nurture step N3." : `log the acceptance to mark the goal achieved:
+   a. After an approved request is actually sent, use log_interaction with contactId "${contact.id}", interactionType "connection_request", direction "outbound", platform "linkedin" and url set to the real profile URL. This does not achieve the goal.
+   b. When you observe ${name} accept the request, ${options?.dispatched ? "follow the acceptance rule in nurture step N3." : `log the acceptance to mark the goal achieved:
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "connection_accepted", "summary": "${name} accepted the connection request" } }`}
-   b. Until then, keep the goal in progress:
+   c. Until then, keep the goal in progress:
       ${progressInstruction}`,
       };
     }
@@ -168,12 +169,10 @@ export function generateGoalTactic(
 2. Leave a high-value comment on their post about ${interestsList} (Suggested angle: "${name}, great work scaling ${company}...").
 3. ${isLinkedIn ? "Send connection request to" : "Follow"} ${handle} from the acting profile after commenting.
 4. WRITE BACK TO SIGNALS CRM (Required):
-   a. Save published comment to Signals Content:
-      POST ${baseUrl}/api/content
-      { "body": "<published comment text>", "contentType": "reply", "status": "published", "origin": "authored", "direction": "outbound", "platformTarget": "${platformTarget}", "platformUrl": "<published comment url>", "contactId": "${contact.id}" }
-   b. Log interaction touchpoint:
+   a. Record the published comment with its real permalink (do not create a published content draft):
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Commented on ${handle}'s post on ${interestsList} and ${isLinkedIn ? "sent connection request" : "followed"}" } }
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "direction": "outbound", "platform": "${platformTarget}", "url": "<published comment url>", "summary": "<published comment text>" } }
+   b. Record the ${isLinkedIn ? "connection request" : "follow"} separately with log_interaction, interactionType "${isLinkedIn ? "connection_request" : "follow"}", direction "outbound", platform "${platformTarget}" and the contact's real profile URL. A request does not mean acceptance.
    c. Update contact goal status:
       ${progressInstruction}`,
       };
@@ -195,13 +194,10 @@ export function generateGoalTactic(
 1. Draft high-signal spotlight highlighting ${company}'s work on ${interestsList} and tag ${handle}.
 2. Publish post via RealTimeX Browser session.
 3. WRITE BACK TO SIGNALS CRM (Required):
-   a. Save published post to Signals Content:
-      POST ${baseUrl}/api/content
-      { "body": "<published post text>", "contentType": "post", "status": "published", "origin": "authored", "direction": "outbound", "platformTarget": "${platformTarget}", "platformUrl": "<published post url>", "contactId": "${contact.id}" }
-   b. Log interaction touchpoint:
+   a. Record the published post:
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "comment" : "quote"}", "summary": "Published spotlight breakdown tagging ${handle}" } }
-   c. Update contact goal status:
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "post", "direction": "outbound", "platform": "${platformTarget}", "url": "<published post url>", "summary": "<published post text>" } }
+   b. Update contact goal status:
       ${progressInstruction}`,
       };
     }
@@ -222,13 +218,10 @@ export function generateGoalTactic(
 1. Find latest discussion post from ${handle} regarding ${interestsList}.
 2. Post an authoritative, value-dense answer in a ${tone} tone.
 3. WRITE BACK TO SIGNALS CRM (Required):
-   a. Save comment to Signals Content:
-      POST ${baseUrl}/api/content
-      { "body": "<reply text>", "contentType": "reply", "status": "published", "origin": "authored", "direction": "outbound", "platformTarget": "${platformTarget}", "platformUrl": "<published reply url>", "contactId": "${contact.id}" }
-   b. Log interaction:
+   a. Record the published answer:
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "summary": "Contributed domain answer to ${handle}'s thread" } }
-   c. Update contact status:
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "direction": "outbound", "platform": "${platformTarget}", "url": "<published reply url>", "summary": "<reply text>" } }
+   b. Update contact status:
       ${progressInstruction}`,
       };
     }
@@ -248,13 +241,11 @@ export function generateGoalTactic(
         agentPrompt: `Send warm ${isLinkedIn ? "message" : "DM"} outreach to ${handle} (${name}):
 1. Send personalized ${isLinkedIn ? "message" : "DM"} referencing public engagement on ${company}${trigger ? ` focusing on ${trigger}` : ""}.
 2. WRITE BACK TO SIGNALS CRM (Required):
-   a. Save message to Signals Content:
-      POST ${baseUrl}/api/content
-      { "body": "<${isLinkedIn ? "message" : "dm"} text>", "contentType": "dm", "status": "published", "origin": "authored", "direction": "outbound", "platformTarget": "${platformTarget}", "contactId": "${contact.id}" }
-   b. Log interaction:
+   a. Record the sent message (omit url if the platform exposes no message link; never invent one):
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "message" : "dm"}", "summary": "Sent warm ${isLinkedIn ? "message" : "DM"} to ${handle} regarding ${interestsList}" } }
-   c. Update contact status:
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "message" : "dm"}", "direction": "outbound", "platform": "${platformTarget}", "summary": "<sent message text>" } }
+      Include the optional url field when a real http(s) message link is available.
+   b. Update contact status:
       ${progressInstruction}`,
       };
     }

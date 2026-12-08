@@ -75,6 +75,7 @@ function attachPostsAndMetrics(items: ContentItem[]): ContentItemWithPost[] {
 }
 
 export function listContentItems(opts?: {
+  contactId?: string;
   contentType?: string;
   origin?: string;
   platform?: string;
@@ -87,6 +88,9 @@ export function listContentItems(opts?: {
 }): PaginatedResult<ContentItemWithPost> {
   const conditions: SQL[] = [];
 
+  if (opts?.contactId) {
+    conditions.push(eq(contentItems.contactId, opts.contactId));
+  }
   if (opts?.contentType) {
     conditions.push(
       eq(contentItems.contentType, opts.contentType as ContentItem["contentType"])

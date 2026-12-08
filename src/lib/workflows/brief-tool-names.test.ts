@@ -235,6 +235,12 @@ describe("workflow briefs name only tools and values that exist (#614)", () => {
     expect(unknown).toEqual([]);
   });
 
+  it("records manual touches through tools instead of content routes (#616)", () => {
+    for (const { label, text } of goalTacticTexts()) {
+      expect(text, label).not.toContain("/api/content");
+    }
+  });
+
   it("logs only interaction types that log_interaction accepts", () => {
     const allowed = new Set<string>(INTERACTION_TYPES);
     const rejected = new Set<string>();

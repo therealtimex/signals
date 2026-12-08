@@ -561,6 +561,7 @@ export const queryWorkflowsSchema = z.object({
 }).strict();
 
 export const queryContentSchema = z.object({
+  contactId: z.string().trim().min(1).optional(),
   contentType: z.enum(["post", "thread", "article", "newsletter", "dm", "reply"]).optional(),
   status: z
     .enum([
