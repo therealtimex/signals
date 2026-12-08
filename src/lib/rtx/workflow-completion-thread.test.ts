@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   formatWorkflowCompletionThreadMessage,
   postWorkflowCompletionThreadMessage,
 } from "@/lib/rtx/workflow-completion-thread";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import type { WorkflowRun } from "@/lib/db/types";
+import externalSourceForbidden from "./host-fixtures/send-message-external-source-forbidden.json";
 
 const baseRun = {
   id: "run_test",
@@ -43,6 +44,10 @@ describe("formatWorkflowCompletionThreadMessage", () => {
 });
 
 describe("postWorkflowCompletionThreadMessage", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("posts a run-labelled completion message to the workflow thread", async () => {
     const appendSpy = vi
       .spyOn(runtimeSessions, "appendRtxThreadMessage")
@@ -70,6 +75,23 @@ describe("postWorkflowCompletionThreadMessage", () => {
       { RTX_APP_ID: "app-1" },
       fetch
     );
+  });
+
+  it("reports posted false and the error when RealTimeX refuses the completion note (#646)", async () => {
+    const { _capture: _ignored, ...refusal } = externalSourceForbidden;
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify(refusal), { status: 400 }),
+    );
+
+    const result = await postWorkflowCompletionThreadMessage(
+      baseRun,
+      { status: "completed" },
+      { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" },
+      fetchImpl as typeof fetch,
+    );
+
+    expect(result).toEqual({ posted: false, error: refusal.error });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("skips posting when the run has no RTX thread refs", async () => {

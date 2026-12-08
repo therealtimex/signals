@@ -11,6 +11,7 @@ import {
   terminateTerminalRuntimeSession,
   waitForTerminalSessionIdle,
 } from "@/lib/rtx/runtime-sessions";
+import externalSourceForbidden from "./host-fixtures/send-message-external-source-forbidden.json";
 import liveTerminalSessionsPayload from "./host-fixtures/list-terminal-sessions.live.json";
 
 describe("readRtxJsonBody", () => {
@@ -512,6 +513,81 @@ describe("appendRtxThreadMessage", () => {
 
     expect(result).toEqual({ success: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  const appendEnv = {
+    RTX_APP_ID: "app-1",
+    RTX_API_BASE_URL: "http://127.0.0.1:3001",
+  };
+
+  // RealTimeX refuses `externalSource` from every CLI and Local App caller (#646).
+  // This fetch applies the host's rule with the host's own refusal body.
+  const hostSendMessage = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    if (body.externalSource !== undefined) {
+      const { _capture: _ignored, ...refusal } = externalSourceForbidden;
+      return new Response(JSON.stringify(refusal), { status: 400 });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  });
+
+  it("sends exactly the passive status body RealTimeX accepts from a Local App (#646)", async () => {
+    hostSendMessage.mockClear();
+    const result = await appendRtxThreadMessage(
+      {
+        workspaceSlug: "signals",
+        threadSlug: "thread-1",
+        message: "Pipeline kickoff",
+        reason: "Profile pipeline run run-1",
+      },
+      appendEnv,
+      hostSendMessage as typeof fetch,
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(hostSendMessage).toHaveBeenCalledTimes(1);
+    const [url, init] = hostSendMessage.mock.calls[0]!;
+    expect(String(url)).toBe("http://127.0.0.1:3001/cli/send-message/signals/thread-1");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toStrictEqual({
+      message: "Pipeline kickoff",
+      requireTerminalDispatch: false,
+      skipTerminalDispatch: true,
+      broadcastThreadEvents: true,
+      reason: "Profile pipeline run run-1",
+    });
+  });
+
+  it("reports the host's refusal text as a failed post", async () => {
+    const fetchImpl = vi.fn(async () => {
+      const { _capture: _ignored, ...refusal } = externalSourceForbidden;
+      return new Response(JSON.stringify(refusal), { status: 400 });
+    });
+
+    const result = await appendRtxThreadMessage(
+      { workspaceSlug: "signals", threadSlug: "thread-1", message: "Done" },
+      appendEnv,
+      fetchImpl as typeof fetch,
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: "externalSource is adapter-owned provenance and cannot be supplied by CLI callers.",
+    });
+  });
+
+  it("reports a network failure as a failed post instead of throwing", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("connect ECONNREFUSED 127.0.0.1:3001");
+    });
+
+    await expect(
+      appendRtxThreadMessage(
+        { workspaceSlug: "signals", threadSlug: "thread-1", message: "Done" },
+        appendEnv,
+        fetchImpl as typeof fetch,
+      ),
+    ).resolves.toEqual({ success: false, error: "connect ECONNREFUSED 127.0.0.1:3001" });
   });
 });
 
