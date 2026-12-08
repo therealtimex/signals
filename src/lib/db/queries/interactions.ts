@@ -1,11 +1,13 @@
-import { eq, and, desc } from "drizzle-orm";
+import { eq, ne, and, desc, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
+import { type Platform, assertPlatform } from "@/lib/db/platforms";
 import { assertInteractionType } from "@/lib/db/interaction-types";
 import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { touchContactLastInteraction } from "@/lib/db/queries/contact-interaction-projection";
 import { touchRelationshipLastMeaningfulInteraction } from "@/lib/db/queries/contact-relationship";
 import { interactions, mediaAssets, mediaAttachments } from "@/lib/db/schema";
+import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 import type { Interaction, NewInteraction } from "@/lib/db/types";
 
 export class InteractionError extends Error {
@@ -18,6 +20,8 @@ export class InteractionError extends Error {
 export type LogInteractionInput = {
   contactId: string;
   interactionType: string;
+  url?: string;
+  platform?: Platform;
   occurredAt?: number;
   orgId?: string | null;
   direction?: "inbound" | "outbound" | "mutual" | null;
@@ -86,6 +90,15 @@ function attachMediaToInteraction(
 
 export function logInteraction(input: LogInteractionInput): Interaction {
   const interactionType = assertInteractionType(input.interactionType);
+  let url: string | undefined;
+  if (input.url !== undefined) {
+    const parsed = new URL(input.url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new InteractionError("url must be an http(s) link");
+    }
+    url = parsed.href;
+  }
+  const platform = input.platform === undefined ? null : assertPlatform(input.platform);
   const id = nanoid();
   const now = Math.floor(Date.now() / 1000);
 
@@ -102,7 +115,8 @@ export function logInteraction(input: LogInteractionInput): Interaction {
     source: input.source ?? "agent",
     engagementId: null,
     contentItemId: input.contentItemId ?? null,
-    metadata: JSON.stringify(input.metadata ?? {}),
+    platform,
+    metadata: JSON.stringify({ ...input.metadata, ...(url === undefined ? {} : { url }) }),
   };
 
   return db.transaction((tx) => {
@@ -147,4 +161,40 @@ export function countInteractionAttachments(interactionId: string): number {
       ),
     )
     .all().length;
+}
+
+/** Contact-scoped, paginated reader. Private interactions require an explicit opt-in. */
+export function listInteractions(input: {
+  contactId: string;
+  interactionType?: string;
+  page?: number;
+  pageSize?: number;
+  includeLocalOnly?: boolean;
+}) {
+  const page = input.page ?? 1;
+  const pageSize = input.pageSize ?? 25;
+  const where = and(
+    eq(interactions.contactId, input.contactId),
+    ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+    input.interactionType ? eq(interactions.interactionType, input.interactionType) : undefined,
+    input.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
+  );
+  return {
+    total: db.select({ count: count() }).from(interactions).where(where).get()!.count,
+    interactions: db.select().from(interactions).where(where)
+      .orderBy(desc(interactions.occurredAt), desc(interactions.id))
+      .limit(pageSize).offset((page - 1) * pageSize).all(),
+  };
+}
+
+/** Older interactions may have arbitrary metadata; expose only a validated link. */
+export function interactionUrl(interaction: Interaction): string | null {
+  try {
+    const metadata = JSON.parse(interaction.metadata ?? "{}");
+    if (typeof metadata?.url !== "string") return null;
+    const url = new URL(metadata.url);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }

@@ -206,6 +206,20 @@ describe("buildProfilePublishBriefSection", () => {
     expect(section).not.toContain("Facebook has no upload lane here");
   });
 
+  it("keeps B9a on the draft route before send-to-agent (#616)", () => {
+    const section = brief();
+    const publishSteps = section.slice(section.indexOf("B9."), section.indexOf("B10."));
+    // create_content_draft adds writing metadata. Sending that item without materialization
+    // refuses originals, reposts and quotes; changing this lane needs a send-to-agent test.
+    expect(publishSteps.split("\n")[1]).toBe(
+      '    a. POST http://127.0.0.1:3000/api/content with the draft (contentType "post" or "thread", status "draft", origin "authored", direction "outbound").',
+    );
+    expect(publishSteps.split("\n")[2]).toContain(
+      "    b. POST http://127.0.0.1:3000/api/content/send-to-agent",
+    );
+    expect(publishSteps).not.toContain("create_content_draft");
+  });
+
   it("spells out both publishing lanes with the resolved Signals base URL", () => {
     const section = brief();
     expect(section).toContain("http://127.0.0.1:3000/api/content/send-to-agent");
