@@ -187,29 +187,24 @@ describe("runPipelineTemplate", () => {
     const result = await runPipelineTemplate({
       templateId: template.id,
       input: { contactIds: [contact.id] },
+      waitForCompletion: true,
       env,
       fetchImpl: refusingFetch,
     });
     expect(result.success).toBe(true);
     if (!result.success) return;
 
-    await executePipelineRun({
-      workflowRunId: result.workflowRunId,
-      templateId: template.id,
-      pipeline: pipelineConfig,
-      plan: result.plan,
-      forcePersona: false,
-      scheduleDrain: false,
-      trigger: "template",
-      workspaceSlug: "signals",
-      threadSlug: "pipeline-thread",
-      fetchImpl: refusingFetch,
-      env,
-    });
-
     const completed = getWorkflowRun(result.workflowRunId);
     expect(completed?.status).toBe("completed");
-    expect(JSON.parse(completed?.errors ?? "[]")).toContain(refusal);
+    expect(completed?.completedAt).toBeTypeOf("number");
+    expect(completed?.steps.some((step) => step.tool === "profile_pipeline_summary")).toBe(true);
+    const refusedPosts = vi.mocked(refusingFetch).mock.calls.filter(([url]) =>
+      String(url).includes("/cli/send-message/"),
+    );
+    expect(refusedPosts).toHaveLength(2 + pipelineConfig.steps.length);
+    expect(JSON.parse(completed?.errors ?? "[]")).toEqual(
+      refusedPosts.map(() => refusal),
+    );
   });
 
   it("reuses the template's dedicated thread across runs", async () => {
