@@ -499,8 +499,10 @@ event, contact and launch links go with it. `eventId` links one event the same w
   **Add Progress** control instead adds the entered increment to the current value: from 40 to 45,
   enter 5 there or send `currentValue: 45` here. Neither changes `status`: reaching `targetValue` leaves an active goal active and writes no
   progress snapshot. Workflow template links are informational. Completing a linked run leaves the goal
-  value and status unchanged. Send `status: "achieved"` to mark it achieved yourself.
-- **Links are relationships only; they don't change how progress is counted.**
+  value and status unchanged. Send `status: "achieved"` to mark it achieved yourself. The one
+  automatic change is a single-person goal's achievement (below).
+- **Links are relationships; they don't count progress.** The only exception is a goal linked to
+  exactly one contact (below).
   - `nicheId` links the goal to the cohort it is about, with a `targets` edge goal → niche. A goal
     targets **at most one** niche: a different `nicheId` replaces the link, `null` removes it, and
     leaving it out keeps it. `upsert_edge` refuses a goal → niche `targets` edge when the goal
@@ -524,11 +526,24 @@ event, contact and launch links go with it. `eventId` links one event the same w
     both were linked, one link is left, private if either was.
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or
     contact is `NOT_FOUND` before anything is written, goal fields included.
-- **A person's outcome lives on the contact, not the goal.** Linking contacts never moves the
-  goal's `currentValue` or `status`. Each person's outcome is the contact's own `relationshipGoal`
-  and `relationshipGoalStatus`: `log_interaction` `connection_accepted`, and, with an owner configured,
-  a connection seen by a LinkedIn import or sync, mark a `connect` goal `achieved` in the same write. To count the people
-  who got there, read the contacts: `query_contacts` with `relationshipGoal` and
+- **A person's outcome lives on the contact.** Each person's outcome is the contact's own
+  `relationshipGoal` and `relationshipGoalStatus`: `log_interaction` `connection_accepted`,
+  `enrich_contact` with `linkedinConnection: true`, and, with an owner configured, a connection seen
+  by a LinkedIn import or sync, mark a `connect` goal `achieved` in the same write.
+- **A single-person goal is achieved when that person connects** (#620, the Human's decision). A
+  goal is a single-person goal when it is `active` and has exactly one goal → contact `targets` link,
+  in any scope, at that moment; its `goalType` doesn't matter. When one of the writes above
+  achieves that contact's `connect` goal, the same transaction sets the goal's `status` to
+  `achieved` and raises `currentValue` to `targetValue` if it is lower (it is never lowered),
+  stamping `updatedAt`. No progress snapshot is written, as no other goal write writes one. With
+  a workflow `runId`, a settled run is `CONFLICT` and neither the contact nor the goal changes.
+  Nothing else achieves the goal: a goal with two or more linked contacts, or a `paused`, `missed`
+  or `achieved` one, is left alone; an agent's `upsert_edge connected_to` doesn't achieve the
+  contact, so it doesn't achieve the goal either; and a contact whose `connect` goal was already
+  achieved before it was linked doesn't achieve it later. Mark such a goal yourself with
+  `upsert_goal` `status: "achieved"`.
+- **Counting people for other goals.** Every other goal number moves only by **Add Progress** or
+  `upsert_goal.currentValue`. To count the people who got there, read the contacts: `query_contacts` with `relationshipGoal` and
   `relationshipGoalStatus` filters (and `nicheId` for a cohort) returns that `total`, and
   `get_contact` or `query_contacts { contactId }` reads one linked person. Then record the number
   on the goal with `currentValue` (or **Add Progress**) yourself.
