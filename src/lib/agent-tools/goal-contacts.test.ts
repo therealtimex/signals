@@ -401,6 +401,51 @@ describe("upsert_goal contactIds (#620)", () => {
       expectGoalAchieved(goal.id);
     });
 
+    it("a merge is not an outcome: a two-contact goal whose contacts merge keeps its status and value", async () => {
+      const [keep, dup] = [await connectContact(), await connectContact("Ada J.")];
+      const goal = await goalFor([keep, dup]);
+      // The duplicate connects while the goal still has two people: no change.
+      await ok("log_interaction", { contactId: dup, interactionType: "connection_accepted" });
+      expectGoalUnchanged(goal.id);
+      await ok("merge_contacts", { primaryContactId: keep, secondaryContactIds: [dup] });
+      expect((await queryGoal(goal.id)).contactIds).toEqual([keep]);
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("writes the goal in the caller's open transaction: rolling the import back undoes the goal too", async () => {
+      await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      expect(() =>
+        db.transaction(() => {
+          expect(sqlite.inTransaction).toBe(true);
+          projectOwnerConnectedTo(c1, "import:linkedin_csv");
+          expect(goalRow(goal.id).status).toBe("achieved");
+          throw new Error("import rolled back");
+        }),
+      ).toThrow("import rolled back");
+      expect(contactRow(c1).relationshipGoalStatus).toBe("not_started");
+      expectGoalUnchanged(goal.id);
+      expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "connected_to")).all()).toHaveLength(0);
+    });
+
+    it("enrich_contact linkedinConnection (nested in its transaction): a failed goal write undoes the whole call", async () => {
+      await owner();
+      const c1 = await connectContact();
+      const goal = await goalFor([c1]);
+      sqlite.exec(`CREATE TEMP TRIGGER fail_goal BEFORE UPDATE OF status ON goals
+        BEGIN SELECT RAISE(ABORT, 'goal write failed'); END;`);
+      try {
+        const { body } = await invoke("enrich_contact", { contactId: c1, linkedinConnection: true, headline: "Judge" });
+        expect(body.success).toBe(false);
+      } finally {
+        sqlite.exec("DROP TRIGGER IF EXISTS fail_goal");
+      }
+      expect(contactRow(c1).relationshipGoalStatus).toBe("not_started");
+      expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "connected_to")).all()).toHaveLength(0);
+      expectGoalUnchanged(goal.id);
+    });
+
     it("leaves a goal with no contact links alone, and a non-connect relationship goal achieves nothing", async () => {
       const plain = await ok("upsert_goal", { ...personGoal, name: "No people", currentValue: 1 });
       const c1 = await contact("Ada Judge", { relationshipGoal: "follow_back" });
