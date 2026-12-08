@@ -539,7 +539,7 @@ event, contact and launch links go with it. `eventId` links one event the same w
   look unlinked or single-linked there and still count differently. When one of the writes above
   achieves that contact's `connect` goal, the same transaction sets the goal's `status` to
   `achieved` and raises `currentValue` to `targetValue` if it is lower (it is never lowered),
-  stamping `updatedAt`. By design no progress snapshot is written (workflow auto-tracking is the goal write that writes one). With
+  stamping `updatedAt`. No progress snapshot is written, as no other goal write in the app writes one. With
   a workflow `runId`, a settled run is `CONFLICT` and neither the contact nor the goal changes.
   Nothing else achieves the goal: a goal with two or more linked contacts, or a `paused`, `missed`
   or `achieved` one, is left alone; an agent's `upsert_edge connected_to` doesn't achieve the

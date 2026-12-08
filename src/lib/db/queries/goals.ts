@@ -331,7 +331,7 @@ export function removeGoalContacts(goalId: string, contactIds: string[]): void {
  * `currentValue` raised to `targetValue` (never lowered). Goals linked to two or more contacts, and
  * paused, missed or achieved ones, are left alone. Called from `markConnectGoalAchieved` with its
  * runner, so it lands in the transaction that achieves the contact. By design it writes no progress
- * snapshot (workflow auto-tracking is the goal write that does). Returns the ids of the goals it achieved.
+ * snapshot; no production goal write does (the legacy updateGoalProgressFromWorkflow writes one but is only called by tests). Returns the ids of the goals it achieved.
  */
 export function achieveSinglePersonGoals(contactId: string, runner: DbRunner = db): string[] {
   const contactLinks = (goalId: string) =>
