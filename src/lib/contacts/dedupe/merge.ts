@@ -595,11 +595,14 @@ function mergePersonas(primaryId: string, secondaryId: string, counters: Counter
  * Graph edges are unique on (edgeType, srcType, srcId, dstType, dstId). Moving a
  * contact endpoint can therefore collide with an edge the primary already has,
  * and can also fold an edge between the two duplicates into a self-loop.
+ * When both duplicates were a goal's `targets` (#620), the one link left keeps the
+ * narrower scope: a private link on either side keeps the survivor's link private.
  */
 function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters): void {
   const rows = db
     .select({
       id: graphEdges.id,
+      scope: graphEdges.scope,
       edgeType: graphEdges.edgeType,
       srcType: graphEdges.srcType,
       srcId: graphEdges.srcId,
@@ -614,9 +617,11 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     .all();
   if (rows.length === 0) return;
 
-  const existingKeys = new Set(
+  const existingByKey = new Map(
     db
       .select({
+        id: graphEdges.id,
+        scope: graphEdges.scope,
         edgeType: graphEdges.edgeType,
         srcType: graphEdges.srcType,
         srcId: graphEdges.srcId,
@@ -629,7 +634,10 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
           OR (${graphEdges.dstType} = 'contact' AND ${graphEdges.dstId} = ${primaryId})`,
       )
       .all()
-      .map((row) => `${row.edgeType}|${row.srcType}|${row.srcId}|${row.dstType}|${row.dstId}`),
+      .map((row) => [
+        `${row.edgeType}|${row.srcType}|${row.srcId}|${row.dstType}|${row.dstId}`,
+        { id: row.id, scope: row.scope },
+      ]),
   );
 
   const drops: string[] = [];
@@ -646,11 +654,20 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     }
 
     const key = `${row.edgeType}|${row.srcType}|${srcId}|${row.dstType}|${dstId}`;
-    if (existingKeys.has(key)) {
+    const kept = existingByKey.get(key);
+    if (kept) {
+      const goalContactLink = row.srcType === "goal" && row.edgeType === "targets" && row.dstType === "contact";
+      if (goalContactLink && row.scope === "local_only" && kept.scope !== "local_only") {
+        db.update(graphEdges)
+          .set({ scope: "local_only", updatedAt: nowUnix() })
+          .where(eq(graphEdges.id, kept.id))
+          .run();
+        kept.scope = "local_only";
+      }
       drops.push(row.id);
       continue;
     }
-    existingKeys.add(key);
+    existingByKey.set(key, { id: row.id, scope: row.scope });
     db.update(graphEdges)
       .set({ srcId, dstId, updatedAt: nowUnix() })
       .where(eq(graphEdges.id, row.id))

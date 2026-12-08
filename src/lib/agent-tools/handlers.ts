@@ -50,6 +50,8 @@ import {
   listGoals,
   setGoalEvent,
   setGoalNiche,
+  addGoalContacts,
+  removeGoalContacts,
   summarizeGoals,
   updateGoal,
 } from "@/lib/db/queries/goals";
@@ -2045,6 +2047,7 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
         progressPct: goalProgressPct(g.currentValue, g.targetValue),
         nicheIds: links.get(g.id)?.nicheIds ?? [],
         eventIds: links.get(g.id)?.eventIds ?? [],
+        contactIds: links.get(g.id)?.contactIds ?? [],
         launchIds: links.get(g.id)?.launchIds ?? [],
       }));
     })(),
@@ -2055,7 +2058,8 @@ export async function handleQueryGoals(input: z.infer<typeof queryGoalsSchema>) 
  * Create or update a goal (#565). Writes the existing goal fields only; omitted fields keep
  * their stored values. `currentValue` replaces the stored value with an absolute total;
  * the dashboard's Add Progress control adds the entered increment to the current value.
- * Neither changes `status`; template links are informational.
+ * Neither changes `status`; template links are informational. Separately, an active goal linked to
+ * exactly one contact is achieved when that contact's connection is (#620, `markConnectGoalAchieved`).
  */
 export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) {
   if (input.nicheId && !nodeExists("niche", input.nicheId)) {
@@ -2066,6 +2070,31 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
   }
   if (input.eventId && !nodeExists("event", input.eventId)) {
     throw new AgentToolError("NOT_FOUND", `Event not found: ${input.eventId}`);
+  }
+  const removing = new Set(input.removeContactIds ?? []);
+  const both = [...new Set(input.contactIds ?? [])].filter((id) => removing.has(id));
+  if (both.length > 0) {
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      `A contact can't be both added and removed in one call: ${both.join(", ")}.`,
+      { contactIds: both },
+    );
+  }
+  // The contact lookup the other contact tools use (getContactById). An archived contact is refused
+  // as well: archiving deletes every edge touching a contact, so a link to one would not hold.
+  for (const contactId of new Set(input.contactIds ?? [])) {
+    const contact = getContactById(contactId);
+    if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
+    if (isContactArchived(contact)) {
+      const into = mergedIntoContactId(contact.metadata);
+      throw new AgentToolError(
+        "NOT_FOUND",
+        into
+          ? `Contact ${contactId} was merged into ${into}; link ${into} instead.`
+          : `Contact ${contactId} is archived; restore it before linking it to a goal.`,
+        { contactId, archived: true, ...(into ? { mergedIntoContactId: into } : {}) },
+      );
+    }
   }
 
   return db.transaction(() => {
@@ -2127,6 +2156,8 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     if (input.nicheId !== undefined) setGoalNiche(goal.id, input.nicheId);
     if (input.eventId !== undefined) setGoalEvent(goal.id, input.eventId);
     if (input.launchId) linkLaunchToGoal(goal.id, input.launchId);
+    if (input.removeContactIds) removeGoalContacts(goal.id, input.removeContactIds);
+    if (input.contactIds) addGoalContacts(goal.id, input.contactIds);
     const links = listGoalLinks([goal.id]).get(goal.id)!;
 
     return {
@@ -2142,6 +2173,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       progressPct: goalProgressPct(goal.currentValue, goal.targetValue),
       nicheIds: links.nicheIds,
       eventIds: links.eventIds,
+      contactIds: links.contactIds,
       launchIds: links.launchIds,
       created: !existing,
       matchedBy,

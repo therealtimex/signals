@@ -128,6 +128,9 @@ The detail page toolbar includes:
 - **Pause** — Temporarily suspend tracking
 - **Delete** — Remove the goal entirely
 
+### Linked Contacts
+A goal can also name the people it is about. The dashboard has no control for this: ask your agent to link them, and it calls `upsert_goal` with `contactIds`. When an active goal names exactly one person whose relationship goal is to connect on LinkedIn, it is marked achieved as soon as that connection is accepted or, with a configured owner, imported, and its value is raised to the target. The connection has to be recorded after the person is linked: linking someone whose connection Signals has already recorded doesn't mark the goal achieved, so ask your agent to mark it achieved with `upsert_goal`. A goal that names two or more people, or that is paused, missed or already achieved, never changes this way.
+
 ## The Goal Workflow in Practice
 
 Here's how a founder would use goals and analytics together:
