@@ -5,7 +5,7 @@ import { POST as invokeRoute } from "@/app/api/agent-tools/invoke/route";
 import { DELETE as dashboardDelete } from "@/app/api/goals/[id]/route";
 import { db } from "@/lib/db/client";
 import { contacts, goals, graphEdges } from "@/lib/db/schema";
-import { updateContact } from "@/lib/db/queries/contacts";
+import { archiveContact, updateContact } from "@/lib/db/queries/contacts";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
 import { resetCoreTables } from "@/test/db";
@@ -178,7 +178,31 @@ describe("upsert_goal contactIds (#620)", () => {
     await ok("merge_contacts", { primaryContactId: keep, secondaryContactIds: [dup] });
     expect((await queryGoal(one.id)).contactIds).toEqual([keep]);
     expect([...(await queryGoal(both.id)).contactIds].sort()).toEqual([keep, other].sort());
+    // Both duplicates were linked to the second goal: exactly one link, to the survivor, is left.
+    expect(contactEdges(both.id).filter((e) => e.dstId === keep)).toHaveLength(1);
+    expect(contactEdges(both.id)).toHaveLength(2);
     expect(contactEdges().filter((e) => e.dstId === dup)).toHaveLength(0);
+  });
+
+  it("refuses an archived or merged-away contact before any write, naming the survivor", async () => {
+    const [keep, dup, gone] = [await contact("Ada Judge"), await contact("Ada J."), await contact("Gone Judge")];
+    await ok("merge_contacts", { primaryContactId: keep, secondaryContactIds: [dup] });
+    archiveContact(gone, "test");
+
+    const merged = await fails("upsert_goal", { ...personGoal, contactIds: [dup] }, "VALIDATION_ERROR");
+    expect(merged.body.details).toMatchObject({ contactId: dup, mergedIntoContactId: keep });
+    expect(merged.body.error).toContain(keep);
+    const archived = await fails("upsert_goal", { ...personGoal, contactIds: [gone] }, "VALIDATION_ERROR");
+    expect(archived.body.details).toEqual({ contactId: gone });
+    expect(goalRows()).toHaveLength(0);
+    expect(contactEdges()).toHaveLength(0);
+  });
+
+  it("archiving a linked contact drops its goal link", async () => {
+    const [c1, c2] = [await contact("Ada Judge"), await contact("Bao Judge")];
+    const goal = await ok("upsert_goal", { ...personGoal, contactIds: [c1, c2] });
+    archiveContact(c1, "test");
+    expect((await queryGoal(goal.id)).contactIds).toEqual([c2]);
   });
 
   describe("link only: outcomes never move the goal", () => {
@@ -212,6 +236,18 @@ describe("upsert_goal contactIds (#620)", () => {
       updateContact(owner, { isSelf: true });
       const { c1, goal } = await linkedConnectGoal();
       projectOwnerConnectedTo(c1, "sync:linkedin");
+      expect(db.select().from(contacts).where(eq(contacts.id, c1)).get()).toMatchObject({
+        relationshipGoalStatus: "achieved",
+      });
+      expectGoalUnchanged(goal.id);
+    });
+
+    it("enrich_contact linkedinConnection achieves the contact's goal and leaves the linked goal alone", async () => {
+      const owner = await contact("Owner Self");
+      updateContact(owner, { isSelf: true });
+      const { c1, goal } = await linkedConnectGoal();
+      const result = await ok("enrich_contact", { contactId: c1, linkedinConnection: true });
+      expect(result.connectionProjected).toBe(true);
       expect(db.select().from(contacts).where(eq(contacts.id, c1)).get()).toMatchObject({
         relationshipGoalStatus: "achieved",
       });

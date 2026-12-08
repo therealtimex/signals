@@ -2070,9 +2070,20 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       { contactIds: both },
     );
   }
-  const missingContact = (input.contactIds ?? []).find((id) => !nodeExists("contact", id));
-  if (missingContact) {
-    throw new AgentToolError("NOT_FOUND", `Contact not found: ${missingContact}`);
+  for (const contactId of new Set(input.contactIds ?? [])) {
+    const contact = getContactById(contactId);
+    if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
+    // Archiving deletes every edge touching a contact, so a link to an archived one wouldn't hold.
+    if (isContactArchived(contact)) {
+      const into = mergedIntoContactId(contact.metadata);
+      throw new AgentToolError(
+        "VALIDATION_ERROR",
+        into
+          ? `Contact ${contactId} was merged into ${into}; link ${into} instead.`
+          : `Contact ${contactId} is archived; restore it before linking it to a goal.`,
+        { contactId, ...(into ? { mergedIntoContactId: into } : {}) },
+      );
+    }
   }
 
   return db.transaction(() => {

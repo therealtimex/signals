@@ -525,7 +525,7 @@ export const upsertGoalSchema = z
       "Link a launch to the goal (a `contributes_to` edge, launch → goal). Adds to any existing launch links. The link does not change how progress is counted.",
     ),
     contactIds: z.array(z.string().min(1)).max(100).optional().describe(
-      "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links; a contact already linked keeps its link. At most 100 per call. A missing contact is NOT_FOUND before any write. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus.",
+      "Link the goal to these contacts, the people it is about (a `targets` edge per contact, goal → contact). Adds to any existing contact links, like launchId (nicheId and eventId replace instead); a contact already linked keeps its link and its scope, and a new link is shared. At most 100 per call. A missing contact is NOT_FOUND and an archived or merged-away one is VALIDATION_ERROR, before any write. The links don't change how progress is counted: each person's outcome stays in the contact's relationshipGoal and relationshipGoalStatus.",
     ),
     removeContactIds: z.array(z.string().min(1)).max(100).optional().describe(
       "Remove the goal's links to these contacts, private ones included. A contact that isn't linked is skipped. At most 100 per call; an id can't be in both contactIds and removeContactIds.",
