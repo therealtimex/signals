@@ -966,6 +966,14 @@
                           "contactId": {
                             "type": "string"
                           },
+                          "linkedinConnection": {
+                            "type": "boolean",
+                            "description": "An actual LinkedIn Connections CSV import signal. With a configured owner, creates a shared connected_to for a new connection or keeps an existing private connection private, including a reverse row, and achieves a connect goal atomically. Does not imply follows. Omit for ordinary profile enrichment."
+                          },
+                          "runId": {
+                            "type": "string",
+                            "description": "Workflow run responsible for the connection import. A settled run cannot write this signal; an unknown run is NOT_FOUND. Used only with linkedinConnection: true."
+                          },
                           "company": {
                             "type": "string"
                           },
@@ -4221,10 +4229,12 @@
                             "enum": [
                               "shared",
                               "local_only"
-                            ]
+                            ],
+                            "description": "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. Other scopes are kept as given; new edges use the current type default."
                           },
                           "source": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types."
                           }
                         },
                         "required": [
