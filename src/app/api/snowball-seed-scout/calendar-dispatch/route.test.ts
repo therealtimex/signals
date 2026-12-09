@@ -38,9 +38,9 @@ describe("POST /api/snowball-seed-scout/calendar-dispatch", () => {
       workflowRunId: "calendar-task-1",
       workflowStatus: "running",
       duplicate: false,
-      calendarTaskAcknowledged: true,
-      dispatcherTerminalSessionId: "cli-agent:dispatcher",
-      dispatcherReleaseScheduled: true,
+      calendarTaskAcknowledged: false,
+      dispatcherTerminalSessionId: null,
+      dispatcherReleaseScheduled: false,
     });
 
     const response = await POST(request(validContext));
@@ -69,15 +69,15 @@ describe("POST /api/snowball-seed-scout/calendar-dispatch", () => {
     expect(dispatchMock).not.toHaveBeenCalled();
   });
 
-  it("surfaces a failed server launch after acknowledgement and cleanup", async () => {
+  it("surfaces a failed server launch", async () => {
     dispatchMock.mockResolvedValue({
       success: false,
       workflowRunId: "calendar-task-1",
       workflowStatus: "failed",
       duplicate: false,
-      calendarTaskAcknowledged: true,
-      dispatcherTerminalSessionId: "cli-agent:dispatcher",
-      dispatcherReleaseScheduled: true,
+      calendarTaskAcknowledged: false,
+      dispatcherTerminalSessionId: null,
+      dispatcherReleaseScheduled: false,
       error: "LinkedIn browser target unavailable",
     });
 
