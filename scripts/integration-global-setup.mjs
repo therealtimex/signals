@@ -17,16 +17,20 @@
  * - the migrate and server child processes get this shell's environment without the host
  *   variables (`RTX_*`, `REALTIMEX_*`, `SIGNALS_BASE_URL`, `PORT`, ...): this file runs in Vitest's
  *   main process, which setup-env never clears, and a server started from a Local App's shell
- *   would otherwise register with that RealTimeX as the Local App.
+ *   would otherwise register with that RealTimeX as the Local App;
+ * - the server runs in its own process group, and the health-failure path, the teardown and this
+ *   process's exit stop the whole group: `npx` only wraps the `next-server` that holds the port, and
+ *   a signal to the wrapper alone left that server running (one Linux host collected 136).
  *
  * Loaded through Vitest (vite-node), so it can import the app's TypeScript and `@/` aliases.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { assertNotCanonicalDataDir, clearHostEnv } from "../src/test/test-isolation";
 import { resolveSignalsDataDir } from "../src/lib/signals-data-dir";
+import { killGroupOnExit, spawnInGroup, stopGroup } from "./lib/server-process-group.mjs";
 
 const metaPath = join(process.cwd(), ".ci", "integration-server.json");
 
@@ -181,10 +185,12 @@ export default async function setup() {
     process.exit(migrate.status ?? 1);
   }
 
-  const server = spawn("npx", ["next", "start", "-p", port], {
+  const server = spawnInGroup("npx", ["next", "start", "-p", port], {
     stdio: "pipe",
     env: { ...childEnv, SIGNALS_DATA_DIR: dataDir, PORT: port },
   });
+  // A backstop for a Vitest that exits without running the teardown.
+  const forgetExitHook = killGroupOnExit(server);
 
   server.stdout?.on("data", (chunk) => {
     if (process.env.INTEGRATION_SERVER_LOG === "1") {
@@ -200,7 +206,8 @@ export default async function setup() {
   try {
     await waitForOwnHealth(server, baseURL, dataDir);
   } catch (err) {
-    server.kill("SIGTERM");
+    await stopGroup(server);
+    forgetExitHook();
     removeCreatedDataDir();
     throw err;
   }
@@ -212,21 +219,8 @@ export default async function setup() {
   );
 
   return async () => {
-    server.kill("SIGTERM");
-    await new Promise((resolve) => {
-      const killTimer = setTimeout(() => {
-        server.kill("SIGKILL");
-        resolve(undefined);
-      }, 5000);
-      server.on("exit", () => {
-        clearTimeout(killTimer);
-        resolve(undefined);
-      });
-      if (server.exitCode !== null) {
-        clearTimeout(killTimer);
-        resolve(undefined);
-      }
-    });
+    await stopGroup(server);
+    forgetExitHook();
     rmSync(metaPath, { force: true });
     removeCreatedDataDir();
   };
