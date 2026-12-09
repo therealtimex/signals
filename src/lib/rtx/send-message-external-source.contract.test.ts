@@ -326,12 +326,30 @@ describe("skipTerminalDispatch branch check", () => {
     expect(() => checkPassiveBranch(serviceWithBranch(`${PASSIVE_ROW}\n${PASSIVE_RETURN}`))).not.toThrow();
   });
 
+  const rowWithoutStatusType = PASSIVE_ROW.replace(
+    'type: blockDelivery ? "responseData" : "status"', 'type: "assistant"',
+  );
   it.each([
-    { kind: "comment", returned: "    return { /* terminalDispatchAccepted: false */ };" },
-    { kind: "string", returned: '    return { note: "terminalDispatchAccepted: false" };' },
-  ])("refuses terminalDispatchAccepted: false present only in a $kind", ({ returned }) => {
-    const body = [PASSIVE_ROW, returned].join("\n");
-    expect(() => checkPassiveBranch(serviceWithBranch(body))).toThrow(/terminalDispatchAccepted/);
+    { kind: "acceptance flag only in a comment", body: [
+      PASSIVE_ROW, "    return { /* terminalDispatchAccepted: false */ terminalDispatchAccepted: true };",
+    ] },
+    { kind: "acceptance flag only in a string", body: [
+      PASSIVE_ROW, '    return { note: "terminalDispatchAccepted: false" };',
+    ] },
+    { kind: "status row type only in a comment", body: [
+      rowWithoutStatusType, '    // type: blockDelivery ? "responseData" : "status"', PASSIVE_RETURN,
+    ] },
+    { kind: "status row type only in a string", body: [
+      rowWithoutStatusType, "    console.warn('type: blockDelivery ? \"responseData\" : \"status\"');", PASSIVE_RETURN,
+    ] },
+    { kind: "acceptance flag only in a nested object", body: [
+      PASSIVE_ROW, "    return { terminalDispatchAccepted: true, meta: { terminalDispatchAccepted: false } };",
+    ] },
+    { kind: "falseish instead of the false literal", body: [
+      PASSIVE_ROW, "    return { terminalDispatchAccepted: falseish };",
+    ] },
+  ])("refuses $kind", ({ body }) => {
+    expect(() => checkPassiveBranch(serviceWithBranch(body.join("\n")))).toThrow();
   });
 
   it("refuses a dispatch call after the branch's first messageRef", () => {
