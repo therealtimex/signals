@@ -105,7 +105,7 @@ export function snowballDispatchPrompt(signalsBaseUrl: string): string {
     "This is a dispatcher-only task. Do not inspect files, source code, package metadata, skills, or implementation details.",
     `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch.`,
     "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow using the bounded post link in queueMeta.seedValue.",
-    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution: report completed through the assigned realtimex-task reporter with the workflowRunId. For dispatchState=failed report failed; for dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
+    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution: then run the complete command exactly as webhook_auth gives it. For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message. Do not add --run: this context has no RealTimeX run ID, and the workflowRunId Signals returns is not one. For dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
   ].join("\n");
 }
 
