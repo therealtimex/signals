@@ -1,12 +1,11 @@
-// Characterising tests for #554: what happens today when a `local_only` writing launch is sent a
-// content write that also carries `scope: "shared"`. These pin current (base) behaviour so the
-// design note's claims are executable; they are not the fix.
+// #554: a content write must not widen a local_only launch to shared as a side effect, and a
+// source that was private because its launch was local_only keeps that label after a widening.
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { PUT as updateLaunchRoute } from "@/app/api/launches/[id]/route";
 import { db } from "@/lib/db/client";
-import { browserConnections, graphEdges, launches, platformTargets, variants } from "@/lib/db/schema";
+import { browserConnections, embeddings, graphEdges, launches, platformTargets, variants } from "@/lib/db/schema";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { createContentItem } from "@/lib/db/queries/content";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
@@ -29,7 +28,7 @@ function contentSource(contentItemId: string, level: "public" | "private" = "pub
     id: "src_source1",
     kind: "content_item",
     contentItemId,
-    sensitivity: { level, reason: level === "public" ? "public_default" : "user_marked" },
+    sensitivity: { level, reason: (level === "public" ? "public_default" : "user_marked") as string },
   };
 }
 
@@ -112,77 +111,130 @@ function variantEdges(variantId: string) {
     .sort((a, b) => a.edgeType.localeCompare(b.edgeType));
 }
 
-describe("#554 characterisation: launch scope on content writes (base behaviour)", () => {
-  beforeEach(() => { resetCoreTables(); target(); });
+function putLaunch(id: string, body: Record<string, unknown>) {
+  return updateLaunchRoute(
+    new NextRequest("http://localhost", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    { params: Promise.resolve({ id }) },
+  );
+}
 
-  it("a spine update carrying scope: shared widens a local_only launch, and later projections follow it", async () => {
+/** The body the dashboard's launch Edit dialog sends (launch-dialog.tsx handleSubmit): no metadata. */
+function dialogBody(scope: "shared" | "local_only") {
+  return { name: "Nurture launch", brief: BRIEF, status: "draft", primaryPlatform: null, scope };
+}
+
+function snapshot(launchId: string) {
+  const variantRows = db.select().from(variants).where(eq(variants.launchId, launchId)).all();
+  return {
+    launch: getLaunchById(launchId),
+    variants: variantRows,
+    edges: db.select().from(graphEdges).all(),
+    embeddings: db.select().from(embeddings).all(),
+  };
+}
+
+function seedLaunchEmbedding(launchId: string) {
+  db.insert(embeddings).values({ id: `emb-${launchId}`, nodeType: "launch", nodeId: launchId, kind: "description", model: "test-model", dims: 2, vector: Buffer.from(new Float32Array([0.1, 0.2]).buffer), contentHash: "h", scope: "local_only" }).run();
+}
+
+async function writingContextSources(launchId: string) {
+  return (await invokeAgentTool("get_writing_context", { launchId, includeSources: true }) as { sources: Array<{ sensitivity: unknown }> }).sources.map((s) => s.sensitivity);
+}
+
+const PRIVATE_FROM_LAUNCH = { level: "private", reason: "launch_local_only" };
+
+describe("#554 launch scope on content writes", () => {
+  beforeEach(() => { resetCoreTables(); db.delete(embeddings).run(); target(); });
+
+  it("refuses an upsert_launch that carries metadata.writing and widens a local_only launch, writing nothing", async () => {
     const item = sourceItem();
     const created = await localOnlyLaunch(item.id);
-    expect(created.scope).toBe("local_only");
-    expect(storedSensitivities(created.id)).toEqual({
-      sources: [{ level: "private", reason: "launch_local_only" }],
-      spineSources: [{ level: "private", reason: "launch_local_only" }],
-    });
-    const before = await invokeAgentTool("get_writing_context", { launchId: created.id }) as { launch: Record<string, unknown> };
-    expect(before.launch).toMatchObject({ scope: "local_only", brief: null, briefRedacted: true });
-    expect((await invokeAgentTool("query_launches", {}) as { launches: unknown[] }).launches).toHaveLength(0);
+    await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft."));
+    seedLaunchEmbedding(created.id);
+    const before = snapshot(created.id);
 
-    // A variant written while private gets local_only lineage.
-    const early = await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft.")) as { id: string };
-    expect(variantEdges(early.id)).toEqual([{ edgeType: "sourced_from", scope: "local_only" }]);
-
-    // The #548 shape: a spine-only content write that also names scope "shared". Accepted.
-    const widened = await invokeAgentTool("upsert_launch", {
+    const refusal = invokeAgentTool("upsert_launch", {
       id: created.id,
       name: "Nurture launch",
       scope: "shared",
       metadata: { writing: { spine: { message: { core: "A changed supported message." } } } },
-    }) as { scope: string; writing?: { revokedVariantIds: string[] } };
-    expect(widened.scope).toBe("shared");
-    expect(getLaunchById(created.id)!.scope).toBe("shared");
-    // The spine change in the same call revokes the variant written while private.
-    expect(widened.writing?.revokedVariantIds).toEqual([early.id]);
-
-    // Stored sources keep level private but lose the launch_local_only reason.
-    expect(storedSensitivities(created.id)).toEqual({
-      sources: [{ level: "private", reason: "user_marked" }],
-      spineSources: [{ level: "private", reason: "user_marked" }],
     });
-    // The writing context now reports shared and returns the brief in clear.
-    const after = await invokeAgentTool("get_writing_context", { launchId: created.id }) as { launch: Record<string, unknown> };
-    expect(after.launch).toMatchObject({ scope: "shared", brief: BRIEF });
-    expect(after.launch).not.toHaveProperty("briefRedacted");
-    // Default (shared-only) readers now list it.
-    expect((await invokeAgentTool("query_launches", {}) as { launches: Array<{ id: string }> }).launches.map((l) => l.id)).toEqual([created.id]);
+    await expect(refusal).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: { reason: "launch_scope_widening", launchId: created.id },
+    });
+    await expect(refusal).rejects.toThrow(/scope-only update/);
+    expect(snapshot(created.id)).toEqual(before);
+    expect(getLaunchById(created.id)!.scope).toBe("local_only");
+  });
 
-    // Edges written before the widening stay local_only.
-    expect(variantEdges(early.id)).toEqual([{ edgeType: "sourced_from", scope: "local_only" }]);
+  it("refuses the same widening through PUT /api/launches/:id with metadata.writing, writing nothing", async () => {
+    const item = sourceItem();
+    const created = await localOnlyLaunch(item.id);
+    await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft."));
+    seedLaunchEmbedding(created.id);
+    const before = snapshot(created.id);
 
-    // New variant, revision and materialisation all take the widened scope.
+    const response = await putLaunch(created.id, { name: "Nurture launch", scope: "shared", metadata: { writing: writingDoc(item.id) } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "VALIDATION_ERROR", details: { reason: "launch_scope_widening" } });
+    expect(snapshot(created.id)).toEqual(before);
+  });
+
+  it("a scope-only upsert_launch still widens, and the launch's private sources keep their label through later writes", async () => {
+    const item = sourceItem();
+    const created = await localOnlyLaunch(item.id);
+    const early = await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft.")) as { id: string };
+
+    const widened = await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", scope: "shared" }) as { scope: string };
+    expect(widened.scope).toBe("shared");
+    expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+    expect(await writingContextSources(created.id)).toEqual([PRIVATE_FROM_LAUNCH]);
+    // The brief keeps following the live scope (lead decision, no change).
+    expect((await invokeAgentTool("get_writing_context", { launchId: created.id }) as { launch: Record<string, unknown> }).launch).toMatchObject({ scope: "shared", brief: BRIEF });
+
+    // A content write echoing the stored label, and a spine-only write, keep it private.
+    const echoed = structuredClone(writingDoc(item.id));
+    echoed.sources = [{ ...contentSource(item.id), sensitivity: { level: "private", reason: "launch_local_only" } }];
+    echoed.spine.sources = echoed.sources;
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: echoed } });
+    expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: { spine: { message: { core: "A changed supported message." } } } } });
+    expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+
+    // A source written without a level keeps it too.
+    const unlabelled = structuredClone(writingDoc(item.id)) as unknown as { sources: Array<Record<string, unknown>>; spine: { sources: Array<Record<string, unknown>> } };
+    unlabelled.sources = [{ id: "src_source1", kind: "content_item", contentItemId: item.id, sensitivity: {} }];
+    unlabelled.spine.sources = unlabelled.sources;
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: unlabelled } });
+    expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+
+    // Variant writes after the widening take the shared scope; the launch sources stay private.
     const fresh = await invokeAgentTool("upsert_variant", variantPayload(created.id, "Fresh shared draft.")) as { id: string };
     expect(variantEdges(fresh.id)).toEqual([{ edgeType: "sourced_from", scope: "shared" }]);
     await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early draft, revised.", early.id));
     expect(variantEdges(early.id)).toEqual([{ edgeType: "sourced_from", scope: "shared" }]);
-    await invokeAgentTool("materialize_variant", { variantId: fresh.id });
-    expect(variantEdges(fresh.id)).toEqual([
-      { edgeType: "materialized_as", scope: "shared" },
-      { edgeType: "sourced_from", scope: "shared" },
-    ]);
-  });
+    expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+    expect(await writingContextSources(created.id)).toEqual([PRIVATE_FROM_LAUNCH]);
 
-  it("a complete writing document re-sent after widening can make the sources public", async () => {
-    const item = sourceItem();
-    const created = await localOnlyLaunch(item.id);
-    await invokeAgentTool("upsert_launch", {
-      id: created.id,
-      name: "Nurture launch",
-      scope: "shared",
-      metadata: { writing: writingDoc(item.id) },
-    });
+    // Only an explicit level "public" makes it public.
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: writingDoc(item.id) } });
     expect(storedSensitivities(created.id)).toEqual({
       sources: [{ level: "public", reason: "public_default" }],
       spineSources: [{ level: "public", reason: "public_default" }],
     });
+  });
+
+  it("the dashboard Edit dialog's request (PUT, no metadata) still widens and narrows", async () => {
+    const item = sourceItem();
+    const created = await localOnlyLaunch(item.id);
+    const widen = await putLaunch(created.id, dialogBody("shared"));
+    expect(widen.status).toBe(200);
+    expect(getLaunchById(created.id)!.scope).toBe("shared");
+    expect(storedSensitivities(created.id).sources).toEqual([PRIVATE_FROM_LAUNCH]);
+    const narrow = await putLaunch(created.id, dialogBody("local_only"));
+    expect(narrow.status).toBe(200);
+    expect(getLaunchById(created.id)!.scope).toBe("local_only");
   });
 
   it("omitting scope on a content write keeps local_only", async () => {
@@ -194,36 +246,38 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
       metadata: { writing: writingDoc(item.id) },
     }) as { scope: string };
     expect(updated.scope).toBe("local_only");
-    expect(storedSensitivities(created.id).sources).toEqual([{ level: "private", reason: "launch_local_only" }]);
+    expect(storedSensitivities(created.id).sources).toEqual([PRIVATE_FROM_LAUNCH]);
   });
 
-  it("the dashboard REST update (PUT /api/launches/:id) widens a local_only launch the same way", async () => {
+  it("an explicit scope: shared on an already-shared launch with metadata.writing is accepted", async () => {
     const item = sourceItem();
-    const created = await localOnlyLaunch(item.id);
-    const response = await updateLaunchRoute(
-      new NextRequest("http://localhost", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Nurture launch", scope: "shared" }),
-      }),
-      { params: Promise.resolve({ id: created.id }) },
-    );
-    expect(response.status).toBe(200);
-    expect(getLaunchById(created.id)!.scope).toBe("shared");
-    // No metadata in the request: stored writing (and its source labels) is left as it was.
-    expect(storedSensitivities(created.id).sources).toEqual([{ level: "private", reason: "launch_local_only" }]);
+    const result = await invokeAgentTool("upsert_launch", { name: "Shared launch", metadata: { writing: writingDoc(item.id) } }) as { id: string };
+    const updated = await invokeAgentTool("upsert_launch", { id: result.id, name: "Shared launch", scope: "shared", metadata: { writing: { spine: { message: { core: "Still shared." } } } } }) as { scope: string };
+    expect(updated.scope).toBe("shared");
+    expect(storedSensitivities(result.id).sources).toEqual([{ level: "public", reason: "public_default" }]);
   });
 
-  it("narrowing shared -> local_only forces every source private", async () => {
+  it("narrowing shared -> local_only is accepted with content and forces every source private", async () => {
     const item = sourceItem();
     const result = await invokeAgentTool("upsert_launch", { name: "Shared launch", metadata: { writing: writingDoc(item.id) } }) as { id: string; scope: string };
     expect(result.scope).toBe("shared");
     expect(storedSensitivities(result.id).sources).toEqual([{ level: "public", reason: "public_default" }]);
     await invokeAgentTool("upsert_launch", { id: result.id, name: "Shared launch", scope: "local_only", metadata: { writing: { spine: { message: { core: "Narrowed." } } } } });
     expect(getLaunchById(result.id)!.scope).toBe("local_only");
+    expect(storedSensitivities(result.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
+  });
+
+  it("a source the user marked private stays user_marked through a widening; a new private source is user_marked", async () => {
+    const item = sourceItem();
+    const marked = structuredClone(writingDoc(item.id));
+    marked.sources = [contentSource(item.id, "private")];
+    marked.spine.sources = marked.sources;
+    const result = await invokeAgentTool("upsert_launch", { name: "Shared launch", metadata: { writing: marked } }) as { id: string };
+    expect(storedSensitivities(result.id).sources).toEqual([{ level: "private", reason: "user_marked" }]);
+    await invokeAgentTool("upsert_launch", { id: result.id, name: "Shared launch", scope: "shared", metadata: { writing: marked } });
     expect(storedSensitivities(result.id)).toEqual({
-      sources: [{ level: "private", reason: "launch_local_only" }],
-      spineSources: [{ level: "private", reason: "launch_local_only" }],
+      sources: [{ level: "private", reason: "user_marked" }],
+      spineSources: [{ level: "private", reason: "user_marked" }],
     });
   });
 
@@ -231,7 +285,7 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
     const item = sourceItem();
     const created = await localOnlyLaunch(item.id);
     await invokeAgentTool("upsert_variant", variantPayload(created.id, "Early private draft."));
-    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", scope: "shared", metadata: { writing: { spine: { message: { core: "Changed." } } } } });
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", scope: "shared" });
     // A control launch that was always shared.
     const control = await invokeAgentTool("upsert_launch", { name: "Always shared", metadata: { writing: writingDoc(item.id) } }) as { id: string };
     await invokeAgentTool("upsert_variant", variantPayload(control.id, "Shared draft."));
@@ -246,9 +300,6 @@ describe("#554 characterisation: launch scope on content writes (base behaviour)
       GROUP BY l.id
     `);
     expect(rows).toEqual([{ launch_id: created.id, local_only_edges: 1 }]);
-    // Read-only: nothing changed.
-    expect(getLaunchById(created.id)!.scope).toBe("shared");
-    expect(db.select().from(variants).where(eq(variants.launchId, created.id)).all()).toHaveLength(1);
     expect(db.select().from(launches).all()).toHaveLength(2);
   });
 });
