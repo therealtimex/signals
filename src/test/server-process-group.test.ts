@@ -44,8 +44,12 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     started.length = 0;
   });
 
-  afterEach(() => {
+  function stopStarted() {
     for (const pid of started) if (running(pid)) process.kill(pid, "SIGKILL");
+  }
+
+  afterEach(() => {
+    stopStarted();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -77,6 +81,42 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     return pid;
   }
 
+  function fixtureGroupPid(): number | null {
+    const file = join(dir, "group.pid");
+    if (!existsSync(file)) return null;
+    const pid = Number(readFileSync(file, "utf8"));
+    return Number.isInteger(pid) && pid > 1 ? pid : null;
+  }
+
+  function killFixtureGroup() {
+    const pid = fixtureGroupPid();
+    if (pid !== null) signalGroup({ pid }, "SIGKILL");
+  }
+
+  function startParent(wrapper: string, pidFile: string, exitWhenReady: boolean) {
+    const parent = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { spawnInGroup, killGroupOnExit } = await import(${JSON.stringify(helperUrl)});\n` +
+          `const fs = await import("node:fs");\n` +
+          `const child = spawnInGroup(process.execPath, [${JSON.stringify(wrapper)}], { stdio: "ignore" });\n` +
+          `fs.writeFileSync(${JSON.stringify(join(dir, "group.pid"))}, String(child.pid));\n` +
+          "killGroupOnExit(child);\n" +
+          (exitWhenReady
+            ? `const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)}) && fs.readFileSync(${JSON.stringify(pidFile)}, "utf8")) { clearInterval(wait); process.exit(0); } }, 50);\n`
+            : "setInterval(() => undefined, 1000);\n"),
+      ],
+      { stdio: "ignore" },
+    );
+    started.push(parent.pid!);
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
+      parent.once("exit", (code, signal) => done({ code, signal })),
+    );
+    return { parent, exited };
+  }
+
   it("sends SIGKILL to the group when a member ignores SIGTERM past the timeout", async () => {
     const { wrapper, pidFile } = writeTree(true);
     const child = spawnInGroup(process.execPath, [wrapper], { stdio: "ignore" });
@@ -104,23 +144,44 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
   it("stops the group when the process that started it exits without a signal", async () => {
     const { wrapper, pidFile } = writeTree(true);
     // A parent like start-e2e-server.mjs: starts the group, hooks its exit, then simply ends.
-    const parent = spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `const { spawnInGroup, killGroupOnExit } = await import(${JSON.stringify(helperUrl)});\n` +
-          `const fs = await import("node:fs");\n` +
-          `const child = spawnInGroup(process.execPath, [${JSON.stringify(wrapper)}], { stdio: "ignore" });\n` +
-          "killGroupOnExit(child);\n" +
-          `const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)}) && fs.readFileSync(${JSON.stringify(pidFile)}, "utf8")) { clearInterval(wait); process.exit(0); } }, 50);\n`,
-      ],
-      { stdio: "ignore" },
-    );
-    const exited = new Promise<number | null>((done) => parent.once("exit", (code) => done(code)));
+    const { exited } = startParent(wrapper, pidFile, true);
     const pid = await serverPid(pidFile);
 
-    expect(await exited).toBe(0);
+    expect((await exited).code).toBe(0);
     expect(await eventually(() => !running(pid), 3_000)).toBe(true);
+  }, 20_000);
+
+  it("stops the group when the process that started it receives SIGHUP", async () => {
+    const { wrapper, pidFile } = writeTree(true);
+    const { parent, exited } = startParent(wrapper, pidFile, false);
+    try {
+      const pid = await serverPid(pidFile);
+      parent.kill("SIGHUP");
+      const result = await exited;
+
+      expect(await eventually(() => !running(pid), 3_000)).toBe(true);
+      expect(result).toEqual({ code: 129, signal: null });
+    } finally {
+      // Also clean a fail-before run, where the exit hook never ran.
+      killFixtureGroup();
+    }
+  }, 20_000);
+
+  it("cleans the wrapper group when a fixture parent is killed before its exit hook", async () => {
+    const { wrapper, pidFile } = writeTree(true);
+    const { parent, exited } = startParent(wrapper, pidFile, false);
+    try {
+      await serverPid(pidFile);
+      const groupPid = fixtureGroupPid()!;
+      expect(running(groupPid)).toBe(true);
+      parent.kill("SIGKILL");
+      await exited;
+
+      stopStarted();
+      expect(await eventually(() => !running(groupPid), 3_000)).toBe(true);
+    } finally {
+      // The outer probe can safely exercise the old, incomplete fixture cleanup.
+      killFixtureGroup();
+    }
   }, 20_000);
 });
