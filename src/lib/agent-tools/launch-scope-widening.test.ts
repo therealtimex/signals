@@ -202,11 +202,12 @@ describe("#554 launch scope on content writes", () => {
     await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: { spine: { message: { core: "A changed supported message." } } } } });
     expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
 
-    // A source written without a level keeps it too.
-    const unlabelled = structuredClone(writingDoc(item.id)) as unknown as { sources: Array<Record<string, unknown>>; spine: { sources: Array<Record<string, unknown>> } };
-    unlabelled.sources = [{ id: "src_source1", kind: "content_item", contentItemId: item.id, sensitivity: {} }];
-    unlabelled.spine.sources = unlabelled.sources;
-    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: unlabelled } });
+    // A spine source written without a sensitivity keeps it too (top-level sources must name a level).
+    await invokeAgentTool("upsert_launch", {
+      id: created.id,
+      name: "Nurture launch",
+      metadata: { writing: { spine: { sources: [{ id: "src_source1", kind: "content_item", contentItemId: item.id }] } } },
+    });
     expect(storedSensitivities(created.id)).toEqual({ sources: [PRIVATE_FROM_LAUNCH], spineSources: [PRIVATE_FROM_LAUNCH] });
 
     // Variant writes after the widening take the shared scope; the launch sources stay private.
