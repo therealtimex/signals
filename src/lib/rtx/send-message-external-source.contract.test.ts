@@ -375,6 +375,12 @@ describe("skipTerminalDispatch branch check", () => {
     { kind: "falseish instead of the false literal", body: [
       PASSIVE_ROW, "    return { terminalDispatchAccepted: falseish };",
     ] },
+    { kind: "acceptance flag overridden by a later spread", body: [
+      PASSIVE_ROW, "    return { terminalDispatchAccepted: false, ...(chat ? { terminalDispatchAccepted: true } : {}) };",
+    ] },
+    { kind: "acceptance flag overridden by a computed key", body: [
+      PASSIVE_ROW, '    return { terminalDispatchAccepted: false, ["terminalDispatchAccepted"]: true };',
+    ] },
   ])("refuses $kind", ({ body }) => {
     expect(() => checkPassiveBranch(serviceWithBranch(body.join("\n")))).toThrow();
   });
