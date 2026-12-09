@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { reserveCalendarIntent, acceptCalendarIntent, rejectCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment } from "@/lib/db/queries/snowball-calendar-submissions";
+import {
+  reserveCalendarIntent, acceptCalendarIntent, rejectCalendarIntent, retainedCalendarIntent, reserveCalendarDeployment,
+  FINAL_CALENDAR_REJECTION_CODES, calendarProposalDigest, rejectedCalendarProposal, rejectFinalCalendarIntent,
+} from "@/lib/db/queries/snowball-calendar-submissions";
 import {
   resolveNetworkSnowballDispatchThread,
   resolveSignalsRtxWorkspaceSlug,
@@ -229,6 +232,27 @@ export async function enqueueSnowballCalendarSeeds(
       return;
     }
 
+    // Everything the proposal asks for except its per-offer due time and key.
+    const proposal = { target: { workspaceSlug, threadSlug: dispatchThreadSlug },
+      template: { definition }, data: { seedValue: url, platform },
+      ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
+    };
+    if (!retained) {
+      // RealTimeX refused this exact proposal for a reason only its body
+      // decides; sending it again under a new key would be refused the same way.
+      const proposalDigest = calendarProposalDigest(proposal);
+      const rejected = proposalDigest ? rejectedCalendarProposal(dedupeKey, proposalDigest) : null;
+      if (rejected) {
+        failed.push({
+          url,
+          reason: `RealTimeX rejected this Calendar proposal (${rejected.rejectionCode}); it is not sent again until the Scout's proposal for this post changes.`,
+          code: "CALENDAR_SUBMISSION_REJECTED",
+          rejection: { code: rejected.rejectionCode, requestKey: rejected.requestKey },
+        });
+        return;
+      }
+    }
+
     const remainingBudget = batchDeadline - Date.now();
     if (remainingBudget < MIN_POST_BUDGET_MS) {
       // Stop cleanly rather than overrunning the caller's deadline. Nothing has
@@ -260,10 +284,7 @@ export async function enqueueSnowballCalendarSeeds(
     }
 
     const { claimToken, scheduledAtIso: scheduledAt } = reservation;
-    const body = { dueAt: scheduledAt, target: { workspaceSlug, threadSlug: dispatchThreadSlug },
-      template: { definition }, data: { seedValue: url, platform },
-      ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
-    };
+    const body = { dueAt: scheduledAt, ...proposal };
     const intent = reserveCalendarIntent(dedupeKey, body, deployment, sendingProducerBinding);
     // Accepted or not, a stored intent is resent only by the producer that first
     // sent it: host idempotency is per producer, so another producer's host would
@@ -319,21 +340,29 @@ export async function enqueueSnowballCalendarSeeds(
       };
 
       if (!response.ok) {
-        if (response.status === 400 && payload.code === "CALENDAR_PREDECESSOR_INVALID" && deployment?.deploymentKey === intent.deploymentKey) {
-          // A failed transport stays ambiguous. A typed rejection plus a status
-          // read under this same producer permit recovery only when confirmed
-          // history proves immutable self-reference. Other unknown outcomes
-          // retain their original intent. Keep the live claim during recovery.
+        // The host validates a body before it looks up an earlier submission
+        // under the same key, so a refusal alone never proves that no event
+        // exists. Only a status read under this same producer answering
+        // CALENDAR_SUBMISSION_NOT_FOUND does. Keep the live claim meanwhile.
+        const missingAtHost = async () => {
           try {
             const status = await fetchImpl(new URL(`/api/calendar-agent-submissions/${encodeURIComponent(intent.requestKey)}`, apiBase).href, {
               method: "GET", redirect: "error", headers: { authorization: `RealtimeX-Local-App ${credential}` },
               signal: AbortSignal.timeout(Math.min(CALENDAR_POST_TIMEOUT_MS, Math.max(1, batchDeadline - Date.now()))),
             });
             const result = await status.json().catch(() => ({})) as { code?: string };
-            if (status.status === 404 && result.code === "CALENDAR_SUBMISSION_NOT_FOUND") {
-              rejectCalendarIntent(intent.requestKey, deployment.deploymentKey, claimToken);
-            }
-          } catch { /* Keep the original unresolved intent when reconciliation is unavailable. */ }
+            return status.status === 404 && result.code === "CALENDAR_SUBMISSION_NOT_FOUND";
+          } catch { return false; /* Keep the original unresolved intent when reconciliation is unavailable. */ }
+        };
+        if (response.status === 400 && payload.code === "CALENDAR_PREDECESSOR_INVALID" && deployment?.deploymentKey === intent.deploymentKey) {
+          // A typed rejection plus that status read permit recovery only when
+          // confirmed history proves immutable self-reference.
+          if (await missingAtHost()) rejectCalendarIntent(intent.requestKey, deployment.deploymentKey, claimToken);
+        } else if (response.status === 400 && typeof payload.code === "string" && FINAL_CALENDAR_REJECTION_CODES.includes(payload.code)) {
+          // A refusal the body alone decides: once proven, record it so this
+          // body is not rebuilt and sent again (#647). Every other refusal,
+          // 401/403/409/429/5xx included, keeps its original intent.
+          if (await missingAtHost()) rejectFinalCalendarIntent(intent.requestKey, payload.code, claimToken);
         }
         // Release so the seed stays retryable rather than blocked by our own claim.
         releaseSeedClaim(dedupeKey, claimToken);
@@ -356,8 +385,8 @@ export async function enqueueSnowballCalendarSeeds(
       // and a bare `fetch failed` can all occur after the server committed but
       // before the response arrived, so none of them prove the event was not
       // created. HTTP errors above release the worker claim but retain the
-      // original request unless the bounded self-reference recovery proves it
-      // could not have been accepted. Keep this ambiguous claim until TTL rather than
+      // original request unless a typed rejection plus a missing-key status
+      // read proves it was not accepted. Keep this ambiguous claim until TTL rather than
       // retrying straight into a duplicate.
       const detail = error instanceof Error ? error.message : "request failed";
       failed.push({
