@@ -40,6 +40,10 @@ export async function connectCalendarTasks(env: EnvLike = process.env, fetchImpl
         return true;
       }
       if (response.status !== 503) return false;
+      if (attempt === 0) {
+        // One fixed line per connect call: no token, URL or response body (#649).
+        console.warn("[calendar-connection] RealTimeX answered 503 (still starting); retrying the Calendar connect up to 2 more times, about 12 s at most.");
+      }
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } catch { /* No request object, environment, secret or exception in diagnostics. */ }
