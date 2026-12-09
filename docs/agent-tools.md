@@ -629,7 +629,8 @@ cannot manufacture approval. `get_writing_context` applies the same rule to ever
 and forces the brief and all sources private for a `local_only` Launch. A source stored private because its Launch was `local_only` keeps `level: "private"`,
 `reason: "launch_local_only"` after the Launch is widened to `shared`, through later `upsert_launch`
 writes that omit its level or send it as private; only a write that sets its `sensitivity.level` to
-`public` makes it public. The brief follows the Launch's current scope. A widening is a scope-only
+`public` makes it public. An email or DM content item instead keeps `reason: "private_content_type"`,
+and an inbound one keeps `reason: "inbound"`; both stay private whatever level a write sends. The brief follows the Launch's current scope. A widening is a scope-only
 `upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
 refused with `launch_scope_widening`.
 
