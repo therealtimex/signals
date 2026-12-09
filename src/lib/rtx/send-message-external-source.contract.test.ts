@@ -273,6 +273,10 @@ function checkPassiveBranch(service: string): void {
     }
   }
   expect(lastReturn, "the branch has a top-level return").toBeGreaterThan(-1);
+  // The final return starts its own statement: no `if (x) return` or `else return`
+  // leaves a path that falls through to the dispatch below the block.
+  const beforeReturn = body.slice(0, lastReturn).trimEnd();
+  expect(beforeReturn === "" || /[;}]$/.test(beforeReturn), "the branch's final return is unconditional").toBe(true);
   let end = lastReturn;
   for (level = 0; end < body.length; end += 1) {
     const c = body[end];
@@ -354,6 +358,17 @@ describe("skipTerminalDispatch branch check", () => {
   it("refuses a branch that falls through instead of returning", () => {
     const body = [PASSIVE_ROW, "    const result = { terminalDispatchAccepted: false };"].join("\n");
     expect(() => checkPassiveBranch(serviceWithBranch(body))).toThrow(/final return|top-level return/);
+    const ifReturn = [PASSIVE_ROW, "    if (chat) return { terminalDispatchAccepted: false };"].join("\n");
+    expect(() => checkPassiveBranch(serviceWithBranch(ifReturn))).toThrow(
+      /final return|top-level return|unconditional/,
+    );
+    const elseReturn = [
+      PASSIVE_ROW,
+      "    if (chat) { console.warn('x'); } else return { terminalDispatchAccepted: false };",
+    ].join("\n");
+    expect(() => checkPassiveBranch(serviceWithBranch(elseReturn))).toThrow(
+      /final return|top-level return|unconditional/,
+    );
   });
 
   it("ignores dispatch code after the branch and names in comments or strings", () => {
