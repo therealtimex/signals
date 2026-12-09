@@ -105,10 +105,17 @@ otherwise it skips this step at once. Startup waits for this call:
 On the first 503 Signals logs one line,
 `[calendar-connection] RealTimeX answered 503 (still starting); retrying the Calendar connect up to 2 more times, about 12 s at most.`
 It names no credential, URL or response body. If the step doesn't connect, Signals still starts.
-When the Scout queues posts and Signals has not yet confirmed its Calendar identity, it makes the
-same connect call first, with the same waits and log line. If that doesn't connect either, a
-deployed Scout answers that RealTimeX has not confirmed its Calendar identity and queues nothing;
-restart Signals from RealTimeX Local Apps and retry.
+
+When the Scout queues posts:
+
+- If the private Calendar credential or a loopback base URL is missing, Signals makes no connect
+  call and answers at once: "Signals is not connected for verified Calendar tasks. Restart it
+  through RealTimeX Local Apps."
+- When the private Calendar credential and a loopback base URL are present but Signals has not yet
+  confirmed its Calendar identity, it makes the same connect call first, with the same waits and
+  log line. If that doesn't connect either, a deployed Scout answers that RealTimeX has not
+  confirmed its Calendar identity and queues nothing; restart Signals from RealTimeX Local Apps
+  and retry.
 
 ### Requested permissions
 
