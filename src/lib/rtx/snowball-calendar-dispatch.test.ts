@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
@@ -8,6 +8,7 @@ import {
   SNOWBALL_CALENDAR_DISPATCH_CONFIG_KEY,
   snowballCalendarWorkflowRunId,
   type SnowballCalendarDispatchContext,
+  type SnowballCalendarDispatchResult,
 } from "@/lib/rtx/snowball-calendar-dispatch";
 
 const mocks = vi.hoisted(() => ({
@@ -261,6 +262,13 @@ describe("deprecated Calendar dispatch response fields (#648)", () => {
   beforeEach(() => {
     resetCoreTables();
     vi.clearAllMocks();
+  });
+
+  it("types the three as the literals false, null and false", () => {
+    // Checked by `npm run typecheck`: widening any field type fails it.
+    expectTypeOf<SnowballCalendarDispatchResult["calendarTaskAcknowledged"]>().toEqualTypeOf<false>();
+    expectTypeOf<SnowballCalendarDispatchResult["dispatcherTerminalSessionId"]>().toEqualTypeOf<null>();
+    expectTypeOf<SnowballCalendarDispatchResult["dispatcherReleaseScheduled"]>().toEqualTypeOf<false>();
   });
 
   it("keeps all three on every outcome: accepted, duplicate, failed, uncertain, missing template", async () => {

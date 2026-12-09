@@ -30,19 +30,19 @@ export type SnowballCalendarDispatchResult = {
    * the dispatching terminal reports it through its realtimex-task reporter.
    * Kept only so the response shape does not change (#648).
    */
-  calendarTaskAcknowledged: boolean;
+  calendarTaskAcknowledged: false;
   calendarTaskError?: string;
   /**
    * @deprecated Always `null`. Signals no longer looks up or releases the
    * dispatcher's terminal session. Kept only for the response shape (#648).
    */
-  dispatcherTerminalSessionId: string | null;
+  dispatcherTerminalSessionId: null;
   /**
    * @deprecated Always `false`. The Snowball Scheduler thread keeps its one
    * dispatcher session until RealTimeX ends it. Kept only for the response
    * shape (#648).
    */
-  dispatcherReleaseScheduled: boolean;
+  dispatcherReleaseScheduled: false;
   error?: string;
 };
 
