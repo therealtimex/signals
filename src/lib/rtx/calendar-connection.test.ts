@@ -22,7 +22,13 @@ describe("private Calendar protocol announcement", () => {
   it("logs one line, without request details, when RealTimeX keeps answering 503 (#649)", async () => {
     vi.useFakeTimers();
     const lines: string[] = [];
-    const record = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+    // Serialize structured arguments so a logged { token, url, response } object is checked too.
+    const show = (arg: unknown): string => {
+      if (typeof arg === "string") return arg;
+      if (arg instanceof Error) return `${arg.name}: ${arg.message} ${JSON.stringify(arg)}`;
+      try { return JSON.stringify(arg) ?? String(arg); } catch { return String(arg); }
+    };
+    const record = (...args: unknown[]) => { lines.push(args.map(show).join(" ")); };
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(record));
     try {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({ detail: "private-body-sentinel" }) });
