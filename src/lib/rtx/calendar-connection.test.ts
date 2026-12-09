@@ -19,6 +19,27 @@ describe("private Calendar protocol announcement", () => {
     expect(await pending).toBe(true); expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(fetchImpl.mock.calls[1][1].headers).toEqual(fetchImpl.mock.calls[0][1].headers);
   });
+  it("logs one line, without request details, when RealTimeX keeps answering 503 (#649)", async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const record = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(record));
+    try {
+      const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({ detail: "private-body-sentinel" }) });
+      const pending = connectCalendarTasks(env, fetchImpl); await vi.runAllTimersAsync();
+      expect(await pending).toBe(false); expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/Calendar/); expect(lines[0]).toMatch(/503/);
+      for (const secret of ["private-test-sentinel", "private-body-sentinel", "127.0.0.1", "3101", "http"]) expect(lines[0]).not.toContain(secret);
+    } finally { for (const spy of spies) spy.mockRestore(); }
+  });
+  it("logs nothing when RealTimeX answers at once", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+    try {
+      expect(await connectCalendarTasks(env, vi.fn().mockResolvedValue({ ok: true }))).toBe(true);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally { for (const spy of spies) spy.mockRestore(); }
+  });
   it("returns a bounded failure without exposing request details", async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error("request retained a private-test-sentinel"));
     expect(await connectCalendarTasks(env, fetchImpl)).toBe(false);
