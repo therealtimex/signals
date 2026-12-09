@@ -67,15 +67,69 @@ describe("RealTimeX send-message contract for Signals status notes", () => {
     expect(threads).toContain("const skipTerminalDispatch = body.skipTerminalDispatch === true;");
 
     const service = readFileSync(join(appRepo!, SERVICE_REL), "utf8");
-    const start = service.indexOf("if (skipTerminalDispatch) {");
-    expect(start).toBeGreaterThan(-1);
-    // The branch ends in its own return (the one naming the stored row), before
-    // any dispatch code below it.
-    const end = service.indexOf("messageRef", start);
-    expect(end).toBeGreaterThan(start);
-    const branch = service.slice(start, end);
-    expect(branch).toContain('type: blockDelivery ? "responseData" : "status"');
-    expect(branch).toContain("terminalDispatchAccepted: false");
-    expect(branch).not.toMatch(/dispatchTerminal|streamChat|runAgent/);
+    checkPassiveBranch(service);
+  });
+});
+
+function checkPassiveBranch(service: string): void {
+  const start = service.indexOf("if (skipTerminalDispatch) {");
+  expect(start).toBeGreaterThan(-1);
+  // The branch ends in its own return (the one naming the stored row), before
+  // any dispatch code below it.
+  const end = service.indexOf("messageRef", start);
+  expect(end).toBeGreaterThan(start);
+  const branch = service.slice(start, end);
+  expect(branch).toContain('type: blockDelivery ? "responseData" : "status"');
+  expect(branch).toContain("terminalDispatchAccepted: false");
+  expect(branch).not.toMatch(/dispatchTerminal|streamChat|runAgent/);
+}
+
+/** A minimal service whose skipTerminalDispatch branch is `branchBody`, followed by dispatch code. */
+function serviceWithBranch(branchBody: string, after = "  return dispatchTerminalTurn();\n"): string {
+  return [
+    "async function sendMessage({ skipTerminalDispatch, blockDelivery }) {",
+    "  if (skipTerminalDispatch) {",
+    branchBody,
+    "  }",
+    after,
+    "}",
+    "",
+  ].join("\n");
+}
+
+const PASSIVE_ROW = [
+  "    const { chat } = await WorkspaceChats.new({",
+  '      response: { text: "", type: blockDelivery ? "responseData" : "status" },',
+  "    });",
+].join("\n");
+
+const PASSIVE_RETURN = [
+  "    return {",
+  "      terminalDispatchAccepted: false,",
+  "      ...(chat?.id ? { messageRef: { chatId: chat.id } } : {}),",
+  "    };",
+].join("\n");
+
+// Fixtures for the probe itself (#665). They need no realtimex-ai-app checkout.
+describe("skipTerminalDispatch branch check", () => {
+  it("accepts a branch that stores a status row and returns", () => {
+    expect(() => checkPassiveBranch(serviceWithBranch(`${PASSIVE_ROW}\n${PASSIVE_RETURN}`))).not.toThrow();
+  });
+
+  it("refuses a dispatch call after the branch's first messageRef", () => {
+    const body = [
+      PASSIVE_ROW,
+      "    return {",
+      "      terminalDispatchAccepted: false,",
+      "      ...(chat?.id ? { messageRef: { chatId: chat.id } } : {}),",
+      "      ...(await dispatchTerminalTurn()),",
+      "    };",
+    ].join("\n");
+    expect(() => checkPassiveBranch(serviceWithBranch(body))).toThrow();
+  });
+
+  it("refuses a dispatch call under a name the old pattern did not list", () => {
+    const body = [PASSIVE_ROW, "    await deliverToTerminalSession(chat);", PASSIVE_RETURN].join("\n");
+    expect(() => checkPassiveBranch(serviceWithBranch(body))).toThrow();
   });
 });
