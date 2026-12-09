@@ -251,6 +251,21 @@ function calleesIn(masked: string): string[] {
   return [...new Set(callees)];
 }
 
+/** Split a masked object literal into its own members, skipping nested expressions. */
+function objectMembers(maskedObject: string): string[] {
+  const members: string[] = [];
+  let start = 1;
+  for (let k = 1; k < maskedObject.length - 1; k += 1) {
+    if ("{([".includes(maskedObject[k])) k = matchingClose(maskedObject, k);
+    else if (maskedObject[k] === ",") {
+      members.push(maskedObject.slice(start, k).trim());
+      start = k + 1;
+    }
+  }
+  members.push(maskedObject.slice(start, -1).trim());
+  return members.filter(Boolean);
+}
+
 function checkPassiveBranch(service: string): void {
   const masked = maskNonCode(service);
   const starts = [...masked.matchAll(/if\s*\(\s*skipTerminalDispatch\s*\)\s*\{/g)];
@@ -287,8 +302,20 @@ function checkPassiveBranch(service: string): void {
   expect(body.slice(end + 1).trim(), "nothing follows the branch's final return").toBe("");
 
   const original = service.slice(open + 1, close);
-  expect(original).toContain('type: blockDelivery ? "responseData" : "status"');
-  expect(original.slice(lastReturn, end)).toMatch(/terminalDispatchAccepted:\s*false/);
+  // Locate the conditional in code, then inspect its actual string literal values.
+  const statusTypeInCode = [...body.matchAll(/\btype: blockDelivery \?/g)].some((m) =>
+    original.startsWith('type: blockDelivery ? "responseData" : "status"', m.index),
+  );
+  expect(statusTypeInCode, "the passive status row type is code").toBe(true);
+
+  const returned = body.slice(lastReturn + "return".length, end).trim();
+  expect(returned[0], "the final return is an object literal").toBe("{");
+  const returnedClose = matchingClose(returned, 0);
+  expect(returned.slice(returnedClose + 1).trim(), "nothing follows the returned object").toBe("");
+  const acceptanceFields = objectMembers(returned).filter((member) => /^terminalDispatchAccepted\s*:/.test(member));
+  expect(acceptanceFields, "the returned object's own acceptance flag is literal false").toEqual([
+    expect.stringMatching(/^terminalDispatchAccepted\s*:\s*false\b\s*$/),
+  ]);
 
   const unknown = calleesIn(body).filter((name) => !PASSIVE_BRANCH_CALLS.has(name));
   expect(unknown, "calls in the skipTerminalDispatch branch not known to be passive").toEqual([]);
