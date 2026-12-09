@@ -89,6 +89,26 @@ On server start (`src/instrumentation.ts`), when `RTX_APP_ID` is set Signals:
 2. Calls `POST /sdk/register` with permissions from [`rtx-manifest.json`](../rtx-manifest.json)
 3. Calls `GET /sdk/ping` to verify connectivity
 
+### Calendar connection at startup
+
+Before the steps above, and before the startup backfills, Signals connects to the RealTimeX
+Calendar so that the Snowball Seed Scout can queue the post links it finds as Calendar proposals
+(0.2.31). It does this only when RealTimeX started it with the private Calendar credential
+(`REALTIMEX_CALENDAR_SUBMISSION_TOKEN`) and a loopback `REALTIMEX_CALENDAR_SUBMISSION_BASE_URL`;
+otherwise it skips this step at once. Startup waits for this call:
+
+- each attempt waits at most 5 seconds for an answer;
+- if RealTimeX answers 503 because it is still starting, Signals waits 1 second and tries again,
+  up to 3 attempts in all, so startup can wait about 17 seconds;
+- any other answer, a timeout or a refused connection ends the step without a retry.
+
+On the first 503 Signals logs one line,
+`[calendar-connection] RealTimeX answered 503 (still starting); retrying the Calendar connect up to 2 more times, about 12 s at most.`
+It names no credential, URL or response body. If the step doesn't connect, Signals still starts.
+The Scout makes the same connect call, with the same waits and log line, before it queues posts.
+If that doesn't connect either, a deployed Scout answers that RealTimeX has not confirmed its
+Calendar identity and queues nothing; restart Signals from RealTimeX Local Apps and retry.
+
 ### Requested permissions
 
 Terminal agents own open-ended intelligence: they read evidence (`get_persona_evidence`) and write conclusions (`upsert_persona`) with their own reasoning, and no `workflow_runs` row is fabricated for that compute. Signals requests `llm.chat` solely for **structured, schema-validated workflow synthesis** it orchestrates itself (persona generation; future workflow migrations per ADR-022-9) — always provenance-tracked via `workflow_runs`, never conversational.
