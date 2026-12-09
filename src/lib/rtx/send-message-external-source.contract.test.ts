@@ -326,6 +326,14 @@ describe("skipTerminalDispatch branch check", () => {
     expect(() => checkPassiveBranch(serviceWithBranch(`${PASSIVE_ROW}\n${PASSIVE_RETURN}`))).not.toThrow();
   });
 
+  it.each([
+    { kind: "comment", returned: "    return { /* terminalDispatchAccepted: false */ };" },
+    { kind: "string", returned: '    return { note: "terminalDispatchAccepted: false" };' },
+  ])("refuses terminalDispatchAccepted: false present only in a $kind", ({ returned }) => {
+    const body = [PASSIVE_ROW, returned].join("\n");
+    expect(() => checkPassiveBranch(serviceWithBranch(body))).toThrow(/terminalDispatchAccepted/);
+  });
+
   it("refuses a dispatch call after the branch's first messageRef", () => {
     const body = [
       PASSIVE_ROW,
