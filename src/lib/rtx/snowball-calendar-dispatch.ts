@@ -25,10 +25,24 @@ export type SnowballCalendarDispatchResult = {
   workflowStatus: string | null;
   duplicate: boolean;
   dispatchState: "accepted" | "uncertain" | "failed";
-  calendarTaskAcknowledged: boolean;
+  /**
+   * @deprecated Always `false`. Signals no longer reports the Calendar task;
+   * the dispatching terminal reports it through its realtimex-task reporter.
+   * Kept only so the response shape does not change (#648).
+   */
+  calendarTaskAcknowledged: false;
   calendarTaskError?: string;
-  dispatcherTerminalSessionId: string | null;
-  dispatcherReleaseScheduled: boolean;
+  /**
+   * @deprecated Always `null`. Signals no longer looks up or releases the
+   * dispatcher's terminal session. Kept only for the response shape (#648).
+   */
+  dispatcherTerminalSessionId: null;
+  /**
+   * @deprecated Always `false`. The Snowball Scheduler thread keeps its one
+   * dispatcher session until RealTimeX ends it. Kept only for the response
+   * shape (#648).
+   */
+  dispatcherReleaseScheduled: false;
   error?: string;
 };
 
@@ -138,7 +152,10 @@ export async function dispatchSnowballCalendarTask(
   }
 
   // Reporting belongs to the assigned terminal's authenticated realtimex-task
-  // capability. Never acknowledge with a label or tear down a successor session.
+  // capability. Never acknowledge with a label or tear down a successor session:
+  // every dispatch is a turn in the one Snowball Scheduler thread, and the next
+  // dispatch can reuse the same session. The three deprecated fields below keep
+  // the response shape only (#648).
   return {
     success: launchConfirmed && !launchError,
     workflowRunId, workflowStatus, duplicate, dispatchState,
