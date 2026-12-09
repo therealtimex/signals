@@ -243,6 +243,72 @@ describe("Snowball Calendar dispatch", () => {
   });
 });
 
+describe("deprecated Calendar dispatch response fields (#648)", () => {
+  const DEPRECATED_FIELDS = {
+    calendarTaskAcknowledged: false,
+    dispatcherTerminalSessionId: null,
+    dispatcherReleaseScheduled: false,
+  };
+
+  function deprecatedFields(result: Awaited<ReturnType<typeof dispatchSnowballCalendarTask>>) {
+    return {
+      calendarTaskAcknowledged: result.calendarTaskAcknowledged,
+      dispatcherTerminalSessionId: result.dispatcherTerminalSessionId,
+      dispatcherReleaseScheduled: result.dispatcherReleaseScheduled,
+    };
+  }
+
+  beforeEach(() => {
+    resetCoreTables();
+    vi.clearAllMocks();
+  });
+
+  it("keeps all three on every outcome: accepted, duplicate, failed, uncertain, missing template", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const env = { RTX_API_BASE_URL: "http://127.0.0.1:3101" };
+    const results: Array<Awaited<ReturnType<typeof dispatchSnowballCalendarTask>>> = [];
+
+    // No template seeded yet: the template-not-found path.
+    results.push(await dispatchSnowballCalendarTask(context, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: false, dispatchState: "failed" });
+
+    seedTemplate();
+    const accepted = { ...context, taskUuid: "8c1f0f3e-7a43-4c7e-9a3f-2f7f6d1e0a01" };
+    mocks.runTemplateViaRtx.mockImplementationOnce(async (input: { existingRunId: string }) => {
+      updateWorkflowRun(input.existingRunId, { status: "running" });
+      recordDispatch(input.existingRunId, "accepted");
+      return { success: true, workflowRunId: input.existingRunId };
+    });
+    results.push(await dispatchSnowballCalendarTask(accepted, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: true, dispatchState: "accepted", duplicate: false });
+    results.push(await dispatchSnowballCalendarTask(accepted, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: true, dispatchState: "accepted", duplicate: true });
+
+    const failed = { ...context, taskUuid: "8c1f0f3e-7a43-4c7e-9a3f-2f7f6d1e0a02" };
+    mocks.runTemplateViaRtx.mockImplementationOnce(async (input: { existingRunId: string }) => {
+      updateWorkflowRun(input.existingRunId, { status: "failed" });
+      return { success: false, error: "LinkedIn browser target unavailable" };
+    });
+    results.push(await dispatchSnowballCalendarTask(failed, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: false, dispatchState: "failed", duplicate: false });
+    results.push(await dispatchSnowballCalendarTask(failed, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: false, duplicate: true });
+
+    const uncertain = { ...context, taskUuid: "8c1f0f3e-7a43-4c7e-9a3f-2f7f6d1e0a03" };
+    mocks.runTemplateViaRtx.mockResolvedValueOnce({ success: true, dispatchState: "uncertain" });
+    results.push(await dispatchSnowballCalendarTask(uncertain, "http://127.0.0.1:3010", env, fetchImpl));
+    expect(results.at(-1)).toMatchObject({ success: false, dispatchState: "uncertain" });
+
+    expect(results).toHaveLength(6);
+    for (const result of results) {
+      expect(deprecatedFields(result)).toStrictEqual(DEPRECATED_FIELDS);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(mocks.scheduleWorkflowTerminalSessionRelease).not.toHaveBeenCalled();
+    expect(mocks.resolveActiveTerminalSessionIdForThread).not.toHaveBeenCalled();
+  });
+});
+
 it("never reports a pending reservation or uncertain launch as successful execution", async () => {
   resetCoreTables(); seedTemplate();
   mocks.runTemplateViaRtx.mockResolvedValue({ success: true, dispatchState: "uncertain", workflowRunId: snowballCalendarWorkflowRunId(context.taskUuid) });

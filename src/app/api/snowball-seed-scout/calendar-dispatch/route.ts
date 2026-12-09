@@ -16,6 +16,14 @@ const calendarDispatchSchema = z.object({
 /**
  * Stable, idempotent target for the otherwise free-form Calendar dispatcher.
  * The Calendar agent forwards its injected context; Signals owns launch; the assigned terminal reports through realtimex-task.
+ *
+ * Deprecated response fields (#648), kept only so the response shape does not change:
+ * `calendarTaskAcknowledged` is always `false`, `dispatcherTerminalSessionId` is always `null`
+ * and `dispatcherReleaseScheduled` is always `false`. Signals does not report the Calendar task
+ * and does not end the dispatcher's terminal session. Every dispatch is a turn in the one
+ * Snowball Scheduler thread, which keeps one dispatcher session open until RealTimeX ends it:
+ * the app quits, the session is terminated, the thread is deleted, or the workspace's idle
+ * termination (if turned on) ends it.
  */
 export async function POST(req: NextRequest) {
   try {
