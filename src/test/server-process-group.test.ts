@@ -151,16 +151,20 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     expect(await eventually(() => !running(pid), 3_000)).toBe(true);
   }, 20_000);
 
-  it("stops the group when the process that started it receives SIGHUP", async () => {
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)("stops the group when the process that started it receives %s", async (signal, code) => {
     const { wrapper, pidFile } = writeTree(true);
     const { parent, exited } = startParent(wrapper, pidFile, false);
     try {
       const pid = await serverPid(pidFile);
-      parent.kill("SIGHUP");
+      parent.kill(signal);
       const result = await exited;
 
       expect(await eventually(() => !running(pid), 3_000)).toBe(true);
-      expect(result).toEqual({ code: 129, signal: null });
+      expect(result).toEqual({ code, signal: null });
     } finally {
       // Also clean a fail-before run, where the exit hook never ran.
       killFixtureGroup();
