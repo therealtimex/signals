@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCalendarSubmissions, snowballCalendarDeployments, snowballCalendarDeploymentTemplates, snowballSeedLedger } from "@/lib/db/schema";
@@ -78,6 +78,74 @@ export function rejectCalendarIntent(requestKey: string, deploymentKey: string, 
     )).get();
     if (!claim) return false;
     db.update(snowballCalendarSubmissions).set({ rejectedAt: now, rejectionCode: "CALENDAR_PREDECESSOR_INVALID", updatedAt: now })
+      .where(eq(snowballCalendarSubmissions.requestKey, requestKey)).run();
+    return true;
+  });
+}
+
+/**
+ * Host refusals decided by the proposal body against RealTimeX's template
+ * contract (producerTemplate.js `invalid()`): the same body is refused by this
+ * RealTimeX's contract, so a proven rejection retires it, and only a changed
+ * proposal is sent again. Every other refusal stays unresolved.
+ */
+export const FINAL_CALENDAR_REJECTION_CODES: readonly string[] = ["CALENDAR_SUBMISSION_INVALID"];
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * What a proposal asks RealTimeX for, without its per-offer request key and
+ * salted due time. Two bodies with the same digest get the same template verdict.
+ */
+export function calendarProposalDigest(intent: unknown): string | null {
+  try {
+    const parsed: unknown = typeof intent === "string" ? JSON.parse(intent) : intent;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const { requestKey: _requestKey, dueAt: _dueAt, ...proposal } = parsed as Record<string, unknown>;
+    return createHash("sha256").update(canonicalJson(proposal)).digest("hex");
+  } catch { return null; }
+}
+
+/**
+ * The latest finally rejected proposal for this post, when it asks for the same
+ * thing again. Times have one-second resolution, so rowid (insertion order) breaks
+ * ties: a post holds at most one unresolved intent, so rows are rejected in the
+ * order they were inserted.
+ */
+export function rejectedCalendarProposal(urlHash: string, proposalDigest: string) {
+  const latest = db.select().from(snowballCalendarSubmissions)
+    .where(and(eq(snowballCalendarSubmissions.urlHash, urlHash), isNotNull(snowballCalendarSubmissions.rejectedAt),
+      inArray(snowballCalendarSubmissions.rejectionCode, [...FINAL_CALENDAR_REJECTION_CODES])))
+    .orderBy(desc(snowballCalendarSubmissions.rejectedAt), desc(snowballCalendarSubmissions.createdAt), desc(sql`rowid`)).get();
+  return latest && calendarProposalDigest(latest.intentJson) === proposalDigest ? latest : null;
+}
+
+/**
+ * Records a final host refusal. The caller has proven with a status read that
+ * the request key holds no submission, and must still hold the live claim.
+ */
+export function rejectFinalCalendarIntent(requestKey: string, rejectionCode: string, claimToken: string) {
+  if (!FINAL_CALENDAR_REJECTION_CODES.includes(rejectionCode)) return false;
+  return db.transaction(() => {
+    const intent = db.select().from(snowballCalendarSubmissions).where(and(
+      eq(snowballCalendarSubmissions.requestKey, requestKey),
+      isNull(snowballCalendarSubmissions.acceptedAt), isNull(snowballCalendarSubmissions.calendarEventUuid),
+      isNull(snowballCalendarSubmissions.rejectedAt),
+    )).get();
+    if (!intent) return false;
+    const now = Math.floor(Date.now() / 1000);
+    const claim = db.select().from(snowballSeedLedger).where(and(eq(snowballSeedLedger.urlHash, intent.urlHash),
+      eq(snowballSeedLedger.id, claimToken), eq(snowballSeedLedger.status, "pending"),
+      gte(snowballSeedLedger.enqueuedAt, now - Math.floor(SNOWBALL_SEED_CLAIM_TTL_MS / 1000)),
+    )).get();
+    if (!claim) return false;
+    db.update(snowballCalendarSubmissions).set({ rejectedAt: now, rejectionCode, updatedAt: now })
       .where(eq(snowballCalendarSubmissions.requestKey, requestKey)).run();
     return true;
   });
