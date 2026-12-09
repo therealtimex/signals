@@ -12,13 +12,12 @@ const { default: setup, integrationDataDir, pickFreePort, portInUse } = integrat
 
 // The global setup's children are recorded, never started: a migrate that "succeeds" and a server
 // that has already exited, so a setup that gets past its checks fails without running anything.
-// A test that sets `children.real` gets a real process tree instead, started with the setup's own
+// A test that sets `realTree.current` gets a real process tree instead, started with the setup's own
 // spawn options: `node <wrapper> <server> <pidFile> <mode>`, a wrapper that starts the server as its
 // own child and never forwards a signal, the way `npx` starts `next-server`.
-const children = vi.hoisted(() => ({
-  spawn: [] as string[][],
-  spawnSync: [] as string[][],
-  real: null as null | { wrapper: string; server: string; pidFile: string; mode: "own" | "foreign" },
+const children = vi.hoisted(() => ({ spawn: [] as string[][], spawnSync: [] as string[][] }));
+const realTree = vi.hoisted(() => ({
+  current: null as null | { wrapper: string; server: string; pidFile: string; mode: "own" | "foreign" },
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -30,8 +29,8 @@ vi.mock("node:child_process", async (importOriginal) => {
     },
     spawn: (cmd: string, args: string[], options: import("node:child_process").SpawnOptions) => {
       children.spawn.push([cmd, ...args]);
-      if (children.real) {
-        const { wrapper, server, pidFile, mode } = children.real;
+      if (realTree.current) {
+        const { wrapper, server, pidFile, mode } = realTree.current;
         return actual.spawn(process.execPath, [wrapper, server, pidFile, mode], options);
       }
       return { exitCode: 1, signalCode: null, stdout: null, stderr: null, kill: () => true, on: () => undefined };
@@ -289,19 +288,19 @@ describe("the integration global setup stops the whole server process tree", () 
         "  res.end(JSON.stringify({ instance: { dataDir } }));\n" +
         '}).listen(Number(process.env.PORT), "127.0.0.1", () => writeFileSync(pidFile, String(process.pid)));\n',
     );
-    children.real = { wrapper, server, pidFile, mode: "own" };
+    realTree.current = { wrapper, server, pidFile, mode: "own" };
     serverPid = null;
   });
 
   afterEach(() => {
     // Whatever the outcome, nothing this test started outlives it.
     if (serverPid !== null && running(serverPid)) process.kill(serverPid, "SIGKILL");
-    children.real = null;
+    realTree.current = null;
     rmSync(fixtureDir, { recursive: true, force: true });
   });
 
   async function startedServerPid(): Promise<number> {
-    const pidFile = children.real!.pidFile;
+    const pidFile = realTree.current!.pidFile;
     expect(await eventually(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "", 10_000)).toBe(true);
     serverPid = Number(readFileSync(pidFile, "utf8"));
     return serverPid;
@@ -324,7 +323,7 @@ describe("the integration global setup stops the whole server process tree", () 
   }, 30_000);
 
   it("stops the server the wrapper started when the health check fails", async () => {
-    children.real!.mode = "foreign";
+    realTree.current!.mode = "foreign";
     process.env.SIGNALS_INTEGRATION = "1";
     delete process.env.E2E_FRESH_DB;
     delete process.env.INTEGRATION_KEEP_DATA;
