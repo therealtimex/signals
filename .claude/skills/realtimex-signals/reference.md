@@ -108,7 +108,9 @@ them. Catch-all and inconclusive probe results remain uncertain.
 
 ## Wind Tunnel simulation flow
 
-1. `upsert_launch` + `upsert_variant` on a **shared** launch
+1. `upsert_launch` + `upsert_variant` on a **shared** launch. To share a `local_only` launch, send
+   `upsert_launch` with `id`, `name` and `scope: "shared"` only; a call that also carries
+   `metadata.writing` is refused (`launch_scope_widening`). Its private sources stay private.
 2. `create_simulation_run` with `variantId` and optional `populationSpec`
 3. `record_simulation_results` while status is `running`
 4. `complete_simulation_run` with `predictedScore` (0–100), `predictionConfidence` (0–1), and `predictedMetrics` (engagement_metrics keyspace, e.g. `{ "likes": 120 }`). All three are required when completing (default `status`).
