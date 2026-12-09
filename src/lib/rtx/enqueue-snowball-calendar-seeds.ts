@@ -238,8 +238,8 @@ export async function enqueueSnowballCalendarSeeds(
       ...(deployment?.predecessorTemplateDigest ? { predecessorTemplateDigest: deployment.predecessorTemplateDigest } : {}),
     };
     if (!retained) {
-      // RealTimeX refused this exact proposal for a reason only its body
-      // decides; sending it again under a new key would be refused the same way.
+      // RealTimeX refused this exact proposal under its template contract;
+      // sending it again under a new key would be refused the same way.
       const proposalDigest = calendarProposalDigest(proposal);
       const rejected = proposalDigest ? rejectedCalendarProposal(dedupeKey, proposalDigest) : null;
       if (rejected) {
@@ -359,9 +359,10 @@ export async function enqueueSnowballCalendarSeeds(
           // confirmed history proves immutable self-reference.
           if (await missingAtHost()) rejectCalendarIntent(intent.requestKey, deployment.deploymentKey, claimToken);
         } else if (response.status === 400 && typeof payload.code === "string" && FINAL_CALENDAR_REJECTION_CODES.includes(payload.code)) {
-          // A refusal the body alone decides: once proven, record it so this
-          // body is not rebuilt and sent again (#647). Every other refusal,
-          // 401/403/409/429/5xx included, keeps its original intent.
+          // A refusal decided by the body against the template contract: once
+          // proven, record it so this body is not rebuilt and sent again
+          // (#647). Every other refusal, 401/403/409/429/5xx included, keeps
+          // its original intent.
           if (await missingAtHost()) rejectFinalCalendarIntent(intent.requestKey, payload.code, claimToken);
         }
         // Release so the seed stays retryable rather than blocked by our own claim.

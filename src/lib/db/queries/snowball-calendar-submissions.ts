@@ -84,9 +84,10 @@ export function rejectCalendarIntent(requestKey: string, deploymentKey: string, 
 }
 
 /**
- * Host refusals that depend only on the proposal body (RealTimeX
- * producerTemplate.js `invalid()`): the same body can never be admitted, so a
- * proven rejection retires it. Every other refusal stays unresolved.
+ * Host refusals decided by the proposal body against RealTimeX's template
+ * contract (producerTemplate.js `invalid()`): the same body is refused by this
+ * RealTimeX's contract, so a proven rejection retires it, and only a changed
+ * proposal is sent again. Every other refusal stays unresolved.
  */
 export const FINAL_CALENDAR_REJECTION_CODES: readonly string[] = ["CALENDAR_SUBMISSION_INVALID"];
 
