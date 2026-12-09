@@ -124,4 +124,17 @@ describe("final Calendar rejection (#647)", () => {
     expect(rejectedCalendarProposal("post-a", digest)).toBeNull();
     expect(rejectedCalendarProposal("post-a", calendarProposalDigest(changed)!)).not.toBeNull();
   });
+  it("orders two same-second rejections of one post by insertion, not by request key text", () => {
+    // Seconds are the clock's resolution, so both rows share createdAt and
+    // rejectedAt; the later row's key sorts first as text, as a random key may.
+    const second = Math.floor(Date.now() / 1000);
+    const changed = { ...proposal, template: { definition: { instructions: "B" } } };
+    const row = (requestKey: string, body: Record<string, unknown>) => ({ requestKey, urlHash: "same-second",
+      intentJson: JSON.stringify({ dueAt: "t", ...body, requestKey }), rejectedAt: second,
+      rejectionCode: "CALENDAR_SUBMISSION_INVALID", createdAt: second, updatedAt: second });
+    db.insert(snowballCalendarSubmissions).values(row("signals-scout-zzz", proposal)).run();
+    db.insert(snowballCalendarSubmissions).values(row("signals-scout-aaa", changed)).run();
+    expect(rejectedCalendarProposal("same-second", calendarProposalDigest(changed)!)).toMatchObject({ requestKey: "signals-scout-aaa" });
+    expect(rejectedCalendarProposal("same-second", calendarProposalDigest(proposal)!)).toBeNull();
+  });
 });
