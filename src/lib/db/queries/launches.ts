@@ -2,6 +2,7 @@ import { and, count, desc, eq, like, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { assertPlatform } from "@/lib/db/platforms";
+import { AgentToolError } from "@/lib/agent-tools/types";
 import { launches, variants } from "@/lib/db/schema";
 import { getNeighbors } from "@/lib/db/queries/graph";
 import { listVariantsByLaunchId } from "@/lib/db/queries/variants";
@@ -153,6 +154,20 @@ export function upsertLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
       throw new Error(`Launch not found: ${input.id}`);
     }
 
+    // #554: a content write must not widen a private launch as a side effect. Widening stays a
+    // scope-only update (no metadata.writing); narrowing is accepted in any call.
+    if (
+      existing.scope === "local_only" &&
+      input.scope === "shared" &&
+      input.metadata !== undefined &&
+      Object.prototype.hasOwnProperty.call(input.metadata, "writing")
+    ) {
+      throw new AgentToolError(
+        "VALIDATION_ERROR",
+        "This launch is local_only, and a call that carries metadata.writing cannot also widen it to shared. Widen it first with a scope-only update (scope: \"shared\" and no metadata.writing), then send the content write.",
+        { reason: "launch_scope_widening", launchId: existing.id, path: ["scope"] },
+      );
+    }
     const scope = input.scope ?? existing.scope;
     const merged = mergeLaunchMetadata({
       existingMetadata: existing.metadata,
