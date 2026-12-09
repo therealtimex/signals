@@ -38,13 +38,17 @@ async function eventually(check: () => boolean, ms: number): Promise<boolean> {
 describe.skipIf(process.platform === "win32")("server process group", () => {
   let dir = "";
   const started: number[] = [];
+  const groups: number[] = [];
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "signals-process-group-"));
     started.length = 0;
+    groups.length = 0;
   });
 
   function stopStarted() {
+    for (const pid of groups) signalGroup({ pid }, "SIGKILL");
+    killFixtureGroup();
     for (const pid of started) if (running(pid)) process.kill(pid, "SIGKILL");
   }
 
@@ -121,6 +125,7 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     const { wrapper, pidFile } = writeTree(true);
     const child = spawnInGroup(process.execPath, [wrapper], { stdio: "ignore" });
     started.push(child.pid!);
+    groups.push(child.pid!);
     const pid = await serverPid(pidFile);
 
     const begun = Date.now();
@@ -133,11 +138,13 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     const { wrapper, pidFile } = writeTree(false);
     const child = spawnInGroup(process.execPath, [wrapper], { stdio: "ignore" });
     started.push(child.pid!);
+    groups.push(child.pid!);
     const pid = await serverPid(pidFile);
 
     await stopGroup(child);
     expect(await eventually(() => !running(pid), 3_000)).toBe(true);
-    expect(await eventually(() => !signalGroup(child, "SIGTERM"), 3_000)).toBe(true);
+    expect(await eventually(() => !signalGroup(child, 0), 3_000)).toBe(true);
+    expect(signalGroup(child, "SIGTERM")).toBe(false);
     await expect(stopGroup(child)).resolves.toBeUndefined();
   }, 20_000);
 
@@ -184,7 +191,7 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
       stopStarted();
       expect(await eventually(() => !running(groupPid), 3_000)).toBe(true);
     } finally {
-      // The outer probe can safely exercise the old, incomplete fixture cleanup.
+      // Keep the fail-before assertion from leaking its fixture.
       killFixtureGroup();
     }
   }, 20_000);

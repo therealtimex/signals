@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { killGroupOnExit, signalGroup, spawnInGroup } from "./lib/server-process-group.mjs";
+import { killGroupOnExit, spawnInGroup } from "./lib/server-process-group.mjs";
 
 const port = process.env.PORT ?? "3456";
 const dataDir =
@@ -30,15 +30,8 @@ const server = spawnInGroup("npx", ["next", "start", "-p", port], {
   env: { ...process.env, SIGNALS_DATA_DIR: dataDir, PORT: port },
 });
 
-// However this script exits (the wrapper ended, an error), nothing of the group outlives it.
+// Stop the group synchronously on exit or SIGINT/SIGTERM/SIGHUP, including when npx stays alive.
 killGroupOnExit(server);
-
-const shutdown = (signal) => {
-  signalGroup(server, signal);
-};
-
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 server.on("exit", (code) => {
   process.exit(code ?? 0);

@@ -68,12 +68,28 @@ export async function stopGroup(child, timeoutMs = 5000) {
 }
 
 /**
- * SIGKILLs the child's group when this process exits, however it exits without being killed
- * outright (normal end, `process.exit`, an uncaught error). Returns a function that removes the
- * hook, for when the group was already stopped.
+ * A synchronous backstop: SIGKILL the group on exit or before exiting for SIGINT/SIGTERM/SIGHUP.
+ * Signal handlers are prepended ahead of existing handlers so cleanup happens before exiting. There
+ * is no grace period here; normal teardown uses stopGroup. SIGKILL of this process is uncatchable.
+ * Returns a function that removes all hooks once the group has been stopped normally.
  */
 export function killGroupOnExit(child) {
   const onExit = () => signalGroup(child, "SIGKILL");
-  process.once("exit", onExit);
-  return () => process.removeListener("exit", onExit);
+  const signalHandlers = [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ].map(([signal, code]) => {
+    const onSignal = () => {
+      onExit();
+      process.exit(code);
+    };
+    process.prependOnceListener(signal, onSignal);
+    return [signal, onSignal];
+  });
+  process.prependOnceListener("exit", onExit);
+  return () => {
+    process.removeListener("exit", onExit);
+    for (const [signal, handler] of signalHandlers) process.removeListener(signal, handler);
+  };
 }

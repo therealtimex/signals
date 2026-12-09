@@ -259,7 +259,7 @@ async function eventually(check: () => boolean, ms: number): Promise<boolean> {
   return check();
 }
 
-describe("the integration global setup stops the whole server process tree", () => {
+describe.skipIf(process.platform === "win32")("the integration global setup stops the whole server process tree", () => {
   let fixtureDir = "";
   let serverPid: number | null = null;
 
