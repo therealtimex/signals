@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCalendarSubmissions, snowballCalendarDeployments, snowballCalendarDeploymentTemplates, snowballSeedLedger } from "@/lib/db/schema";
@@ -112,12 +112,17 @@ export function calendarProposalDigest(intent: unknown): string | null {
   } catch { return null; }
 }
 
-/** The latest finally rejected proposal for this post, when it asks for the same thing again. */
+/**
+ * The latest finally rejected proposal for this post, when it asks for the same
+ * thing again. Times have one-second resolution, so rowid (insertion order) breaks
+ * ties: a post holds at most one unresolved intent, so rows are rejected in the
+ * order they were inserted.
+ */
 export function rejectedCalendarProposal(urlHash: string, proposalDigest: string) {
   const latest = db.select().from(snowballCalendarSubmissions)
     .where(and(eq(snowballCalendarSubmissions.urlHash, urlHash), isNotNull(snowballCalendarSubmissions.rejectedAt),
       inArray(snowballCalendarSubmissions.rejectionCode, [...FINAL_CALENDAR_REJECTION_CODES])))
-    .orderBy(desc(snowballCalendarSubmissions.rejectedAt), desc(snowballCalendarSubmissions.createdAt), desc(snowballCalendarSubmissions.requestKey)).get();
+    .orderBy(desc(snowballCalendarSubmissions.rejectedAt), desc(snowballCalendarSubmissions.createdAt), desc(sql`rowid`)).get();
   return latest && calendarProposalDigest(latest.intentJson) === proposalDigest ? latest : null;
 }
 
