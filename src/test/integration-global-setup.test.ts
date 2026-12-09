@@ -12,18 +12,31 @@ const { default: setup, integrationDataDir, pickFreePort, portInUse } = integrat
 
 // The global setup's children are recorded, never started: a migrate that "succeeds" and a server
 // that has already exited, so a setup that gets past its checks fails without running anything.
+// A test that sets `realTree.current` gets a real process tree instead, started with the setup's own
+// spawn options: `node <wrapper> <server> <pidFile> <mode>`, a wrapper that starts the server as its
+// own child and never forwards a signal, the way `npx` starts `next-server`.
 const children = vi.hoisted(() => ({ spawn: [] as string[][], spawnSync: [] as string[][] }));
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  spawnSync: (cmd: string, args: string[]) => {
-    children.spawnSync.push([cmd, ...args]);
-    return { status: 0 };
-  },
-  spawn: (cmd: string, args: string[]) => {
-    children.spawn.push([cmd, ...args]);
-    return { exitCode: 1, signalCode: null, stdout: null, stderr: null, kill: () => true, on: () => undefined };
-  },
+const realTree = vi.hoisted(() => ({
+  current: null as null | { wrapper: string; server: string; pidFile: string; mode: "own" | "foreign" },
 }));
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    spawnSync: (cmd: string, args: string[]) => {
+      children.spawnSync.push([cmd, ...args]);
+      return { status: 0 };
+    },
+    spawn: (cmd: string, args: string[], options: import("node:child_process").SpawnOptions) => {
+      children.spawn.push([cmd, ...args]);
+      if (realTree.current) {
+        const { wrapper, server, pidFile, mode } = realTree.current;
+        return actual.spawn(process.execPath, [wrapper, server, pidFile, mode], options);
+      }
+      return { exitCode: 1, signalCode: null, stdout: null, stderr: null, kill: () => true, on: () => undefined };
+    },
+  };
+});
 
 // The canonical dir here is <fake HOME>/.signals in a temp dir; the real ~/.signals is never named.
 const HOME_KEYS = ["HOME", "USERPROFILE"] as const;
@@ -214,4 +227,112 @@ describe("the integration global setup deletes and migrates nothing it must not"
     await expect(setup()).rejects.toThrow(/Integration server exited \(1\)/);
     expect(readFileSync(sentinel, "utf8")).toBe("keep me\n");
   });
+});
+
+/**
+ * Whether `pid` is a running process. A zombie (exited, not yet reaped by its parent) counts as
+ * gone: it holds no port and no memory.
+ */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function eventually(check: () => boolean, ms: number): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    if (check()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return check();
+}
+
+describe.skipIf(process.platform === "win32")("the integration global setup stops the whole server process tree", () => {
+  let fixtureDir = "";
+  let serverPid: number | null = null;
+
+  beforeEach(() => {
+    fixtureDir = mkdtempSync(join(tmpdir(), "signals-server-tree-"));
+    const pidFile = join(fixtureDir, "server.pid");
+    const wrapper = join(fixtureDir, "wrapper.mjs");
+    const server = join(fixtureDir, "server.mjs");
+    // Like `npx`: starts the server as its own child and ignores nothing, forwards nothing.
+    writeFileSync(
+      wrapper,
+      'import { spawn } from "node:child_process";\n' +
+        'spawn(process.execPath, process.argv.slice(2), { stdio: "ignore" });\n' +
+        "setInterval(() => undefined, 1000);\n",
+    );
+    // Like `next-server`: answers /api/health with this run's data dir ("own") or another one
+    // ("foreign", so the setup's health check fails), and records its pid.
+    writeFileSync(
+      server,
+      'import { createServer } from "node:http";\n' +
+        'import { writeFileSync } from "node:fs";\n' +
+        "const [pidFile, mode] = process.argv.slice(2);\n" +
+        'const dataDir = mode === "own" ? process.env.SIGNALS_DATA_DIR : "/not/this/run";\n' +
+        "createServer((_req, res) => {\n" +
+        '  res.setHeader("content-type", "application/json");\n' +
+        "  res.end(JSON.stringify({ instance: { dataDir } }));\n" +
+        '}).listen(Number(process.env.PORT), "127.0.0.1", () => writeFileSync(pidFile, String(process.pid)));\n',
+    );
+    realTree.current = { wrapper, server, pidFile, mode: "own" };
+    serverPid = null;
+  });
+
+  afterEach(() => {
+    // Whatever the outcome, nothing this test started outlives it.
+    if (serverPid !== null && running(serverPid)) process.kill(serverPid, "SIGKILL");
+    realTree.current = null;
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  async function startedServerPid(): Promise<number> {
+    const pidFile = realTree.current!.pidFile;
+    expect(await eventually(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "", 10_000)).toBe(true);
+    serverPid = Number(readFileSync(pidFile, "utf8"));
+    return serverPid;
+  }
+
+  it("stops the server the wrapper started, not only the wrapper, at teardown", async () => {
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    delete process.env.INTEGRATION_KEEP_DATA;
+    process.env.SIGNALS_DATA_DIR = join(fakeHome, "tree-e2e-data");
+    process.env.E2E_PORT = await pickFreePort();
+
+    const teardown = await setup();
+    const pid = await startedServerPid();
+    expect(running(pid)).toBe(true);
+
+    await teardown!();
+    expect(await eventually(() => !running(pid), 3_000)).toBe(true);
+    expect(existsSync(join(fakeHome, "tree-e2e-data"))).toBe(false);
+  }, 30_000);
+
+  it("stops the server the wrapper started when the health check fails", async () => {
+    realTree.current!.mode = "foreign";
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    delete process.env.INTEGRATION_KEEP_DATA;
+    process.env.SIGNALS_DATA_DIR = join(fakeHome, "tree-e2e-data");
+    process.env.E2E_PORT = await pickFreePort();
+
+    await expect(setup()).rejects.toThrow(/Refusing to test against a server this run did not start/);
+    const pid = await startedServerPid();
+    expect(await eventually(() => !running(pid), 7_000)).toBe(true);
+    expect(existsSync(join(fakeHome, "tree-e2e-data"))).toBe(false);
+  }, 30_000);
 });

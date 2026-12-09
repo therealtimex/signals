@@ -1,7 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { killGroupOnExit, spawnInGroup } from "./lib/server-process-group.mjs";
 
 const port = process.env.PORT ?? "3456";
 const dataDir =
@@ -23,17 +24,14 @@ if (migrate.status !== 0) {
   process.exit(migrate.status ?? 1);
 }
 
-const server = spawn("npx", ["next", "start", "-p", port], {
+// Its own process group, so a signal reaches `next-server` and not only the `npx` wrapper above it.
+const server = spawnInGroup("npx", ["next", "start", "-p", port], {
   stdio: "inherit",
   env: { ...process.env, SIGNALS_DATA_DIR: dataDir, PORT: port },
 });
 
-const shutdown = (signal) => {
-  server.kill(signal);
-};
-
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+// Stop the group synchronously on exit or SIGINT/SIGTERM/SIGHUP, including when npx stays alive.
+killGroupOnExit(server);
 
 server.on("exit", (code) => {
   process.exit(code ?? 0);
