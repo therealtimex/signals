@@ -226,6 +226,21 @@ describe("#554 launch scope on content writes", () => {
     });
   });
 
+  it.each([
+    { label: "an email source", item: { contentType: "email", direction: "outbound" }, reason: "private_content_type" },
+    { label: "a DM source", item: { contentType: "dm", direction: "outbound" }, reason: "private_content_type" },
+    { label: "an inbound source", item: { contentType: "post", direction: "inbound" }, reason: "inbound" },
+  ] as const)("after a widening, $label stays private with its own reason even when a write sends level public", async ({ item: kind, reason }) => {
+    const item = createContentItem({ body: "Synthetic private evidence", contentType: kind.contentType, status: "draft", origin: "authored", direction: kind.direction });
+    const created = await localOnlyLaunch(item.id);
+    expect(storedSensitivities(created.id).sources).toEqual([PRIVATE_FROM_LAUNCH]);
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", scope: "shared" });
+    await invokeAgentTool("upsert_launch", { id: created.id, name: "Nurture launch", metadata: { writing: writingDoc(item.id) } });
+    const expected = { level: "private", reason };
+    expect(storedSensitivities(created.id)).toEqual({ sources: [expected], spineSources: [expected] });
+    expect(await writingContextSources(created.id)).toEqual([expected]);
+  });
+
   it("the dashboard Edit dialog's request (PUT, no metadata) still widens and narrows", async () => {
     const item = sourceItem();
     const created = await localOnlyLaunch(item.id);
