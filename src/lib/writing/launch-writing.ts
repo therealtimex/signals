@@ -127,6 +127,12 @@ function normalizeApproval(
   return result;
 }
 
+/** True when the stored source was private because of its local_only launch and the write does not mark it public. */
+function keepsLaunchLocalOnly(stored: Record<string, unknown>, incomingSensitivity: Record<string, unknown>): boolean {
+  const prior = parseObject(stored.sensitivity);
+  return prior.level === "private" && prior.reason === "launch_local_only" && incomingSensitivity.level !== "public";
+}
+
 function normalizeSource(
   sourceValue: unknown,
   storedValue: unknown,
@@ -158,6 +164,9 @@ function normalizeSource(
     bodyHash = sha256(readFileSync(source.path));
   }
   if (scope === "local_only") forcedReason = "launch_local_only";
+  // #554 (d): a source made private because its launch was local_only keeps that label after the
+  // launch is widened; only an explicit `level: "public"` on the source clears it.
+  else if (!forcedReason && keepsLaunchLocalOnly(stored, sensitivity)) forcedReason = "launch_local_only";
   const currentLevel = sensitivity.level === "private" ? "private" : "public";
   source = {
     ...source,
@@ -256,7 +265,7 @@ export function mergeLaunchMetadata(input: {
             else if (item.direction === "inbound") { level = "private"; reason = "inbound"; }
           }
         }
-        if (input.scope === "local_only") { level = "private"; reason = "launch_local_only"; }
+        if (input.scope === "local_only" || (reason !== "private_content_type" && reason !== "inbound" && keepsLaunchLocalOnly(prior ?? {}, sensitivity))) { level = "private"; reason = "launch_local_only"; }
         normalized.sensitivity = { ...sensitivity, level, reason };
         return normalized;
       });

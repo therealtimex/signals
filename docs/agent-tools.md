@@ -125,7 +125,7 @@ Then pass `Authorization: Bearer your-secret-token` on each request.
 | `query_event_members` | graph | An event's members in one call, one row per contact or org with all its `roles`; filter by `roles`, `memberType`, or `orgId` + `employment` (`current` \| `past` \| `any`) for "people at the event who work or worked at org Y"; paged |
 | `delete_event` | graph | Delete an event and every link to it (member roles, goal `targets`) in one transaction; contacts, orgs and goals are unchanged; can't be undone |
 | `query_launches` | graph | List GTM launches with variant summaries (`variantType`, `predictionConfidence`, `simulatedAt`, `contentItemId` additive fields) and goal links |
-| `upsert_launch` | graph | Create or update a GTM launch |
+| `upsert_launch` | graph | Create or update a GTM launch. An omitted `scope` keeps the stored one. A call that carries `metadata.writing` cannot widen a `local_only` launch to `shared`: it is refused with `VALIDATION_ERROR` (`details.reason: "launch_scope_widening"`, `details.launchId`) and nothing is written; widen with a scope-only update (`scope: "shared"`, no `metadata.writing`), then send the content write. Narrowing to `local_only` is accepted in any call. `PUT /api/launches/{id}` applies the same rule. See "Writing content tools" for what a widening does to sources |
 | `upsert_variant` | graph | Create/update a launch variant; writing variants derive audit, approval, capability, and lineage server-side |
 | `materialize_variant` | graph | Create or refresh the one approved content artifact for a current writing variant |
 | `revoke_variant_approval` | graph | Revoke writing approval and return an unqueued approved artifact to draft |
@@ -626,7 +626,13 @@ instead of the 200-character list preview. Email, DM, and inbound content remain
 private. Its body, title, raw platform data, and media are redacted unless `writingSource` names a
 matching source already stored on a Launch with durable `contextApproval`; a caller-supplied flag
 cannot manufacture approval. `get_writing_context` applies the same rule to every launch source
-and forces the brief and all sources private for a `local_only` Launch.
+and forces the brief and all sources private for a `local_only` Launch. A source stored private because its Launch was `local_only` keeps `level: "private"`,
+`reason: "launch_local_only"` after the Launch is widened to `shared`, through later `upsert_launch`
+writes that omit its level or send it as private; only a write that sets its `sensitivity.level` to
+`public` makes it public. An email or DM content item instead keeps `reason: "private_content_type"`,
+and an inbound one keeps `reason: "inbound"`; both stay private whatever level a write sends. The brief follows the Launch's current scope. A widening is a scope-only
+`upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
+refused with `launch_scope_widening`.
 
 `create_content_draft` accepts one value from the canonical 12-platform registry and stores one
 platform per item. `body` is ordered unit 0; an X or Threads `thread` requires non-empty
