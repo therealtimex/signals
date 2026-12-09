@@ -316,6 +316,9 @@ function checkPassiveBranch(service: string): void {
   expect(acceptanceFields, "the returned object's own acceptance flag is literal false").toEqual([
     expect.stringMatching(/^terminalDispatchAccepted\s*:\s*false\b\s*$/),
   ]);
+  // No other member can set the flag again: a later spread or computed key would override it.
+  const returnedSource = original.slice(lastReturn, end);
+  expect(returnedSource.match(/terminalDispatchAccepted/g), "the acceptance flag is named once in the return").toHaveLength(1);
 
   const unknown = calleesIn(body).filter((name) => !PASSIVE_BRANCH_CALLS.has(name));
   expect(unknown, "calls in the skipTerminalDispatch branch not known to be passive").toEqual([]);
