@@ -8,6 +8,9 @@ declare module "vitest" {
 }
 
 export default function setup(project: TestProject) {
-  // A watch rerun can change a file's imports without restarting globalSetup.
-  project.provide("dbFreeUnitFiles", project.config.watch ? [] : dbFreeUnitFiles(project.config.root));
+  function refresh() {
+    project.provide("dbFreeUnitFiles", dbFreeUnitFiles(project.config.root));
+  }
+  refresh();
+  if (project.config.watch) project.onTestsRerun(refresh);
 }
