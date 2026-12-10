@@ -82,6 +82,18 @@ async function check(name, fn) {
   }
 }
 
+for (const loader of ["cjs", "esm"]) {
+  await check(`DB-free setup rejects SQLite through ${loader}`, async () => {
+    const run = await runVitest(["run", "--config", "scripts/fixtures/db-free/vitest.config.ts"], {
+      HOME: join(scratch, `guard-home-${loader}`),
+      SIGNALS_DATA_DIR: join(scratch, `guard-data-${loader}`),
+      PROBE_LOADER: loader,
+    });
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, /DB-free unit file imported SQLite:/, run.output);
+  });
+}
+
 await check("unit tests refuse SIGNALS_DATA_DIR=~/.signals and write nothing there", async () => {
   for (const [label, preset] of [
     ["expanded", (canonical) => canonical],
