@@ -117,7 +117,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(prompt).not.toContain("with the workflowRunId");
     expect(prompt).toContain("dispatchState=accepted");
     expect(prompt).toContain("run the complete command exactly as webhook_auth gives it");
-    expect(prompt).toContain("run the fail command exactly as webhook_auth gives it");
+    expect(prompt).toContain("For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message.");
     expect(prompt).toContain("Do not add --run");
     expect(prompt).toContain("For dispatchState=uncertain keep the task unresolved and reconcile the same request.");
   });
