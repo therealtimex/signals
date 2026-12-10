@@ -82,6 +82,25 @@ async function check(name, fn) {
   }
 }
 
+await check("comment-separated runtime loaders retain migrated DB setup", async () => {
+  const { dbFreeUnitFiles } = await import("../src/test/db-free-unit-files.ts");
+  const fixture = join(scratch, "comment-separated-loaders");
+  const src = join(fixture, "src");
+  mkdirSync(src, { recursive: true });
+  const control = join(src, "static.test.ts");
+  writeFileSync(control, 'import { join } from "node:path"; export { join };');
+  for (const loader of ["import", "require"]) {
+    for (const [label, gap] of [["block", "/* load at runtime */"], ["line", "// load at runtime\n"]]) {
+      const helper = `${loader}-${label}`;
+      writeFileSync(join(src, `${helper}.ts`),
+        `export const load = (name: string) => ${loader} ${gap} (name);`);
+      writeFileSync(join(src, `${helper}.test.ts`),
+        `import { load } from "./${helper}"; void load("better-sqlite3");`);
+    }
+  }
+  assert.deepEqual(dbFreeUnitFiles(fixture), [control]);
+});
+
 for (const loader of ["cjs", "esm"]) {
   await check(`DB-free setup rejects SQLite through ${loader}`, async () => {
     const run = await runVitest(["run", "--config", "scripts/fixtures/db-free/vitest.config.ts"], {
