@@ -8,6 +8,7 @@ import {
   getLatestWorkflowStepCreatedAt,
   getWorkflowRun,
   listActiveContactWebResearchRuns,
+  listActiveUncertainScopeHoldRuns,
   listRunningTerminalAgentWorkflowRuns,
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
@@ -31,18 +32,25 @@ import {
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
+import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
+import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
 import {
   DISPATCH_LOST_ERROR_CODE,
+  DISPATCH_LOST_SCOPED_SUMMARY,
   DISPATCH_LOST_SUMMARY,
   TERMINAL_RUN_TIMEOUT_SUMMARY,
+  UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY,
 } from "@/lib/rtx/workflow-run-watchdog-markers";
 
 export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
 
 /**
- * Dispatch-liveness window for Contact Web Research (#572). Healthy runs finish in 3–6 minutes;
- * a run with no heartbeat for this long, and no busy terminal of its own, was lost in dispatch.
+ * Dispatch-liveness window for Contact Web Research (#572), and for scoped runs kept live after an
+ * uncertain handoff (#581). Healthy research runs finish in 3–6 minutes; a run with no heartbeat for
+ * this long, and no busy terminal of its own, was lost in dispatch. While RealTimeX cannot say what
+ * the terminal is doing, or the terminal stays busy on the run, the hold lasts up to the terminal-run
+ * timeout (4 hours by default) instead.
  */
 export const DEFAULT_WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS = 15 * 60 * 1000;
 export const WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_ENV = "WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS";
@@ -59,6 +67,30 @@ export const DEFAULT_WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS = 15_000;
 export const WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_ENV = "WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS";
 
 const TIMEOUT_SUMMARY = TERMINAL_RUN_TIMEOUT_SUMMARY;
+
+/**
+ * The run config with its scopes revoked, for a watchdog that is failing the run (#581), or
+ * `undefined` when there is nothing to revoke.
+ *
+ * Only a run kept live after an uncertain handoff while holding a scope is revoked here, and only
+ * while its dispatch is still recorded as uncertain: a dispatch later recorded as accepted ends as
+ * an accepted run does today. Revoking means deleting the stored hashes, so the plaintext tokens in
+ * the run's brief verify against nothing.
+ */
+export function revokeUncertainDispatchScopes(runConfig: string | null): string | undefined {
+  const config = parseWorkflowRunConfig(runConfig);
+  if (config[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] !== true) return undefined;
+  if (readWorkflowTerminalLifecycle(runConfig)?.dispatch.state !== "uncertain") return undefined;
+  const revoked = { ...config };
+  delete revoked[WRITING_SCOPE_TOKEN_CONFIG_KEY];
+  delete revoked[SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY];
+  delete revoked[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY];
+  return JSON.stringify(revoked);
+}
+
+function isUncertainDispatchScopeHold(runConfig: string | null): boolean {
+  return parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true;
+}
 
 export function resolveWorkflowTerminalRunTimeoutMs(env: EnvLike = process.env): number {
   const parsed = Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10);
@@ -107,10 +139,13 @@ export async function releaseTimedOutWorkflowTerminalRun(
   const completedAt = Math.floor(Date.now() / 1000);
   // Only if the run is still as read: another release (another process, or the dispatch-liveness
   // sweep in the same pass) may have failed it, or the run may have finished, since.
+  // The scopes go in the same write that fails the run (#581).
+  const revokedConfig = revokeUncertainDispatchScopes(run.config);
   const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
     errors: JSON.stringify([TIMEOUT_SUMMARY]),
     result: JSON.stringify({ summary: TIMEOUT_SUMMARY, timedOut: true }),
+    ...(revokedConfig !== undefined ? { config: revokedConfig } : {}),
   });
   if (!updated) {
     return { released: false, runId, reason: "changed_concurrently" };
@@ -413,14 +448,20 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   const lastHeartbeatAt = Math.floor(getWorkflowRunHeartbeatAtMs(run, latestStepAt) / 1000);
   const completedAt = Math.floor(Date.now() / 1000);
   const previousResult = parseWorkflowRunConfig(run.result);
+  // A scoped run kept live after an uncertain handoff (#581): its scopes are revoked in the same
+  // write that fails it, and it gets a summary that does not talk about research.
+  const scopeHold = isUncertainDispatchScopeHold(run.config);
+  const revokedConfig = revokeUncertainDispatchScopes(run.config);
+  const summary = scopeHold ? DISPATCH_LOST_SCOPED_SUMMARY : DISPATCH_LOST_SUMMARY;
   const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
-    errors: JSON.stringify([DISPATCH_LOST_SUMMARY]),
+    errors: JSON.stringify([summary]),
     errorItems: 1,
+    ...(revokedConfig !== undefined ? { config: revokedConfig } : {}),
     result: JSON.stringify({
       ...previousResult,
-      summary: DISPATCH_LOST_SUMMARY,
-      message: DISPATCH_LOST_SUMMARY,
+      summary,
+      message: summary,
       errorCode: DISPATCH_LOST_ERROR_CODE,
       dispatchLost: true,
       timedOut: true,
@@ -440,7 +481,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     stepType: "error",
     status: "failed",
     tool: "workflow_dispatch_watchdog",
-    error: DISPATCH_LOST_SUMMARY,
+    error: summary,
     output: JSON.stringify({
       code: DISPATCH_LOST_ERROR_CODE,
       previousStatus: run.status,
@@ -459,13 +500,16 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     fetchImpl,
   );
   releaseContactWebResearchTargetFromRunConfig(run.config);
+  // A kept-live Network Snowball run held its target's lease; the browser session is shared and
+  // stays running, as for research.
+  if (scopeHold) releaseNetworkSnowballTargetForRun(run.id);
   // Bounded like the listing: a hung RTX must not keep the pass from reaching cleanup, nor the
   // web-research route from answering. The run is already failed and the contact free by now.
   const completionThreadMessage = await withRtxDeadline(
     (boundedFetch) =>
       postWorkflowCompletionThreadMessage(
         updated,
-        { status: "failed", summary: DISPATCH_LOST_SUMMARY },
+        { status: "failed", summary },
         env,
         boundedFetch,
       ),
@@ -478,7 +522,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     released: true,
     runId: run.id,
     message: [
-      DISPATCH_LOST_SUMMARY,
+      summary,
       terminalSessionTeardown.scheduled ? "Terminal session release scheduled." : "",
       completionThreadMessage.posted ? "Completion summary posted to thread." : "",
     ]
@@ -517,7 +561,8 @@ export async function releaseLostWorkflowDispatch(
 }
 
 /**
- * Sweep every unfinished Contact Web Research run for lost dispatches.
+ * Sweep every unfinished Contact Web Research run, and every scoped run kept live after an
+ * uncertain handoff (#581), for lost dispatches.
  *
  * Driven by the always-on terminal cleanup runner, not the optional scheduler: installed Local
  * Apps run with `SIGNALS_SCHEDULER_ENABLED=0`, where a scheduler-only sweep never runs.
@@ -527,7 +572,12 @@ export async function releaseLostWorkflowDispatches(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ scanned: number; released: string[]; skipped: Array<{ runId: string; reason: string }> }> {
   const timeoutMs = resolveWorkflowDispatchLivenessTimeoutMs(env);
-  const activeRuns = listActiveContactWebResearchRuns();
+  const researchRuns = listActiveContactWebResearchRuns();
+  const researchIds = new Set(researchRuns.map((run) => run.id));
+  const activeRuns = [
+    ...researchRuns,
+    ...listActiveUncertainScopeHoldRuns().filter((run) => !researchIds.has(run.id)),
+  ];
   const cache: ThreadInspectionCache = new Map();
   const released: string[] = [];
   const skipped: Array<{ runId: string; reason: string }> = [];

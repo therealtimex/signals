@@ -221,6 +221,24 @@ export function listActiveContactWebResearchRuns(): WorkflowRun[] {
     .all();
 }
 
+/**
+ * Unfinished runs kept live with a scope after an uncertain handoff (#581). The dispatch-liveness
+ * watchdog covers them as it covers Contact Web Research runs.
+ */
+export function listActiveUncertainScopeHoldRuns(): WorkflowRun[] {
+  return db
+    .select()
+    .from(workflowRuns)
+    .where(
+      and(
+        sql`${workflowRuns.status} IN ('pending', 'running')`,
+        sql`json_valid(${workflowRuns.config})`,
+        sql`json_extract(${workflowRuns.config}, '$._uncertainDispatchScopeHold') = 1`,
+      ),
+    )
+    .all();
+}
+
 /** Unix seconds of the newest step recorded for a run, or null when it has none. */
 export function getLatestWorkflowStepCreatedAt(workflowRunId: string): number | null {
   const row = db
@@ -271,7 +289,10 @@ export function listRecentDispatchedTemplateRunsOnThread(
 export function failActiveWorkflowRunIfUnchanged(
   id: string,
   expectedUpdatedAt: number,
-  data: Pick<WorkflowRun, "completedAt" | "errors" | "result"> & { errorItems?: number },
+  data: Pick<WorkflowRun, "completedAt" | "errors" | "result"> & {
+    errorItems?: number;
+    config?: string;
+  },
 ): WorkflowRun | undefined {
   const changed = db
     .update(workflowRuns)

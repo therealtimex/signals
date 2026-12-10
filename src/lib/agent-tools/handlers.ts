@@ -1888,6 +1888,10 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       message: `Workflow launched in RealTimeX thread ${rtxResult.threadSlug}`,
       threadSlug: rtxResult.threadSlug,
       threadPath: rtxResult.threadPath,
+      // #581: RealTimeX could not confirm the handoff; poll the run, do not start it again.
+      ...(rtxResult.dispatchState === "uncertain"
+        ? { dispatchState: rtxResult.dispatchState, dispatchMessage: rtxResult.dispatchMessage }
+        : {}),
     };
   }
 
