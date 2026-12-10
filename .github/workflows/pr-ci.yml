@@ -128,11 +128,9 @@ jobs:
         run: npm ci
 
       # Through the same script as `npm run test:time-zones`, so an unknown zone still stops the
-      # run. --maxWorkers sets Vitest's root worker count (the unit project's CI cap in
-      # vitest.config.ts is not read by the pool); 4 = this runner's vCPUs, and this job has no
-      # coverage to slow each worker down.
+      # run. Vitest's default worker count is kept: 4 workers on this runner measured no faster.
       - name: Unit tests with TZ=${{ matrix.zone }}
-        run: npm run test:time-zones -- --zones "${{ matrix.zone }}" --maxWorkers=4
+        run: npm run test:time-zones -- --zones "${{ matrix.zone }}"
         env:
           SIGNALS_DATA_DIR: ${{ github.workspace }}/.ci/signals-time-zones
 
