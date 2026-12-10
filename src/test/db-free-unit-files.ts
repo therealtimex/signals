@@ -10,6 +10,17 @@ const safeImports = new Set([
   "node:path", "node:url", "node:util",
 ]);
 
+// Inspect call expressions so comments and newlines between the loader and "(" are trivia.
+function hasRuntimeLoader(node: ts.Node): boolean {
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    if (callee.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isIdentifier(callee) && callee.text === "require")
+      || (ts.isPropertyAccessExpression(callee) && callee.name.text === "require")) return true;
+  }
+  return ts.forEachChild(node, child => hasRuntimeLoader(child) || undefined) === true;
+}
+
 export function dbFreeUnitFiles(root: string): string[] {
   const cache = new Map<string, boolean>();
 
@@ -18,10 +29,11 @@ export function dbFreeUnitFiles(root: string): string[] {
     if (known !== undefined) return known;
     cache.set(file, false);
     const source = readFileSync(file, "utf8");
-    if (/\b(?:require|import)\s*\(|import\.meta\.glob|\b(?:eval|createRequire|importActual|importMock)\b/.test(source)) return false;
+    if (/import\.meta\.glob|\b(?:eval|createRequire|importActual|importMock)\b/.test(source)) return false;
 
     // Match source positions, since the same module can have type and value imports.
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+    if (hasRuntimeLoader(ast)) return false;
     const erased = new Set<number>();
     for (const node of ast.statements) {
       if ((ts.isImportDeclaration(node) && node.importClause?.isTypeOnly)
