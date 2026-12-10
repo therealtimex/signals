@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { formatWorkflowError } from "@/lib/workflows/format-error";
 
 describe("formatWorkflowError", () => {
+  beforeAll(() => {
+    expect(existsSync(join(process.env.SIGNALS_DATA_DIR!, "data.db")), "DB-free setup").toBe(false);
+  });
+
   it("formats browser enrichment unavailable", () => {
-    expect(existsSync(join(process.env.SIGNALS_DATA_DIR!, "data.db"))).toBe(false);
     const raw =
       "BROWSER_ENRICHMENT_UNAVAILABLE: In-process Playwright profile enrichment was removed from Signals.";
     const result = formatWorkflowError(raw);

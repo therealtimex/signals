@@ -1,10 +1,10 @@
 import "./setup-env";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { afterAll, expect, inject, vi } from "vitest";
 
 const testPath = expect.getState().testPath;
-if (testPath && inject("dbFreeUnitFiles")?.includes(testPath)) {
+if (testPath && inject("dbFreeUnitFiles")?.includes(normalize(testPath))) {
   const databasePath = join(process.env.SIGNALS_DATA_DIR!, "data.db");
   let attempted = false;
   vi.doMock("better-sqlite3", () => {
