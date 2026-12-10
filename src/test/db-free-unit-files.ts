@@ -29,7 +29,8 @@ export function dbFreeUnitFiles(root: string): string[] {
     if (known !== undefined) return known;
     cache.set(file, false);
     const source = readFileSync(file, "utf8");
-    if (/import\.meta\.glob|\b(?:eval|createRequire|importActual|importMock)\b/.test(source)) return false;
+    // Keep the existing conservative fast path before parsing the dependency graph.
+    if (/\b(?:require|import)\s*\(|import\.meta\.glob|\b(?:eval|createRequire|importActual|importMock)\b/.test(source)) return false;
 
     // Match source positions, since the same module can have type and value imports.
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
