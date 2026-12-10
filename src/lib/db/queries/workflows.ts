@@ -223,7 +223,9 @@ export function listActiveContactWebResearchRuns(): WorkflowRun[] {
 
 /**
  * Unfinished runs kept live with a scope after an uncertain handoff (#581). The dispatch-liveness
- * watchdog covers them as it covers Contact Web Research runs.
+ * watchdog covers them as it covers Contact Web Research runs, but only while the dispatch is still
+ * recorded as uncertain: a run later recorded as accepted is left to the 4-hour timeout, as any
+ * accepted run is.
  */
 export function listActiveUncertainScopeHoldRuns(): WorkflowRun[] {
   return db
@@ -234,6 +236,7 @@ export function listActiveUncertainScopeHoldRuns(): WorkflowRun[] {
         sql`${workflowRuns.status} IN ('pending', 'running')`,
         sql`json_valid(${workflowRuns.config})`,
         sql`json_extract(${workflowRuns.config}, '$._uncertainDispatchScopeHold') = 1`,
+        sql`json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.state') = 'uncertain'`,
       ),
     )
     .all();

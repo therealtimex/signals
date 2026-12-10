@@ -3,8 +3,8 @@
  * run such as Contact Relationship Nurture, or Network Snowball — stays live under the
  * dispatch-liveness watchdog instead of failing at once and revoking its scope. The token stays
  * valid only until the watchdog settles the run: 15 minutes without a heartbeat while the terminal
- * is idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or the
- * terminal stays busy on the run. When the watchdog fails the run, both scopes are revoked. A
+ * is idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or a
+ * terminal in the run's thread stays busy. When the watchdog fails the run, both scopes are revoked. A
  * dispatch RealTimeX refuses outright still fails and revokes at once.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

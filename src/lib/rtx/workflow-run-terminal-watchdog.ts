@@ -50,7 +50,8 @@ export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_
  * uncertain handoff (#581). Healthy research runs finish in 3–6 minutes; a run with no heartbeat for
  * this long, and no busy terminal of its own, was lost in dispatch. While RealTimeX cannot say what
  * the terminal is doing, or the terminal stays busy on the run, the hold lasts up to the terminal-run
- * timeout (4 hours by default) instead.
+ * timeout (4 hours by default) instead. An uncertain dispatch knows no session of its own, so for it
+ * any busy terminal in the run's thread counts.
  */
 export const DEFAULT_WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS = 15 * 60 * 1000;
 export const WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_ENV = "WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS";
@@ -78,18 +79,20 @@ const TIMEOUT_SUMMARY = TERMINAL_RUN_TIMEOUT_SUMMARY;
  * the run's brief verify against nothing.
  */
 export function revokeUncertainDispatchScopes(runConfig: string | null): string | undefined {
-  const config = parseWorkflowRunConfig(runConfig);
-  if (config[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] !== true) return undefined;
-  if (readWorkflowTerminalLifecycle(runConfig)?.dispatch.state !== "uncertain") return undefined;
-  const revoked = { ...config };
+  if (!isUncertainDispatchScopeHold(runConfig)) return undefined;
+  const revoked = { ...parseWorkflowRunConfig(runConfig) };
   delete revoked[WRITING_SCOPE_TOKEN_CONFIG_KEY];
   delete revoked[SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY];
   delete revoked[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY];
   return JSON.stringify(revoked);
 }
 
+/** A scoped run kept live after an uncertain handoff whose dispatch is still recorded as uncertain. */
 function isUncertainDispatchScopeHold(runConfig: string | null): boolean {
-  return parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true;
+  return (
+    parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true &&
+    readWorkflowTerminalLifecycle(runConfig)?.dispatch.state === "uncertain"
+  );
 }
 
 export function resolveWorkflowTerminalRunTimeoutMs(env: EnvLike = process.env): number {
@@ -288,7 +291,12 @@ function readRunTerminalRef(run: Pick<WorkflowRun, "config" | "startedAt">): Run
   const threadSlug =
     lifecycle?.dispatch.routing.threadSlug ||
     (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "");
-  if (aliases.length === 0 || !workspaceSlug.trim() || !threadSlug.trim()) return null;
+  // An uncertain dispatch never learned its session (RTX returned no descriptor), but it knows its
+  // thread, so the watchdog can still ask RTX about that thread (#581).
+  const uncertain = lifecycle?.dispatch.state === "uncertain";
+  if ((aliases.length === 0 && !uncertain) || !workspaceSlug.trim() || !threadSlug.trim()) {
+    return null;
+  }
   return {
     workspaceSlug: workspaceSlug.trim(),
     threadSlug: threadSlug.trim(),
@@ -363,6 +371,9 @@ function inspectThreadSessionsWithDeadline(
  * `unknown` when RTX was asked and did not answer (an error, a relay failure, the deadline): a
  * transient outage is not evidence that the terminal is idle. `idle` when Signals has no RTX API
  * at all, since nothing there can be holding the turn.
+ *
+ * An uncertain dispatch recorded no session (#581), so its run is placed by its thread: `busy`
+ * when any session in that thread is busy and no newer active run was dispatched into the thread.
  */
 async function inspectRunTerminalActivity(
   run: WorkflowRun,
@@ -375,13 +386,17 @@ async function inspectRunTerminalActivity(
   if (!ref) return "idle";
 
   const ownAliases = new Set(ref.aliases);
+  // A run with no known session (an uncertain dispatch) can only be placed by its thread.
+  const threadOnly = ownAliases.size === 0;
   const newerOwner = activeRuns.some((other) => {
     if (other.id === run.id) return false;
     const otherRef = readRunTerminalRef(other);
     return Boolean(
       otherRef &&
         otherRef.dispatchedAtMs > ref.dispatchedAtMs &&
-        otherRef.aliases.some((alias) => ownAliases.has(alias)),
+        (threadOnly
+          ? otherRef.workspaceSlug === ref.workspaceSlug && otherRef.threadSlug === ref.threadSlug
+          : otherRef.aliases.some((alias) => ownAliases.has(alias))),
     );
   });
   if (newerOwner) return "idle";
@@ -394,6 +409,9 @@ async function inspectRunTerminalActivity(
   }
   const { available, sessions, unavailableReason } = await inspection;
   if (!available) return unavailableReason === "not_configured" ? "idle" : "unknown";
+  if (threadOnly) {
+    return sessions.some((candidate) => isTerminalRuntimeSessionBusy(candidate)) ? "busy" : "idle";
+  }
   const session = sessions.find((candidate) =>
     [candidate.id, ...(candidate.aliases ?? [])].some((alias) => ownAliases.has(alias)),
   );

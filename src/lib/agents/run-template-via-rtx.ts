@@ -982,8 +982,9 @@ export async function runTemplateViaRtx(
     // A run holding a writing or Snowball identity scope (Contact Relationship Nurture and other
     // composed writing runs, Network Snowball) is kept live the same way, with its scope valid
     // until the watchdog settles the run: 15 minutes without a heartbeat while the terminal is
-    // idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or the
-    // terminal stays busy on this run. When a watchdog fails it, both scopes are revoked (the
+    // idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or a
+    // terminal in the run's thread stays busy (no session is known for an uncertain dispatch, so
+    // the watchdog asks about the thread). When a watchdog fails it, both scopes are revoked (the
     // scope-hold marker below tells it to). Templates without a scope keep failing fast below.
     const holdsScope = writingScopeMinted || snowballIdentityScopeMinted;
     if (
