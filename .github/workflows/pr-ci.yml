@@ -104,9 +104,18 @@ jobs:
   # The quality gate's runner is on UTC, so a test or code path that assumes UTC passes there.
   # This reruns only the unit project in a zone ahead of UTC without DST and one behind it with
   # DST, in parallel with the quality gate. No build, no integration, no coverage.
+  #
+  # One job per zone, so the two runs happen side by side instead of one after the other (in
+  # series this job took longer than the quality gate). GitHub names each check
+  # "Unit tests in other time zones (<zone>)"; only "Quality gate" is a required check.
   unit-time-zones:
     name: Unit tests in other time zones
     runs-on: ubuntu-latest
+    strategy:
+      # One zone failing must not cancel the other: each zone's result is its own finding.
+      fail-fast: false
+      matrix:
+        zone: [Asia/Ho_Chi_Minh, America/Los_Angeles]
     steps:
       - uses: actions/checkout@v5
 
@@ -118,8 +127,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Unit tests with TZ=Asia/Ho_Chi_Minh and TZ=America/Los_Angeles
-        run: npm run test:time-zones
+      # Through the same script as `npm run test:time-zones`, so an unknown zone still stops the
+      # run. --maxWorkers sets Vitest's root worker count (the unit project's CI cap in
+      # vitest.config.ts is not read by the pool); 4 = this runner's vCPUs, and this job has no
+      # coverage to slow each worker down.
+      - name: Unit tests with TZ=${{ matrix.zone }}
+        run: npm run test:time-zones -- --zones "${{ matrix.zone }}" --maxWorkers=4
         env:
           SIGNALS_DATA_DIR: ${{ github.workspace }}/.ci/signals-time-zones
 
