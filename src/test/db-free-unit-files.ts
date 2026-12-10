@@ -20,8 +20,18 @@ export function dbFreeUnitFiles(root: string): string[] {
     const source = readFileSync(file, "utf8");
     if (/\b(?:require|import)\s*\(|import\.meta\.glob|\b(?:eval|createRequire|importActual|importMock)\b/.test(source)) return false;
 
+    // Match source positions, since the same module can have type and value imports.
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+    const erased = new Set<number>();
+    for (const node of ast.statements) {
+      if ((ts.isImportDeclaration(node) && node.importClause?.isTypeOnly)
+        || (ts.isExportDeclaration(node) && node.isTypeOnly && node.moduleSpecifier)) {
+        erased.add(node.moduleSpecifier!.getStart(ast));
+      }
+    }
     const imports = ts.preProcessFile(source, true, true).importedFiles;
-    const safe = imports.every(({ fileName }) => {
+    const safe = imports.every(({ fileName, pos }) => {
+      if (erased.has(pos)) return true;
       if (safeImports.has(fileName)) return true;
       if (!fileName.startsWith("@/") && !fileName.startsWith(".")) return false;
       const base = fileName.startsWith("@/")
