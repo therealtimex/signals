@@ -73,8 +73,16 @@ const preparedSnowballTarget = {
 
 type Mode = "accept" | "unknown409" | "refused403" | "relay502";
 
+type SessionsMode = "idle" | "busy" | "down";
+
 function rtxStub() {
-  const state = { mode: "accept" as Mode, threads: 0, sends: 0, unexpected: [] as string[] };
+  const state = {
+    mode: "accept" as Mode,
+    sessions: "idle" as SessionsMode,
+    threads: 0,
+    sends: 0,
+    unexpected: [] as string[],
+  };
   const impl = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/api/health")) {
@@ -129,7 +137,24 @@ function rtxStub() {
       );
     }
     if (url.includes("/cli/list-terminal-sessions")) {
-      return new Response(JSON.stringify({ success: true, sessions: [] }), { status: 200 });
+      if (state.sessions === "down") {
+        return new Response(
+          JSON.stringify({ code: "DESKTOP_RUNTIME_SESSION_RELAY_ERROR", error: "relay failed" }),
+          { status: 502 },
+        );
+      }
+      const sessions =
+        state.sessions === "busy"
+          ? [
+              {
+                id: "cli-agent:unconfirmed",
+                status: "running",
+                chatLinkedTurnStateKnown: true,
+                chatLinkedPendingTurn: { id: "turn-1", state: "capturing" },
+              },
+            ]
+          : [];
+      return new Response(JSON.stringify({ success: true, sessions }), { status: 200 });
     }
     if (url.endsWith("/sdk/desktop/runtime-sessions/open-launcher")) {
       return new Response(JSON.stringify({ success: true }), { status: 200 });
@@ -321,6 +346,67 @@ describe("an uncertain handoff of a scoped run keeps its scope until the watchdo
     expect(sweep.released).not.toContain(runId);
     expect(getWorkflowRun(runId)?.status).toBe("running");
     expect(storedConfig(runId)[WRITING_SCOPE_TOKEN_CONFIG_KEY]).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("holds an uncertain run past the liveness window while RealTimeX cannot list its thread, up to the 4-hour bound", async () => {
+    const result = await dispatch(nurtureTemplateId, "unknown409");
+    const runId = result.workflowRunId!;
+    const token = briefToken(runId, "writingScopeToken");
+    rtx.state.sessions = "down";
+    backdate(runId, 20);
+
+    const held = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    expect(held.released).not.toContain(runId);
+    expect(held.skipped).toContainEqual({ runId, reason: "terminal_inspection_unavailable" });
+    expect(getWorkflowRun(runId)?.status).toBe("running");
+    expect(resolveComposedRunAuthorityByToken(db, token)).not.toBeNull();
+
+    // The hold is bounded: past 4 hours the run fails and its scope is revoked.
+    backdate(runId, 4 * 60);
+    const lost = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    expect(lost.released).toContain(runId);
+    expect(JSON.parse(getWorkflowRun(runId)?.result ?? "{}")).toMatchObject({ errorCode: "dispatch_lost" });
+    expect(resolveComposedRunAuthorityByToken(db, token)).toBeNull();
+  });
+
+  it("holds an uncertain run past the liveness window while a terminal in its thread is busy", async () => {
+    const result = await dispatch(snowballTemplateId, "unknown409");
+    const runId = result.workflowRunId!;
+    rtx.state.sessions = "busy";
+    backdate(runId, 20);
+
+    const sweep = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    expect(sweep.skipped).toContainEqual({ runId, reason: "terminal_busy" });
+    expect(getWorkflowRun(runId)?.status).toBe("running");
+    expect(storedConfig(runId)[SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY]).toMatch(/^[a-f0-9]{64}$/);
+    expect(snowballTargetMocks.releaseNetworkSnowballTargetForRun).not.toHaveBeenCalled();
+  });
+
+  it("leaves a kept-live run later recorded as accepted to the 4-hour timeout, like any accepted run", async () => {
+    const result = await dispatch(snowballTemplateId, "unknown409");
+    const runId = result.workflowRunId!;
+    const config = getWorkflowRun(runId)!.config;
+    updateConfig(
+      runId,
+      writeWorkflowTerminalLifecycle(
+        config,
+        settleWorkflowTerminalDispatch(readWorkflowTerminalLifecycle(config)!, {
+          state: "accepted",
+          descriptor: { id: "cli-agent:late" } as never,
+        }),
+      ),
+    );
+    backdate(runId, 20);
+
+    const sweep = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    expect(sweep.released).not.toContain(runId);
+    expect(getWorkflowRun(runId)?.status).toBe("running");
+    expect(storedConfig(runId)[SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY]).toMatch(/^[a-f0-9]{64}$/);
+    expect(snowballTargetMocks.releaseNetworkSnowballTargetForRun).not.toHaveBeenCalled();
   });
 
   it("fails an unheard Snowball run as dispatch_lost, revoking its identity scope and releasing its lease", async () => {
