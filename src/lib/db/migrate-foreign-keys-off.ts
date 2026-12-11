@@ -25,7 +25,8 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
     throw new Error("migrateWithForeignKeysOff: could not turn foreign keys off before migrating");
   }
   try {
-    applyPendingMigrations(sqlite, migrationsFolder);
+    // Read the journal and apply pending SQL under the same writer lock on first boot.
+    sqlite.transaction(() => applyPendingMigrations(sqlite, migrationsFolder)).immediate();
   } finally {
     sqlite.pragma("foreign_keys = ON");
   }
@@ -57,20 +58,18 @@ function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: str
   const tagOf = new Map(journal.entries.map((entry) => [entry.when, entry.tag]));
   const record = sqlite.prepare(`INSERT INTO "${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES (?, ?)`);
 
-  sqlite.transaction(() => {
-    const before = danglingReferences(sqlite);
-    for (const migration of pending) {
-      for (const statement of migration.sql) sqlite.prepare(statement).run();
-      const added = addedReferences(before, danglingReferences(sqlite));
-      if (added) {
-        const tag = tagOf.get(migration.folderMillis) ?? `created_at ${migration.folderMillis}`;
-        throw new Error(
-          `Migration ${tag} left foreign keys pointing at missing rows: ${added}. Every pending migration was rolled back.`,
-        );
-      }
-      record.run(migration.hash, migration.folderMillis);
+  const before = danglingReferences(sqlite);
+  for (const migration of pending) {
+    for (const statement of migration.sql) sqlite.prepare(statement).run();
+    const added = addedReferences(before, danglingReferences(sqlite));
+    if (added) {
+      const tag = tagOf.get(migration.folderMillis) ?? `created_at ${migration.folderMillis}`;
+      throw new Error(
+        `Migration ${tag} left foreign keys pointing at missing rows: ${added}. Every pending migration was rolled back.`,
+      );
     }
-  })();
+    record.run(migration.hash, migration.folderMillis);
+  }
 }
 
 type Violation = { table: string; rowid: number | null; parent: string; fkid: number };

@@ -71,6 +71,9 @@ mkdir -p "$STAGING"
 
 echo "==> Copying plugin manifest, templates, marketplace specs..."
 cp "${PLUGIN_SRC}/realtimex.plugin.json" "$STAGING/"
+if [[ "${SIGNALS_PACKAGE_LOCAL_APP:-1}" == "1" ]]; then
+  node "$ROOT/scripts/stage-local-app.mjs" "$STAGING/realtimex.plugin.json" "$RELEASE_MANIFEST" "$PLUGIN_SRC/marketplace/local-app.manifest.json"
+fi
 cp -R "${PLUGIN_SRC}/templates" "$STAGING/"
 cp -R "${PLUGIN_SRC}/marketplace" "$STAGING/"
 

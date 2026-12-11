@@ -41,6 +41,10 @@ const turbopackRoot = resolveTurbopackRoot();
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  images: { unoptimized: true },
+  outputFileTracingExcludes: {
+    "/*": ["node_modules/sharp/**/*", "node_modules/@img/**/*"],
+  },
   serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
   devIndicators: false,
   // Since 16.3, dev resources are refused to origins outside this list

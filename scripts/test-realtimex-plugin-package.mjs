@@ -5,8 +5,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SIGNALS_NODE_VERSION } from "./node-runtime-contract.mjs";
 
@@ -85,7 +86,7 @@ const localAppManifest = JSON.parse(localAppManifestRaw);
 
 const errors = [];
 const canonicalVersion = packageJson.version;
-const localAppId = "47e45f71-3279-42f5-8e95-731de01b6eae";
+const localAppId = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
 const requiredTargets = [
   "darwin-x64",
   "darwin-arm64",
@@ -163,10 +164,42 @@ if (
   errors.push("Release manifest has an invalid managed Node runtime contract");
 }
 const releaseArtifacts = Object.entries(releaseManifest.artifacts ?? {});
+const managedArtifacts = releaseArtifacts.filter(([target]) => !target.startsWith("win32-"));
+const enabled = (process.env.SIGNALS_PACKAGE_LOCAL_APP || "1") === "1" && managedArtifacts.length > 0;
+if (!enabled && ("local_apps" in manifest || "local_apps" in manifest.capabilities)) {
+  errors.push("Disabled package must omit both Local App declarations");
+}
+const scratch = fs.mkdtempSync(path.join(tmpdir(), "signals-package-"));
+let generated;
+try {
+  const staged = path.join(scratch, "plugin.json");
+  const release = path.join(scratch, "release.json");
+  fs.writeFileSync(staged, manifestRaw);
+  fs.writeFileSync(release, releaseManifestRaw);
+  execFileSync(process.execPath, [path.join(root, "scripts/stage-local-app.mjs"), staged, release, path.join(root, "realtimex-plugin/marketplace/local-app.manifest.json")]);
+  generated = JSON.parse(fs.readFileSync(staged, "utf8"));
+} finally {
+  fs.rmSync(scratch, { recursive: true, force: true });
+}
+if (enabled && JSON.stringify(manifest.local_apps) !== JSON.stringify(generated.local_apps)) errors.push("Enabled package missing generated Local App");
+const app = generated.local_apps?.find(entry => entry.key === "signals");
+if (managedArtifacts.length && (!generated.capabilities?.local_apps?.includes("signals") || !app || app.id !== undefined ||
+    app.config?.command !== "node" || app.config?.working_dir !== "{artifact_dir}" ||
+    JSON.stringify(app.config?.args) !== '["server.js"]' || app.config?.env?.PORT !== "3010" ||
+    app.config?.env?.HOSTNAME !== "127.0.0.1" || app.config?.env?.SIGNALS_DATA_DIR !== "~/.signals" ||
+    ["PATH", "REALTIMEX_BASE_URL", "SIGNALS_SCHEDULER_ENABLED"].some(key => key in (app.config?.env ?? {})))) {
+  errors.push("Invalid Marketplace Local App registration or launch environment");
+}
+if (Object.keys(app?.artifact ?? {}).length !== managedArtifacts.length) errors.push("Local App target count mismatch");
 if (releaseArtifacts.length === 0) {
   errors.push("Release manifest has no platform artifacts");
 }
 for (const [target, artifact] of releaseArtifacts) {
+  const source = app?.artifact?.[target.replace("-", "_")];
+  if (!target.startsWith("win32-") && (source?.path !== `https://github.com/therealtimex/signals/releases/download/v${canonicalVersion}/${artifact.artifactName}` ||
+      source?.sha256 !== artifact.checksumSha256)) {
+    errors.push(`Local App URL or digest mismatch: ${target}`);
+  }
   if (`${artifact.platform}-${artifact.arch}` !== target) {
     errors.push(`Release artifact selector mismatch: ${target}`);
   }

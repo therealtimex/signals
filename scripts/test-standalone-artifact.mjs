@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -188,6 +189,14 @@ let logs = "";
 try {
   mkdirSync(extractDir, { recursive: true });
   execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
+  const blocked = new Set([".exe", ".dll", ".so", ".dylib", ".app", ".deb", ".rpm"]);
+  for (const entry of readdirSync(extractDir, { recursive: true, withFileTypes: true })) {
+    const relative = path.relative(extractDir, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");
+    if (/(?:^|\/)node_modules\/(?:sharp|@img)(?:\/|$)/.test(relative)) throw new Error(`Image optimizer dependency in standalone archive: ${relative}`);
+    if (process.platform !== "win32" && blocked.has(path.extname(entry.name).toLowerCase())) throw new Error(`Host-blocked standalone entry: ${relative}`);
+    if (entry.isSymbolicLink()) throw new Error(`Standalone archive contains a symlink: ${relative}`);
+  }
+  execFileSync(process.execPath, ["-e", "require('playwright').chromium.executablePath()"], { cwd: extractDir });
 
   for (const entry of scoutScripts) {
     const artifactFile = path.join(extractDir, entry);
@@ -247,16 +256,16 @@ try {
   if (!guideAsset.ok) {
     throw new Error(`Guide asset request failed (${guideAsset.status})`);
   }
-  const optimizedImage = await fetch(
-    `${baseUrl}/_next/image?url=%2Fandroid-chrome-192x192.png&w=64&q=75`,
-  );
-  if (!optimizedImage.ok) {
-    throw new Error(`Native image optimization failed (${optimizedImage.status})`);
+  for (const asset of ["android-chrome-192x192.png", "android-chrome-512x512.png", "apple-touch-icon.png", "favicon.ico"]) {
+    const image = await fetch(`${baseUrl}/${asset}`);
+    if (image.status !== 200 || !image.headers.get("content-type")?.startsWith("image/")) {
+      throw new Error(`Static image failed: ${asset} (${image.status})`);
+    }
   }
   // The home page RealTimeX opens once /api/health answers.
-  const home = await fetch(`${baseUrl}/dashboard`);
-  if (!home.ok) {
-    throw new Error(`Home page request failed (${home.status})`);
+  for (const page of ["/dashboard", "/dashboard/explore"]) {
+    const response = await fetch(`${baseUrl}${page}`);
+    if (!response.ok) throw new Error(`Page request failed: ${page} (${response.status})`);
   }
 
   console.log(
