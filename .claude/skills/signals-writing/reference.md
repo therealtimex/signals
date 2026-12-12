@@ -118,7 +118,7 @@ Attach as `metadata.writing.intent` on a composed run. Copy `objective` exactly 
 ## Error-driven retry
 
 Keep IDs and request hashes stable. Correct `details.reason` and `details.path`, rerun measurement,
-verdict, and precheck, then resend the same operation. `unit_blank` names a unit with no text (empty
+verdict, and precheck, then resend the same operation. The skill CLI reports `unit_blank` for a unit with no text (empty
 or whitespace only); only a LinkedIn connection note under a `connect` goal may be one exact empty
 unit. Database-dependent failures such as missing
 targets, voice versions, lineage nodes, or media remain server authority.

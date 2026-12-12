@@ -652,12 +652,8 @@ derived from persisted units; caller-supplied text is ignored.
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.
 For `generationMetadata.kind: "signals-writing"`, `upsert_variant` requires the complete writing
 document and derives the body, audit input hash, verdict, risk tier, approval state, capability,
-and Signals-owned lineage. Every ordered unit needs text: a unit that is empty or only whitespace
-is a `VALIDATION_ERROR` with `details.reason: "unit_blank"` and the unit's path. The one exception is
-a LinkedIn connection request with no note: a `linkedin/direct_message` variant whose
-`metadata.writing.intent.goal.id` is `connect` may have exactly one empty unit (`""`). Variants
-stored with a blank unit before this check stay readable. The legacy `status: "published"`
-shortcut is unavailable to writing variants. `materialize_variant` checks the current spine, audit, approval, target, and ordered
+and Signals-owned lineage. The legacy `status: "published"` shortcut is unavailable to writing
+variants. `materialize_variant` checks the current spine, audit, approval, target, and ordered
 units before even an idempotent return. It can report `AUDIT_STALE`, `AUDIT_BLOCKED`,
 `APPROVAL_REQUIRED`, `CAPABILITY_UNSUPPORTED`, or `TARGET_REQUIRED`.
 

@@ -16,7 +16,7 @@ capability label.
 `linkedin/comment` and `linkedin/direct_message` are assist-only: draft, audit, and propose them
 like a post, but neither has a submit or send adapter. Their limits are 1 250 and 8 000 code units.
 A connection note (`linkedin/direct_message`, intent `goal.id: connect`) with nothing to say is one exact empty unit (`texts: [""]`, `body: ""`):
-measure with `--relationship-goal connect`, audit with no claims (`total: 0`), card `Body  No note`. Other blank units fail `unit_blank`.
+measure with `--relationship-goal connect`, audit with no claims (`total: 0`), card `Body  No note`. The skill CLI flags other blank units with `unit_blank`.
 
 ## Hard constraints
 

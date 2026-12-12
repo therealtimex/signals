@@ -7,7 +7,6 @@ import { resolveTargetById } from "@/lib/db/queries/platform-targets";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { deriveAuditVerdict, deriveRiskTier, validateAuditFindingSemantics } from "@/lib/writing/audit";
 import { getSurfaceCapabilities, isAssistOnlySurface } from "@/lib/writing/capabilities";
-import { disallowedBlankUnitIndex } from "@/lib/writing/connection-note";
 import { isAssistOnlyIntent } from "@/lib/writing/writing-intent";
 import { assertWritingIntentAuthority } from "@/lib/writing/writing-intent-authority";
 import {
@@ -184,10 +183,6 @@ function validateCrossDocuments(input: {
   if (input.writing.spine.id !== spine.id || input.writing.spine.hash !== spine.hash) fail("Variant spine does not match launch", "spine_mismatch", ["metadata", "writing", "spine"]);
   if (!input.writing.surface.startsWith(`${input.writing.platform}/`)) fail("Surface does not match platform", "surface_platform_mismatch");
   if (!exactSurfaceUnits(input.writing.surface, input.writing.units.count)) fail("Surface has invalid ordered units", "thread_units", ["metadata", "writing", "units"]);
-  // A blank unit is a missing draft, not content (#644). The intent was authorized above, so its
-  // goal can make a LinkedIn direct message a connection note, whose empty unit means "no note".
-  const blankUnit = disallowedBlankUnitIndex({ surface: input.writing.surface, relationshipGoal: input.writing.intent?.goal.id, texts: input.writing.units.texts });
-  if (blankUnit >= 0) fail("Every unit needs text; only a LinkedIn connection request may have one empty note", "unit_blank", ["metadata", "writing", "units", "texts", blankUnit]);
   if (input.body !== undefined && input.body !== null && input.body !== input.writing.units.texts[0]) fail("body must equal ordered unit 0", "body_units_mismatch", ["body"]);
   const claimIds = new Set(spine.claims.map((claim) => claim.id));
   const sourceIds = new Set(spine.sources.map((source) => source.id));
