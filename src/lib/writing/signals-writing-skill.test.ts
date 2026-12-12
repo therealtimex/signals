@@ -58,7 +58,7 @@ import { extractTaggedBlocks, FORMULA_ID_RE, parseFrontmatter, RULE_ID_RE } from
 
 type Helper = {
   hardLimit(surface: string): number;
-  measure(surface: string, input: { texts: string[]; media?: { assetIds: string[] } }): { units: { texts: string[]; count: number; chars: number[] }; hard: ReturnType<typeof deriveHard>; violations: { reason: string }[] };
+  measure(surface: string, input: { texts: string[]; media?: { assetIds: string[] }; relationshipGoal?: string }):{ units: { texts: string[]; count: number; chars: number[] }; hard: ReturnType<typeof deriveHard>; violations: { reason: string }[] };
   deriveVerdict(audit: Record<string, unknown>, spine: Record<string, unknown>): string;
   precheck(variant: Record<string, unknown>, spine: Record<string, unknown>, launch?: Record<string, unknown>): { ok: boolean; problems: { reason: string }[] };
 };
@@ -472,6 +472,41 @@ describe("signals-writing skill package", () => {
       personality: { bindingId: "pb_binding1" },
     });
     expect(helper.precheck(auditPersonality, spine, launch).problems.map((problem) => problem.reason)).toContain("audit_personality_forbidden");
+  });
+
+  it("refuses a blank unit everywhere except a LinkedIn connection request's empty note (#644)", () => {
+    const reasons = (surface: string, texts: string[], relationshipGoal?: string) =>
+      helper.measure(surface, { texts, ...(relationshipGoal ? { relationshipGoal } : {}) }).violations.map((violation) => violation.reason);
+    // "Connect without a note" is one exact empty unit on linkedin/direct_message under a connect goal.
+    expect(reasons("linkedin/direct_message", [""], "connect")).toEqual([]);
+    expect(reasons("linkedin/direct_message", ["Hi Alex, I'd like to connect about onboarding."], "connect")).toEqual([]);
+    // Whitespace is not "no note", and no unit at all is still not one unit.
+    expect(reasons("linkedin/direct_message", ["   "], "connect")).toEqual(["unit_blank"]);
+    expect(reasons("linkedin/direct_message", [], "connect")).toEqual(["thread_units"]);
+    // Every other surface, and a direct message for any other goal, refuses a blank unit.
+    expect(reasons("linkedin/direct_message", [""])).toEqual(["unit_blank"]);
+    expect(reasons("linkedin/direct_message", [""], "warm_conversation")).toEqual(["unit_blank"]);
+    expect(reasons("x/direct_message", [""], "connect")).toEqual(["unit_blank"]);
+    for (const surface of ["x/post", "x/reply", "linkedin/post", "linkedin/comment", "facebook/post", "facebook/direct_message"]) {
+      expect({ surface, reasons: reasons(surface, [""]) }).toEqual({ surface, reasons: ["unit_blank"] });
+      expect({ surface, reasons: reasons(surface, [" \n\t"]) }).toEqual({ surface, reasons: ["unit_blank"] });
+    }
+    expect(reasons("x/thread", ["First unit.", ""])).toEqual(["unit_blank"]);
+
+    const spine = json<Record<string, unknown>>("spine.json");
+    const launch = json<Record<string, unknown>>("launch-writing.json");
+    const blankReasons = (mutate: (writing: Record<string, unknown>) => void) => {
+      const payload = structuredClone(variantInput(json<VariantFixture>("linkedin-post.variant.json"))) as ReturnType<typeof variantInput>;
+      const writing = payload.metadata.writing as unknown as Record<string, unknown>;
+      mutate(writing);
+      payload.body = (writing.units as { texts: string[] }).texts[0];
+      return helper.precheck(payload, spine, launch).problems.map((problem) => problem.reason).filter((reason) => reason === "unit_blank");
+    };
+    const emptyUnits = { texts: [""], count: 1, chars: [0] };
+    const connectIntent = { goal: { kind: "relationship_goal", id: "connect", writingGoal: "follows" } };
+    expect(blankReasons((writing) => Object.assign(writing, { units: emptyUnits }))).toEqual(["unit_blank"]);
+    expect(blankReasons((writing) => Object.assign(writing, { surface: "linkedin/direct_message", units: emptyUnits }))).toEqual(["unit_blank"]);
+    expect(blankReasons((writing) => Object.assign(writing, { surface: "linkedin/direct_message", units: emptyUnits, intent: connectIntent }))).toEqual([]);
   });
 
   it("prechecks the objective reference and the ask the way the server does (#549)", async () => {
