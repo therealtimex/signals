@@ -25,11 +25,23 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
     throw new Error("migrateWithForeignKeysOff: could not turn foreign keys off before migrating");
   }
   try {
-    // Read the journal and apply pending SQL under the same writer lock on first boot.
-    sqlite.transaction(() => applyPendingMigrations(sqlite, migrationsFolder)).immediate();
+    const migrations = readMigrationFiles({ migrationsFolder });
+    const hasJournal = sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(MIGRATIONS_TABLE);
+    if (hasJournal && pendingMigrations(sqlite, migrations).length === 0) return;
+    // Another connection may finish the upgrade before this one gets the writer lock.
+    sqlite.transaction(() => applyPendingMigrations(sqlite, migrationsFolder, migrations)).immediate();
   } finally {
     sqlite.pragma("foreign_keys = ON");
   }
+}
+
+type Migrations = ReturnType<typeof readMigrationFiles>;
+
+function pendingMigrations(sqlite: Database.Database, migrations: Migrations) {
+  const last = sqlite
+    .prepare(`SELECT id, hash, created_at FROM "${MIGRATIONS_TABLE}" ORDER BY created_at DESC LIMIT 1`)
+    .get() as { created_at: number | string } | undefined;
+  return migrations.filter((migration) => !last || Number(last.created_at) < migration.folderMillis);
 }
 
 /**
@@ -40,16 +52,12 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
  * (migrate-foreign-keys-off.test.ts compares the two). The check needs queries between
  * migrations, inside the transaction, which drizzle's migrator gives no hook for.
  */
-function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: string): void {
-  const migrations = readMigrationFiles({ migrationsFolder });
+function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: string, migrations: Migrations): void {
   // Byte for byte drizzle's statement: SQLite keeps a table's CREATE text in sqlite_master.
   sqlite.exec(
     `\n\t\t\tCREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (\n\t\t\t\tid SERIAL PRIMARY KEY,\n\t\t\t\thash text NOT NULL,\n\t\t\t\tcreated_at numeric\n\t\t\t)\n\t\t`,
   );
-  const last = sqlite
-    .prepare(`SELECT id, hash, created_at FROM "${MIGRATIONS_TABLE}" ORDER BY created_at DESC LIMIT 1`)
-    .get() as { created_at: number | string } | undefined;
-  const pending = migrations.filter((migration) => !last || Number(last.created_at) < migration.folderMillis);
+  const pending = pendingMigrations(sqlite, migrations);
   if (pending.length === 0) return;
 
   const journal = JSON.parse(readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8")) as {

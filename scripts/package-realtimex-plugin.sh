@@ -120,5 +120,8 @@ rm -f "$OUT"
   zip -rq "$OUT" .
 )
 
+# A detached zip can be valid in either mode. At build time the intended mode is known.
+SIGNALS_PACKAGE_LOCAL_APP="${SIGNALS_PACKAGE_LOCAL_APP:-1}" node "$ROOT/scripts/test-realtimex-plugin-package.mjs" "$OUT"
+
 echo "Wrote ${OUT}"
 echo "Install: realtimex-pp-cli install-plugin <zip>  (or RTX Admin → Plugins → Upload)"

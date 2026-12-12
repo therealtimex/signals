@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SIGNALS_NODE_VERSION } from "./node-runtime-contract.mjs";
 
@@ -29,7 +29,7 @@ const rtxManifest = JSON.parse(
   fs.readFileSync(path.join(root, "rtx-manifest.json"), "utf8")
 );
 
-const listing = execSync(`zipinfo -1 "${zipPath}"`, { encoding: "utf8" });
+const listing = execFileSync("zipinfo", ["-1", zipPath], { encoding: "utf8" });
 const entries = listing
   .split("\n")
   .map((line) => line.trim().replace(/\/$/, ""))
@@ -67,19 +67,17 @@ const required = [
   "marketplace/release-manifest.json",
 ];
 
-const manifestRaw = execSync(`unzip -p "${zipPath}" realtimex.plugin.json`, {
+const manifestRaw = execFileSync("unzip", ["-p", zipPath, "realtimex.plugin.json"], {
   encoding: "utf8",
 });
 const manifest = JSON.parse(manifestRaw);
 
-const releaseManifestRaw = execSync(
-  `unzip -p "${zipPath}" marketplace/release-manifest.json`,
+const releaseManifestRaw = execFileSync("unzip", ["-p", zipPath, "marketplace/release-manifest.json"],
   { encoding: "utf8" }
 );
 const releaseManifest = JSON.parse(releaseManifestRaw);
 
-const localAppManifestRaw = execSync(
-  `unzip -p "${zipPath}" marketplace/local-app.manifest.json`,
+const localAppManifestRaw = execFileSync("unzip", ["-p", zipPath, "marketplace/local-app.manifest.json"],
   { encoding: "utf8" }
 );
 const localAppManifest = JSON.parse(localAppManifestRaw);
@@ -165,7 +163,8 @@ if (
 }
 const releaseArtifacts = Object.entries(releaseManifest.artifacts ?? {});
 const managedArtifacts = releaseArtifacts.filter(([target]) => !target.startsWith("win32-"));
-const enabled = (process.env.SIGNALS_PACKAGE_LOCAL_APP || "1") === "1" && managedArtifacts.length > 0;
+const mode = process.env.SIGNALS_PACKAGE_LOCAL_APP;
+const enabled = managedArtifacts.length > 0 && (mode ? mode === "1" : "local_apps" in manifest);
 if (!enabled && ("local_apps" in manifest || "local_apps" in manifest.capabilities)) {
   errors.push("Disabled package must omit both Local App declarations");
 }
@@ -174,14 +173,15 @@ let generated;
 try {
   const staged = path.join(scratch, "plugin.json");
   const release = path.join(scratch, "release.json");
-  fs.writeFileSync(staged, manifestRaw);
+  fs.copyFileSync(path.join(root, "realtimex-plugin/realtimex.plugin.json"), staged);
   fs.writeFileSync(release, releaseManifestRaw);
   execFileSync(process.execPath, [path.join(root, "scripts/stage-local-app.mjs"), staged, release, path.join(root, "realtimex-plugin/marketplace/local-app.manifest.json")]);
   generated = JSON.parse(fs.readFileSync(staged, "utf8"));
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }
-if (enabled && JSON.stringify(manifest.local_apps) !== JSON.stringify(generated.local_apps)) errors.push("Enabled package missing generated Local App");
+if (enabled && (JSON.stringify(manifest.local_apps) !== JSON.stringify(generated.local_apps) ||
+    JSON.stringify(manifest.capabilities?.local_apps) !== JSON.stringify(generated.capabilities?.local_apps))) errors.push("Enabled package missing generated Local App");
 const app = generated.local_apps?.find(entry => entry.key === "signals");
 if (managedArtifacts.length && (!generated.capabilities?.local_apps?.includes("signals") || !app || app.id !== undefined ||
     app.config?.command !== "node" || app.config?.working_dir !== "{artifact_dir}" ||
@@ -265,7 +265,7 @@ if (requireSignature && !entries.includes(signatureEntry)) {
 }
 if (entries.includes(signatureEntry)) {
   const signature = JSON.parse(
-    execSync(`unzip -p "${zipPath}" ${signatureEntry}`, { encoding: "utf8" }),
+    execFileSync("unzip", ["-p", zipPath, signatureEntry], { encoding: "utf8" }),
   );
   const manifestSha256 = createHash("sha256")
     .update(Buffer.from(releaseManifestRaw))
@@ -281,8 +281,7 @@ if (entries.includes(signatureEntry)) {
   }
 }
 
-const skillMd = execSync(
-  `unzip -p "${zipPath}" skills/realtimex-signals/SKILL.md`,
+const skillMd = execFileSync("unzip", ["-p", zipPath, "skills/realtimex-signals/SKILL.md"],
   { encoding: "utf8" }
 );
 if (skillMd.includes(".claude/skills/realtimex-signals")) {
@@ -295,12 +294,10 @@ if (!skillMd.includes("Automated persona callbacks")) {
   errors.push("realtimex-signals SKILL.md missing persona callback CLI guidance");
 }
 
-const workspaceAgentsMd = execSync(
-  `unzip -p "${zipPath}" templates/signals/AGENTS.md`,
+const workspaceAgentsMd = execFileSync("unzip", ["-p", zipPath, "templates/signals/AGENTS.md"],
   { encoding: "utf8" }
 );
-const workspaceHeartbeatMd = execSync(
-  `unzip -p "${zipPath}" templates/signals/HEARTBEAT.md`,
+const workspaceHeartbeatMd = execFileSync("unzip", ["-p", zipPath, "templates/signals/HEARTBEAT.md"],
   { encoding: "utf8" }
 );
 if (!workspaceAgentsMd.includes("run-signals-pp-cli.sh health")) {
@@ -339,8 +336,7 @@ if (bundledNativeCli.length > 0) {
   );
 }
 
-const publishSkillMd = execSync(
-  `unzip -p "${zipPath}" skills/signals-publish/SKILL.md`,
+const publishSkillMd = execFileSync("unzip", ["-p", zipPath, "skills/signals-publish/SKILL.md"],
   { encoding: "utf8" }
 );
 if (publishSkillMd.includes(".claude/skills/signals-publish")) {
@@ -357,7 +353,7 @@ const writingMarkdownEntries = entries.filter(
 );
 const writingMarkdown = new Map();
 for (const entry of writingMarkdownEntries) {
-  const markdown = execSync(`unzip -p "${zipPath}" "${entry}"`, { encoding: "utf8" });
+  const markdown = execFileSync("unzip", ["-p", zipPath, entry], { encoding: "utf8" });
   writingMarkdown.set(entry, markdown);
   if (markdown.includes(".claude/skills/")) errors.push(`${entry} still references .claude/skills paths`);
 }
@@ -395,7 +391,7 @@ if (!fs.existsSync(sourcePublishPath)) {
   const sourceHash = createHash("sha256")
     .update(fs.readFileSync(sourcePublishPath))
     .digest("hex");
-  const zipBytes = execSync(`unzip -p "${zipPath}" ${bundledPublishPath}`, {
+  const zipBytes = execFileSync("unzip", ["-p", zipPath, bundledPublishPath], {
     encoding: "buffer",
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -413,7 +409,7 @@ if (!fs.existsSync(sourceWritingHelperPath)) {
   errors.push(`Source missing for freshness check: ${sourceWritingHelperPath}`);
 } else {
   const sourceHash = createHash("sha256").update(fs.readFileSync(sourceWritingHelperPath)).digest("hex");
-  const zipHash = createHash("sha256").update(execSync(`unzip -p "${zipPath}" ${bundledWritingHelperPath}`, { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 })).digest("hex");
+  const zipHash = createHash("sha256").update(execFileSync("unzip", ["-p", zipPath, bundledWritingHelperPath], { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 })).digest("hex");
   if (sourceHash !== zipHash) errors.push(`Stale bundle: ${bundledWritingHelperPath} sha256 ${zipHash} != source ${sourceHash} (rebuild plugin zip)`);
 }
 

@@ -41,6 +41,11 @@ export function withMigrationBackup(db: Database.Database, folder: string, migra
       }
       const backups = join(dir, "backups");
       mkdirSync(backups, { recursive: true, mode: 0o700 });
+      for (const file of readdirSync(backups)) {
+        if (file.endsWith(".partial") && snapshotPattern.test(file.slice(0, -".partial".length))) {
+          rmSync(join(backups, file));
+        }
+      }
       const name = `pre-migration-${Date.now()}-${target}-${randomUUID()}.db`;
       const dest = join(backups, name);
       const partial = dest + ".partial";
@@ -59,10 +64,10 @@ export function withMigrationBackup(db: Database.Database, folder: string, migra
       } finally {
         rmSync(partial, { force: true });
       }
-      migrate();
       for (const old of readdirSync(backups).filter(file => snapshotPattern.test(file)).sort().slice(0, -3)) {
         rmSync(join(backups, old));
       }
+      migrate();
     }).immediate();
   } finally {
     lock.close();

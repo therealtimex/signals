@@ -189,11 +189,15 @@ let logs = "";
 try {
   mkdirSync(extractDir, { recursive: true });
   execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
-  const blocked = new Set([".exe", ".dll", ".so", ".dylib", ".app", ".deb", ".rpm"]);
+  const blocked = new Set([".so", ".dylib", ".app", ".deb", ".rpm"]);
+  if (process.platform !== "win32") {
+    blocked.add(".exe");
+    blocked.add(".dll");
+  }
   for (const entry of readdirSync(extractDir, { recursive: true, withFileTypes: true })) {
     const relative = path.relative(extractDir, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");
     if (/(?:^|\/)node_modules\/(?:sharp|@img)(?:\/|$)/.test(relative)) throw new Error(`Image optimizer dependency in standalone archive: ${relative}`);
-    if (process.platform !== "win32" && blocked.has(path.extname(entry.name).toLowerCase())) throw new Error(`Host-blocked standalone entry: ${relative}`);
+    if (blocked.has(path.extname(entry.name).toLowerCase())) throw new Error(`Host-blocked standalone entry: ${relative}`);
     if (entry.isSymbolicLink()) throw new Error(`Standalone archive contains a symlink: ${relative}`);
   }
   execFileSync(process.execPath, ["-e", "require('playwright').chromium.executablePath()"], { cwd: extractDir });
