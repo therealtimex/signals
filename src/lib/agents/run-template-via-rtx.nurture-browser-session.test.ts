@@ -26,7 +26,7 @@ vi.mock("@/lib/platforms/platform-target-service", async (importOriginal) => {
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { db } from "@/lib/db/client";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { getWorkflowRun, getWorkflowSteps } from "@/lib/db/queries/workflows";
+import { getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
 import { workflowRuns } from "@/lib/db/schema";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import liveOwnerList from "@/lib/rtx/host-fixtures/list-browser-sessions-owner.live.json";
@@ -201,7 +201,7 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     expect(run.status).toBe("failed");
     expect(JSON.parse(run.result ?? "{}")).toMatchObject({ errorCode: "no_signed_in_session" });
     expect(() => briefOf(runId)).toThrow();
-    expect(getWorkflowSteps(runId).map((step) => step.tool)).toContain("platform_target_preflight");
+    expect(listWorkflowSteps(runId).map((step) => step.tool)).toContain("platform_target_preflight");
     expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledOnce();
     expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledWith(
       expect.objectContaining({ platform: "linkedin", intent: "browse" }),

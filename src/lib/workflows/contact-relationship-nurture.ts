@@ -32,6 +32,12 @@ import {
   readNurtureApprovalGate,
   resolveNurtureApprovalGate,
 } from "@/lib/workflows/nurture-approval-gate";
+import {
+  NO_SIGNED_IN_SESSION_ERROR_CODE,
+  readContactNurtureBrowserTarget,
+  type ContactNurtureBrowserTarget,
+} from "@/lib/workflows/contact-nurture-browser-target";
+import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 
 export const CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME = "Contact Relationship Nurture";
 
@@ -205,6 +211,28 @@ export interface ContactNurtureTargetInfo {
   handle?: string | null;
 }
 
+/**
+ * #645: name the one browser session the run may use. Without it, an agent created its own
+ * isolated session, which was signed out and kept running after the run.
+ */
+function buildContactNurtureBrowserLines(target: ContactNurtureBrowserTarget | null): string[] {
+  const session = target?.sessionName ?? RTX_PUBLISH_SESSION_NAME;
+  const checked = target
+    ? ` Signals checked at dispatch that it is signed in to ${CONTACT_NURTURE_PLATFORM_LABELS[target.platform]}${target.verifiedHandle ? ` as ${target.verifiedHandle}` : ""}.`
+    : " It is the session the operator signed in to in Settings → Platform connections.";
+  return [
+    `    Browser: use only the RealTimeX Browser session \`${session}\` for every page you read.${checked}`,
+    "    Never run `create-browser-session`, `stop-browser-session` or `delete-browser-session`, and never use another session name, even if a skill suggests an isolated session.",
+    `    If \`${session}\` is missing, stopped, or no longer signed in when you browse, read nothing: call complete_workflow_run with status "failed", result.errorCode "${NO_SIGNED_IN_SESSION_ERROR_CODE}" and the reason.`,
+  ];
+}
+
+const CONTACT_NURTURE_PLATFORM_LABELS: Record<ContactNurtureBrowserTarget["platform"], string> = {
+  linkedin: "LinkedIn",
+  x: "X",
+  facebook: "Facebook",
+};
+
 export function buildContactNurtureBriefSection(input: {
   workflowRunId: string;
   config: Record<string, unknown>;
@@ -288,6 +316,7 @@ export function buildContactNurtureBriefSection(input: {
     `N0. Goal filter: ${goalText}. Max targets to inspect: ${nurture.maxTargets}. Max touchpoint proposals: ${nurture.maxActionsPerRun}. Approval gate: ${gate.mode} (${gate.reason}).`,
     `    Acting Profile: ${targetName}. Active Platform: ${resolvedPlatform ?? "unresolved — detect per contact"}.`,
     "    Mandate: assist_only. This workflow drafts, audits, and proposes. It never publishes, comments, replies, sends a message, opens a publish job, or schedules one.",
+    ...buildContactNurtureBrowserLines(readContactNurtureBrowserTarget(input.config)),
     `N1. Query unachieved contacts via query_contacts({ relationshipGoalStatus: "not_started" }) and query_contacts({ relationshipGoalStatus: "in_progress" }).`,
     "N2. For each contact, call get_contact({ contactId }) for recipient context — persona, conversion triggers, tone, platform. This answers \"who is receiving and what is relevant\"; it never answers \"who is speaking\" and never becomes a fact in the artifact.",
     isLinkedIn
