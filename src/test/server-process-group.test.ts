@@ -112,7 +112,7 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
             ? `const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)}) && fs.readFileSync(${JSON.stringify(pidFile)}, "utf8")) { clearInterval(wait); process.exit(0); } }, 50);\n`
             : "setInterval(() => undefined, 1000);\n"),
       ],
-      { stdio: "ignore" },
+      { stdio: ["ignore", "ignore", "ignore", "ipc"] },
     );
     started.push(parent.pid!);
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
@@ -176,6 +176,17 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
       // Also clean a fail-before run, where the exit hook never ran.
       killFixtureGroup();
     }
+  }, 20_000);
+
+  it("stops the server when the runner disconnects from a still-running fork", async () => {
+    const { wrapper, pidFile } = writeTree(true);
+    const { parent: worker } = startParent(wrapper, pidFile, false);
+    const pid = await serverPid(pidFile);
+
+    // Only the runner was signalled. The fork sees its IPC channel close, not a signal.
+    worker.disconnect();
+    expect(await eventually(() => !running(pid), 3_000)).toBe(true);
+    expect(running(worker.pid!)).toBe(true);
   }, 20_000);
 
   it("cleans the wrapper group when a fixture parent is killed before its exit hook", async () => {
