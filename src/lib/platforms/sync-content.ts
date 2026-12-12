@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { contentItems, contentPosts, engagementMetrics } from "@/lib/db/schema";
-import { eq, and } from "drizzle-orm";
+import { contactIdentities, contacts, contentItems, contentPosts, engagementMetrics } from "@/lib/db/schema";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getContentPostByPlatformId } from "@/lib/db/queries/content";
 import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
@@ -47,14 +47,14 @@ export async function syncTweetsFromX(
       const tweets = Array.isArray(res.data) ? res.data : [];
       if (tweets.length === 0) break;
 
+      const expanded = new Map(res.includes?.users?.map(user => [user.username.toLowerCase(), user.id]));
       for (const tweet of tweets) {
         try {
-          const wasAdded = processTweet(tweet, accountId, "authored");
-          if (wasAdded) {
-            result.added++;
-          } else {
-            result.skipped++;
-          }
+          const mentions = tweet.entities?.mentions?.map(mention =>
+            mention.id ?? expanded.get(mention.username?.toLowerCase() ?? "")
+          );
+          const contactId = matchXContact(mentions ?? [], me.id);
+          result[processTweet(tweet, accountId, "authored", contactId)]++;
           result.total++;
         } catch (err) {
           result.errors.push(
@@ -135,12 +135,8 @@ export async function syncMentionsFromX(
 
       for (const mention of mentions) {
         try {
-          const wasAdded = processTweet(mention, accountId, "received");
-          if (wasAdded) {
-            result.added++;
-          } else {
-            result.skipped++;
-          }
+          const contactId = matchXContact([mention.author_id], me.id);
+          result[processTweet(mention, accountId, "received", contactId)]++;
           result.total++;
         } catch (err) {
           result.errors.push(
@@ -186,23 +182,50 @@ export async function syncMentionsFromX(
   return result;
 }
 
-/**
- * Process a single tweet/mention — create content_item + content_post + metrics.
- * Returns true if added, false if skipped (already exists).
- */
+// A content item has one contact slot. Match stable X IDs only and never pick
+// an arbitrary contact when a post mentions several known people.
+function matchXContact(ids: (string | undefined)[], ownerId: string): string | null {
+  const candidates = ids.filter((id): id is string => !!id && id !== ownerId);
+  if (!candidates.length) return null;
+  const matches = db.selectDistinct({ id: contacts.id })
+    .from(contactIdentities)
+    .innerJoin(contacts, eq(contacts.id, contactIdentities.contactId))
+    .where(and(
+      eq(contactIdentities.platform, "x"),
+      eq(contactIdentities.isActive, 1),
+      eq(contacts.isSelf, false),
+      inArray(contactIdentities.platformUserId, candidates),
+    ))
+    .limit(2).all();
+  return matches.length === 1 ? matches[0].id : null;
+}
+
 function processTweet(
   tweet: XTweet,
   accountId: string,
-  origin: "authored" | "received"
-): boolean {
-  // Dedup check: does this tweet already exist?
+  origin: "authored" | "received",
+  contactId: string | null,
+): "added" | "updated" | "skipped" {
   const existingPost = getContentPostByPlatformId(tweet.id, accountId);
-  if (existingPost) return false;
+  if (existingPost) {
+    // Older imports and posts synced before the contact existed can gain a link.
+    if (!contactId) return "skipped";
+    const { changes } = db.update(contentItems)
+      .set({ contactId, updatedAt: Math.floor(Date.now() / 1000) })
+      .where(and(
+        eq(contentItems.id, existingPost.contentItemId),
+        eq(contentItems.platformAccountId, accountId),
+        eq(contentItems.status, "imported"),
+        eq(contentItems.origin, origin),
+        isNull(contentItems.contactId),
+      )).run();
+    return changes ? "updated" : "skipped";
+  }
 
   // Create content item
   const itemData = mapXTweetToContentItem(tweet, accountId, origin);
   const itemId = nanoid();
-  db.insert(contentItems).values({ ...itemData, id: itemId }).run();
+  db.insert(contentItems).values({ ...itemData, id: itemId, contactId }).run();
 
   // Create content post (published instance)
   const postData = mapXTweetToContentPost(tweet, accountId);
@@ -221,5 +244,5 @@ function processTweet(
     })
     .run();
 
-  return true;
+  return "added";
 }

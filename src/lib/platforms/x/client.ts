@@ -39,10 +39,12 @@ export interface XTweet {
     quote_count: number;
   };
   author_id?: string;
+  entities?: { mentions?: { id?: string | null; username?: string | null }[] | null };
 }
 
 export interface XApiResponse<T> {
   data: T;
+  includes?: { users?: Pick<XUser, "id" | "username">[] };
   errors?: XLookupError[];
   meta?: {
     result_count: number;
@@ -318,7 +320,8 @@ export async function getUserTweets(
   opts?: { maxResults?: number; paginationToken?: string }
 ): Promise<XApiResponse<XTweet[]>> {
   const params = new URLSearchParams({
-    "tweet.fields": "created_at,public_metrics,author_id",
+    "tweet.fields": "created_at,public_metrics,author_id,entities",
+    expansions: "entities.mentions.username",
     max_results: String(opts?.maxResults ?? 10),
   });
   if (opts?.paginationToken) params.set("pagination_token", opts.paginationToken);
