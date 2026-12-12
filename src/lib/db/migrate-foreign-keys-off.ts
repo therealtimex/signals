@@ -46,8 +46,8 @@ function pendingMigrations(sqlite: Database.Database, migrations: Migrations) {
 
 /**
  * drizzle's migrator for better-sqlite3 (`SQLiteSyncDialect.migrate`, drizzle-orm 0.45.1) with a
- * check between each migration's statements and its `__drizzle_migrations` row. It reads the
- * folder with drizzle's own `readMigrationFiles` and keeps drizzle's bookkeeping exactly: the same
+ * check between each migration's statements and its `__drizzle_migrations` row. The caller loads the
+ * migrations with drizzle's `readMigrationFiles`. This function keeps the same bookkeeping: the same
  * table, the same "newer than the last created_at" rule, the same row per migration
  * (migrate-foreign-keys-off.test.ts compares the two). The check needs queries between
  * migrations, inside the transaction, which drizzle's migrator gives no hook for.

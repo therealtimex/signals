@@ -34,6 +34,7 @@
     "test:signals-pp-cli": "node scripts/test-signals-pp-cli-binary.mjs && node scripts/test-signals-pp-cli-goproxy.mjs && node scripts/test-signals-pp-cli-import.mjs && node scripts/test-signals-pp-cli-targets.mjs && node scripts/test-signals-pp-cli-launcher.mjs && node scripts/test-signals-pp-cli-npm-package.mjs && node scripts/test-signals-pp-cli-npm-publish.mjs",
     "test:signals-pp-cli-go": "node scripts/test-signals-pp-cli-go-runner.mjs && node scripts/test-signals-pp-cli-go.mjs",
     "test:standalone-artifact": "node scripts/test-standalone-artifact.mjs",
+    "test:plugin-package-output": "bash scripts/test-plugin-package-output.sh",
     "test:plugin-package": "node scripts/test-verify-signals-plugin-provision.mjs && node scripts/test-release-signature.mjs && node scripts/test-realtimex-plugin-package.mjs && node scripts/test-x-compose-text.mjs && node scripts/test-x-publish-agent-browser.mjs",
     "test:provision-verifier": "node scripts/test-verify-signals-plugin-provision.mjs",
     "test:qa-local-app": "node scripts/qa/test-signals-qa-local-app.mjs && node scripts/qa/test-qa-local-app.mjs && node scripts/qa/test-rtxtest-host.mjs",

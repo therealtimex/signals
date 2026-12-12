@@ -6,6 +6,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLUGIN_SRC="${ROOT}/realtimex-plugin"
 STAGING="${ROOT}/dist/realtimex-plugin-staging"
 OUT="${1:-${ROOT}/dist/com.realtimex.signals-plugin.zip}"
+# Resolve the destination from the caller before zip changes into the staging directory.
+OUT_DIR="$(cd -- "$(dirname -- "$OUT")" && pwd)"
+OUT="$OUT_DIR/$(basename -- "$OUT")"
 RELEASE_MANIFEST="${ROOT}/marketplace/release-manifest.json"
 RELEASE_SIGNATURE="${ROOT}/marketplace/release-manifest.sig.json"
 
