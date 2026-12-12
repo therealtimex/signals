@@ -82,6 +82,37 @@ async function check(name, fn) {
   }
 }
 
+await check("comment-separated runtime loaders retain migrated DB setup", async () => {
+  const { dbFreeUnitFiles } = await import("../src/test/db-free-unit-files.ts");
+  const fixture = join(scratch, "comment-separated-loaders");
+  const src = join(fixture, "src");
+  mkdirSync(src, { recursive: true });
+  const control = join(src, "static.test.ts");
+  writeFileSync(control, 'import { join } from "node:path"; export { join };');
+  for (const loader of ["import", "require"]) {
+    for (const [label, gap] of [["block", "/* load at runtime */"], ["line", "// load at runtime\n"]]) {
+      const helper = `${loader}-${label}`;
+      writeFileSync(join(src, `${helper}.ts`),
+        `export const load = (name: string) => ${loader} ${gap} (name);`);
+      writeFileSync(join(src, `${helper}.test.ts`),
+        `import { load } from "./${helper}"; void load("better-sqlite3");`);
+    }
+  }
+  assert.deepEqual(dbFreeUnitFiles(fixture), [control]);
+});
+
+for (const loader of ["cjs", "esm"]) {
+  await check(`DB-free setup rejects SQLite through ${loader}`, async () => {
+    const run = await runVitest(["run", "--config", "scripts/fixtures/db-free/vitest.config.ts"], {
+      HOME: join(scratch, `guard-home-${loader}`),
+      SIGNALS_DATA_DIR: join(scratch, `guard-data-${loader}`),
+      PROBE_LOADER: loader,
+    });
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, /DB-free unit file imported SQLite:/, run.output);
+  });
+}
+
 await check("unit tests refuse SIGNALS_DATA_DIR=~/.signals and write nothing there", async () => {
   for (const [label, preset] of [
     ["expanded", (canonical) => canonical],
