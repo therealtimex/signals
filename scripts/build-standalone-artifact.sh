@@ -98,6 +98,9 @@ if [[ -d "${ROOT}/tools/signals-pp-cli/bin" ]]; then
 fi
 
 find "$STAGING" -type f -name '*.map' -delete
+# Next may copy its optional image optimizer separately from route traces.
+rm -rf "$STAGING/node_modules/sharp" "$STAGING/node_modules/@img"
+node "$ROOT/scripts/materialize-traced-dependencies.mjs" "$STAGING"
 rm -f "${DIST}/${ARTIFACT_NAME}"
 (
   cd "$STAGING"

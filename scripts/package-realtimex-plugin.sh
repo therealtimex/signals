@@ -6,6 +6,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLUGIN_SRC="${ROOT}/realtimex-plugin"
 STAGING="${ROOT}/dist/realtimex-plugin-staging"
 OUT="${1:-${ROOT}/dist/com.realtimex.signals-plugin.zip}"
+# Resolve the destination from the caller before zip changes into the staging directory.
+if [[ "$OUT" != /* ]]; then
+  OUT="$PWD/$OUT"
+fi
 RELEASE_MANIFEST="${ROOT}/marketplace/release-manifest.json"
 RELEASE_SIGNATURE="${ROOT}/marketplace/release-manifest.sig.json"
 
@@ -71,6 +75,9 @@ mkdir -p "$STAGING"
 
 echo "==> Copying plugin manifest, templates, marketplace specs..."
 cp "${PLUGIN_SRC}/realtimex.plugin.json" "$STAGING/"
+if [[ "${SIGNALS_PACKAGE_LOCAL_APP:-1}" == "1" ]]; then
+  node "$ROOT/scripts/stage-local-app.mjs" "$STAGING/realtimex.plugin.json" "$RELEASE_MANIFEST" "$PLUGIN_SRC/marketplace/local-app.manifest.json"
+fi
 cp -R "${PLUGIN_SRC}/templates" "$STAGING/"
 cp -R "${PLUGIN_SRC}/marketplace" "$STAGING/"
 
@@ -116,6 +123,9 @@ rm -f "$OUT"
   cd "$STAGING"
   zip -rq "$OUT" .
 )
+
+# A detached zip can be valid in either mode. At build time the intended mode is known.
+SIGNALS_PACKAGE_LOCAL_APP="${SIGNALS_PACKAGE_LOCAL_APP:-1}" node "$ROOT/scripts/test-realtimex-plugin-package.mjs" "$OUT"
 
 echo "Wrote ${OUT}"
 echo "Install: realtimex-pp-cli install-plugin <zip>  (or RTX Admin → Plugins → Upload)"

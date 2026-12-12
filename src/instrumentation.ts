@@ -1,5 +1,8 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Fail startup if the migration backup or schema upgrade fails. Optional
+    // boot backfills below catch their own errors.
+    await import("@/lib/db/client");
     const { connectCalendarTasks } = await import("@/lib/rtx/calendar-connection");
     await connectCalendarTasks();
     // Run base schema migrations
