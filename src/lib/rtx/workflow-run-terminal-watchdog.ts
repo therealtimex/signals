@@ -446,8 +446,17 @@ function ownedBrowserTeardownForLostNurtureRun(
 ): Promise<BrowserSessionTeardownResult | null> {
   const config = parseWorkflowRunConfig(run.config);
   if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
-  const workspaceSlug = typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug.trim() : "";
-  const threadSlug = typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug.trim() : "";
+  // The same routing the thread inspection above uses: the dispatch lifecycle first, then the
+  // top-level slugs.
+  const lifecycle = readWorkflowTerminalLifecycle(run.config);
+  const workspaceSlug = (
+    lifecycle?.dispatch.routing.workspaceSlug ||
+    (typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug : "")
+  ).trim();
+  const threadSlug = (
+    lifecycle?.dispatch.routing.threadSlug ||
+    (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "")
+  ).trim();
   if (!workspaceSlug || !threadSlug) return Promise.resolve(null);
   // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
   if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);

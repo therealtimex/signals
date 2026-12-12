@@ -25,6 +25,7 @@ import {
   DEFAULT_NURTURE_BROWSER_PLATFORM,
   contactNurtureBrowserFailure,
   isContactNurtureBrowserPlatform,
+  readContactNurturePlatform,
   type ContactNurtureBrowserTarget,
   type ContactNurtureBrowserTargetFailure,
 } from "@/lib/workflows/contact-nurture-browser-target";
@@ -66,9 +67,8 @@ export async function verifyContactNurtureBrowserTarget(
 ): Promise<PreflightResult> {
   const holder = `contact-nurture:${input.workflowRunId}`;
   const targetId = typeof input.config.targetId === "string" ? input.config.targetId.trim() : "";
-  const configuredPlatform = isContactNurtureBrowserPlatform(input.config.targetPlatform)
-    ? input.config.targetPlatform
-    : null;
+  const runPlatform = readContactNurturePlatform(input.config);
+  const configuredPlatform = isContactNurtureBrowserPlatform(runPlatform) ? runPlatform : null;
 
   let expected: { id: string; handle: string | null } | null = null;
   let platform: PlatformTargetPlatform = configuredPlatform ?? DEFAULT_NURTURE_BROWSER_PLATFORM;

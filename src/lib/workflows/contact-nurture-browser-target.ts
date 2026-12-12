@@ -92,6 +92,15 @@ export function contactNurtureBrowserFailure(
   return { ok: false, error: { ...base, message: describeContactNurtureBrowserFailure(base) } };
 }
 
+/**
+ * The run's platform as both the dispatch check and the brief read it: `targetPlatform`, lowercased,
+ * or null when absent. A value the check cannot read (for example `github`) is returned as is; the
+ * brief renders it, and the check falls back to LinkedIn without refusing the run.
+ */
+export function readContactNurturePlatform(config: Record<string, unknown>): string | null {
+  return typeof config.targetPlatform === "string" ? config.targetPlatform.toLowerCase() || null : null;
+}
+
 export function readContactNurtureBrowserTarget(
   config: Record<string, unknown>,
 ): ContactNurtureBrowserTarget | null {
