@@ -71,6 +71,31 @@ describe("verifyContactNurtureBrowserTarget (#645)", () => {
     expect(platformTargetMocks.releasePreparedPlatformTarget).not.toHaveBeenCalled();
   });
 
+  it("checks the platform the brief renders, whatever its case", async () => {
+    platformTargetMocks.prepareCurrentPlatformTarget.mockResolvedValueOnce(prepared("x", "lease-x"));
+
+    const result = await verifyContactNurtureBrowserTarget(
+      { config: { targetPlatform: "X" }, workflowRunId: "run-upper" },
+      env,
+      fetchImpl,
+    );
+
+    expect(result).toMatchObject({ ok: true, target: { platform: "x" } });
+    expect(platformTargetMocks.prepareCurrentPlatformTarget.mock.calls.map(([input]) => input.platform)).toEqual(["x"]);
+  });
+
+  it("checks LinkedIn, without refusing, when the run's platform is one the check cannot read", async () => {
+    platformTargetMocks.prepareCurrentPlatformTarget.mockResolvedValueOnce(prepared("linkedin", "lease-li"));
+
+    const result = await verifyContactNurtureBrowserTarget(
+      { config: { targetPlatform: "github" }, workflowRunId: "run-github" },
+      env,
+      fetchImpl,
+    );
+
+    expect(result).toMatchObject({ ok: true, target: { platform: "linkedin" } });
+  });
+
   it("fails closed with no_signed_in_session when the check throws something unexpected", async () => {
     platformTargetMocks.prepareCurrentPlatformTarget.mockRejectedValue(new Error("database is locked"));
 

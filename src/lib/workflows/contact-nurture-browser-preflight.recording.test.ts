@@ -17,6 +17,7 @@ vi.mock("playwright", () => ({ chromium: { connectOverCDP: vi.fn() } }));
 const LOOPBACK_ENV = { RTX_APP_ID: "app-645", SERVER_URL: "http://127.0.0.1:3001" };
 const FEED = "https://www.linkedin.com/feed/";
 const SELF = "https://www.linkedin.com/in/me/";
+const HOME_URLS = [FEED, "https://x.com/home", "https://www.facebook.com/"];
 const ME_CONTROL = ".global-nav__me";
 const ME_LINK = '.global-nav__me a[href*="/in/"]';
 
@@ -82,13 +83,29 @@ function fakeBrowser(tabs: object[], log: Log) {
   }) as never);
 }
 
-/** Recording transport for RealTimeX: answers as a running `signals-publish` with a debug port. */
+/**
+ * Recording transport for RealTimeX. It answers only the three requests the preflight may send, all
+ * about `signals-publish`: register it, list sessions, and start it at a platform home URL. Any other
+ * method, path, session name or URL is logged as a violation and refused.
+ */
 function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => void) {
   return vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    log.push(`rtx ${init?.method ?? "GET"} ${url}${body.url ? ` url=${String(body.url)}` : ""}`);
-    if (url.includes("/cli/start-browser-session")) onStart?.(body);
+    log.push(`rtx ${method} ${url}${body.url ? ` url=${String(body.url)}` : ""}`);
+    const path = url.replace(/^http:\/\/127\.0\.0\.1:3001/, "");
+    const allowed =
+      (method === "POST" && path === "/cli/create-browser-session" && body.sessionName === "signals-publish") ||
+      (method === "GET" && path === "/cli/list-browser-sessions?includeReservedSessions=true") ||
+      (method === "POST" &&
+        path === "/cli/start-browser-session/signals-publish" &&
+        HOME_URLS.includes(String(body.url)));
+    if (!allowed) {
+      log.push(`rtx-violation ${method} ${url} ${init?.body ? String(init.body) : ""}`);
+      return new Response(JSON.stringify({ success: false, error: "not allowed" }), { status: 500 });
+    }
+    if (path === "/cli/start-browser-session/signals-publish") onStart?.(body);
     return new Response(
       JSON.stringify({
         success: true,
@@ -97,6 +114,10 @@ function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => v
       { status: 200, headers: { "content-type": "application/json" } },
     );
   }) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+}
+
+function transportViolations(log: Log) {
+  return log.filter((entry) => entry.startsWith("rtx-violation"));
 }
 
 function pageCalls(log: Log) {
@@ -131,6 +152,7 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     expect(log.filter((entry) => entry.startsWith("cdp "))).toEqual(["cdp http://127.0.0.1:9645"]);
     expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([`page.goto ${FEED}`]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
+    expect(transportViolations(log)).toEqual([]);
   });
 
   it("A2c: on a feed with no handle, only adds the LinkedIn /in/me/ read, and never acts on the page", async () => {
@@ -150,6 +172,9 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
       `page.goto ${SELF}`,
     ]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
+    expect(transportViolations(log)).toEqual([]);
+    // The LinkedIn tab already exists, so RealTimeX is not asked to open one (no A2a).
+    expect(log.some((entry) => entry.includes("/cli/start-browser-session"))).toBe(false);
     // One platform: nothing on X.
     expect(log.some((entry) => entry.includes("x.com"))).toBe(false);
   });
@@ -176,6 +201,7 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     expect(result).toMatchObject({ ok: false, error: { code: "no_signed_in_session", reason: "TARGET_NOT_ACTIVE" } });
     expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([`page.goto ${FEED}`]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
+    expect(transportViolations(log)).toEqual([]);
   });
 
   it("never touches a stored profile's own session when it is not signals-publish", async () => {

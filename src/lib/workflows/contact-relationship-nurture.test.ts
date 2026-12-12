@@ -278,3 +278,46 @@ describe("buildContactNurtureBriefSection", () => {
     expect(brief).toContain("Observe only");
   });
 });
+
+describe("the brief's browser lines agree with the platform the dispatch check read (#645)", () => {
+  const checked = (platform: "linkedin" | "x") => ({
+    nurtureBrowserTarget: {
+      sessionName: "signals-publish",
+      platform,
+      targetId: `target-${platform}`,
+      verifiedHandle: platform === "linkedin" ? "/in/session-owner" : "@session_owner",
+      verifiedAt: 1,
+    },
+  });
+
+  it("says the check covered LinkedIn only when the run names no platform and reaches contacts elsewhere", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-unresolved",
+      config: { ...buildContactNurtureTemplateConfig(), ...checked("linkedin") },
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain("Active Platform: unresolved — detect per contact");
+    expect(brief).toContain(
+      "Signals checked only LinkedIn. Before you read a page on another platform, confirm `signals-publish` is signed in there; if it is not, treat it as not signed in.",
+    );
+  });
+
+  it("adds no caveat when the run's platform is the checked one", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-linkedin",
+      config: { ...buildContactNurtureTemplateConfig(), targetPlatform: "linkedin", ...checked("linkedin") },
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).not.toContain("Signals checked only");
+  });
+
+  it("reads the run's platform the same way as the dispatch check, case included", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-upper-x",
+      config: { ...buildContactNurtureTemplateConfig(), targetPlatform: "X", ...checked("x") },
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain("Active Platform: x.");
+    expect(brief).not.toContain("Signals checked only");
+  });
+});

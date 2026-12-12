@@ -246,6 +246,26 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     expect(rtx.state.stopped).toEqual(["nurture-27"]);
   });
 
+  it("finds the run's thread in the dispatch lifecycle routing when the top-level slugs are absent", async () => {
+    const result = await dispatch("unknown409");
+    const runId = result.workflowRunId!;
+    const config = JSON.parse(getWorkflowRun(runId)!.config ?? "{}") as Record<string, unknown>;
+    const own = { workspaceSlug: config.rtxWorkspaceSlug, threadSlug: config.rtxThreadSlug };
+    expect(own.threadSlug).toBeTruthy();
+    const { rtxWorkspaceSlug: _workspace, rtxThreadSlug: _thread, ...routedOnly } = config;
+    expect(JSON.stringify(routedOnly)).toContain(String(own.threadSlug));
+    db.update(workflowRuns).set({ config: JSON.stringify(routedOnly) }).where(eq(workflowRuns.id, runId)).run();
+    rtx.state.browserSessions = [
+      { sessionName: "nurture-27", status: "running", running: true, owner: { kind: "agent", ...own, live: "active" } },
+    ];
+    backdate(runId, 20);
+
+    const sweep = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    expect(sweep.released).toContain(runId);
+    expect(rtx.state.stopped).toEqual(["nurture-27"]);
+  });
+
   it("skips the lost-run stop entirely when the RealTimeX base is off-host (rule 8 addendum 1)", async () => {
     const result = await dispatch("unknown409");
     const runId = result.workflowRunId!;
