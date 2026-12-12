@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const platformTargetMocks = vi.hoisted(() => ({
-  preparePlatformTarget: vi.fn(),
   prepareCurrentPlatformTarget: vi.fn(),
   releasePreparedPlatformTarget: vi.fn(),
 }));
@@ -32,35 +31,31 @@ function prepared(platform: string, leaseId: string, sessionName = "signals-publ
   };
 }
 
-const env = { RTX_APP_ID: "preflight-app" };
+const env = { RTX_APP_ID: "preflight-app", SERVER_URL: "http://127.0.0.1:3001" };
 const fetchImpl = vi.fn() as unknown as typeof fetch;
 
 describe("verifyContactNurtureBrowserTarget (#645)", () => {
   beforeEach(() => {
-    platformTargetMocks.preparePlatformTarget.mockReset();
     platformTargetMocks.prepareCurrentPlatformTarget.mockReset();
     platformTargetMocks.releasePreparedPlatformTarget.mockReset().mockReturnValue({ released: true });
   });
 
-  it("with no platform named, tries LinkedIn then X and releases the lease it took", async () => {
-    platformTargetMocks.prepareCurrentPlatformTarget
-      .mockRejectedValueOnce(new PlatformTargetError("LOGIN_REQUIRED", "signed out"))
-      .mockResolvedValueOnce(prepared("x", "lease-x"));
+  it("with no platform named, checks LinkedIn only and releases the lease it took", async () => {
+    platformTargetMocks.prepareCurrentPlatformTarget.mockResolvedValueOnce(prepared("linkedin", "lease-li"));
 
     const result = await verifyContactNurtureBrowserTarget({ config: {}, workflowRunId: "run-1" }, env, fetchImpl);
 
     expect(result).toMatchObject({
       ok: true,
-      target: { sessionName: "signals-publish", platform: "x", targetId: "target-x", verifiedHandle: "@x-owner" },
+      target: { sessionName: "signals-publish", platform: "linkedin", targetId: "target-linkedin" },
     });
     expect(platformTargetMocks.prepareCurrentPlatformTarget.mock.calls.map(([input]) => input)).toEqual([
       { platform: "linkedin", intent: "browse", holder: "contact-nurture:run-1" },
-      { platform: "x", intent: "browse", holder: "contact-nurture:run-1" },
     ]);
-    expect(platformTargetMocks.releasePreparedPlatformTarget).toHaveBeenCalledExactlyOnceWith("lease-x");
+    expect(platformTargetMocks.releasePreparedPlatformTarget).toHaveBeenCalledExactlyOnceWith("lease-li");
   });
 
-  it("with neither platform signed in, fails as no_signed_in_session", async () => {
+  it("with LinkedIn signed out, fails as no_signed_in_session without trying X", async () => {
     platformTargetMocks.prepareCurrentPlatformTarget.mockRejectedValue(
       new PlatformTargetError("LOGIN_REQUIRED", "signed out"),
     );
@@ -69,29 +64,24 @@ describe("verifyContactNurtureBrowserTarget (#645)", () => {
 
     expect(result).toMatchObject({
       ok: false,
-      error: { code: "no_signed_in_session", reason: "NO_PLATFORM_SIGNED_IN", sessionName: "signals-publish" },
+      error: { code: "no_signed_in_session", reason: "LOGIN_REQUIRED", platform: "linkedin", sessionName: "signals-publish" },
     });
-    expect(result.ok ? "" : result.error.message).toMatch(/No signed-in LinkedIn or X session/);
+    expect(result.ok ? "" : result.error.message).toMatch(/No signed-in LinkedIn session.*Settings → Platform connections/);
+    expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledOnce();
     expect(platformTargetMocks.releasePreparedPlatformTarget).not.toHaveBeenCalled();
   });
 
-  it("checks a configured acting profile through its own target and releases the lease", async () => {
-    platformTargetMocks.preparePlatformTarget.mockResolvedValue(prepared("linkedin", "lease-profile"));
+  it("fails closed with no_signed_in_session when the check throws something unexpected", async () => {
+    platformTargetMocks.prepareCurrentPlatformTarget.mockRejectedValue(new Error("database is locked"));
 
     const result = await verifyContactNurtureBrowserTarget(
-      { config: { targetId: "target-linkedin", targetPlatform: "x" }, workflowRunId: "run-3" },
+      { config: { targetPlatform: "x" }, workflowRunId: "run-3" },
       env,
       fetchImpl,
     );
 
-    expect(result).toMatchObject({ ok: true, target: { platform: "linkedin", targetId: "target-linkedin" } });
-    expect(platformTargetMocks.preparePlatformTarget).toHaveBeenCalledExactlyOnceWith(
-      { targetId: "target-linkedin", intent: "browse", holder: "contact-nurture:run-3" },
-      env,
-      fetchImpl,
-    );
-    expect(platformTargetMocks.prepareCurrentPlatformTarget).not.toHaveBeenCalled();
-    expect(platformTargetMocks.releasePreparedPlatformTarget).toHaveBeenCalledExactlyOnceWith("lease-profile");
+    expect(result).toMatchObject({ ok: false, error: { code: "no_signed_in_session", reason: "CHECK_FAILED", platform: "x" } });
+    expect(result.ok ? "" : result.error.message).toMatch(/Settings → Platform connections/);
   });
 
   it("says the session is busy, not signed out, when another workflow holds it", async () => {
@@ -106,7 +96,7 @@ describe("verifyContactNurtureBrowserTarget (#645)", () => {
     );
 
     expect(result).toMatchObject({ ok: false, error: { code: "no_signed_in_session", reason: "SESSION_LEASE_HELD" } });
-    expect(result.ok ? "" : result.error.message).toMatch(/in use by another workflow/);
+    expect(result.ok ? "" : result.error.message).toMatch(/in use by another workflow\. Nothing needs changing in Settings/);
     // A named platform is not swapped for another one.
     expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledOnce();
   });

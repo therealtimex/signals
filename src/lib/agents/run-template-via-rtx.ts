@@ -327,8 +327,9 @@ export async function runTemplateViaRtx(
   // A goal-tactic dispatch's record of what a failed run must undo (#623) is server-owned too: only
   // the dispatch writes it, through its typed input, never through caller config.
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
-  // The browser session a nurture run may use is the one Signals checks at dispatch (#645).
-  delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
+  // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
+  // is reserved only for nurture: other templates' configs pass it through unchanged.
+  if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
   if (input.goalTacticDispatch) {
     mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY] = input.goalTacticDispatch;
   }

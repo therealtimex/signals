@@ -13,7 +13,7 @@ import {
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
-import type { EnvLike } from "@/lib/rtx/env";
+import { isLoopbackRtxApiBase, type EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
   stopRunningRtxBrowserSessions,
@@ -449,6 +449,8 @@ function ownedBrowserTeardownForLostNurtureRun(
   const workspaceSlug = typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug.trim() : "";
   const threadSlug = typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug.trim() : "";
   if (!workspaceSlug || !threadSlug) return Promise.resolve(null);
+  // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
+  if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);
   return withRtxDeadline(
     (boundedFetch) =>
       stopRunningRtxBrowserSessions({ ownedByThread: { workspaceSlug, threadSlug } }, env, boundedFetch),

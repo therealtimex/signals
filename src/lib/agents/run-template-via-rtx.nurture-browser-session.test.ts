@@ -1,7 +1,7 @@
 /**
  * #645: a Contact Relationship Nurture run uses the signed-in `signals-publish` browser session,
- * or stops with a clear "no signed-in session" result before it browses; a session the run's own
- * thread starts is stopped when the dispatch watchdog fails the run as lost.
+ * or stops with a clear "no signed-in session" result before it browses; a session an agent started
+ * from the run's thread is stopped when the dispatch watchdog fails the run as lost.
  *
  * Before #645 a nurture dispatch named no browser session at all. A late-started agent created its
  * own isolated session (`nurture-27`), was not signed in, hit the LinkedIn sign-in wall, and that
@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 
 const platformTargetMocks = vi.hoisted(() => ({
-  preparePlatformTarget: vi.fn(),
   prepareCurrentPlatformTarget: vi.fn(),
   releasePreparedPlatformTarget: vi.fn(),
 }));
@@ -154,7 +153,6 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
       config: JSON.stringify(buildContactNurtureTemplateConfig()),
       isSystem: 1,
     }).id;
-    platformTargetMocks.preparePlatformTarget.mockReset();
     platformTargetMocks.prepareCurrentPlatformTarget.mockReset().mockResolvedValue(preparedLinkedIn);
     platformTargetMocks.releasePreparedPlatformTarget.mockReset().mockReturnValue({ released: true });
     vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({
@@ -225,7 +223,7 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     expect(rtx.state.unexpected).toEqual([]);
   });
 
-  it("stops only the sessions the run's own thread created when the watchdog fails it as dispatch_lost", async () => {
+  it("stops only the sessions agents created from the run's thread when the watchdog fails it as dispatch_lost", async () => {
     const result = await dispatch("unknown409");
     expect(result).toMatchObject({ success: true, dispatchState: "uncertain" });
     const runId = result.workflowRunId!;
@@ -246,5 +244,51 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     expect(JSON.parse(getWorkflowRun(runId)!.result ?? "{}")).toMatchObject({ errorCode: "dispatch_lost" });
     // Another thread's running session and signals-publish are kept.
     expect(rtx.state.stopped).toEqual(["nurture-27"]);
+  });
+
+  it("skips the lost-run stop entirely when the RealTimeX base is off-host (rule 8 addendum 1)", async () => {
+    const result = await dispatch("unknown409");
+    const runId = result.workflowRunId!;
+    const config = JSON.parse(getWorkflowRun(runId)!.config ?? "{}") as Record<string, unknown>;
+    rtx.state.browserSessions = [
+      {
+        sessionName: "nurture-27",
+        status: "running",
+        running: true,
+        owner: { kind: "agent", workspaceSlug: config.rtxWorkspaceSlug, threadSlug: config.rtxThreadSlug, live: "active" },
+      },
+    ];
+    backdate(runId, 20);
+    const offHost = { ...env, RTX_API_BASE_URL: "http://10.20.30.40:3996" };
+    vi.mocked(rtx.impl).mockClear();
+
+    await releaseLostWorkflowDispatches(offHost, rtx.impl);
+
+    const browserCalls = vi
+      .mocked(rtx.impl)
+      .mock.calls.map(([input]) => String(input))
+      .filter((url) => /browser-session/.test(url));
+    expect(browserCalls).toEqual([]);
+    expect(rtx.state.stopped).toEqual([]);
+  });
+
+  it("passes nurtureBrowserTarget through unchanged for a template that is not nurture", async () => {
+    const templateId = createTemplate({
+      name: "Generic agent template",
+      templateType: "enrichment",
+      status: "active",
+      config: JSON.stringify({ prompt: "Do the thing." }),
+    }).id;
+    const callerValue = { sessionName: "caller-session", note: "a generic template's own key" };
+
+    const result = await runTemplateViaRtx(
+      { templateId, config: { nurtureBrowserTarget: callerValue }, signalsBaseUrl: "http://127.0.0.1:3099" },
+      env,
+      rtx.impl,
+    );
+
+    const runConfig = JSON.parse(getWorkflowRun(result.workflowRunId!)!.config ?? "{}") as Record<string, unknown>;
+    expect(runConfig.nurtureBrowserTarget).toEqual(callerValue);
+    expect(platformTargetMocks.prepareCurrentPlatformTarget).not.toHaveBeenCalled();
   });
 });

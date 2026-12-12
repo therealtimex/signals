@@ -21,8 +21,11 @@ export const CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY = "nurtureBrowserTarget";
 export const NO_SIGNED_IN_SESSION_ERROR_CODE = "no_signed_in_session";
 export const CONTACT_NURTURE_BROWSER_SETTINGS_PATH = "/dashboard/settings?tab=platforms";
 
-/** Tried in this order when the run names neither a target nor a platform. */
-export const UNRESOLVED_PLATFORM_ORDER: readonly PlatformTargetPlatform[] = ["linkedin", "x"];
+/**
+ * Checked when the run names neither an acting profile nor a platform. One platform only: rule 8
+ * (decision-rule8-645) allows one platform-home navigation per dispatch, so there is no fallback.
+ */
+export const DEFAULT_NURTURE_BROWSER_PLATFORM: PlatformTargetPlatform = "linkedin";
 
 export type ContactNurtureBrowserTarget = {
   sessionName: string;
@@ -35,7 +38,7 @@ export type ContactNurtureBrowserTarget = {
 export type ContactNurtureBrowserTargetFailure = {
   code: typeof NO_SIGNED_IN_SESSION_ERROR_CODE;
   /** The preparation's own reason, e.g. `LOGIN_REQUIRED` or `SESSION_LEASE_HELD`. */
-  reason: PlatformTargetErrorCode | "NO_PLATFORM_SIGNED_IN";
+  reason: PlatformTargetErrorCode | "SESSION_NOT_APPROVED" | "RTX_NOT_LOOPBACK" | "CHECK_FAILED";
   platform: PlatformTargetPlatform | null;
   sessionName: string;
   message: string;
@@ -54,17 +57,23 @@ export function isContactNurtureBrowserPlatform(value: unknown): value is Platfo
 export function describeContactNurtureBrowserFailure(
   failure: Pick<ContactNurtureBrowserTargetFailure, "reason" | "platform" | "sessionName">,
 ): string {
-  const label = failure.platform ? PLATFORM_LABELS[failure.platform] : "LinkedIn or X";
+  const label = PLATFORM_LABELS[failure.platform ?? DEFAULT_NURTURE_BROWSER_PLATFORM];
   const session = failure.sessionName;
   const signIn = `Open Settings → Platform connections, sign in to ${label} in ${session}, then dispatch again.`;
   switch (failure.reason) {
     case "SESSION_LEASE_HELD":
-      return `No signed-in ${label} session could be checked: the ${session} browser session is in use by another workflow. Dispatch again in a minute.`;
+      return `No signed-in ${label} session could be checked: the ${session} browser session is in use by another workflow. Nothing needs changing in Settings; dispatch again in a minute.`;
     case "CONNECTION_UNAVAILABLE":
       return `No signed-in ${label} session could be checked: the RealTimeX Browser session ${session} could not be started. Check Settings → Platform connections, then dispatch again.`;
     case "TARGET_NOT_ACTIVE":
     case "TARGET_ACTIVATION_UNSUPPORTED":
       return `No signed-in ${label} session for the acting profile: ${session} is signed in as a different account or the account could not be read. ${signIn}`;
+    case "SESSION_NOT_APPROVED":
+      return `No signed-in ${label} session for this run: its acting profile is not in ${session}, the only session nurture runs browse in. Choose a ${label} profile from ${session} in Settings → Platform connections, then dispatch again.`;
+    case "RTX_NOT_LOOPBACK":
+      return `No signed-in ${label} session could be checked: Signals checks ${session} only through a RealTimeX on this computer, and the configured RealTimeX address is not local. Start Signals from RealTimeX on this computer, then dispatch again.`;
+    case "CHECK_FAILED":
+      return `No signed-in ${label} session could be checked in ${session}: the check did not finish. Check ${session} in Settings → Platform connections, then dispatch again.`;
     case "TARGET_NOT_FOUND":
     case "TARGET_FORGOTTEN":
     case "TARGET_CAPABILITY_UNSUPPORTED":
