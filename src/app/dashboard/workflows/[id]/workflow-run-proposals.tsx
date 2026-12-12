@@ -15,6 +15,7 @@ import type {
 } from "@/lib/writing/workflow-run-proposals";
 import type { AccountObjective } from "@/lib/writing/account-objective";
 import { RELATIONSHIP_GOAL_LABELS } from "@/lib/relationship-goals";
+import { isConnectionNote } from "@/lib/writing/connection-note";
 import {
   OBJECTIVE_CHANGED_STATUS,
   sourcesChangedAnnouncement,
@@ -153,6 +154,8 @@ function ProposalCard({
 
   const status = proposalStatus(proposal);
   const eligible = isPendingReview(proposal);
+  // A connect goal's note on a LinkedIn DM is a connection request; its empty note means "no note" (#644).
+  const connectionNote = isConnectionNote({ surface: proposal.surface, relationshipGoal: proposal.goal?.relationshipGoal });
   return (
     <Card
       className="space-y-4 p-4"
@@ -176,7 +179,9 @@ function ProposalCard({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Badge variant="outline">{surfaceLabel(proposal.surface)}</Badge>
+          <Badge variant="outline">
+            {connectionNote ? "LinkedIn connection request" : surfaceLabel(proposal.surface)}
+          </Badge>
           <Badge variant="secondary">{capabilityLabel(proposal.capability.publish)}</Badge>
           <Badge
             variant={
@@ -195,12 +200,18 @@ function ProposalCard({
 
       {objective && proposal.ask ? <ProposalAsk ask={proposal.ask} objective={objective} /> : null}
 
-      <pre
-        className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-sm"
-        data-testid="proposal-body"
-      >
-        {proposal.body}
-      </pre>
+      {connectionNote && proposal.body === "" ? (
+        <p className="rounded-md bg-muted p-3 text-sm italic text-muted-foreground" data-testid="proposal-body">
+          No note
+        </p>
+      ) : (
+        <pre
+          className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-sm"
+          data-testid="proposal-body"
+        >
+          {proposal.body}
+        </pre>
+      )}
 
       <div className="space-y-2 text-xs">
         <p>

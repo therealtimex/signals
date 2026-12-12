@@ -22,6 +22,7 @@ import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { contentItems, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import { setTargetRepresentation } from "@/lib/personality/use-cases";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -74,14 +75,15 @@ let actingTargetId = "";
  */
 async function composedLaunch(
   dispatch: ComposedDispatch,
-  surfaces: readonly ("x/reply" | "x/direct_message")[] = ["x/reply"],
+  surfaces: readonly ("x/reply" | "x/direct_message" | "linkedin/direct_message")[] = ["x/reply"],
+  targetId: string = actingTargetId,
 ): Promise<string> {
   const created = await invokeAgentTool("upsert_launch", {
     ...personalityLaunchPayload({
       name: `Nurture proposals ${dispatch.run.id}`,
-      targetId: actingTargetId,
+      targetId,
       workflowRunId: dispatch.run.id,
-      surfaces: surfaces.map((surface) => ({ platform: "x", surface, targetId: actingTargetId })),
+      surfaces: surfaces.map((surface) => ({ platform: surface.split("/")[0], surface, targetId })),
     }),
     writingScopeToken: dispatch.token,
   }) as { id: string };
@@ -153,14 +155,15 @@ function intentFor(
   dispatch: ComposedDispatch,
   overrides: {
     contactId?: string;
-    relationshipGoal?: "follow_back" | "partnership";
+    relationshipGoal?: "follow_back" | "partnership" | "connect" | "warm_conversation";
     workflowRunId?: string;
     templateId?: string;
-    surface?: "x/reply" | "x/direct_message";
+    surface?: "x/reply" | "x/direct_message" | "linkedin/direct_message";
     targetId?: string | null;
   } = {},
 ): Record<string, unknown> {
   const contactId = overrides.contactId ?? "contact_recipient";
+  const platform = (overrides.surface ?? "x/reply").split("/")[0] as "x" | "linkedin";
   return toWritingIntentRecord({
     ...buildWritingIntentDraft({
       intentId: "wint_nurture1",
@@ -170,14 +173,14 @@ function intentFor(
         templateId: overrides.templateId ?? dispatch.template.id,
         templateName: "Contact Relationship Nurture",
       },
-      recipient: { kind: "contact", contactId, platform: "x" },
+      recipient: { kind: "contact", contactId, platform },
       goal: {
         relationshipGoal: overrides.relationshipGoal ?? "follow_back",
         writingGoal: "follows",
       },
       // The intent's acting target must equal the variant's; a mismatch is rejected.
       target: {
-        platform: "x",
+        platform,
         targetId: "targetId" in overrides ? overrides.targetId! : actingTargetId,
       },
       surface: overrides.surface ?? "x/reply",
@@ -195,7 +198,7 @@ function propose(
     intent?: Record<string, unknown>;
     id?: string;
     targetId?: string | null;
-    surface?: "x/reply" | "x/post";
+    surface?: "x/reply" | "x/post" | "x/direct_message" | "linkedin/direct_message";
     body?: string;
   },
 ) {
@@ -1232,5 +1235,143 @@ describe("objective sources that change after launch (#549, ADR-549-24)", () => 
     const state = JSON.parse(db.select().from(launches).where(eq(launches.id, launchId)).get()!.metadata ?? "{}").writing.objectiveState;
     expect(state.observedSourceHash).not.toBe("forged");
     expect(state.observedSourceHash).toBe(launchCompositionOf(launchId)!.objective && (launchCompositionOf(launchId)!.objective as AccountObjective).sourceHash);
+  });
+});
+
+describe("a LinkedIn connection request with no note (#644)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    resetPersonalityStore();
+    storageDir = mkdtempSync(join(tmpdir(), "signals-writing-intent-"));
+    env.STORAGE_DIR = storageDir;
+    actingTargetId = "";
+  });
+
+  afterEach(() => {
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  /** An active LinkedIn profile represented by the fixture's Personality, like a real acting target. */
+  async function linkedInTarget(fixture: Fixture): Promise<string> {
+    const target = registerPlatformTarget({
+      connectionId: fixture.connection.id,
+      platform: "linkedin",
+      kind: "profile",
+      name: "Personality LinkedIn",
+      handle: "personality-linkedin",
+      capabilities: [],
+      source: "test",
+    });
+    await setTargetRepresentation({
+      targetId: target.id,
+      bindingId: fixture.binding.id,
+      represents: { kind: "self", contactId: fixture.self.id },
+      evidence: { kind: "ui", route: "/settings/personality" },
+    }, fixture.dependencies);
+    return target.id;
+  }
+
+  /** A composed proposal whose audit records what the skill records for it: an empty note cites no claim. */
+  function proposeNote(fixture: Fixture, options: {
+    dispatch: ComposedDispatch;
+    launchId: string;
+    targetId: string;
+    surface: "x/direct_message" | "linkedin/direct_message";
+    relationshipGoal: "connect" | "warm_conversation";
+    body: string;
+  }) {
+    const payload = personalityVariantPayload({
+      launchId: options.launchId,
+      bindingId: fixture.binding.id,
+      targetId: options.targetId,
+      surface: options.surface,
+      body: options.body,
+      voiceProfile: fixture.voiceProfile,
+      workflowRunId: options.dispatch.run.id,
+      intent: intentFor(options.dispatch, {
+        surface: options.surface,
+        relationshipGoal: options.relationshipGoal,
+        targetId: options.targetId,
+      }),
+    });
+    if (!options.body.trim()) {
+      payload.metadata.writing.claimMap = [];
+      payload.metadata.writing.audit.claims = { total: 0, preserved: 0, altered: [], missing: [], invented: [], privateIncluded: [] };
+    }
+    return upsertVariantUseCase(payload, fixture.dependencies);
+  }
+
+  it("proposes, audits, approves and materializes the empty note as one exact empty unit", async () => {
+    const fixture = await newFixture();
+    const targetId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
+    const proposal = await proposeNote(fixture, {
+      dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "",
+    });
+
+    const writing = writingOf(proposal.id) as ReturnType<typeof writingOf> & {
+      units: { texts: string[] };
+      audit: { verdict: string; claims: { total: number } };
+    };
+    expect(writing.units.texts).toEqual([""]);
+    expect(writing.audit).toMatchObject({ verdict: "pass", claims: { total: 0 } });
+    expect(writing.approval).toMatchObject({ state: "pending", policy: "explicit" });
+
+    const card = listWorkflowRunProposals(dispatch.run.id).proposals.find((entry) => entry.variantId === proposal.id);
+    expect(card).toMatchObject({
+      valid: true,
+      surface: "linkedin/direct_message",
+      goal: { relationshipGoal: "connect" },
+      body: "",
+      approval: { state: "pending" },
+    });
+
+    const materialized = await approve(fixture, proposal.id);
+    const item = getContentItem(materialized.contentItemId)!;
+    expect(item).toMatchObject({ contentType: "dm", status: "approved", body: "" });
+    expect(materialized.nextAction).toBe("export");
+    expect(JSON.parse(item.platformData ?? "{}").writing).toMatchObject({
+      units: { texts: [""] },
+      intent: { goal: { id: "connect" } },
+    });
+  });
+
+  it("keeps a non-empty connection note to today's rules", async () => {
+    const fixture = await newFixture();
+    const targetId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
+    const proposal = await proposeNote(fixture, {
+      dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal: "connect",
+      body: "Personality-bound publish proof.",
+    });
+    expect(writingOf(proposal.id)).toMatchObject({ approval: { state: "pending" } });
+  });
+
+  it("stores blank writing units verbatim for existing API callers", async () => {
+    const fixture = await newFixture();
+    const linkedInId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const linkedInLaunch = await composedLaunch(dispatch, ["linkedin/direct_message"], linkedInId);
+    const xLaunch = await composedLaunch(dispatch, ["x/direct_message"]);
+
+    function expectStored(id: string, body: string) {
+      expect(db.select({ body: variants.body }).from(variants).where(eq(variants.id, id)).get()).toEqual({ body });
+      expect(writingOf(id)).toMatchObject({ units: { count: 1, texts: [body], chars: [body.length] } });
+    }
+
+    for (const options of [
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "  " },
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "warm_conversation", body: "" },
+      { launchId: xLaunch, targetId: actingTargetId, surface: "x/direct_message", relationshipGoal: "connect", body: "" },
+    ] as const) {
+      const proposal = await proposeNote(fixture, { dispatch, ...options });
+      expectStored(proposal.id, options.body);
+    }
+    for (const body of ["", "\n\t "]) {
+      const proposal = await propose(fixture, { workflowRunId: plainRun().id, surface: "x/post", body });
+      expectStored(proposal.id, body);
+    }
   });
 });
