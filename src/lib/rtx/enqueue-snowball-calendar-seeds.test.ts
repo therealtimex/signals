@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   enqueueSnowballCalendarSeeds,
   formatSnowballCalendarTitle,
+  snowballDispatchPrompt,
 } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
 import { connectCalendarTasks } from "@/lib/rtx/calendar-connection";
@@ -105,6 +106,20 @@ describe("enqueueSnowballCalendarSeeds", () => {
       admissionState: "pending_review",
       submissionRequestKey: body.requestKey,
     });
+  });
+
+  // #679: "report completed ... with the workflowRunId" made the dispatcher pass
+  // Signals' run id as `--run`, which realtimex-task rejects locally
+  // (RUN_ID_INVALID, not_sent). A Calendar context has no RealTimeX run id, and
+  // RealTimeX binds the run itself when `--run` is omitted.
+  it("tells the dispatcher to report with the webhook_auth commands and no --run", () => {
+    const prompt = snowballDispatchPrompt("http://127.0.0.1:3010");
+    expect(prompt).not.toContain("with the workflowRunId");
+    expect(prompt).toContain("dispatchState=accepted");
+    expect(prompt).toContain("run the complete command exactly as webhook_auth gives it");
+    expect(prompt).toContain("For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message.");
+    expect(prompt).toContain("Do not add --run");
+    expect(prompt).toContain("For dispatchState=uncertain keep the task unresolved and reconcile the same request.");
   });
 
   it("canonicalizes source URLs before they enter queue metadata or descriptions", async () => {
