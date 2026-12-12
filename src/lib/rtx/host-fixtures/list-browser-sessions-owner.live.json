@@ -1,5 +1,5 @@
 {
-  "_capture": "realtimex-pp-cli 2.0.101 list-browser-sessions --json against the installed RealTimeX 1.2.329-dev; body is the CLI's results object (success, sessions), the same shape GET /cli/list-browser-sessions answers, 2026-12-12. Trimmed live capture: 7 of 226 sessions, and only sessionName/status/running/owner{kind,workspaceSlug,threadSlug,live}. Session names carrying a person or product name are replaced (nurture-27-<first name> -> nurture-27-contact, an unrelated running task session -> agent-task-running, the app-owned session -> app-owned-session); all other values are as captured.",
+  "_capture": "realtimex-pp-cli 2.0.101 list-browser-sessions --json against the installed RealTimeX 1.2.329-dev; body is the CLI's results object (success, sessions), the same shape GET /cli/list-browser-sessions answers, 2026-12-12. Trimmed live capture: 7 of 226 sessions, and only sessionName/status/running/owner{kind,workspaceSlug,threadSlug,live}. Session names carrying a person or product name are replaced (nurture-27-<first name> -> nurture-27-contact, an unrelated running task session -> agent-task-running, the app-owned session -> app-owned-session); workspace and thread ids are replaced with synthetic UUIDs 00000000-0000-4000-8000-00000000000N (one workspace, four threads), keeping which rows share a workspace or thread; all other values are as captured.",
   "success": true,
   "sessions": [
     {
@@ -19,8 +19,8 @@
       "running": false,
       "owner": {
         "kind": "agent",
-        "workspaceSlug": "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f",
-        "threadSlug": "7cb437bf-6447-4618-b287-80d0d9ef69c4",
+        "workspaceSlug": "00000000-0000-4000-8000-000000000001",
+        "threadSlug": "00000000-0000-4000-8000-000000000002",
         "live": "ended"
       }
     },
@@ -30,8 +30,8 @@
       "running": false,
       "owner": {
         "kind": "agent",
-        "workspaceSlug": "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f",
-        "threadSlug": "36c2c013-dd60-4469-b9e6-891fdb399757",
+        "workspaceSlug": "00000000-0000-4000-8000-000000000001",
+        "threadSlug": "00000000-0000-4000-8000-000000000003",
         "live": "ended"
       }
     },
@@ -41,8 +41,8 @@
       "running": true,
       "owner": {
         "kind": "agent",
-        "workspaceSlug": "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f",
-        "threadSlug": "33c5e80b-a18f-4cf8-83a7-c362364c9a81",
+        "workspaceSlug": "00000000-0000-4000-8000-000000000001",
+        "threadSlug": "00000000-0000-4000-8000-000000000004",
         "live": "ended"
       }
     },
@@ -52,8 +52,8 @@
       "running": false,
       "owner": {
         "kind": "agent",
-        "workspaceSlug": "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f",
-        "threadSlug": "f92fe03b-f604-4a6d-8a9e-fed9f4c79a0e",
+        "workspaceSlug": "00000000-0000-4000-8000-000000000001",
+        "threadSlug": "00000000-0000-4000-8000-000000000005",
         "live": "active"
       }
     },
