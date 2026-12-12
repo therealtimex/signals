@@ -34,8 +34,7 @@ export default defineConfig({
     globalSetup: ["./src/test/test-data-root.ts"],
     setupFiles: [
       "./src/test/setup-env.ts",
-      "./src/test/setup-template-db.ts",
-      "./src/test/setup.ts",
+      "./src/test/setup-file-db.ts",
       "./src/test/setup-event-loop-yield.ts",
     ],
     coverage: {
@@ -54,7 +53,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP, "./src/test/unit-db-global-setup.ts"],
           // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
           // several times that under coverage, which trips Vitest's 5s default on slower runners.
           testTimeout: 20_000,
