@@ -10,8 +10,20 @@ export const DISPATCH_LOST_ERROR_CODE = "dispatch_lost";
 export const DISPATCH_LOST_SUMMARY =
   "dispatch_lost: the research agent never reported back and its terminal is not working on this run. Signals failed the run so the contact can be researched again.";
 
+/** The `dispatch_lost` summary for a scoped run kept live after an uncertain handoff (#581). */
+export const DISPATCH_LOST_SCOPED_SUMMARY =
+  "dispatch_lost: the agent never reported back and its terminal is not working on this run. Signals failed the run and revoked its scope.";
+
 export const TERMINAL_RUN_TIMEOUT_SUMMARY =
   "Workflow timed out waiting for complete_workflow_run. Signals released the linked terminal session.";
+
+/**
+ * Run-config marker (#581): the run holds a writing or Snowball identity scope and was kept live
+ * after an uncertain handoff. The watchdog that fails such a run revokes both scopes, but only while
+ * the dispatch is still recorded as uncertain: a dispatch later recorded as accepted ends as an
+ * accepted run does. Internal (`_`), so it never reaches the brief.
+ */
+export const UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY = "_uncertainDispatchScopeHold";
 
 /**
  * Audit record of a watchdog release that a later `complete_workflow_run` overruled. Nothing reads
@@ -19,7 +31,11 @@ export const TERMINAL_RUN_TIMEOUT_SUMMARY =
  */
 export const WATCHDOG_RELEASE_OVERRULED_RESULT_KEY = "watchdogReleaseOverruled";
 
-const WATCHDOG_SUMMARIES = new Set([DISPATCH_LOST_SUMMARY, TERMINAL_RUN_TIMEOUT_SUMMARY]);
+const WATCHDOG_SUMMARIES = new Set([
+  DISPATCH_LOST_SUMMARY,
+  DISPATCH_LOST_SCOPED_SUMMARY,
+  TERMINAL_RUN_TIMEOUT_SUMMARY,
+]);
 
 function isWatchdogReleased(result: Record<string, unknown>): boolean {
   return (
