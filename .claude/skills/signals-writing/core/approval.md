@@ -11,7 +11,7 @@ Use the `upsert_variant` response plus context, never a model-side risk estimate
 
 ```text
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
-Body     <full text, unit-numbered for threads>
+Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Claims   <preserved>/<total> preserved  ·  altered: <ids or none>  ·  missing: <ids or none>  ·  invented: none
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
@@ -116,7 +116,8 @@ materialized plus handed off; the publish thread owns verify-only/dedicated-sess
 ## Export boundary
 
 For a materialized item whose next action is export, print ordered units in a fenced markdown block
-labeled with platform/surface and content item ID. For an unsupported surface requested explicitly
+labeled with platform/surface and content item ID. For a LinkedIn connection request with an empty
+note, print `LinkedIn connection request: send without a note` instead of an empty block. For an unsupported surface requested explicitly
 as a sketch, create a standalone draft under the capability row, apply the same claim rules, and
 state that it has no writing audit, approval card, or publish path.
 

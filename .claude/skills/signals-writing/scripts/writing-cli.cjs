@@ -35,6 +35,21 @@ function hardLimit(surface) {
   return 5_000;
 }
 
+// Mirrors src/lib/writing/connection-note.ts. A LinkedIn connection request's note is drafted on
+// linkedin/direct_message under a connect goal; its one unit may be exactly empty ("no note").
+// Every other unit needs text.
+const CONNECTION_NOTE_SURFACE = "linkedin/direct_message";
+
+function isEmptyConnectionNote(surface, relationshipGoal, texts) {
+  return surface === CONNECTION_NOTE_SURFACE && relationshipGoal === "connect" &&
+    texts.length === 1 && texts[0] === "";
+}
+
+function blankUnitIndexes(surface, relationshipGoal, texts) {
+  if (isEmptyConnectionNote(surface, relationshipGoal, texts)) return [];
+  return texts.flatMap((text, index) => (String(text).trim() === "" ? [index] : []));
+}
+
 function deriveHard(input) {
   const text = input.units.texts.join("\n");
   return {
@@ -60,6 +75,9 @@ function measure(surface, input) {
     violations.push({ reason: "thread_units" });
   } else if (surface !== "x/thread" && surface !== "threads/thread" && units.count !== 1) {
     violations.push({ reason: "thread_units" });
+  }
+  for (const index of blankUnitIndexes(surface, input?.relationshipGoal, texts)) {
+    violations.push({ reason: "unit_blank", unit: index + 1 });
   }
   return { units, hard, violations };
 }
@@ -170,7 +188,14 @@ function precheck(payload, spinePayload, launchPayload) {
   }
   if (input.body !== writing.units?.texts?.[0]) problem("body_units_mismatch", ["body"]);
 
-  const measured = measure(writing.surface, { texts: writing.units?.texts ?? [], media: writing.media });
+  const measured = measure(writing.surface, {
+    texts: writing.units?.texts ?? [],
+    media: writing.media,
+    relationshipGoal: writing.intent?.goal?.id,
+  });
+  if (measured.violations.some((violation) => violation.reason === "unit_blank")) {
+    problem("unit_blank", ["metadata", "writing", "units", "texts"]);
+  }
   if (writing.units?.count !== measured.units.count ||
       JSON.stringify(writing.units?.chars) !== JSON.stringify(measured.units.chars)) {
     problem("audit_hard_mismatch", ["metadata", "writing", "units"]);
@@ -261,7 +286,7 @@ function options(args, name) {
 function usage() {
   return [
     "writing-cli.cjs id <spn|clm|src|vs|vp>",
-    "writing-cli.cjs measure --surface <surface> (--units <file> | --text <text> [...])",
+    "writing-cli.cjs measure --surface <surface> [--relationship-goal <goal>] (--units <file> | --text <text> [...])",
     "writing-cli.cjs verdict --audit <file> --spine <file>",
     "writing-cli.cjs precheck --variant <file> --spine <file> [--launch <file>]",
   ].join("\n");
@@ -282,6 +307,8 @@ function main(argv) {
     if (!surface) throw new Error("--surface is required");
     const unitsFile = option(args, "--units");
     const source = unitsFile ? readJson(unitsFile) : { texts: options(args, "--text") };
+    const relationshipGoal = option(args, "--relationship-goal");
+    if (relationshipGoal) source.relationshipGoal = relationshipGoal;
     process.stdout.write(`${JSON.stringify(measure(surface, source))}\n`);
     return 0;
   }

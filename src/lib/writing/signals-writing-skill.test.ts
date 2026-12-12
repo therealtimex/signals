@@ -389,6 +389,7 @@ describe("signals-writing skill package", () => {
       "personality_source_stale", "target_identity_mismatch", "workspace_mismatch",
       "personality_workspace_unavailable", "unclaimed_only",
       "relationship_only", "run_config", "template_config", "objective_source_stale", "none_assumed",
+      "unit_blank",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];
