@@ -35,6 +35,7 @@ import {
   assessTemplateThreadLiveness,
   type TemplateThreadLiveness,
 } from "@/lib/rtx/template-thread-liveness";
+import { UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isRtxEmbedded } from "@/lib/rtx/env";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
@@ -140,9 +141,9 @@ export type RunTemplateViaRtxInput = {
   goalTacticDispatch?: GoalTacticDispatchRecord;
 };
 
-/** What a caller is told when RealTimeX could not confirm a Contact Web Research handoff (#581). */
+/** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
 export const UNCERTAIN_DISPATCH_MESSAGE =
-  "RealTimeX did not confirm the handoff in time, but the research agent may already have it. " +
+  "RealTimeX did not confirm the handoff in time, but the agent may already have it. " +
   "The run stays pending: poll it instead of dispatching again. If the agent never reports back, " +
   "Signals fails the run as dispatch_lost after the liveness window, and a new request is allowed then.";
 
@@ -976,12 +977,20 @@ export async function runTemplateViaRtx(
     // Research, failing the run here sent callers to re-POST while the agent was already working,
     // and stopped the browser session and released the research lease under it. Keep the run live
     // instead: the dispatch-liveness watchdog (#572) fails it as `dispatch_lost` if nothing is
-    // heard within its window, and a completion from the agent settles it normally. Templates the
-    // watchdog does not cover keep failing fast below, since nothing else would bound the hold.
+    // heard within its window, and a completion from the agent settles it normally.
+    //
+    // A run holding a writing or Snowball identity scope (Contact Relationship Nurture and other
+    // composed writing runs, Network Snowball) is kept live the same way, with its scope valid
+    // until the watchdog settles the run: 15 minutes without a heartbeat while the terminal is
+    // idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or a
+    // terminal in the run's thread stays busy (no session is known for an uncertain dispatch, so
+    // the watchdog asks about the thread). When a watchdog fails it, both scopes are revoked (the
+    // scope-hold marker below tells it to). Templates without a scope keep failing fast below.
+    const holdsScope = writingScopeMinted || snowballIdentityScopeMinted;
     if (
       !launch.success &&
       launch.dispatchState === "uncertain" &&
-      isContactWebResearchTemplateConfig(runtimeConfig)
+      (isContactWebResearchTemplateConfig(runtimeConfig) || holdsScope)
     ) {
       // From here the agent may own the run's resources; a bookkeeping failure must not take
       // them away (see the catch block).
@@ -991,9 +1000,14 @@ export async function runTemplateViaRtx(
           dispatchLifecycle,
         { state: "uncertain", error: launch.error },
       );
+      const currentConfig = parseObject(getWorkflowRun(run.id)?.config);
       const updatedRun = updateWorkflowRun(run.id, {
         config: writeWorkflowTerminalLifecycle(
-          getWorkflowRun(run.id)?.config,
+          JSON.stringify(
+            holdsScope
+              ? { ...currentConfig, [UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY]: true }
+              : currentConfig,
+          ),
           uncertainLifecycle,
         ),
       });
