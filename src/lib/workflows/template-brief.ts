@@ -112,7 +112,12 @@ export function getTemplateToolsHint(
   if (config && isNetworkSnowballTemplateConfig(config)) {
     return [...NETWORK_SNOWBALL_TOOLS];
   }
-  const base = TOOLS_BY_TYPE[templateType] ?? ["query_contacts", "create_task"];
+  const base = config && isProfilePublishTemplateConfig(config)
+    ? [
+        "list_platform_targets", "query_content", "get_content", "upload_publish_media",
+        "create_publish_draft", "send_content_to_agent", "get_publish_job", "complete_workflow_run",
+      ]
+    : TOOLS_BY_TYPE[templateType] ?? ["query_contacts", "create_task"];
   if (!config || !readWritingIntentComposition(config)) return base;
   return [...new Set([...base, ...WRITING_COMPOSITION_TOOLS])];
 }

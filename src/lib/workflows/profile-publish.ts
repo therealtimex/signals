@@ -180,14 +180,8 @@ export function buildProfilePublishTemplateConfig(): Record<string, unknown> {
 /**
  * Execution contract appended to the launch brief.
  *
- * Every publish action — originals on X/LinkedIn/Facebook and X reposts/quote-posts — goes through
- * the deterministic publish-job lane (`/api/content/send-to-agent`). The signals-publish skill
- * dispatches on job kind and platform.
- *
- * The media hop is spelled out for the same reason. A publish job carries `mediaAssetIds`, not
- * file paths, and no agent-tool uploads a local file — `get_publish_job` resolves an id it does
- * not know to `path: null`, so an agent that skips the upload silently ships a post with no
- * image (src/lib/agent-tools/publish-handlers.ts:116).
+ * B8 governs Profile Publishing drafts. Writing drafts have a separate approval
+ * contract. Exercise any lane changes through sendContentToAgent (#659).
  */
 export function buildProfilePublishBriefSection(input: {
   workflowRunId: string;
@@ -211,10 +205,10 @@ export function buildProfilePublishBriefSection(input: {
     publish.sourceFolderPath
       ? `B3. Scan ${publish.sourceFolderPath} for deeper context: read .md and .txt notes, and attach matching .png/.jpg assets to the post they belong to. Never attach an asset you cannot tie to a specific claim in the draft.`
       : "B3. No source folder configured — draft from the instructions and topics alone, and publish without media unless the operator supplies some.",
-    "B4. Upload every asset you intend to attach before you draft the publish call — a publish job carries media asset ids, not file paths, and there is no agent-tool that uploads one:",
-    `    a. POST ${input.signalsBaseUrl}/api/media as multipart/form-data with file=@<local path>, context=compose, and platformTarget set to the platform you are attaching it to. The 201 response is the created asset; its \`id\` is what goes into mediaAssetIds.`,
+    "B4. Upload each matching local asset with upload_publish_media before drafting the publish call.",
+    `    a. Locally encode the file bytes as standard base64 without line breaks. Send { tool: "upload_publish_media", input: { filename, mimeType, dataBase64, platformTarget } } as JSON to ${input.signalsBaseUrl}/api/agent-tools/invoke. Stream the JSON from a local script or stdin. Keep file bytes out of chat and command arguments.`,
     "    b. platformTarget accepts x, linkedin, or facebook and selects the size and type limits the file is checked against (X: 5 MB, 4 images; LinkedIn/Facebook: 10 MB, up to 9–10 images; JPEG/PNG/GIF/WebP or MP4). Upload the file once per platform you attach it to so each asset is checked against that platform's limits.",
-    "    c. Never invent or reuse an id you did not get back from /api/media — an unknown id resolves to no media and the post ships without the image.",
+    "    c. Use only result.mediaAssetId from a successful upload in mediaAssetIds. Stop on upload errors.",
     publish.topics.length > 0
       ? `B5. Focus topics: ${publish.topics.join(", ")}. Tone: ${tone.label} — ${tone.brief}.`
       : `B5. No focus topics configured — follow the operator instructions. Tone: ${tone.label} — ${tone.brief}.`,
@@ -230,12 +224,12 @@ export function buildProfilePublishBriefSection(input: {
       ? "B8. Approval gate is ON: post every draft in this thread grouped by target profile and wait for explicit confirmation before publishing anything."
       : "B8. Approval gate is OFF: publish the drafts directly, and log each one in this thread as it goes out.",
     "B9. Publish every draft through the deterministic publish-job lane (original posts on any selected platform; X reposts and quote-posts):",
-    `    a. POST ${input.signalsBaseUrl}/api/content with the draft (contentType "post" or "thread", status "draft", origin "authored", direction "outbound").`,
-    `    b. POST ${input.signalsBaseUrl}/api/content/send-to-agent with { contentItemId, targets: [{ targetId }], text, mediaAssetIds, kind, sourcePostUrl? | sourcePostId? }.`,
-    "       - Original posts: omit kind (defaults to \"original\") or set kind: \"original\"; include text and mediaAssetIds from B4.",
-    "       - X reposts: kind: \"repost\" plus sourcePostUrl or sourcePostId for the post to amplify; text may be empty.",
-    "       - X quote-posts: kind: \"quote\" plus sourcePostUrl or sourcePostId and text as your comment.",
-    "       That opens the publish job and hands it to the signals-publish lane. Record the returned jobId here.",
+    `    a. Call create_publish_draft with { workflowRunId: "${input.workflowRunId}", targetId, contentType: "post" or "thread", body, title? }. Put the approved text or thread opener in body. Save result.contentItemId.`,
+    "    b. Call send_content_to_agent once with { contentItemId, targetId, mediaAssetIds?, threadTexts?, kind?, sourcePostUrl? | sourcePostId? }. Use the same target. It sends the saved body.",
+    '       - Original posts: omit kind (defaults to "original") or set kind: "original". Include mediaAssetIds from B4 and, for X threads, ordered continuation posts in threadTexts.',
+    '       - X reposts: kind: "repost" plus sourcePostUrl or sourcePostId for the post to amplify. The draft body may be empty.',
+    '       - X quote-posts: kind: "quote" plus sourcePostUrl or sourcePostId. Use the draft body for your comment.',
+    "       Record result.jobId from the signals-publish lane. Check get_publish_job before reporting a queued job as live.",
     `B10. Attribute every published item to workflow run ${input.workflowRunId} when you create or update content rows, then summarize what went live per profile with links in this thread.`,
   ];
 

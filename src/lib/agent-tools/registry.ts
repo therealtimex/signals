@@ -89,6 +89,14 @@ import {
   updatePublishJobSchema,
 } from "@/lib/agent-tools/publish-handlers";
 import {
+  createPublishDraftSchema,
+  handleCreatePublishDraft,
+  handleSendContentToAgent,
+  handleUploadPublishMedia,
+  sendContentToAgentSchema,
+  uploadPublishMediaSchema,
+} from "@/lib/agent-tools/profile-publish-handlers";
+import {
   approveVoiceProfileSchema,
   getVoiceProfileSchema,
   handleApproveVoiceProfile,
@@ -289,7 +297,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     category: "platforms",
     schema: attestSnowballLinkedInIdentitySchema,
     parameters: zodToParameters(attestSnowballLinkedInIdentitySchema),
-    execute: handleAttestSnowballLinkedInIdentity,
+    execute: (input) => handleAttestSnowballLinkedInIdentity(input),
   },
   list_snowball_candidates: {
     name: "list_snowball_candidates",
@@ -1078,6 +1086,30 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: calibrateSimulationRunSchema,
     parameters: zodToParameters(calibrateSimulationRunSchema),
     execute: handleCalibrateSimulationRun,
+  },
+  upload_publish_media: {
+    name: "upload_publish_media",
+    description: "Upload base64 file bytes as shared compose media for one platform. Returns mediaAssetId.",
+    category: "content",
+    schema: uploadPublishMediaSchema,
+    parameters: zodToParameters(uploadPublishMediaSchema),
+    execute: handleUploadPublishMedia,
+  },
+  create_publish_draft: {
+    name: "create_publish_draft",
+    description: "Save an outbound draft for a selected target in a running Profile Publishing workflow after B8. Returns contentItemId. Writing workflows use create_content_draft.",
+    category: "content",
+    schema: createPublishDraftSchema,
+    parameters: zodToParameters(createPublishDraftSchema),
+    execute: handleCreatePublishDraft,
+  },
+  send_content_to_agent: {
+    name: "send_content_to_agent",
+    description: "Queue one publish job for a saved draft and acting target. Follow Profile Publishing B8 first. Writing items retain their approval gate. Returns jobId.",
+    category: "content",
+    schema: sendContentToAgentSchema,
+    parameters: zodToParameters(sendContentToAgentSchema),
+    execute: handleSendContentToAgent,
   },
   get_publish_job: {
     name: "get_publish_job",

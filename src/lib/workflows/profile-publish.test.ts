@@ -194,39 +194,20 @@ describe("buildProfilePublishBriefSection", () => {
     expect(section).toContain("Punchy Tips");
   });
 
-  it("names the media upload hop that turns a local asset into a mediaAssetId", () => {
+  it("uses the Profile Publishing tools in B4 and B9 after the B8 decision (#659)", () => {
     const section = brief();
-    // A publish job carries ids, not paths, and no agent-tool uploads a file — without this
-    // step the agent has nowhere to get an id and the post ships with no image.
-    expect(section).toContain("http://127.0.0.1:3000/api/media");
-    expect(section).toContain("multipart/form-data");
-    expect(section).toContain("context=compose");
+    expect(section).toContain("http://127.0.0.1:3000/api/agent-tools/invoke");
+    expect(section).toContain("B4. Upload each matching local asset with upload_publish_media");
+    expect(section).toContain("dataBase64");
+    expect(section).toContain("result.mediaAssetId");
     expect(section).toContain("platformTarget accepts x, linkedin, or facebook");
-    expect(section).toContain("kind: \"repost\"");
-    expect(section).not.toContain("Facebook has no upload lane here");
-  });
-
-  it("keeps B9a on the draft route before send-to-agent (#616)", () => {
-    const section = brief();
-    const publishSteps = section.slice(section.indexOf("B9."), section.indexOf("B10."));
-    // create_content_draft adds writing metadata. Sending that item without materialization
-    // refuses originals, reposts and quotes; changing this lane needs a send-to-agent test.
-    expect(publishSteps.split("\n")[1]).toBe(
-      '    a. POST http://127.0.0.1:3000/api/content with the draft (contentType "post" or "thread", status "draft", origin "authored", direction "outbound").',
-    );
-    expect(publishSteps.split("\n")[2]).toContain(
-      "    b. POST http://127.0.0.1:3000/api/content/send-to-agent",
-    );
-    expect(publishSteps).not.toContain("create_content_draft");
-  });
-
-  it("spells out both publishing lanes with the resolved Signals base URL", () => {
-    const section = brief();
-    expect(section).toContain("http://127.0.0.1:3000/api/content/send-to-agent");
+    expect(section).toMatch(/B8\. Approval gate is ON[\s\S]*B9\.[^\n]*\n    a\. Call create_publish_draft[^\n]*\n    b\. Call send_content_to_agent/);
+    expect(section).not.toMatch(/create_content_draft|\/api\/(content|media)/);
+    expect(section).toContain('workflowRunId: "run_7"');
+    expect(section).toContain('kind: "repost"');
+    expect(section).toContain('kind: "quote"');
     expect(section).toContain("signals-publish lane");
-    expect(section).toContain("kind: \"quote\"");
-    expect(section).not.toContain("Drive them yourself");
-    expect(section).toContain("run_7");
+    expect(section).toContain("result.jobId");
   });
 
   it("keeps the run off the patrol lane", () => {

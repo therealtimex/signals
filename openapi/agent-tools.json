@@ -5658,6 +5658,146 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "upload_publish_media"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "filename": {
+                            "type": "string"
+                          },
+                          "mimeType": {
+                            "type": "string"
+                          },
+                          "dataBase64": {
+                            "type": "string",
+                            "description": "Standard base64 bytes without a data URL prefix or line breaks."
+                          },
+                          "platformTarget": {
+                            "type": "string",
+                            "enum": [
+                              "x",
+                              "linkedin",
+                              "facebook"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "filename",
+                          "mimeType",
+                          "dataBase64",
+                          "platformTarget"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "create_publish_draft"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "workflowRunId": {
+                            "type": "string"
+                          },
+                          "targetId": {
+                            "type": "string"
+                          },
+                          "contentType": {
+                            "type": "string",
+                            "enum": [
+                              "post",
+                              "thread"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string",
+                            "description": "Post text or thread opener. May be empty for an X repost."
+                          }
+                        },
+                        "required": [
+                          "workflowRunId",
+                          "targetId",
+                          "contentType",
+                          "body"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "send_content_to_agent"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contentItemId": {
+                            "type": "string"
+                          },
+                          "targetId": {
+                            "type": "string"
+                          },
+                          "threadTexts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "mediaAssetIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "original",
+                              "repost",
+                              "quote"
+                            ]
+                          },
+                          "sourcePostUrl": {
+                            "type": "string"
+                          },
+                          "sourcePostId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "contentItemId",
+                          "targetId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "get_publish_job"
                       },
                       "input": {
@@ -6127,6 +6267,9 @@
                       "record_simulation_results",
                       "complete_simulation_run",
                       "calibrate_simulation_run",
+                      "upload_publish_media",
+                      "create_publish_draft",
+                      "send_content_to_agent",
                       "get_publish_job",
                       "update_publish_job",
                       "complete_publish",
@@ -6283,6 +6426,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 105
+    "toolCount": 108
   }
 }
