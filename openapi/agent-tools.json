@@ -5724,6 +5724,13 @@
                           "body": {
                             "type": "string",
                             "description": "Post text or thread opener. May be empty for an X repost."
+                          },
+                          "threadTexts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Ordered continuation posts. Required only for original X threads."
                           }
                         },
                         "required": [
@@ -5754,12 +5761,6 @@
                           },
                           "targetId": {
                             "type": "string"
-                          },
-                          "threadTexts": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
                           },
                           "mediaAssetIds": {
                             "type": "array",

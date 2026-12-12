@@ -547,8 +547,8 @@ describe("Profile Publishing B4 and B9 through agent-tools (#659)", () => {
     return response.ok ? json.result : json;
   }
 
-  function draft(body = "Hello", contentType = "post") {
-    return tool("create_publish_draft", { workflowRunId, targetId, contentType, body });
+  function draft(body = "Hello") {
+    return tool("create_publish_draft", { workflowRunId, targetId, contentType: "post", body });
   }
 
   it.each(["original", "repost", "quote"])("queues one %s job for the selected profile", async (kind) => {
@@ -573,9 +573,11 @@ describe("Profile Publishing B4 and B9 through agent-tools (#659)", () => {
 
   it("makes the uploaded bytes and ordered X continuation available to the publishing agent", async () => {
     const { mediaAssetId } = await tool("upload_publish_media", upload);
-    const { contentItemId } = await draft("Hook", "thread");
+    const { contentItemId } = await tool("create_publish_draft", {
+      workflowRunId, targetId, contentType: "thread", body: "Hook", threadTexts: ["Part two"],
+    });
     const { jobId } = await tool("send_content_to_agent", {
-      contentItemId, targetId, mediaAssetIds: [mediaAssetId], threadTexts: ["Part two"],
+      contentItemId, targetId, mediaAssetIds: [mediaAssetId],
     });
     const { payload } = await tool("get_publish_job", { jobId });
     expect(payload).toMatchObject({
@@ -584,6 +586,23 @@ describe("Profile Publishing B4 and B9 through agent-tools (#659)", () => {
     expect(readFileSync(payload.media[0].path).toString("base64")).toBe(upload.dataBase64);
     const brief = join(storageDir, "working-data", "signals", "publish-jobs", jobId, "brief.md");
     expect(readFileSync(brief, "utf8")).toContain("http://localhost:4545/api/agent-tools/invoke");
+  });
+
+  it("rejects incomplete threads, continuations on posts and threads outside X", async () => {
+    const thread = { workflowRunId, targetId, contentType: "thread", body: "Hook" };
+    await tool("create_publish_draft", thread, 400);
+    await tool("create_publish_draft", { ...thread, threadTexts: [" "] }, 400);
+    await tool("create_publish_draft", { ...thread, contentType: "post", threadTexts: ["Next"] }, 400);
+    const linkedin = registerPlatformTarget({
+      connectionId: ensureBrowserConnection({ sessionName: "profile-publishing" }).id,
+      platform: "linkedin", kind: "account", name: "LinkedIn",
+      handle: "@example", capabilities: ["publish"], source: "test",
+    });
+    updateWorkflowRun(workflowRunId, {
+      config: JSON.stringify({ ...buildProfilePublishTemplateConfig(), targetIds: [linkedin.id] }),
+    });
+    await tool("create_publish_draft", { ...thread, targetId: linkedin.id, threadTexts: ["Next"] }, 400);
+    expect(db.select().from(contentItems).all()).toHaveLength(0);
   });
 
   it("keeps multipart attachments local and refuses them for public posts", async () => {
@@ -618,6 +637,7 @@ describe("Profile Publishing B4 and B9 through agent-tools (#659)", () => {
 
   it("rejects invalid uploads, missing assets, target substitution and stale runs before dispatch", async () => {
     await tool("upload_publish_media", { ...upload, dataBase64: "!broken" }, 400);
+    await tool("upload_publish_media", { ...upload, filename: "chart.html" }, 400);
     await tool("upload_publish_media", { ...upload, mimeType: "text/plain" }, 400);
     const { contentItemId } = await draft();
     await tool("send_content_to_agent", { contentItemId, targetId, mediaAssetIds: ["missing"] }, 400);

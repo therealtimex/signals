@@ -1,11 +1,12 @@
-import { writeFileSync, mkdirSync } from "fs";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import type { ReadableStream } from "node:stream/web";
 import { extname, join } from "path";
 import { nanoid } from "nanoid";
 import imageSize from "image-size";
 import { createMediaAsset, MEDIA_DIR } from "@/lib/db/queries/media";
 import { isImageType, validateMediaFile } from "@/lib/media/constraints";
 import type { PublishPlatformTarget } from "@/lib/publish/types";
-import { validateAttachmentFile } from "@/lib/media/attachment-constraints";
+import { extensionMatchesMime, validateAttachmentFile } from "@/lib/media/attachment-constraints";
 
 /** Share compose validation and persistence between multipart and agent-tool uploads. */
 export async function storeMediaUpload(
@@ -17,22 +18,19 @@ export async function storeMediaUpload(
     ? validateAttachmentFile(file)
     : validateMediaFile(file, platform);
   if (error) return { error } as const;
+  if (context === "compose" && !extensionMatchesMime(file.name, file.type)) {
+    return { error: "File extension does not match MIME type " + file.type } as const;
+  }
 
   // Generate storage path
   const ext = extname(file.name).toLowerCase() || ".bin";
   const storagePath = `${nanoid()}${ext}`;
 
-  // Ensure media directory exists
-  mkdirSync(MEDIA_DIR, { recursive: true });
-
-  // Write file to disk
-  const buffer = Buffer.from(await file.arrayBuffer());
-  writeFileSync(join(MEDIA_DIR, storagePath), buffer);
-
-  // Extract dimensions for images
+  // Only images need a full buffer for dimension extraction. Stream larger videos.
+  const buffer = isImageType(file.type) ? Buffer.from(await file.arrayBuffer()) : undefined;
   let width: number | undefined;
   let height: number | undefined;
-  if (isImageType(file.type)) {
+  if (buffer) {
     try {
       const dimensions = imageSize(buffer);
       width = dimensions.width;
@@ -42,16 +40,27 @@ export async function storeMediaUpload(
     }
   }
 
-  const asset = createMediaAsset({
-    filename: file.name,
-    storagePath,
-    mimeType: file.type,
-    fileSize: file.size,
-    width: width ?? null,
-    height: height ?? null,
-    origin: "upload",
-    scope: context === "attachment" ? "local_only" : "shared",
-  });
-
-  return { asset } as const;
+  await mkdir(MEDIA_DIR, { recursive: true });
+  const path = join(MEDIA_DIR, storagePath);
+  try {
+    // Node's File stream implements AsyncIterable, omitted by the DOM typings.
+    const data = buffer ?? (file.stream() as ReadableStream<Uint8Array>);
+    await writeFile(path, data, { flag: "wx" });
+    const asset = createMediaAsset({
+      filename: file.name,
+      storagePath,
+      mimeType: file.type,
+      fileSize: file.size,
+      width: width ?? null,
+      height: height ?? null,
+      origin: "upload",
+      scope: context === "attachment" ? "local_only" : "shared",
+    });
+    return { asset } as const;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "EEXIST") {
+      await unlink(path).catch(() => {});
+    }
+    throw cause;
+  }
 }

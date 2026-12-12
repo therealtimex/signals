@@ -180,8 +180,9 @@ export function buildProfilePublishTemplateConfig(): Record<string, unknown> {
 /**
  * Execution contract appended to the launch brief.
  *
- * B8 governs Profile Publishing drafts. Writing drafts have a separate approval
- * contract. Exercise any lane changes through sendContentToAgent (#659).
+ * B8 is intentionally a prompt-level decision (#659). Only the agent sees the
+ * operator's confirmation in the thread. A running workflow is not proof of
+ * approval. Writing drafts retain their separate server-side approval gate.
  */
 export function buildProfilePublishBriefSection(input: {
   workflowRunId: string;
@@ -224,9 +225,9 @@ export function buildProfilePublishBriefSection(input: {
       ? "B8. Approval gate is ON: post every draft in this thread grouped by target profile and wait for explicit confirmation before publishing anything."
       : "B8. Approval gate is OFF: publish the drafts directly, and log each one in this thread as it goes out.",
     "B9. Publish every draft through the deterministic publish-job lane (original posts on any selected platform; X reposts and quote-posts):",
-    `    a. Call create_publish_draft with { workflowRunId: "${input.workflowRunId}", targetId, contentType: "post" or "thread", body, title? }. Put the approved text or thread opener in body. Save result.contentItemId.`,
-    "    b. Call send_content_to_agent once with { contentItemId, targetId, mediaAssetIds?, threadTexts?, kind?, sourcePostUrl? | sourcePostId? }. Use the same target. It sends the saved body.",
-    '       - Original posts: omit kind (defaults to "original") or set kind: "original". Include mediaAssetIds from B4 and, for X threads, ordered continuation posts in threadTexts.',
+    `    a. Call create_publish_draft with { workflowRunId: "${input.workflowRunId}", targetId, contentType: "post" or "thread", body, threadTexts?, title? }. Put the text or thread opener in body. Only original X threads take threadTexts, with at least one ordered continuation. Save result.contentItemId.`,
+    "    b. Call send_content_to_agent once with { contentItemId, targetId, mediaAssetIds?, kind?, sourcePostUrl? | sourcePostId? }. Use the same target. It sends the saved body and any continuations.",
+    '       - Original posts: omit kind (defaults to "original") or set kind: "original". Include mediaAssetIds from B4.',
     '       - X reposts: kind: "repost" plus sourcePostUrl or sourcePostId for the post to amplify. The draft body may be empty.',
     '       - X quote-posts: kind: "quote" plus sourcePostUrl or sourcePostId. Use the draft body for your comment.',
     "       Record result.jobId from the signals-publish lane. Check get_publish_job before reporting a queued job as live.",

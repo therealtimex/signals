@@ -26,18 +26,20 @@ export const uploadPublishMediaSchema = z.object({
   platformTarget: z.enum(PUBLISH_PLATFORM_TARGETS),
 }).strict();
 
+const continuations = z.array(z.string().trim().min(1).max(4000)).min(1).max(24);
+
 export const createPublishDraftSchema = z.object({
   workflowRunId: z.string().min(1),
   targetId: z.string().min(1),
   contentType: z.enum(["post", "thread"]),
   title: z.string().max(300).optional(),
   body: z.string().max(65_536).describe("Post text or thread opener. May be empty for an X repost."),
+  threadTexts: continuations.optional().describe("Ordered continuation posts. Required only for original X threads."),
 }).strict();
 
 export const sendContentToAgentSchema = z.object({
   contentItemId: z.string().min(1),
   targetId: z.string().min(1),
-  threadTexts: z.array(z.string().min(1).max(4000)).max(24).optional(),
   mediaAssetIds: z.array(z.string().min(1)).max(10).optional(),
   kind: z.enum(PUBLISH_JOB_KINDS).optional(),
   sourcePostUrl: z.string().min(1).optional(),
@@ -77,15 +79,21 @@ function profilePlatform(workflowRunId: string, targetId: string) {
 }
 
 export async function handleCreatePublishDraft(input: z.infer<typeof createPublishDraftSchema>) {
-  const { workflowRunId, targetId, contentType, title, body } = input;
+  const { workflowRunId, targetId, contentType, title, body, threadTexts } = input;
   const platformTarget = profilePlatform(workflowRunId, targetId);
+  if (contentType === "thread" && (platformTarget !== "x" || !threadTexts || !body.trim())) {
+    throw new AgentToolError("VALIDATION_ERROR", "A thread requires an X target, an opener and at least one continuation");
+  }
+  if (contentType === "post" && threadTexts) {
+    throw new AgentToolError("VALIDATION_ERROR", "Only threads take continuation posts");
+  }
   // B8 owns approval for these new items. Never rewrite an existing writing artifact.
   const item = createContentItem({
     contentType, title, body, platformTarget,
     status: "draft",
     origin: "authored",
     direction: "outbound",
-    platformData: JSON.stringify({ workflowRunId, targetId }),
+    platformData: JSON.stringify({ workflowRunId, targetId, threadTexts }),
   });
   return { contentItemId: item.id, status: item.status };
 }
@@ -113,6 +121,7 @@ export async function handleSendContentToAgent(
   const { targetId, ...request } = input;
   const item = getContentItem(input.contentItemId);
   if (!item) throw new AgentToolError("NOT_FOUND", "Content item not found");
+  let threadTexts: string[] | undefined;
   if (readContentWritingState(item).kind === "absent") {
     const data = parseTemplateConfig(item.platformData);
     if (typeof data.workflowRunId !== "string" || data.targetId !== targetId
@@ -124,14 +133,20 @@ export async function handleSendContentToAgent(
     if (item.platformTarget !== platform) {
       throw new AgentToolError("VALIDATION_ERROR", "Draft platform does not match the target");
     }
+    if (item.contentType === "thread") {
+      const saved = continuations.safeParse(data.threadTexts);
+      if (!saved.success) throw new AgentToolError("VALIDATION_ERROR", "Missing or invalid thread continuations");
+      threadTexts = saved.data;
+    }
     checkMedia(input.mediaAssetIds ?? [], platform);
-  } else if (input.mediaAssetIds || input.threadTexts) {
-    throw new AgentToolError("VALIDATION_ERROR", "Writing items use the approved media and thread");
+  } else if (input.mediaAssetIds) {
+    throw new AgentToolError("VALIDATION_ERROR", "Writing items use the approved media");
   }
 
   const result = await sendContentToAgent({
     ...request,
     text: item.body ?? "",
+    threadTexts,
     platforms: [],
     targets: [{ targetId }],
     signalsBaseUrl: context?.signalsBaseUrl,
