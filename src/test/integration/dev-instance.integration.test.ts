@@ -7,19 +7,21 @@
  * tests are untouched. The server runs standalone (no RTX_* env), so it cannot reach a RealTimeX
  * host either.
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { killGroupOnExit, spawnInGroup, stopGroup } from "../../../scripts/lib/server-process-group.mjs";
 
 const ROOT = process.cwd();
 const NEXT_BIN = join(ROOT, "node_modules", "next", "dist", "bin", "next");
 const DUE_JOB_ID = "dev-instance-due-job";
 
 let server: ChildProcess | null = null;
+let forgetExitHook: (() => void) | undefined;
 let serverLog = "";
 let baseUrl = "";
 let dataDir = "";
@@ -55,8 +57,8 @@ function devInstanceEnv(port: number): NodeJS.ProcessEnv {
 async function waitForHealth(maxMs = 90_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < maxMs) {
-    if (server?.exitCode !== null) {
-      throw new Error(`Dev instance server exited early (${server?.exitCode}):\n${serverLog}`);
+    if (server && (server.exitCode !== null || server.signalCode !== null)) {
+      throw new Error(`Dev instance server exited early (${server.exitCode ?? server.signalCode}):\n${serverLog}`);
     }
     try {
       const response = await fetch(`${baseUrl}/api/health`);
@@ -106,11 +108,14 @@ describe("Signals Dev instance on the production build (ADR-541-5)", () => {
     mkdirSync(join(dataDir, ".launcher"));
     writeFileSync(join(dataDir, ".launcher", "needs.json"), JSON.stringify({ needs: ["llm.chat", "not.in.manifest"] }));
 
-    server = spawn(process.execPath, [NEXT_BIN, "start", "-p", String(port), "-H", "127.0.0.1"], {
+    // The runner may already have gone away during setup, before we could listen for disconnect.
+    if (process.send && !process.connected) throw new Error("Integration runner disconnected");
+    server = spawnInGroup(process.execPath, [NEXT_BIN, "start", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: ROOT,
       env,
       stdio: "pipe",
     });
+    forgetExitHook = killGroupOnExit(server);
     server.stdout?.on("data", (chunk) => (serverLog += String(chunk)));
     server.stderr?.on("data", (chunk) => (serverLog += String(chunk)));
 
@@ -120,13 +125,8 @@ describe("Signals Dev instance on the production build (ADR-541-5)", () => {
   });
 
   afterAll(async () => {
-    if (server && server.exitCode === null) {
-      const exited = new Promise((resolve) => server?.once("exit", resolve));
-      server.kill("SIGTERM");
-      const timer = setTimeout(() => server?.kill("SIGKILL"), 5_000);
-      await exited;
-      clearTimeout(timer);
-    }
+    if (server) await stopGroup(server);
+    forgetExitHook?.();
     if (dataDir) rmSync(dataDir, { recursive: true, force: true });
   });
 
