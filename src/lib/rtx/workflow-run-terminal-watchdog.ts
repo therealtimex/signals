@@ -434,8 +434,9 @@ export type LostWorkflowDispatchOutcome = {
 };
 
 /**
- * #645: stop the browser sessions a lost nurture run's own thread created, once, bounded like the
- * other RealTimeX calls in this pass. Resolves to null for any other run, or when the run has no
+ * #645: stop the browser sessions an agent created from a lost nurture run's thread, once, bounded
+ * like the other RealTimeX calls in this pass. Nurture runs share their template's thread, so this
+ * can include a session another nurture run's agent made there. Resolves to null for any other run, or when the run has no
  * recorded workspace and thread. Never rejects: the run is already failed.
  */
 function ownedBrowserTeardownForLostNurtureRun(
@@ -540,8 +541,8 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   // Shared browser sessions are deliberately left alone: the research target is the shared,
   // signed-in `signals-publish` session, and a lost dispatch never owned it beyond the lease
   // released here. A nurture run's agent may still have created a session of its own (#645): stop
-  // only the running sessions RealTimeX records as created from this run's own workspace and
-  // thread, never `signals-publish`, and keep any session whose owner is not known.
+  // only the running sessions RealTimeX records as created by an agent from this run's workspace
+  // and thread (nurture runs share one thread, so possibly by an earlier run's agent), never `signals-publish`, and keep any session whose owner is not known.
   const nurtureOwnedBrowserTeardown = ownedBrowserTeardownForLostNurtureRun(run, env, fetchImpl);
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
@@ -576,7 +577,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
       summary,
       terminalSessionTeardown.scheduled ? "Terminal session release scheduled." : "",
       ownedBrowserTeardown && ownedBrowserTeardown.stopped.length > 0
-        ? `Stopped the run's own browser session(s): ${ownedBrowserTeardown.stopped.join(", ")}.`
+        ? `Stopped browser session(s) created from the run's thread: ${ownedBrowserTeardown.stopped.join(", ")}.`
         : "",
       completionThreadMessage.posted ? "Completion summary posted to thread." : "",
     ]
