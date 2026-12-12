@@ -1349,32 +1349,29 @@ describe("a LinkedIn connection request with no note (#644)", () => {
     expect(writingOf(proposal.id)).toMatchObject({ approval: { state: "pending" } });
   });
 
-  it("refuses a blank unit on every other surface and goal", async () => {
+  it("stores blank writing units verbatim for existing API callers", async () => {
     const fixture = await newFixture();
     const linkedInId = await linkedInTarget(fixture);
     const dispatch = composedRun();
     const linkedInLaunch = await composedLaunch(dispatch, ["linkedin/direct_message"], linkedInId);
     const xLaunch = await composedLaunch(dispatch, ["x/direct_message"]);
-    const refused = async (promise: Promise<unknown>) => {
-      await expect(promise).rejects.toMatchObject({ details: { reason: "unit_blank" } });
-    };
 
-    // Whitespace is not "no note".
-    await refused(proposeNote(fixture, {
-      dispatch, launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "  ",
-    }));
-    // An empty direct message for any other goal is a missing draft, not a choice.
-    await refused(proposeNote(fixture, {
-      dispatch, launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "warm_conversation", body: "",
-    }));
-    // A connect goal off LinkedIn has no connection request.
-    await refused(proposeNote(fixture, {
-      dispatch, launchId: xLaunch, targetId: actingTargetId, surface: "x/direct_message", relationshipGoal: "connect", body: "",
-    }));
-    // An ordinary post, outside any composed scope.
-    for (const body of ["", "\n\t "]) {
-      await refused(propose(fixture, { workflowRunId: plainRun().id, surface: "x/post", body }));
+    function expectStored(id: string, body: string) {
+      expect(db.select({ body: variants.body }).from(variants).where(eq(variants.id, id)).get()).toEqual({ body });
+      expect(writingOf(id)).toMatchObject({ units: { count: 1, texts: [body], chars: [body.length] } });
     }
-    expect(db.select().from(variants).all().filter((row) => !(row.body ?? "").trim())).toEqual([]);
+
+    for (const options of [
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "  " },
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "warm_conversation", body: "" },
+      { launchId: xLaunch, targetId: actingTargetId, surface: "x/direct_message", relationshipGoal: "connect", body: "" },
+    ] as const) {
+      const proposal = await proposeNote(fixture, { dispatch, ...options });
+      expectStored(proposal.id, options.body);
+    }
+    for (const body of ["", "\n\t "]) {
+      const proposal = await propose(fixture, { workflowRunId: plainRun().id, surface: "x/post", body });
+      expectStored(proposal.id, body);
+    }
   });
 });
