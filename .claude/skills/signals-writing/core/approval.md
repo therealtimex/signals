@@ -117,8 +117,9 @@ materialized plus handed off; the publish thread owns verify-only/dedicated-sess
 
 For a materialized item whose next action is export, print ordered units in a fenced markdown block
 labeled with platform/surface and content item ID. For a LinkedIn connection request with an empty
-note, print `LinkedIn connection request: send without a note` instead of an empty block. For an unsupported surface requested explicitly
-as a sketch, create a standalone draft under the capability row, apply the same claim rules, and
+note, print `LinkedIn connection request: send without a note` in place of the empty block and label
+that instruction with the platform/surface and content item ID. For an unsupported surface requested
+explicitly as a sketch, create a standalone draft under the capability row, apply the same claim rules, and
 state that it has no writing audit, approval card, or publish path.
 
 After any correction or revocation, render a fresh persisted card. Require a fresh approval
