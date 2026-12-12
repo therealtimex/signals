@@ -210,6 +210,24 @@ describe("signals-writing skill package", () => {
     expect(execFileSync(process.execPath, [path.join(root, "scripts/verify-signals-writing-skill.mjs")], { encoding: "utf8" })).toContain("validation: OK");
   });
 
+  it("measures the shipped LinkedIn no-note example", () => {
+    const instructions = fs.readFileSync(path.join(skillDir, "overlays/linkedin.md"), "utf8");
+    const unitsExample = instructions.match(/`texts:\s*([^\x60]+)`/);
+    const goalOption = instructions.match(/`--relationship-goal (\w+)`/);
+    expect(unitsExample, "documented no-note writing units").toBeTruthy();
+    expect(goalOption?.[1]).toBe("connect");
+
+    const texts: string[] = JSON.parse(unitsExample![1]);
+    const output = execFileSync(process.execPath, [
+      path.join(skillDir, "scripts/writing-cli.cjs"), "measure",
+      "--surface", "linkedin/direct_message", "--relationship-goal", goalOption![1],
+      ...texts.flatMap((text) => ["--text", text]),
+    ], { encoding: "utf8" });
+    expect(JSON.parse(output)).toMatchObject({
+      units: { count: 1, chars: [0] }, violations: [],
+    });
+  });
+
   it("parses namespaced overlay records and the complete formula catalog", () => {
     const expected = { x: 14, linkedin: 23, facebook: 13 };
     const overlaySurfaces = new Set<string>();
