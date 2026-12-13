@@ -1,18 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeFileSync, mkdirSync } from "fs";
-import { extname } from "path";
-import { join } from "path";
-import { nanoid } from "nanoid";
-import imageSize from "image-size";
-import { createMediaAsset, listMediaAssets, MEDIA_DIR } from "@/lib/db/queries/media";
-import { validateMediaFile } from "@/lib/media/constraints";
-import { PUBLISH_PLATFORM_TARGETS } from "@/lib/publish/payload";
-import { validateAttachmentFile } from "@/lib/media/attachment-constraints";
-import { isImageType } from "@/lib/media/constraints";
-
-// Allow up to 20MB uploads (covers all image types in Phase 6A)
-// Next.js App Router handles formData natively — no bodyParser config needed.
-// For very large files, a route segment config `maxDuration` can be set if needed.
+import { listMediaAssets } from "@/lib/db/queries/media";
+import { storeMediaUpload } from "@/lib/media/store-upload";
+import { isPublishPlatformTarget } from "@/lib/publish/payload";
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,68 +18,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid upload context" }, { status: 400 });
     }
 
-    if (
-      platformTarget &&
-      !(PUBLISH_PLATFORM_TARGETS as readonly string[]).includes(platformTarget)
-    ) {
+    const platform = platformTarget || "x";
+    if (!isPublishPlatformTarget(platform)) {
       return NextResponse.json({ error: "Invalid platformTarget" }, { status: 400 });
     }
 
-    let validationError: string | null = null;
-    if (context === "attachment") {
-      validationError = validateAttachmentFile({
-        name: file.name,
-        type: file.type,
-        size: file.size,
-      });
-    } else {
-      const platform =
-        (platformTarget as (typeof PUBLISH_PLATFORM_TARGETS)[number]) || "x";
-      validationError = validateMediaFile(
-        { name: file.name, type: file.type, size: file.size },
-        platform,
-      );
+    const result = await storeMediaUpload(file, context, platform);
+    if (result.error !== undefined) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
     }
-    if (validationError) {
-      return NextResponse.json({ error: validationError }, { status: 400 });
-    }
-
-    // Generate storage path
-    const ext = extname(file.name).toLowerCase() || ".bin";
-    const storagePath = `${nanoid()}${ext}`;
-
-    // Ensure media directory exists
-    mkdirSync(MEDIA_DIR, { recursive: true });
-
-    // Write file to disk
-    const buffer = Buffer.from(await file.arrayBuffer());
-    writeFileSync(join(MEDIA_DIR, storagePath), buffer);
-
-    // Extract dimensions for images
-    let width: number | undefined;
-    let height: number | undefined;
-    if (isImageType(file.type)) {
-      try {
-        const dimensions = imageSize(buffer);
-        width = dimensions.width;
-        height = dimensions.height;
-      } catch {
-        // Non-fatal — dimensions will be null
-      }
-    }
-
-    const asset = createMediaAsset({
-      filename: file.name,
-      storagePath,
-      mimeType: file.type,
-      fileSize: file.size,
-      width: width ?? null,
-      height: height ?? null,
-      origin: "upload",
-      scope: context === "attachment" ? "local_only" : "shared",
-    });
-
-    return NextResponse.json(asset, { status: 201 });
+    return NextResponse.json(result.asset, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }

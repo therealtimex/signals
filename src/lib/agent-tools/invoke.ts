@@ -1,6 +1,6 @@
 import { ContactGoalStatusError } from "@/lib/db/queries/contacts";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
-import { AgentToolError } from "@/lib/agent-tools/types";
+import { AgentToolError, type AgentToolContext } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
 import { getImmutableBirthFieldsError } from "@/lib/api/contact-route-validation";
 
@@ -44,7 +44,7 @@ function hasLegacyErrorResult(result: unknown): result is { error: unknown } {
   );
 }
 
-export async function invokeAgentTool(tool: string, input: unknown) {
+export async function invokeAgentTool(tool: string, input: unknown, context?: AgentToolContext) {
   const definition = AGENT_TOOLS[tool];
   if (!definition) {
     throw new AgentToolError("TOOL_NOT_FOUND", `Unknown tool: ${tool}`);
@@ -67,7 +67,7 @@ export async function invokeAgentTool(tool: string, input: unknown) {
   }
 
   try {
-    const result = await definition.execute(parsed.data);
+    const result = await definition.execute(parsed.data, context);
     if (CONTACT_IMPORT_TOOLS.has(tool) && hasLegacyErrorResult(result)) {
       const message =
         typeof result.error === "string" && result.error.trim()
