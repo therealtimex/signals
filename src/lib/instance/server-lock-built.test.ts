@@ -35,8 +35,8 @@ function start(dataDir: string, port: number, log: string): RunningServer {
     SIGNALS_SCHEDULER_ENABLED: "0", SERVER_LOCK_OPEN_LOG: log, NEXT_TELEMETRY_DISABLED: "1",
   }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let output = "";
-  child.stdout.on("data", chunk => { output += String(chunk); });
-  child.stderr.on("data", chunk => { output += String(chunk); });
+  child.stdout!.on("data", chunk => { output += String(chunk); });
+  child.stderr!.on("data", chunk => { output += String(chunk); });
   const exited = new Promise<number | null>((done, reject) => {
     child.once("close", done);
     child.once("error", reject);
