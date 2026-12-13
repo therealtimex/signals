@@ -97,6 +97,38 @@ const cliPayload = parseCliJson(
 );
 assert.equal(appsFromCliPayload(cliPayload)[0].id, "dev-app-id");
 
+// #706: pin the real managed identity independently of the implementation constant.
+const managedId = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
+const managedRow = {
+  id: managedId,
+  display_name: "Signals",
+  config: {
+    command: "node", args: ["server.js"],
+    working_dir: `/storage/local-apps/${managedId}/current`,
+    env: { SIGNALS_DATA_DIR: "~/.signals" },
+  },
+};
+const managedProblems = (row) => canonicalConfigProblems(row, "/repo/signals", undefined, {
+  marketplaceDeployRoot: "/storage/marketplace-deploy",
+});
+assert.deepEqual(managedProblems(managedRow), []);
+for (const leaf of ["current", "v0.2.38", "v0.2.39-dev.1"]) {
+  assert.deepEqual(managedProblems({ ...managedRow, config: { ...managedRow.config,
+    working_dir: `/storage/local-apps/${managedId}/${leaf}` } }), []);
+}
+for (const working_dir of [
+  `/elsewhere/local-apps/${managedId}/current`,
+  "/storage/local-apps/another-app/current",
+  `/storage/local-apps/${managedId}/current/src`,
+  `/storage/local-apps/${managedId}/vlatest`,
+  "/repo/worktrees/issue-706",
+]) {
+  assert.ok(managedProblems({ ...managedRow, config: { ...managedRow.config, working_dir } }).length);
+}
+assert.ok(managedProblems({ ...managedRow, id: "wrong-id" }).includes("canonical id does not match"));
+assert.ok(managedProblems({ ...managedRow, config: { ...managedRow.config,
+  env: { SIGNALS_DATA_DIR: "/tmp/qa-data" } } }).includes("canonical SIGNALS_DATA_DIR is not ~/.signals"));
+
 const cleanCanonical = {
   id: CANONICAL_SIGNALS_APP_ID,
   display_name: "Signals",
