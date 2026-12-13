@@ -46,7 +46,7 @@ function randomSaltMinutes(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-/** Next calendar start after `lastScheduledAtMs`, never before `nowMs`. */
+/** Next calendar start with a fresh salt margin after now or a future cursor. */
 export function computeNextScheduledAtMs(
   lastScheduledAtMs: number | null,
   nowMs: number,
@@ -55,7 +55,7 @@ export function computeNextScheduledAtMs(
 ): number {
   const cursorMs = lastScheduledAtMs ?? nowMs;
   const delayMinutes = randomSaltMinutes(saltMinMinutes, saltMaxMinutes);
-  return Math.max(nowMs, cursorMs + delayMinutes * 60_000);
+  return Math.max(nowMs, cursorMs) + delayMinutes * 60_000;
 }
 
 /** Unix seconds, matching the rest of the schema's time columns. */
@@ -241,10 +241,24 @@ export function claimSeedWithSchedule(
     if (options.explicitScheduledAtIso) {
       const parsed = new Date(options.explicitScheduledAtIso);
       if (!Number.isNaN(parsed.getTime())) {
-        scheduledAtSec = Math.floor(parsed.getTime() / 1000);
+        // Explicit times share the automatic bound, including spacing after a
+        // live future reservation. Preserve later times at second precision.
+        const nowMs = Date.now();
+        const automaticBoundSec = Math.ceil(
+          computeNextScheduledAtMs(
+            getLatestReservedScheduledAtMs(entry.urlHash, windowMs),
+            nowMs,
+            options.saltMinMinutes,
+            options.saltMaxMinutes,
+          ) / 1000,
+        );
+        scheduledAtSec = Math.max(
+          Math.floor(parsed.getTime() / 1000),
+          automaticBoundSec,
+        );
       } else {
         const nowMs = Date.now();
-        scheduledAtSec = Math.floor(
+        scheduledAtSec = Math.ceil(
           computeNextScheduledAtMs(
             getLatestReservedScheduledAtMs(entry.urlHash, windowMs),
             nowMs,
@@ -255,7 +269,7 @@ export function claimSeedWithSchedule(
       }
     } else {
       const nowMs = Date.now();
-      scheduledAtSec = Math.floor(
+      scheduledAtSec = Math.ceil(
         computeNextScheduledAtMs(
           getLatestReservedScheduledAtMs(entry.urlHash, windowMs),
           nowMs,
