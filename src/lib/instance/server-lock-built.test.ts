@@ -27,7 +27,10 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-function start(dataDir: string, port: number, log: string): RunningServer {
+function start(
+  dataDir: string, port: number, log: string,
+  options: { failMigration?: boolean; calendarPort?: number } = {},
+): RunningServer {
   const env = { ...process.env };
   clearHostEnv(env);
   delete env.VITEST;
@@ -40,6 +43,11 @@ function start(dataDir: string, port: number, log: string): RunningServer {
   ], { env: {
     ...env, SIGNALS_DATA_DIR: dataDir, SIGNALS_INSTANCE: "dev",
     SIGNALS_SCHEDULER_ENABLED: "0", SERVER_LOCK_OPEN_LOG: log, NEXT_TELEMETRY_DISABLED: "1",
+    SERVER_LOCK_TEST_FAIL_MIGRATION: options.failMigration ? "1" : "0",
+    ...(options.calendarPort === undefined ? {} : {
+      REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-unreachable-calendar",
+      REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: `http://127.0.0.1:${options.calendarPort}`,
+    }),
   }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let output = "";
   child.stdout!.on("data", chunk => { output += String(chunk); });
@@ -203,4 +211,41 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     expect(existsSync(opens)).toBe(false);
     expect(existsSync(join(data, "data.db"))).toBe(false);
   }, 30_000);
+
+  it("exits after a migration boot failure and releases the lock for the next healthy start", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-lock-failed-boot-"));
+    roots.push(root);
+    const data = join(root, "data");
+    const opens = join(root, "failed-boot-opens.log");
+    const failed = start(data, await freePort(), opens, { failMigration: true });
+    expect(await exitedWithin(failed), failed.output).toBe(1);
+    expect(failed.output).toContain("Error: injected migration startup failure");
+    expect(failed.output).toMatch(/\n\s+at /);
+    expect(readFileSync(opens, "utf8")).toContain("migration fault injected");
+    expect(readFileSync(join(data, ".server-lock.pid"), "utf8")).toBe(String(failed.child.pid));
+    const lockPath = join(data, ".server-lock.sqlite");
+    const inode = statSync(lockPath).ino;
+    const restarted = start(data, await freePort(), join(root, "recovered-opens.log"));
+    await healthy(restarted);
+    expect(statSync(lockPath).ino).toBe(inode);
+    expect(readFileSync(join(data, ".server-lock.pid"), "utf8")).toBe(String(restarted.child.pid));
+  }, 60_000);
+
+  it("still serves when the Calendar connection cannot reach RealTimeX", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-lock-calendar-down-"));
+    roots.push(root);
+    const calendarPort = await freePort(); // Closed loopback endpoint, never the real host.
+    let port = await freePort();
+    while (port === calendarPort) port = await freePort();
+    const server = start(join(root, "data"), port, join(root, "calendar-down-opens.log"), { calendarPort });
+    await healthy(server);
+    expect(server.child.exitCode).toBe(null);
+    expect(readFileSync(join(root, "calendar-down-opens.log"), "utf8")).toContain("data.db opened");
+    const probe = createServer();
+    await new Promise<void>((done, reject) => {
+      probe.once("error", reject);
+      probe.listen(calendarPort, "127.0.0.1", done);
+    });
+    await new Promise<void>((done, reject) => probe.close(error => error ? reject(error) : done()));
+  }, 60_000);
 });

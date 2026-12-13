@@ -16,6 +16,18 @@ require.cache[entry].exports = new Proxy(Database, {
     if (typeof args[0] === "string" && basename(args[0]) === "data.db") {
       appendFileSync(process.env.SERVER_LOCK_OPEN_LOG, "data.db opened\n");
     }
-    return Reflect.construct(target, args, newTarget);
+    const connection = Reflect.construct(target, args, newTarget);
+    if (typeof args[0] === "string" && basename(args[0]) === "data.db"
+      && process.env.SERVER_LOCK_TEST_FAIL_MIGRATION === "1") {
+      const prepare = connection.prepare;
+      connection.prepare = function (sql, ...params) {
+        if (sql.includes("__drizzle_migrations")) {
+          appendFileSync(process.env.SERVER_LOCK_OPEN_LOG, "migration fault injected\n");
+          throw new Error("injected migration startup failure");
+        }
+        return prepare.call(this, sql, ...params);
+      };
+    }
+    return connection;
   },
 });
