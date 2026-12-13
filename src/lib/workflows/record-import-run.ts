@@ -1,3 +1,7 @@
+import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { db } from "@/lib/db/client";
+import { contacts } from "@/lib/db/schema";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import type { WorkflowRun } from "@/lib/db/types";
@@ -24,6 +28,37 @@ interface RecordImportRunOpts {
   result?: SyncResult;
   /** Present when the import failed before producing a result. */
   error?: string;
+}
+
+export const IMPORT_HISTORY_WARNING = "Some import history could not be saved.";
+
+/** Commit contact provenance only when the corresponding history row exists. */
+export function runContactImport(
+  opts: Omit<RecordImportRunOpts, "id" | "result" | "error">,
+  write: (runId: string) => SyncResult,
+) {
+  return db.transaction((tx) => {
+    const id = nanoid();
+    const result = write(id);
+    const run = tryRecordImportRun({ ...opts, id, result });
+    if (!run) {
+      // Preserve the import source tag. If removing the missing link also fails,
+      // roll back the contact writes instead of leaving dangling IDs.
+      tx.update(contacts).set({ createdWorkflowRunId: null })
+        .where(eq(contacts.createdWorkflowRunId, id)).run();
+    }
+    return { result, run };
+  });
+}
+
+/** Uploads have already written their data or failed validation. Preserve that outcome. */
+export function tryRecordImportRun(opts: RecordImportRunOpts): WorkflowRun | null {
+  try {
+    return recordImportRun(opts);
+  } catch {
+    console.warn(IMPORT_HISTORY_WARNING, opts.importSubType);
+    return null;
+  }
 }
 
 /**
