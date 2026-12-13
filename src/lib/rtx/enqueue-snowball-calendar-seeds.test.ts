@@ -62,6 +62,26 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(db.select().from(snowballCalendarSubmissions).get()?.requestKey).toBe(original?.requestKey);
   });
 
+  it("resends the exact stored body and key after its due time", async () => {
+    const now = 1_700_000_000_400;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const fetchImpl = vi.fn().mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ eventUuid: "evt-retry", admissionState: "pending_review" })));
+    const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" };
+    const seeds = [{ url: "https://x.com/acme/status/123", platform: "x" }];
+    await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl);
+    const original = db.select().from(snowballCalendarSubmissions).get()!;
+    const body = JSON.parse(original.intentJson);
+    clock.mockReturnValue(Math.max(now + 21 * 60_000, Date.parse(body.dueAt) + 60_000));
+    const result = await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0][1].body).toBe(original.intentJson);
+    expect(fetchImpl.mock.calls[1][1].body).toBe(original.intentJson);
+    expect(result.success && result.queued[0]).toMatchObject({ submissionRequestKey: original.requestKey, scheduledAt: body.dueAt });
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+  });
+
   it("posts calendar events with snowball metadata", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
