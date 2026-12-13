@@ -241,6 +241,9 @@ describe("buildSocialPatrolBriefSection", () => {
       config: { ...config, requireApproval: false },
     });
     expect(section).toContain("Approval checkpoint is OFF");
+    expect(section).toContain("X still requires confirmation of each reply");
+    expect(section).toContain('workflowRunId "run_9"');
+    expect(section).not.toContain("publish drafted replies directly");
   });
 
   it("names the fallback scope when no communities are configured", () => {

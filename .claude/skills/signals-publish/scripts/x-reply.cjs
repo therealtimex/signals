@@ -13,7 +13,7 @@
  * Usage:
  *   node scripts/x-reply.cjs --port <cdpPort> --payload <reply.json> [--dry-run]
  *
- * Payload: { "text": "...", "sourcePostUrl": "https://x.com/.../status/..." }
+ * Live payloads require the explicit approval in reference.md.
  */
 "use strict";
 
@@ -28,6 +28,7 @@ const {
   selectComposeContentsEvalJs,
 } = require("./x-compose-text.cjs");
 
+const { localBaseUrl } = require("./publish-job-guard.cjs");
 const SESSION = process.env.SIGNALS_PUBLISH_AB_SESSION || "signals-publish";
 const AB_BIN = process.env.AGENT_BROWSER_BIN || "agent-browser";
 const AB_PREFIX = process.env.AGENT_BROWSER_BIN_ARGS
@@ -83,9 +84,10 @@ function validatePayload(payload) {
   if (!text) {
     throw { message: "payload.text is required and must be non-empty", errorCode: "unknown" };
   }
-  if (!sourcePostUrl) {
+  const source = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/(\d+)\/?(?:[?#].*)?$/i.exec(sourcePostUrl);
+  if (!source || (payload.tweetId != null && source[1] !== payload.tweetId)) {
     throw {
-      message: "payload.sourcePostUrl is required for inline X replies",
+      message: "Expected an X sourcePostUrl matching the reply tweetId",
       errorCode: "unknown",
     };
   }
@@ -439,10 +441,29 @@ function waitForVerifiedReply(expectedText, handle, baseline) {
   };
 }
 
-function main() {
+async function recordReply(input) {
+  const base = localBaseUrl(process.env.SIGNALS_BASE_URL);
+  const response = await fetch(base + "/api/platforms/x/replies", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input), signal: AbortSignal.timeout(15000), redirect: "error",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Signals refused the reply");
+  return result;
+}
+
+async function main() {
   const { port, payload, dryRun } = parseArgs(process.argv);
+  let contentItemId;
+  let confirmed;
   try {
     const { text, sourcePostUrl } = validatePayload(payload);
+    if (!dryRun) {
+      localBaseUrl(process.env.SIGNALS_BASE_URL);
+      if (!payload.approval || !payload.targetId || !payload.tweetId) {
+        throw new Error("Explicit X reply approval, targetId and tweetId required");
+      }
+    }
     connectSession(port);
     requireAb(["open", sourcePostUrl], "open source post");
     sleep(1000);
@@ -475,15 +496,34 @@ function main() {
     }
 
     const submitSelector = waitForReplySubmitSelector(surface);
+    const currentHandle = detectXDisplayHandle();
+    if (!currentHandle || currentHandle !== handle) throw new Error("Acting profile changed");
+    const attempt = await recordReply({
+      action: "begin", browserHandle: handle, text, sourcePostUrl,
+      tweetId: payload.tweetId, targetId: payload.targetId, approval: payload.approval,
+      workflowRunId: payload.workflowRunId, contentItemId: payload.contentItemId, contactId: payload.contactId,
+    });
+    if (!attempt.contentItemId) throw new Error("Missing Signals reply record");
+    contentItemId = attempt.contentItemId;
     requireAb(["click", submitSelector], "submit reply");
     sleep(2000);
     const result = waitForVerifiedReply(text, handle, baseline);
     if (!result.success) {
-      emit(result);
+      emit({ ...result, contentItemId });
       return;
     }
-    emit({ ...result, sourcePostUrl });
+    confirmed = result;
+    const { engagementId } = await recordReply({
+      action: "confirm", contentItemId, platformPostId: result.platformPostId,
+    });
+    if (!engagementId) throw new Error("Missing Signals engagement record");
+    emit({ ...result, sourcePostUrl, contentItemId, engagementId });
   } catch (err) {
+    if (contentItemId) {
+      emit({ ...confirmed, contentItemId, success: false, submitted: true, errorCode: "verify_uncertain",
+        error: (err?.message ?? String(err)) + ". Check the recorded reply. Do not click Reply again." });
+      return;
+    }
     emit({
       success: false,
       error: err?.message ?? String(err),

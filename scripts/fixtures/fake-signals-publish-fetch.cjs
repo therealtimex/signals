@@ -2,7 +2,7 @@
 
 const { readFileSync } = require("node:fs");
 
-global.fetch = async (input) => {
+global.fetch = async (input, init) => {
   const payload = JSON.parse(readFileSync(process.env.FAKE_SIGNALS_PUBLISH_PAYLOAD_FILE, "utf8"));
   const url = new URL(input);
   if (process.env.FAKE_SIGNALS_REQUESTS_FILE) {
@@ -11,6 +11,16 @@ global.fetch = async (input) => {
       process.env.FAKE_SIGNALS_REQUESTS_FILE,
       JSON.stringify({ url: String(input), pathname: url.pathname, time: Date.now() }) + "\n"
     );
+  }
+  if (url.pathname === "/api/platforms/x/replies") {
+    const body = JSON.parse(init.body);
+    if (body.action === "begin" && body.browserHandle === "@smokeuser" && body.approval?.text === payload.text) {
+      return Response.json({ contentItemId: "reply_fixture" });
+    }
+    if (body.action === "confirm" && body.contentItemId === "reply_fixture" && body.platformPostId) {
+      return Response.json({ engagementId: "engagement_fixture" });
+    }
+    return Response.json({ error: "Invalid reply callback" }, { status: 400 });
   }
   const flatPaths = Array.isArray(payload.mediaPaths) ? payload.mediaPaths.flat(Infinity) : [];
   const mediaAssetIds = flatPaths.map((_, index) => `asset_${index}`);

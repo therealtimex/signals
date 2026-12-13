@@ -92,7 +92,14 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
   const workDir = mkdtempSync(join(tmpdir(), "x-reply-adapter-"));
   const payloadPath = join(workDir, "payload.json");
   const stateFile = join(workDir, "fake-ab-state.json");
-  writeFileSync(payloadPath, JSON.stringify(payload));
+  const targetId = "tgt_test_x";
+  const tweetId = "2097877302017130541";
+  writeFileSync(payloadPath, JSON.stringify({
+    tweetId, targetId,
+    approval: { by: "user", at: 123, text: payload.text, tweetId, targetId,
+      evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    ...payload,
+  }));
   const result = spawnSync(
     process.execPath,
     [replyScriptPath, "--port", "9222", "--payload", payloadPath, ...extraArgs],
@@ -105,6 +112,9 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
         AGENT_BROWSER_BIN_ARGS: fakeAb,
         SIGNALS_PUBLISH_AB_SESSION: "fake-session",
         FAKE_AB_STATE_FILE: stateFile,
+        FAKE_SIGNALS_PUBLISH_PAYLOAD_FILE: payloadPath,
+        SIGNALS_BASE_URL: "http://127.0.0.1:3010",
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require ${fakeSignalsFetch}`.trim(),
         ...extraEnv,
       },
     }
@@ -492,6 +502,14 @@ if (
   process.exit(1);
 }
 
+const missingApproval = runXReply({ ...replyPayload, approval: null });
+if (missingApproval.status === 0 || !lastJson(missingApproval.stdout).error.includes("approval")) {
+  throw new Error("Unguarded live reply");
+}
+const wrongSource = runXReply({ ...replyPayload, sourcePostUrl: "https://x.com/i/status/123" });
+if (wrongSource.status === 0 || !lastJson(wrongSource.stdout).error.includes("sourcePostUrl")) {
+  throw new Error("Opened the composer for a different source");
+}
 const replyPublished = runXReply(replyPayload);
 if (replyPublished.status !== 0) {
   console.error("x-reply publish failed:", replyPublished.stdout, replyPublished.stderr);
@@ -499,7 +517,7 @@ if (replyPublished.status !== 0) {
 }
 const replyPublishedJson = lastJson(replyPublished.stdout);
 if (
-  !replyPublishedJson.success ||
+  !replyPublishedJson.success || !replyPublishedJson.engagementId || !replyPublishedJson.contentItemId ||
   replyPublishedJson.kind !== "reply" ||
   !replyPublishedJson.platformPostId ||
   !String(replyPublishedJson.platformUrl || "").includes(`/status/${replyPublishedJson.platformPostId}`) ||

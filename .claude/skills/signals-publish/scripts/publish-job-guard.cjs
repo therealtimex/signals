@@ -147,4 +147,4 @@ async function verifyPublishJob({ payload, platform, baseUrl, fetchImpl = fetch 
   return { jobId, contentItemId, targetId: target.targetId ?? null };
 }
 
-module.exports = { verifyPublishJob };
+module.exports = { localBaseUrl, verifyPublishJob };

@@ -23,6 +23,7 @@ import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { contentItems, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
+import { beginXReply } from "@/lib/platforms/x/replies";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -572,6 +573,37 @@ describe("assist-only writing intent authority", () => {
     expect(db.select().from(contentItems).all().some((item) => item.contentType === "reply")).toBe(false);
   });
 
+  it("permits a standalone audited X reply only against its approved source", async () => {
+    const fixture = await newFixture();
+    const workflowRunId = plainRun().id;
+    const targetId = fixture.target.id;
+    const payload = personalityLaunchPayload({
+      name: "Reply to one post", targetId, workflowRunId,
+      surfaces: [{ platform: "x", surface: "x/reply", targetId }],
+    });
+    const source = {
+      id: "src_personality1", kind: "url", url: "https://x.com/author/status/123",
+      retrievedAt: 1, sha256: "a".repeat(64), sensitivity: { level: "public", reason: "public_default" },
+    };
+    const launch = await invokeAgentTool("upsert_launch", {
+      ...payload, metadata: { writing: {
+        ...payload.metadata.writing, sources: [source],
+        spine: { ...payload.metadata.writing.spine, sources: [source] },
+      } },
+    }) as { id: string };
+    const text = "A specific answer";
+    const proposal = await propose(fixture, { launchId: launch.id, workflowRunId, body: text });
+    const { contentItemId } = await approve(fixture, proposal.id);
+    const send = (tweetId: string) => beginXReply({
+      contentItemId, targetId, tweetId, text,
+      approval: { by: "user", at: 12, text, targetId, tweetId,
+        evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    }, { browserHandle: "@personality" }, fixture.dependencies);
+    await expect(send("999")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+    await expect(send("123")).resolves.toBe(contentItemId);
+    await expect(send("123")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+  });
+
   it("materializes an explicitly approved proposal as a reply that carries its intent", async () => {
     const fixture = await newFixture();
     const dispatch = composedRun();
@@ -595,6 +627,11 @@ describe("assist-only writing intent authority", () => {
       recipient: { contactId: "contact_recipient" },
       goal: { id: "follow_back" },
     });
+    await expect(beginXReply({
+      contentItemId: item.id, targetId: fixture.target.id, tweetId: "123", text: item.body!,
+      approval: { by: "user", at: 12, text: item.body!, targetId: fixture.target.id, tweetId: "123",
+        evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    }, { browserHandle: "@personality" }, fixture.dependencies)).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
     expect(stored.intent.bindingId).toBeUndefined();
     expect(stored.personality.bindingId).toBe(fixture.binding.id);
   });

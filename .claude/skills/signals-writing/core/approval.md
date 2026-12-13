@@ -125,3 +125,7 @@ state that it has no writing audit, approval card, or publish path.
 After any correction or revocation, render a fresh persisted card. Require a fresh approval
 message when policy is explicit or the server reports medium/high risk; old evidence never
 transfers to changed units, targets, voice, spine, or audit.
+
+## Standalone X replies
+
+For `x/reply`, include one X status URL as a source in the launch spine and select the acting target. Audit the exact reply and materialize it with explicit user approval. Sending requires a separate user decision on this source, profile and text. Follow the X reply contract in signals-publish/reference.md with the materialized content item ID. Replies use the engagement adapter. Never dispatch a nurture proposal or another assist-only artifact.

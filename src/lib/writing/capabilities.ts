@@ -49,12 +49,8 @@ const supportedPublish = (
 });
 
 /**
- * A surface Signals can research, draft, audit, and export, but never send.
- *
- * Replies, comments, and direct messages have no publish adapter and are not getting one here
- * (#377 keeps nurture `assist_only`), so `publish` stays `draft_only` and `engage` stays
- * `unsupported`. Draft and audit are supported because the shared writing-intent lane needs a real
- * audited artifact before approval.
+ * Nurture proposals stay assist-only. A standalone X reply additionally has
+ * an engagement adapter, separate from timeline publishing.
  */
 const assistOnlySurface = (notes: string): SurfaceCapabilities => ({
   research: "supported",
@@ -89,7 +85,10 @@ const futureSurface = (
 export const WRITING_SURFACE_CAPABILITIES: Record<SurfaceId, SurfaceCapabilities> = {
   "x/post": supportedPublish("direct", "supported", "x-publish.cjs"),
   "x/thread": supportedPublish("direct", "supported", "x-publish.cjs"),
-  "x/reply": assistOnlySurface("Draft/audit only; reply submission has no adapter."),
+  "x/reply": {
+    ...assistOnlySurface("Standalone X replies require per-reply user approval via x-reply.cjs or the dashboard. Nurture proposals remain assist-only."),
+    engage: "supported",
+  },
   "x/quote": futureSurface(
     "draft_only",
     "supported",
@@ -98,7 +97,7 @@ export const WRITING_SURFACE_CAPABILITIES: Record<SurfaceId, SurfaceCapabilities
   "x/direct_message": assistOnlySurface("Draft/audit only; DM sending has no adapter."),
   "linkedin/post": supportedPublish(
     "beta",
-    "supported",
+    "unsupported",
     "Shared connections are verify-only; use a dedicated connection for multiple members.",
   ),
   "linkedin/comment": assistOnlySurface("Draft/audit only; comment submission has no adapter."),
@@ -107,7 +106,7 @@ export const WRITING_SURFACE_CAPABILITIES: Record<SurfaceId, SurfaceCapabilities
   ),
   "facebook/post": supportedPublish(
     "direct",
-    "beta",
+    "unsupported",
     "Target kind may be profile or page; publisher is facebook-publish.cjs.",
   ),
   "facebook/comment": assistOnlySurface("Draft/audit only; comment submission has no adapter."),
