@@ -11,7 +11,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { POST as browserReply } from "@/app/api/platforms/x/replies/route";
+import * as replies from "@/lib/platforms/x/replies";
 import { db } from "@/lib/db/client";
 import { getEngagementByPlatformId } from "@/lib/db/queries/engagements";
 import { getContentItem } from "@/lib/db/queries/content";
@@ -24,7 +27,6 @@ import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { contentItems, contentPosts, platformTargets, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
-import { beginXReply, confirmXReply, rejectBrowserReply } from "@/lib/platforms/x/replies";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -53,6 +55,7 @@ import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { observeObjectiveSources, observeObjectiveSourcesForRun } from "@/lib/writing/objective-sources";
 import { COMMERCIAL_BRIEF, PRODUCTS_FIXTURE, bigProductsFixture } from "@/test/account-objective-fixture";
 
+const { beginXReply, confirmXReply, rejectBrowserReply } = replies;
 let storageDir = "";
 
 /** Embedded-host env; without it `sendContentToAgent` short-circuits before the capability gate. */
@@ -595,27 +598,53 @@ describe("assist-only writing intent authority", () => {
     const text = "A specific answer";
     const proposal = await propose(fixture, { launchId: launch.id, workflowRunId, body: text });
     const { contentItemId } = await approve(fixture, proposal.id);
-    const send = (tweetId: string, browserHandle = "@personality", runId?: string) => beginXReply({
-      contentItemId, targetId, tweetId, text, workflowRunId: runId,
-      approval: { by: "user", at: 12, text, targetId, tweetId,
+    const input = {
+      action: "begin", contentItemId, targetId, tweetId: "123", text,
+      sourcePostUrl: source.url, browserHandle: "@personality",
+      approval: { by: "user", at: 12, text, targetId, tweetId: "123",
         evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
-    }, { browserHandle }, fixture.dependencies);
-    expect(() => confirmXReply(contentItemId, "456", "missing", true)).toThrow("No X reply reservation");
-    await expect(send("999")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
-    await expect(send("123", "@other")).rejects.toThrow("acting profile mismatch");
-    await expect(send("123", "@personality", "missing")).rejects.toThrow("Workflow or confirmation thread mismatch");
-    db.update(platformTargets).set({ status: "forgotten" }).where(eq(platformTargets.id, targetId)).run();
-    await expect(send("123")).rejects.toThrow();
-    db.update(platformTargets).set({ status: "active" }).where(eq(platformTargets.id, targetId)).run();
-    const first = await send("123");
-    expect(first.contentItemId).toBe(contentItemId);
-    rejectBrowserReply(contentItemId, first.attemptId);
-    expect(getContentItem(contentItemId)?.status).toBe("approved");
-    const { attemptId } = await send("123");
-    expect(attemptId).not.toBe(first.attemptId);
-    expect(() => rejectBrowserReply(contentItemId, first.attemptId)).toThrow("No matching pending");
-    expect(() => confirmXReply(contentItemId, "456", first.attemptId, true)).toThrow("pending reply");
-    await expect(send("123")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+    };
+    // Use the real route and approval logic with the fixture's isolated Personality workspace.
+    const begin = replies.beginXReply;
+    const injectWorkspace = vi.spyOn(replies, "beginXReply").mockImplementation(
+      (request, sender) => begin(request, sender, fixture.dependencies),
+    );
+    const send = (change: object = {}) => browserReply(new NextRequest("http://localhost/api/platforms/x/replies", {
+      method: "POST", headers: { host: "localhost" }, body: JSON.stringify({ ...input, ...change }),
+    }));
+    const refusal = async (change: object, reason: string) => {
+      const response = await send(change);
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toContain(reason);
+    };
+    let attemptId: string;
+    try {
+      expect(() => confirmXReply(contentItemId, "456", "missing", true)).toThrow("No X reply reservation");
+      await refusal({ tweetId: "999", sourcePostUrl: "https://x.com/author/status/999",
+        approval: { ...input.approval, tweetId: "999" } }, "matching source post");
+      await refusal({ text: "changed" }, "Approval does not match");
+      await refusal({ targetId: "other" }, "Approval does not match");
+      await refusal({ browserHandle: "@other" }, "acting profile mismatch");
+      await refusal({ workflowRunId: "missing" }, "Workflow or confirmation thread mismatch");
+      db.update(platformTargets).set({ status: "forgotten" }).where(eq(platformTargets.id, targetId)).run();
+      await refusal({}, "Reply Personality is stale");
+      db.update(platformTargets).set({ status: "active" }).where(eq(platformTargets.id, targetId)).run();
+      const accepted = await send();
+      expect(accepted.status).toBe(200);
+      const first = await accepted.json();
+      expect(first.contentItemId).toBe(contentItemId);
+      rejectBrowserReply(contentItemId, first.attemptId);
+      expect(getContentItem(contentItemId)?.status).toBe("approved");
+      const retry = await send();
+      expect(retry.status).toBe(200);
+      attemptId = (await retry.json()).attemptId;
+      expect(attemptId).not.toBe(first.attemptId);
+      expect(() => rejectBrowserReply(contentItemId, first.attemptId)).toThrow("No matching pending");
+      expect(() => confirmXReply(contentItemId, "456", first.attemptId, true)).toThrow("pending reply");
+      expect((await send()).status).toBe(409);
+    } finally {
+      injectWorkspace.mockRestore();
+    }
     expect(getEngagementByPlatformId("456")).toBeUndefined();
     expect(() => confirmXReply(contentItemId, "123", attemptId, true)).toThrow("distinct confirmed post ID");
     const engagementId = confirmXReply(contentItemId, "456", attemptId, true);

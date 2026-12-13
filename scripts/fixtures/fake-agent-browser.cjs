@@ -658,9 +658,6 @@ if (cmd === "click") {
     (state.replyMode &&
       selector.includes("tweetButton") &&
       !selector.includes("tweetButtonInline"));
-  if (process.env.FAKE_AB_TIMEOUT_REPLY_CLICK === "1" && isReplySubmit) {
-    fail("timed out waiting for response");
-  }
   if (process.env.FAKE_AB_REJECT_REPLY_CLICK === "1" && isReplySubmit) {
     fail("simulated reply submit rejection: element is disabled");
   }
@@ -680,6 +677,9 @@ if (cmd === "click") {
   if (selector.includes("tweetButton")) {
     state.postPublished = true;
     writeState(state);
+  }
+  if (process.env.FAKE_AB_TIMEOUT_REPLY_CLICK === "1" && isReplySubmit) {
+    fail("timed out waiting for response");
   }
   return ok();
 }

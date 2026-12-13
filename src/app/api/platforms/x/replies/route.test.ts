@@ -54,9 +54,10 @@ it("requires per-reply evidence, exact approval, a materialized draft and matchi
   ]) {
     expect((await POST(command({ ...input, ...change }))).status).toBe(400);
   }
-  for (const change of [{ text: "changed" }, { targetId: "other" }, {}]) {
-    expect((await POST(command({ ...input, ...change }))).status).toBe(409);
-  }
+  // The full approved-draft HTTP path is covered by writing-intent-pipeline.test.ts.
+  const missing = await POST(command(input));
+  expect(missing.status).toBe(409);
+  expect((await missing.json()).error).toContain("Expected a standalone");
   vi.stubEnv("SIGNALS_INSTANCE", "dev");
   expect((await POST(command(input))).status).toBe(403);
   expect(db.select().from(contentItems).all()).toHaveLength(0);

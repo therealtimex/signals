@@ -589,7 +589,8 @@ if (
 const replyTimeout = runXReply(replyPayload, { FAKE_AB_TIMEOUT_REPLY_CLICK: "1" });
 const timeoutResult = lastJson(replyTimeout.stdout);
 if (replyTimeout.status === 0 || timeoutResult.errorCode !== "click_uncertain" ||
-    timeoutResult.submitted !== null || replyTimeout.requests.length !== 1) {
+    timeoutResult.submitted !== null || replyTimeout.requests.length !== 1 ||
+    replyTimeout.browserState?.replySubmitClicks !== 1 || !replyTimeout.browserState.postPublished) {
   throw new Error("An ambiguous click must stay reserved");
 }
 
