@@ -8,7 +8,9 @@ supplies hard measurements and the deterministic verdict; Signals revalidates bo
 
 ## Procedure
 
-1. Run `writing-cli.cjs measure` on the unit file and copy its `hard` object unchanged.
+1. Run `writing-cli.cjs measure` on the unit file and copy its `hard` object unchanged. A
+   `unit_blank` violation means a unit has no text: write it, or, for a LinkedIn connection note
+   with no note, follow the LinkedIn overlay (one exact empty unit, no claims).
 2. Check every factual span against the claim map and classify preserved, altered, missing proof
    claims, invented spans, and included private claims.
 3. Apply hard and claim rules first, then approved voice, then dated heuristics and aesthetics under

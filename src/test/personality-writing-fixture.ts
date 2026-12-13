@@ -273,7 +273,7 @@ export function personalityVariantPayload(input: {
   bindingId: string;
   targetId?: string;
   body?: string;
-  surface?: "x/post" | "threads/post" | "x/reply";
+  surface?: "x/post" | "threads/post" | "x/reply" | "x/direct_message" | "linkedin/direct_message";
   voiceProfile?: { id: string; version: number; hash: string } | null;
   /** Composed writing-intent record (#410); omitted for Platform-native fixtures. */
   intent?: Record<string, unknown>;
@@ -284,7 +284,7 @@ export function personalityVariantPayload(input: {
   const launch = getLaunchById(input.launchId)!;
   const spine = JSON.parse(launch.metadata ?? "{}").writing.spine;
   const surface = input.surface ?? "x/post";
-  const platform = surface.startsWith("x/") ? "x" : "threads";
+  const platform = surface.split("/")[0];
   return {
     launchId: input.launchId,
     generationMetadata: {
