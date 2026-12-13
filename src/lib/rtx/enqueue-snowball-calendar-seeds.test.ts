@@ -582,7 +582,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(starts[2]).toBe(starts[1] + minGapMs);
   });
 
-  it("starts immediately when the previous run's last seed is already past the min gap", async () => {
+  it("keeps the minimum future margin when the previous run's last seed is stale", async () => {
     const now = 1_700_000_000_000;
     vi.spyOn(Date, "now").mockReturnValue(now);
     vi.spyOn(Math, "random").mockReturnValue(0);
@@ -625,7 +625,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const [, init] = secondRunFetch.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.dueAt).getTime()).toBe(twentyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(twentyMinutesLater + 10 * 60_000);
   });
 
   it("does not let deduped seeds consume queue delay slots", async () => {
@@ -672,7 +672,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(secondRun).toHaveBeenCalledTimes(1);
     const [, init] = secondRun.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.dueAt).getTime()).toBe(eightyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(eightyMinutesLater + 10 * 60_000);
   });
 
   it("reserves distinct schedule slots for overlapping enqueue batches", async () => {
