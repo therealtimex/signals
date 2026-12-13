@@ -21,7 +21,7 @@ try {
     [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", db],
     { encoding: "utf8", env: { ...process.env, REALTIMEX_RUNTIME: "dev" } });
   assert.notEqual(result.status, 0, "restore must refuse the managed Signals row");
-  assert.match(result.stderr, /managed|plugin/i);
+  assert.match(result.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
   assert.equal(execFileSync("sqlite3", [db, "select * from local_apps;"], { encoding: "utf8" }), before);
   console.log("managed Signals restore protection: 1 passed");
 } finally {

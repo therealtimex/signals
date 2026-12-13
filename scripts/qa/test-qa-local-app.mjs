@@ -978,6 +978,7 @@ console.log(JSON.stringify({ meta: { source: "mock" }, results }));
   for (const args of [["--plan"], ["--cli", mockCli, "--expect-row-sha256", "0".repeat(64)]]) {
     const refused = await migrate(args);
     assert.equal(refused.json.errorCode, "MANAGED_ROW_FORBIDDEN", detail(refused));
+    assert.equal(refused.json.error, "The managed Signals row is present; this legacy migration refuses it.");
     assert.equal(refused.json.rowSha256, undefined);
     assert.equal(refused.json.backups, undefined);
     assert.equal(migSql("select * from local_apps order by id;"), beforeManagedRefusal);

@@ -593,7 +593,7 @@ if (sqliteAvailable) {
       { encoding: "utf8", env: explicitAppDbEnv },
     );
     assert.notEqual(explicitAppDbResult.status, 0);
-    assert.match(explicitAppDbResult.stderr, /managed|plugin/i);
+    assert.match(explicitAppDbResult.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
     assert.equal(execFileSync("sqlite3", [productionDb,
       `SELECT display_name FROM local_apps WHERE id = '${managedId}';`], { encoding: "utf8" }).trim(), "Production Sentinel");
     // A plugin-owned row is protected even if it happens to carry the legacy id.
@@ -602,7 +602,7 @@ if (sqliteAvailable) {
       [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", devDb],
       { encoding: "utf8", env: recoveryEnv });
     assert.notEqual(pluginRestore.status, 0);
-    assert.match(pluginRestore.stderr, /managed|plugin/i);
+    assert.match(pluginRestore.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
   } finally {
     rmSync(recoveryRoot, { recursive: true, force: true });
   }
