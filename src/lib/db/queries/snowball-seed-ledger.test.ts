@@ -225,6 +225,7 @@ describe("snowball seed ledger", () => {
   ] as const)("accepts a %s explicit time and applies the minimum future bound", (_label, offset) => {
     const now = 1_700_000_000_400;
     vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.spyOn(Math, "random").mockReturnValue(0);
     const explicit = Math.floor((now + offset) / 1000) * 1000;
     const result = claimSeedWithSchedule(seed("explicit"), {
       saltMinMinutes: 10, saltMaxMinutes: 15,
@@ -243,6 +244,33 @@ describe("snowball seed ledger", () => {
       saltMinMinutes: 10, saltMaxMinutes: 15, explicitScheduledAtIso: "invalid",
     });
     expect(result?.scheduledAtIso).toBe(new Date(Math.ceil((now + 10 * 60_000) / 1000) * 1000).toISOString());
+  });
+
+  it.each([
+    ["past", -60_000],
+    ["before the cursor bound", 35 * 60_000],
+    ["at the cursor bound", 45 * 60_000],
+    ["after the cursor bound", 50 * 60_000],
+  ] as const)("keeps a %s explicit time behind a live future reservation", (_label, offset) => {
+    const now = 1_700_000_000_400;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    // Pick the top of the salt range to prove the explicit path shares the
+    // automatic sampled-salt bound, rather than only adding saltMin.
+    vi.spyOn(Math, "random").mockReturnValue(0.999);
+    const cursorMs = Math.floor((now + 30 * 60_000) / 1000) * 1000;
+    const cursor = claimSeedWithSchedule(seed("future-pending"), {
+      saltMinMinutes: 10, saltMaxMinutes: 15,
+      explicitScheduledAtIso: new Date(cursorMs).toISOString(),
+    });
+    expect(cursor?.scheduledAtIso).toBe(new Date(cursorMs).toISOString());
+    const explicitMs = Math.floor((now + offset) / 1000) * 1000;
+    const reservation = claimSeedWithSchedule(seed("explicit-after-cursor"), {
+      saltMinMinutes: 10, saltMaxMinutes: 15,
+      explicitScheduledAtIso: new Date(explicitMs).toISOString(),
+    });
+    const expectedMs = Math.max(explicitMs, cursorMs + 15 * 60_000);
+    expect(reservation?.scheduledAtIso).toBe(new Date(expectedMs).toISOString());
+    expect(db.select().from(snowballSeedLedger).where(eq(snowballSeedLedger.urlHash, "explicit-after-cursor")).get()?.scheduledAt).toBe(expectedMs / 1000);
   });
 
 });
