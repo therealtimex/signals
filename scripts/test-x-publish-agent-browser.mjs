@@ -92,7 +92,15 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
   const workDir = mkdtempSync(join(tmpdir(), "x-reply-adapter-"));
   const payloadPath = join(workDir, "payload.json");
   const stateFile = join(workDir, "fake-ab-state.json");
-  writeFileSync(payloadPath, JSON.stringify(payload));
+  const requestsFile = join(workDir, "fake-signals-requests.jsonl");
+  const targetId = "tgt_test_x";
+  const tweetId = "2097877302017130541";
+  writeFileSync(payloadPath, JSON.stringify({
+    tweetId, targetId, contentItemId: "reply_fixture",
+    approval: { by: "user", at: 123, text: payload.text, tweetId, targetId,
+      evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    ...payload,
+  }));
   const result = spawnSync(
     process.execPath,
     [replyScriptPath, "--port", "9222", "--payload", payloadPath, ...extraArgs],
@@ -105,10 +113,18 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
         AGENT_BROWSER_BIN_ARGS: fakeAb,
         SIGNALS_PUBLISH_AB_SESSION: "fake-session",
         FAKE_AB_STATE_FILE: stateFile,
+        FAKE_SIGNALS_REQUESTS_FILE: requestsFile,
+        FAKE_SIGNALS_PUBLISH_PAYLOAD_FILE: payloadPath,
+        SIGNALS_BASE_URL: "http://127.0.0.1:3010",
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require ${fakeSignalsFetch}`.trim(),
         ...extraEnv,
       },
     }
   );
+  result.requests = existsSync(requestsFile)
+    ? readFileSync(requestsFile, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    : [];
+  result.browserState = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : null;
   rmSync(workDir, { recursive: true, force: true });
   return result;
 }
@@ -492,14 +508,31 @@ if (
   process.exit(1);
 }
 
-const replyPublished = runXReply(replyPayload);
+const missingApproval = runXReply({ ...replyPayload, approval: null });
+if (missingApproval.status === 0 || !lastJson(missingApproval.stdout).error.includes("approval")) {
+  throw new Error("Unguarded live reply");
+}
+const wrongSource = runXReply({ ...replyPayload, sourcePostUrl: "https://x.com/i/status/123" });
+if (wrongSource.status === 0 || !lastJson(wrongSource.stdout).error.includes("sourcePostUrl")) {
+  throw new Error("Opened the composer for a different source");
+}
+const missingItem = runXReply({ ...replyPayload, contentItemId: null });
+for (const rejected of [missingApproval, wrongSource, missingItem]) {
+  if (rejected.status === 0 || rejected.requests.length || rejected.browserState) {
+    throw new Error("Invalid reply touched the browser or Signals");
+  }
+}
+const replyPublished = runXReply(replyPayload, { SIGNALS_BASE_URL: "http://[::1]:3010" });
+if (replyPublished.requests.length !== 2 || !replyPublished.requests.every(
+  r => r.url === "http://localhost:3010/api/platforms/x/replies"
+)) throw new Error("Reply callbacks missing");
 if (replyPublished.status !== 0) {
   console.error("x-reply publish failed:", replyPublished.stdout, replyPublished.stderr);
   process.exit(1);
 }
 const replyPublishedJson = lastJson(replyPublished.stdout);
 if (
-  !replyPublishedJson.success ||
+  !replyPublishedJson.success || !replyPublishedJson.engagementId || !replyPublishedJson.contentItemId ||
   replyPublishedJson.kind !== "reply" ||
   !replyPublishedJson.platformPostId ||
   !String(replyPublishedJson.platformUrl || "").includes(`/status/${replyPublishedJson.platformPostId}`) ||
@@ -545,11 +578,20 @@ if (replyRejectedClick.status === 0) {
 }
 const replyRejectedClickJson = lastJson(replyRejectedClick.stdout);
 if (
-  replyRejectedClickJson.success ||
+  replyRejectedClickJson.success || replyRejectedClickJson.submitted !== false ||
+  replyRejectedClickJson.errorCode !== "click_rejected" || replyRejectedClick.requests.length !== 2 ||
   !String(replyRejectedClickJson.error || "").includes("simulated reply submit rejection")
 ) {
   console.error("unexpected rejected-click reply result:", replyRejectedClickJson);
   process.exit(1);
+}
+
+const replyTimeout = runXReply(replyPayload, { FAKE_AB_TIMEOUT_REPLY_CLICK: "1" });
+const timeoutResult = lastJson(replyTimeout.stdout);
+if (replyTimeout.status === 0 || timeoutResult.errorCode !== "click_uncertain" ||
+    timeoutResult.submitted !== null || replyTimeout.requests.length !== 1 ||
+    replyTimeout.browserState?.replySubmitClicks !== 1 || !replyTimeout.browserState.postPublished) {
+  throw new Error("An ambiguous click must stay reserved");
 }
 
 const replyNotAccepted = runXReply(replyPayload, {

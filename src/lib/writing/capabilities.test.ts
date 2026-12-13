@@ -25,13 +25,15 @@ describe("writing capability registry", () => {
     expect(publishCapabilityForPlatform("instagram")).toBe("draft_only");
   });
 
-  it("makes every nurture surface draftable, auditable, and unsendable", () => {
+  it("distinguishes X engagement from publishing and does not promise absent collectors", () => {
+    expect(getSurfaceCapabilities("linkedin/post").metrics).toBe("unsupported");
+    expect(getSurfaceCapabilities("facebook/post").metrics).toBe("unsupported");
     for (const surface of NURTURE_WRITING_SURFACES) {
       const capability = getSurfaceCapabilities(surface);
       expect(capability.draft).toBe("supported");
       expect(capability.audit).toBe("supported");
       expect(capability.publish).toBe("draft_only");
-      expect(capability.engage).toBe("unsupported");
+      expect(capability.engage).toBe(surface === "x/reply" ? "supported" : "unsupported");
       expect(canReachPublishAdapter(capability.publish)).toBe(false);
     }
   });

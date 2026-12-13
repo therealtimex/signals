@@ -52,6 +52,8 @@ node .claude/skills/signals-publish/scripts/x-publish.cjs \
   --payload /tmp/x-publish-job.json
 ```
 
+**Before an X reply**, use signals-writing to audit a standalone reply and include the approved materialized contentItemId for every live submission. Show the exact text, source post and acting profile to the user. Wait for explicit confirmation of that reply even if the workflow disables batch review. Use the [reply payload](reference.md#x-replycjs-payload) and the Signals origin from the brief. Never send an assist-only proposal. The script reserves and records the reply. On an uncertain result, inspect the record and X timeline before any further action.
+
 ```bash
 node .claude/skills/signals-publish/scripts/x-reply.cjs \
   --port <cdpPort> \
@@ -106,6 +108,8 @@ X's inline and modal composers serialize **only the focused active block** if pa
 | `captcha` | Report in thread; `complete_publish` failure — do not solve |
 | `upload_failed` | Report media issue; fail target |
 | `timeout` | Retry once or fail with note — **only if a post or reply button was not clicked** |
+| `click_rejected` | The browser blocked the click and Signals released the attempt. Resolve the obstruction and reconfirm the reply before trying again. |
+| `click_uncertain` | The browser could not confirm whether it clicked. Keep the attempt ID, check the acting profile and reconcile the existing record. Never click again on an uncertain outcome. |
 | `verify_uncertain` | A post or reply was already clicked. Do **not** retry or click Post/Tweet/Reply again; inspect the acting profile's timeline or feed for the full text and permalink before the callback |
 | `wrong_account` | Do not publish; re-run target preparation or ask the user to activate the expected account |
 

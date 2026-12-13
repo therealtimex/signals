@@ -10,6 +10,7 @@ import { FeedbackBanner } from "@/components/feedback-banner";
 import type { Engagement } from "@/lib/db/types";
 
 interface EngagementActionsProps {
+  targetId: string;
   tweetId: string;
   contentPostId?: string | null;
   engagementHistory: Engagement[];
@@ -18,6 +19,7 @@ interface EngagementActionsProps {
 type EngageAction = "like" | "unlike" | "retweet" | "unretweet" | "reply";
 
 export function EngagementActions({
+  targetId,
   tweetId,
   contentPostId,
   engagementHistory,
@@ -47,7 +49,13 @@ export function EngagementActions({
       const res = await fetch("/api/platforms/x/engage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, tweetId, contentPostId, text }),
+        body: JSON.stringify({
+          action, tweetId, contentPostId, text, targetId,
+          approval: action === "reply" ? {
+            by: "user", at: Math.floor(Date.now() / 1000), text, tweetId, targetId,
+            evidence: { kind: "ui", route: window.location.pathname },
+          } : undefined,
+        }),
       });
 
       const data = await res.json();
@@ -70,7 +78,7 @@ export function EngagementActions({
       // Refresh to update engagement history
       router.refresh();
     } catch {
-      setError("Action failed. Please try again.");
+      setError(action === "reply" ? "Check the reply on X before retrying." : "Action failed. Please try again.");
     } finally {
       setLoading(null);
     }
