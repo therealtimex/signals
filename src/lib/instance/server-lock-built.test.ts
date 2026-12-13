@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,7 +8,8 @@ import { clearHostEnv } from "@/test/test-isolation";
 
 // Opt in AFTER building. Normal unit/coverage runs need no .next artifact.
 // Run explicitly on Linux, macOS and Windows, in addition to the full gate.
-const children: ReturnType<typeof start>[] = [];
+type RunningServer = { child: ChildProcess; exited: Promise<number | null>; port: number; readonly output: string };
+const children: RunningServer[] = [];
 const roots: string[] = [];
 
 async function freePort(): Promise<number> {
@@ -19,7 +20,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-function start(dataDir: string, port: number, log: string) {
+function start(dataDir: string, port: number, log: string): RunningServer {
   const env = { ...process.env };
   clearHostEnv(env);
   delete env.VITEST;
@@ -45,7 +46,7 @@ function start(dataDir: string, port: number, log: string) {
   return running;
 }
 
-async function healthy(server: ReturnType<typeof start>) {
+async function healthy(server: RunningServer) {
   for (let attempt = 0; attempt < 240; attempt++) {
     if (server.child.exitCode !== null || server.child.signalCode !== null) {
       throw new Error(`server exited before health: ${server.output}`);
