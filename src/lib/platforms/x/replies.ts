@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import { z } from "zod";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { db } from "@/lib/db/client";
@@ -112,7 +113,7 @@ export async function beginXReply(
     if (input.contentPostId && source?.id !== input.contentPostId) refuse("Source post mismatch");
     const contactId = (source && resolveEngagementTargetContact(source.id)) ?? input.contactId ?? null;
     const attempt = {
-      approval, workflowRunId, contentPostId: source?.id, browser,
+      attemptId: nanoid(), approval, workflowRunId, contentPostId: source?.id, browser,
       startedAt: Math.floor(Date.now() / 1000),
     };
     // A repeated request after an uncertain click must not submit a second reply.
@@ -136,7 +137,7 @@ export async function beginXReply(
       }).run();
       if (!created.changes) refuse("Reply already recorded. Check its outcome before sending again.");
     }
-    return id;
+    return { contentItemId: id, attemptId: attempt.attemptId };
   };
   const initial = input.contentItemId && getContentItem(input.contentItemId);
   return initial && readContentWriting(initial)?.personality
@@ -145,7 +146,7 @@ export async function beginXReply(
 }
 
 const attemptSchema = z.object({
-  approval: replyApprovalSchema, browser: z.boolean(), startedAt: z.number(),
+  attemptId: z.string().min(1), approval: replyApprovalSchema, browser: z.boolean(), startedAt: z.number(),
   workflowRunId: z.string().optional(), contentPostId: z.string().optional(),
 });
 
@@ -155,7 +156,25 @@ export function markDashboardReplyRejected(id: string) {
     .where(and(eq(contentItems.id, id), eq(contentItems.status, "publishing"))).run();
 }
 
-export function confirmXReply(id: string, platformPostId: string, browser: boolean) {
+/** A delayed callback must never release a newer attempt, even for the same draft. */
+export function rejectBrowserReply(id: string, attemptId: string) {
+  db.transaction(() => {
+    const item = getContentItem(id);
+    const parsed = attemptSchema.safeParse(parseTemplateConfig(item?.platformData).xReply);
+    if (!item || item.contentType !== "reply" || item.status !== "publishing" ||
+        !parsed.success || !parsed.data.browser || parsed.data.attemptId !== attemptId) {
+      refuse("No matching pending browser reply");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const data = parseTemplateConfig(item.platformData);
+    db.update(contentItems).set({
+      status: "approved", updatedAt: now,
+      platformData: JSON.stringify({ ...data, xReply: { ...parsed.data, rejectedAt: now } }),
+    }).where(eq(contentItems.id, id)).run();
+  });
+}
+
+export function confirmXReply(id: string, platformPostId: string, attemptId: string, browser: boolean) {
   return db.transaction(() => {
     const item = getContentItem(id);
     if (!item) refuse("Reply record not found");
@@ -164,7 +183,7 @@ export function confirmXReply(id: string, platformPostId: string, browser: boole
     const attempt = parsed.data;
     const { approval } = attempt;
     if (!item?.platformAccountId || item.contentType !== "reply" || item.status !== "publishing" ||
-        item.body !== approval.text || browser !== attempt.browser ||
+        item.body !== approval.text || browser !== attempt.browser || attempt.attemptId !== attemptId ||
         !/^\d+$/.test(platformPostId) || platformPostId === approval.tweetId) {
       refuse("Expected a pending reply and a distinct confirmed post ID");
     }

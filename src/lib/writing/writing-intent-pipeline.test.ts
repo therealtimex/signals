@@ -21,10 +21,10 @@ import {
 } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
-import { contentItems, contentPosts, launches, variants, workflowRuns } from "@/lib/db/schema";
+import { contentItems, contentPosts, platformTargets, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
-import { beginXReply, confirmXReply } from "@/lib/platforms/x/replies";
+import { beginXReply, confirmXReply, rejectBrowserReply } from "@/lib/platforms/x/replies";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -595,21 +595,33 @@ describe("assist-only writing intent authority", () => {
     const text = "A specific answer";
     const proposal = await propose(fixture, { launchId: launch.id, workflowRunId, body: text });
     const { contentItemId } = await approve(fixture, proposal.id);
-    const send = (tweetId: string) => beginXReply({
-      contentItemId, targetId, tweetId, text,
+    const send = (tweetId: string, browserHandle = "@personality", runId?: string) => beginXReply({
+      contentItemId, targetId, tweetId, text, workflowRunId: runId,
       approval: { by: "user", at: 12, text, targetId, tweetId,
         evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
-    }, { browserHandle: "@personality" }, fixture.dependencies);
-    expect(() => confirmXReply(contentItemId, "456", true)).toThrow("No X reply reservation");
+    }, { browserHandle }, fixture.dependencies);
+    expect(() => confirmXReply(contentItemId, "456", "missing", true)).toThrow("No X reply reservation");
     await expect(send("999")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
-    await expect(send("123")).resolves.toBe(contentItemId);
+    await expect(send("123", "@other")).rejects.toThrow("acting profile mismatch");
+    await expect(send("123", "@personality", "missing")).rejects.toThrow("Workflow or confirmation thread mismatch");
+    db.update(platformTargets).set({ status: "forgotten" }).where(eq(platformTargets.id, targetId)).run();
+    await expect(send("123")).rejects.toThrow();
+    db.update(platformTargets).set({ status: "active" }).where(eq(platformTargets.id, targetId)).run();
+    const first = await send("123");
+    expect(first.contentItemId).toBe(contentItemId);
+    rejectBrowserReply(contentItemId, first.attemptId);
+    expect(getContentItem(contentItemId)?.status).toBe("approved");
+    const { attemptId } = await send("123");
+    expect(attemptId).not.toBe(first.attemptId);
+    expect(() => rejectBrowserReply(contentItemId, first.attemptId)).toThrow("No matching pending");
+    expect(() => confirmXReply(contentItemId, "456", first.attemptId, true)).toThrow("pending reply");
     await expect(send("123")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
     expect(getEngagementByPlatformId("456")).toBeUndefined();
-    expect(() => confirmXReply(contentItemId, "123", true)).toThrow("distinct confirmed post ID");
-    expect(confirmXReply(contentItemId, "456", true)).toBeTruthy();
-    expect(() => confirmXReply(contentItemId, "456", true)).toThrow("pending reply");
+    expect(() => confirmXReply(contentItemId, "123", attemptId, true)).toThrow("distinct confirmed post ID");
+    const engagementId = confirmXReply(contentItemId, "456", attemptId, true);
+    expect(() => confirmXReply(contentItemId, "456", attemptId, true)).toThrow("pending reply");
     expect(getEngagementByPlatformId("456")).toMatchObject({
-      platformEngagementId: "456", direction: "outbound", source: "agent", content: text,
+      id: engagementId, platformEngagementId: "456", direction: "outbound", source: "agent", content: text,
     });
     expect(db.select().from(contentPosts).get()).toMatchObject({ contentItemId, targetId, platformPostId: "456" });
     expect(getContentItem(contentItemId)?.status).toBe("published");

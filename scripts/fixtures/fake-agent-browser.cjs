@@ -658,8 +658,11 @@ if (cmd === "click") {
     (state.replyMode &&
       selector.includes("tweetButton") &&
       !selector.includes("tweetButtonInline"));
+  if (process.env.FAKE_AB_TIMEOUT_REPLY_CLICK === "1" && isReplySubmit) {
+    fail("timed out waiting for response");
+  }
   if (process.env.FAKE_AB_REJECT_REPLY_CLICK === "1" && isReplySubmit) {
-    fail("simulated reply submit rejection");
+    fail("simulated reply submit rejection: element is disabled");
   }
   if (process.env.FAKE_AB_REPLY_NOT_ACCEPTED === "1" && isReplySubmit) {
     return ok();

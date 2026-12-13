@@ -46,7 +46,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("requires per-reply evidence, exact approval, an active target and matching parent", async () => {
+it("requires per-reply evidence, exact approval, a materialized draft and matching parent", async () => {
   const input = browserReply();
   for (const change of [
     { approval: undefined }, { approval: { ...input.approval, by: "policy" } },
@@ -74,7 +74,9 @@ it("requires the dashboard decision before calling X and writes the same reply h
   const send = () => engage(command({ ...body, approval }));
   expect((await engage(command({ ...body, approval, workflowRunId: "forged" }))).status).toBe(409);
   vi.mocked(replyToTweet).mockRejectedValueOnce(new XApiRequestError(400, "rejected"));
-  expect((await send()).status).toBe(400);
+  const rejected = await send();
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toMatchObject({ error: "rejected" });
   expect(db.select().from(contentItems).get()?.status).toBe("failed");
   expect((await send()).status).toBe(200);
   expect((await send()).status).toBe(409);

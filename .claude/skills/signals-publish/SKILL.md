@@ -108,6 +108,8 @@ X's inline and modal composers serialize **only the focused active block** if pa
 | `captcha` | Report in thread; `complete_publish` failure — do not solve |
 | `upload_failed` | Report media issue; fail target |
 | `timeout` | Retry once or fail with note — **only if a post or reply button was not clicked** |
+| `click_rejected` | The browser blocked the click and Signals released the attempt. Resolve the obstruction and reconfirm the reply before trying again. |
+| `click_uncertain` | The browser could not confirm whether it clicked. Keep the attempt ID, check the acting profile and reconcile the existing record. Never click again on an uncertain outcome. |
 | `verify_uncertain` | A post or reply was already clicked. Do **not** retry or click Post/Tweet/Reply again; inspect the acting profile's timeline or feed for the full text and permalink before the callback |
 | `wrong_account` | Do not publish; re-run target preparation or ask the user to activate the expected account |
 

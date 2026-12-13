@@ -579,10 +579,18 @@ if (replyRejectedClick.status === 0) {
 const replyRejectedClickJson = lastJson(replyRejectedClick.stdout);
 if (
   replyRejectedClickJson.success || replyRejectedClickJson.submitted !== false ||
+  replyRejectedClickJson.errorCode !== "click_rejected" || replyRejectedClick.requests.length !== 2 ||
   !String(replyRejectedClickJson.error || "").includes("simulated reply submit rejection")
 ) {
   console.error("unexpected rejected-click reply result:", replyRejectedClickJson);
   process.exit(1);
+}
+
+const replyTimeout = runXReply(replyPayload, { FAKE_AB_TIMEOUT_REPLY_CLICK: "1" });
+const timeoutResult = lastJson(replyTimeout.stdout);
+if (replyTimeout.status === 0 || timeoutResult.errorCode !== "click_uncertain" ||
+    timeoutResult.submitted !== null || replyTimeout.requests.length !== 1) {
+  throw new Error("An ambiguous click must stay reserved");
 }
 
 const replyNotAccepted = runXReply(replyPayload, {

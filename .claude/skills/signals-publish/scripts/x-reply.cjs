@@ -455,6 +455,7 @@ async function recordReply(input) {
 async function main() {
   const { port, payload, dryRun } = parseArgs(process.argv);
   let contentItemId;
+  let attemptId;
   let confirmed;
   let submitted = false;
   try {
@@ -507,25 +508,40 @@ async function main() {
       tweetId: payload.tweetId, targetId: payload.targetId, approval: payload.approval,
       workflowRunId: payload.workflowRunId, contentItemId: payload.contentItemId, contactId: payload.contactId,
     });
-    if (attempt.contentItemId !== payload.contentItemId) throw new Error("Mismatched Signals reply record");
+    if (!attempt.attemptId || attempt.contentItemId !== payload.contentItemId) throw new Error("Mismatched Signals reply record");
     contentItemId = attempt.contentItemId;
-    requireAb(["click", submitSelector], "submit reply");
+    attemptId = attempt.attemptId;
+    const click = runAb(["click", submitSelector]);
+    if (!click.ok) {
+      // Only release if the browser explicitly refused before dispatching the click.
+      // A lost CLI response or timeout can follow a successful click.
+      if (/strict mode violation|intercepts pointer events|is covered by|element is disabled/i.test(click.combined)
+          && !/timeout|timed out/i.test(click.combined)) {
+        const rejected = await recordReply({ action: "reject", contentItemId, attemptId });
+        if (!rejected.released) throw new Error("Unable to release the blocked click");
+        emit({ success: false, contentItemId, attemptId, submitted: false,
+          errorCode: "click_rejected", error: click.combined });
+        return;
+      }
+      throw new Error(click.combined || "Browser click outcome unknown");
+    }
     submitted = true;
     sleep(2000);
     const result = waitForVerifiedReply(text, handle, baseline);
     if (!result.success) {
-      emit({ ...result, contentItemId });
+      emit({ ...result, contentItemId, attemptId });
       return;
     }
     confirmed = result;
     const { engagementId } = await recordReply({
-      action: "confirm", contentItemId, platformPostId: result.platformPostId,
+      action: "confirm", contentItemId, attemptId, platformPostId: result.platformPostId,
     });
     if (!engagementId) throw new Error("Missing Signals engagement record");
     emit({ ...result, sourcePostUrl, contentItemId, engagementId });
   } catch (err) {
     if (contentItemId) {
-      emit({ ...confirmed, contentItemId, success: false, submitted, errorCode: "verify_uncertain",
+      emit({ ...confirmed, contentItemId, attemptId, success: false, submitted: submitted ? true : null,
+        errorCode: submitted ? "verify_uncertain" : "click_uncertain",
         error: (err?.message ?? String(err)) + ". Check the recorded reply. Do not click Reply again." });
       return;
     }

@@ -88,7 +88,7 @@ Set `SIGNALS_BASE_URL` to the Local App origin in the brief. Obtain explicit use
 }
 ```
 
-The script calls Signals before submission and again after verification. Keep the returned `contentItemId` and `engagementId`. If a click is uncertain or confirmation fails, reconcile the original record with the verified reply ID via the confirm action at `/api/platforms/x/replies`. Do not click Reply again.
+The script calls Signals before submission and again after verification. Keep the returned `contentItemId` and `engagementId`. Only a confirmed pre-click rejection (click_rejected) releases the draft. For click_uncertain or verify_uncertain, keep the attemptId and reconcile the original record with that attemptId, contentItemId and verified platformPostId via the confirm action at `/api/platforms/x/replies`. Do not click Reply again.
 
 Inline replies are for Social Intent Patrol / agent-browser outbound comments. They are **not** a `PublishJobKind`. Success stdout is the new owned reply, not the parent:
 

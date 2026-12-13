@@ -4,7 +4,7 @@ import { authorizeAgentToolRequest } from "@/lib/agent-tools/auth";
 import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { denyExternalEffect } from "@/lib/instance/guard";
-import { beginXReply, confirmXReply, replyRequestSchema } from "@/lib/platforms/x/replies";
+import { beginXReply, confirmXReply, rejectBrowserReply, replyRequestSchema } from "@/lib/platforms/x/replies";
 import { xReplySourceId } from "@/lib/writing/x-reply-source";
 
 const requestSchema = z.discriminatedUnion("action", [
@@ -15,7 +15,10 @@ const requestSchema = z.discriminatedUnion("action", [
     browserHandle: z.string().min(1),
   }),
   z.object({
-    action: z.literal("confirm"), contentItemId: z.string().min(1),
+    action: z.literal("reject"), contentItemId: z.string().min(1), attemptId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal("confirm"), contentItemId: z.string().min(1), attemptId: z.string().min(1),
     platformPostId: z.string().regex(/^\d+$/),
   }),
 ]);
@@ -28,15 +31,18 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid reply or missing approval" }, { status: 400 });
   const input = parsed.data;
   try {
+    if (input.action === "reject") {
+      rejectBrowserReply(input.contentItemId, input.attemptId);
+      return NextResponse.json({ released: true });
+    }
     if (input.action === "confirm") {
-      const engagementId = confirmXReply(input.contentItemId, input.platformPostId, true);
+      const engagementId = confirmXReply(input.contentItemId, input.platformPostId, input.attemptId, true);
       return NextResponse.json({ engagementId });
     }
     if (xReplySourceId([{ kind: "url", url: input.sourcePostUrl }]) !== input.tweetId) {
       return NextResponse.json({ error: "Source post mismatch" }, { status: 400 });
     }
-    const contentItemId = await beginXReply(input, { browserHandle: input.browserHandle });
-    return NextResponse.json({ contentItemId });
+    return NextResponse.json(await beginXReply(input, { browserHandle: input.browserHandle }));
   } catch (error) {
     if (error instanceof AgentToolError) {
       return NextResponse.json({ error: error.message }, { status: agentToolErrorStatus(error.code) });

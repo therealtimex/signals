@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     if (action === "reply") {
       const input = replyRequestSchema.parse(body);
-      const contentItemId = await beginXReply(input, { accountId: account.id });
+      const { contentItemId, attemptId } = await beginXReply(input, { accountId: account.id });
       const result = await replyToTweet(account.id, tweetId, input.text).catch((error: unknown) => {
         if (error instanceof RateLimitError || error instanceof TierRestrictedError ||
             (error instanceof XApiRequestError && error.status >= 400 && error.status < 500 && error.status !== 408)) {
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
         }
         throw error;
       });
-      confirmXReply(contentItemId, result.id, false);
+      confirmXReply(contentItemId, result.id, attemptId, false);
       return NextResponse.json({ success: true, action, result, contentItemId });
     }
 
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
       );
     }
     if (error instanceof XApiRequestError && error.status >= 400 && error.status < 500) {
-      return NextResponse.json({ error: "X rejected this engagement" }, { status: error.status });
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
     const message = error instanceof Error ? error.message : "Engagement action failed";
     return NextResponse.json({ error: message }, { status: 500 });
