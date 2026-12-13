@@ -13,7 +13,7 @@ import {
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
-import type { EnvLike } from "@/lib/rtx/env";
+import { isLoopbackRtxApiBase, type EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
   stopRunningRtxBrowserSessions,
@@ -31,6 +31,7 @@ import {
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
+import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
@@ -432,6 +433,45 @@ export type LostWorkflowDispatchOutcome = {
   message?: string;
 };
 
+/**
+ * #645: stop the browser sessions an agent created from a lost nurture run's thread, once, bounded
+ * like the other RealTimeX calls in this pass. Nurture runs share their template's thread, so this
+ * can include a session another nurture run's agent made there. Resolves to null for any other run, or when the run has no
+ * recorded workspace and thread. Never rejects: the run is already failed.
+ */
+function ownedBrowserTeardownForLostNurtureRun(
+  run: WorkflowRun,
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+): Promise<BrowserSessionTeardownResult | null> {
+  const config = parseWorkflowRunConfig(run.config);
+  if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
+  // The same routing the thread inspection above uses: the dispatch lifecycle first, then the
+  // top-level slugs.
+  const lifecycle = readWorkflowTerminalLifecycle(run.config);
+  const workspaceSlug = (
+    lifecycle?.dispatch.routing.workspaceSlug ||
+    (typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug : "")
+  ).trim();
+  const threadSlug = (
+    lifecycle?.dispatch.routing.threadSlug ||
+    (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "")
+  ).trim();
+  if (!workspaceSlug || !threadSlug) return Promise.resolve(null);
+  // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
+  if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);
+  return withRtxDeadline(
+    (boundedFetch) =>
+      stopRunningRtxBrowserSessions({ ownedByThread: { workspaceSlug, threadSlug } }, env, boundedFetch),
+    (deadlineMs): BrowserSessionTeardownResult => ({
+      stopped: [],
+      failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],
+    }),
+    env,
+    fetchImpl,
+  ).catch(() => null);
+}
+
 async function releaseLostWorkflowDispatchFromSnapshot(
   run: WorkflowRun,
   activeRuns: WorkflowRun[],
@@ -509,8 +549,12 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     durationMs: 0,
   });
 
-  // Browser sessions are deliberately left alone: the research target is the shared, signed-in
-  // `signals-publish` session, and a lost dispatch never owned it beyond the lease released here.
+  // Shared browser sessions are deliberately left alone: the research target is the shared,
+  // signed-in `signals-publish` session, and a lost dispatch never owned it beyond the lease
+  // released here. A nurture run's agent may still have created a session of its own (#645): stop
+  // only the running sessions RealTimeX records as created by an agent from this run's workspace
+  // and thread (nurture runs share one thread, so possibly by an earlier run's agent), never `signals-publish`, and keep any session whose owner is not known.
+  const nurtureOwnedBrowserTeardown = ownedBrowserTeardownForLostNurtureRun(run, env, fetchImpl);
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
     "workflow_dispatch_lost_resumable",
@@ -535,6 +579,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     env,
     fetchImpl,
   ).catch(() => ({ posted: false }));
+  const ownedBrowserTeardown = await nurtureOwnedBrowserTeardown;
 
   return {
     released: true,
@@ -542,6 +587,9 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     message: [
       summary,
       terminalSessionTeardown.scheduled ? "Terminal session release scheduled." : "",
+      ownedBrowserTeardown && ownedBrowserTeardown.stopped.length > 0
+        ? `Stopped browser session(s) created from the run's thread: ${ownedBrowserTeardown.stopped.join(", ")}.`
+        : "",
       completionThreadMessage.posted ? "Completion summary posted to thread." : "",
     ]
       .filter(Boolean)

@@ -10,6 +10,7 @@ import {
   WORKFLOW_COMPLETED_TERMINAL_RELEASE_REASON,
 } from "@/lib/rtx/resource-teardown";
 import * as browserSessions from "@/lib/rtx/browser-sessions";
+import liveOwnerList from "@/lib/rtx/host-fixtures/list-browser-sessions-owner.live.json";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 
 describe("stopRunningRtxBrowserSessions", () => {
@@ -52,6 +53,65 @@ describe("stopRunningRtxBrowserSessions", () => {
       failed: [],
     });
 
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("stopRunningRtxBrowserSessions ownedByThread (#645)", () => {
+  /** The trimmed live capture, with every session marked running so only ownership decides. */
+  function liveSessionsAllRunning(): browserSessions.RtxBrowserSessionEntry[] {
+    return structuredClone(liveOwnerList.sessions).map((entry) => ({ ...entry, running: true }));
+  }
+  const owned = liveOwnerList.sessions.find((entry) => entry.sessionName === "nurture-27-contact")!;
+  const thread = { workspaceSlug: owned.owner.workspaceSlug!, threadSlug: owned.owner.threadSlug! };
+
+  it("stops only running agent sessions created from the run's own workspace and thread", async () => {
+    vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([
+      ...liveSessionsAllRunning(),
+      // Same thread, but not an agent's: RealTimeX or an unknown caller made it. Kept.
+      { sessionName: "same-thread-app", running: true, owner: { kind: "app", ...thread } },
+      { sessionName: "same-thread-unknown", running: true, owner: { kind: "unknown", ...thread } },
+      // Same thread, no owner recorded (host older than 1.2.67-dev). Kept.
+      { sessionName: "same-thread-no-owner", running: true },
+      // Same thread slug in another workspace. Kept.
+      {
+        sessionName: "other-workspace-same-thread",
+        running: true,
+        owner: { kind: "agent", workspaceSlug: "another-workspace", threadSlug: thread.threadSlug },
+      },
+      // The run's own, but already stopped. Nothing to stop.
+      { sessionName: "same-thread-stopped", running: false, owner: { kind: "agent", ...thread } },
+      // Even if the run's thread somehow owned signals-publish, it is never stopped.
+      { sessionName: "signals-publish", running: true, owner: { kind: "agent", ...thread } },
+    ]);
+    const stopSpy = vi
+      .spyOn(browserSessions, "stopRtxBrowserSession")
+      .mockResolvedValue({ success: true });
+
+    await expect(
+      stopRunningRtxBrowserSessions({ ownedByThread: thread }, { RTX_APP_ID: "app-1" }),
+    ).resolves.toEqual({ stopped: ["nurture-27-contact"], failed: [] });
+
+    expect(stopSpy).toHaveBeenCalledOnce();
+    expect(stopSpy).toHaveBeenCalledWith("nurture-27-contact", { RTX_APP_ID: "app-1" }, fetch);
+  });
+
+  it("stops nothing when the thread is blank", async () => {
+    const listSpy = vi
+      .spyOn(browserSessions, "listRtxBrowserSessions")
+      .mockResolvedValue(liveSessionsAllRunning());
+    const stopSpy = vi
+      .spyOn(browserSessions, "stopRtxBrowserSession")
+      .mockResolvedValue({ success: true });
+
+    await expect(
+      stopRunningRtxBrowserSessions(
+        { ownedByThread: { workspaceSlug: thread.workspaceSlug, threadSlug: " " } },
+        { RTX_APP_ID: "app-1" },
+      ),
+    ).resolves.toEqual({ stopped: [], failed: [] });
+
+    expect(listSpy).not.toHaveBeenCalled();
     expect(stopSpy).not.toHaveBeenCalled();
   });
 });

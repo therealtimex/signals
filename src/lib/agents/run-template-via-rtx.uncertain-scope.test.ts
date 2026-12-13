@@ -18,6 +18,20 @@ const snowballTargetMocks = vi.hoisted(() => ({
   prepareNetworkSnowballTarget: vi.fn(),
   releaseNetworkSnowballTargetForRun: vi.fn(),
 }));
+// #645: every nurture dispatch checks the signed-in browser session first. These tests are about
+// other parts of the dispatch, so the check passes as if signals-publish were signed in.
+vi.mock("@/lib/workflows/contact-nurture-browser-preflight", () => ({
+  verifyContactNurtureBrowserTarget: async () => ({
+    ok: true,
+    target: {
+      sessionName: "signals-publish",
+      platform: "linkedin",
+      targetId: "target-nurture-signed-in",
+      verifiedHandle: "/in/session-owner",
+      verifiedAt: 1_800_000_000,
+    },
+  }),
+}));
 vi.mock("@/lib/workflows/network-snowball-target", async (importOriginal) => {
   const actual = await importOriginal<
     typeof import("@/lib/workflows/network-snowball-target")

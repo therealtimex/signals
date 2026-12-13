@@ -13,6 +13,11 @@ import {
   isContactNurtureTemplateConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
 import {
+  CONTACT_NURTURE_BROWSER_SETTINGS_PATH,
+  CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY,
+} from "@/lib/workflows/contact-nurture-browser-target";
+import { verifyContactNurtureBrowserTarget } from "@/lib/workflows/contact-nurture-browser-preflight";
+import {
   NURTURE_APPROVAL_GATE_CONFIG_KEY,
   resolveNurtureApprovalGate,
 } from "@/lib/workflows/nurture-approval-gate";
@@ -322,6 +327,9 @@ export async function runTemplateViaRtx(
   // A goal-tactic dispatch's record of what a failed run must undo (#623) is server-owned too: only
   // the dispatch writes it, through its typed input, never through caller config.
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
+  // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
+  // is reserved only for nurture: other templates' configs pass it through unchanged.
+  if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
   if (input.goalTacticDispatch) {
     mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY] = input.goalTacticDispatch;
   }
@@ -771,6 +779,67 @@ export async function runTemplateViaRtx(
           });
         }
       }
+    }
+    // #645: a nurture run browses only in the signed-in `signals-publish` session. Check it once,
+    // before any scope is minted, brief written or hand-off sent, and fail the run with a clear
+    // "no signed-in session" result instead of letting the agent open a new, signed-out browser.
+    if (isContactNurture) {
+      const browser = await verifyContactNurtureBrowserTarget(
+        { config: runtimeConfig, workflowRunId: run.id },
+        env,
+        fetchImpl,
+      );
+      if (!browser.ok) {
+        const completedAt = Math.floor(Date.now() / 1000);
+        updateWorkflowRun(run.id, {
+          status: "failed",
+          completedAt,
+          errors: JSON.stringify([browser.error.message]),
+          errorItems: 1,
+          result: JSON.stringify({
+            ...parseObject(getWorkflowRun(run.id)?.result),
+            message: browser.error.message,
+            errorCode: browser.error.code,
+            blocked: browser.error.reason,
+          }),
+        });
+        createWorkflowStep({
+          workflowRunId: run.id,
+          stepIndex: nextStepIndex(run.id),
+          stepType: "error",
+          status: "failed",
+          tool: "platform_target_preflight",
+          error: browser.error.message,
+          output: JSON.stringify({
+            code: browser.error.code,
+            reason: browser.error.reason,
+            platform: browser.error.platform,
+            sessionName: browser.error.sessionName,
+          }),
+          durationMs: 0,
+        });
+        return {
+          success: false,
+          error: browser.error.message,
+          errorCode: browser.error.code,
+          httpStatus: 409,
+          workflowRunId: run.id,
+          details: {
+            reason: browser.error.reason,
+            platform: browser.error.platform,
+            sessionName: browser.error.sessionName,
+            settingsPath: CONTACT_NURTURE_BROWSER_SETTINGS_PATH,
+            settingsTab: "Platform connections",
+          },
+        };
+      }
+      runtimeConfig = {
+        ...runtimeConfig,
+        [CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY]: browser.target,
+      };
+      updateWorkflowRun(run.id, {
+        config: buildStoredRunConfig(template, runtimeConfig, { workspaceSlug, threadSlug }),
+      });
     }
     // Mint the composed dispatch's capability here, where the server still owns the whole context.
     // Only the hash is persisted (under a `_` key, so `stripInternalConfigKeys` keeps it out of the
