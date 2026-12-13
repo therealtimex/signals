@@ -140,6 +140,7 @@ export async function disconnectXAccount(accountId: string): Promise<void> {
   if (account?.credentialsEncrypted) {
     // Detach before the network request so a late response cannot unset a reconnect.
     updatePlatformAccount(account.id, {
+      authType: "session",
       credentialsEncrypted: null,
       status: "paused",
       rateLimitState: null,

@@ -6,7 +6,7 @@ import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { getPlatformAccountById, updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { listSyncCursors } from "@/lib/db/queries/sync";
-import { isOAuthConnected } from "@/lib/platforms/browser-connection";
+import { isOAuthConnected, validatePlatformBrowserSession } from "@/lib/platforms/browser-connection";
 import { syncMentionsFromX } from "@/lib/platforms/sync-content";
 import { importXArchiveTweets, resolveXImportAccount } from "@/lib/platforms/x/archive-import";
 import { refreshXTokenAsync } from "@/lib/platforms/x/auth";
@@ -16,7 +16,9 @@ import { GET as connect } from "./callback/route";
 import { DELETE as disconnectBrowser } from "./browser-session/route";
 import { DELETE } from "./route";
 
-vi.mock("@/lib/browser/session", () => ({ clearSession: vi.fn() }));
+vi.mock("@/lib/browser/session", () => ({
+  clearSession: vi.fn(), validateSession: async () => true, loadSession: () => null,
+}));
 
 const owner = { id: "100", username: "brand", name: "Brand" };
 const archive = [{
@@ -79,6 +81,17 @@ it("keeps archive, linked mentions, metrics and cursors across OAuth disconnect 
   expect(isOAuthConnected(getPlatformAccountById(id))).toBe(true);
   expect(importXArchiveTweets(archive, id, owner.id).skipped).toBe(1);
   expect(history()).toEqual(before);
+});
+
+it("reactivates the same X row after OAuth disconnect and successful browser validation", async () => {
+  await reconnect();
+  const { id } = resolveXImportAccount(null);
+  expect((await DELETE()).status).toBe(200);
+  expect(getPlatformAccountById(id)).toMatchObject({ authType: "session", status: "paused" });
+  expect((await validatePlatformBrowserSession("x", {})).isValid).toBe(true);
+  expect(getPlatformAccountById(id)).toMatchObject({
+    authType: "session", status: "active", credentialsEncrypted: null,
+  });
 });
 
 it("preserves X archive data when the browser connection is cleared", async () => {
