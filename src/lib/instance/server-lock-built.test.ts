@@ -8,7 +8,10 @@ import { clearHostEnv } from "@/test/test-isolation";
 
 // Opt in AFTER building. Normal unit/coverage runs need no .next artifact.
 // Run explicitly on Linux, macOS and Windows, in addition to the full gate.
-type RunningServer = { child: ChildProcess; exited: Promise<number | null>; port: number; readonly output: string };
+type RunningServer = {
+  child: ChildProcess; exited: Promise<number | null>; port: number;
+  readonly output: string; readonly stderr: string;
+};
 const children: RunningServer[] = [];
 const roots: string[] = [];
 
@@ -50,13 +53,14 @@ function start(
     }),
   }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let output = "";
+  let stderr = "";
   child.stdout!.on("data", chunk => { output += String(chunk); });
-  child.stderr!.on("data", chunk => { output += String(chunk); });
+  child.stderr!.on("data", chunk => { stderr += String(chunk); output += String(chunk); });
   const exited = new Promise<number | null>((done, reject) => {
     child.once("close", done);
     child.once("error", reject);
   });
-  const running = { child, exited, port, get output() { return output; } };
+  const running = { child, exited, port, get output() { return output; }, get stderr() { return stderr; } };
   children.push(running);
   return running;
 }
@@ -117,13 +121,14 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
+    let stderr = "";
     builder.stdout.on("data", chunk => { output += String(chunk); });
-    builder.stderr.on("data", chunk => { output += String(chunk); });
+    builder.stderr.on("data", chunk => { stderr += String(chunk); output += String(chunk); });
     const exited = new Promise<number | null>((done, reject) => {
       builder.once("close", done);
       builder.once("error", reject);
     });
-    children.push({ child: builder, exited, port: 0, get output() { return output; } });
+    children.push({ child: builder, exited, port: 0, get output() { return output; }, get stderr() { return stderr; } });
     try {
       expect(await exited, output).toBe(0);
       expect(existsSync(join(data, ".server-lock.pid"))).toBe(false);
@@ -219,8 +224,8 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     const opens = join(root, "failed-boot-opens.log");
     const failed = start(data, await freePort(), opens, { failMigration: true });
     expect(await exitedWithin(failed), failed.output).toBe(1);
-    expect(failed.output).toContain("Error: injected migration startup failure");
-    expect(failed.output).toMatch(/\n\s+at /);
+    expect(failed.stderr).toContain("Error: injected migration startup failure");
+    expect(failed.stderr).toMatch(/\n\s+at /);
     expect(readFileSync(opens, "utf8")).toContain("migration fault injected");
     expect(readFileSync(join(data, ".server-lock.pid"), "utf8")).toBe(String(failed.child.pid));
     const lockPath = join(data, ".server-lock.sqlite");
