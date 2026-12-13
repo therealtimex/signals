@@ -77,7 +77,8 @@ export function describeContactNurtureBrowserFailure(
     case "TARGET_NOT_FOUND":
     case "TARGET_FORGOTTEN":
     case "TARGET_CAPABILITY_UNSUPPORTED":
-      return `No signed-in ${label} session for this run: its acting profile is unavailable or cannot browse. Re-discover profiles in Settings → Platform connections, then dispatch again.`;
+      // With no platform known (a missing profile on a run that names none), name none.
+      return `No signed-in ${failure.platform ? `${label} ` : ""}session for this run: its acting profile is unavailable or cannot browse. Re-discover profiles in Settings → Platform connections, then dispatch again.`;
     default:
       return `No signed-in ${label} session is available in ${session}. ${signIn}`;
   }

@@ -12,7 +12,11 @@
  * RealTimeX that is not on loopback, or any other error — fails the run with
  * `no_signed_in_session` before anything is sent to the agent.
  */
-import { getBrowserConnectionById, resolveTargetById } from "@/lib/db/queries/platform-targets";
+import {
+  getBrowserConnectionById,
+  resolveTargetById,
+  toPlatformTargetView,
+} from "@/lib/db/queries/platform-targets";
 import {
   prepareCurrentPlatformTarget,
   releasePreparedPlatformTarget,
@@ -76,10 +80,15 @@ export async function verifyContactNurtureBrowserTarget(
   try {
     if (targetId) {
       const target = resolveTargetById(targetId);
+      const targetPlatform = isContactNurtureBrowserPlatform(target?.platform) ? target.platform : configuredPlatform;
       if (!target || target.status !== "active" || !isContactNurtureBrowserPlatform(target.platform)) {
-        return contactNurtureBrowserFailure("TARGET_NOT_FOUND", configuredPlatform);
+        return contactNurtureBrowserFailure("TARGET_NOT_FOUND", targetPlatform);
       }
       platform = target.platform;
+      if (!toPlatformTargetView(target).capabilities.includes("browse")) {
+        // As Contact Web Research does: a profile that cannot browse never reaches the browser.
+        return contactNurtureBrowserFailure("TARGET_CAPABILITY_UNSUPPORTED", platform);
+      }
       const connection = getBrowserConnectionById(target.connectionId);
       if (connection?.sessionName !== RTX_PUBLISH_SESSION_NAME) {
         // Only the operator's signed-in shared session is approved for nurture browsing.
