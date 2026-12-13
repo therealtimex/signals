@@ -1,0 +1,161 @@
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { clearHostEnv } from "@/test/test-isolation";
+
+// Opt in AFTER building. Normal unit/coverage runs need no .next artifact.
+// Run explicitly on Linux, macOS and Windows, in addition to the full gate.
+const children: ReturnType<typeof start>[] = [];
+const roots: string[] = [];
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((done, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", done); });
+  const port = (server.address() as { port: number }).port;
+  await new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
+  return port;
+}
+
+function start(dataDir: string, port: number, log: string) {
+  const env = { ...process.env };
+  clearHostEnv(env);
+  delete env.VITEST;
+  delete env.SIGNALS_BOOT_MIGRATIONS_DONE;
+  delete env.SIGNALS_SKIP_CLIENT_MIGRATIONS;
+  delete env.NEXT_PHASE;
+  const child = spawn(process.execPath, [
+    "--require", resolve("src/test/server-lock-open-probe.cjs"),
+    resolve("node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port),
+  ], { env: {
+    ...env, SIGNALS_DATA_DIR: dataDir, SIGNALS_INSTANCE: "dev",
+    SIGNALS_SCHEDULER_ENABLED: "0", SERVER_LOCK_OPEN_LOG: log, NEXT_TELEMETRY_DISABLED: "1",
+  }, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  child.stdout.on("data", chunk => { output += String(chunk); });
+  child.stderr.on("data", chunk => { output += String(chunk); });
+  const exited = new Promise<number | null>((done, reject) => {
+    child.once("close", done);
+    child.once("error", reject);
+  });
+  const running = { child, exited, port, get output() { return output; } };
+  children.push(running);
+  return running;
+}
+
+async function healthy(server: ReturnType<typeof start>) {
+  for (let attempt = 0; attempt < 240; attempt++) {
+    if (server.child.exitCode !== null || server.child.signalCode !== null) {
+      throw new Error(`server exited before health: ${server.output}`);
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/health`, { signal: AbortSignal.timeout(2000) });
+      if (response.ok) return;
+    } catch { /* Await this server's boot; never contact a fixed/live port. */ }
+    await new Promise(done => setTimeout(done, 250));
+  }
+  throw new Error(`server health timed out: ${server.output}`);
+}
+
+afterEach(async () => {
+  for (const { child } of children) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  await Promise.all(children.splice(0).map(({ exited }) => exited));
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server data directory lock", () => {
+  it("builds while the same directory is locked, without acquiring or replacing the server lock", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "build-lock-"));
+    roots.push(root);
+    const data = join(root, "data");
+    mkdirSync(data);
+    const lockPath = join(data, ".server-lock.sqlite");
+    const owner = new Database(lockPath);
+    owner.exec("BEGIN IMMEDIATE");
+    const inode = statSync(lockPath).ino;
+    // A real serving process would also use .next while this command replaces it.
+    // Hold the identical OS lock instead; no serving process shares build artifacts.
+    const env = { ...process.env };
+    clearHostEnv(env);
+    delete env.VITEST;
+    const builder = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "build"], {
+      env: { ...env, SIGNALS_DATA_DIR: data, SIGNALS_BOOT_MIGRATIONS_DONE: "1", NEXT_TELEMETRY_DISABLED: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    builder.stdout.on("data", chunk => { output += String(chunk); });
+    builder.stderr.on("data", chunk => { output += String(chunk); });
+    const exited = new Promise<number | null>((done, reject) => {
+      builder.once("close", done);
+      builder.once("error", reject);
+    });
+    children.push({ child: builder, exited, port: 0, get output() { return output; } });
+    try {
+      expect(await exited, output).toBe(0);
+      expect(existsSync(join(data, ".server-lock.pid"))).toBe(false);
+      expect(statSync(lockPath).ino).toBe(inode);
+    } finally {
+      if (builder.exitCode === null && builder.signalCode === null) builder.kill("SIGKILL");
+      await exited;
+      owner.close();
+    }
+    // The next test boots the resulting artifact without the build flag, proving
+    // that the in-memory build mode did not ship as a runtime lock bypass.
+  }, 240_000);
+
+  it("rejects another port before native data.db open, keeps owner healthy, and restarts after graceful/forced exit", async () => {
+    expect(existsSync(resolve(".next/BUILD_ID"))).toBe(true);
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-lock-"));
+    roots.push(root);
+    const data = join(root, "data");
+    let owner = start(data, await freePort(), join(root, "owner-opens.log"));
+    await healthy(owner);
+    // Positive control: the same native-open observer records the successful owner.
+    expect(readFileSync(join(root, "owner-opens.log"), "utf8")).toContain("data.db opened");
+    const dbPath = join(data, "data.db");
+    const lockPath = join(data, ".server-lock.sqlite");
+    const inode = statSync(lockPath).ino;
+    const sentinel = new Database(dbPath);
+    sentinel.exec("CREATE TABLE server_lock_sentinel (value TEXT); INSERT INTO server_lock_sentinel VALUES ('preserved')");
+    const migrationCount = sentinel.prepare("SELECT COUNT(*) FROM __drizzle_migrations").pluck().get();
+    const duplicateLog = join(root, "duplicate-opens.log");
+    const duplicate = start(data, await freePort(), duplicateLog);
+    expect(duplicate.port).not.toBe(owner.port);
+    try {
+      expect(await duplicate.exited, duplicate.output).toBe(1);
+      expect(duplicate.output).toContain("SIGNALS_DATA_DIR_LOCKED");
+      expect(duplicate.output).toContain(data);
+      expect(duplicate.output).toContain(`PID ${owner.child.pid}`);
+      expect(existsSync(duplicateLog)).toBe(false);
+      expect(sentinel.prepare("SELECT value FROM server_lock_sentinel").pluck().get()).toBe("preserved");
+      expect(sentinel.prepare("SELECT COUNT(*) FROM __drizzle_migrations").pluck().get()).toBe(migrationCount);
+      await healthy(owner);
+    } finally {
+      sentinel.close();
+    }
+
+    // Windows SIGTERM via child.kill is forceful. A test-only stdin-independent shutdown
+    // is exercised by the helper tests there; real Next graceful SIGTERM is POSIX only.
+    owner.child.kill("SIGTERM");
+    await owner.exited;
+    expect(existsSync(lockPath)).toBe(true);
+    owner = start(data, await freePort(), join(root, "restart-opens.log"));
+    await healthy(owner);
+    owner.child.kill("SIGKILL");
+    await owner.exited;
+    expect(existsSync(lockPath)).toBe(true);
+    owner = start(data, await freePort(), join(root, "after-kill-opens.log"));
+    await healthy(owner);
+    expect(statSync(lockPath).ino).toBe(inode);
+    const preserved = new Database(dbPath, { readonly: true });
+    try {
+      expect(preserved.prepare("SELECT value FROM server_lock_sentinel").pluck().get()).toBe("preserved");
+    } finally {
+      preserved.close();
+    }
+  }, 240_000);
+});
