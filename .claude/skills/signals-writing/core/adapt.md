@@ -77,7 +77,8 @@ Before persistence, answer each item from the actual documents:
 - Does every present claim map to the same source snapshot?
 - Is `derivedFromVariantId` used for revise/humanize and an adaptation origin used for adapt?
 - Does the destination formula fit the requested goal without forcing unsupported slots?
-- Are ordered units complete, nonblank, and measured independently?
+- Are ordered units complete, nonblank, and measured independently? (Only a LinkedIn connection
+  note may be one exact empty unit, meaning "no note": see the LinkedIn overlay.)
 - Were source-only hashtags, mentions, labels, numbering, and sign-offs removed unless intentional?
 - Was the approved voice reapplied after restructuring rather than imitated from the source body?
 - Does the audit name the destination overlay and current core version?
