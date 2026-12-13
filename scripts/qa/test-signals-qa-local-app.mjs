@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import "./test-managed-signals-protection.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -504,6 +503,7 @@ try {
 
 const sqliteAvailable = spawnSync("sqlite3", ["-version"], { encoding: "utf8" }).status === 0;
 if (sqliteAvailable) {
+  await import("./test-managed-signals-protection.mjs");
   const recoveryRoot = mkdtempSync(join(tmpdir(), "signals-canonical-recovery-test-"));
   const recoveryUser = "qa-test-user";
   const productionDb = join(
