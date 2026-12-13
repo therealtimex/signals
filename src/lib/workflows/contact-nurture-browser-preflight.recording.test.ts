@@ -17,7 +17,6 @@ vi.mock("playwright", () => ({ chromium: { connectOverCDP: vi.fn() } }));
 const LOOPBACK_ENV = { RTX_APP_ID: "app-645", SERVER_URL: "http://127.0.0.1:3001" };
 const FEED = "https://www.linkedin.com/feed/";
 const SELF = "https://www.linkedin.com/in/me/";
-const HOME_URLS = [FEED, "https://x.com/home", "https://www.facebook.com/"];
 const ME_CONTROL = ".global-nav__me";
 const ME_LINK = '.global-nav__me a[href*="/in/"]';
 
@@ -85,10 +84,11 @@ function fakeBrowser(tabs: object[], log: Log) {
 
 /**
  * Recording transport for RealTimeX. It answers only the three requests the preflight may send, all
- * about `signals-publish`: register it, list sessions, and start it at a platform home URL. Any other
- * method, path, session name or URL is logged as a violation and refused.
+ * about `signals-publish`: register it (with no URL, so registering opens no tab), list sessions,
+ * and start it at the checked platform's home URL (LinkedIn's feed unless a test says otherwise).
+ * Any other method, path, session name or URL is logged as a violation and refused.
  */
-function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => void) {
+function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => void, homeUrl: string = FEED) {
   return vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -96,11 +96,14 @@ function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => v
     log.push(`rtx ${method} ${url}${body.url ? ` url=${String(body.url)}` : ""}`);
     const path = url.replace(/^http:\/\/127\.0\.0\.1:3001/, "");
     const allowed =
-      (method === "POST" && path === "/cli/create-browser-session" && body.sessionName === "signals-publish") ||
+      (method === "POST" &&
+        path === "/cli/create-browser-session" &&
+        body.sessionName === "signals-publish" &&
+        !Object.hasOwn(body, "url")) ||
       (method === "GET" && path === "/cli/list-browser-sessions?includeReservedSessions=true") ||
       (method === "POST" &&
         path === "/cli/start-browser-session/signals-publish" &&
-        HOME_URLS.includes(String(body.url)));
+        body.url === homeUrl);
     if (!allowed) {
       log.push(`rtx-violation ${method} ${url} ${init?.body ? String(init.body) : ""}`);
       return new Response(JSON.stringify({ success: false, error: "not allowed" }), { status: 500 });

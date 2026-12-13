@@ -9,7 +9,9 @@ vi.mock("@/lib/platforms/platform-target-service", async (importOriginal) => {
   return { ...actual, ...platformTargetMocks };
 });
 
+import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
+import { resetCoreTables } from "@/test/db";
 import { verifyContactNurtureBrowserTarget } from "@/lib/workflows/contact-nurture-browser-preflight";
 import {
   CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY,
@@ -124,6 +126,48 @@ describe("verifyContactNurtureBrowserTarget (#645)", () => {
     expect(result.ok ? "" : result.error.message).toMatch(/in use by another workflow\. Nothing needs changing in Settings/);
     // A named platform is not swapped for another one.
     expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a configured profile that cannot browse, before any browser call", async () => {
+    resetCoreTables();
+    const connection = ensureBrowserConnection({ sessionName: "signals-publish", kind: "shared", source: "test" });
+    const publishOnly = registerPlatformTarget({
+      connectionId: connection.id,
+      platform: "linkedin",
+      kind: "page",
+      name: "Company page",
+      handle: "/company/example",
+      capabilities: ["publish"],
+      source: "test",
+    });
+
+    const result = await verifyContactNurtureBrowserTarget(
+      { config: { targetId: publishOnly.id }, workflowRunId: "run-no-browse" },
+      env,
+      fetchImpl,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "no_signed_in_session", reason: "TARGET_CAPABILITY_UNSUPPORTED", platform: "linkedin" },
+    });
+    expect(platformTargetMocks.prepareCurrentPlatformTarget).not.toHaveBeenCalled();
+  });
+
+  it("names no platform when the configured profile is missing and the run names none", async () => {
+    resetCoreTables();
+
+    const result = await verifyContactNurtureBrowserTarget(
+      { config: { targetId: "target-gone" }, workflowRunId: "run-missing-profile" },
+      env,
+      fetchImpl,
+    );
+
+    expect(result).toMatchObject({ ok: false, error: { code: "no_signed_in_session", reason: "TARGET_NOT_FOUND", platform: null } });
+    const message = result.ok ? "" : result.error.message;
+    expect(message).not.toMatch(/LinkedIn|X |Facebook/);
+    expect(message).toMatch(/acting profile is unavailable/);
+    expect(platformTargetMocks.prepareCurrentPlatformTarget).not.toHaveBeenCalled();
   });
 
   it("keeps a checked target only when it is well formed", () => {

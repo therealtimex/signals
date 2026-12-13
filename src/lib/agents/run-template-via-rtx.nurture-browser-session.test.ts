@@ -220,6 +220,14 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     // Verify, then release: the run never holds the shared session through the approval wait.
     expect(platformTargetMocks.prepareCurrentPlatformTarget).toHaveBeenCalledOnce();
     expect(platformTargetMocks.releasePreparedPlatformTarget).toHaveBeenCalledWith("lease-nurture-preflight");
+    // Released before the hand-off: the agent never receives a run while Signals holds the session.
+    const releasedAt = platformTargetMocks.releasePreparedPlatformTarget.mock.invocationCallOrder[0]!;
+    const fetchCalls = vi.mocked(rtx.impl).mock;
+    const handOffAt = fetchCalls.invocationCallOrder[
+      fetchCalls.calls.findIndex(([input]) => /\/cli\/send-message\//.test(String(input)))
+    ]!;
+    expect(handOffAt).toBeGreaterThan(0);
+    expect(releasedAt).toBeLessThan(handOffAt);
     expect(rtx.state.unexpected).toEqual([]);
   });
 
@@ -244,6 +252,25 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     expect(JSON.parse(getWorkflowRun(runId)!.result ?? "{}")).toMatchObject({ errorCode: "dispatch_lost" });
     // Another thread's running session and signals-publish are kept.
     expect(rtx.state.stopped).toEqual(["nurture-27"]);
+  });
+
+  it("leaves an accepted nurture run to the terminal-run timeout: the dispatch watchdog never fails it as lost", async () => {
+    const result = await dispatch("accept");
+    expect(result).toMatchObject({ success: true });
+    const runId = result.workflowRunId!;
+    expect(result).not.toHaveProperty("dispatchState");
+    rtx.state.browserSessions = [
+      { sessionName: "nurture-27", status: "running", running: true, owner: { kind: "agent", live: "active" } },
+    ];
+    backdate(runId, 20);
+
+    const sweep = await releaseLostWorkflowDispatches(env, rtx.impl);
+
+    // Only runs whose hand-off RealTimeX could not confirm are dispatch_lost candidates.
+    expect(sweep.released).not.toContain(runId);
+    expect(sweep.skipped.map((entry) => entry.runId)).not.toContain(runId);
+    expect(getWorkflowRun(runId)!.status).toBe("running");
+    expect(rtx.state.stopped).toEqual([]);
   });
 
   it("finds the run's thread in the dispatch lifecycle routing when the top-level slugs are absent", async () => {
