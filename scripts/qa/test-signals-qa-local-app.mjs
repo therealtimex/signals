@@ -160,6 +160,15 @@ assert.deepEqual(
   ],
 );
 
+assert.deepEqual(managedProblems({ ...managedRow, config: { ...managedRow.config,
+  working_dir: "/repo/worktrees/issue-706" } }), [
+  `canonical working_dir is neither /repo/signals nor a Signals marketplace deploy under /storage/marketplace-deploy nor /storage/local-apps/${managedId}/(current|v<version>)`,
+]);
+const personaHelp = spawnSync("bash", [join(scriptDir, "run-embedded-generate-persona.sh"), "--help"],
+  { encoding: "utf8" });
+assert.equal(personaHelp.status, 0, personaHelp.stderr);
+assert.match(personaHelp.stdout, /RTX_APP_ID\s+Signals Local App UUID \(default: Marketplace-managed canonical Signals app\)/);
+
 // A marketplace install runs the canonical app from <storage>/marketplace-deploy/signals-<version> (#535).
 assert.equal(marketplaceDeployRoot("/storage/realtimex.db"), "/storage/marketplace-deploy");
 for (const [workingDir, expected] of [
@@ -596,6 +605,15 @@ if (sqliteAvailable) {
     assert.match(explicitAppDbResult.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
     assert.equal(execFileSync("sqlite3", [productionDb,
       `SELECT display_name FROM local_apps WHERE id = '${managedId}';`], { encoding: "utf8" }).trim(), "Production Sentinel");
+    // Explicit --db retains the successful legacy-only restore path.
+    const explicitDevDbResult = spawnSync(process.execPath,
+      [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", devDb],
+      { encoding: "utf8", env: explicitAppDbEnv });
+    assert.equal(explicitDevDbResult.status, 0, explicitDevDbResult.stderr);
+    const restoredConfig = JSON.parse(execFileSync("sqlite3",
+      [devDb, `SELECT config FROM local_apps WHERE id = '${legacyId}';`],
+      { encoding: "utf8" }).trim());
+    assert.equal(restoredConfig.env.REALTIMEX_BASE_URL, "http://127.0.0.1:3101/cli");
     // A plugin-owned row is protected even if it happens to carry the legacy id.
     execFileSync("sqlite3", [devDb, `UPDATE local_apps SET metadata = '{"managed_by":"plugin"}' WHERE id = '${legacyId}';`]);
     const pluginRestore = spawnSync(process.execPath,
