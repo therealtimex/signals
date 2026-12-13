@@ -249,7 +249,7 @@ Unit tests mock RTX chat. To verify persisted `provider:model` provenance agains
    ```
    Branch: `issue-64-sdk-llm-chat-provenance` @ MR !1684 (`response.provider` + `response.model` on `POST /sdk/llm/chat`).
 
-2. **Signals Local App permissions** — grant `llm.chat` (and keep `llm.embed`) for the Signals app in **Settings → Local Apps**. Default dev app id: `47e45f71-3279-42f5-8e95-731de01b6eae`.
+2. **Signals Local App permissions** — grant `llm.chat` (and keep `llm.embed`) for the Signals app in **Settings → Local Apps**. Canonical Marketplace-managed app id: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. The legacy hand-deployed app `47e45f71-3279-42f5-8e95-731de01b6eae` is disabled as **Signals (hand-deploy)** and kept only for rollback. `provision-signals-local-app.mjs --restore-canonical` restores only the historical Dev row; it must never write the managed row and refuses a database containing it or a plugin-managed legacy target.
 
 3. **Chat provider** — the RTX host must return a successful chat with `response.provider` and `response.model` (probe: `POST /sdk/llm/chat` with `x-app-id`).
 

@@ -30,7 +30,7 @@ const legacyCanonical = {
   cliVersion: "0.2.20",
   rtx: {
     mode: "embedded",
-    appId: "47e45f71-3279-42f5-8e95-731de01b6eae",
+    appId: "b74ecb1d-f174-5832-b8bb-d0fecd88302a",
     registered: true,
     pingOk: true,
     manifest: "signals",

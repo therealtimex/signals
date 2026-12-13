@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RTXTEST="${RTXTEST:-$ROOT/../../.claude/skills/rtx-test-runner/scripts/bin/rtxtest}"
 RTX_REPO="${RTX_REPO:-$ROOT/../../worktrees/realtimex-ai-app-issue-64-sdk-llm-chat-provenance}"
-SIGNALS_APP_ID="${RTX_APP_ID:-47e45f71-3279-42f5-8e95-731de01b6eae}"
+SIGNALS_APP_ID="${RTX_APP_ID:-b74ecb1d-f174-5832-b8bb-d0fecd88302a}"
 
 resolve_server_url() {
   if [[ -n "${SERVER_URL:-}" ]]; then

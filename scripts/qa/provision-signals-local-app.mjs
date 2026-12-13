@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 /**
+ * Restores only the legacy hand-deployed row. Never writes the Marketplace-managed row
+ * b74ecb1d-f174-5832-b8bb-d0fecd88302a or any row with metadata.managed_by=plugin.
  * RESTORE PATH FOR THE #541 SLICE-1 MIGRATION ONLY. It recreates the pre-#541 RealTimeX Dev row
  * "Signals" (47e45f71-…, SIGNALS_DATA_DIR=~/.signals, port 3010, all permissions pre-granted)
  * exactly as it was before migrate-dev-signals-row.mjs replaced it with "Signals Dev · main".
@@ -28,7 +30,7 @@ import {
   SIGNALS_NODE_MODULE_ABI,
   SIGNALS_NODE_VERSION_WITH_PREFIX,
 } from "../node-runtime-contract.mjs";
-import { canonicalSignalsRepoRoot } from "./signals-qa-local-app.mjs";
+import { CANONICAL_SIGNALS_APP_ID, LEGACY_SIGNALS_APP_ID, canonicalSignalsRepoRoot } from "./signals-qa-local-app.mjs";
 
 if (!process.argv.includes("--restore-canonical")) {
   console.error("Refusing to update the canonical Signals Local App without --restore-canonical.");
@@ -38,7 +40,7 @@ if (!process.argv.includes("--restore-canonical")) {
   process.exit(2);
 }
 
-const SIGNALS_APP_ID = "47e45f71-3279-42f5-8e95-731de01b6eae";
+const SIGNALS_APP_ID = LEGACY_SIGNALS_APP_ID;
 const SIGNALS_PERMISSIONS = [
   "credentials.list",
   "credentials.use",
@@ -223,6 +225,17 @@ const metadata = JSON.stringify({
     denied: [],
   },
 });
+
+// Fail closed before the first write, including explicit --db recovery.
+const protectedRows = JSON.parse(runSqlite(dbPath,
+  `SELECT COALESCE(json_group_array(json_object('id', id, 'metadata', metadata)), '[]')
+   FROM local_apps WHERE id IN (${sqlQuote(CANONICAL_SIGNALS_APP_ID)}, ${sqlQuote(SIGNALS_APP_ID)});`));
+for (const row of protectedRows) {
+  const rowMetadata = typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
+  if (row.id === CANONICAL_SIGNALS_APP_ID || rowMetadata?.managed_by === "plugin") {
+    throw new Error("Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target.");
+  }
+}
 
 const existing = runSqlite(
   dbPath,

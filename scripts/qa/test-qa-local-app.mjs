@@ -37,6 +37,7 @@ import {
 } from "./qa-issue-lock.mjs";
 import {
   CANONICAL_SIGNALS_APP_ID,
+  LEGACY_SIGNALS_APP_ID,
   canonicalConfigProblems,
   isCanonicalSignalsDataDir,
   qaTemporaryRoot,
@@ -958,19 +959,30 @@ console.log(JSON.stringify({ meta: { source: "mock" }, results }));
   // RealTimeX keeps realtimex.db in WAL mode, and a .backup copy keeps it: a plain -readonly open
   // of the copy fails because it cannot create the copy's -shm.
   execFileSync("sqlite3", [migDb, `pragma journal_mode = wal; ${appsTable}`]);
-  const storageLink = join(dirname(migDb), "local-apps", CANONICAL_SIGNALS_APP_ID);
+  const storageLink = join(dirname(migDb), "local-apps", LEGACY_SIGNALS_APP_ID);
   symlinkSync(repo, storageLink);
   const migEnv = { MOCK_LOCAL_APPS_STATE: migState, MOCK_DEV_DB: migDb, SIGNALS_DEV_ROOT: migDevRoot };
   const migSql = (statement) => execFileSync("sqlite3", [migDb, statement], { encoding: "utf8" }).trim();
-  writeFileSync(migState, JSON.stringify({ apps: [{ id: CANONICAL_SIGNALS_APP_ID, displayName: "Signals", tags: [], persistedStatus: "stopped", runtime: { status: "stopped" } }] }));
+  writeFileSync(migState, JSON.stringify({ apps: [{ id: LEGACY_SIGNALS_APP_ID, displayName: "Signals", tags: [], persistedStatus: "stopped", runtime: { status: "stopped" } }] }));
   migSql(
     "insert into local_apps (id, display_name, name, config, tags, status, metadata) values (" +
-      [CANONICAL_SIGNALS_APP_ID, "Signals", "signals", JSON.stringify(legacyConfig), "[]", "stopped", JSON.stringify({ permissions: { granted: requested, denied: [] } })].map(sql).join(", ") +
+      [LEGACY_SIGNALS_APP_ID, "Signals", "signals", JSON.stringify(legacyConfig), "[]", "stopped", JSON.stringify({ permissions: { granted: requested, denied: [] } })].map(sql).join(", ") +
       ");",
   );
   const migrate = (args, env = {}) => run(migrator, [...args, "--db", migDb, "--main-checkout", repo, "--packaged-db", packagedDb], { ...migEnv, ...env });
   assert.equal((await migrate(["--help"])).status, 0);
   assert.equal((await run(migrator, ["--plan", "--db", devDb])).json.errorCode, "HOST_PACKAGED_FORBIDDEN");
+  // #706: even on a Dev-shaped fixture DB, the managed row cannot be selected or backed up.
+  migSql(`insert into local_apps (id, display_name, name, config, tags, status) values (${sql(CANONICAL_SIGNALS_APP_ID)}, 'Signals', 'signals', ${sql(JSON.stringify(legacyConfig))}, '[]', 'stopped');`);
+  const beforeManagedRefusal = migSql("select * from local_apps order by id;");
+  for (const args of [["--plan"], ["--cli", mockCli, "--expect-row-sha256", "0".repeat(64)]]) {
+    const refused = await migrate(args);
+    assert.equal(refused.json.errorCode, "MANAGED_ROW_FORBIDDEN", detail(refused));
+    assert.equal(refused.json.rowSha256, undefined);
+    assert.equal(refused.json.backups, undefined);
+    assert.equal(migSql("select * from local_apps order by id;"), beforeManagedRefusal);
+  }
+  migSql(`delete from local_apps where id = ${sql(CANONICAL_SIGNALS_APP_ID)};`);
   const planned = await migrate(["--plan", "--cli", mockCli]);
   assert.equal(planned.status, 0, detail(planned));
   assert.match(planned.json.rowSha256, /^[0-9a-f]{64}$/);
@@ -985,7 +997,7 @@ console.log(JSON.stringify({ meta: { source: "mock" }, results }));
   assert.equal(blocked.json.errorCode, "DEV_HOST_UNSAFE");
   assert.equal(existsSync(join(migDevRoot, "_backups")), false);
   migSql("delete from local_apps where id = 'legacy-184';");
-  const legacyPresent = () => migSql(`select count(*) from local_apps where id = ${sql(CANONICAL_SIGNALS_APP_ID)};`) === "1";
+  const legacyPresent = () => migSql(`select count(*) from local_apps where id = ${sql(LEGACY_SIGNALS_APP_ID)};`) === "1";
 
   // Anything the launcher would refuse is found before the delete (Review F1): a live next dev in
   // the main checkout, or a leftover slot-main receipt. Plan reports it; apply writes nothing.
@@ -1031,7 +1043,7 @@ console.log(JSON.stringify({ meta: { source: "mock" }, results }));
 
   const migrated = await migrate(["--cli", mockCli, "--expect-row-sha256", planned.json.rowSha256]);
   assert.equal(migrated.status, 0, detail(migrated));
-  assert.equal(migrated.json.removedAppId, CANONICAL_SIGNALS_APP_ID);
+  assert.equal(migrated.json.removedAppId, LEGACY_SIGNALS_APP_ID);
   assert.equal(migrated.json.symlink.action, "unlinked");
   assert.equal(existsSync(storageLink), false);
   assert.equal(existsSync(repo), true);
@@ -1039,8 +1051,8 @@ console.log(JSON.stringify({ meta: { source: "mock" }, results }));
     createHash("sha256").update(readFileSync(migrated.json.backups.row)).digest("hex"),
     planned.json.rowSha256,
   );
-  assert.equal(execFileSync("sqlite3", [migrated.json.backups.database, `select display_name from local_apps where id = ${sql(CANONICAL_SIGNALS_APP_ID)};`], { encoding: "utf8" }).trim(), "Signals");
-  assert.equal(migSql(`select count(*) from local_apps where id = ${sql(CANONICAL_SIGNALS_APP_ID)};`), "0");
+  assert.equal(execFileSync("sqlite3", [migrated.json.backups.database, `select display_name from local_apps where id = ${sql(LEGACY_SIGNALS_APP_ID)};`], { encoding: "utf8" }).trim(), "Signals");
+  assert.equal(migSql(`select count(*) from local_apps where id = ${sql(LEGACY_SIGNALS_APP_ID)};`), "0");
   const replacement = JSON.parse(execFileSync("sqlite3", ["-json", migDb, `select * from local_apps where id = ${sql(migrated.json.created.appId)};`], { encoding: "utf8" }))[0];
   assert.equal(replacement.display_name, "Signals Dev · main");
   const replacementConfig = JSON.parse(replacement.config);

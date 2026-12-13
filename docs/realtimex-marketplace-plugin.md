@@ -14,7 +14,7 @@ Package and distribute Signals through the **RealtimeX marketplace** — not pub
 | Signature envelope | `marketplace/release-manifest.sig.json` | Generated detached Ed25519 signature over the exact release-manifest bytes |
 
 Plugin id: `com.realtimex.signals`  
-Managed Local App ID: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. The legacy installation uses `47e45f71-3279-42f5-8e95-731de01b6eae`.
+Managed Local App ID: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. This is the canonical Signals app, running from `<storage>/local-apps/<id>/current` (or its versioned target). The disabled legacy hand-deployed app, named **Signals (hand-deploy)** and kept only for rollback, uses `47e45f71-3279-42f5-8e95-731de01b6eae`.
 
 Unreleased: A Contact Relationship Nurture run can now propose a LinkedIn connection request without a note. The agent proposes it with an empty note, audits it and waits for your approval as for any other proposal. The run’s approval card labels every connection request proposal “LinkedIn connection request” and shows “No note” when the note is empty. After you approve it, the agent’s export tells you to send the request without a note; Signals itself still sends nothing. Previously, a nurture run that omitted the empty writing unit stopped before creating an approval card. A connection request with a note works as before. The writing skill flags other empty or whitespace-only parts before submission. The API continues to store otherwise valid variants with blank parts. Rolling back to 0.2.38 keeps a saved no-note proposal, and that version’s card shows it as a direct message with an empty body.
 

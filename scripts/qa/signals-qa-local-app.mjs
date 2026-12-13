@@ -3,7 +3,9 @@ import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
-export const CANONICAL_SIGNALS_APP_ID = "47e45f71-3279-42f5-8e95-731de01b6eae";
+// Historical #541 Dev-row identity; never use it to identify the managed app.
+export const LEGACY_SIGNALS_APP_ID = "47e45f71-3279-42f5-8e95-731de01b6eae";
+export const CANONICAL_SIGNALS_APP_ID = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
 export const CANONICAL_SIGNALS_DISPLAY_NAME = "Signals";
 export const DEFAULT_DEV_CLI_BASE_URL = "http://127.0.0.1:3101/cli";
 
@@ -205,13 +207,19 @@ export function marketplaceDeployRoot(dbPath) {
 /**
  * The canonical app runs from the main checkout or, once Signals is installed from the marketplace,
  * from that install's `<marketplace-deploy>/signals-<version>` directory (#535). Both are the user's
- * own app; a worktree or any other path is neither.
+ * own app. The managed install runs from <storage>/local-apps/<canonical id>/current
+ * or its versioned v<version> target. Only direct children at that exact app root qualify.
  */
 export function isCanonicalWorkingDir(workingDir, canonicalRepoRoot, deployRoot = null) {
   const text = String(workingDir ?? "").trim();
   if (!text || !isAbsolute(text)) return false;
   const resolved = resolve(text);
   if (resolved === resolve(canonicalRepoRoot)) return true;
+  if (deployRoot) {
+    const managedRoot = join(dirname(resolve(deployRoot)), "local-apps", CANONICAL_SIGNALS_APP_ID);
+    if (dirname(resolved) === managedRoot &&
+        (basename(resolved) === "current" || /^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(basename(resolved)))) return true;
+  }
   return (
     Boolean(deployRoot) &&
     dirname(resolved) === resolve(deployRoot) &&

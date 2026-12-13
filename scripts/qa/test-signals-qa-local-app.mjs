@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import "./test-managed-signals-protection.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -98,6 +99,7 @@ const cliPayload = parseCliJson(
 assert.equal(appsFromCliPayload(cliPayload)[0].id, "dev-app-id");
 
 // #706: pin the real managed identity independently of the implementation constant.
+const legacyId = "47e45f71-3279-42f5-8e95-731de01b6eae"; // #541 restore fixture only
 const managedId = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
 const managedRow = {
   id: managedId,
@@ -573,7 +575,7 @@ if (sqliteAvailable) {
     assert.equal(
       execFileSync(
         "sqlite3",
-        [devDb, `SELECT display_name FROM local_apps WHERE id = '${CANONICAL_SIGNALS_APP_ID}';`],
+        [devDb, `SELECT display_name FROM local_apps WHERE id = '${legacyId}';`],
         { encoding: "utf8" },
       ).trim(),
       "Signals",
@@ -590,15 +592,17 @@ if (sqliteAvailable) {
       ],
       { encoding: "utf8", env: explicitAppDbEnv },
     );
-    assert.equal(explicitAppDbResult.status, 0, explicitAppDbResult.stderr);
-    const productionConfig = JSON.parse(
-      execFileSync(
-        "sqlite3",
-        [productionDb, `SELECT config FROM local_apps WHERE id = '${CANONICAL_SIGNALS_APP_ID}';`],
-        { encoding: "utf8" },
-      ).trim(),
-    );
-    assert.equal(productionConfig.env.REALTIMEX_BASE_URL, "http://127.0.0.1:3001/cli");
+    assert.notEqual(explicitAppDbResult.status, 0);
+    assert.match(explicitAppDbResult.stderr, /managed|plugin/i);
+    assert.equal(execFileSync("sqlite3", [productionDb,
+      `SELECT display_name FROM local_apps WHERE id = '${managedId}';`], { encoding: "utf8" }).trim(), "Production Sentinel");
+    // A plugin-owned row is protected even if it happens to carry the legacy id.
+    execFileSync("sqlite3", [devDb, `UPDATE local_apps SET metadata = '{"managed_by":"plugin"}' WHERE id = '${legacyId}';`]);
+    const pluginRestore = spawnSync(process.execPath,
+      [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", devDb],
+      { encoding: "utf8", env: recoveryEnv });
+    assert.notEqual(pluginRestore.status, 0);
+    assert.match(pluginRestore.stderr, /managed|plugin/i);
   } finally {
     rmSync(recoveryRoot, { recursive: true, force: true });
   }
