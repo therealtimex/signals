@@ -182,4 +182,25 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
       preserved.close();
     }
   }, 240_000);
+
+  it("fails closed before DB construction on lock I/O failure, without misreporting contention", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-lock-io-"));
+    roots.push(root);
+    const data = join(root, "data");
+    mkdirSync(join(data, ".server-lock.sqlite"), { recursive: true });
+    const opens = join(root, "io-opens.log");
+    const server = start(data, await freePort(), opens);
+    // Non-contention errors deliberately keep Next's existing rejection path.
+    for (let attempt = 0; attempt < 150 && !server.output.includes("Failed to prepare server"); attempt++) {
+      await new Promise(done => setTimeout(done, 100));
+    }
+    expect(server.output).toContain("Failed to prepare server");
+    expect(server.output).not.toContain("SIGNALS_DATA_DIR_LOCKED");
+    const response = await fetch(`http://127.0.0.1:${server.port}/api/health`, {
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => null);
+    expect(response?.ok ?? false).toBe(false);
+    expect(existsSync(opens)).toBe(false);
+    expect(existsSync(join(data, "data.db"))).toBe(false);
+  }, 30_000);
 });

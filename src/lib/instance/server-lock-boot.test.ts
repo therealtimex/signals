@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
@@ -38,6 +38,7 @@ afterEach(async () => {
     sqlite.close();
   }
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   vi.resetModules();
   if (root) rmSync(root, { recursive: true, force: true });
 });
@@ -72,10 +73,13 @@ it("refuses an occupied server directory in real instrumentation before opening 
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("SIGNALS_DATA_DIR", root);
   vi.resetModules();
+  const interceptedExit = new Error("test intercepted fatal startup exit");
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => { throw interceptedExit; });
   const { register } = await import("@/instrumentation");
   const outcome = await register().then(() => null, (error: unknown) => error);
   // Check the observable first: on main this is true, even though a live owner holds the lock.
   expect(existsSync(join(root, "data.db"))).toBe(false);
-  expect(outcome).toMatchObject({ code: "SIGNALS_DATA_DIR_LOCKED", dataDir: realpathSync.native(root) });
-  expect((outcome as Error).message).toContain(String(holder.pid));
+  expect(exit).toHaveBeenCalledOnce();
+  expect(exit).toHaveBeenCalledWith(1);
+  expect(outcome).toBe(interceptedExit);
 });

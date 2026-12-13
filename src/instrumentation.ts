@@ -2,7 +2,18 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     // Serving-process lifetime lock, before any application import can open data.db.
     const { acquireServerDataDirLock } = await import("@/lib/instance/server-lock");
-    acquireServerDataDirLock();
+    try {
+      acquireServerDataDirLock();
+    } catch (error) {
+      if (error instanceof Error && (error as { code?: string }).code === "SIGNALS_DATA_DIR_LOCKED") {
+        // Next can log an async prepare rejection while leaving its listener alive.
+        // Contention is fatal at this startup boundary; the reusable helper only throws.
+        const { writeSync } = await import("node:fs");
+        writeSync(2, `${error.message}\n`);
+        process.exit(1);
+      }
+      throw error;
+    }
     // Fail startup if the migration backup or schema upgrade fails. Optional
     // boot backfills below catch their own errors.
     await import("@/lib/db/client");
