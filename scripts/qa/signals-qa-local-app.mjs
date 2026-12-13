@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
@@ -8,6 +8,12 @@ export const LEGACY_SIGNALS_APP_ID = "47e45f71-3279-42f5-8e95-731de01b6eae";
 export const CANONICAL_SIGNALS_APP_ID = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
 export const CANONICAL_SIGNALS_DISPLAY_NAME = "Signals";
 export const DEFAULT_DEV_CLI_BASE_URL = "http://127.0.0.1:3101/cli";
+
+export function managedProtectionSkipReason(platform) {
+  return platform === "win32"
+    ? "POSIX-only SQLite wrapper; managed restore protection is covered on macOS"
+    : null;
+}
 
 export function qaTemporaryRoot(platform = process.platform, systemTmpDir = tmpdir()) {
   return platform === "darwin" ? `${sep}private${sep}tmp` : resolve(systemTmpDir);
@@ -198,6 +204,16 @@ export function realtimexDbPath(storageRoot, env = process.env) {
 }
 
 const MARKETPLACE_DEPLOY_DIR = /^signals-\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const MANAGED_VERSION_DIR = /^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+function realpathOrMissing(path) {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return resolve(path);
+    throw error;
+  }
+}
 
 /** Where RealTimeX unpacks marketplace installs: `<storage>/marketplace-deploy`, next to its database. */
 export function marketplaceDeployRoot(dbPath) {
@@ -208,7 +224,8 @@ export function marketplaceDeployRoot(dbPath) {
  * The canonical app runs from the main checkout or, once Signals is installed from the marketplace,
  * from that install's `<marketplace-deploy>/signals-<version>` directory (#535). Both are the user's
  * own app. The managed install runs from <storage>/local-apps/<canonical id>/current
- * or its versioned v<version> target. Only direct children at that exact app root qualify.
+ * or its versioned v<version> target. Existing entries must resolve to an owned real version
+ * directory; only genuinely absent entries retain the lexical check.
  */
 export function isCanonicalWorkingDir(workingDir, canonicalRepoRoot, deployRoot = null) {
   const text = String(workingDir ?? "").trim();
@@ -217,8 +234,32 @@ export function isCanonicalWorkingDir(workingDir, canonicalRepoRoot, deployRoot 
   if (resolved === resolve(canonicalRepoRoot)) return true;
   if (deployRoot) {
     const managedRoot = join(dirname(resolve(deployRoot)), "local-apps", CANONICAL_SIGNALS_APP_ID);
-    if (dirname(resolved) === managedRoot &&
-        (basename(resolved) === "current" || /^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(basename(resolved)))) return true;
+    const entryName = basename(resolved);
+    if (entryName === "current" || MANAGED_VERSION_DIR.test(entryName)) {
+      try {
+        const realRoot = realpathOrMissing(managedRoot);
+        if (realpathOrMissing(dirname(resolved)) === realRoot) {
+          let entry;
+          try {
+            entry = lstatSync(resolved);
+          } catch (error) {
+            if (error.code === "ENOENT") return true;
+            throw error;
+          }
+          // RealTimeX activates current as a directory symlink (junction on win32),
+          // and its version directories are real directories, never symlinks.
+          if (entryName === "current" ? !entry.isSymbolicLink() : !entry.isDirectory() || entry.isSymbolicLink()) {
+            return false;
+          }
+          const target = realpathSync(resolved);
+          return dirname(target) === realRoot &&
+            MANAGED_VERSION_DIR.test(basename(target)) &&
+            lstatSync(target).isDirectory();
+        }
+      } catch {
+        return false;
+      }
+    }
   }
   return (
     Boolean(deployRoot) &&

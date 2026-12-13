@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import "./test-managed-signals-working-dir.mjs";
+import "./test-managed-signals-protection-platform.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -23,6 +25,7 @@ import {
   isCanonicalWorkingDir,
   legacyQaStatePaths,
   marketplaceDeployRoot,
+  managedProtectionSkipReason,
   parseCliJson,
   qaAppDisplayName,
   qaTemporaryRoot,
@@ -63,6 +66,10 @@ import {
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(dirname(scriptDir));
+const protectionSkipReason = managedProtectionSkipReason(process.platform);
+if (protectionSkipReason) {
+  console.log(`managed Signals restore protection: SKIP (${protectionSkipReason})`);
+}
 
 assert.equal(qaAppDisplayName("#356"), "Signals issue-356 QA");
 assert.equal(qaTemporaryRoot("darwin", "/ignored"), "/private/tmp");
@@ -512,7 +519,7 @@ try {
 
 const sqliteAvailable = spawnSync("sqlite3", ["-version"], { encoding: "utf8" }).status === 0;
 if (sqliteAvailable) {
-  await import("./test-managed-signals-protection.mjs");
+  if (!protectionSkipReason) await import("./test-managed-signals-protection.mjs");
   const recoveryRoot = mkdtempSync(join(tmpdir(), "signals-canonical-recovery-test-"));
   const recoveryUser = "qa-test-user";
   const productionDb = join(

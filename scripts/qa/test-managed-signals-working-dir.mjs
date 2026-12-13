@@ -55,11 +55,11 @@ function checkManagedLayout(tempRoot) {
 }
 
 const roots = [mkdtempSync(join(tmpdir(), "signals-managed-path-"))];
-if (process.platform === "darwin") {
-  // Exercise macOS /tmp -> /private/tmp explicitly; no database or live data here.
-  roots.push(mkdtempSync("/tmp/signals-managed-path-alias-"));
-}
 try {
+  if (process.platform === "darwin") {
+    // Exercise macOS /tmp -> /private/tmp explicitly; no database or live data here.
+    roots.push(mkdtempSync("/tmp/signals-managed-path-alias-"));
+  }
   for (const root of roots) checkManagedLayout(root);
   console.log("managed Signals working-directory layout: PASS");
 } finally {
