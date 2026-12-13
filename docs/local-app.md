@@ -249,7 +249,7 @@ Unit tests mock RTX chat. To verify persisted `provider:model` provenance agains
    ```
    Branch: `issue-64-sdk-llm-chat-provenance` @ MR !1684 (`response.provider` + `response.model` on `POST /sdk/llm/chat`).
 
-2. **Signals Local App permissions** — grant `llm.chat` (and keep `llm.embed`) for the Signals app in **Settings → Local Apps**. Canonical Marketplace-managed app id: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. The legacy hand-deployed app `47e45f71-3279-42f5-8e95-731de01b6eae` is disabled as **Signals (hand-deploy)** and kept only for rollback. `provision-signals-local-app.mjs --restore-canonical` restores only the historical Dev row; it must never write the managed row and refuses a database containing it or a plugin-managed legacy target.
+2. **Signals Local App permissions** — grant `llm.chat` (and keep `llm.embed`) for the Signals app in **Settings → Local Apps**. Canonical Marketplace-managed app id: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. The legacy hand-deployed app `47e45f71-3279-42f5-8e95-731de01b6eae` is disabled as **Signals (hand-deploy)** and kept only for rollback. `provision-signals-local-app.mjs --restore-canonical` is intended for the Dev profile, but explicit --db or RTX_DB_PATH writes to whatever database is given, with no path guard. The restore refuses a database containing the managed row, or a legacy row that a plugin manages. These are its only row-protection guards, checked atomically with the write.
 
 3. **Chat provider** — the RTX host must return a successful chat with `response.provider` and `response.model` (probe: `POST /sdk/llm/chat` with `x-app-id`).
 

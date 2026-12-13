@@ -224,6 +224,7 @@ Preconditions (any failure aborts before any write): base URL is `127.0.0.1:3101
 `display_name = Signals`, `SIGNALS_DATA_DIR` resolving to `~/.signals`, and runtime status
 `stopped` (a running row aborts with `ROW_RUNNING`; the script never stops it). If the row is
 already gone and `Signals Dev · main` exists, the script reports `already migrated` and exits 0.
+The migration refuses any database containing the managed row, before either backup or a CLI call.
 
 Steps, in order:
 
@@ -245,6 +246,12 @@ Steps, in order:
    JSON result with both backup paths.
 
 Restore (owner's call, documented in the script header and in the Delegate proposal):
+
+The restore refuses a database containing the managed row, or a legacy row that a plugin manages.
+These are its only row-protection guards. The guard and conditional write execute in one SQLite
+`BEGIN IMMEDIATE` transaction and confirm one changed row before reporting success.
+The script is intended for the Dev profile, but explicit `--db` or `RTX_DB_PATH` writes to
+whatever database is given; no path guard restricts that target.
 
 - Row only, Dev host running: `REALTIMEX_RUNTIME=dev node scripts/qa/provision-signals-local-app.mjs
   --restore-canonical --db <dev db>` recreates the pre-#541 row exactly (id, `~/.signals`, 3010,
@@ -487,4 +494,4 @@ ADR-541-5. 5. Dev row → ADR-541-6 (delete + create; update is unscoped and can
 
 ## Canonical app after the Marketplace cutover (2026-12-13)
 
-The canonical installed Signals app is Marketplace-managed `b74ecb1d-f174-5832-b8bb-d0fecd88302a`, running from `<storage>/local-apps/<id>/current` or its versioned target, with data in `~/.signals` and port 3010. The legacy id in the historical Dev inventory above no longer identifies the canonical installed app. Its installed hand-deployed counterpart is disabled, named **Signals (hand-deploy)**, and retained only for rollback. The slice-1 migrator and restore script target only the legacy Dev row; neither may act on the managed row.
+The canonical installed Signals app is Marketplace-managed `b74ecb1d-f174-5832-b8bb-d0fecd88302a`, running from `<storage>/local-apps/<id>/current` or its versioned target, with data in `~/.signals` and port 3010. The legacy id in the historical Dev inventory above no longer identifies the canonical installed app. Its installed hand-deployed counterpart is disabled, named **Signals (hand-deploy)**, and retained only for rollback. Both scripts target the legacy ID. The migration refuses any database containing the managed row. The restore refuses a database containing the managed row, or a legacy row that a plugin manages. The restore is intended for the Dev profile; explicit `--db` or `RTX_DB_PATH` writes to whatever database is given, with no path guard.

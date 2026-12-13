@@ -32,7 +32,7 @@ Options:
 
 Environment:
   RTX_REPO          RTX worktree with issue-64-sdk-llm-chat-provenance (default: sibling worktree)
-  RTX_APP_ID        Signals Local App UUID (default: dev Signals app)
+  RTX_APP_ID        Signals Local App UUID (default: Marketplace-managed canonical Signals app)
   SERVER_URL        RTX API base (default: read from RTX_REPO/tmp/dev-runtime/endpoints.json)
   SIGNALS_DATA_DIR  Optional isolated Signals DB directory for the run
 

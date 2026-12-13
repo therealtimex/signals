@@ -254,7 +254,7 @@ export function canonicalConfigProblems(
   if (!isCanonicalWorkingDir(config?.working_dir, expectedRoot, deployRoot)) {
     problems.push(
       deployRoot
-        ? `canonical working_dir is neither ${expectedRoot} nor a Signals marketplace deploy under ${resolve(deployRoot)}`
+        ? `canonical working_dir is neither ${expectedRoot} nor a Signals marketplace deploy under ${resolve(deployRoot)} nor ${join(dirname(resolve(deployRoot)), "local-apps", CANONICAL_SIGNALS_APP_ID)}/(current|v<version>)`
         : `canonical working_dir is not ${expectedRoot}`,
     );
   }
