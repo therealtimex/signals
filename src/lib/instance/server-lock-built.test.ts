@@ -67,6 +67,20 @@ async function healthy(server: RunningServer) {
   throw new Error(`server health timed out: ${server.output}`);
 }
 
+async function exitedWithin(server: RunningServer): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      server.exited,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`server did not exit: ${server.output}`)), 15_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 afterEach(async () => {
   for (const { child } of children) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -135,7 +149,7 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     const duplicate = start(data, await freePort(), duplicateLog);
     expect(duplicate.port).not.toBe(owner.port);
     try {
-      expect(await duplicate.exited, duplicate.output).toBe(1);
+      expect(await exitedWithin(duplicate), duplicate.output).toBe(1);
       expect(duplicate.output).toContain("SIGNALS_DATA_DIR_LOCKED");
       expect(duplicate.output).toContain(realpathSync.native(data));
       expect(duplicate.output).toContain(`PID ${owner.child.pid}`);
@@ -151,12 +165,12 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     // forceful there). Both routes run Next's own request-drain/exit handler.
     if (process.platform === "win32") owner.child.send("graceful-stop");
     else owner.child.kill("SIGTERM");
-    expect(await owner.exited, owner.output).toBe(143);
+    expect(await exitedWithin(owner), owner.output).toBe(143);
     expect(existsSync(lockPath)).toBe(true);
     owner = start(data, await freePort(), join(root, "restart-opens.log"));
     await healthy(owner);
     owner.child.kill("SIGKILL");
-    await owner.exited;
+    await exitedWithin(owner);
     expect(existsSync(lockPath)).toBe(true);
     owner = start(data, await freePort(), join(root, "after-kill-opens.log"));
     await healthy(owner);
