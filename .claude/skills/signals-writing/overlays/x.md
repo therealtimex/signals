@@ -13,9 +13,10 @@ Use this overlay for `x/post`, `x/thread`, `x/reply`, and `x/direct_message`. Ev
 measured per ordered unit. The server is authoritative for limits and audit parity; the publish
 adapter preserves thread order after the first unit.
 
-`x/reply` and `x/direct_message` are assist-only: draft, audit, and propose them exactly like a
-post, but they have no publish or send adapter. A direct message is not a reply — its limit is
-10 000 code units, not 280.
+Composed X replies and direct messages remain assist-only. Direct messages allow 10 000 code units.
+Standalone `x/reply` requires an audited spine with one source status and an acting target.
+After explicit user approval, pass its materialized contentItemId to x-reply.cjs as described
+in core/approval.md. A reply never uses a publish job.
 
 ## Hard constraints
 

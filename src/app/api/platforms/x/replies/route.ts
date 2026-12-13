@@ -10,6 +10,7 @@ import { xReplySourceId } from "@/lib/writing/x-reply-source";
 const requestSchema = z.discriminatedUnion("action", [
   replyRequestSchema.extend({
     action: z.literal("begin"),
+    contentItemId: z.string().min(1),
     sourcePostUrl: z.string().url(),
     browserHandle: z.string().min(1),
   }),

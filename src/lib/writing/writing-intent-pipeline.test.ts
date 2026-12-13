@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
+import { getEngagementByPlatformId } from "@/lib/db/queries/engagements";
 import { getContentItem } from "@/lib/db/queries/content";
 import {
   ensureBrowserConnection,
@@ -20,10 +21,10 @@ import {
 } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
-import { contentItems, launches, variants, workflowRuns } from "@/lib/db/schema";
+import { contentItems, contentPosts, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
-import { beginXReply } from "@/lib/platforms/x/replies";
+import { beginXReply, confirmXReply } from "@/lib/platforms/x/replies";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -599,9 +600,19 @@ describe("assist-only writing intent authority", () => {
       approval: { by: "user", at: 12, text, targetId, tweetId,
         evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
     }, { browserHandle: "@personality" }, fixture.dependencies);
+    expect(() => confirmXReply(contentItemId, "456", true)).toThrow("No X reply reservation");
     await expect(send("999")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
     await expect(send("123")).resolves.toBe(contentItemId);
     await expect(send("123")).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+    expect(getEngagementByPlatformId("456")).toBeUndefined();
+    expect(() => confirmXReply(contentItemId, "123", true)).toThrow("distinct confirmed post ID");
+    expect(confirmXReply(contentItemId, "456", true)).toBeTruthy();
+    expect(() => confirmXReply(contentItemId, "456", true)).toThrow("pending reply");
+    expect(getEngagementByPlatformId("456")).toMatchObject({
+      platformEngagementId: "456", direction: "outbound", source: "agent", content: text,
+    });
+    expect(db.select().from(contentPosts).get()).toMatchObject({ contentItemId, targetId, platformPostId: "456" });
+    expect(getContentItem(contentItemId)?.status).toBe("published");
   });
 
   it("materializes an explicitly approved proposal as a reply that carries its intent", async () => {
@@ -631,7 +642,7 @@ describe("assist-only writing intent authority", () => {
       contentItemId: item.id, targetId: fixture.target.id, tweetId: "123", text: item.body!,
       approval: { by: "user", at: 12, text: item.body!, targetId: fixture.target.id, tweetId: "123",
         evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
-    }, { browserHandle: "@personality" }, fixture.dependencies)).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+    }, { browserHandle: "@personality" }, fixture.dependencies)).rejects.toThrow(/Expected a standalone/);
     expect(stored.intent.bindingId).toBeUndefined();
     expect(stored.personality.bindingId).toBe(fixture.binding.id);
   });

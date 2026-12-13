@@ -41,7 +41,7 @@ const TWITTER_EPOCH_MS = 1288834974657;
 
 const REPLY_TEXTAREA = '[data-testid="tweetTextarea_0"]';
 const REPLY_TEXTAREA_MODAL = '[role="dialog"] [data-testid="tweetTextarea_0"]';
-const REPLY_BUTTON = '[data-testid="reply"]';
+
 const REPLY_SUBMIT = '[data-testid="tweetButtonInline"]';
 const REPLY_SUBMIT_MODAL = '[role="dialog"] [data-testid="tweetButton"]';
 const PROFILE_LINK = '[data-testid="AppTabBar_Profile_Link"]';
@@ -84,14 +84,14 @@ function validatePayload(payload) {
   if (!text) {
     throw { message: "payload.text is required and must be non-empty", errorCode: "unknown" };
   }
-  const source = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/(\d+)\/?(?:[?#].*)?$/i.exec(sourcePostUrl);
+  const source = /^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/(\d+)(?:[/?#].*)?$/i.exec(sourcePostUrl);
   if (!source || (payload.tweetId != null && source[1] !== payload.tweetId)) {
     throw {
       message: "Expected an X sourcePostUrl matching the reply tweetId",
       errorCode: "unknown",
     };
   }
-  return { text: payload.text, sourcePostUrl };
+  return { text: payload.text, sourcePostUrl, sourceId: source[1] };
 }
 
 function runAb(args) {
@@ -442,7 +442,7 @@ function waitForVerifiedReply(expectedText, handle, baseline) {
 }
 
 async function recordReply(input) {
-  const base = localBaseUrl(process.env.SIGNALS_BASE_URL);
+  const base = localBaseUrl(process.env.SIGNALS_BASE_URL).replace("://[::1]", "://localhost");
   const response = await fetch(base + "/api/platforms/x/replies", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input), signal: AbortSignal.timeout(15000), redirect: "error",
@@ -456,12 +456,13 @@ async function main() {
   const { port, payload, dryRun } = parseArgs(process.argv);
   let contentItemId;
   let confirmed;
+  let submitted = false;
   try {
-    const { text, sourcePostUrl } = validatePayload(payload);
+    const { text, sourcePostUrl, sourceId } = validatePayload(payload);
     if (!dryRun) {
       localBaseUrl(process.env.SIGNALS_BASE_URL);
-      if (!payload.approval || !payload.targetId || !payload.tweetId) {
-        throw new Error("Explicit X reply approval, targetId and tweetId required");
+      if (!payload.approval || !payload.targetId || !payload.tweetId || !payload.contentItemId) {
+        throw new Error("Explicit X reply approval, contentItemId, targetId and tweetId required");
       }
     }
     connectSession(port);
@@ -477,8 +478,11 @@ async function main() {
     const baseline = dryRun ? null : captureStatusBaseline(handle, sourcePostUrl);
     requireAb(["open", sourcePostUrl], "return to source post");
     sleep(1000);
-    waitForSelector(REPLY_BUTTON, "wait for reply button");
-    requireAb(["click", REPLY_BUTTON], "open reply composer");
+    // A conversation may show several ancestors above the approved source.
+    const replyButton = 'article[data-testid="tweet"]:has(a[href$="/status/' + sourceId + '"] time) [data-testid="reply"]';
+    waitForSelector(replyButton, "wait for source reply button");
+    if (abCount(replyButton) !== 1) throw new Error("Ambiguous source reply button");
+    requireAb(["click", replyButton], "open reply composer");
     const surface = waitForReplyComposer();
     fillReplyAndAssert(surface, text);
 
@@ -503,9 +507,10 @@ async function main() {
       tweetId: payload.tweetId, targetId: payload.targetId, approval: payload.approval,
       workflowRunId: payload.workflowRunId, contentItemId: payload.contentItemId, contactId: payload.contactId,
     });
-    if (!attempt.contentItemId) throw new Error("Missing Signals reply record");
+    if (attempt.contentItemId !== payload.contentItemId) throw new Error("Mismatched Signals reply record");
     contentItemId = attempt.contentItemId;
     requireAb(["click", submitSelector], "submit reply");
+    submitted = true;
     sleep(2000);
     const result = waitForVerifiedReply(text, handle, baseline);
     if (!result.success) {
@@ -520,7 +525,7 @@ async function main() {
     emit({ ...result, sourcePostUrl, contentItemId, engagementId });
   } catch (err) {
     if (contentItemId) {
-      emit({ ...confirmed, contentItemId, success: false, submitted: true, errorCode: "verify_uncertain",
+      emit({ ...confirmed, contentItemId, success: false, submitted, errorCode: "verify_uncertain",
         error: (err?.message ?? String(err)) + ". Check the recorded reply. Do not click Reply again." });
       return;
     }

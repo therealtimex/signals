@@ -70,10 +70,11 @@ X Draft.js / Lexical serializes only the focused active block when paragraphs ar
 
 ### x-reply.cjs payload
 
-Set `SIGNALS_BASE_URL` to the Local App origin in the brief. Obtain explicit user approval in the thread for the source, acting profile and verbatim text. Record the actual decision time (Unix seconds) and evidence. Include the workflow run ID on workflow replies. For a standalone audited writing reply, also supply its materialized `contentItemId`. Never send a composed assist-only proposal or invent evidence. A dry run never submits or records a reply.
+Set `SIGNALS_BASE_URL` to the Local App origin in the brief. Obtain explicit user approval in the thread for the source, acting profile and verbatim text. Record the actual decision time (Unix seconds) and evidence. Include the workflow run ID on workflow replies. Every live browser reply requires the materialized `contentItemId` of an explicitly approved standalone `x/reply` from signals-writing. Never send a composed assist-only proposal or invent evidence. A dry run never submits or records a reply.
 
 ```jsonc
 {
+  "contentItemId": "approved_reply_example",
   "text": "Entire reply",
   "tweetId": "123",
   "sourcePostUrl": "https://x.com/user/status/123",

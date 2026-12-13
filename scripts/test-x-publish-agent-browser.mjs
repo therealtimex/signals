@@ -92,10 +92,11 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
   const workDir = mkdtempSync(join(tmpdir(), "x-reply-adapter-"));
   const payloadPath = join(workDir, "payload.json");
   const stateFile = join(workDir, "fake-ab-state.json");
+  const requestsFile = join(workDir, "fake-signals-requests.jsonl");
   const targetId = "tgt_test_x";
   const tweetId = "2097877302017130541";
   writeFileSync(payloadPath, JSON.stringify({
-    tweetId, targetId,
+    tweetId, targetId, contentItemId: "reply_fixture",
     approval: { by: "user", at: 123, text: payload.text, tweetId, targetId,
       evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
     ...payload,
@@ -112,6 +113,7 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
         AGENT_BROWSER_BIN_ARGS: fakeAb,
         SIGNALS_PUBLISH_AB_SESSION: "fake-session",
         FAKE_AB_STATE_FILE: stateFile,
+        FAKE_SIGNALS_REQUESTS_FILE: requestsFile,
         FAKE_SIGNALS_PUBLISH_PAYLOAD_FILE: payloadPath,
         SIGNALS_BASE_URL: "http://127.0.0.1:3010",
         NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require ${fakeSignalsFetch}`.trim(),
@@ -119,6 +121,10 @@ function runXReply(payload, extraEnv = {}, extraArgs = []) {
       },
     }
   );
+  result.requests = existsSync(requestsFile)
+    ? readFileSync(requestsFile, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    : [];
+  result.browserState = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : null;
   rmSync(workDir, { recursive: true, force: true });
   return result;
 }
@@ -510,7 +516,16 @@ const wrongSource = runXReply({ ...replyPayload, sourcePostUrl: "https://x.com/i
 if (wrongSource.status === 0 || !lastJson(wrongSource.stdout).error.includes("sourcePostUrl")) {
   throw new Error("Opened the composer for a different source");
 }
-const replyPublished = runXReply(replyPayload);
+const missingItem = runXReply({ ...replyPayload, contentItemId: null });
+for (const rejected of [missingApproval, wrongSource, missingItem]) {
+  if (rejected.status === 0 || rejected.requests.length || rejected.browserState) {
+    throw new Error("Invalid reply touched the browser or Signals");
+  }
+}
+const replyPublished = runXReply(replyPayload, { SIGNALS_BASE_URL: "http://[::1]:3010" });
+if (replyPublished.requests.length !== 2 || !replyPublished.requests.every(
+  r => r.url === "http://localhost:3010/api/platforms/x/replies"
+)) throw new Error("Reply callbacks missing");
 if (replyPublished.status !== 0) {
   console.error("x-reply publish failed:", replyPublished.stdout, replyPublished.stderr);
   process.exit(1);
@@ -563,7 +578,7 @@ if (replyRejectedClick.status === 0) {
 }
 const replyRejectedClickJson = lastJson(replyRejectedClick.stdout);
 if (
-  replyRejectedClickJson.success ||
+  replyRejectedClickJson.success || replyRejectedClickJson.submitted !== false ||
   !String(replyRejectedClickJson.error || "").includes("simulated reply submit rejection")
 ) {
   console.error("unexpected rejected-click reply result:", replyRejectedClickJson);

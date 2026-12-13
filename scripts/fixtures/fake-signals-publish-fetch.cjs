@@ -14,10 +14,14 @@ global.fetch = async (input, init) => {
   }
   if (url.pathname === "/api/platforms/x/replies") {
     const body = JSON.parse(init.body);
-    if (body.action === "begin" && body.browserHandle === "@smokeuser" && body.approval?.text === payload.text) {
+    if (body.action === "begin" && body.browserHandle === "@smokeuser" && body.approval?.text === payload.text &&
+        body.text === payload.text && body.contentItemId === "reply_fixture" &&
+        body.targetId === "tgt_test_x" && body.targetId === body.approval.targetId &&
+        body.tweetId === body.approval.tweetId && /^\d+$/.test(body.tweetId) &&
+        body.sourcePostUrl === "https://x.com/JaeHokes/status/" + body.tweetId) {
       return Response.json({ contentItemId: "reply_fixture" });
     }
-    if (body.action === "confirm" && body.contentItemId === "reply_fixture" && body.platformPostId) {
+    if (body.action === "confirm" && body.contentItemId === "reply_fixture" && typeof body.platformPostId === "string" && /^\d+$/.test(body.platformPostId) && body.platformPostId !== payload.tweetId) {
       return Response.json({ engagementId: "engagement_fixture" });
     }
     return Response.json({ error: "Invalid reply callback" }, { status: 400 });

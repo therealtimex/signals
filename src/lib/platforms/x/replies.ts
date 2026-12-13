@@ -79,6 +79,10 @@ export async function beginXReply(
   if (approval.targetId !== targetId || approval.tweetId !== tweetId || approval.text !== text) {
     refuse("Approval does not match the acting profile, source and reply text");
   }
+  if (browser && !input.contentItemId) refuse("Browser replies require an approved standalone draft");
+  if (!browser && (workflowRunId || input.contentItemId || input.contactId)) {
+    refuse("Dashboard replies cannot claim agent drafts, contacts or workflow runs");
+  }
   const reserve = (guard?: PersonalityWritingGuard) => {
     const item = input.contentItemId ? getContentItem(input.contentItemId) : undefined;
     if (input.contentItemId) checkWriting(item, input, guard);
@@ -125,7 +129,11 @@ export async function beginXReply(
       const created = db.insert(contentItems).values({
         ...fields, id, body: text, origin: "authored", direction: "outbound",
         platformTarget: "x", contentType: "reply",
-      }).onConflictDoNothing().run();
+      }).onConflictDoUpdate({
+        target: contentItems.id,
+        set: { ...fields, updatedAt: attempt.startedAt },
+        setWhere: eq(contentItems.status, "failed"),
+      }).run();
       if (!created.changes) refuse("Reply already recorded. Check its outcome before sending again.");
     }
     return id;
@@ -141,11 +149,19 @@ const attemptSchema = z.object({
   workflowRunId: z.string().optional(), contentPostId: z.string().optional(),
 });
 
+/** Only call on a definite X rejection. Unknown transport outcomes stay reserved. */
+export function markDashboardReplyRejected(id: string) {
+  db.update(contentItems).set({ status: "failed", updatedAt: Math.floor(Date.now() / 1000) })
+    .where(and(eq(contentItems.id, id), eq(contentItems.status, "publishing"))).run();
+}
+
 export function confirmXReply(id: string, platformPostId: string, browser: boolean) {
   return db.transaction(() => {
     const item = getContentItem(id);
     if (!item) refuse("Reply record not found");
-    const attempt = attemptSchema.parse(parseTemplateConfig(item.platformData).xReply);
+    const parsed = attemptSchema.safeParse(parseTemplateConfig(item.platformData).xReply);
+    if (!parsed.success) refuse("No X reply reservation");
+    const attempt = parsed.data;
     const { approval } = attempt;
     if (!item?.platformAccountId || item.contentType !== "reply" || item.status !== "publishing" ||
         item.body !== approval.text || browser !== attempt.browser ||

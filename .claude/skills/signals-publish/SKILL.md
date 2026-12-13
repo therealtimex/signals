@@ -52,7 +52,7 @@ node .claude/skills/signals-publish/scripts/x-publish.cjs \
   --payload /tmp/x-publish-job.json
 ```
 
-**Before an X reply**, show the exact text, source post and acting profile to the user. Wait for explicit confirmation of that reply even if the workflow disables batch review. Use the [reply payload](reference.md#x-replycjs-payload) and the Signals origin from the brief. Never send an assist-only proposal. The script reserves and records the reply. On an uncertain result, inspect the record and X timeline before any further action.
+**Before an X reply**, use signals-writing to audit a standalone reply and include the approved materialized contentItemId for every live submission. Show the exact text, source post and acting profile to the user. Wait for explicit confirmation of that reply even if the workflow disables batch review. Use the [reply payload](reference.md#x-replycjs-payload) and the Signals origin from the brief. Never send an assist-only proposal. The script reserves and records the reply. On an uncertain result, inspect the record and X timeline before any further action.
 
 ```bash
 node .claude/skills/signals-publish/scripts/x-reply.cjs \

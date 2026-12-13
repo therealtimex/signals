@@ -22,8 +22,8 @@ export type SurfaceCapabilities = {
   /**
    * Mandate the surface itself carries.
    *
-   * `assist_only` is a property of the artifact, not of the request that created it: a reply, a
-   * comment, and a direct message exist only as proposals. Anchoring the mandate here means a
+   * Composed replies, comments and direct messages stay proposals. Standalone X replies keep
+   * this mandate for publishing and require separate explicit engagement approval. A
    * caller cannot recover policy approval by pointing `generationMetadata.agent.workflowRunId` at
    * some other run — changing the mandate would mean changing what the artifact *is*.
    */

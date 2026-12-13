@@ -1,6 +1,6 @@
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
-import { beginXReply, confirmXReply, replyRequestSchema } from "@/lib/platforms/x/replies";
+import { beginXReply, confirmXReply, markDashboardReplyRejected, replyRequestSchema } from "@/lib/platforms/x/replies";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getPlatformAccountByPlatform } from "@/lib/db/queries/platform-accounts";
@@ -15,6 +15,7 @@ import {
   replyToTweet,
   RateLimitError,
   TierRestrictedError,
+  XApiRequestError,
 } from "@/lib/platforms/x/client";
 import {
   assertExternalEffectAllowed,
@@ -54,7 +55,13 @@ export async function POST(req: NextRequest) {
     if (action === "reply") {
       const input = replyRequestSchema.parse(body);
       const contentItemId = await beginXReply(input, { accountId: account.id });
-      const result = await replyToTweet(account.id, tweetId, input.text);
+      const result = await replyToTweet(account.id, tweetId, input.text).catch((error: unknown) => {
+        if (error instanceof RateLimitError || error instanceof TierRestrictedError ||
+            (error instanceof XApiRequestError && error.status >= 400 && error.status < 500 && error.status !== 408)) {
+          markDashboardReplyRejected(contentItemId);
+        }
+        throw error;
+      });
       confirmXReply(contentItemId, result.id, false);
       return NextResponse.json({ success: true, action, result, contentItemId });
     }
@@ -129,6 +136,9 @@ export async function POST(req: NextRequest) {
         { error: "This action requires a higher X API tier.", code: "TIER_RESTRICTED" },
         { status: 403 }
       );
+    }
+    if (error instanceof XApiRequestError && error.status >= 400 && error.status < 500) {
+      return NextResponse.json({ error: "X rejected this engagement" }, { status: error.status });
     }
     const message = error instanceof Error ? error.message : "Engagement action failed";
     return NextResponse.json({ error: message }, { status: 500 });

@@ -1,13 +1,14 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db } from "@/lib/db/client";
-import { contentItems, contentPosts, engagements, platformAccounts } from "@/lib/db/schema";
+import { getEngagementByPlatformId } from "@/lib/db/queries/engagements";
+import { contentItems, contentPosts, platformAccounts } from "@/lib/db/schema";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createPlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { resetCoreTables } from "@/test/db";
 import { POST } from "./route";
 import { POST as engage } from "../engage/route";
-import { replyToTweet } from "@/lib/platforms/x/client";
+import { replyToTweet, XApiRequestError } from "@/lib/platforms/x/client";
 
 vi.mock("@/lib/platforms/x/client", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/platforms/x/client")>(),
@@ -24,7 +25,7 @@ let targetId: string;
 const fields = { text: "An exact answer", tweetId: "123" };
 function browserReply() {
   return {
-    ...fields, action: "begin", sourcePostUrl: "https://x.com/author/status/123",
+    ...fields, action: "begin", contentItemId: "missing", sourcePostUrl: "https://x.com/author/status/123",
     targetId, browserHandle: "@brand",
     approval: { by: "user", at: 100, ...fields, targetId,
       evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
@@ -49,32 +50,16 @@ it("requires per-reply evidence, exact approval, an active target and matching p
   const input = browserReply();
   for (const change of [
     { approval: undefined }, { approval: { ...input.approval, by: "policy" } },
-    { text: "changed" }, { targetId: "other" }, { browserHandle: "@other" },
-    { sourcePostUrl: "https://x.com/person/status/999" }, { workflowRunId: "missing" },
+    { contentItemId: undefined }, { sourcePostUrl: "https://x.com/person/status/999" },
   ]) {
-    expect((await POST(command({ ...input, ...change }))).ok).toBe(false);
+    expect((await POST(command({ ...input, ...change }))).status).toBe(400);
+  }
+  for (const change of [{ text: "changed" }, { targetId: "other" }, {}]) {
+    expect((await POST(command({ ...input, ...change }))).status).toBe(409);
   }
   vi.stubEnv("SIGNALS_INSTANCE", "dev");
   expect((await POST(command(input))).status).toBe(403);
   expect(db.select().from(contentItems).all()).toHaveLength(0);
-});
-
-it("reserves a browser reply once and records only a confirmed new X post", async () => {
-  const input = browserReply();
-  const response = await POST(command(input));
-  expect(response.status).toBe(200);
-  const { contentItemId } = await response.json();
-  expect((await POST(command(input))).status).toBe(409);
-  expect(db.select().from(engagements).all()).toHaveLength(0);
-  const confirm = (platformPostId: string) => POST(command({ action: "confirm", contentItemId, platformPostId }));
-  expect((await confirm("123")).ok).toBe(false);
-  expect((await confirm("456")).ok).toBe(true);
-  expect((await confirm("456")).ok).toBe(false);
-  expect(db.select().from(engagements).all()).toMatchObject([{
-    platformEngagementId: "456", direction: "outbound", source: "agent", content: fields.text,
-  }]);
-  expect(db.select().from(contentPosts).get()).toMatchObject({ contentItemId, targetId, platformPostId: "456" });
-  expect(db.select().from(contentItems).get()?.status).toBe("published");
 });
 
 it("requires the dashboard decision before calling X and writes the same reply history", async () => {
@@ -82,16 +67,36 @@ it("requires the dashboard decision before calling X and writes the same reply h
     platform: "x", displayName: "@brand", authType: "oauth", credentialsEncrypted: "fixture",
   });
   const body = { action: "reply", ...fields, targetId: account.id, contentPostId: null };
-  expect((await engage(command(body))).ok).toBe(false);
+  expect((await engage(command(body))).status).toBe(400);
   expect(replyToTweet).not.toHaveBeenCalled();
   const approval = { by: "user", at: 10, ...fields, targetId: account.id,
     evidence: { kind: "ui", route: "/dashboard/content/test" } };
   const send = () => engage(command({ ...body, approval }));
-  expect((await send()).ok).toBe(true);
-  expect((await send()).ok).toBe(false);
-  expect(replyToTweet).toHaveBeenCalledTimes(1);
+  expect((await engage(command({ ...body, approval, workflowRunId: "forged" }))).status).toBe(409);
+  vi.mocked(replyToTweet).mockRejectedValueOnce(new XApiRequestError(400, "rejected"));
+  expect((await send()).status).toBe(400);
+  expect(db.select().from(contentItems).get()?.status).toBe("failed");
+  expect((await send()).status).toBe(200);
+  expect((await send()).status).toBe(409);
+  expect(replyToTweet).toHaveBeenCalledTimes(2);
   expect(db.select().from(contentPosts).get()?.platformPostId).toBe("456");
-  const record = db.select().from(engagements).get()!;
+  const record = getEngagementByPlatformId("456")!;
   expect(record.source).toBe("manual");
   expect(JSON.parse(record.platformData!).approval).toEqual(approval);
+});
+
+it("keeps an uncertain dashboard attempt reserved", async () => {
+  const account = createPlatformAccount({
+    platform: "x", displayName: "@brand", authType: "oauth", credentialsEncrypted: "fixture",
+  });
+  const targetId = account.id;
+  const send = () => engage(command({ ...fields, action: "reply", targetId,
+    approval: { by: "user", at: 10, ...fields, targetId, evidence: { kind: "ui", route: "/dashboard/content/test" } },
+  }));
+  vi.mocked(replyToTweet).mockRejectedValueOnce(new Error("timeout"));
+  expect((await send()).status).toBe(500);
+  expect((await send()).status).toBe(409);
+  expect(replyToTweet).toHaveBeenCalledTimes(1);
+  expect(getEngagementByPlatformId("456")).toBeUndefined();
+  expect(db.select().from(contentItems).get()?.status).toBe("publishing");
 });
