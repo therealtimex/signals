@@ -33,7 +33,7 @@ function start(dataDir: string, port: number, log: string): RunningServer {
   ], { env: {
     ...env, SIGNALS_DATA_DIR: dataDir, SIGNALS_INSTANCE: "dev",
     SIGNALS_SCHEDULER_ENABLED: "0", SERVER_LOCK_OPEN_LOG: log, NEXT_TELEMETRY_DISABLED: "1",
-  }, stdio: ["ignore", "pipe", "pipe"] });
+  }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let output = "";
   child.stdout.on("data", chunk => { output += String(chunk); });
   child.stderr.on("data", chunk => { output += String(chunk); });
@@ -139,10 +139,11 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
       sentinel.close();
     }
 
-    // Windows SIGTERM via child.kill is forceful. A test-only stdin-independent shutdown
-    // is exercised by the helper tests there; real Next graceful SIGTERM is POSIX only.
-    owner.child.kill("SIGTERM");
-    await owner.exited;
+    // Deliver the signal event via the test preload on Windows (native kill is
+    // forceful there). Both routes run Next's own request-drain/exit handler.
+    if (process.platform === "win32") owner.child.send("graceful-stop");
+    else owner.child.kill("SIGTERM");
+    expect(await owner.exited, owner.output).toBe(143);
     expect(existsSync(lockPath)).toBe(true);
     owner = start(data, await freePort(), join(root, "restart-opens.log"));
     await healthy(owner);
