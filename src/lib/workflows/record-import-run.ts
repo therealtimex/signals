@@ -26,6 +26,18 @@ interface RecordImportRunOpts {
   error?: string;
 }
 
+export const IMPORT_HISTORY_WARNING = "Some import history could not be saved.";
+
+/** Uploads have already written their data or failed validation. Preserve that outcome. */
+export function tryRecordImportRun(opts: RecordImportRunOpts): WorkflowRun | null {
+  try {
+    return recordImportRun(opts);
+  } catch {
+    console.warn(IMPORT_HISTORY_WARNING, opts.importSubType);
+    return null;
+  }
+}
+
 /**
  * Persist a file import (e.g. LinkedIn Connections export upload) as a
  * workflow run so it shows up in Automation → Runs and drives last-run

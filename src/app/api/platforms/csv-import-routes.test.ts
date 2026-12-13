@@ -6,7 +6,8 @@
  */
 import { NextRequest } from "next/server";
 import { zipSync, strToU8 } from "fflate";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { POST as xImport } from "@/app/api/platforms/x/import/route";
 import { POST as gmailImport } from "@/app/api/platforms/gmail/import/route";
 import { POST as gmailPreview } from "@/app/api/platforms/gmail/import/preview/route";
 import { POST as linkedinImport } from "@/app/api/platforms/linkedin/import/route";
@@ -107,6 +108,53 @@ function currentCompany(email: string): string | null {
   expect(contact, email).toBeDefined();
   return contact!.company ?? null;
 }
+
+describe("import outcomes when workflow history is unavailable", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    sqlite.exec(`CREATE TEMP TRIGGER reject_history BEFORE INSERT ON workflow_runs
+      WHEN NEW.workflow_type = 'import' AND json_extract(NEW.config, '$.importSubType') != 'x_archive_posts'
+      BEGIN SELECT RAISE(ABORT, 'private database failure'); END`);
+  });
+  afterEach(() => {
+    sqlite.exec("DROP TRIGGER IF EXISTS temp.reject_history");
+  });
+
+  it.each([
+    ["linkedin", linkedinImport, "Connections.csv", linkedinCsv],
+    ["gmail", gmailImport, "contacts.csv", takeoutCsv],
+  ] as const)("keeps the committed %s results and warns about the missing run", async (platform, route, name, rows) => {
+    const response = await route(upload("/api/platforms/" + platform + "/import", csv(name, rows("\n"))));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true, workflowRunId: null, result: { added: 3, errors: [] },
+      historyWarning: expect.stringMatching(/history/i),
+    });
+    expect(contactCount()).toBe(3);
+  });
+
+  it("preserves the original validation failure", async () => {
+    const response = await linkedinImport(upload("/api/platforms/linkedin/import", csv("Connections.csv",
+      "First Name,Last Name,URL,Email Address,Company,Position,Connected On\n")));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/^No valid rows/);
+  });
+
+  it("continues the X posts phase and returns only the saved run ID", async () => {
+    const archive = zipSync({
+      "data/follower.js": strToU8('window.YTD.follower.part0 = [{"follower":{"accountId":"111"}}]'),
+      "data/tweets.js": strToU8('window.YTD.tweets.part0 = [{"tweet":{"id_str":"9001","full_text":"Test","created_at":"Wed Oct 10 20:19:24 +0000 2018"}}]'),
+    });
+    const response = await xImport(upload("/api/platforms/x/import", new File([new Uint8Array(archive)], "archive.zip")));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      success: true, contacts: { added: 1 }, posts: { added: 1 },
+      workflowRunId: expect.any(String), workflowRunIds: [body.workflowRunId],
+      historyWarning: expect.stringMatching(/history/i),
+    });
+  });
+});
 
 describe("CSV import routes keep a record whose quoted field spans several lines", () => {
   beforeEach(() => {

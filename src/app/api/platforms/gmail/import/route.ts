@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { nanoid } from "nanoid";
 import { getTakeoutImportKind, parseTakeoutContactsFile } from "@/lib/platforms/gmail/import-file";
 import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
-import { recordImportRun } from "@/lib/workflows/record-import-run";
+import { IMPORT_HISTORY_WARNING, tryRecordImportRun } from "@/lib/workflows/record-import-run";
 import type { TakeoutImportKind } from "@/lib/platforms/gmail/import-file";
 
 const GMAIL_TAKEOUT_IMPORT_SUBTYPE = "gmail_takeout_contacts";
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     const runId = nanoid();
     const result = importTakeoutContacts(parsed.rows, runId);
 
-    const run = recordImportRun({
+    const run = tryRecordImportRun({
       id: runId,
       platform: "gmail",
       importSubType: GMAIL_TAKEOUT_IMPORT_SUBTYPE,
@@ -41,7 +41,8 @@ export async function POST(req: NextRequest) {
       result,
       totalRows: parsed.rows.length,
       source: parsed.source,
-      workflowRunId: run.id,
+      workflowRunId: run?.id ?? null,
+      historyWarning: run ? undefined : IMPORT_HISTORY_WARNING,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Import failed";
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
     if (file) {
       const kind = source ?? getTakeoutImportKind(file.name);
       if (kind) {
-        recordImportRun({
+        tryRecordImportRun({
           platform: "gmail",
           importSubType: GMAIL_TAKEOUT_IMPORT_SUBTYPE,
           source: kind,

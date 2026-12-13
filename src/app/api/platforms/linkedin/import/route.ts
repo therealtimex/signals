@@ -6,7 +6,7 @@ import {
   readConnectionsCsv,
   type ImportKind,
 } from "@/lib/platforms/linkedin/import-file";
-import { recordImportRun } from "@/lib/workflows/record-import-run";
+import { IMPORT_HISTORY_WARNING, tryRecordImportRun } from "@/lib/workflows/record-import-run";
 
 const LINKEDIN_IMPORT_SUBTYPE = "linkedin_connections";
 
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     const runId = nanoid();
     const result = importLinkedInCsv(rows, runId);
 
-    const run = recordImportRun({
+    const run = tryRecordImportRun({
       id: runId,
       platform: "linkedin",
       importSubType: LINKEDIN_IMPORT_SUBTYPE,
@@ -59,14 +59,15 @@ export async function POST(req: NextRequest) {
       result,
       totalRows: rows.length,
       source: kind,
-      workflowRunId: run.id,
+      workflowRunId: run?.id ?? null,
+      historyWarning: run ? undefined : IMPORT_HISTORY_WARNING,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Import failed";
 
     // Record failed attempts once we know a plausible export file was uploaded.
     if (file && kind) {
-      recordImportRun({
+      tryRecordImportRun({
         platform: "linkedin",
         importSubType: LINKEDIN_IMPORT_SUBTYPE,
         source: kind,
