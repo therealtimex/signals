@@ -892,3 +892,10 @@ npm run test:integration
 ```
 
 Includes `e2e/smoke/03-agent-tools.spec.ts` for manifest + create/enrich invoke paths.
+
+
+## Scout Calendar scheduling
+
+`POST /api/snowball-seed-scout/enqueue` accepts `urls`, `platform` and `producerRunId`; it does not expose `scheduledAt`. The Scout shell helper uses this route. There is no Scout enqueue agent tool or corresponding skill CLI command.
+
+For new proposals, automatic starts reserve the later of now or the last live reservation plus the sampled salt, rounded upward to whole seconds. The internal `enqueueSnowballCalendarSeeds` input also accepts `scheduledAt`: a past scheduledAt is now moved to at least saltMin minutes ahead, without refusing it. Later explicit times keep their existing whole-second precision. Invalid explicit dates use automatic scheduling. Results retain the same shape and report the effective time as `queued[].scheduledAt` (the REST route returns those rows in `items`). Stored retries reuse the original body, due time and request key; a proposal stored before this fix may still arrive overdue once.
