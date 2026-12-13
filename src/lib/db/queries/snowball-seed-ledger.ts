@@ -241,11 +241,20 @@ export function claimSeedWithSchedule(
     if (options.explicitScheduledAtIso) {
       const parsed = new Date(options.explicitScheduledAtIso);
       if (!Number.isNaN(parsed.getTime())) {
-        // Keep accepting explicit times, but give a new proposal the minimum
-        // future margin. Preserve later times at the existing second precision.
+        // Explicit times share the automatic bound, including spacing after a
+        // live future reservation. Preserve later times at second precision.
+        const nowMs = Date.now();
+        const automaticBoundSec = Math.ceil(
+          computeNextScheduledAtMs(
+            getLatestReservedScheduledAtMs(entry.urlHash, windowMs),
+            nowMs,
+            options.saltMinMinutes,
+            options.saltMaxMinutes,
+          ) / 1000,
+        );
         scheduledAtSec = Math.max(
           Math.floor(parsed.getTime() / 1000),
-          Math.ceil((Date.now() + options.saltMinMinutes * 60_000) / 1000),
+          automaticBoundSec,
         );
       } else {
         const nowMs = Date.now();
