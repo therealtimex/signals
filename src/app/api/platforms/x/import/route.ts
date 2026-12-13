@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { nanoid } from "nanoid";
 import {
   backfillXArchiveHandles,
   importXArchiveContacts,
@@ -9,7 +8,7 @@ import {
   resolveXImportAccount,
 } from "@/lib/platforms/x/archive-import";
 import { readXArchiveZip } from "@/lib/platforms/x/import-file";
-import { IMPORT_HISTORY_WARNING, tryRecordImportRun } from "@/lib/workflows/record-import-run";
+import { IMPORT_HISTORY_WARNING, runContactImport, tryRecordImportRun } from "@/lib/workflows/record-import-run";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 const X_ARCHIVE_CONTACTS_SUBTYPE = "x_archive_contacts";
@@ -52,19 +51,17 @@ export async function POST(req: NextRequest) {
     let handleBackfillResult: SyncResult | null = null;
     if (hasContactSlices) {
       const merged = mergeArchiveUsers(contents.followers, contents.following);
-      const preAllocatedContactsRunId = nanoid();
-      contactsResult = importXArchiveContacts(merged, preAllocatedContactsRunId);
-      handleBackfillResult = backfillXArchiveHandles(contents.handleMap);
-      contactsRunId = tryRecordImportRun({
-        id: preAllocatedContactsRunId,
+      const imported = runContactImport({
         platform: "x",
         importSubType: X_ARCHIVE_CONTACTS_SUBTYPE,
         source: "zip",
         fileName: file.name,
         startedAt,
         totalRows: merged.length,
-        result: contactsResult,
-      })?.id ?? null;
+      }, (runId) => importXArchiveContacts(merged, runId));
+      contactsResult = imported.result;
+      contactsRunId = imported.run?.id ?? null;
+      handleBackfillResult = backfillXArchiveHandles(contents.handleMap);
     }
 
     let postsResult: SyncResult | null = null;

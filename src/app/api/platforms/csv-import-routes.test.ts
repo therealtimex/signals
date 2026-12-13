@@ -110,6 +110,11 @@ function currentCompany(email: string): string | null {
 }
 
 describe("import outcomes when workflow history is unavailable", () => {
+  function expectNoDanglingRuns() {
+    expect(sqlite.prepare(`SELECT id FROM contacts WHERE created_workflow_run_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM workflow_runs WHERE workflow_runs.id = contacts.created_workflow_run_id)`).all()).toEqual([]);
+  }
+
   beforeEach(() => {
     resetCoreTables();
     sqlite.exec(`CREATE TEMP TRIGGER reject_history BEFORE INSERT ON workflow_runs
@@ -131,6 +136,7 @@ describe("import outcomes when workflow history is unavailable", () => {
       historyWarning: expect.stringMatching(/history/i),
     });
     expect(contactCount()).toBe(3);
+    expectNoDanglingRuns();
   });
 
   it("preserves the original validation failure", async () => {
@@ -153,6 +159,7 @@ describe("import outcomes when workflow history is unavailable", () => {
       workflowRunId: expect.any(String), workflowRunIds: [body.workflowRunId],
       historyWarning: expect.stringMatching(/history/i),
     });
+    expectNoDanglingRuns();
   });
 });
 
@@ -171,6 +178,8 @@ describe("CSV import routes keep a record whose quoted field spans several lines
       expect(body.totalRows).toBe(3);
       expect(body.result).toMatchObject({ added: 3, updated: 0, skipped: 0, errors: [] });
       expect(contactCount() - before).toBe(3);
+      expect(sqlite.prepare("SELECT COUNT(*) AS n FROM contacts WHERE created_workflow_run_id = ?")
+        .get(body.workflowRunId)).toEqual({ n: 3 });
       expect(currentTitle("linh.t6@example.com")).toBe(MULTI_LINE_POSITION.replace("\n", eol));
       expect(currentCompany("linh.t6@example.com")).toBe(QUOTED_COMPANY);
       expect(currentTitle("grace.t6@example.com")).toBe("RDML");

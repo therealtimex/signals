@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { nanoid } from "nanoid";
 import { parseLinkedInCsv, importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
 import {
   getImportKind,
   readConnectionsCsv,
   type ImportKind,
 } from "@/lib/platforms/linkedin/import-file";
-import { IMPORT_HISTORY_WARNING, tryRecordImportRun } from "@/lib/workflows/record-import-run";
+import { IMPORT_HISTORY_WARNING, runContactImport, tryRecordImportRun } from "@/lib/workflows/record-import-run";
 
 const LINKEDIN_IMPORT_SUBTYPE = "linkedin_connections";
 
@@ -40,19 +39,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const runId = nanoid();
-    const result = importLinkedInCsv(rows, runId);
-
-    const run = tryRecordImportRun({
-      id: runId,
+    const { result, run } = runContactImport({
       platform: "linkedin",
       importSubType: LINKEDIN_IMPORT_SUBTYPE,
       source: kind,
       fileName: file.name,
       startedAt,
       totalRows: rows.length,
-      result,
-    });
+    }, (runId) => importLinkedInCsv(rows, runId));
 
     return NextResponse.json({
       success: true,
