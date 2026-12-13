@@ -1,14 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import * as qa from "./signals-qa-local-app.mjs";
 
-// Pin the explicit unsupported-platform branch without invoking any SQLite command.
-const helper = new URL("./test-managed-signals-protection.mjs", import.meta.url).href;
-const probe = spawnSync(process.execPath, ["--input-type=module", "-e", `
-  await Promise.all([import("node:fs"), import("node:path"), import("node:os")]);
-  Object.defineProperty(process, "platform", { value: "win32" });
-  await import(process.argv[1]);
-`, helper], { encoding: "utf8" });
-assert.equal(probe.status, 0, probe.stderr);
-assert.match(probe.stdout, /managed Signals restore protection: SKIP on win32 \(POSIX SQLite interception; covered on macOS\)/);
+// Without an explicit policy, the previous importer ran the POSIX-only helper everywhere.
+const skipReason = qa.managedProtectionSkipReason ?? (() => null);
+assert.equal(skipReason("win32"), "POSIX-only SQLite wrapper; managed restore protection is covered on macOS");
+assert.equal(skipReason("darwin"), null);
+assert.equal(skipReason("linux"), null);
 console.log("managed Signals protection win32 skip contract: PASS");
