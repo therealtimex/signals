@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { nanoid } from "nanoid";
 import {
   backfillXArchiveHandles,
   importXArchiveContacts,
@@ -9,7 +8,7 @@ import {
   resolveXImportAccount,
 } from "@/lib/platforms/x/archive-import";
 import { readXArchiveZip } from "@/lib/platforms/x/import-file";
-import { recordImportRun } from "@/lib/workflows/record-import-run";
+import { IMPORT_HISTORY_WARNING, runContactImport, tryRecordImportRun } from "@/lib/workflows/record-import-run";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 const X_ARCHIVE_CONTACTS_SUBTYPE = "x_archive_contacts";
@@ -52,19 +51,17 @@ export async function POST(req: NextRequest) {
     let handleBackfillResult: SyncResult | null = null;
     if (hasContactSlices) {
       const merged = mergeArchiveUsers(contents.followers, contents.following);
-      const preAllocatedContactsRunId = nanoid();
-      contactsResult = importXArchiveContacts(merged, preAllocatedContactsRunId);
-      handleBackfillResult = backfillXArchiveHandles(contents.handleMap);
-      contactsRunId = recordImportRun({
-        id: preAllocatedContactsRunId,
+      const imported = runContactImport({
         platform: "x",
         importSubType: X_ARCHIVE_CONTACTS_SUBTYPE,
         source: "zip",
         fileName: file.name,
         startedAt,
         totalRows: merged.length,
-        result: contactsResult,
-      }).id;
+      }, (runId) => importXArchiveContacts(merged, runId));
+      contactsResult = imported.result;
+      contactsRunId = imported.run?.id ?? null;
+      handleBackfillResult = backfillXArchiveHandles(contents.handleMap);
     }
 
     let postsResult: SyncResult | null = null;
@@ -76,7 +73,7 @@ export async function POST(req: NextRequest) {
         account.id,
         contents.account?.accountId ?? null
       );
-      postsRunId = recordImportRun({
+      postsRunId = tryRecordImportRun({
         platform: "x",
         importSubType: X_ARCHIVE_POSTS_SUBTYPE,
         source: "zip",
@@ -84,7 +81,7 @@ export async function POST(req: NextRequest) {
         startedAt,
         totalRows: contents.tweets.length,
         result: postsResult,
-      }).id;
+      })?.id ?? null;
     }
 
     const combined: SyncResult = {
@@ -118,6 +115,9 @@ export async function POST(req: NextRequest) {
       totalRows:
         contents.followers.length + contents.following.length + contents.tweets.length,
       source: "zip",
+      historyWarning: (hasContactSlices && !contactsRunId) || (hasTweetSlices && !postsRunId)
+        ? IMPORT_HISTORY_WARNING
+        : undefined,
       workflowRunId: contactsRunId ?? postsRunId,
       workflowRunIds: [contactsRunId, postsRunId].filter((id): id is string => !!id),
     });
@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
 
     // Record failed attempts once we know a plausible archive was uploaded.
     if (file && file.name.toLowerCase().endsWith(".zip")) {
-      recordImportRun({
+      tryRecordImportRun({
         platform: "x",
         importSubType: X_ARCHIVE_SUBTYPE,
         source: "zip",
