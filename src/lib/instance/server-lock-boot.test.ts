@@ -19,6 +19,12 @@ afterEach(async () => {
     await exited;
   }
   holder = undefined;
+  // Test-only disposal of successful in-process owners after the reload test.
+  const owners = (globalThis as typeof globalThis & {
+    __signalsServerLocks?: Map<string, { close(): void }>;
+  }).__signalsServerLocks;
+  for (const connection of owners?.values() ?? []) connection.close();
+  owners?.clear();
   // The fail-before deliberately opens the real client. Close it before cleanup on Windows.
   if (root && existsSync(join(root, "data.db"))) {
     const { sqlite } = await import("@/lib/db/client");
@@ -27,6 +33,19 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.resetModules();
   if (root) rmSync(root, { recursive: true, force: true });
+});
+
+it("retains ownership when the helper module is re-evaluated, as in dev HMR", async () => {
+  root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "server-reload-"));
+  vi.stubEnv("SIGNALS_DATA_DIR", root);
+  vi.resetModules();
+  const first = await import("./server-lock");
+  first.acquireServerDataDirLock();
+  vi.resetModules();
+  const reloaded = await import("./server-lock");
+  expect(reloaded.acquireServerDataDirLock).not.toBe(first.acquireServerDataDirLock);
+  expect(() => reloaded.acquireServerDataDirLock()).not.toThrow();
+  expect(existsSync(join(root, "data.db"))).toBe(false);
 });
 
 it("refuses an occupied server directory in real instrumentation before opening data.db", async () => {

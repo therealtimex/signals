@@ -7,10 +7,7 @@ try {
     process.env.SIGNALS_DATA_DIR = process.env.SERVER_LOCK_ALIAS;
     acquireServerDataDirLock();
   }
-  // A separately evaluated helper models dev HMR/server bundle duplication.
-  const reloadedPath = "../lib/instance/server-lock.ts?hmr";
-  const reloaded = await import(reloadedPath) as typeof import("@/lib/instance/server-lock");
-  reloaded.acquireServerDataDirLock();
+  acquireServerDataDirLock();
   process.stdout.write("LOCKED\n");
   if (process.argv[2] === "hold") {
     process.stdin.once("data", () => process.exit(0));
