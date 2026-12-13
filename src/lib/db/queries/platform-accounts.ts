@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { platformAccounts } from "@/lib/db/schema";
@@ -26,17 +26,17 @@ export function createPlatformAccount(data: Omit<NewPlatformAccount, "id">): Pla
 
 export function updatePlatformAccount(
   id: string,
-  data: Partial<Omit<NewPlatformAccount, "id">>
+  data: Partial<Omit<NewPlatformAccount, "id">>,
+  expectedCredentials?: string,
 ): PlatformAccount | undefined {
-  const existing = getPlatformAccountById(id);
-  if (!existing) return undefined;
-
-  db.update(platformAccounts)
+  // A refresh can finish after a disconnect or a new connection.
+  return db.update(platformAccounts)
     .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
-    .where(eq(platformAccounts.id, id))
-    .run();
-
-  return getPlatformAccountById(id);
+    .where(and(
+      eq(platformAccounts.id, id),
+      expectedCredentials === undefined ? undefined : eq(platformAccounts.credentialsEncrypted, expectedCredentials),
+    ))
+    .returning().get();
 }
 
 export function deletePlatformAccount(id: string): boolean {

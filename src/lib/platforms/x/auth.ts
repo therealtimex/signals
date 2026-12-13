@@ -5,7 +5,6 @@ import { encrypt, decrypt } from "@/lib/auth/crypto";
 import {
   getPlatformAccountById,
   updatePlatformAccount,
-  deletePlatformAccount,
 } from "@/lib/db/queries/platform-accounts";
 import type { PlatformCredentials } from "@/lib/platforms/adapter";
 
@@ -56,11 +55,12 @@ export function getXCredentials(accountId: string): PlatformCredentials {
 }
 
 /** Store encrypted credentials for a platform account. */
-export function saveXCredentials(accountId: string, creds: PlatformCredentials): void {
-  updatePlatformAccount(accountId, {
+export function saveXCredentials(accountId: string, creds: PlatformCredentials, expectedCredentials?: string): void {
+  const saved = updatePlatformAccount(accountId, {
     credentialsEncrypted: encrypt(JSON.stringify(creds)),
     status: "active",
-  });
+  }, expectedCredentials);
+  if (!saved) throw new Error("X connection changed during refresh");
 }
 
 /** Refresh the access token. X refresh tokens are single-use — stores the new one. */
@@ -117,7 +117,7 @@ export async function refreshXTokenAsync(accountId: string): Promise<PlatformCre
   if (!res.ok) {
     const error = await res.text();
     // Mark account as needing re-auth
-    updatePlatformAccount(accountId, { status: "needs_reauth" });
+    updatePlatformAccount(accountId, { status: "needs_reauth" }, account.credentialsEncrypted);
     throw new Error(`Token refresh failed: ${error}`);
   }
 
@@ -129,15 +129,21 @@ export async function refreshXTokenAsync(accountId: string): Promise<PlatformCre
     grantedScopes: data.scope ?? oldCreds.grantedScopes, // preserve scopes across refreshes
   };
 
-  saveXCredentials(accountId, newCreds);
+  saveXCredentials(accountId, newCreds, account.credentialsEncrypted);
   return newCreds;
 }
 
-/** Revoke tokens and delete the platform account. */
+/** Preserve the account ID used by archived and synced posts, links and cursors. */
 export async function disconnectXAccount(accountId: string): Promise<void> {
   const account = getPlatformAccountById(accountId);
 
   if (account?.credentialsEncrypted) {
+    // Detach before the network request so a late response cannot unset a reconnect.
+    updatePlatformAccount(account.id, {
+      credentialsEncrypted: null,
+      status: "paused",
+      rateLimitState: null,
+    });
     try {
       const creds: PlatformCredentials = JSON.parse(decrypt(account.credentialsEncrypted));
       const { clientId, clientSecret } = getXClientCredentials();
@@ -155,11 +161,7 @@ export async function disconnectXAccount(accountId: string): Promise<void> {
         }),
       });
     } catch {
-      // Best-effort revocation — proceed with deletion regardless
+      // Remote revocation is best-effort. The local connection is already cleared.
     }
-  }
-
-  if (account) {
-    deletePlatformAccount(account.id);
   }
 }

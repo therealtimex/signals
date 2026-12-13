@@ -366,7 +366,7 @@ export function extractXHandleFromProfileHref(href: string | null | undefined): 
 function sessionValidationTimestamp(
   account: ReturnType<typeof getPlatformAccountByPlatform>
 ): number | null {
-  if (account?.authType !== "session") return null;
+  if (account?.authType !== "session" || account.status === "paused") return null;
   return account.lastSyncedAt ?? null;
 }
 
@@ -940,6 +940,11 @@ export async function disconnectPlatformBrowserSession(
   clearSession(asBrowserPlatform(platform));
   const account = getPlatformAccountByPlatform(platform);
   if (account?.authType === "session" && !account.credentialsEncrypted) {
+    // X archives may be attached to a session placeholder even without OAuth.
+    if (platform === "x") {
+      updatePlatformAccount(account.id, { status: "paused" });
+      return;
+    }
     deletePlatformAccount(account.id);
   }
 }
