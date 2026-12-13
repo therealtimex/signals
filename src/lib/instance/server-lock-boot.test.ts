@@ -1,0 +1,55 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+
+// Stop immediately AFTER the real client import; no jobs or host calls run in this test.
+vi.mock("@/lib/rtx/calendar-connection", () => ({
+  connectCalendarTasks: () => { throw new Error("test boundary after database open"); },
+}));
+
+let root = "";
+let holder: ChildProcess | undefined;
+
+afterEach(async () => {
+  if (holder && holder.exitCode === null && holder.signalCode === null) {
+    const exited = once(holder, "exit");
+    holder.kill("SIGKILL");
+    await exited;
+  }
+  holder = undefined;
+  // The fail-before deliberately opens the real client. Close it before cleanup on Windows.
+  if (root && existsSync(join(root, "data.db"))) {
+    const { sqlite } = await import("@/lib/db/client");
+    sqlite.close();
+  }
+  vi.unstubAllEnvs();
+  vi.resetModules();
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+it("refuses an occupied server directory in real instrumentation before opening data.db", async () => {
+  root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "server-boot-"));
+  // Independent process, real SQLite OS lock; it intentionally never opens data.db.
+  holder = spawn(process.execPath, ["-e", `
+    const Database = require('better-sqlite3');
+    const { join } = require('node:path');
+    const { writeFileSync } = require('node:fs');
+    const db = new Database(join(process.env.SIGNALS_DATA_DIR, '.server-lock.sqlite'));
+    db.exec('BEGIN IMMEDIATE');
+    writeFileSync(join(process.env.SIGNALS_DATA_DIR, '.server-lock.pid'), String(process.pid));
+    process.send('locked');
+    setInterval(() => {}, 1000);
+  `], { env: { ...process.env, SIGNALS_DATA_DIR: root }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  await once(holder, "message");
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("SIGNALS_DATA_DIR", root);
+  vi.resetModules();
+  const { register } = await import("@/instrumentation");
+  const outcome = await register().then(() => null, (error: unknown) => error);
+  // Check the observable first: on main this is true, even though a live owner holds the lock.
+  expect(existsSync(join(root, "data.db"))).toBe(false);
+  expect(outcome).toMatchObject({ code: "SIGNALS_DATA_DIR_LOCKED", dataDir: root });
+  expect((outcome as Error).message).toContain(String(holder.pid));
+});
