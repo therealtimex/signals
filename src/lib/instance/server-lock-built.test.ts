@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { clearHostEnv } from "@/test/test-isolation";
 
@@ -11,6 +11,13 @@ import { clearHostEnv } from "@/test/test-isolation";
 type RunningServer = { child: ChildProcess; exited: Promise<number | null>; port: number; readonly output: string };
 const children: RunningServer[] = [];
 const roots: string[] = [];
+
+beforeAll(async () => {
+  // This suite uses independent directories; release the unused unit setup DB
+  // before its cleanup runs (Windows cannot delete a database held open).
+  const { sqlite } = await import("@/lib/db/client");
+  sqlite.close();
+});
 
 async function freePort(): Promise<number> {
   const server = createServer();
@@ -129,7 +136,7 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     try {
       expect(await duplicate.exited, duplicate.output).toBe(1);
       expect(duplicate.output).toContain("SIGNALS_DATA_DIR_LOCKED");
-      expect(duplicate.output).toContain(data);
+      expect(duplicate.output).toContain(realpathSync.native(data));
       expect(duplicate.output).toContain(`PID ${owner.child.pid}`);
       expect(existsSync(duplicateLog)).toBe(false);
       expect(sentinel.prepare("SELECT value FROM server_lock_sentinel").pluck().get()).toBe("preserved");

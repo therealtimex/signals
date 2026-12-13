@@ -2,10 +2,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 
 const roots: string[] = [];
 const children: { child: ChildProcess; exited: Promise<unknown> }[] = [];
+
+beforeAll(async () => {
+  // This suite uses independent directories; release the unused unit setup DB
+  // before its cleanup runs (Windows cannot delete a database held open).
+  const { sqlite } = await import("@/lib/db/client");
+  sqlite.close();
+});
 
 function fixture() {
   const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "server-lock-"));
