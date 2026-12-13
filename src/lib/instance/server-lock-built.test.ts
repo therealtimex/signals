@@ -122,6 +122,7 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     const data = join(root, "data");
     let owner = start(data, await freePort(), join(root, "owner-opens.log"));
     await healthy(owner);
+    expect(existsSync(join(data, "data.db")), owner.output).toBe(true);
     // Positive control: the same native-open observer records the successful owner.
     expect(readFileSync(join(root, "owner-opens.log"), "utf8")).toContain("data.db opened");
     const dbPath = join(data, "data.db");
