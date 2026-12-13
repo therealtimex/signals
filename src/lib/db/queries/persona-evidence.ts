@@ -48,6 +48,7 @@ export type PersonaEvidence = {
   }>;
   content: Array<{
     contentType: string;
+    direction?: "inbound" | "outbound";
     title: string | null;
     body: string;
     publishedAt: number;
@@ -322,6 +323,7 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
     .select({
       id: contentItems.id,
       contentType: contentItems.contentType,
+      direction: contentItems.direction,
       title: contentItems.title,
       body: contentItems.body,
       publishedAt: contentPosts.publishedAt,
@@ -344,6 +346,8 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
     .map((row) => ({
       id: row.id,
       contentType: row.contentType,
+      // An outbound post mentioning a contact is not their own statement.
+      ...(row.direction ? { direction: row.direction } : {}),
       title: row.title,
       body: truncateBody(row.body),
       publishedAt: row.publishedAt!,

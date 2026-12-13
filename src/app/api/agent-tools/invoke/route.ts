@@ -4,6 +4,7 @@ import { authorizeAgentToolRequest } from "@/lib/agent-tools/auth";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
+import { resolveSignalsBaseUrlFromRequest } from "@/lib/rtx/resolve-signals-base-url";
 
 const invokeBodySchema = z.object({
   tool: z.string().min(1),
@@ -39,7 +40,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await invokeAgentTool(parsed.data.tool, parsed.data.input ?? {});
+    const result = await invokeAgentTool(parsed.data.tool, parsed.data.input ?? {}, {
+      signalsBaseUrl: resolveSignalsBaseUrlFromRequest(request),
+    });
     return NextResponse.json({
       success: true,
       tool: parsed.data.tool,

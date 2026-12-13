@@ -153,7 +153,9 @@ describe("template-brief", () => {
     });
 
     expect(brief).toContain("Profile Publishing & Repost execution contract");
-    expect(brief).toContain("http://localhost:3000/api/content/send-to-agent");
+    expect(brief).toContain("upload_publish_media, create_publish_draft, send_content_to_agent");
+    expect(brief).not.toContain("create_content_draft");
+    expect(brief).not.toContain("/api/content");
     expect(brief).not.toContain("Social Intent Patrol execution contract");
     expect(brief).toContain("Do not call legacy in-process workflow runners.");
   });

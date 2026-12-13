@@ -1,4 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { NextRequest } from "next/server";
+import { POST as invoke } from "@/app/api/agent-tools/invoke/route";
+import { POST as uploadMultipart } from "@/app/api/media/route";
+import { createWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { buildProfilePublishTemplateConfig } from "@/lib/workflows/profile-publish";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -499,6 +504,157 @@ describe("send-to-agent writing gates", () => {
         fakeRtxFetch(),
       ),
     ).toMatchObject({ success: false, errorCode: "invalid_request" });
+  });
+});
+
+describe("Profile Publishing B4 and B9 through agent-tools (#659)", () => {
+  let targetId: string;
+  let workflowRunId: string;
+
+  beforeEach(() => {
+    resetCoreTables();
+    storageDir = mkdtempSync(join(tmpdir(), "signals-profile-publish-"));
+    vi.stubEnv("STORAGE_DIR", storageDir);
+    vi.stubEnv("RTX_APP_ID", env.RTX_APP_ID);
+    vi.stubEnv("RTX_API_BASE_URL", env.RTX_API_BASE_URL);
+    vi.stubEnv("SIGNALS_RTX_WORKSPACE_SLUG", "signals");
+    vi.stubGlobal("fetch", fakeRtxFetch());
+    const connection = ensureBrowserConnection({ sessionName: "profile-publishing" });
+    targetId = registerPlatformTarget({
+      connectionId: connection.id, platform: "x", kind: "account", name: "Profile",
+      handle: "@profile", capabilities: ["publish"], source: "test",
+    }).id;
+    workflowRunId = createWorkflowRun({
+      workflowType: "agent", status: "running", trigger: "template",
+      config: JSON.stringify({ ...buildProfilePublishTemplateConfig(), targetIds: [targetId] }),
+    }).id;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  async function tool(name: string, input: object, status = 200) {
+    const response = await invoke(new NextRequest("http://localhost:4545/api/agent-tools/invoke", {
+      method: "POST",
+      headers: { host: "localhost:4545", "content-type": "application/json" },
+      body: JSON.stringify({ tool: name, input }),
+    }));
+    const json = await response.json();
+    expect(response.status, JSON.stringify(json)).toBe(status);
+    return response.ok ? json.result : json;
+  }
+
+  function draft(body = "Hello") {
+    return tool("create_publish_draft", { workflowRunId, targetId, contentType: "post", body });
+  }
+
+  it.each(["original", "repost", "quote"])("queues one %s job for the selected profile", async (kind) => {
+    const body = kind === "repost" ? "" : "My commentary";
+    const { contentItemId } = await draft(body);
+    const item = getContentItem(contentItemId)!;
+    expect(item).toMatchObject({ body, origin: "authored", direction: "outbound", status: "draft" });
+    expect(JSON.parse(item.platformData!)).toEqual({ workflowRunId, targetId });
+    const source = kind === "original" ? {} : { kind, sourcePostId: "123" };
+    const { jobId } = await tool("send_content_to_agent", { contentItemId, targetId, ...source });
+    expect(db.select().from(publishJobs).all()).toHaveLength(1);
+    expect(getPublishJobById(jobId)).toMatchObject({
+      contentItemId, status: "queued", targetsParsed: [{ targetId, platform: "x" }],
+      payloadParsed: { kind, text: body, ...source },
+    });
+  });
+
+  const upload = {
+    filename: "chart.png", platformTarget: "x", mimeType: "image/png",
+    dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  };
+
+  it("makes the uploaded bytes and ordered X continuation available to the publishing agent", async () => {
+    const { mediaAssetId } = await tool("upload_publish_media", upload);
+    const { contentItemId } = await tool("create_publish_draft", {
+      workflowRunId, targetId, contentType: "thread", body: "Hook", threadTexts: ["Part two"],
+    });
+    const { jobId } = await tool("send_content_to_agent", {
+      contentItemId, targetId, mediaAssetIds: [mediaAssetId],
+    });
+    const { payload } = await tool("get_publish_job", { jobId });
+    expect(payload).toMatchObject({
+      text: "Hook", threadTexts: ["Part two"], media: [{ assetId: mediaAssetId, mimeType: "image/png" }],
+    });
+    expect(readFileSync(payload.media[0].path).toString("base64")).toBe(upload.dataBase64);
+    const brief = join(storageDir, "working-data", "signals", "publish-jobs", jobId, "brief.md");
+    expect(readFileSync(brief, "utf8")).toContain("http://localhost:4545/api/agent-tools/invoke");
+  });
+
+  it("rejects incomplete threads, continuations on posts and threads outside X", async () => {
+    const thread = { workflowRunId, targetId, contentType: "thread", body: "Hook" };
+    await tool("create_publish_draft", thread, 400);
+    await tool("create_publish_draft", { ...thread, threadTexts: [" "] }, 400);
+    await tool("create_publish_draft", { ...thread, contentType: "post", threadTexts: ["Next"] }, 400);
+    const linkedin = registerPlatformTarget({
+      connectionId: ensureBrowserConnection({ sessionName: "profile-publishing" }).id,
+      platform: "linkedin", kind: "account", name: "LinkedIn",
+      handle: "@example", capabilities: ["publish"], source: "test",
+    });
+    updateWorkflowRun(workflowRunId, {
+      config: JSON.stringify({ ...buildProfilePublishTemplateConfig(), targetIds: [linkedin.id] }),
+    });
+    await tool("create_publish_draft", { ...thread, targetId: linkedin.id, threadTexts: ["Next"] }, 400);
+    expect(db.select().from(contentItems).all()).toHaveLength(0);
+  });
+
+  it("keeps multipart attachments local and refuses them for public posts", async () => {
+    const form = new FormData();
+    form.set("file", new File([Buffer.from(upload.dataBase64, "base64")], upload.filename, {
+      type: upload.mimeType,
+    }));
+    form.set("context", "attachment");
+    const response = await uploadMultipart(new NextRequest("http://localhost:4545/api/media", {
+      method: "POST", body: form,
+    }));
+    expect(response.status).toBe(201);
+    const asset = await response.json();
+    expect(asset).toMatchObject({ scope: "local_only", width: 1, height: 1 });
+    const { contentItemId } = await draft();
+    await tool("send_content_to_agent", { contentItemId, targetId, mediaAssetIds: [asset.id] }, 400);
+    expect(db.select().from(publishJobs).all()).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["original", "repost", "quote"])("retains the writing gate for %s", async (kind) => {
+    const { contentItemId } = await tool("create_content_draft", {
+      idempotencyKey: "writing", platform: "x", targetId, contentType: "post", body: "Unapproved",
+    });
+    const error = await tool("send_content_to_agent", {
+      contentItemId, targetId, kind, sourcePostId: "123",
+    }, kind === "original" ? 409 : 400);
+    expect(error.details.errorCode).toBe(kind === "original" ? "writing_approval_required" : "invalid_request");
+    expect(db.select().from(publishJobs).all()).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid uploads, missing assets, target substitution and stale runs before dispatch", async () => {
+    await tool("upload_publish_media", { ...upload, dataBase64: "!broken" }, 400);
+    await tool("upload_publish_media", { ...upload, filename: "chart.html" }, 400);
+    await tool("upload_publish_media", { ...upload, mimeType: "text/plain" }, 400);
+    const { contentItemId } = await draft();
+    await tool("send_content_to_agent", { contentItemId, targetId, mediaAssetIds: ["missing"] }, 400);
+    await tool("send_content_to_agent", { contentItemId, targetId: "other" }, 400);
+    updateWorkflowRun(workflowRunId, { status: "completed" });
+    await tool("send_content_to_agent", { contentItemId, targetId }, 400);
+    expect(db.select().from(publishJobs).all()).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("respects the Dev instance guard", async () => {
+    vi.stubEnv("SIGNALS_INSTANCE", "dev");
+    const { contentItemId } = await draft();
+    const error = await tool("send_content_to_agent", { contentItemId, targetId }, 403);
+    expect(error.code).toBe("DEV_INSTANCE_GUARD");
+    expect(db.select().from(publishJobs).all()).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
