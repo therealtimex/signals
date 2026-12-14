@@ -283,6 +283,23 @@ export function listRecentDispatchedTemplateRunsOnThread(
     .all();
 }
 
+/** Keep thread-owned browsers while any other nonterminal run uses the same routing. */
+export function hasOtherNonTerminalWorkflowRunOnThread(
+  runId: string,
+  thread: { workspaceSlug: string; threadSlug: string },
+): boolean {
+  // Dispatch routing takes precedence, with the same per-field legacy fallback as the watchdog.
+  const workspaceSlug = sql`trim(coalesce(nullif(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.workspaceSlug'), ''), json_extract(${workflowRuns.config}, '$.rtxWorkspaceSlug'), ''))`;
+  const threadSlug = sql`trim(coalesce(nullif(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.threadSlug'), ''), json_extract(${workflowRuns.config}, '$.rtxThreadSlug'), ''))`;
+  return db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
+    sql`${workflowRuns.id} <> ${runId}`,
+    sql`${workflowRuns.status} IN ('pending', 'running', 'paused')`,
+    sql`json_valid(${workflowRuns.config})`,
+    sql`${workspaceSlug} = ${thread.workspaceSlug}`,
+    sql`${threadSlug} = ${thread.threadSlug}`,
+  )).limit(1).get() !== undefined;
+}
+
 /**
  * Fail a `pending`/`running` run only if nothing touched it since `expectedUpdatedAt`.
  *

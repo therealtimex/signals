@@ -33,7 +33,7 @@ import {
 } from "@/lib/identity-handle-validation";
 import { resolvePlatformClaim } from "@/lib/db/identity-claims";
 import { getDashboardMetrics } from "@/lib/db/queries/dashboard";
-import { getWorkflowRun, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { getWorkflowRun, hasOtherNonTerminalWorkflowRunOnThread, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { getTemplate, listTemplates } from "@/lib/db/queries/workflow-templates";
 import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
@@ -2479,20 +2479,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     try {
       const thread = isLoopbackRtxApiBase() ? readWorkflowRunThread(run.config) : null;
       // Template threads can be reused. Keep their sessions while another run is active.
-      const sharedThread = thread && (["pending", "running", "paused"] as const).some((status) => {
-        let page = 1;
-        for (;;) {
-          const runs = listWorkflowRuns({ status, page, pageSize: 100 });
-          if (runs.data.some((other) => {
-            if (other.id === run.id) return false;
-            const otherThread = readWorkflowRunThread(other.config);
-            return otherThread?.workspaceSlug === thread.workspaceSlug &&
-              otherThread.threadSlug === thread.threadSlug;
-          })) return true;
-          if (page * 100 >= runs.total) return false;
-          page += 1;
-        }
-      });
+      const sharedThread = thread && hasOtherNonTerminalWorkflowRunOnThread(run.id, thread);
       const ownedByThread = thread && !sharedThread ? thread : null;
       const sessionNames = snowballBrowserTarget && snowballBrowserTarget.sessionName !== borrowedEventSessionName
         ? [snowballBrowserTarget.sessionName] : [];

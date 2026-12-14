@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetCoreTables } from "@/test/db";
 import { db } from "@/lib/db/client";
 import {
   createWorkflowRun,
   getWorkflowRun,
+  hasOtherNonTerminalWorkflowRunOnThread,
   listRunningTerminalAgentWorkflowRuns,
   listWorkflowRuns,
   updateWorkflowRun,
@@ -177,5 +179,42 @@ describe("updateWorkflowRun status changes", () => {
 
   it("returns undefined for a run that does not exist", () => {
     expect(updateWorkflowRun("no-such-run", { status: "running" })).toBeUndefined();
+  });
+});
+
+
+describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
+  const thread = { workspaceSlug: "signals", threadSlug: "snowball" };
+  beforeEach(() => resetCoreTables());
+
+  it("excludes this run, terminal runs, invalid config and other workspaces", () => {
+    const current = createWorkflowRun({ workflowType: "search", status: "running",
+      config: JSON.stringify({ rtxWorkspaceSlug: "signals", rtxThreadSlug: "snowball" }) });
+    for (const status of ["completed", "failed", "cancelled"] as const) {
+      createWorkflowRun({ workflowType: "search", status, config: current.config });
+    }
+    createWorkflowRun({ workflowType: "search", status: "running", config: "not JSON" });
+    createWorkflowRun({ workflowType: "search", status: "running",
+      config: JSON.stringify({ rtxWorkspaceSlug: "other", rtxThreadSlug: "snowball" }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread(current.id, thread)).toBe(false);
+  });
+
+  it("matches lifecycle dispatch routing before legacy routing", () => {
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
+      rtxWorkspaceSlug: "old-workspace", rtxThreadSlug: "old-thread",
+      rtxTerminalLifecycle: { dispatch: { routing: { workspaceSlug: " signals ", threadSlug: " snowball " } } },
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", {
+      workspaceSlug: "old-workspace", threadSlug: "old-thread",
+    })).toBe(false);
+  });
+
+  it.each(["pending", "running", "paused"] as const)("matches %s runs with per-field legacy fallback", (status) => {
+    createWorkflowRun({ workflowType: "search", status, config: JSON.stringify({
+      rtxWorkspaceSlug: "signals", rtxThreadSlug: "old-thread",
+      rtxTerminalLifecycle: { dispatch: { routing: { threadSlug: "snowball" } } },
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
   });
 });
