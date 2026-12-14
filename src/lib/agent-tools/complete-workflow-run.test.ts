@@ -1062,6 +1062,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
     const run = setupRun({ lifecycle: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status });
     expect(result.success).toBe(true);
+    if (!result.success) throw new Error(result.error);
     expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
     expect(sessions.filter((session) => !session.running).map((session) => session.sessionName)).toEqual(["snowball-714-research"]);
     expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
@@ -1070,6 +1071,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
   it("keeps a borrowed target owned by the same thread while stopping research", async () => {
     const run = setupRun({ target: "event-session" });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
     expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
     expect(sessions[2].running).toBe(true);
     expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
@@ -1078,6 +1080,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
   it("stops owned research without a browser target", async () => {
     const run = setupRun({ noTarget: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
     expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
     expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
   });
@@ -1087,6 +1090,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
     const run = setupRun({ noTarget, target: "named-target" });
     sessions.push({ sessionName: "named-target", running: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
     expect(result.browserSessionTeardown).toEqual({ stopped: noTarget ? [] : ["named-target"], failed: [] });
     expect(requests).toHaveLength(noTarget ? 0 : 2);
     expect(sessions[0].running).toBe(true);
@@ -1098,6 +1102,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
       config: JSON.stringify({ rtxWorkspaceSlug: thread.workspaceSlug, rtxThreadSlug: thread.threadSlug }) });
     sessions.push({ sessionName: "named-target", running: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
     expect(result.browserSessionTeardown).toEqual({ stopped: ["named-target"], failed: [] });
     expect(sessions[0].running).toBe(true);
     expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
