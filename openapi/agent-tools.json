@@ -564,7 +564,8 @@
                             "type": "string"
                           },
                           "location": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Contact location, retained when no platform profile provides one."
                           },
                           "website": {
                             "type": "string"

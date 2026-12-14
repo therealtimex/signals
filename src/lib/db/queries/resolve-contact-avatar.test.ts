@@ -48,6 +48,7 @@ describe("resolveContactAvatar", () => {
     expect(
       resolveContactAvatar({
         avatarUploadAssetId: asset.id,
+        fallbackAvatarUrl: "https://example.com/fallback.jpg",
         identities: db.select().from(contactIdentities).all(),
         primaryEmail: "ada@example.com",
       }),
@@ -69,10 +70,18 @@ describe("resolveContactAvatar", () => {
 
     expect(
       resolveContactAvatar({
+        fallbackAvatarUrl: "https://example.com/fallback.jpg",
         identities: db.select().from(contactIdentities).all(),
         primaryEmail: "ada@example.com",
       }),
     ).toBe("https://example.com/identity.jpg");
+
+    expect(resolveContactAvatar({
+      identities: [],
+      fallbackAvatarUrl: "https://example.com/fallback.jpg",
+      primaryEmail: "ada@example.com",
+      gravatarVerified: true,
+    })).toBe("https://example.com/fallback.jpg");
 
     expect(
       resolveContactAvatar({

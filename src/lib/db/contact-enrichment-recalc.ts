@@ -8,7 +8,7 @@ import {
   hasVerifiedGravatar,
   resolveContactAvatar,
 } from "@/lib/db/queries/resolve-contact-avatar";
-import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
+import { readContactProfile, resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 
 /** Recalculate and persist enrichment score for a contact. */
 export function recalcContactEnrichment(contactId: string): void {
@@ -28,8 +28,10 @@ export function recalcContactEnrichment(contactId: string): void {
     .all();
 
   const currentEmployment = resolveCurrentEmployment(contactId);
-  const profile = resolveContactProfile({ identities });
+  const fallback = readContactProfile(contact.metadata);
+  const profile = resolveContactProfile({ identities, legacy: fallback });
   const resolvedAvatarUrl = resolveContactAvatar({
+    fallbackAvatarUrl: fallback.avatarUrl,
     avatarUploadAssetId: loadContactAvatarUploadAssetId(contactId),
     identities,
     primaryEmail:

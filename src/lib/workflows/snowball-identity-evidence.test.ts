@@ -279,6 +279,14 @@ describe("Snowball LinkedIn identity evidence", () => {
       code: "VALIDATION_ERROR",
       details: { reason: "linkedin_identity_evidence_required" },
     });
+    await expect(invokeAgentTool("upsert_contact_identity", {
+      contactId: contact.id,
+      platform: "linkedin",
+      platformUserId: "unattributed-bypass",
+    })).rejects.toMatchObject({
+      message: expect.stringMatching(/Contacts.*(?:Add|Edit)/i),
+      details: { reason: "linkedin_identity_evidence_required" },
+    });
     expect(getContactById(contact.id)?.identities).toHaveLength(0);
   });
 

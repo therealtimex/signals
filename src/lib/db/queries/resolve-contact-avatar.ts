@@ -57,7 +57,7 @@ export function hasVerifiedGravatar(metadata: string | null | undefined): boolea
   }
 }
 
-/** Avatar resolution order: local upload → identity → verified Gravatar → null (initials client-side). */
+/** Avatar resolution order: local upload → identity → supplied URL → verified Gravatar → null (initials client-side). */
 export function resolveContactAvatar(input: ResolveContactAvatarInput): string | null {
   if (input.avatarUploadAssetId) {
     return `/api/media/${input.avatarUploadAssetId}`;

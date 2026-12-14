@@ -207,8 +207,9 @@ Signals resolves avatars in this order:
    remote avatar the pipeline has cached (`origin: "platform_cache"`). This is the only source that
    cannot break: everything below is a live third-party fetch on every render.
 2. **Identity `avatarUrl`** — `https://` URL from a synced platform via `upsert_contact_identity`
-3. **Gravatar** — from primary email
-4. **Initials** — UI fallback when nothing else resolves
+3. **Supplied avatar** — the HTTP(S) profile photo supplied during contact creation
+4. **Verified Gravatar** — from primary email
+5. **Initials** — UI fallback when nothing else resolves
 
 **Critical rules for agents:**
 

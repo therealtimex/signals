@@ -451,7 +451,7 @@ was added. There's no agent-tool for removing aliases yet.
   own, except that an email candidate the secondary verified or found invalid replaces the
   survivor's unverified guess for that address; its own embedding of the same kind and model.
   A merged-away contact's stored avatar moves only when the contact kept shows no picture, from
-  any source: an uploaded or cached avatar, a linked profile's picture or a verified Gravatar.
+  any source: an uploaded or cached avatar, a linked profile's picture, a supplied web avatar or a verified Gravatar.
   Otherwise it is dropped, so a merged-away contact's stored avatar never replaces the picture
   the contact kept shows (its linked profiles move, and one of them can). A merged-away contact's
   persona jobs stay with it, since `mergePersonas` moves the personas themselves: those that
