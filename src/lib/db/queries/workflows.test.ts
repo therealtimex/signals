@@ -217,6 +217,15 @@ describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
     })).toBe(false);
   });
 
+  it.each([false, true])("keeps JS-trimmed routing in the SQL candidate set (lifecycle: %s)", (useLifecycle) => {
+    const routing = { workspaceSlug: "\t signals\n", threadSlug: "\u00a0snowball\u2003" };
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify(
+      useLifecycle ? { rtxTerminalLifecycle: lifecycle(routing) }
+        : { rtxWorkspaceSlug: routing.workspaceSlug, rtxThreadSlug: routing.threadSlug },
+    ) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+  });
+
   it("falls back to legacy routing when a lifecycle record is malformed", () => {
     createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
       rtxWorkspaceSlug: "signals", rtxThreadSlug: "snowball",

@@ -1099,7 +1099,7 @@ describe("Snowball browser ownership boundaries (#714)", () => {
   it.each(["pending", "running", "paused"] as const)("skips the owner scope when another %s run shares the thread", async (status) => {
     const run = setupRun({ target: "named-target" });
     createWorkflowRun({ workflowType: "search", status, trigger: "template",
-      config: JSON.stringify({ rtxWorkspaceSlug: thread.workspaceSlug, rtxThreadSlug: thread.threadSlug }) });
+      config: JSON.stringify({ rtxWorkspaceSlug: `\t${thread.workspaceSlug}\n`, rtxThreadSlug: `\u00a0${thread.threadSlug}\u2003` }) });
     sessions.push({ sessionName: "named-target", running: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
     if (!result.success) throw new Error(result.error);
