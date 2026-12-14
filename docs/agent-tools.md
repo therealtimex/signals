@@ -277,6 +277,8 @@ either word order:
 
 Both fields are left out when there is nothing to report.
 
+During an active Network Snowball, unattributed LinkedIn writes are blocked. For a user-supplied account, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. Alternatively, wait until the run finishes. Snowball candidates always require attestation.
+
 Outside a Network Snowball run, `create_contact` commits the contact, its identity and its fields in
 one transaction, so a failure after the insert leaves nothing behind.
 

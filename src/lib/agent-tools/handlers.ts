@@ -1,3 +1,4 @@
+import { fillContactProfileMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
@@ -233,7 +234,7 @@ function snowballEvidenceToolError(
 function snowballEvidenceRequiredError(): AgentToolError {
   return new AgentToolError(
     "VALIDATION_ERROR",
-    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity.",
+    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity. A running Network Snowball also blocks unattributed LinkedIn writes. For an unrelated manual request, query contacts first and reuse or create a contact without platform fields. Ask the operator to attach the supplied identity in Contacts → Add contact or Edit, or wait until the run finishes. Snowball candidates must remain in quarantine until attested.",
     { reason: "linkedin_identity_evidence_required" },
   );
 }
@@ -879,6 +880,9 @@ function createContactWithResolvedEvidence(
       };
     }
 
+    const metadata = fillContactProfileMetadata(existing.metadata, rest, existing);
+    if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
+
     const enrichData: Record<string, unknown> = {};
     if (rest.company && !existing.company) enrichData.company = rest.company;
     if (rest.title && !existing.title) enrichData.title = rest.title;
@@ -895,11 +899,11 @@ function createContactWithResolvedEvidence(
       const primaryIdent = existing.identities.find((i) => i.isPrimary) ?? existing.identities[0];
       if (primaryIdent) {
         const patch: Record<string, unknown> = {};
-        if (rest.headline && !primaryIdent.headline) patch.headline = rest.headline;
-        if (rest.bio && !primaryIdent.bio) patch.bio = rest.bio;
-        if (rest.location && !primaryIdent.location) patch.location = rest.location;
-        if (rest.website && !primaryIdent.websiteUrl) patch.websiteUrl = rest.website;
-        if (rest.avatarUrl && !primaryIdent.avatarUrl) patch.avatarUrl = rest.avatarUrl;
+        if (rest.headline && !existing.headline && !primaryIdent.headline) patch.headline = rest.headline;
+        if (rest.bio && !existing.bio && !primaryIdent.bio) patch.bio = rest.bio;
+        if (rest.location && !existing.location && !primaryIdent.location) patch.location = rest.location;
+        if (rest.website && !existing.website && !primaryIdent.websiteUrl) patch.websiteUrl = rest.website;
+        if (rest.avatarUrl && !existing.avatarUrl && !primaryIdent.avatarUrl) patch.avatarUrl = rest.avatarUrl;
         if (Object.keys(patch).length > 0) {
           updateIdentity(primaryIdent.id, patch);
         }

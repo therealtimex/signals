@@ -1,10 +1,11 @@
 import { NextRequest } from "next/server";
 import { expect, it } from "vitest";
+import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
 import { resetCoreTables } from "@/test/db";
 
-it.each(["handler", "REST"])("retains profile details through %s", async (mode) => {
+it.each(["handler", "REST", "contacts REST"])("retains profile details through %s", async (mode) => {
   resetCoreTables();
   const input = {
     name: "Synthetic " + mode,
@@ -15,6 +16,13 @@ it.each(["handler", "REST"])("retains profile details through %s", async (mode) 
   let id: string;
   if (mode === "handler") {
     id = (await handleCreateContact(input)).id;
+  } else if (mode === "contacts REST") {
+    const response = await createViaContacts(new NextRequest("http://localhost/api/contacts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }));
+    expect(response.status).toBe(201);
+    id = (await response.json()).id;
   } else {
     const response = await POST(new NextRequest("http://localhost/api/agent-tools/invoke", {
       method: "POST",
@@ -28,5 +36,18 @@ it.each(["handler", "REST"])("retains profile details through %s", async (mode) 
     identities: [],
     location: input.location,
     resolvedAvatarUrl: input.avatarUrl,
+  });
+});
+
+it("fills missing profile details when creation reuses an email", async () => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "person@example.com" };
+  const first = await handleCreateContact({ ...person, location: "Original City", notes: "Original note" });
+  const next = await handleCreateContact({
+    ...person, location: "Other City", headline: "New headline", avatarUrl: "file:///private/photo",
+  });
+  expect(next.id).toBe(first.id);
+  expect(await handleGetContact({ contactId: first.id })).toMatchObject({
+    location: "Original City", headline: "New headline", identities: [], resolvedAvatarUrl: null,
   });
 });

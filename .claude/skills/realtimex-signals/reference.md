@@ -171,6 +171,8 @@ closed. Never reuse a stale materialization or bypass `materialize_variant`/send
 ## Common input shapes
 
 **create_contact**
+
+During an active Network Snowball, unattributed LinkedIn writes are blocked. For a user-supplied account, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. Alternatively, wait until the run finishes. Snowball candidates always require attestation.
 ```json
 {
   "name": "Alex Rivera",

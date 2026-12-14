@@ -9,6 +9,7 @@ import {
   resolveContactAvatar,
 } from "@/lib/db/queries/resolve-contact-avatar";
 import {
+  readContactProfile,
   resolveContactProfile,
   type ContactProfile,
 } from "@/lib/db/queries/resolve-contact-profile";
@@ -124,13 +125,15 @@ export function assembleContactDto(
       }
     : null;
 
+  const fallback = readContactProfile(contact.metadata);
   const resolvedAvatarUrl = resolveContactAvatar({
     avatarUploadAssetId,
+    fallbackAvatarUrl: fallback.avatarUrl,
     identities,
     primaryEmail,
     gravatarVerified: hasVerifiedGravatar(contact.metadata),
   });
-  const profile = resolveContactProfile({ identities });
+  const profile = resolveContactProfile({ identities, legacy: fallback });
   const profileUrl = resolvePrimaryIdentityPlatformUrl(identities);
 
   return {

@@ -7,6 +7,48 @@ export type ContactProfile = {
   website: string | null;
 };
 
+const profileKeys = ["headline", "bio", "location", "website", "avatarUrl"] as const;
+type ProfileValues = Partial<Record<typeof profileKeys[number], string | null>>;
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+function metadataObject(metadata?: string | null) {
+  try {
+    return object(JSON.parse(metadata ?? "{}"));
+  } catch {
+    return {};
+  }
+}
+
+export function readContactProfile(metadata?: string | null): ProfileValues {
+  const stored = object(metadataObject(metadata).contactProfile);
+  const profile: ProfileValues = {};
+  for (const key of profileKeys) {
+    const value = stored[key];
+    if (typeof value === "string" && value.trim()) profile[key] = value;
+  }
+  return profile;
+}
+
+export function fillContactProfileMetadata(
+  metadata: string | null | undefined,
+  incoming: ProfileValues,
+  current: ProfileValues = {},
+): string | undefined {
+  const root = metadataObject(metadata);
+  const stored = object(root.contactProfile);
+  const patch: ProfileValues = {};
+  for (const key of profileKeys) {
+    const value = incoming[key];
+    if (value?.trim() && !current[key] && !stored[key]) patch[key] = value;
+  }
+  if (Object.keys(patch).length === 0) return undefined;
+  return JSON.stringify({ ...root, contactProfile: { ...stored, ...patch } });
+}
+
 export type ResolveContactProfileInput = {
   identities: ContactIdentity[];
   legacy?: Partial<ContactProfile>;
