@@ -7,6 +7,7 @@ import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
 import * as workflowEvents from "@/lib/webhooks/workflow-events";
+import * as browserSessions from "@/lib/rtx/browser-sessions";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
 import {
@@ -134,6 +135,35 @@ describe("complete_workflow_run terminal teardown", () => {
   beforeEach(() => {
     resetCoreTables();
     vi.restoreAllMocks();
+  });
+
+  it("stops Snowball thread research while keeping signals-publish running (#714)", async () => {
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
+    const { run } = createSnowballRunWithTarget();
+    const config = JSON.parse(run.config!);
+    config.rtxWorkspaceSlug = "signals";
+    config.rtxThreadSlug = "snowball-thread";
+    config._snowballBrowserTarget.sessionName = "signals-publish";
+    updateWorkflowRun(run.id, { config: JSON.stringify(config) });
+    const sessions = [
+      { sessionName: "signals-publish", running: true },
+      { sessionName: "snowball-714-research", running: true,
+        owner: { kind: "agent", workspaceSlug: "signals", threadSlug: "snowball-thread" } },
+    ];
+    const list = vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue(sessions);
+    const stop = vi.spyOn(browserSessions, "stopRtxBrowserSession").mockImplementation(async (name) => {
+      sessions.find((session) => session.sessionName === name)!.running = false;
+      return { success: true };
+    });
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(mockWorkflowCompletedEvent);
+    vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    expect(result.success).toBe(true);
+    expect(sessions[1].running).toBe(false);
+    expect(sessions[0].running).toBe(true);
+    expect(stop).toHaveBeenCalledExactlyOnceWith("snowball-714-research", expect.anything(), expect.anything());
+    expect(list).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
   });
 
   it("keeps a template link informational when an enrichment run completes", async () => {
