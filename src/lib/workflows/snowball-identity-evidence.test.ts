@@ -260,6 +260,7 @@ describe("Snowball LinkedIn identity evidence", () => {
       platform: "linkedin",
       platformUserId: "unattributed-bypass",
     })).rejects.toMatchObject({
+      message: expect.stringMatching(/Contacts.*(?:Add|Edit)/i),
       code: "VALIDATION_ERROR",
       details: { reason: "linkedin_identity_evidence_required" },
     });
