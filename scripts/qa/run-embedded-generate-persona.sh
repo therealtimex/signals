@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RTXTEST="${RTXTEST:-$ROOT/../../.claude/skills/rtx-test-runner/scripts/bin/rtxtest}"
 RTX_REPO="${RTX_REPO:-$ROOT/../../worktrees/realtimex-ai-app-issue-64-sdk-llm-chat-provenance}"
-SIGNALS_APP_ID="${RTX_APP_ID:-47e45f71-3279-42f5-8e95-731de01b6eae}"
+SIGNALS_APP_ID="${RTX_APP_ID:-b74ecb1d-f174-5832-b8bb-d0fecd88302a}"
 
 resolve_server_url() {
   if [[ -n "${SERVER_URL:-}" ]]; then
@@ -32,7 +32,7 @@ Options:
 
 Environment:
   RTX_REPO          RTX worktree with issue-64-sdk-llm-chat-provenance (default: sibling worktree)
-  RTX_APP_ID        Signals Local App UUID (default: dev Signals app)
+  RTX_APP_ID        Signals Local App UUID (default: Marketplace-managed canonical Signals app)
   SERVER_URL        RTX API base (default: read from RTX_REPO/tmp/dev-runtime/endpoints.json)
   SIGNALS_DATA_DIR  Optional isolated Signals DB directory for the run
 

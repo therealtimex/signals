@@ -14,7 +14,7 @@ Package and distribute Signals through the **RealtimeX marketplace** — not pub
 | Signature envelope | `marketplace/release-manifest.sig.json` | Generated detached Ed25519 signature over the exact release-manifest bytes |
 
 Plugin id: `com.realtimex.signals`  
-Managed Local App ID: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. The legacy installation uses `47e45f71-3279-42f5-8e95-731de01b6eae`.
+Managed Local App ID: `b74ecb1d-f174-5832-b8bb-d0fecd88302a`. This is the canonical Signals app, running from `<storage>/local-apps/<id>/current` (or its versioned target). The disabled legacy hand-deployed app, named **Signals (hand-deploy)** and kept only for rollback, uses `47e45f71-3279-42f5-8e95-731de01b6eae`.
 
 Unreleased: New automatic Scout Calendar starts, and explicit starts that need to be moved later, are now at least `saltMin` minutes after now or the latest reserved start, whichever is later, even after an idle interval, with upward rounding to whole seconds. For a new proposal, a past `scheduledAt` is now moved to at least `saltMin` minutes ahead using that same bound; it is still accepted. Explicit times at or beyond the sampled-salt bound keep their existing whole-second precision. Stored retry bodies and request keys stay unchanged, so a proposal stored before this fix may still arrive overdue once. Already waiting Calendar tasks still need your review. Rolling back to 0.2.38 restores the old scheduling calculation and leaves existing stored proposal times unchanged.
 
