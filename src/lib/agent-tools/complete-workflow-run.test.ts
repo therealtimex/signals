@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCoreTables } from "@/test/db";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { createGoal, getGoal, linkWorkflowToGoal } from "@/lib/db/queries/goals";
@@ -7,6 +7,7 @@ import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
 import * as workflowEvents from "@/lib/webhooks/workflow-events";
+import * as browserSessions from "@/lib/rtx/browser-sessions";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
 import {
@@ -131,9 +132,40 @@ function createSnowballRunWithTarget() {
 }
 
 describe("complete_workflow_run terminal teardown", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
   beforeEach(() => {
     resetCoreTables();
     vi.restoreAllMocks();
+  });
+
+  it("stops Snowball thread research while keeping signals-publish running (#714)", async () => {
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
+    const { run } = createSnowballRunWithTarget();
+    const config = JSON.parse(run.config!);
+    config.rtxWorkspaceSlug = "signals";
+    config.rtxThreadSlug = "snowball-thread";
+    config._snowballBrowserTarget.sessionName = "signals-publish";
+    updateWorkflowRun(run.id, { config: JSON.stringify(config) });
+    const sessions = [
+      { sessionName: "signals-publish", running: true },
+      { sessionName: "snowball-714-research", running: true,
+        owner: { kind: "agent", workspaceSlug: "signals", threadSlug: "snowball-thread" } },
+    ];
+    const list = vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue(sessions);
+    const stop = vi.spyOn(browserSessions, "stopRtxBrowserSession").mockImplementation(async (name) => {
+      sessions.find((session) => session.sessionName === name)!.running = false;
+      return { success: true };
+    });
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(mockWorkflowCompletedEvent);
+    vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    expect(result.success).toBe(true);
+    expect(sessions[1].running).toBe(false);
+    expect(sessions[0].running).toBe(true);
+    expect(stop).toHaveBeenCalledExactlyOnceWith("snowball-714-research", expect.anything(), expect.anything());
+    expect(list).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
   });
 
   it("keeps a template link informational when an enrichment run completes", async () => {
@@ -962,5 +994,117 @@ describe("complete_workflow_run terminal teardown", () => {
       handleCompleteWorkflowRun({ runId: run.id, status: "failed" }),
     ).rejects.toThrow("teardown exploded");
     expect(getSessionLeaseById(leaseId)).toBeUndefined();
+  });
+});
+
+
+describe("Snowball browser ownership boundaries (#714)", () => {
+  const thread = { workspaceSlug: "signals", threadSlug: "snowball-thread" };
+  let sessions: browserSessions.RtxBrowserSessionEntry[];
+  let requests: string[];
+
+  beforeEach(() => {
+    resetCoreTables();
+    vi.restoreAllMocks();
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
+    vi.stubEnv("RTX_APP_ID", "synthetic-signals");
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(mockWorkflowCompletedEvent);
+    vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: true });
+    vi.spyOn(resourceTeardown, "scheduleWorkflowTerminalSessionRelease").mockReturnValue({ scheduled: true, sessionId: null });
+    sessions = [
+      { sessionName: "snowball-714-research", running: true, owner: { kind: "agent", ...thread } },
+      { sessionName: "signals-publish", running: true, owner: { kind: "agent", ...thread } },
+      { sessionName: "event-session", running: true, owner: { kind: "agent", ...thread } },
+      { sessionName: "another-thread", running: true, owner: { kind: "agent", ...thread, threadSlug: "other" } },
+      { sessionName: "no-owner", running: true },
+      { sessionName: "unknown-owner", running: true, owner: { kind: "unknown", ...thread } },
+      { sessionName: "another-workspace", running: true, owner: { kind: "agent", ...thread, workspaceSlug: "other" } },
+    ];
+    requests = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const path = new URL(String(url)).pathname;
+      requests.push(String(url));
+      if (path === "/cli/list-browser-sessions") return Response.json({ success: true, sessions });
+      if (path.startsWith("/cli/stop-browser-session/")) {
+        const name = decodeURIComponent(path.split("/").at(-1)!);
+        const session = sessions.find((entry) => entry.sessionName === name);
+        if (!session) throw new Error(`Unexpected stop: ${name}`);
+        session.running = false;
+        return Response.json({ success: true });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  function setupRun(options: { noTarget?: boolean; target?: string; lifecycle?: boolean } = {}) {
+    const { run } = createSnowballRunWithTarget();
+    const config = JSON.parse(run.config!);
+    Object.assign(config, { rtxWorkspaceSlug: thread.workspaceSlug, rtxThreadSlug: thread.threadSlug,
+      participantAccess: { enabled: true, browserSessionName: "event-session" } });
+    if (options.noTarget) delete config._snowballBrowserTarget;
+    else config._snowballBrowserTarget.sessionName = options.target ?? "signals-publish";
+    if (options.lifecycle) {
+      config.rtxWorkspaceSlug = "legacy-workspace";
+      config.rtxThreadSlug = "legacy-thread";
+      config.rtxTerminalLifecycle = {
+        version: 1,
+        dispatch: { generation: 1, attempt: 1, state: "accepted", startedAt: 1,
+          routing: { ...thread, runId: run.id, briefPath: "synthetic", message: "synthetic" } },
+        cleanup: { requested: false, state: "not_requested", reason: "synthetic", attempt: 0 },
+      };
+    }
+    updateWorkflowRun(run.id, { config: JSON.stringify(config) });
+    return run;
+  }
+
+  it.each(["completed", "failed"] as const)("stops only owned research on %s, once, keeping borrowed and unrelated sessions", async (status) => {
+    const run = setupRun({ lifecycle: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status });
+    expect(result.success).toBe(true);
+    if (!result.success) throw new Error(result.error);
+    expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
+    expect(sessions.filter((session) => !session.running).map((session) => session.sessionName)).toEqual(["snowball-714-research"]);
+    expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
+  });
+
+  it("keeps a borrowed target owned by the same thread while stopping research", async () => {
+    const run = setupRun({ target: "event-session" });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
+    expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
+    expect(sessions[2].running).toBe(true);
+    expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
+  });
+
+  it("stops owned research without a browser target", async () => {
+    const run = setupRun({ noTarget: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
+    expect(result.browserSessionTeardown).toEqual({ stopped: ["snowball-714-research"], failed: [] });
+    expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
+  });
+
+  it.each([true, false])("makes no owner-scope requests off loopback (no target: %s)", async (noTarget) => {
+    vi.stubEnv("RTX_API_BASE_URL", "https://rtx.example.test");
+    const run = setupRun({ noTarget, target: "named-target" });
+    sessions.push({ sessionName: "named-target", running: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
+    expect(result.browserSessionTeardown).toEqual({ stopped: noTarget ? [] : ["named-target"], failed: [] });
+    expect(requests).toHaveLength(noTarget ? 0 : 2);
+    expect(sessions[0].running).toBe(true);
+  });
+
+  it.each(["pending", "running", "paused"] as const)("skips the owner scope when another %s run shares the thread", async (status) => {
+    const run = setupRun({ target: "named-target" });
+    createWorkflowRun({ workflowType: "search", status, trigger: "template",
+      config: JSON.stringify({ rtxWorkspaceSlug: `\t${thread.workspaceSlug}\n`, rtxThreadSlug: `\u00a0${thread.threadSlug}\u2003` }) });
+    sessions.push({ sessionName: "named-target", running: true });
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
+    expect(result.browserSessionTeardown).toEqual({ stopped: ["named-target"], failed: [] });
+    expect(sessions[0].running).toBe(true);
+    expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
   });
 });
