@@ -63,6 +63,8 @@ function isOwnedByThread(
 export async function stopRunningRtxBrowserSessions(
   input: {
     sessionNames?: string[];
+    /** Keep shared borrowed sessions, even when another selector matches them. */
+    keepSessionNames?: string[];
     stopAllRunning?: boolean;
     /** Stop the running sessions a terminal agent created from this workspace and thread (#645). */
     ownedByThread?: { workspaceSlug: string; threadSlug: string };
@@ -104,9 +106,12 @@ export async function stopRunningRtxBrowserSessions(
     if (trimmed) requestedNames.add(trimmed);
   }
 
+  const keptNames = new Set((input.keepSessionNames ?? []).map((name) => name.trim().toLowerCase()));
+
   const targets = sessions.filter((entry) => {
     if (!entry.sessionName?.trim() || !isBrowserSessionRunning(entry)) return false;
     if (entry.sessionName.trim().toLowerCase() === RTX_PUBLISH_SESSION_NAME) return false;
+    if (keptNames.has(entry.sessionName.trim().toLowerCase())) return false;
     if (input.stopAllRunning) return true;
     if (hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) return true;
     return requestedNames.has(entry.sessionName.trim().toLowerCase());

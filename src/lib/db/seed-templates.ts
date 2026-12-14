@@ -709,7 +709,7 @@ Follow the numbered "Network Snowball execution contract" below.
 7. Link Hop 1/Hop 2 people to the Hop 0 organization with link_contact_to_org (employment) or upsert_edge (investor_in, advisor_of, board_member). Do not write works_at through upsert_edge.
 8. In the notes column, clearly record the causal anchor (e.g. "role: Lead Investor in Acme Seed round" or "role: Founder of Acme (Hop 0 seed)").
 9. Report the mapped ecosystem cluster with links in this thread, including Hop 0 org id and author outcome.
-10. Teardown & Resource Release: Call complete_workflow_run when finished (Signals stops running browser sessions and releases the terminal session automatically), and do not continue in this thread.
+10. Teardown & Resource Release: Call complete_workflow_run when finished (Signals releases the terminal session automatically and, with local RealTimeX and no other active run on this thread, stops running browser sessions owned by this thread; signals-publish and the borrowed event session stay running), and do not continue in this thread.
 
 ## Rules
 - Focus on real human decision-makers. Apply the 'Engage for visibility, skip for contacts' bot rule.

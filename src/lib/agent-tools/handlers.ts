@@ -1,3 +1,4 @@
+import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
@@ -82,7 +83,7 @@ import {
   DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
   resolveTemplateRunRoute,
 } from "@/lib/workflows/template-run-route";
-import { isRtxEmbedded } from "@/lib/rtx/env";
+import { isLoopbackRtxApiBase, isRtxEmbedded } from "@/lib/rtx/env";
 import { getOrCreateOrchestratorThread } from "@/lib/rtx/orchestrator-thread";
 import { postOrchestratorDispatchThreadMessage } from "@/lib/rtx/orchestrator-completion-thread";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
@@ -2475,18 +2476,35 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       leaseRelease = releaseContactWebResearchTargetFromRunConfig(run.config);
     }
   } else if (isSnowball) {
-    if (snowballBrowserTarget) {
-      try {
-        browserSessionTeardown = snowballBrowserTarget.sessionName === borrowedEventSessionName
-          ? { stopped: [], failed: [] }
-          : await stopRunningRtxBrowserSessions({
-              sessionNames: [snowballBrowserTarget.sessionName],
-            });
-      } finally {
-        leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
-      }
-    } else {
-      browserSessionTeardown = { stopped: [], failed: [] };
+    try {
+      const thread = isLoopbackRtxApiBase() ? readWorkflowRunThread(run.config) : null;
+      // Template threads can be reused. Keep their sessions while another run is active.
+      const sharedThread = thread && (["pending", "running", "paused"] as const).some((status) => {
+        let page = 1;
+        for (;;) {
+          const runs = listWorkflowRuns({ status, page, pageSize: 100 });
+          if (runs.data.some((other) => {
+            if (other.id === run.id) return false;
+            const otherThread = readWorkflowRunThread(other.config);
+            return otherThread?.workspaceSlug === thread.workspaceSlug &&
+              otherThread.threadSlug === thread.threadSlug;
+          })) return true;
+          if (page * 100 >= runs.total) return false;
+          page += 1;
+        }
+      });
+      const ownedByThread = thread && !sharedThread ? thread : null;
+      const sessionNames = snowballBrowserTarget && snowballBrowserTarget.sessionName !== borrowedEventSessionName
+        ? [snowballBrowserTarget.sessionName] : [];
+      browserSessionTeardown = ownedByThread || sessionNames.length > 0
+        ? await stopRunningRtxBrowserSessions({
+            sessionNames,
+            ...(ownedByThread ? { ownedByThread } : {}),
+            ...(borrowedEventSessionName ? { keepSessionNames: [borrowedEventSessionName] } : {}),
+          })
+        : { stopped: [], failed: [] };
+    } finally {
+      leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
     }
   }
 

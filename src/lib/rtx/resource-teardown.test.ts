@@ -34,6 +34,20 @@ describe("stopRunningRtxBrowserSessions", () => {
     expect(stopSpy).toHaveBeenCalledOnce();
   });
 
+  it("keeps a borrowed session when every selector matches it", async () => {
+    const thread = { workspaceSlug: "signals", threadSlug: "snowball" };
+    vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([
+      { sessionName: "Borrowed-Event", running: true, owner: { kind: "agent", ...thread } },
+      { sessionName: "research", running: true, owner: { kind: "agent", ...thread } },
+    ]);
+    const stop = vi.spyOn(browserSessions, "stopRtxBrowserSession").mockResolvedValue({ success: true });
+    await expect(stopRunningRtxBrowserSessions({
+      stopAllRunning: true, sessionNames: ["Borrowed-Event"], ownedByThread: thread,
+      keepSessionNames: [" borrowed-event "],
+    }, { RTX_APP_ID: "app-1" })).resolves.toEqual({ stopped: ["research"], failed: [] });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("research", expect.anything(), expect.anything());
+  });
+
   it("retains the shared publish session even when explicitly requested", async () => {
     vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([
       { sessionName: "network-snowball", running: true },
