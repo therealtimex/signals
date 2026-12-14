@@ -936,6 +936,7 @@ function createContactWithResolvedEvidence(
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,
+    metadata: fillContactProfileMetadata(undefined, rest),
     firstName: rest.firstName,
     lastName: rest.lastName,
     funnelStage: rest.funnelStage ?? "prospect",

@@ -46,8 +46,6 @@ import {
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
 
-import { fillContactProfileMetadata } from "./resolve-contact-profile";
-
 export type { CreationProvenance, CreatedSourceDetailFilterError };
 
 export type ContactWriteExtras = {
@@ -572,8 +570,6 @@ export function createContact(
 ): ContactDTO {
   const id = nanoid();
   const rowData = stripContactWriteExtras(data);
-  const metadata = fillContactProfileMetadata(data.metadata, data);
-  if (metadata !== undefined) rowData.metadata = metadata;
   const normalizedProvenance = normalizeCreationProvenance(provenance);
   const birthFields = birthFieldsFromProvenance(normalizedProvenance);
 
