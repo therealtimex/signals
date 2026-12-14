@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 
 const mocks = vi.hoisted(() => ({ runTemplateViaRtx: vi.fn() }));
 
@@ -15,10 +16,11 @@ vi.mock("@/lib/agents/run-template-via-rtx", async (importOriginal) => ({
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { db } from "@/lib/db/client";
-import { workflowRuns } from "@/lib/db/schema";
+import { workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import { cloneTemplate, getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
-import { seedTemplates } from "@/lib/db/seed-templates";
+import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
+import { SNOWBALL_SEED_SCOUT_TEMPLATE_NAME } from "@/lib/workflows/snowball-seed-scout";
 import { resetCoreTables } from "@/test/db";
 
 async function startError(templateId: string): Promise<AgentToolError> {
@@ -81,6 +83,11 @@ describe("start_workflow with the retired Contact Relationship Nurture template 
   });
 
   it("still starts any other template", async () => {
+    // Reproduce a seed loop crossing a second boundary: the deploy-only scout
+    // sorts first, but must not be the template this startability test chooses.
+    const scout = getSystemTemplateByName(SNOWBALL_SEED_SCOUT_TEMPLATE_NAME)!;
+    db.update(workflowTemplates).set({ createdAt: 4_000_000_000 })
+      .where(eq(workflowTemplates.id, scout.id)).run();
     mocks.runTemplateViaRtx.mockResolvedValue({
       success: true,
       workflowRunId: "run-other",
@@ -88,9 +95,12 @@ describe("start_workflow with the retired Contact Relationship Nurture template 
       threadPath: "Signals/Other",
       workflowRun: { workflowType: "agent" },
     });
-    const listed = await invokeAgentTool("list_workflow_templates", {}) as { templates: Array<{ id: string }> };
+    const listed = await invokeAgentTool("list_workflow_templates", {}) as { templates: Array<{ id: string; name: string }> };
+    expect(listed.templates[0]!.id).toBe(scout.id);
+    const startable = listed.templates.find((template) => template.name === CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;
+    expect(startable).toBeDefined();
 
-    const result = await invokeAgentTool("start_workflow", { templateId: listed.templates[0]!.id }) as { runId: string };
+    const result = await invokeAgentTool("start_workflow", { templateId: startable.id }) as { runId: string };
 
     expect(result.runId).toBe("run-other");
     expect(mocks.runTemplateViaRtx).toHaveBeenCalledTimes(1);
