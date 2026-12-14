@@ -57,6 +57,11 @@ export function hasVerifiedGravatar(metadata: string | null | undefined): boolea
   }
 }
 
+export function usableFallbackAvatarUrl(value: unknown): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  return url.startsWith("https://") || url.startsWith("http://") ? url : null;
+}
+
 /** Avatar resolution order: local upload → identity → supplied URL → verified Gravatar → null (initials client-side). */
 export function resolveContactAvatar(input: ResolveContactAvatarInput): string | null {
   if (input.avatarUploadAssetId) {
@@ -66,8 +71,8 @@ export function resolveContactAvatar(input: ResolveContactAvatarInput): string |
   const identityAvatar = pickIdentityAvatar(input.identities);
   if (identityAvatar) return identityAvatar;
 
-  const fallback = input.fallbackAvatarUrl?.trim();
-  if (fallback?.startsWith("https://") || fallback?.startsWith("http://")) return fallback;
+  const fallback = usableFallbackAvatarUrl(input.fallbackAvatarUrl);
+  if (fallback) return fallback;
 
   if (input.gravatarVerified && input.primaryEmail?.trim()) {
     return gravatarUrlForEmail(input.primaryEmail);

@@ -1,5 +1,7 @@
 import type { ContactIdentity } from "@/lib/db/types";
 
+import { usableFallbackAvatarUrl } from "./resolve-contact-avatar";
+
 export type ContactProfile = {
   headline: string | null;
   bio: string | null;
@@ -43,7 +45,8 @@ export function fillContactProfileMetadata(
   const patch: ProfileValues = {};
   for (const key of profileKeys) {
     const value = incoming[key];
-    if (value?.trim() && !current[key] && !stored[key]) patch[key] = value;
+    const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : stored[key];
+    if (value?.trim() && !current[key] && !established) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return undefined;
   return JSON.stringify({ ...root, contactProfile: { ...stored, ...patch } });
