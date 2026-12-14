@@ -28,6 +28,7 @@ import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reco
 import {
   parseWorkflowRunConfig,
   readWorkflowTerminalLifecycle,
+  readWorkflowRunThread,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
@@ -446,23 +447,13 @@ function ownedBrowserTeardownForLostNurtureRun(
 ): Promise<BrowserSessionTeardownResult | null> {
   const config = parseWorkflowRunConfig(run.config);
   if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
-  // The same routing the thread inspection above uses: the dispatch lifecycle first, then the
-  // top-level slugs.
-  const lifecycle = readWorkflowTerminalLifecycle(run.config);
-  const workspaceSlug = (
-    lifecycle?.dispatch.routing.workspaceSlug ||
-    (typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug : "")
-  ).trim();
-  const threadSlug = (
-    lifecycle?.dispatch.routing.threadSlug ||
-    (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "")
-  ).trim();
-  if (!workspaceSlug || !threadSlug) return Promise.resolve(null);
+  const thread = readWorkflowRunThread(run.config);
+  if (!thread) return Promise.resolve(null);
   // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
   if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);
   return withRtxDeadline(
     (boundedFetch) =>
-      stopRunningRtxBrowserSessions({ ownedByThread: { workspaceSlug, threadSlug } }, env, boundedFetch),
+      stopRunningRtxBrowserSessions({ ownedByThread: thread }, env, boundedFetch),
     (deadlineMs): BrowserSessionTeardownResult => ({
       stopped: [],
       failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],

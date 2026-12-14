@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetCoreTables } from "@/test/db";
 import { db } from "@/lib/db/client";
 import {
   createWorkflowRun,
   getWorkflowRun,
+  hasOtherNonTerminalWorkflowRunOnThread,
   listRunningTerminalAgentWorkflowRuns,
   listWorkflowRuns,
   updateWorkflowRun,
@@ -179,3 +181,66 @@ describe("updateWorkflowRun status changes", () => {
     expect(updateWorkflowRun("no-such-run", { status: "running" })).toBeUndefined();
   });
 });
+
+
+describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
+  const thread = { workspaceSlug: "signals", threadSlug: "snowball" };
+  beforeEach(() => resetCoreTables());
+  function lifecycle(routing: { workspaceSlug?: string; threadSlug?: string }) {
+    return { version: 1,
+      dispatch: { generation: 1, attempt: 1, state: "accepted", startedAt: 1,
+        routing: { runId: "synthetic", workspaceSlug: "", threadSlug: "", briefPath: "synthetic", message: "synthetic", ...routing } },
+      cleanup: { requested: false, state: "not_requested", reason: "synthetic", attempt: 0 },
+    };
+  }
+
+  it("excludes this run, terminal runs, invalid config and other workspaces", () => {
+    const current = createWorkflowRun({ workflowType: "search", status: "running",
+      config: JSON.stringify({ rtxWorkspaceSlug: "signals", rtxThreadSlug: "snowball" }) });
+    for (const status of ["completed", "failed", "cancelled"] as const) {
+      createWorkflowRun({ workflowType: "search", status, config: current.config });
+    }
+    createWorkflowRun({ workflowType: "search", status: "running", config: "not JSON" });
+    createWorkflowRun({ workflowType: "search", status: "running",
+      config: JSON.stringify({ rtxWorkspaceSlug: "other", rtxThreadSlug: "snowball" }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread(current.id, thread)).toBe(false);
+  });
+
+  it("matches lifecycle dispatch routing before legacy routing", () => {
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
+      rtxWorkspaceSlug: "old-workspace", rtxThreadSlug: "old-thread",
+      rtxTerminalLifecycle: lifecycle({ workspaceSlug: " signals ", threadSlug: " snowball " }),
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", {
+      workspaceSlug: "old-workspace", threadSlug: "old-thread",
+    })).toBe(false);
+  });
+
+  it.each([false, true])("keeps JS-trimmed routing in the SQL candidate set (lifecycle: %s)", (useLifecycle) => {
+    const routing = { workspaceSlug: "\t signals\n", threadSlug: "\u00a0snowball\u2003" };
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify(
+      useLifecycle ? { rtxTerminalLifecycle: lifecycle(routing) }
+        : { rtxWorkspaceSlug: routing.workspaceSlug, rtxThreadSlug: routing.threadSlug },
+    ) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+  });
+
+  it("falls back to legacy routing when a lifecycle record is malformed", () => {
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
+      rtxWorkspaceSlug: "signals", rtxThreadSlug: "snowball",
+      rtxTerminalLifecycle: { dispatch: { routing: { workspaceSlug: "old", threadSlug: "old" } } },
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", { workspaceSlug: "old", threadSlug: "old" })).toBe(false);
+  });
+
+  it.each(["pending", "running", "paused"] as const)("matches %s runs with per-field legacy fallback", (status) => {
+    createWorkflowRun({ workflowType: "search", status, config: JSON.stringify({
+      rtxWorkspaceSlug: "signals", rtxThreadSlug: "old-thread",
+      rtxTerminalLifecycle: lifecycle({ threadSlug: "snowball" }),
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+  });
+});
+

@@ -10,6 +10,7 @@ import type {
   WorkflowRunWithSteps,
   PaginatedResult,
 } from "@/lib/db/types";
+import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -281,6 +282,29 @@ export function listRecentDispatchedTemplateRunsOnThread(
     .orderBy(desc(dispatchStartedAtMs), desc(workflowRuns.createdAt), desc(sql`rowid`))
     .limit(limit)
     .all();
+}
+
+/** Keep thread-owned browsers while any other nonterminal run uses the same routing. */
+export function hasOtherNonTerminalWorkflowRunOnThread(
+  runId: string,
+  thread: { workspaceSlug: string; threadSlug: string },
+): boolean {
+  // Narrow in SQLite, then use the shared parser so malformed lifecycle records fall back
+  // exactly as they do for the completing run and watchdog. The per-field OR also covers a
+  // dispatch that recorded only one routing field alongside the legacy config. Substring
+  // matching is deliberately broad: SQLite trim does not cover all whitespace JS trim accepts.
+  return db.select({ config: workflowRuns.config }).from(workflowRuns).where(and(
+    sql`${workflowRuns.id} <> ${runId}`,
+    sql`${workflowRuns.status} IN ('pending', 'running', 'paused')`,
+    sql`json_valid(${workflowRuns.config})`,
+    sql`(instr(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.workspaceSlug'), ${thread.workspaceSlug}) > 0
+      OR instr(json_extract(${workflowRuns.config}, '$.rtxWorkspaceSlug'), ${thread.workspaceSlug}) > 0)`,
+    sql`(instr(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.threadSlug'), ${thread.threadSlug}) > 0
+      OR instr(json_extract(${workflowRuns.config}, '$.rtxThreadSlug'), ${thread.threadSlug}) > 0)`,
+  )).all().some((run) => {
+    const routing = readWorkflowRunThread(run.config);
+    return routing?.workspaceSlug === thread.workspaceSlug && routing.threadSlug === thread.threadSlug;
+  });
 }
 
 /**
