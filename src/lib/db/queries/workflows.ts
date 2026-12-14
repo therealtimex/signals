@@ -10,6 +10,7 @@ import type {
   WorkflowRunWithSteps,
   PaginatedResult,
 } from "@/lib/db/types";
+import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -288,16 +289,21 @@ export function hasOtherNonTerminalWorkflowRunOnThread(
   runId: string,
   thread: { workspaceSlug: string; threadSlug: string },
 ): boolean {
-  // Dispatch routing takes precedence, with the same per-field legacy fallback as the watchdog.
-  const workspaceSlug = sql`trim(coalesce(nullif(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.workspaceSlug'), ''), json_extract(${workflowRuns.config}, '$.rtxWorkspaceSlug'), ''))`;
-  const threadSlug = sql`trim(coalesce(nullif(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.threadSlug'), ''), json_extract(${workflowRuns.config}, '$.rtxThreadSlug'), ''))`;
-  return db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
+  // Narrow in SQLite, then use the shared parser so malformed lifecycle records fall back
+  // exactly as they do for the completing run and watchdog. The per-field OR also covers a
+  // dispatch that recorded only one routing field alongside the legacy config.
+  return db.select({ config: workflowRuns.config }).from(workflowRuns).where(and(
     sql`${workflowRuns.id} <> ${runId}`,
     sql`${workflowRuns.status} IN ('pending', 'running', 'paused')`,
     sql`json_valid(${workflowRuns.config})`,
-    sql`${workspaceSlug} = ${thread.workspaceSlug}`,
-    sql`${threadSlug} = ${thread.threadSlug}`,
-  )).limit(1).get() !== undefined;
+    sql`(trim(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.workspaceSlug')) = ${thread.workspaceSlug}
+      OR trim(json_extract(${workflowRuns.config}, '$.rtxWorkspaceSlug')) = ${thread.workspaceSlug})`,
+    sql`(trim(json_extract(${workflowRuns.config}, '$.rtxTerminalLifecycle.dispatch.routing.threadSlug')) = ${thread.threadSlug}
+      OR trim(json_extract(${workflowRuns.config}, '$.rtxThreadSlug')) = ${thread.threadSlug})`,
+  )).all().some((run) => {
+    const routing = readWorkflowRunThread(run.config);
+    return routing?.workspaceSlug === thread.workspaceSlug && routing.threadSlug === thread.threadSlug;
+  });
 }
 
 /**

@@ -186,6 +186,13 @@ describe("updateWorkflowRun status changes", () => {
 describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
   const thread = { workspaceSlug: "signals", threadSlug: "snowball" };
   beforeEach(() => resetCoreTables());
+  function lifecycle(routing: { workspaceSlug?: string; threadSlug?: string }) {
+    return { version: 1,
+      dispatch: { generation: 1, attempt: 1, state: "accepted", startedAt: 1,
+        routing: { runId: "synthetic", workspaceSlug: "", threadSlug: "", briefPath: "synthetic", message: "synthetic", ...routing } },
+      cleanup: { requested: false, state: "not_requested", reason: "synthetic", attempt: 0 },
+    };
+  }
 
   it("excludes this run, terminal runs, invalid config and other workspaces", () => {
     const current = createWorkflowRun({ workflowType: "search", status: "running",
@@ -202,7 +209,7 @@ describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
   it("matches lifecycle dispatch routing before legacy routing", () => {
     createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
       rtxWorkspaceSlug: "old-workspace", rtxThreadSlug: "old-thread",
-      rtxTerminalLifecycle: { dispatch: { routing: { workspaceSlug: " signals ", threadSlug: " snowball " } } },
+      rtxTerminalLifecycle: lifecycle({ workspaceSlug: " signals ", threadSlug: " snowball " }),
     }) });
     expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
     expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", {
@@ -210,11 +217,21 @@ describe("hasOtherNonTerminalWorkflowRunOnThread", () => {
     })).toBe(false);
   });
 
+  it("falls back to legacy routing when a lifecycle record is malformed", () => {
+    createWorkflowRun({ workflowType: "search", status: "running", config: JSON.stringify({
+      rtxWorkspaceSlug: "signals", rtxThreadSlug: "snowball",
+      rtxTerminalLifecycle: { dispatch: { routing: { workspaceSlug: "old", threadSlug: "old" } } },
+    }) });
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
+    expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", { workspaceSlug: "old", threadSlug: "old" })).toBe(false);
+  });
+
   it.each(["pending", "running", "paused"] as const)("matches %s runs with per-field legacy fallback", (status) => {
     createWorkflowRun({ workflowType: "search", status, config: JSON.stringify({
       rtxWorkspaceSlug: "signals", rtxThreadSlug: "old-thread",
-      rtxTerminalLifecycle: { dispatch: { routing: { threadSlug: "snowball" } } },
+      rtxTerminalLifecycle: lifecycle({ threadSlug: "snowball" }),
     }) });
     expect(hasOtherNonTerminalWorkflowRunOnThread("another-run", thread)).toBe(true);
   });
 });
+
