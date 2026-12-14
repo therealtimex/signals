@@ -51,3 +51,17 @@ it("fills missing profile details when creation reuses an email", async () => {
     location: "Original City", headline: "New headline", identities: [], resolvedAvatarUrl: null,
   });
 });
+
+it.each([
+  ["file:///invalid", null, "https://example.test/fixed.png"],
+  ["https://example.test/original.png", "https://example.test/original.png", "https://example.test/original.png"],
+])("fills only an unusable avatar on email reuse (%s)", async (stored, initial, expected) => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "reuse@example.test" };
+  const first = await handleCreateContact({ ...person, avatarUrl: stored! });
+  expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: initial });
+
+  const reused = await handleCreateContact({ ...person, avatarUrl: "https://example.test/fixed.png" });
+  expect(reused.id).toBe(first.id);
+  expect(await handleGetContact({ contactId: reused.id })).toMatchObject({ resolvedAvatarUrl: expected });
+});
