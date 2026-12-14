@@ -295,10 +295,13 @@ frontend `3100`, server `3101`, Electron CDP `9888`). Design record:
    workspace `signals-dev-<slot>`. The slot is `main` for the primary checkout and the worktree
    directory name otherwise.
 2. **The Dev host is the only host agents use.** The installed RealTimeX app (`3001`) belongs to the
-   owner. Its canonical **Signals** app (`47e45f71-3279-42f5-8e95-731de01b6eae`, port `3010`,
-   `~/.signals`, run from `<storage>/marketplace-deploy/signals-<version>`) is in daily use, and its
+   owner. Its canonical **Signals** app is Marketplace-managed (`b74ecb1d-f174-5832-b8bb-d0fecd88302a`),
+   uses port `3010` and `~/.signals`, and runs from `<storage>/local-apps/<id>/current`
+   (or its versioned target). It is in daily use, and its
    browser sessions are signed in to real LinkedIn and X accounts. Never start, stop, or restart the
    installed app, and never create apps, workspaces, or threads in it.
+   The legacy hand-deployed app `47e45f71-3279-42f5-8e95-731de01b6eae` is disabled,
+   named **Signals (hand-deploy)**, and kept only for rollback.
 3. **The `realtimex-signals` skill talks to the canonical app.** It reaches a Dev app only through an
    explicit `SIGNALS_BASE_URL`; its fallback probe refuses Dev and standalone instances.
 
@@ -421,6 +424,10 @@ explicit OK and prefer `--dry-run` or a local mock.
   with `Signals Dev · main`.
 - The Dev host now has no app that points at the real data or pins `3010`.
 - Backups taken before each step are in `~/.signals-dev/_backups/`. Do not delete them.
+- The legacy restore script is intended for the Dev profile. Explicit `--db` or `RTX_DB_PATH`
+  writes to whatever database is given; there is no path guard.
+- The restore refuses a database containing the managed row, or a legacy row that a plugin manages.
+  These two refusals are its only row-protection guards and are atomic with the write.
 - The migration script's header lists the restore commands. Do not rerun the migration.
 - `DEV_HOST_UNSAFE` from now on means something new appeared: report it, don't fix it.
 

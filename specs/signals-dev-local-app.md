@@ -17,7 +17,7 @@ Owner decisions (2026-10-06) that this design implements without reopening:
 | Fact | Evidence |
 |---|---|
 | The Dev host is running (`127.0.0.1:3101`, `ready: true`); the installed app runs at `3001`; the canonical Signals answers at `3010` as app `47e45f71…` in embedded mode, build 0.2.20 from `marketplace-deploy/`. | `/api/ping`, `/api/health` probes |
-| Dev profile `local_apps` row `47e45f71-3279-42f5-8e95-731de01b6eae` ("Signals"): `working_dir=/Users/realtimex/github/signals`, `npm run dev`, `PORT=3010`, `SIGNALS_DATA_DIR=~/.signals`, `REALTIMEX_BASE_URL=http://127.0.0.1:3101/cli`, all 8 permissions granted, status stopped. | `sqlite3 -readonly` on the dev `realtimex.db` |
+| Historical Dev profile `local_apps` row `47e45f71-3279-42f5-8e95-731de01b6eae` ("Signals"): `working_dir=/Users/realtimex/github/signals`, `npm run dev`, `PORT=3010`, `SIGNALS_DATA_DIR=~/.signals`, `REALTIMEX_BASE_URL=http://127.0.0.1:3101/cli`, all 8 permissions granted, status stopped. | `sqlite3 -readonly` on the dev `realtimex.db` |
 | `<dev storage>/local-apps/47e45f71-…` is a **symlink to the main checkout**. A recursive storage cleanup keyed on that id would follow nothing (Node `rmSync` unlinks a symlink), but it is a landmine and must be unlinked, never recursed. | `ls -la` |
 | Five stale QA rows exist: `Signals issue-{159,184,214,335,384} QA`. All five worktrees are gone. 159/184/214/335 run `npm run dev` straight from the dead worktree path; 384 runs the launcher copy under `<dev storage>/local-apps/61059a31…` with `SIGNALS_QA_WORKTREE`. Only 384 carries the full safety tag set; 159 has no tags at all. | dev DB, `git worktree list` |
 | Scoped CLI keys in the Dev profile: three, all expired (last `expiresAt` 2026-09-04), scopes `cli:prepare, local-apps:{list,create,start,status,stop,delete}`. | `api_keys` table (no secrets read) |
@@ -224,6 +224,7 @@ Preconditions (any failure aborts before any write): base URL is `127.0.0.1:3101
 `display_name = Signals`, `SIGNALS_DATA_DIR` resolving to `~/.signals`, and runtime status
 `stopped` (a running row aborts with `ROW_RUNNING`; the script never stops it). If the row is
 already gone and `Signals Dev · main` exists, the script reports `already migrated` and exits 0.
+The migration refuses any database containing the managed row, before either backup or a CLI call.
 
 Steps, in order:
 
@@ -245,6 +246,12 @@ Steps, in order:
    JSON result with both backup paths.
 
 Restore (owner's call, documented in the script header and in the Delegate proposal):
+
+The restore refuses a database containing the managed row, or a legacy row that a plugin manages.
+These are its only row-protection guards. The guard and conditional write execute in one SQLite
+`BEGIN IMMEDIATE` transaction and confirm one changed row before reporting success.
+The script is intended for the Dev profile, but explicit `--db` or `RTX_DB_PATH` writes to
+whatever database is given; no path guard restricts that target.
 
 - Row only, Dev host running: `REALTIMEX_RUNTIME=dev node scripts/qa/provision-signals-local-app.mjs
   --restore-canonical --db <dev db>` recreates the pre-#541 row exactly (id, `~/.signals`, 3010,
@@ -484,3 +491,7 @@ today, so the live run follows the key immediately.
 1. Shape → ADR-541-1. 2. Key/name/port → ADR-541-2/3. 3. Data → ADR-541-4. 4. Guard →
 ADR-541-5. 5. Dev row → ADR-541-6 (delete + create; update is unscoped and cannot retarget).
 6. Slicing → ADR-541-14. 7. QA without the key → §5.
+
+## Canonical app after the Marketplace cutover (2026-12-13)
+
+The canonical installed Signals app is Marketplace-managed `b74ecb1d-f174-5832-b8bb-d0fecd88302a`, running from `<storage>/local-apps/<id>/current` or its versioned target, with data in `~/.signals` and port 3010. The legacy id in the historical Dev inventory above no longer identifies the canonical installed app. Its installed hand-deployed counterpart is disabled, named **Signals (hand-deploy)**, and retained only for rollback. Both scripts target the legacy ID. The migration refuses any database containing the managed row. The restore refuses a database containing the managed row, or a legacy row that a plugin manages. The restore is intended for the Dev profile; explicit `--db` or `RTX_DB_PATH` writes to whatever database is given, with no path guard.

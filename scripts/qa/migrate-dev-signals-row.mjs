@@ -28,6 +28,7 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, unlinkSyn
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  LEGACY_SIGNALS_APP_ID,
   CANONICAL_SIGNALS_APP_ID,
   appsFromCliPayload,
   canonicalSignalsRepoRoot,
@@ -109,7 +110,7 @@ function readRows(dbPath) {
 }
 
 function legacyRowBackup(dbPath) {
-  const rows = sqliteJson(dbPath, `select * from local_apps where id = '${CANONICAL_SIGNALS_APP_ID}';`);
+  const rows = sqliteJson(dbPath, `select * from local_apps where id = '${LEGACY_SIGNALS_APP_ID}';`);
   if (!rows.length) return null;
   const text = `${JSON.stringify(rows[0], null, 2)}\n`;
   return { row: rows[0], text, sha256: createHash("sha256").update(text).digest("hex") };
@@ -133,7 +134,7 @@ function usage() {
     [--db <dev realtimex.db>] [--packaged-db <installed realtimex.db>]
 
 One-shot slice-1 migration (#541): replaces the Dev host's legacy "Signals" Local App
-(${CANONICAL_SIGNALS_APP_ID}, ~/.signals, port 3010) with "${devAppDisplayName("main")}".
+(${LEGACY_SIGNALS_APP_ID}, ~/.signals, port 3010) with "${devAppDisplayName("main")}".
 --plan is read-only and prints the preconditions and the row's Backup A sha256. Applying requires
 that sha256, so the change runs only against the exact row that was approved. Run it only after
 the Delegate judgment for this effect. See the header of this file for the restore commands.`);
@@ -162,7 +163,10 @@ async function main() {
     fail("MAIN_CHECKOUT_INVALID", `${mainCheckout} is a linked worktree, not the primary checkout.`, "Pass --main-checkout <the primary Signals checkout>.");
   }
   const rows = readRows(dbPath);
-  const legacy = rows.find((row) => row.id === CANONICAL_SIGNALS_APP_ID) ?? null;
+  if (rows.some((row) => row.id === CANONICAL_SIGNALS_APP_ID)) {
+    fail("MANAGED_ROW_FORBIDDEN", "The managed Signals row is present; this legacy migration refuses it.", "Stop; never migrate the managed row.");
+  }
+  const legacy = rows.find((row) => row.id === LEGACY_SIGNALS_APP_ID) ?? null;
   const replacement = rows.find((row) => row.display_name === devAppDisplayName("main")) ?? null;
   const restore = restoreCommands(dbPath, mainCheckout);
 
@@ -170,7 +174,7 @@ async function main() {
     if (replacement) {
       return { ok: true, action: "migrate", alreadyMigrated: true, devDb: dbPath, appId: replacement.id, restore };
     }
-    fail("ROW_MISSING", `The Dev host has no ${CANONICAL_SIGNALS_APP_ID} row and no ${devAppDisplayName("main")}.`, "Nothing to migrate; tell the owner.");
+    fail("ROW_MISSING", `The Dev host has no ${LEGACY_SIGNALS_APP_ID} row and no ${devAppDisplayName("main")}.`, "Nothing to migrate; tell the owner.");
   }
   const config = rowConfig(legacy);
   const unexpected = [];
@@ -182,7 +186,7 @@ async function main() {
     fail("ROW_UNEXPECTED", `The legacy row is not what slice 1 was approved for: ${unexpected.join("; ")}.`, "Stop and tell the owner; do not change it.");
   }
   const backup = legacyRowBackup(dbPath);
-  const storageLink = join(dirname(dbPath), "local-apps", CANONICAL_SIGNALS_APP_ID);
+  const storageLink = join(dirname(dbPath), "local-apps", LEGACY_SIGNALS_APP_ID);
   const pruneFirst = `node ${LAUNCHER} prune --legacy-qa --apply --cli <wrapper> --db ${dbPath}`;
 
   // The legacy row is deleted before the launcher provisions its replacement, so everything the
@@ -192,14 +196,14 @@ async function main() {
   // --plan, before any write, and again immediately before the delete.
   const preconditions = () => {
     const now = readRows(dbPath);
-    const invariant = devHostProblems(now.filter((row) => row.id !== CANONICAL_SIGNALS_APP_ID));
+    const invariant = devHostProblems(now.filter((row) => row.id !== LEGACY_SIGNALS_APP_ID));
     const apps = cliPath
       ? appsFromCliPayload(cli(["list-local-apps", "--data-source", "live", "--no-cache"], cliPath))
       : now;
     const slot = freshSlotBlockers({ checkout, slot: "main", apps });
     let runtimeStatus = null;
     if (cliPath) {
-      const payload = cli(["get-local-app-status", CANONICAL_SIGNALS_APP_ID], cliPath);
+      const payload = cli(["get-local-app-status", LEGACY_SIGNALS_APP_ID], cliPath);
       runtimeStatus = (payload?.results ?? payload)?.runtime?.status ?? null;
     }
     return { invariant, slot, runtimeStatus };
@@ -227,7 +231,7 @@ async function main() {
   const steps = [
     `Backup A: the row as JSON (sha256 ${backup.sha256}) into ${backupsDir()}`,
     `Backup B: sqlite3 .backup of ${dbPath} into ${backupsDir()}`,
-    `delete-local-app ${CANONICAL_SIGNALS_APP_ID} --confirm-destructive true on ${DEV_HOST_BASE_URL}`,
+    `delete-local-app ${LEGACY_SIGNALS_APP_ID} --confirm-destructive true on ${DEV_HOST_BASE_URL}`,
     `unlink ${storageLink} only if it is a symlink to ${mainCheckout}`,
     `qa-local-app up --worktree ${mainCheckout} --no-start (slot main, ${slotPaths("main").dataDir}, --profile empty)`,
     "verify: old id gone, new row tagged and pinned as its receipt says, Dev-host invariant",
@@ -288,9 +292,9 @@ async function main() {
   }
 
   // 3. Delete through the Dev host's CLI.
-  cli(["delete-local-app", CANONICAL_SIGNALS_APP_ID, "--confirm-destructive", "true"], cliPath);
+  cli(["delete-local-app", LEGACY_SIGNALS_APP_ID, "--confirm-destructive", "true"], cliPath);
   const listed = appsFromCliPayload(cli(["list-local-apps", "--data-source", "live", "--no-cache"], cliPath));
-  if (listed.some((app) => app.id === CANONICAL_SIGNALS_APP_ID)) {
+  if (listed.some((app) => app.id === LEGACY_SIGNALS_APP_ID)) {
     fail("DELETE_FAILED", "The legacy row is still listed after delete.", "Stop and tell the owner; restore is not needed yet.", { backups: { rowBackup, dbBackup } });
   }
 
@@ -341,7 +345,7 @@ async function main() {
   const newRow = after.find((row) => row.id === created.appId);
   const newConfig = rowConfig(newRow);
   const verifyProblems = [];
-  if (after.some((row) => row.id === CANONICAL_SIGNALS_APP_ID) || now.some((app) => app.id === CANONICAL_SIGNALS_APP_ID)) {
+  if (after.some((row) => row.id === LEGACY_SIGNALS_APP_ID) || now.some((app) => app.id === LEGACY_SIGNALS_APP_ID)) {
     verifyProblems.push("the legacy id is still present");
   }
   if (!newRow || !now.some((app) => app.id === created.appId)) verifyProblems.push("the new app is missing");
@@ -363,7 +367,7 @@ async function main() {
     ok: verifyProblems.length === 0,
     action: "migrate",
     devDb: dbPath,
-    removedAppId: CANONICAL_SIGNALS_APP_ID,
+    removedAppId: LEGACY_SIGNALS_APP_ID,
     backups: { row: rowBackup, rowSha256: backup.sha256, database: dbBackup },
     symlink,
     created: {
