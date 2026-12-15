@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { listContacts, createContact } from "@/lib/db/queries/contacts";
+import { fillContactProfileMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import { db } from "@/lib/db/client";
 import { PlatformAccountConflictError } from "@/lib/db/identity-claims";
 import { resolveContactCompanyFields } from "@/lib/contact-org-api";
@@ -180,6 +181,7 @@ export async function POST(req: NextRequest) {
 
     const contactPayload = {
       ...data,
+      metadata: fillContactProfileMetadata({}, data),
       name,
       ...(employments !== undefined ? { employments } : {}),
       ...(resolvedCompany.touched

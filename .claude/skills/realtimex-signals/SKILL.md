@@ -207,8 +207,9 @@ Signals resolves avatars in this order:
    remote avatar the pipeline has cached (`origin: "platform_cache"`). This is the only source that
    cannot break: everything below is a live third-party fetch on every render.
 2. **Identity `avatarUrl`** — `https://` URL from a synced platform via `upsert_contact_identity`
-3. **Gravatar** — from primary email
-4. **Initials** — UI fallback when nothing else resolves
+3. **Supplied avatar** — the HTTP(S) profile photo supplied during contact creation
+4. **Verified Gravatar** — from primary email
+5. **Initials** — UI fallback when nothing else resolves
 
 **Critical rules for agents:**
 
@@ -268,11 +269,13 @@ signals-pp-cli agent-tools invoke --agent \
 
 ### Add a new person
 
+During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields and without the Snowball run’s `workflowRunId`. Without fresh identity evidence, `create_contact` refuses a running LinkedIn Snowball’s `workflowRunId` regardless of the platform fields. For the unrelated manual request, ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
+
 ```bash
 signals-pp-cli agent-tools invoke --agent \
   --body-json '{"tool":"create_contact","input":{"name":"Jane Doe","company":"Acme","channels":[{"channelType":"email","value":"jane@acme.com","isPrimary":true}]}}'
 
-# Use contact id from result:
+# Only for an unrelated user-supplied account, once there is no active Snowball run:
 signals-pp-cli agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"jane-doe","platformHandle":"jane-doe"}}'
 

@@ -171,6 +171,8 @@ closed. Never reuse a stale materialization or bypass `materialize_variant`/send
 ## Common input shapes
 
 **create_contact**
+
+During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields and without the Snowball run’s `workflowRunId`. Without fresh identity evidence, `create_contact` refuses a running LinkedIn Snowball’s `workflowRunId` regardless of the platform fields. For the unrelated manual request, ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
 ```json
 {
   "name": "Alex Rivera",
@@ -269,8 +271,9 @@ Browser scrape, web search, publish, engage — use RTX terminal agent capabilit
 |----------|--------|-------------------|
 | 1 | Local upload | `upload-avatar.sh` → `resolvedAvatarUrl` = `/api/media/<id>` |
 | 2 | Identity URL | `upsert_contact_identity` with `avatarUrl` = `https://...` only |
-| 3 | Gravatar | Automatic from primary email |
-| 4 | Initials | UI fallback |
+| 3 | Supplied HTTP(S) avatar | Supply `avatarUrl` during contact creation |
+| 4 | Verified Gravatar | From the primary email after verification |
+| 5 | Initials | UI fallback |
 
 **upsert_contact_identity** (platform profile URL only)
 ```json
