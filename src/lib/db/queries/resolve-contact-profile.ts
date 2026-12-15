@@ -17,35 +17,43 @@ function object(value: unknown): Record<string, unknown> {
     ? value as Record<string, unknown> : {};
 }
 
-function metadataObject(metadata?: string | null) {
+export function parseContactMetadata(metadata?: string | null, forUpdate = false): Record<string, unknown> | undefined {
   try {
-    return object(JSON.parse(metadata ?? "{}"));
-  } catch {
-    return {};
+    const root: unknown = JSON.parse(metadata ?? "{}");
+    if (root === null || typeof root !== "object" || Array.isArray(root)) {
+      throw new TypeError("Expected a contact metadata object");
+    }
+    return root as Record<string, unknown>;
+  } catch (error) {
+    if (forUpdate) console.warn("Skipping contact metadata update", error instanceof Error ? error.name : "UnknownError");
+    return undefined;
   }
 }
 
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function readContactProfile(metadata?: string | null): ProfileValues {
-  const stored = object(metadataObject(metadata).contactProfile);
+  const stored = object(parseContactMetadata(metadata)?.contactProfile);
   const profile: ProfileValues = {};
   for (const key of profileKeys) {
     const value = stored[key];
-    if (typeof value === "string" && value.trim()) profile[key] = value;
+    if (nonEmptyString(value)) profile[key] = value;
   }
   return profile;
 }
 
 export function fillContactProfileMetadata(
-  metadata: string | null | undefined,
+  root: Record<string, unknown>,
   incoming: ProfileValues,
   current: ProfileValues = {},
 ): string | undefined {
-  const root = metadataObject(metadata);
   const stored = object(root.contactProfile);
   const patch: ProfileValues = {};
   for (const key of profileKeys) {
     const value = key === "avatarUrl" ? usableFallbackAvatarUrl(incoming[key]) : incoming[key];
-    const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : stored[key];
+    const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : nonEmptyString(stored[key]);
     if (value?.trim() && !current[key] && !established) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return undefined;

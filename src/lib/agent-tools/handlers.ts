@@ -1,5 +1,5 @@
 import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
-import { fillContactProfileMetadata } from "@/lib/db/queries/resolve-contact-profile";
+import { fillContactProfileMetadata, parseContactMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
@@ -887,11 +887,14 @@ function createContactWithResolvedEvidence(
       ? existing.identities.find((identity) => identity.avatarUrl)?.avatarUrl ??
         loadContactAvatarUploadAssetId(existing.id)
       : null;
-    const metadata = fillContactProfileMetadata(existing.metadata, rest, {
-      ...existing.profile,
-      avatarUrl: higherPriorityAvatar,
-    });
-    if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
+    const existingMetadata = parseContactMetadata(existing.metadata, true);
+    if (existingMetadata) {
+      const metadata = fillContactProfileMetadata(existingMetadata, rest, {
+        ...existing.profile,
+        avatarUrl: higherPriorityAvatar,
+      });
+      if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
+    }
 
     const enrichData: Record<string, unknown> = {};
     if (rest.company && !existing.company) enrichData.company = rest.company;
@@ -900,7 +903,7 @@ function createContactWithResolvedEvidence(
     if (rest.bio && !existing.bio) enrichData.bio = rest.bio;
     if (rest.location && !existing.location) enrichData.location = rest.location;
     if (rest.website && !existing.website) enrichData.website = rest.website;
-    if (rest.notes) enrichData.metadata = { notes: rest.notes };
+    if (rest.notes && existingMetadata) enrichData.metadata = { notes: rest.notes };
     if (Object.keys(enrichData).length > 0) {
       enrichContactSync(existing.id, enrichData);
     }
@@ -945,7 +948,7 @@ function createContactWithResolvedEvidence(
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,
-    metadata: fillContactProfileMetadata(undefined, rest),
+    metadata: fillContactProfileMetadata({}, rest),
     firstName: rest.firstName,
     lastName: rest.lastName,
     funnelStage: rest.funnelStage ?? "prospect",

@@ -181,7 +181,7 @@ export async function POST(req: NextRequest) {
 
     const contactPayload = {
       ...data,
-      metadata: fillContactProfileMetadata(undefined, data),
+      metadata: fillContactProfileMetadata({}, data),
       name,
       ...(employments !== undefined ? { employments } : {}),
       ...(resolvedCompany.touched
