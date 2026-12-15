@@ -260,7 +260,7 @@ describe("Snowball LinkedIn identity evidence", () => {
       platform: "linkedin",
       platformUserId: "unattributed-bypass",
     })).rejects.toMatchObject({
-      message: expect.stringMatching(/Contacts.*(?:Add|Edit)/i),
+      message: expect.stringContaining("Contacts → Add contact or Edit"),
       code: "VALIDATION_ERROR",
       details: { reason: "linkedin_identity_evidence_required" },
     });
@@ -284,7 +284,7 @@ describe("Snowball LinkedIn identity evidence", () => {
       platform: "linkedin",
       platformUserId: "unattributed-bypass",
     })).rejects.toMatchObject({
-      message: expect.stringMatching(/Contacts.*(?:Add|Edit)/i),
+      message: expect.stringContaining("Contacts → Add contact or Edit"),
       details: { reason: "linkedin_identity_evidence_required" },
     });
     expect(getContactById(contact.id)?.identities).toHaveLength(0);

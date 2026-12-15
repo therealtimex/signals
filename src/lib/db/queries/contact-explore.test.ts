@@ -146,6 +146,19 @@ describe("getContactExploreCard", () => {
     resetCoreTables();
   });
 
+  it("shows the supplied profile when the contact has no linked identities", () => {
+    const contactProfile = {
+      headline: "Local headline",
+      location: "Test City",
+      avatarUrl: "https://example.test/supplied.png",
+    };
+    const contact = createContact({
+      name: "Synthetic Person",
+      metadata: JSON.stringify({ contactProfile }),
+    });
+    expect(getContactExploreCard(contact.id)).toMatchObject({ identities: [], contact: contactProfile });
+  });
+
   it("returns shared persona, identity metrics, and niche chips", () => {
     const contact = createContact({ name: "Alice" });
     const identity = createIdentity({

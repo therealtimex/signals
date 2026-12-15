@@ -71,7 +71,7 @@ describe("a Takeout re-import keeps the current employment when the row has no t
   }
 });
 
-it("keeps imported Takeout notes and location out of the contact profile fallback", () => {
+it("does not store Takeout notes or location as a contact profile", () => {
   resetCoreTables();
   const result = importTakeoutContacts([row({ location: "Test City", notes: "Synthetic note" })]);
   expect(result.errors).toEqual([]);
