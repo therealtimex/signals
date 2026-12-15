@@ -13,6 +13,9 @@ type BootSlot = {
 };
 
 const globalBoot = globalThis as typeof globalThis & { __signalsBootMaintenance?: BootSlot };
+// The host gives an update 30 seconds for its first health 200. A fallback must
+// never start a long synchronous step inside that window when the probe is late.
+const BOOT_MAINTENANCE_FALLBACK_MS = 45_000;
 const slot = globalBoot.__signalsBootMaintenance ??= {
   status: { state: "pending", currentStep: null, failedStep: null },
   start: null,
@@ -32,7 +35,7 @@ export function updateBootMaintenanceState(status: BootMaintenanceState): void {
 export function installBootMaintenance(start: () => void): void {
   if (slot.start || slot.status.state !== "pending") return;
   slot.start = start;
-  slot.fallback = setTimeout(scheduleBootMaintenance, 5_000);
+  slot.fallback = setTimeout(scheduleBootMaintenance, BOOT_MAINTENANCE_FALLBACK_MS);
 }
 
 export function scheduleBootMaintenance(): void {

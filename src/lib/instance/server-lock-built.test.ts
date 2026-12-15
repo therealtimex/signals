@@ -294,4 +294,42 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
       expect(state, server.output).toBe("done");
       expect(server.child.exitCode).toBe(null);
   }, 90_000);
+
+  it("keeps maintenance parked when the first health request arrives after five seconds", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-delayed-health-"));
+    roots.push(root);
+    const opens = join(root, "opens.log");
+    const port = await freePort();
+    const server = start(join(root, "data"), port, opens, { slowMaintenance: true });
+
+    let otherRoute: Response | undefined;
+    for (let attempt = 0; attempt < 100 && !otherRoute; attempt++) {
+      otherRoute = await fetch(`http://127.0.0.1:${port}/api/rtx/status`, { signal: AbortSignal.timeout(500) }).catch(() => undefined);
+      if (!otherRoute) await new Promise(done => setTimeout(done, 40));
+    }
+    expect(otherRoute?.status, server.output).toBe(200);
+    // Instrumentation is ready, but only a non-health route has been requested.
+    await new Promise(done => setTimeout(done, 6_000));
+    expect(server.child.exitCode, server.output).toBeNull();
+    expect(existsSync(opens), server.output).toBe(true);
+    expect(readFileSync(opens, "utf8")).not.toContain("maintenance delay began");
+
+    const requested = performance.now();
+    const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(3_000) });
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(performance.now() - requested).toBeLessThan(3_000);
+    expect(body.bootMaintenance.state).toBe("running");
+    expect(readFileSync(opens, "utf8")).not.toContain("maintenance delay began");
+
+    await vi.waitFor(() => expect(readFileSync(opens, "utf8")).toContain("maintenance delay began: 20000 ms"), { timeout: 10_000 });
+    let state = "";
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const next = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) }).catch(() => null);
+      if (next) state = (await next.json()).bootMaintenance.state;
+      if (state === "done") break;
+      await new Promise(done => setTimeout(done, 250));
+    }
+    expect(state, server.output).toBe("done");
+  }, 90_000);
 });
