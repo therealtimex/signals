@@ -1,0 +1,47 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { afterEach, expect, it } from "vitest";
+
+const roots: string[] = [];
+function fixture() {
+  const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "boot-tools-"));
+  roots.push(root);
+  const run = join(root, "run");
+  const data = join(run, "data");
+  mkdirSync(data, { recursive: true });
+  return { root, run, data };
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+it("refuses a data directory whose real path is outside the run", () => {
+  const { root, run } = fixture();
+  const link = join(run, "alias");
+  symlinkSync(root, link, "dir");
+  const { farmDataDirectory } = createRequire(import.meta.url)("./boot-health-farm-dir.cjs");
+  expect(() => farmDataDirectory({ TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: link }))
+    .toThrow("requires a test-farm data directory");
+});
+
+it.each(["done", "failed"])("isolates benchmark credentials and reports %s", state => {
+  const { run, data } = fixture();
+  const bin = join(run, "node_modules/next/dist/bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "next"), `
+    const http = require("node:http");
+    console.log("[boot-maintenance] inherited RTX keys=" + Object.keys(process.env).filter(k => /^RTX_/i.test(k)).join(","));
+    http.createServer((req, res) => res.end(JSON.stringify({bootMaintenance:{state:${JSON.stringify(state)},currentStep:null}})))
+      .listen(Number(process.argv.at(-1)), "127.0.0.1");
+  `);
+  const result = spawnSync(process.execPath, [resolve("src/test/boot-health-benchmark.cjs")], {
+    cwd: run, timeout: 10_000, encoding: "utf8",
+    env: { TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, RTX_APP_ID: "test", RTX_FUTURE_KEY: "test" },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.stdout).toContain("final_state=" + state);
+  expect(result.stdout.split(/\r?\n/)).toContain("[boot-maintenance] inherited RTX keys=");
+  expect(result.status).toBe(state === "failed" ? 1 : 0);
+});

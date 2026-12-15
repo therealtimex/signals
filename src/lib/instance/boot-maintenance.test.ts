@@ -27,3 +27,34 @@ it("records a failed step, keeps the process alive, and runs later steps", async
     log.mockRestore();
   }
 });
+
+it.each(["done", "failed"] as const)("waits for the first reconciliation pass before reporting %s", async terminal => {
+  const reconciler = await import("@/lib/rtx/workflow-terminal-reconciler-runner");
+  const scheduler = await import("@/lib/scheduler/runner");
+  const { runBootMaintenance } = await import("./boot-maintenance");
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  const startup = reconciler.initWorkflowTerminalCleanupReconciler({ reconcile: () => promise });
+  // Observe a rejected startup promise even if the boot runner discards it.
+  void startup.catch(() => {});
+  const init = vi.spyOn(reconciler, "initWorkflowTerminalCleanupReconciler");
+  const schedule = vi.spyOn(scheduler, "initScheduler").mockImplementation(() => {});
+  updateBootMaintenanceState({ state: "pending", currentStep: null, failedStep: null });
+  const boot = runBootMaintenance();
+  try {
+    await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
+    expect(getBootMaintenanceState()).toMatchObject({ state: "running", currentStep: "workflow terminal reconciler" });
+    expect(schedule).not.toHaveBeenCalled();
+    if (terminal === "failed") reject(new Error("startup reconciliation failed"));
+    else resolve();
+    await boot;
+    expect(schedule).toHaveBeenCalledOnce();
+    expect(getBootMaintenanceState()).toEqual({ state: terminal, currentStep: null,
+      failedStep: terminal === "failed" ? "workflow terminal reconciler" : null });
+  } finally {
+    resolve();
+    await boot;
+    reconciler.stopWorkflowTerminalCleanupReconciler();
+    schedule.mockRestore();
+    init.mockRestore();
+  }
+});
