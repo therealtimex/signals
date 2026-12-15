@@ -286,8 +286,8 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
       await vi.waitFor(() => expect(readFileSync(opens, "utf8")).toContain("maintenance delay began: 20000 ms"), { timeout: 10_000 });
       let state = "";
       for (let attempt = 0; attempt < 120; attempt++) {
-        const next = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) });
-        state = (await next.json()).bootMaintenance.state;
+        const next = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) }).catch(() => null);
+        if (next) state = (await next.json()).bootMaintenance.state;
         if (state === "done") break;
         await new Promise(done => setTimeout(done, 250));
       }
