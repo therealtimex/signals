@@ -17,7 +17,7 @@ const { default: setup, integrationDataDir, pickFreePort, portInUse } = integrat
 // own child and never forwards a signal, the way `npx` starts `next-server`.
 const children = vi.hoisted(() => ({ spawn: [] as string[][], spawnSync: [] as string[][] }));
 const realTree = vi.hoisted(() => ({
-  current: null as null | { wrapper: string; server: string; pidFile: string; mode: "own" | "foreign" },
+  current: null as null | { wrapper: string; server: string; pidFile: string; mode: "own" | "foreign" | "delayed" | "failed" },
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -286,8 +286,8 @@ describe.skipIf(process.platform === "win32")("the integration global setup stop
         'const started = Date.now();\n' +
         "createServer((_req, res) => {\n" +
         '  res.setHeader("content-type", "application/json");\n' +
-        '  const state = mode === "delayed" && Date.now() - started < 1500 ? "running" : "done";\n' +
-        "  res.end(JSON.stringify({ instance: { dataDir }, bootMaintenance: { state, currentStep: state === \"running\" ? \"seed-templates\" : null } }));\n" +
+        '  const state = mode === "failed" ? "failed" : mode === "delayed" && Date.now() - started < 1500 ? "running" : "done";\n' +
+        "  res.end(JSON.stringify({ instance: { dataDir }, bootMaintenance: { state, currentStep: state === \"running\" ? \"seed-templates\" : null, failedStep: state === \"failed\" ? \"seed-templates\" : null } }));\n" +
         '}).listen(Number(process.env.PORT), "127.0.0.1", () => writeFileSync(pidFile, String(process.pid)));\n',
     );
     realTree.current = { wrapper, server, pidFile, mode: "own" };
@@ -339,6 +339,19 @@ describe.skipIf(process.platform === "win32")("the integration global setup stop
     } finally {
       await teardown!();
     }
+  }, 30_000);
+
+  it("names a failed boot maintenance step and cleans up the server", async () => {
+    realTree.current!.mode = "failed";
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    delete process.env.INTEGRATION_KEEP_DATA;
+    process.env.SIGNALS_DATA_DIR = join(fakeHome, "tree-e2e-data");
+    process.env.E2E_PORT = await pickFreePort();
+
+    await expect(setup()).rejects.toThrow(/Integration boot maintenance failed at seed-templates/);
+    const pid = await startedServerPid();
+    expect(await eventually(() => !running(pid), 7_000)).toBe(true);
   }, 30_000);
 
   it("stops the server the wrapper started when the health check fails", async () => {

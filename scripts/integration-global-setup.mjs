@@ -101,7 +101,7 @@ export function integrationDataDir(env = process.env, cwd = process.cwd()) {
 /** The parsed /api/health body, or null when nothing healthy answers. */
 export async function readHealth(baseURL) {
   try {
-    const res = await fetch(`${baseURL}/api/health`);
+    const res = await fetch(`${baseURL}/api/health`, { signal: AbortSignal.timeout(5_000) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -131,11 +131,32 @@ async function waitForOwnHealth(server, baseURL, dataDir, maxMs = 120_000) {
     const health = await readHealth(baseURL);
     if (health) {
       assertOwnServer(health, dataDir, baseURL);
-      return;
+      return health;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`Integration server did not become healthy at ${baseURL}`);
+}
+
+async function waitForBootMaintenance(server, baseURL, dataDir, initialHealth, maxMs = 180_000) {
+  const deadline = Date.now() + maxMs;
+  let health = initialHealth;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null || server.signalCode !== null) {
+      throw new Error(`Integration server exited during boot maintenance (${server.exitCode ?? server.signalCode})`);
+    }
+    if (health) {
+      assertOwnServer(health, dataDir, baseURL);
+      const maintenance = health.bootMaintenance;
+      if (maintenance?.state === "done") return;
+      if (maintenance?.state === "failed") {
+        throw new Error(`Integration boot maintenance failed at ${maintenance.failedStep ?? maintenance.currentStep ?? "unknown step"}`);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    health = await readHealth(baseURL);
+  }
+  throw new Error(`Integration boot maintenance did not finish within ${maxMs / 1_000} seconds at ${baseURL}`);
 }
 
 export default async function setup() {
@@ -204,7 +225,8 @@ export default async function setup() {
   });
 
   try {
-    await waitForOwnHealth(server, baseURL, dataDir);
+    const firstHealth = await waitForOwnHealth(server, baseURL, dataDir);
+    await waitForBootMaintenance(server, baseURL, dataDir, firstHealth);
   } catch (err) {
     await stopGroup(server);
     forgetExitHook();
