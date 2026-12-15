@@ -1,0 +1,57 @@
+// Read-only synthetic boot benchmark for an isolated test-farm database.
+const { spawn } = require("node:child_process");
+const { createServer } = require("node:net");
+const { resolve, sep } = require("node:path");
+
+const root = process.env.TESTFARM_RUN_DIR && resolve(process.env.TESTFARM_RUN_DIR);
+const data = process.env.SIGNALS_DATA_DIR && resolve(process.env.SIGNALS_DATA_DIR);
+if (process.env.TESTFARM !== "1" || !root || !data || !data.startsWith(root + sep)) {
+  throw new Error("Boot benchmark requires a test-farm data directory");
+}
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const port = server.address().port;
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function main() {
+  const port = await freePort();
+  const started = performance.now();
+  const child = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port)], {
+    env: { ...process.env, SIGNALS_INSTANCE: "dev", SIGNALS_SCHEDULER_ENABLED: "0", NEXT_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const exited = new Promise(resolve => child.once("close", resolve));
+  let output = "";
+  child.stdout.on("data", chunk => { output += chunk; });
+  child.stderr.on("data", chunk => { output += chunk; });
+  try {
+    let first = false;
+    while (performance.now() - started < 300_000) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`server exited: ${output}`);
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) }).catch(() => null);
+      if (response?.ok) {
+        const body = await response.json();
+        if (!first) {
+          first = true;
+          console.log(`[boot-benchmark] first_health_ms=${Math.round(performance.now() - started)} state=${body.bootMaintenance?.state ?? "legacy"}`);
+        }
+        if (!body.bootMaintenance || ["done", "failed"].includes(body.bootMaintenance.state) && body.bootMaintenance.currentStep === null) {
+          console.log(`[boot-benchmark] final_state=${body.bootMaintenance?.state ?? "legacy"}`);
+          for (const line of output.split(/\r?\n/)) if (line.includes("[boot-maintenance]")) console.log(line);
+          return;
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error(`boot benchmark timed out: ${output}`);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
