@@ -28,7 +28,8 @@ require.cache[entry].exports = new Proxy(Database, {
           throw new Error("injected migration startup failure");
         }
         if (process.env.SERVER_LOCK_TEST_SLOW_MAINTENANCE === "1"
-          && !slowMaintenanceInjected && sql.includes("platform_targets")) {
+          && !slowMaintenanceInjected && /^\s*select\b/i.test(sql)
+          && sql.includes("platform_targets")) {
           slowMaintenanceInjected = true;
           appendFileSync(process.env.SERVER_LOCK_OPEN_LOG, "maintenance delay began: 20000 ms\n");
           const until = Date.now() + 20_000;
