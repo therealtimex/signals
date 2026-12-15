@@ -113,7 +113,8 @@ it("fills a whitespace-only stored location on email reuse", async () => {
 it("preserves malformed metadata byte-for-byte when an email match supplies profile details", async () => {
   resetCoreTables();
   const person = { name: "Synthetic Person", email: "malformed@example.test" };
-  const metadata = '  { "notes": "Existing note", "custom": ';
+  // SQLite can read this trailing comma during lookup; JSON.parse cannot.
+  const metadata = '  { "notes": "Existing note", "custom": 42, }  ';
   const first = createContact({ ...person, metadata });
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
