@@ -44,7 +44,7 @@ export function fillContactProfileMetadata(
   const stored = object(root.contactProfile);
   const patch: ProfileValues = {};
   for (const key of profileKeys) {
-    const value = incoming[key];
+    const value = key === "avatarUrl" ? usableFallbackAvatarUrl(incoming[key]) : incoming[key];
     const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : stored[key];
     if (value?.trim() && !current[key] && !established) patch[key] = value;
   }

@@ -74,7 +74,10 @@ it.each([
 ])("fills only an unusable avatar on email reuse (%s)", async (stored, initial, expected) => {
   resetCoreTables();
   const person = { name: "Synthetic Person", email: "reuse@example.test" };
-  const first = await handleCreateContact({ ...person, avatarUrl: stored! });
+  // Older records can contain an unusable URL in the stored fallback.
+  const first = createContact({
+    ...person, metadata: JSON.stringify({ contactProfile: { avatarUrl: stored } }),
+  });
   expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: initial });
 
   const reused = await handleCreateContact({ ...person, avatarUrl: "https://example.test/fixed.png" });
