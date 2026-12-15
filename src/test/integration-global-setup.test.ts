@@ -282,10 +282,12 @@ describe.skipIf(process.platform === "win32")("the integration global setup stop
       'import { createServer } from "node:http";\n' +
         'import { writeFileSync } from "node:fs";\n' +
         "const [pidFile, mode] = process.argv.slice(2);\n" +
-        'const dataDir = mode === "own" ? process.env.SIGNALS_DATA_DIR : "/not/this/run";\n' +
+        'const dataDir = mode === "foreign" ? "/not/this/run" : process.env.SIGNALS_DATA_DIR;\n' +
+        'const started = Date.now();\n' +
         "createServer((_req, res) => {\n" +
         '  res.setHeader("content-type", "application/json");\n' +
-        "  res.end(JSON.stringify({ instance: { dataDir } }));\n" +
+        '  const state = mode === "delayed" && Date.now() - started < 1500 ? "running" : "done";\n' +
+        "  res.end(JSON.stringify({ instance: { dataDir }, bootMaintenance: { state, currentStep: state === \"running\" ? \"seed-templates\" : null } }));\n" +
         '}).listen(Number(process.env.PORT), "127.0.0.1", () => writeFileSync(pidFile, String(process.pid)));\n',
     );
     realTree.current = { wrapper, server, pidFile, mode: "own" };
@@ -320,6 +322,23 @@ describe.skipIf(process.platform === "win32")("the integration global setup stop
     await teardown!();
     expect(await eventually(() => !running(pid), 3_000)).toBe(true);
     expect(existsSync(join(fakeHome, "tree-e2e-data"))).toBe(false);
+  }, 30_000);
+
+  it("waits for boot maintenance before handing the server to integration tests", async () => {
+    realTree.current!.mode = "delayed";
+    process.env.SIGNALS_INTEGRATION = "1";
+    delete process.env.E2E_FRESH_DB;
+    delete process.env.INTEGRATION_KEEP_DATA;
+    process.env.SIGNALS_DATA_DIR = join(fakeHome, "tree-e2e-data");
+    process.env.E2E_PORT = await pickFreePort();
+
+    const teardown = await setup();
+    try {
+      const health = await (await fetch(`http://127.0.0.1:${process.env.E2E_PORT}/api/health`)).json();
+      expect(health.bootMaintenance.state).toBe("done");
+    } finally {
+      await teardown!();
+    }
   }, 30_000);
 
   it("stops the server the wrapper started when the health check fails", async () => {
