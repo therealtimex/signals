@@ -9,6 +9,7 @@ type BootSlot = {
   start: (() => void) | null;
   scheduled: boolean;
   fallback: ReturnType<typeof setTimeout> | null;
+  scheduledTimer: ReturnType<typeof setTimeout> | null;
 };
 
 const globalBoot = globalThis as typeof globalThis & { __signalsBootMaintenance?: BootSlot };
@@ -17,6 +18,7 @@ const slot = globalBoot.__signalsBootMaintenance ??= {
   start: null,
   scheduled: false,
   fallback: null,
+  scheduledTimer: null,
 };
 
 export function getBootMaintenanceState(): BootMaintenanceState {
@@ -40,5 +42,19 @@ export function scheduleBootMaintenance(): void {
   if (slot.fallback) clearTimeout(slot.fallback);
   slot.fallback = null;
   // Let the first health response leave the server before synchronous work begins.
-  setTimeout(slot.start, 100);
+  slot.scheduledTimer = setTimeout(() => {
+    slot.scheduledTimer = null;
+    slot.start?.();
+  }, 100);
+}
+
+export function resetBootMaintenanceForTests(): void {
+  if (process.env.VITEST !== "true") throw new Error("test-only boot reset");
+  if (slot.fallback) clearTimeout(slot.fallback);
+  if (slot.scheduledTimer) clearTimeout(slot.scheduledTimer);
+  slot.status = { state: "pending", currentStep: null, failedStep: null };
+  slot.start = null;
+  slot.scheduled = false;
+  slot.fallback = null;
+  slot.scheduledTimer = null;
 }

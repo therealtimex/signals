@@ -576,6 +576,8 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
      * for `until`, then drains the startup maintenance pass and stops everything it started.
      */
     async function bootInstalledApp(fetchImpl: typeof fetch, until: () => void) {
+      const { getBootMaintenanceState, resetBootMaintenanceForTests, scheduleBootMaintenance } = await import("@/lib/instance/boot-maintenance-state");
+      resetBootMaintenanceForTests();
       vi.stubEnv("NEXT_RUNTIME", "nodejs");
       vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
       vi.stubEnv("RTX_APP_ID", RTX_ENV.RTX_APP_ID);
@@ -587,8 +589,10 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       try {
         const { register } = await import("@/instrumentation");
         await register();
-        // The hook does not await its maintenance pass; nothing else here starts one.
+        // A health probe starts the runner after register has returned.
+        scheduleBootMaintenance();
         await vi.waitFor(until, { timeout: 10_000, interval: 20 });
+        await vi.waitFor(() => expect(getBootMaintenanceState().currentStep).toBeNull(), { timeout: 10_000, interval: 20 });
         expect(log).toHaveBeenCalledWith(expect.stringContaining("[scheduler] Disabled"));
       } finally {
         // Already started by the hook, so this returns its startup pass instead of starting one.
