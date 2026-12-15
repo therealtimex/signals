@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
 it.each(["handler", "REST", "contacts REST"])("retains profile details through %s", async (mode) => {
@@ -38,6 +38,21 @@ it.each(["handler", "REST", "contacts REST"])("retains profile details through %
     location: input.location,
     resolvedAvatarUrl: input.avatarUrl,
   });
+});
+
+it("creates a contact with its profile details while omitting a non-web avatar from metadata", async () => {
+  resetCoreTables();
+  const created = await handleCreateContact({
+    name: "Synthetic Person",
+    location: "Test City",
+    bio: "Synthetic bio",
+    avatarUrl: "file:///invalid",
+  });
+  const contact = getContactById(created.id)!;
+  expect(JSON.parse(contact.metadata ?? "{}").contactProfile).toEqual({
+    location: "Test City", bio: "Synthetic bio",
+  });
+  expect(contact.resolvedAvatarUrl).toBeNull();
 });
 
 it("fills missing profile details when creation reuses an email", async () => {
