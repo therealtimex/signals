@@ -30,20 +30,28 @@ it("refuses a data directory whose real path is outside the run", () => {
 
 it.each(["done", "failed"])("isolates benchmark credentials and reports %s", state => {
   const { run, data } = fixture();
+  const hostSettings = {
+    RTX_APP_ID: "test",
+    RTX_FUTURE_KEY: "test",
+    REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "https://calendar.invalid",
+    REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-token",
+    UNRELATED_PARENT_SETTING: "parent-only",
+  };
   const bin = join(run, "node_modules/next/dist/bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "next"), `
     const http = require("node:http");
-    console.log("[boot-maintenance] inherited RTX keys=" + Object.keys(process.env).filter(k => /^RTX_/i.test(k)).join(","));
+    const inherited = ${JSON.stringify(Object.keys(hostSettings))}.filter(key => key in process.env);
+    console.log("[boot-maintenance] inherited parent keys=" + inherited.join(","));
     http.createServer((req, res) => res.end(JSON.stringify({bootMaintenance:{state:${JSON.stringify(state)},currentStep:null}})))
       .listen(Number(process.argv.at(-1)), "127.0.0.1");
   `);
   const result = spawnSync(process.execPath, [resolve("src/test/boot-health-benchmark.cjs")], {
     cwd: run, timeout: 10_000, encoding: "utf8",
-    env: { NODE_ENV: "test", TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, RTX_APP_ID: "test", RTX_FUTURE_KEY: "test" },
+    env: { NODE_ENV: "test", TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, ...hostSettings },
   });
   expect(result.error).toBeUndefined();
   expect(result.stdout).toContain("final_state=" + state);
-  expect(result.stdout.split(/\r?\n/)).toContain("[boot-maintenance] inherited RTX keys=");
+  expect(result.stdout.split(/\r?\n/)).toContain("[boot-maintenance] inherited parent keys=");
   expect(result.status).toBe(state === "failed" ? 1 : 0);
 });

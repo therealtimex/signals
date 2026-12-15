@@ -16,10 +16,15 @@ async function freePort() {
 
 async function main() {
   const port = await freePort();
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^RTX_/i.test(key)));
   const started = performance.now();
   const child = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port)], {
-    env: { ...env, SIGNALS_DATA_DIR: data, SIGNALS_INSTANCE: "dev", SIGNALS_SCHEDULER_ENABLED: "0", NEXT_TELEMETRY_DISABLED: "1" },
+    // Only pass settings owned by this benchmark to the server.
+    env: {
+      SIGNALS_DATA_DIR: data,
+      SIGNALS_INSTANCE: "dev",
+      SIGNALS_SCHEDULER_ENABLED: "0",
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = new Promise(resolve => child.once("close", resolve));
