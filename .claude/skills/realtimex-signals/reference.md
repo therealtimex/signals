@@ -172,7 +172,7 @@ closed. Never reuse a stale materialization or bypass `materialize_variant`/send
 
 **create_contact**
 
-During an active Network Snowball, unattributed LinkedIn writes are blocked. For a user-supplied account, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. Alternatively, wait until the run finishes. Snowball candidates always require attestation.
+During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
 ```json
 {
   "name": "Alex Rivera",

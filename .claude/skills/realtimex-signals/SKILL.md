@@ -269,13 +269,13 @@ signals-pp-cli agent-tools invoke --agent \
 
 ### Add a new person
 
-During an active Network Snowball, unattributed LinkedIn writes are blocked. For a user-supplied account, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. Alternatively, wait until the run finishes. Snowball candidates always require attestation.
+During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields, then ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
 
 ```bash
 signals-pp-cli agent-tools invoke --agent \
   --body-json '{"tool":"create_contact","input":{"name":"Jane Doe","company":"Acme","channels":[{"channelType":"email","value":"jane@acme.com","isPrimary":true}]}}'
 
-# For a manual add after any Snowball run has finished, use the contact id:
+# Only for an unrelated user-supplied account, once there is no active Snowball run:
 signals-pp-cli agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"jane-doe","platformHandle":"jane-doe"}}'
 
