@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
@@ -97,4 +97,31 @@ it("fills a supplied avatar on email reuse when the current avatar is a verified
   const reused = await handleCreateContact({ ...person, avatarUrl });
   expect(reused.id).toBe(first.id);
   expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: avatarUrl });
+});
+
+it("fills a whitespace-only stored location on email reuse", async () => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "blank@example.test" };
+  const first = createContact({
+    ...person, metadata: JSON.stringify({ contactProfile: { location: "   ", bio: "Original bio" } }),
+  });
+  const reused = await handleCreateContact({ ...person, location: "Test City", bio: "Replacement bio" });
+  expect(reused.id).toBe(first.id);
+  expect(getContactById(first.id)).toMatchObject({ location: "Test City", bio: "Original bio" });
+});
+
+it("preserves malformed metadata byte-for-byte when an email match supplies profile details", async () => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "malformed@example.test" };
+  const metadata = '  { "notes": "Existing note", "custom": ';
+  const first = createContact({ ...person, metadata });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const reused = await handleCreateContact({ ...person, location: "Test City", notes: "New note" });
+    expect(reused.id).toBe(first.id);
+    expect(getContactById(first.id)?.metadata).toBe(metadata);
+    expect(warning).toHaveBeenCalledWith("Skipping contact metadata update", "SyntaxError");
+  } finally {
+    warning.mockRestore();
+  }
 });
