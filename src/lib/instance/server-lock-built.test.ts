@@ -275,8 +275,7 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
         first = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) }).catch(() => undefined);
         if (!first) await new Promise(done => setTimeout(done, 40));
       }
-      expect(first).toBeDefined();
-      if (!first) throw new Error(`no health response: ${server.output}`);
+      if (!first) throw new Error(`no health response; opens=${existsSync(opens) ? readFileSync(opens, "utf8") : "none"}; server=${server.output}`);
       const body = await first.json();
       expect(first.status).toBe(200);
       expect(performance.now() - startTime).toBeLessThan(5_000);
