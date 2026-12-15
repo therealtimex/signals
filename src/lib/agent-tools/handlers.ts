@@ -9,7 +9,7 @@ import {
   updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
-import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { loadContactAvatarUploadAssetId, type ContactDTO } from "@/lib/db/queries/contact-dto";
 import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
@@ -881,7 +881,16 @@ function createContactWithResolvedEvidence(
       };
     }
 
-    const metadata = fillContactProfileMetadata(existing.metadata, rest, existing);
+    // A verified Gravatar ranks below a supplied URL. Only an upload or linked
+    // avatar takes priority here; fillContactProfileMetadata preserves a usable fallback.
+    const higherPriorityAvatar = rest.avatarUrl && existing.resolvedAvatarUrl
+      ? existing.identities.find((identity) => identity.avatarUrl)?.avatarUrl ??
+        loadContactAvatarUploadAssetId(existing.id)
+      : null;
+    const metadata = fillContactProfileMetadata(existing.metadata, rest, {
+      ...existing.profile,
+      avatarUrl: higherPriorityAvatar,
+    });
     if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
 
     const enrichData: Record<string, unknown> = {};
