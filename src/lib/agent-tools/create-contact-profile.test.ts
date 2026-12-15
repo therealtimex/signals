@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
+import { createContact } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
 it.each(["handler", "REST", "contacts REST"])("retains profile details through %s", async (mode) => {
@@ -64,4 +65,18 @@ it.each([
   const reused = await handleCreateContact({ ...person, avatarUrl: "https://example.test/fixed.png" });
   expect(reused.id).toBe(first.id);
   expect(await handleGetContact({ contactId: reused.id })).toMatchObject({ resolvedAvatarUrl: expected });
+});
+
+it("fills a supplied avatar on email reuse when the current avatar is a verified Gravatar", async () => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "gravatar@example.test" };
+  const first = createContact({
+    ...person,
+    metadata: JSON.stringify({ avatarEnrich: { gravatarVerifiedAt: 123 } }),
+  });
+  expect(first.resolvedAvatarUrl).toContain("www.gravatar.com/avatar/");
+  const avatarUrl = "https://example.test/supplied.png";
+  const reused = await handleCreateContact({ ...person, avatarUrl });
+  expect(reused.id).toBe(first.id);
+  expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: avatarUrl });
 });
