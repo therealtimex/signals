@@ -11,6 +11,7 @@ process.on("message", message => {
 // only from Module._load misses Node 24's ESM-to-CJS bridge, which reads this cache.
 const entry = require.resolve("better-sqlite3");
 const Database = require(entry);
+let slowMaintenanceInjected = false;
 require.cache[entry].exports = new Proxy(Database, {
   construct(target, args, newTarget) {
     if (typeof args[0] === "string" && basename(args[0]) === "data.db") {
@@ -18,12 +19,20 @@ require.cache[entry].exports = new Proxy(Database, {
     }
     const connection = Reflect.construct(target, args, newTarget);
     if (typeof args[0] === "string" && basename(args[0]) === "data.db"
-      && process.env.SERVER_LOCK_TEST_FAIL_MIGRATION === "1") {
+      && (process.env.SERVER_LOCK_TEST_FAIL_MIGRATION === "1"
+        || process.env.SERVER_LOCK_TEST_SLOW_MAINTENANCE === "1")) {
       const prepare = connection.prepare;
       connection.prepare = function (sql, ...params) {
-        if (sql.includes("__drizzle_migrations")) {
+        if (process.env.SERVER_LOCK_TEST_FAIL_MIGRATION === "1" && sql.includes("__drizzle_migrations")) {
           appendFileSync(process.env.SERVER_LOCK_OPEN_LOG, "migration fault injected\n");
           throw new Error("injected migration startup failure");
+        }
+        if (process.env.SERVER_LOCK_TEST_SLOW_MAINTENANCE === "1"
+          && !slowMaintenanceInjected && sql.includes("platform_targets")) {
+          slowMaintenanceInjected = true;
+          appendFileSync(process.env.SERVER_LOCK_OPEN_LOG, "maintenance delay began: 20000 ms\n");
+          const until = Date.now() + 20_000;
+          while (Date.now() < until) { /* Synthetic synchronous SQLite work. */ }
         }
         return prepare.call(this, sql, ...params);
       };

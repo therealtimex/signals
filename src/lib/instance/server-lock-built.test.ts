@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { clearHostEnv } from "@/test/test-isolation";
 
@@ -32,7 +32,7 @@ async function freePort(): Promise<number> {
 
 function start(
   dataDir: string, port: number, log: string,
-  options: { failMigration?: boolean; calendarPort?: number } = {},
+  options: { failMigration?: boolean; calendarPort?: number; slowMaintenance?: boolean } = {},
 ): RunningServer {
   const env = { ...process.env };
   clearHostEnv(env);
@@ -47,6 +47,7 @@ function start(
     ...env, SIGNALS_DATA_DIR: dataDir, SIGNALS_INSTANCE: "dev",
     SIGNALS_SCHEDULER_ENABLED: "0", SERVER_LOCK_OPEN_LOG: log, NEXT_TELEMETRY_DISABLED: "1",
     SERVER_LOCK_TEST_FAIL_MIGRATION: options.failMigration ? "1" : "0",
+    SERVER_LOCK_TEST_SLOW_MAINTENANCE: options.slowMaintenance ? "1" : "0",
     ...(options.calendarPort === undefined ? {} : {
       REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-unreachable-calendar",
       REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: `http://127.0.0.1:${options.calendarPort}`,
@@ -163,6 +164,10 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     expect(duplicate.port).not.toBe(owner.port);
     try {
       expect(await exitedWithin(duplicate), duplicate.output).toBe(1);
+      const duplicateHealth = await fetch(`http://127.0.0.1:${duplicate.port}/api/health`, {
+        signal: AbortSignal.timeout(1_000),
+      }).catch(() => null);
+      expect(duplicateHealth?.ok ?? false).toBe(false);
       expect(duplicate.output).toContain("SIGNALS_DATA_DIR_LOCKED");
       expect(duplicate.output).toContain(realpathSync.native(data));
       expect(duplicate.output).toContain(`PID ${owner.child.pid}`);
@@ -224,6 +229,10 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     const opens = join(root, "failed-boot-opens.log");
     const failed = start(data, await freePort(), opens, { failMigration: true });
     expect(await exitedWithin(failed), failed.output).toBe(1);
+    const failedHealth = await fetch(`http://127.0.0.1:${failed.port}/api/health`, {
+      signal: AbortSignal.timeout(1_000),
+    }).catch(() => null);
+    expect(failedHealth?.ok ?? false).toBe(false);
     expect(failed.stderr).toContain("Error: injected migration startup failure");
     expect(failed.stderr).toMatch(/\n\s+at /);
     expect(readFileSync(opens, "utf8")).toContain("migration fault injected");
@@ -253,4 +262,37 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     });
     await new Promise<void>((done, reject) => probe.close(error => error ? reject(error) : done()));
   }, 60_000);
+
+  it("answers health before a 20-second synchronous maintenance step, then completes", async () => {
+    const root = mkdtempSync(join(process.env.SIGNALS_DATA_DIR!, "built-boot-health-"));
+    roots.push(root);
+    const opens = join(root, "opens.log");
+    const port = await freePort();
+    const server = start(join(root, "data"), port, opens, { slowMaintenance: true });
+    const startTime = performance.now();
+      let first: Response | undefined;
+      while (!first && performance.now() - startTime < 5_000) {
+        first = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) }).catch(() => undefined);
+        if (!first) await new Promise(done => setTimeout(done, 40));
+      }
+      expect(first).toBeDefined();
+      if (!first) throw new Error(`no health response: ${server.output}`);
+      const body = await first.json();
+      expect(first.status).toBe(200);
+      expect(performance.now() - startTime).toBeLessThan(5_000);
+      expect(body.bootMaintenance.state).toBe("running");
+      for (let attempt = 0; attempt < 100 && !existsSync(opens); attempt++) {
+        await new Promise(done => setTimeout(done, 50));
+      }
+      await vi.waitFor(() => expect(readFileSync(opens, "utf8")).toContain("maintenance delay began: 20000 ms"), { timeout: 10_000 });
+      let state = "";
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const next = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) });
+        state = (await next.json()).bootMaintenance.state;
+        if (state === "done") break;
+        await new Promise(done => setTimeout(done, 250));
+      }
+      expect(state, server.output).toBe("done");
+      expect(server.child.exitCode).toBe(null);
+  }, 90_000);
 });
