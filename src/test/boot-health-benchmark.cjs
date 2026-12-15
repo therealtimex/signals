@@ -1,13 +1,10 @@
 // Read-only synthetic boot benchmark for an isolated test-farm database.
 const { spawn } = require("node:child_process");
 const { createServer } = require("node:net");
-const { resolve, sep } = require("node:path");
+const { resolve } = require("node:path");
 
-const root = process.env.TESTFARM_RUN_DIR && resolve(process.env.TESTFARM_RUN_DIR);
-const data = process.env.SIGNALS_DATA_DIR && resolve(process.env.SIGNALS_DATA_DIR);
-if (process.env.TESTFARM !== "1" || !root || !data || !data.startsWith(root + sep)) {
-  throw new Error("Boot benchmark requires a test-farm data directory");
-}
+const { farmDataDirectory } = require("./boot-health-farm-dir.cjs");
+const data = farmDataDirectory(process.env);
 
 async function freePort() {
   const server = createServer();
@@ -19,9 +16,10 @@ async function freePort() {
 
 async function main() {
   const port = await freePort();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^RTX_/i.test(key)));
   const started = performance.now();
   const child = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port)], {
-    env: { ...process.env, SIGNALS_INSTANCE: "dev", SIGNALS_SCHEDULER_ENABLED: "0", NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...env, SIGNALS_DATA_DIR: data, SIGNALS_INSTANCE: "dev", SIGNALS_SCHEDULER_ENABLED: "0", NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = new Promise(resolve => child.once("close", resolve));
@@ -42,6 +40,7 @@ async function main() {
         if (!body.bootMaintenance || ["done", "failed"].includes(body.bootMaintenance.state) && body.bootMaintenance.currentStep === null) {
           console.log(`[boot-benchmark] final_state=${body.bootMaintenance?.state ?? "legacy"}`);
           for (const line of output.split(/\r?\n/)) if (line.includes("[boot-maintenance]")) console.log(line);
+          if (body.bootMaintenance?.state === "failed") throw new Error("Boot maintenance failed");
           return;
         }
       }

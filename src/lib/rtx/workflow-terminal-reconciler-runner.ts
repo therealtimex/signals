@@ -19,12 +19,6 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
   const pass = Promise.resolve()
     .then(reconcile)
     .then(() => undefined)
-    .catch((error) => {
-      console.warn(
-        "[workflow-terminal-cleanup] Reconciliation failed:",
-        error,
-      );
-    })
     .finally(() => {
       if (activePass === pass) activePass = null;
     });
@@ -52,6 +46,7 @@ export async function runWorkflowTerminalMaintenancePass(
     releaseLostDispatches?: () => Promise<unknown>;
     releaseStaleRuns?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
+    reportSweepFailure?: boolean;
   } = {},
 ): Promise<void> {
   const [lostDispatches, staleRuns] = await Promise.allSettled([
@@ -65,6 +60,9 @@ export async function runWorkflowTerminalMaintenancePass(
     console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
   }
   await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
+  if (deps.reportSweepFailure && (lostDispatches.status === "rejected" || staleRuns.status === "rejected")) {
+    throw new Error("Startup workflow sweep failed");
+  }
 }
 
 /**
@@ -82,13 +80,15 @@ export function initWorkflowTerminalCleanupReconciler(
   const reconcile =
     options.reconcile ?? (() => runWorkflowTerminalMaintenancePass());
   intervalId = setInterval(() => {
-    void runCleanupPass(reconcile);
+    void runCleanupPass(reconcile).catch(error => {
+      console.warn("[workflow-terminal-cleanup] Reconciliation failed:", error instanceof Error ? error.name : "UnknownError");
+    });
   }, WORKFLOW_TERMINAL_CLEANUP_INTERVAL_MS);
   if (intervalId && typeof intervalId === "object" && "unref" in intervalId) {
     intervalId.unref();
   }
 
-  startupPass = runCleanupPass(reconcile);
+  startupPass = runCleanupPass(options.reconcile ?? (() => runWorkflowTerminalMaintenancePass({ reportSweepFailure: true })));
   return startupPass;
 }
 

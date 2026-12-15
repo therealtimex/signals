@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
@@ -21,9 +20,12 @@ it("refuses a data directory whose real path is outside the run", () => {
   const { root, run } = fixture();
   const link = join(run, "alias");
   symlinkSync(root, link, "dir");
-  const { farmDataDirectory } = createRequire(import.meta.url)("./boot-health-farm-dir.cjs");
-  expect(() => farmDataDirectory({ TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: link }))
-    .toThrow("requires a test-farm data directory");
+  const result = spawnSync(process.execPath, [resolve("src/test/boot-health-big-fixture.cjs")], {
+    encoding: "utf8", env: { NODE_ENV: "test", TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: link },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Boot tooling requires a test-farm data directory");
 });
 
 it.each(["done", "failed"])("isolates benchmark credentials and reports %s", state => {
@@ -38,7 +40,7 @@ it.each(["done", "failed"])("isolates benchmark credentials and reports %s", sta
   `);
   const result = spawnSync(process.execPath, [resolve("src/test/boot-health-benchmark.cjs")], {
     cwd: run, timeout: 10_000, encoding: "utf8",
-    env: { TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, RTX_APP_ID: "test", RTX_FUTURE_KEY: "test" },
+    env: { NODE_ENV: "test", TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, RTX_APP_ID: "test", RTX_FUTURE_KEY: "test" },
   });
   expect(result.error).toBeUndefined();
   expect(result.stdout).toContain("final_state=" + state);

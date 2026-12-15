@@ -1,13 +1,12 @@
 // Synthetic boot benchmark fixture. Run only in an isolated test-farm data dir.
-const { resolve, sep } = require("node:path");
+const { resolve } = require("node:path");
 const Database = require("better-sqlite3");
 
-const root = process.env.TESTFARM_RUN_DIR && resolve(process.env.TESTFARM_RUN_DIR);
-const data = process.env.SIGNALS_DATA_DIR && resolve(process.env.SIGNALS_DATA_DIR);
-if (process.env.TESTFARM !== "1" || !root || !data || !data.startsWith(root + sep)) {
-  throw new Error("Synthetic fixture requires a test-farm data directory");
-}
-const sqlite = new Database(resolve(data, "data.db"));
+const { farmDataDirectory } = require("./boot-health-farm-dir.cjs");
+const data = farmDataDirectory(process.env);
+const dbFile = resolve(data, "data.db");
+if (require("node:fs").realpathSync(dbFile) !== dbFile) throw new Error("Synthetic fixture requires a database inside its data directory");
+const sqlite = new Database(dbFile, { fileMustExist: true });
 const payload = JSON.stringify({ fixture: "x".repeat(700) });
 const addOrg = sqlite.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)");
 const addContact = sqlite.prepare("INSERT INTO contacts (id, name) VALUES (?, ?)");

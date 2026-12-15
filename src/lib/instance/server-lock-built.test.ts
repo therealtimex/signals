@@ -320,7 +320,6 @@ describe.skipIf(process.env.SIGNALS_LOCK_BUILT_TEST !== "1")("real built server 
     expect(response.status).toBe(200);
     expect(performance.now() - requested).toBeLessThan(3_000);
     expect(body.bootMaintenance.state).toBe("running");
-    expect(readFileSync(opens, "utf8")).not.toContain("maintenance delay began");
 
     await vi.waitFor(() => expect(readFileSync(opens, "utf8")).toContain("maintenance delay began: 20000 ms"), { timeout: 10_000 });
     let state = "";

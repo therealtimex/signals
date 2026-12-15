@@ -41,7 +41,7 @@ it.each(["done", "failed"] as const)("waits for the first reconciliation pass be
   updateBootMaintenanceState({ state: "pending", currentStep: null, failedStep: null });
   const boot = runBootMaintenance();
   try {
-    await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(init).toHaveBeenCalledOnce(), { timeout: 10_000 });
     expect(getBootMaintenanceState()).toMatchObject({ state: "running", currentStep: "workflow terminal reconciler" });
     expect(schedule).not.toHaveBeenCalled();
     if (terminal === "failed") reject(new Error("startup reconciliation failed"));

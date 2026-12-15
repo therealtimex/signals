@@ -104,7 +104,7 @@ const steps: Step[] = [
   } },
   { name: "workflow terminal reconciler", run: async () => {
     const { initWorkflowTerminalCleanupReconciler } = await import("@/lib/rtx/workflow-terminal-reconciler-runner");
-    void initWorkflowTerminalCleanupReconciler();
+    await initWorkflowTerminalCleanupReconciler();
   } },
   { name: "scheduler", run: async () => {
     const { initScheduler } = await import("@/lib/scheduler/runner");
