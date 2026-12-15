@@ -68,6 +68,51 @@ afterEach(() => {
   rmSync(fakeHome, { recursive: true, force: true });
 });
 
+it("retains the last maintenance state and step when a later health poll fails", async () => {
+  const dataDir = join(fakeHome, "data");
+  const health = { instance: { dataDir }, bootMaintenance: { state: "running", currentStep: "template seeds" } };
+  vi.useFakeTimers();
+  const poll = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("temporarily unavailable"));
+  try {
+    const result = integrationSetup.waitForBootMaintenance(
+      { exitCode: null, signalCode: null }, "http://127.0.0.1:31000", dataDir, health, 600,
+    );
+    const assertion = expect(result).rejects.toThrow(/last state: running, last step: template seeds/);
+    await vi.advanceTimersByTimeAsync(600);
+    await assertion;
+    expect(poll).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["own", /last state: running, last step: backfill/],
+  ["foreign", /Refusing to test against a server this run did not start/],
+] as const)("inspects a late health response from the %s server", async (owner, expected) => {
+  const dataDir = join(fakeHome, "data");
+  const initialHealth = { instance: { dataDir }, bootMaintenance: { state: "running", currentStep: "template seeds" } };
+  vi.useFakeTimers();
+  const poll = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return Response.json({
+      instance: { dataDir: owner === "own" ? dataDir : join(fakeHome, "other") },
+      bootMaintenance: { state: "running", currentStep: "backfill" },
+    });
+  });
+  try {
+    const result = integrationSetup.waitForBootMaintenance(
+      { exitCode: null, signalCode: null }, "http://127.0.0.1:31000", dataDir, initialHealth, 600,
+    );
+    const assertion = expect(result).rejects.toThrow(expected);
+    await vi.advanceTimersByTimeAsync(650);
+    await assertion;
+    expect(poll).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe("integrationDataDir", () => {
   it("refuses the .ci/signals-e2e fallback when the checkout is inside ~/.signals", () => {
     const checkout = join(fakeHome, ".signals", "checkout");

@@ -381,6 +381,8 @@ async function waitForHealthyServer(server, healthUrl, timeoutMs = 90_000) {
 }
 
 async function waitForBootMaintenance(server, healthUrl, timeoutMs = 180_000) {
+  let lastState = "unknown";
+  let lastStep = "unknown";
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (server.exitCode !== null || server.signalCode !== null) {
@@ -390,6 +392,8 @@ async function waitForBootMaintenance(server, healthUrl, timeoutMs = 180_000) {
       const response = await fetch(healthUrl, { signal: AbortSignal.timeout(5_000) });
       if (response.ok) {
         const maintenance = (await response.json()).bootMaintenance;
+        lastState = maintenance?.state ?? lastState;
+        lastStep = maintenance?.currentStep ?? lastStep;
         if (maintenance?.state === "done") return;
         if (maintenance?.state === "failed") {
           throw new Error(`Standalone boot maintenance failed at ${maintenance.failedStep ?? maintenance.currentStep ?? "unknown step"}`);
@@ -401,7 +405,7 @@ async function waitForBootMaintenance(server, healthUrl, timeoutMs = 180_000) {
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`Standalone boot maintenance did not finish within ${timeoutMs / 1_000} seconds at ${healthUrl}`);
+  throw new Error(`Standalone boot maintenance did not finish within ${timeoutMs / 1_000} seconds at ${healthUrl} (last state: ${lastState}, last step: ${lastStep})`);
 }
 
 async function stopChild(server) {

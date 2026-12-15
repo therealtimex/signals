@@ -138,25 +138,32 @@ async function waitForOwnHealth(server, baseURL, dataDir, maxMs = 120_000) {
   throw new Error(`Integration server did not become healthy at ${baseURL}`);
 }
 
-async function waitForBootMaintenance(server, baseURL, dataDir, initialHealth, maxMs = 180_000) {
+export async function waitForBootMaintenance(server, baseURL, dataDir, initialHealth, maxMs = 180_000) {
+  let lastState = "unknown";
+  let lastStep = "unknown";
   const deadline = Date.now() + maxMs;
   let health = initialHealth;
-  while (Date.now() < deadline) {
+  for (;;) {
     if (server.exitCode !== null || server.signalCode !== null) {
       throw new Error(`Integration server exited during boot maintenance (${server.exitCode ?? server.signalCode})`);
     }
     if (health) {
       assertOwnServer(health, dataDir, baseURL);
       const maintenance = health.bootMaintenance;
+      lastState = maintenance?.state ?? lastState;
+      lastStep = maintenance?.currentStep ?? lastStep;
       if (maintenance?.state === "done") return;
       if (maintenance?.state === "failed") {
         throw new Error(`Integration boot maintenance failed at ${maintenance.failedStep ?? maintenance.currentStep ?? "unknown step"}`);
       }
     }
-    await new Promise((r) => setTimeout(r, 500));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((r) => setTimeout(r, Math.min(500, remaining)));
+    if (Date.now() >= deadline) break;
     health = await readHealth(baseURL);
   }
-  throw new Error(`Integration boot maintenance did not finish within ${maxMs / 1_000} seconds at ${baseURL}`);
+  throw new Error(`Integration boot maintenance did not finish within ${maxMs / 1_000} seconds at ${baseURL} (last state: ${lastState}, last step: ${lastStep})`);
 }
 
 export default async function setup() {
