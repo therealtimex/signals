@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { externalEffectsDenied, getInstanceKind } from "@/lib/instance/instance";
 import { resolveInstanceDataDir } from "@/lib/instance/data-dir";
-import { ensureRtxBootstrap } from "@/lib/rtx/bootstrap";
+import { ensureRtxBootstrap, getRtxBootstrapState } from "@/lib/rtx/bootstrap";
+import { getBootMaintenanceState, scheduleBootMaintenance } from "@/lib/instance/boot-maintenance-state";
 import { isRtxEmbedded } from "@/lib/rtx/env";
 import { RTX_MANIFEST } from "@/lib/rtx/manifest";
 import { isSchedulerEnabled } from "@/lib/scheduler/enabled";
@@ -9,11 +10,20 @@ import { signalsPpCliHealthFields } from "@/lib/signals-pp-cli/metadata";
 
 /** Lightweight boot probe for smoke tests and Local App health checks. */
 export async function GET() {
-  const rtx = await ensureRtxBootstrap();
+  const beforeScheduling = getBootMaintenanceState();
+  // Keep RTX registration after the ordered boot steps, even if this route has
+  // a separate module instance from instrumentation. Never await the host call.
+  if ((beforeScheduling.state === "done" || beforeScheduling.state === "failed") && beforeScheduling.currentStep === null) {
+    void ensureRtxBootstrap().catch(() => {});
+  }
+  const rtx = getRtxBootstrapState();
+  scheduleBootMaintenance();
+  const maintenance = getBootMaintenanceState();
 
   return NextResponse.json({
     status: "ok",
     app: "signals",
+    bootMaintenance: maintenance,
     ...signalsPpCliHealthFields(),
     rtx: {
       mode: isRtxEmbedded() ? "embedded" : "standalone",
