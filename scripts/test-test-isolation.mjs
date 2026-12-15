@@ -307,7 +307,7 @@ fs.appendFileSync(process.env.ISOLATION_SPAWN_LOG, JSON.stringify({ cmd: process
     `#!/usr/bin/env node\n${record}
 process.getBuiltinModule("node:http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ status: "ok", instance: { dataDir: process.env.SIGNALS_DATA_DIR } }));
+  res.end(JSON.stringify({ status: "ok", instance: { dataDir: process.env.SIGNALS_DATA_DIR }, bootMaintenance: { state: "done", currentStep: null, failedStep: null } }));
 }).listen(Number(process.env.PORT), "127.0.0.1");
 process.on("SIGTERM", () => process.exit(0));\n`,
     { mode: 0o755 },
