@@ -47,6 +47,10 @@ const nextConfig = {
   },
   serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
   devIndicators: false,
+  // A request src/proxy.ts handles is cut at this size, 10 MB by default. Only requests under a
+  // SIGNALS_ALLOWED_HOSTS name or with an agent-tools token get that far with a large body, and
+  // they may upload a 512 MB video.
+  experimental: { proxyClientMaxBodySize: "600mb" },
   // Since 16.3, dev resources are refused to origins outside this list
   // (localhost is implicit). Tooling opens Signals at 127.0.0.1, where a refused
   // HMR socket leaves the page reloading itself about once a minute.

@@ -38,6 +38,18 @@ export SIGNALS_AGENT_TOOL_TOKEN="your-secret-token"
 
 Then pass `Authorization: Bearer your-secret-token` on each request.
 
+Requests another website makes through the user's browser are refused on every Signals route, agent
+tools included, with `403` and a `code`:
+
+- `CROSS_SITE_REQUEST`: a `POST`, `PUT`, `PATCH` or `DELETE` whose `Origin` isn't Signals itself.
+  Agents, scripts and the CLI don't send `Origin`, so they are unaffected.
+- `HOST_NOT_ALLOWED`: the `Host` isn't `localhost`, `127.0.0.1`, `[::1]` or a name ending in
+  `.localhost`. To open Signals under another hostname, such as behind a reverse proxy, list it in
+  `SIGNALS_ALLOWED_HOSTS` (comma-separated). Signals has no login, so do that only where everyone who
+  can reach that hostname may have full access. `/api/agent-tools` isn't subject to this check: it
+  asks other hosts for the bearer token above. Nor is `/api/webhooks/trigger` once
+  `SIGNALS_WEBHOOK_SECRET` (or `REALTIMEX_WEBHOOK_SECRET`) is set, because it then checks a signature.
+
 ## Available tools (v1)
 
 | Tool | Category | Description |
