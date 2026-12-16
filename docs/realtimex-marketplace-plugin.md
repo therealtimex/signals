@@ -103,6 +103,8 @@ Each target archive is a production-runtime allowlist: compiled Next.js output, 
 
 Pull requests do not package or publish Marketplace artifacts; only runtime-touching pull requests build and boot them, through `native-runtime-smoke.yml`. Publishable `main` and tag releases build and smoke-test `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`, `win32-x64`, and `win32-arm64`, then merge their target manifests. This target set maps 1:1 to the host packages published by `realtimex-sdk`. The marketplace selects exactly one artifact using `${process.platform}-${process.arch}`.
 
+A release also publishes `@realtimex/signals-pp-cli`, the CLI agents run, to npm, unless `src/lib/signals-pp-cli/npm-release.json` pins a version. With a pin, the release publishes nothing to npm and needs no npm token, `/api/health` tells agents to run the pinned version, and the release stops if npm no longer has all of it. To publish again, set `pinnedVersion` to `null` and add the `NPM_TOKEN` secret.
+
 Release pushes require these repository settings:
 
 - Secret `SIGNALS_RELEASE_SIGNING_PRIVATE_KEY_B64`: base64-encoded Ed25519 PKCS#8 PEM private key.
