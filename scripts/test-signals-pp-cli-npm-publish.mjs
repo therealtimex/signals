@@ -9,13 +9,23 @@
  * the registry is skipped, and nothing else is.
  */
 import assert from "node:assert/strict";
-import { publishedVersionExists } from "./publish-signals-pp-cli-npm.mjs";
+import { assertPinnedVersionAvailable, publishedVersionExists } from "./publish-signals-pp-cli-npm.mjs";
 
 function runner(stdout, status = 0) {
   return () => ({ status, stdout });
 }
 
-function main() {
+/** A registry that holds these packages; the launcher names two platform packages. */
+function registry(...names) {
+  return async (url) => {
+    const name = names.find((entry) => url === `https://registry.npmjs.org/${entry}/0.2.8`);
+    if (!name) return { ok: false, status: 404 };
+    const optionalDependencies = name.endsWith("-cli") ? { "@x/cli-a": "0.2.8", "@x/cli-b": "0.2.8" } : undefined;
+    return { ok: true, status: 200, json: async () => ({ optionalDependencies }) };
+  };
+}
+
+async function main() {
   assert.equal(
     publishedVersionExists("@realtimex/signals-pp-cli", "0.2.8", runner("0.2.8\n")),
     true,
@@ -50,7 +60,21 @@ function main() {
     "surrounding whitespace from npm view is tolerated",
   );
 
+  const launcher = "@realtimex/signals-pp-cli";
+  assert.deepEqual(
+    await assertPinnedVersionAvailable("0.2.8", registry(launcher, "@x/cli-a", "@x/cli-b")),
+    ["@x/cli-a", "@x/cli-b"],
+    "a pinned version is usable when the launcher and every platform package are on npm",
+  );
+  await assert.rejects(
+    assertPinnedVersionAvailable("0.2.8", registry(launcher, "@x/cli-a")),
+    /@x\/cli-b@0\.2\.8 is not available/,
+    "a pinned version missing one platform package stops the release",
+  );
+  await assert.rejects(assertPinnedVersionAvailable("0.2.8", registry()), /signals-pp-cli@0\.2\.8 is not available/);
+
   console.log("ok: signals-pp-cli npm publish skips only exact already-published versions");
+  console.log("ok: a pinned version must be fully available on npm");
 }
 
-main();
+await main();
