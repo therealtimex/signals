@@ -89,6 +89,7 @@ describe("request guard on the running server", () => {
         body: JSON.stringify({ tool: "query_contacts", input: { name } }),
       });
       expect(tool.status).toBe(200);
+      expect(tool.text).toContain((JSON.parse(created.text) as { id: string }).id);
     } finally {
       // The smoke tests that follow expect an empty CRM.
       await deleteContactsNamed(name);
@@ -131,7 +132,8 @@ describe("request guard on the running server", () => {
     });
     expect(reply.status).toBe(201);
     const asset = JSON.parse(reply.text) as { id: string; fileSize: number };
+    const removed = await send(`/api/media/${asset.id}`, { method: "DELETE" });
     expect(asset.fileSize).toBe(size);
-    expect((await send(`/api/media/${asset.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(removed.status).toBe(200);
   });
 });

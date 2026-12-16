@@ -101,10 +101,12 @@ export function checkRequest(
 
   const origin = headers.get("origin");
   const fetchSite = headers.get("sec-fetch-site");
+  // The browser's own verdict counts even when the hosts match: it also compares the scheme, so an
+  // http:// page isn't taken for an https:// Signals on the same hostname.
   const crossSite =
-    origin !== null
-      ? !isOwnOrigin(origin, headers)
-      : fetchSite === "cross-site" || fetchSite === "same-site";
+    fetchSite === "cross-site" ||
+    fetchSite === "same-site" ||
+    (origin !== null && !isOwnOrigin(origin, headers));
   if (!crossSite) return null;
 
   return {

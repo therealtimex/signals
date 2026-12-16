@@ -114,6 +114,13 @@ describe("checkRequest: cross-site writes", () => {
     expect(check({ ...LOCAL, "sec-fetch-site": "none" })).toBeNull();
   });
 
+  it("refuses an http page on the hostname of an https Signals", () => {
+    const env = { SIGNALS_ALLOWED_HOSTS: "signals.example.com" };
+    const headers = { host: "signals.example.com", origin: "http://signals.example.com" };
+    expect(check({ ...headers, "sec-fetch-site": "cross-site" }, { env })).toBe("CROSS_SITE_REQUEST");
+    expect(check({ ...headers, "sec-fetch-site": "same-origin" }, { env })).toBeNull();
+  });
+
   it("covers the agent-tools routes, which trust a localhost Host on their own", () => {
     expect(
       check({ ...LOCAL, origin: "https://evil.example" }, { pathname: "/api/agent-tools/invoke" }),

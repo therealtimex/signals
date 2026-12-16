@@ -47,9 +47,9 @@ const nextConfig = {
   },
   serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
   devIndicators: false,
-  // A request src/proxy.ts handles is cut at this size, 10 MB by default. Only requests under a
-  // SIGNALS_ALLOWED_HOSTS name or with an agent-tools token get that far with a large body, and
-  // they may upload a 512 MB video.
+  // A request src/proxy.ts handles is buffered and cut at this size, 10 MB by default. Under a
+  // SIGNALS_ALLOWED_HOSTS name that includes uploads, which may be a 512 MB video. Refused requests
+  // are buffered up to this size too, as /api/media already does with any upload it parses.
   experimental: { proxyClientMaxBodySize: "600mb" },
   // Since 16.3, dev resources are refused to origins outside this list
   // (localhost is implicit). Tooling opens Signals at 127.0.0.1, where a refused
