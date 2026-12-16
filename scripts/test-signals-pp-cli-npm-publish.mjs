@@ -72,6 +72,11 @@ async function main() {
     "a pinned version missing one platform package stops the release",
   );
   await assert.rejects(assertPinnedVersionAvailable("0.2.8", registry()), /signals-pp-cli@0\.2\.8 is not available/);
+  await assert.rejects(
+    assertPinnedVersionAvailable("0.2.8", async () => ({ ok: true, status: 200, json: async () => ({}) })),
+    /names no platform packages/,
+    "a pinned launcher that installs no binary stops the release",
+  );
 
   console.log("ok: signals-pp-cli npm publish skips only exact already-published versions");
   console.log("ok: a pinned version must be fully available on npm");

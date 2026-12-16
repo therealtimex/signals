@@ -9,7 +9,7 @@ export const SIGNALS_PP_CLI_PACKAGE = "@realtimex/signals-pp-cli";
  * npm-release.json names an earlier one: releases then publish nothing to npm
  * (scripts/publish-signals-pp-cli-npm.mjs). Set it back to null to resume.
  */
-export const SIGNALS_PP_CLI_VERSION: string = npmRelease.pinnedVersion ?? packageMetadata.version;
+export const SIGNALS_PP_CLI_VERSION: string = npmRelease.pinnedVersion || packageMetadata.version;
 
 export function signalsPpCliHealthFields() {
   return {
