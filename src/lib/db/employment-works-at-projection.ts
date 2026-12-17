@@ -100,6 +100,7 @@ export function projectWorksAtFromEmployments(
       properties: JSON.stringify(properties),
       scope,
       source,
+      backfill: source.startsWith("backfill:"),
     });
   }
 }

@@ -28,8 +28,8 @@ const steps: Step[] = [
     if (result.demoted) console.log("[instrumentation] Channel primary repair applied:", result);
   } },
   { name: "employments", run: async () => {
-    const { backfillEmployments } = await import("@/lib/db/backfills/employments");
-    const result = backfillEmployments();
+    const { backfillEmploymentsAtBoot } = await import("@/lib/db/backfills/employments");
+    const result = await backfillEmploymentsAtBoot();
     if (result.inserted) console.log("[instrumentation] Employment backfill applied:", result);
   } },
   { name: "media attachments", run: async () => {
@@ -62,8 +62,8 @@ const steps: Step[] = [
     if (result.migrated) console.log(`[instrumentation] Lifted identity stats for ${result.migrated} identities`);
   } },
   { name: "graph backfills", run: async () => {
-    const { runGraphBackfills } = await import("@/lib/db/backfills");
-    const result = runGraphBackfills();
+    const { runGraphBackfillsAtBoot } = await import("@/lib/db/backfills");
+    const result = await runGraphBackfillsAtBoot();
     const total = result.orgs.inserted + result.worksAt.upserted + result.interactions.inserted + result.engagedWith.upserted + result.niches.nichesCreated + result.niches.edgesUpserted + result.interactionParity.updated;
     if (total) console.log("[instrumentation] Graph backfills applied:", result);
   } },

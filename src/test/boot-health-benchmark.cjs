@@ -29,26 +29,37 @@ async function main() {
   });
   const exited = new Promise(resolve => child.once("close", resolve));
   let output = "";
+  let maxMaintenanceRequestMs = 0;
+  let maintenanceRequests = 0;
+  let maintenanceTimeouts = 0;
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { output += chunk; });
   try {
     let first = false;
     while (performance.now() - started < 300_000) {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error(`server exited: ${output}`);
+      const requestStarted = performance.now();
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) }).catch(() => null);
+      const requestMs = performance.now() - requestStarted;
       if (response?.ok) {
         const body = await response.json();
+        if (body.bootMaintenance?.state === "running") {
+          maintenanceRequests++;
+          maxMaintenanceRequestMs = Math.max(maxMaintenanceRequestMs, requestMs);
+        }
         if (!first) {
           first = true;
           console.log(`[boot-benchmark] first_health_ms=${Math.round(performance.now() - started)} state=${body.bootMaintenance?.state ?? "legacy"}`);
         }
         if (!body.bootMaintenance || ["done", "failed"].includes(body.bootMaintenance.state) && body.bootMaintenance.currentStep === null) {
           console.log(`[boot-benchmark] final_state=${body.bootMaintenance?.state ?? "legacy"}`);
+          console.log(`[boot-benchmark] maintenance_requests=${maintenanceRequests} max_request_ms=${Math.round(maxMaintenanceRequestMs)} timeouts=${maintenanceTimeouts}`);
           for (const line of output.split(/\r?\n/)) if (line.includes("[boot-maintenance]")) console.log(line);
           if (body.bootMaintenance?.state === "failed") throw new Error("Boot maintenance failed");
           return;
         }
       }
+      if (!response && first) maintenanceTimeouts++;
       await new Promise(resolve => setTimeout(resolve, 250));
     }
     throw new Error(`boot benchmark timed out: ${output}`);

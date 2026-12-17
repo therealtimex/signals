@@ -59,6 +59,33 @@ export function backfillOrgs(): { inserted: number } {
   return { inserted };
 }
 
+export async function backfillOrgsAtBoot(): Promise<{ inserted: number }> {
+  const column = sqlite.prepare("PRAGMA table_info(contacts)").all() as { name: string }[];
+  if (!column.some(row => row.name === "company")) return { inserted: 0 };
+  const lookup = buildOrgLookupByName();
+  const batch = sqlite.prepare(`SELECT DISTINCT company FROM contacts
+    WHERE company > ? AND trim(company) != '' ORDER BY company LIMIT 25`);
+  let cursor = "";
+  let inserted = 0;
+  for (;;) {
+    const rows = batch.all(cursor) as { company: string }[];
+    if (!rows.length) break;
+    for (const row of rows) {
+      cursor = row.company;
+      const displayName = normalizeOrgName(row.company);
+      if (!displayName) continue;
+      const key = orgDedupeKey(displayName);
+      if (lookup.has(key)) continue;
+      const id = nanoid();
+      db.insert(orgs).values({ id, name: displayName, source: SOURCE, scope: "shared" }).run();
+      lookup.set(key, { id, name: displayName });
+      inserted++;
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return { inserted };
+}
+
 export function findOrgIdForCompany(
   company: string,
   lookup?: Map<string, { id: string; name: string }>,

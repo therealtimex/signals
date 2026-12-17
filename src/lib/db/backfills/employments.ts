@@ -92,6 +92,32 @@ export function backfillEmployments(): { inserted: number; skipped: number } {
   return backfillEmploymentsWithDb(db, defaultSqlite);
 }
 
+export async function backfillEmploymentsAtBoot(): Promise<{ inserted: number; skipped: number }> {
+  if (!contactsHasCompanyColumn(defaultSqlite)) return { inserted: 0, skipped: 0 };
+  const batch = defaultSqlite.prepare(`SELECT id, company, title FROM contacts
+    WHERE id > ? AND company IS NOT NULL ORDER BY id LIMIT 25`);
+  let cursor = "";
+  let inserted = 0;
+  let skipped = 0;
+  for (;;) {
+    const rows = batch.all(cursor) as ScalarRow[];
+    if (!rows.length) break;
+    for (const row of rows) {
+      cursor = row.id;
+      const company = row.company?.trim() ?? "";
+      if (!company) { skipped++; continue; }
+      const preferredOrgId = getContactWorksAtOrgId(row.id);
+      const orgId = preferredOrgId ?? ensureOrgByName(company, SOURCE).id;
+      if (findEmploymentByNaturalKey(row.id, orgId, row.title, null)) { skipped++; continue; }
+      ensureContactEmployment({ contactId: row.id, orgId, title: row.title ?? null,
+        isCurrent: true, source: SOURCE });
+      inserted++;
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return { inserted, skipped };
+}
+
 export function countContactsWithScalarCompany(): number {
   if (!contactsHasCompanyColumn(defaultSqlite)) return 0;
   return readScalarRows(defaultSqlite).filter((row) => row.company?.trim()).length;

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { nanoid } from "nanoid";
 import { eq } from "drizzle-orm";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
-import { runGraphBackfills } from "@/lib/db/backfills";
+import { runGraphBackfills, runGraphBackfillsAtBoot } from "@/lib/db/backfills";
 import { backfillOrgs } from "@/lib/db/backfills/orgs";
 import { backfillWorksAt } from "@/lib/db/backfills/works-at";
 import { backfillEngagedWithEdges } from "@/lib/db/backfills/engaged-with";
@@ -139,6 +139,20 @@ describe("graph backfills", () => {
     runGraphBackfills();
     expect((sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count - changes).toBe(0);
     expect(db.select().from(graphEdges).all()).toEqual(before);
+  });
+
+  it("preserves an existing source and restores a missing edge at boot", async () => {
+    createContact({ name: "Boot", company: "Boot Inc", platform: "x", platformUserId: "boot-1" });
+    const edge = db.select().from(graphEdges).get()!;
+    db.update(graphEdges).set({ source: "manual" }).where(eq(graphEdges.id, edge.id)).run();
+    await runGraphBackfillsAtBoot();
+    expect(db.select().from(graphEdges).get()?.source).toBe("manual");
+    const changes = (sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count;
+    await runGraphBackfillsAtBoot();
+    expect((sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count - changes).toBe(0);
+    db.delete(graphEdges).where(eq(graphEdges.id, edge.id)).run();
+    await runGraphBackfillsAtBoot();
+    expect(db.select().from(graphEdges).all()).toHaveLength(1);
   });
 
   it("does not aggregate local_only interactions into shared engaged_with edges", () => {

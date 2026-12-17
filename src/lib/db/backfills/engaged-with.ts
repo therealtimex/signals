@@ -1,5 +1,5 @@
 import { and, eq, isNotNull } from "drizzle-orm";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { interactions } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 
@@ -49,9 +49,34 @@ export function backfillEngagedWithEdges(): { upserted: number } {
       properties: JSON.stringify({ count, engagement_type: "aggregated" }),
       scope: "shared",
       source: SOURCE,
+      backfill: true,
     });
     upserted++;
   }
 
+  return { upserted };
+}
+
+export async function backfillEngagedWithEdgesAtBoot(): Promise<{ upserted: number }> {
+  const batch = sqlite.prepare(`SELECT contact_id AS contactId, content_item_id AS contentItemId, count(*) AS count
+    FROM interactions WHERE content_item_id IS NOT NULL AND contact_id IS NOT NULL AND scope = 'shared'
+    AND (contact_id > ? OR (contact_id = ? AND content_item_id > ?))
+    GROUP BY contact_id, content_item_id ORDER BY contact_id, content_item_id LIMIT 25`);
+  let contact = "";
+  let content = "";
+  let upserted = 0;
+  for (;;) {
+    const rows = batch.all(contact, contact, content) as { contactId: string; contentItemId: string; count: number }[];
+    if (!rows.length) break;
+    for (const row of rows) {
+      upsertGraphEdge({ srcType: "contact", srcId: row.contactId, dstType: "content", dstId: row.contentItemId,
+        edgeType: "engaged_with", properties: JSON.stringify({ count: row.count, engagement_type: "aggregated" }),
+        scope: "shared", source: SOURCE, backfill: true });
+      contact = row.contactId;
+      content = row.contentItemId;
+      upserted++;
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
   return { upserted };
 }
