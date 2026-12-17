@@ -7,7 +7,7 @@ import { backfillOrgs } from "@/lib/db/backfills/orgs";
 import { backfillWorksAt } from "@/lib/db/backfills/works-at";
 import { backfillEngagedWithEdges } from "@/lib/db/backfills/engaged-with";
 import { backfillInteractions } from "@/lib/db/backfills/interactions";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import {
   contentItems,
   contentPosts,
@@ -129,6 +129,16 @@ describe("graph backfills", () => {
     expect(second.orgs.inserted).toBe(0);
     expect(db.select().from(orgs).all()).toHaveLength(1);
     expect(db.select().from(graphEdges).all()).toHaveLength(1);
+  });
+
+  it("does not rewrite unchanged works_at edges on the second start", () => {
+    createContact({ name: "Repeat", company: "Repeat Inc", platform: "x", platformUserId: "r2" });
+    runGraphBackfills();
+    const before = db.select().from(graphEdges).all();
+    const changes = (sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count;
+    runGraphBackfills();
+    expect((sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count - changes).toBe(0);
+    expect(db.select().from(graphEdges).all()).toEqual(before);
   });
 
   it("does not aggregate local_only interactions into shared engaged_with edges", () => {
