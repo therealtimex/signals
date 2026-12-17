@@ -245,13 +245,15 @@ function syncEdgeNearBirth(
   return null;
 }
 
-function applyContactRule(
+function* applyContactRule(
   ruleId: string,
   matcher: (contact: Contact) => BirthWrite | null,
   byRule: Record<string, number>,
-): void {
+): Generator<void> {
   let applied = 0;
+  let scanned = 0;
   for (const contact of contactsMissingProvenance()) {
+    if (++scanned % 25 === 0) yield;
     const birth = matcher(contact);
     if (!birth) continue;
     stampContact(contact.id, birth);
@@ -262,13 +264,15 @@ function applyContactRule(
   }
 }
 
-function applyOrgRule(
+function* applyOrgRule(
   ruleId: string,
   matcher: (org: Org) => BirthWrite | null,
   byRule: Record<string, number>,
-): void {
+): Generator<void> {
   let applied = 0;
+  let scanned = 0;
   for (const org of orgsMissingProvenance()) {
+    if (++scanned % 25 === 0) yield;
     const birth = matcher(org);
     if (!birth) continue;
     stampOrg(org.id, birth);
@@ -280,12 +284,12 @@ function applyOrgRule(
 }
 
 /** Idempotent backfill for contact/org birth provenance (rules C1–C8, O1–O5). */
-export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
+function* creationProvenanceBatches(): Generator<void, CreationProvenanceBackfillResult> {
   const byRule: Record<string, number> = {};
   const initialContactSkips = contactsMissingProvenance().length;
   const initialOrgSkips = orgsMissingProvenance().length;
 
-  applyContactRule("C1", (contact) => {
+  yield* applyContactRule("C1", (contact) => {
     const step = db
       .select({
         workflowRunId: workflowSteps.workflowRunId,
@@ -313,7 +317,7 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     );
   }, byRule);
 
-  applyContactRule("C2", (contact) => {
+  yield* applyContactRule("C2", (contact) => {
     const identity = db
       .select({ id: contactIdentities.id })
       .from(contactIdentities)
@@ -332,7 +336,7 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     );
   }, byRule);
 
-  applyContactRule("C3", (contact) => {
+  yield* applyContactRule("C3", (contact) => {
     if (!hasArchiveImportEdge(contact.id)) return null;
     return birthFromTag(
       "import:x_archive",
@@ -340,7 +344,7 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     );
   }, byRule);
 
-  applyContactRule("C4", (contact) => {
+  yield* applyContactRule("C4", (contact) => {
     const linkedInIdentity = db
       .select({ id: contactIdentities.id })
       .from(contactIdentities)
@@ -360,7 +364,7 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     );
   }, byRule);
 
-  applyContactRule("C5", (contact) => {
+  yield* applyContactRule("C5", (contact) => {
     if (!childSourceNearBirth(contact.id, contact.createdAt, "import:gmail_takeout")) {
       return null;
     }
@@ -370,13 +374,13 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     );
   }, byRule);
 
-  applyContactRule("C6", (contact) => {
+  yield* applyContactRule("C6", (contact) => {
     const earliest = earliestChildSourceNearBirth(contact.id, contact.createdAt);
     if (earliest !== "agent:create_contact") return null;
     return birthFromTag("agent:create_contact");
   }, byRule);
 
-  applyContactRule("C7", (contact) => {
+  yield* applyContactRule("C7", (contact) => {
     const sources: CreationTag[] = ["sync:gmail_contacts", "sync:himalaya_correspondents"];
     for (const tag of sources) {
       if (childSourceNearBirth(contact.id, contact.createdAt, tag)) {
@@ -386,24 +390,24 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
     return null;
   }, byRule);
 
-  applyContactRule("C8", (contact) => syncEdgeNearBirth(contact.id, contact.createdAt), byRule);
+  yield* applyContactRule("C8", (contact) => syncEdgeNearBirth(contact.id, contact.createdAt), byRule);
 
-  applyOrgRule("O1", (org) => {
+  yield* applyOrgRule("O1", (org) => {
     if (!org.source || !isCreationTag(org.source)) return null;
     return birthFromTag(org.source);
   }, byRule);
 
-  applyOrgRule("O2", (org) => {
+  yield* applyOrgRule("O2", (org) => {
     if (org.source !== "ui") return null;
     return birthFromTag("manual:create_org");
   }, byRule);
 
-  applyOrgRule("O3", (org) => {
+  yield* applyOrgRule("O3", (org) => {
     if (org.source !== "agent") return null;
     return birthFromTag("agent:create_contact");
   }, byRule);
 
-  applyOrgRule("O4", (org) => {
+  yield* applyOrgRule("O4", (org) => {
     if (org.source !== "email_domain") return null;
     return birthFromTag("sync:himalaya_correspondents");
   }, byRule);
@@ -421,6 +425,23 @@ export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
   }
 
   return { byRule, skipped };
+}
+
+export function backfillCreationProvenance(): CreationProvenanceBackfillResult {
+  const batches = creationProvenanceBatches();
+  for (;;) {
+    const next = batches.next();
+    if (next.done) return next.value;
+  }
+}
+
+export async function backfillCreationProvenanceAtBoot(): Promise<CreationProvenanceBackfillResult> {
+  const batches = creationProvenanceBatches();
+  for (;;) {
+    const next = batches.next();
+    if (next.done) return next.value;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
 }
 
 export { CREATION_TAGS };

@@ -8,6 +8,7 @@ import {
   deleteEdgesTouchingContact,
   repairGraphIntegrity,
   runGraphIntegrityJob,
+  runGraphIntegrityJobAtBoot,
 } from "@/lib/db/graph-integrity";
 import { db } from "@/lib/db/client";
 import { contacts, embeddings, graphEdges, niches } from "@/lib/db/schema";
@@ -34,6 +35,14 @@ describe("graph integrity", () => {
     const report = auditGraphIntegrity();
     expect(report.issueCount).toBe(1);
     expect(report.issues[0]?.reason).toBe("missing_endpoint");
+  });
+
+  it("repairs missing endpoints in the yielding boot audit", async () => {
+    db.insert(graphEdges).values({ id: "boot-orphan", srcType: "contact", srcId: "missing",
+      dstType: "org", dstId: "missing", edgeType: "works_at", scope: "shared" }).run();
+    const result = await runGraphIntegrityJobAtBoot();
+    expect(result.repairedCount).toBe(1);
+    expect(db.select().from(graphEdges).all()).toHaveLength(0);
   });
 
   it("repairs orphaned and archived-contact edges", () => {

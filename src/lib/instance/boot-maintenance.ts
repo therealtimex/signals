@@ -68,8 +68,8 @@ const steps: Step[] = [
     if (total) console.log("[instrumentation] Graph backfills applied:", result);
   } },
   { name: "creation provenance", run: async () => {
-    const { backfillCreationProvenance } = await import("@/lib/db/backfills/creation-provenance");
-    const result = backfillCreationProvenance();
+    const { backfillCreationProvenanceAtBoot } = await import("@/lib/db/backfills/creation-provenance");
+    const result = await backfillCreationProvenanceAtBoot();
     if (Object.values(result.byRule).some(n => n > 0)) console.log("[instrumentation] Creation provenance backfill applied:", result);
   } },
   { name: "organization domains", run: async () => {
@@ -78,8 +78,8 @@ const steps: Step[] = [
     if (result.inserted) console.log("[instrumentation] Company domain backfill applied:", result);
   } },
   { name: "graph integrity", run: async () => {
-    const { runGraphIntegrityJob } = await import("@/lib/db/graph-integrity");
-    const result = runGraphIntegrityJob({ repair: true });
+    const { runGraphIntegrityJobAtBoot } = await import("@/lib/db/graph-integrity");
+    const result = await runGraphIntegrityJobAtBoot();
     if (result.repairedCount) console.log(`[instrumentation] Graph integrity repaired ${result.repairedCount} edge(s)`);
   } },
   { name: "media integrity", run: async () => {

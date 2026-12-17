@@ -1,4 +1,4 @@
-import { and, eq, or } from "drizzle-orm";
+import { and, asc, eq, gt, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contactIdentities, contacts, embeddings, graphEdges, niches, orgIdentities } from "@/lib/db/schema";
 import { nodeExists } from "@/lib/db/queries/graph";
@@ -225,6 +225,57 @@ export function runGraphIntegrityJob(opts?: { repair?: boolean }): GraphIntegrit
     return audit;
   }
   return repairGraphIntegrity(audit);
+}
+
+/** Boot audit yields after each bounded page so health requests can run during large scans. */
+export async function runGraphIntegrityJobAtBoot(): Promise<GraphIntegrityReport> {
+  const issues: GraphIntegrityIssue[] = [];
+  const embeddingIssues: EmbeddingIntegrityIssue[] = [];
+  let totalEdges = 0;
+  let totalEmbeddings = 0;
+  let edgeCursor = "";
+  for (;;) {
+    const rows = db.select().from(graphEdges).where(gt(graphEdges.id, edgeCursor))
+      .orderBy(asc(graphEdges.id)).limit(25).all();
+    if (!rows.length) break;
+    for (const edge of rows) {
+      const srcIssue = endpointIssue(edge, "src");
+      const dstIssue = endpointIssue(edge, "dst");
+      if (srcIssue) issues.push(srcIssue);
+      if (dstIssue) issues.push(dstIssue);
+      edgeCursor = edge.id;
+      totalEdges++;
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  let embeddingCursor = "";
+  for (;;) {
+    const rows = db.select().from(embeddings).where(gt(embeddings.id, embeddingCursor))
+      .orderBy(asc(embeddings.id)).limit(25).all();
+    if (!rows.length) break;
+    for (const row of rows) {
+      const nodeType = row.nodeType as GraphNodeType;
+      if (!nodeExists(nodeType, row.nodeId)) embeddingIssues.push({ embeddingId: row.id,
+        nodeType, nodeId: row.nodeId, kind: row.kind, reason: "missing_endpoint" });
+      embeddingCursor = row.id;
+      totalEmbeddings++;
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  const duplicatePlatformAccounts = auditDuplicatePlatformAccounts();
+  const edgeIds = [...new Set(issues.map(issue => issue.edgeId))];
+  const embeddingIds = [...new Set(embeddingIssues.map(issue => issue.embeddingId))];
+  for (let i = 0; i < edgeIds.length; i += 25) {
+    for (const id of edgeIds.slice(i, i + 25)) db.delete(graphEdges).where(eq(graphEdges.id, id)).run();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  for (let i = 0; i < embeddingIds.length; i += 25) {
+    for (const id of embeddingIds.slice(i, i + 25)) db.delete(embeddings).where(eq(embeddings.id, id)).run();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return { scannedAt: Math.floor(Date.now() / 1000), totalEdges, totalEmbeddings,
+    issueCount: edgeIds.length + embeddingIds.length + duplicatePlatformAccounts.length,
+    repairedCount: edgeIds.length + embeddingIds.length, issues, embeddingIssues, duplicatePlatformAccounts };
 }
 
 /** Summary for analytics / Sync Health dashboard. */
