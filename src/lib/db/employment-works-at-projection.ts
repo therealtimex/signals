@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db/client";
-import { graphEdges } from "@/lib/db/schema";
+import { db, sqlite } from "@/lib/db/client";
+import { contactEmployments, graphEdges } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
   isSharedEmployment,
@@ -102,6 +102,49 @@ export function projectWorksAtFromEmployments(
       source,
       backfill: source.startsWith("backfill:"),
     });
+  }
+}
+
+/** Boot reconciliation for contacts with many stints or edges; each page commits before yielding. */
+export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, source: string): Promise<void> {
+  const edgePage = sqlite.prepare(`SELECT id, dst_id AS orgId FROM graph_edges
+    WHERE src_type = 'contact' AND src_id = ? AND edge_type = 'works_at' AND id > ?
+    ORDER BY id LIMIT 25`);
+  const hasEmployment = sqlite.prepare(`SELECT 1 FROM contact_employments
+    WHERE contact_id = ? AND org_id = ? LIMIT 1`);
+  let edgeCursor = "";
+  for (;;) {
+    const rows = edgePage.all(contactId, edgeCursor) as { id: string; orgId: string }[];
+    if (!rows.length) break;
+    sqlite.transaction(() => {
+      for (const row of rows) {
+        if (!hasEmployment.get(contactId, row.orgId)) {
+          db.delete(graphEdges).where(eq(graphEdges.id, row.id)).run();
+        }
+        edgeCursor = row.id;
+      }
+    })();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  const orgPage = sqlite.prepare(`SELECT DISTINCT org_id AS orgId FROM contact_employments
+    WHERE contact_id = ? AND org_id > ? ORDER BY org_id LIMIT 25`);
+  let orgCursor = "";
+  for (;;) {
+    const rows = orgPage.all(contactId, orgCursor) as { orgId: string }[];
+    if (!rows.length) break;
+    sqlite.transaction(() => {
+      for (const row of rows) {
+        const allStints = db.select().from(contactEmployments)
+          .where(and(eq(contactEmployments.contactId, contactId), eq(contactEmployments.orgId, row.orgId))).all();
+        if (!allStints.length) continue;
+        const scope = resolveEdgeScope(allStints);
+        const properties = aggregateOrgEdgeProperties(stintsForEdgeScope(allStints, scope));
+        upsertGraphEdge({ srcType: "contact", srcId: contactId, dstType: "org", dstId: row.orgId,
+          edgeType: "works_at", properties: JSON.stringify(properties), scope, source, backfill: true });
+        orgCursor = row.orgId;
+      }
+    })();
+    await new Promise<void>(resolve => setImmediate(resolve));
   }
 }
 

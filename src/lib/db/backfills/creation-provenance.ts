@@ -33,12 +33,14 @@ export type CreationProvenanceBackfillResult = {
   skipped: number;
 };
 
-function contactsMissingProvenance(): Contact[] {
-  return db.select().from(contacts).where(isNull(contacts.createdSource)).all();
+function contactsMissingProvenance(): number {
+  return db.select({ count: sql<number>`count(*)` }).from(contacts)
+    .where(isNull(contacts.createdSource)).get()?.count ?? 0;
 }
 
-function orgsMissingProvenance(): Org[] {
-  return db.select().from(orgs).where(isNull(orgs.createdSource)).all();
+function orgsMissingProvenance(): number {
+  return db.select({ count: sql<number>`count(*)` }).from(orgs)
+    .where(isNull(orgs.createdSource)).get()?.count ?? 0;
 }
 
 function stampContact(contactId: string, birth: BirthWrite): void {
@@ -302,8 +304,8 @@ function* applyOrgRule(
 /** Idempotent backfill for contact/org birth provenance (rules C1–C8, O1–O5). */
 function* creationProvenanceBatches(): Generator<void, CreationProvenanceBackfillResult> {
   const byRule: Record<string, number> = {};
-  const initialContactSkips = contactsMissingProvenance().length;
-  const initialOrgSkips = orgsMissingProvenance().length;
+  const initialContactSkips = contactsMissingProvenance();
+  const initialOrgSkips = orgsMissingProvenance();
 
   yield* applyContactRule("C1", (contact) => {
     const step = db
@@ -428,8 +430,8 @@ function* creationProvenanceBatches(): Generator<void, CreationProvenanceBackfil
     return birthFromTag("sync:himalaya_correspondents");
   }, byRule);
 
-  const remainingContacts = contactsMissingProvenance().length;
-  const remainingOrgs = orgsMissingProvenance().length;
+  const remainingContacts = contactsMissingProvenance();
+  const remainingOrgs = orgsMissingProvenance();
   const skipped = remainingContacts + remainingOrgs;
 
   if (Object.keys(byRule).length > 0 || skipped > 0) {
