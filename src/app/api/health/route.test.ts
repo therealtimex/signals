@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/health/route";
 import { getRtxBootstrapState, resetRtxBootstrapState } from "@/lib/rtx/bootstrap";
@@ -91,6 +93,35 @@ describe("GET /api/health instance block (ADR-541-5)", () => {
     const body = await (await GET()).json();
 
     expect(body.instance).toMatchObject({ kind: "dev", externalEffects: "denied", scheduler: "disabled" });
+  });
+
+  it("names the bundled CLI only to a caller that addressed this computer", async () => {
+    const root = mkdtempSync(join(tmpdir(), "signals-health-cli-"));
+    try {
+      const target = `${process.platform}-${process.arch}`;
+      const name = process.platform === "win32" ? "signals-pp-cli.exe" : "signals-pp-cli";
+      const binary = join(root, "tools", "signals-pp-cli", "bin", target, name);
+      mkdirSync(join(root, "tools", "signals-pp-cli", "bin", target), { recursive: true });
+      writeFileSync(binary, "");
+      chmodSync(binary, 0o755);
+      vi.stubEnv("SIGNALS_RUNTIME_ROOT", root);
+      const ask = async (host?: string) => {
+        const headers = host === undefined ? undefined : { host };
+        return (await (await GET(new Request("http://127.0.0.1:3010/api/health", { headers }))).json()).cliBinary;
+      };
+
+      for (const host of ["127.0.0.1:3010", "localhost:3010", "[::1]:3010", "signals.localhost:3010"]) {
+        expect(await ask(host), host).toEqual({ path: binary, version: expect.stringMatching(/^\d+\.\d+\.\d+/) });
+      }
+      // A SIGNALS_ALLOWED_HOSTS name or LAN address reaches the route, but can't run a file here.
+      vi.stubEnv("SIGNALS_ALLOWED_HOSTS", "signals.lan,192.168.1.20");
+      for (const host of ["signals.lan", "192.168.1.20:3010", "", "localhost.example"]) {
+        expect(await ask(host), host).toBeNull();
+      }
+      expect((await (await GET()).json()).cliBinary).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reports the Node version and module ABI the process runs on (#580)", async () => {

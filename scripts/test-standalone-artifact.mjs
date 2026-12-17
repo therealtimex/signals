@@ -12,8 +12,11 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
+  chmodSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -249,6 +252,7 @@ try {
   await waitForHealthyServer(child, `${baseUrl}/api/health`);
   // The first health response arrives before background boot maintenance completes.
   await waitForBootMaintenance(child, `${baseUrl}/api/health`);
+  await checkBundledCli(baseUrl, extractDir);
   const seededTemplates = countWorkflowTemplates(extractDir, path.join(dataDir, "data.db"));
   if (seededTemplates === 0) {
     throw new Error("Boot did not run the instrumentation hook: no workflow templates were seeded");
@@ -285,6 +289,57 @@ try {
 } finally {
   await stopChild(child);
   await removeTempRoot(tempRoot);
+}
+
+// Agents run the CLI that health names (run-signals-pp-cli.sh). It must be this archive's own host
+// binary and print this release's version; where bash runs the skill launcher, the launcher must
+// pick it over npm.
+async function checkBundledCli(baseUrl, runtimeDir) {
+  const health = await (await fetch(`${baseUrl}/api/health`)).json();
+  const expected = path.join(runtimeDir, ...hostCliBinary.split("/"));
+  const named = health.cliBinary;
+  if (
+    !named ||
+    typeof named.path !== "string" ||
+    !existsSync(named.path) ||
+    realpathSync(named.path) !== realpathSync(expected) ||
+    named.version !== packageJson.version
+  ) {
+    throw new Error(
+      `Health cliBinary ${JSON.stringify(named)} is not ${expected} at ${packageJson.version}`,
+    );
+  }
+  const version = spawnSync(named.path, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  if (version.status !== 0 || version.stdout.trim() !== `signals-pp-cli ${packageJson.version}`) {
+    throw new Error(
+      `Bundled CLI --version: status ${version.status}, output ${JSON.stringify(version.stdout)} ${version.stderr ?? ""}`,
+    );
+  }
+  if (process.platform === "win32") {
+    console.log(`OK: health names the bundled CLI ${named.path} (${packageJson.version})`);
+    return;
+  }
+  // An npx that fails, so only the bundled CLI can answer.
+  const fakeNpxDir = path.join(tempRoot, "fake-npx");
+  mkdirSync(fakeNpxDir, { recursive: true });
+  writeFileSync(path.join(fakeNpxDir, "npx"), "#!/bin/sh\necho 'npx must not run' >&2\nexit 97\n");
+  chmodSync(path.join(fakeNpxDir, "npx"), 0o755);
+  const launcher = path.join(root, ".claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh");
+  const launched = spawnSync("bash", [launcher, "agent-tools", "list", "--agent"], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      PATH: `${fakeNpxDir}${path.delimiter}${process.env.PATH ?? ""}`,
+      SIGNALS_BASE_URL: baseUrl,
+    },
+  });
+  if (launched.status !== 0 || !launched.stdout.includes("query_contacts")) {
+    throw new Error(
+      `Skill launcher did not run the bundled CLI: status ${launched.status}\n${launched.stdout}\n${launched.stderr}`,
+    );
+  }
+  console.log(`OK: health names the bundled CLI ${named.path} (${packageJson.version}); the skill launcher runs it`);
 }
 
 function countWorkflowTemplates(runtimeDir, dbPath) {

@@ -28,6 +28,12 @@ describe("smoke:core API", () => {
       },
     });
     expect(body.cliVersion).toMatch(/^\d+\.\d+\.\d+/);
+    // A checkout may or may not have built the CLI; when it has, health names this app's copy.
+    expect(body).toHaveProperty("cliBinary");
+    if (body.cliBinary !== null) {
+      expect(body.cliBinary.path).toMatch(/[/\\]tools[/\\]signals-pp-cli[/\\]bin[/\\][a-z0-9]+-[a-z0-9]+[/\\]signals-pp-cli(\.exe)?$/);
+      expect(body.cliBinary.version).toMatch(/^\d+\.\d+\.\d+/);
+    }
   });
 
   it("rtx status endpoint exposes manifest", async () => {

@@ -104,7 +104,7 @@ mkdir -p "$STAGING/tools/signals-pp-cli"
 cp "${ROOT}/tools/signals-pp-cli/npm/README.md" "$STAGING/tools/signals-pp-cli/README.md"
 
 if [[ -d "${ROOT}/tools/signals-pp-cli/bin" ]]; then
-  echo "==> Thin plugin: skipping tools/signals-pp-cli/bin (use npm @realtimex/signals-pp-cli@cliVersion)"
+  echo "==> Thin plugin: skipping tools/signals-pp-cli/bin (agents run the copy in the Signals app via health cliBinary, else npm)"
 fi
 
 find "$STAGING/skills" -type f -name '*.md' -exec \

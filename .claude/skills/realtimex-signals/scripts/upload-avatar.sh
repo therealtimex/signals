@@ -18,6 +18,7 @@ if [[ ! -f "${FILE_PATH}" ]]; then
   exit 1
 fi
 
+# Expanded below with ${AUTH_HEADER[@]+...}: under `set -u`, macOS bash 3.2 calls an empty array unbound.
 AUTH_HEADER=()
 if [[ -n "${SIGNALS_AGENT_TOOL_TOKEN:-}" ]]; then
   AUTH_HEADER=(-H "Authorization: Bearer ${SIGNALS_AGENT_TOOL_TOKEN}")
@@ -25,7 +26,7 @@ fi
 
 UPLOAD_RESPONSE="$(
   curl -sS -X POST "${BASE_URL}/api/media" \
-    "${AUTH_HEADER[@]}" \
+    ${AUTH_HEADER[@]+"${AUTH_HEADER[@]}"} \
     -F "file=@${FILE_PATH}" \
     -F "context=attachment"
 )"
@@ -38,7 +39,7 @@ fi
 
 ATTACH_RESPONSE="$(
   curl -sS -X POST "${BASE_URL}/api/media/attachments" \
-    "${AUTH_HEADER[@]}" \
+    ${AUTH_HEADER[@]+"${AUTH_HEADER[@]}"} \
     -H "Content-Type: application/json" \
     -d "{\"mediaAssetId\":\"${ASSET_ID}\",\"parentType\":\"contact\",\"parentId\":\"${CONTACT_ID}\",\"role\":\"avatar\"}"
 )"

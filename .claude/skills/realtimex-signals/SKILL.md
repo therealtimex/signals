@@ -19,7 +19,7 @@ Operate **Signals** (local-first social GTM CRM) via its stable REST API. Intell
 
 Every session:
 
-1. **Use health-pinned npm CLI first** — resolve version from `/api/health` and run via the skill bootstrap script (do not trust a stale global `signals-pp-cli` on `PATH`):
+1. **Run the CLI through the skill launcher** — it runs the `signals-pp-cli` bundled with the Signals app that answers `/api/health`, and falls back to the health-pinned npm package (do not trust a stale global `signals-pp-cli` on `PATH`):
 
 ```bash
 .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
@@ -30,21 +30,15 @@ Every session:
   --workflow-run-id <runId> --template-id <templateId>
 ```
 
-Equivalent manual form when you already know the base URL:
+Pin it to a known instance by setting `SIGNALS_BASE_URL` on every launcher call; the launcher exports it to the CLI. An agent's shell may not keep an `export` between commands, and a call without the setting can go to another Signals:
 
 ```bash
-export SIGNALS_BASE_URL="http://127.0.0.1:{port}"
-CLI_VERSION="$(curl -sf "$SIGNALS_BASE_URL/api/health" | jq -r .cliVersion)"
-npx --yes @realtimex/signals-pp-cli@"$CLI_VERSION" health
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+  --body-json '{"tool":"query_contacts","input":{"search":"acme"}}'
 ```
 
-Or use the workspace skill bootstrap script:
-
-```bash
-skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
-```
-
-Provisioned plugin workspaces do **not** bundle native CLI binaries — always bootstrap via health-pinned `npx` (or `run-signals-pp-cli.sh`). Standalone offline installs may still ship `tools/signals-pp-cli/bin/` in the app artifact.
+How the launcher picks the CLI: `/api/health` reports `cliBinary` (`path`, `version`), the CLI inside that Signals install for this computer, to callers that address it as `localhost`, `127.0.0.1`, `[::1]` or a `.localhost` name (others get `null`). The launcher runs it when `SIGNALS_BASE_URL` is such a local address and the binary's `--version` prints `signals-pp-cli <version>`. Otherwise (a Signals on another computer, an older Signals without `cliBinary`, an install without a binary for this platform, or a binary that does not run here) it runs `npx --yes <cliPackage>@<cliVersion>`. No npm download is needed while the bundled CLI runs.
 
 Use `run-signals-pp-cli.sh reconcile --file …` or `import contacts --dedupe --dry-run --file …` to preview dedupe without mutating; both run the same read-only lookups and report the same per-row `rows[]` classification (#568). Every platform identity on a row and its email are checked:
 
@@ -70,10 +64,10 @@ SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scri
 .claude/skills/realtimex-signals/scripts/resolve-base-url.sh
 ```
 
-Export for subsequent shell helpers:
+The helpers in steps 3 and 4 find the app the same way. To use a known instance, set `SIGNALS_BASE_URL` on each call, as with the launcher:
 
 ```bash
-export SIGNALS_BASE_URL="$(.claude/skills/realtimex-signals/scripts/resolve-base-url.sh)"
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
 ```
 
 3. **Load the tool manifest** only on that fallback path (schemas change — refresh at session start):
@@ -82,13 +76,13 @@ export SIGNALS_BASE_URL="$(.claude/skills/realtimex-signals/scripts/resolve-base
 .claude/skills/realtimex-signals/scripts/list-tools.sh | jq '.tools[] | {name, description, category}'
 ```
 
-4. **Invoke tools via the helper** only when the bundled CLI is unavailable or does not cover the operation:
+4. **Invoke tools via the helper** only when the CLI is unavailable or does not cover the operation:
 
 ```bash
 .claude/skills/realtimex-signals/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
 ```
 
-From repo root you can also use `scripts/invoke-agent-tool.sh` with `SIGNALS_BASE_URL` set.
+From repo root you can also use `scripts/invoke-agent-tool.sh` with `SIGNALS_BASE_URL` set in the same command.
 
 ## When to use this skill
 
@@ -110,7 +104,7 @@ From repo root you can also use `scripts/invoke-agent-tool.sh` with `SIGNALS_BAS
 
 | Priority | Source | Notes |
 |----------|--------|-------|
-| 1 | `SIGNALS_BASE_URL` | Explicit override. Accepted when health reports `"app": "signals"`, whatever the instance. The only way to reach a Dev app |
+| 1 | `SIGNALS_BASE_URL` | Explicit override. Accepted when health reports `"app": "signals"`, whatever the instance. This is how to reach a Dev app. The CLI launcher also accepts `SIGNALS_PP_CLI_BASE_URL` when this is unset; the other helpers don't |
 | 2 | `RTX_PORT` / `PORT` | Probed on `localhost` and `127.0.0.1`; accepted only if it is the canonical Local App (below) |
 | 3 | Port `3010` | Probed on `localhost` and `127.0.0.1`; accepted only if it is the canonical Local App. `3000` is never probed |
 
@@ -154,7 +148,15 @@ JSON
 
 For failure, keep the same command and send
 `{"tool":"complete_persona_job","input":{"jobId":"<job-id>","success":false,"error":"<reason>"}}`.
-Use the helper-script fallback only if `signals-pp-cli` is genuinely unavailable.
+
+The command needs `signals-pp-cli` on `PATH`. If it isn't there, send the same JSON to the same URL with
+`run-signals-pp-cli.sh agent-tools invoke --agent --stdin` from this skill's `scripts/` folder. If the CLI
+can't run at all, pass the `tool` and `input` values to `invoke-tool.sh` there:
+
+```bash
+SIGNALS_BASE_URL="<brief-base-url>" .claude/skills/realtimex-signals/scripts/invoke-tool.sh complete_persona_job \
+  '{"jobId":"<job-id>","success":false,"error":"<reason>"}'
+```
 
 ## Agent workflow
 
@@ -240,19 +242,19 @@ back off and retry rather than dropping the avatar.
 
 ### Set avatar from a local/generated image
 
-```bash
-export SIGNALS_BASE_URL="$(.claude/skills/realtimex-signals/scripts/resolve-base-url.sh)"
+Every call must reach the same Signals, so set `SIGNALS_BASE_URL` on each one (`resolve-base-url.sh` prints the URL):
 
+```bash
 # Find target contact id first:
-signals-pp-cli agent-tools invoke --agent \
-  --body-json '{"tool":"query_contacts","input":{"search":"Trung"}}' | jq '.result.contacts[] | {id,name}'
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+  --body-json '{"tool":"query_contacts","input":{"search":"Trung"}}' | jq '.data.result.contacts[] | {id,name}'
 
 # Upload and attach (use absolute path to the image file):
-.claude/skills/realtimex-signals/scripts/upload-avatar.sh "<contactId>" "/path/to/avatar.png"
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/upload-avatar.sh "<contactId>" "/path/to/avatar.png"
 
 # Verify:
-signals-pp-cli agent-tools invoke --agent \
-  --body-json '{"tool":"get_contact","input":{"contactId":"<contactId>"}}' | jq '.result.resolvedAvatarUrl'
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+  --body-json '{"tool":"get_contact","input":{"contactId":"<contactId>"}}' | jq '.data.result.resolvedAvatarUrl'
 ```
 
 ### Set avatar from a platform profile URL
@@ -260,7 +262,7 @@ signals-pp-cli agent-tools invoke --agent \
 Only when you have a real `https://` URL from sync or public profile:
 
 ```bash
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"handle","avatarUrl":"https://media.licdn.com/..."}}'
 ```
 
@@ -269,23 +271,23 @@ signals-pp-cli agent-tools invoke --agent \
 ### Add a new person
 
 ```bash
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"create_contact","input":{"name":"Jane Doe","company":"Acme","channels":[{"channelType":"email","value":"jane@acme.com","isPrimary":true}]}}'
 
 # Use contact id from result:
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"jane-doe","platformHandle":"jane-doe"}}'
 
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"enrich_contact","input":{"contactId":"<id>","title":"Head of Partnerships"}}'
 ```
 
 ### Find and summarize pipeline
 
 ```bash
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"funnelStage":"qualified","pageSize":20}}'
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_analytics","input":{}}'
 ```
 
@@ -317,15 +319,17 @@ signals-pp-cli agent-tools invoke --agent \
 ### Wind Tunnel (variant simulation)
 
 ```bash
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"create_simulation_run","input":{"variantId":"<variant-id>","populationSpec":{"contactIds":["<contact-id>"]}}}'
 
 # After scoring agents externally:
-signals-pp-cli agent-tools invoke --agent \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"record_simulation_results","input":{"runId":"<run-id>","results":[{"agentId":"<agent-id>","engagementScore":72,"outcome":"like"}]}}'
 
-signals-pp-cli agent-tools invoke --agent \
-  --body-json '{"tool":"complete_simulation_run","input":{"runId":"<run-id>","predictedScore":78,"predictionConfidence":0.85,"predictedMetrics":{"likes":120}}}'
+# predictedScore must equal the score Signals works out from predictedMetrics, at most 100:
+# likes*2 + comments*4 + shares*5 + retweets*5 + quotes*4 + bookmarks*3 + clicks*3 + impressions*0.05, rounded
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+  --body-json '{"tool":"complete_simulation_run","input":{"runId":"<run-id>","predictedScore":78,"predictionConfidence":0.85,"predictedMetrics":{"likes":30,"comments":2,"shares":2}}}'
 ```
 
 ## Install on an RTX workspace
