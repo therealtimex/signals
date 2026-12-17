@@ -60,7 +60,7 @@ async function main() {
         }
       }
       if (!response && first) maintenanceTimeouts++;
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await new Promise(resolve => setTimeout(resolve, 25));
     }
     throw new Error(`boot benchmark timed out: ${output}`);
   } finally {

@@ -68,14 +68,14 @@ export async function backfillEngagedWithEdgesAtBoot(): Promise<{ upserted: numb
   for (;;) {
     const rows = batch.all(contact, contact, content) as { contactId: string; contentItemId: string; count: number }[];
     if (!rows.length) break;
-    for (const row of rows) {
+    sqlite.transaction(() => { for (const row of rows) {
       upsertGraphEdge({ srcType: "contact", srcId: row.contactId, dstType: "content", dstId: row.contentItemId,
         edgeType: "engaged_with", properties: JSON.stringify({ count: row.count, engagement_type: "aggregated" }),
         scope: "shared", source: SOURCE, backfill: true });
       contact = row.contactId;
       content = row.contentItemId;
       upserted++;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { upserted };

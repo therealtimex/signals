@@ -70,7 +70,7 @@ export async function backfillOrgsAtBoot(): Promise<{ inserted: number }> {
   for (;;) {
     const rows = batch.all(cursor) as { company: string }[];
     if (!rows.length) break;
-    for (const row of rows) {
+    sqlite.transaction(() => { for (const row of rows) {
       cursor = row.company;
       const displayName = normalizeOrgName(row.company);
       if (!displayName) continue;
@@ -80,7 +80,7 @@ export async function backfillOrgsAtBoot(): Promise<{ inserted: number }> {
       db.insert(orgs).values({ id, name: displayName, source: SOURCE, scope: "shared" }).run();
       lookup.set(key, { id, name: displayName });
       inserted++;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { inserted };

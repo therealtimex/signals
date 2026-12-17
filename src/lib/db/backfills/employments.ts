@@ -102,7 +102,7 @@ export async function backfillEmploymentsAtBoot(): Promise<{ inserted: number; s
   for (;;) {
     const rows = batch.all(cursor) as ScalarRow[];
     if (!rows.length) break;
-    for (const row of rows) {
+    defaultSqlite.transaction(() => { for (const row of rows) {
       cursor = row.id;
       const company = row.company?.trim() ?? "";
       if (!company) { skipped++; continue; }
@@ -112,7 +112,7 @@ export async function backfillEmploymentsAtBoot(): Promise<{ inserted: number; s
       ensureContactEmployment({ contactId: row.id, orgId, title: row.title ?? null,
         isCurrent: true, source: SOURCE });
       inserted++;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { inserted, skipped };

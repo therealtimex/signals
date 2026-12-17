@@ -1,5 +1,5 @@
 import { asc, eq, gt } from "drizzle-orm";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { contentActivities, engagements, interactions } from "@/lib/db/schema";
 import { syncInteractionFromEngagement } from "@/lib/db/engagement-interaction-sync";
 
@@ -44,7 +44,7 @@ export async function backfillInteractionsAtBoot(): Promise<{ inserted: number; 
     const rows = db.select().from(engagements).where(gt(engagements.id, cursor))
       .orderBy(asc(engagements.id)).limit(25).all();
     if (!rows.length) break;
-    for (const engagement of rows) {
+    sqlite.transaction(() => { for (const engagement of rows) {
       const beforeInteraction = db.select({ id: interactions.id }).from(interactions)
         .where(eq(interactions.engagementId, engagement.id)).get();
       const beforeActivity = db.select({ id: contentActivities.id }).from(contentActivities)
@@ -52,7 +52,7 @@ export async function backfillInteractionsAtBoot(): Promise<{ inserted: number; 
       syncInteractionFromEngagement(engagement, { source: SOURCE });
       if (beforeInteraction || beforeActivity) skipped++; else inserted++;
       cursor = engagement.id;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { inserted, skipped };

@@ -1,5 +1,5 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { db } from "@/lib/db/client";
+import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { db, sqlite } from "@/lib/db/client";
 import {
   contactChannels,
   contactEmployments,
@@ -251,13 +251,21 @@ function* applyContactRule(
   byRule: Record<string, number>,
 ): Generator<void> {
   let applied = 0;
-  let scanned = 0;
-  for (const contact of contactsMissingProvenance()) {
-    if (++scanned % 25 === 0) yield;
-    const birth = matcher(contact);
-    if (!birth) continue;
-    stampContact(contact.id, birth);
-    applied++;
+  let cursor = "";
+  for (;;) {
+    const rows = db.select().from(contacts).where(and(isNull(contacts.createdSource), gt(contacts.id, cursor)))
+      .orderBy(asc(contacts.id)).limit(25).all();
+    if (!rows.length) break;
+    sqlite.transaction(() => {
+      for (const contact of rows) {
+        const birth = matcher(contact);
+        if (!birth) continue;
+        stampContact(contact.id, birth);
+        applied++;
+      }
+    })();
+    cursor = rows[rows.length - 1]!.id;
+    yield;
   }
   if (applied > 0) {
     byRule[ruleId] = applied;
@@ -270,13 +278,21 @@ function* applyOrgRule(
   byRule: Record<string, number>,
 ): Generator<void> {
   let applied = 0;
-  let scanned = 0;
-  for (const org of orgsMissingProvenance()) {
-    if (++scanned % 25 === 0) yield;
-    const birth = matcher(org);
-    if (!birth) continue;
-    stampOrg(org.id, birth);
-    applied++;
+  let cursor = "";
+  for (;;) {
+    const rows = db.select().from(orgs).where(and(isNull(orgs.createdSource), gt(orgs.id, cursor)))
+      .orderBy(asc(orgs.id)).limit(25).all();
+    if (!rows.length) break;
+    sqlite.transaction(() => {
+      for (const org of rows) {
+        const birth = matcher(org);
+        if (!birth) continue;
+        stampOrg(org.id, birth);
+        applied++;
+      }
+    })();
+    cursor = rows[rows.length - 1]!.id;
+    yield;
   }
   if (applied > 0) {
     byRule[ruleId] = applied;

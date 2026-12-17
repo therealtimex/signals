@@ -22,11 +22,11 @@ export async function backfillWorksAtAtBoot(): Promise<{ upserted: number; skipp
   for (;;) {
     const rows = batch.all(cursor, cursor) as { contactId: string }[];
     if (!rows.length) break;
-    for (const row of rows) {
+    sqlite.transaction(() => { for (const row of rows) {
       projectWorksAtFromEmployments(row.contactId, "backfill:contacts-company-title");
       cursor = row.contactId;
       processed++;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { upserted: 0, skipped: processed };

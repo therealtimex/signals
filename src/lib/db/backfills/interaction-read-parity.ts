@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, isNotNull, isNull } from "drizzle-orm";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { engagements, interactions } from "@/lib/db/schema";
 
 /** Copy parity columns from linked engagements onto interactions. */
@@ -47,12 +47,12 @@ export async function backfillInteractionReadParityAtBoot(): Promise<{ updated: 
       .where(and(gt(interactions.id, cursor), isNotNull(interactions.engagementId), isNull(interactions.contentPostId)))
       .orderBy(asc(interactions.id)).limit(25).all();
     if (!rows.length) break;
-    for (const row of rows) {
+    sqlite.transaction(() => { for (const row of rows) {
       db.update(interactions).set({ contentPostId: row.contentPostId, platform: row.platform,
         workflowRunId: row.workflowRunId }).where(eq(interactions.id, row.interactionId)).run();
       cursor = row.interactionId;
       updated++;
-    }
+    } })();
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { updated };
