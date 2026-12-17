@@ -37,7 +37,7 @@ Observed failure (Aug 2026): 24 fintech contacts researched and staged; zero rec
 
 > Signals isn't just a contact database. It's a GTM relationship graph. Every contact, edge, simulation, and publish outcome is a signal about pipeline health.
 
-Compound commands (`import`, `reconcile`, `health`, future `stale`) embody this insight. Thin API wrappers alone are insufficient.
+Compound commands (`import`, `reconcile`, future `stale`) embody this insight. Thin API wrappers alone are insufficient.
 
 ---
 
@@ -50,8 +50,9 @@ Terminal agent / Agent Flow runCommand
         │
         └─ signals-pp-cli       → Signals CRM
                 │
-                ├─ compound: import | reconcile | doctor | health
-                └─ manifest-backed: query-contacts | create-contact | …
+                ├─ compound: import | reconcile | targets
+                ├─ generated: doctor | health
+                └─ manifest-backed: agent-tools list | agent-tools invoke
                         │
                         POST {base}/api/agent-tools/invoke
 ```
@@ -60,14 +61,16 @@ Terminal agent / Agent Flow runCommand
 
 | Priority | Source |
 |----------|--------|
-| 1 | `SIGNALS_BASE_URL` env override |
-| 2 | Brief-embedded URL (`buildAgentWorkflowBrief` writes `signalsBaseUrl`) |
-| 3 | RTX embedded Local App (`RTX_PORT` / `PORT`) |
-| 4 | Health probe (`3010`, `3000` on localhost) with actionable errors |
+| 1 | `SIGNALS_BASE_URL` (`buildAgentWorkflowBrief` writes it into the brief) |
+| 2 | `SIGNALS_PP_CLI_BASE_URL` |
+| 3 | `RTX_PORT`, then `PORT`, on `localhost`, if `/api/health` there reports `"app": "signals"` |
+| 4 | Ports `3010` and `3000` on `localhost`, then on `127.0.0.1`, with the same check |
 
-Typed exit codes (Printing Press convention): `0` success · `2` usage · `3` not found · `4` auth · `5` API · `7` rate limited.
+This is the CLI's own order. The skill launcher picks the app itself and passes it as `SIGNALS_BASE_URL` (§6.4).
 
-Actionable error codes for agents: `SIGNALS_NOT_RUNNING`, `SIGNALS_URL_UNREACHABLE`, `VALIDATION_ERROR`.
+Typed exit codes (Printing Press convention): `0` success · `2` usage · `3` not found · `4` auth · `5` API, including a Signals that can't be reached · `6` partial failure · `7` rate limited · `10` configuration. Two exceptions. In `import`, `reconcile` and `targets`, an error answer from Signals exits `2` if it is `VALIDATION_ERROR` and `5` otherwise, auth, rate limit and not-found answers included; a failed import row always exits `5`; `targets` exits `3` when the target doesn't exist or was forgotten. `doctor` exits `0` unless `--fail-on` is set.
+
+The CLI has no error codes of its own for a Signals that isn't running: it prints the connection error. When Signals answers with an error, `agent-tools invoke` prints the whole answer, including its `code`. `import`, `reconcile` and `targets` print the tool and the message, plus the `code` unless it is `VALIDATION_ERROR`.
 
 ---
 
@@ -81,20 +84,25 @@ Wrap existing agent-tools with agent-native UX:
 - `--compact`, `--select`, `--dry-run`, `--no-input`
 - Human tables in TTY; structured JSON otherwise
 
-Examples: `query-contacts`, `create-contact`, `enrich-contact`, `get-publish-job`, `complete-publish`, etc.
+There is no command per tool. `agent-tools list` prints the manifest, and `agent-tools invoke` calls any tool in it: `agent-tools invoke --agent --body-json '{"tool":"query_contacts","input":{"search":"acme"}}'`.
 
-**Source of truth:** `docs/agent-tools.md` tool catalog. Generator input is OpenAPI derived from the agent-tools surface (§6.1).
+**Source of truth:** `docs/agent-tools.md` tool catalog. Generator input is OpenAPI derived from the agent-tools surface (§6.2).
 
 ### 4.2 Layer 2 — compound commands (Phase 3 transcendence — **v1 priority**)
 
+`import`, `reconcile` and `targets` are hand-written. `doctor` and `health` come from the generator.
+
 | Command | Purpose |
 |---------|---------|
-| `signals-pp-cli doctor` | Resolve base URL; `GET /api/health`; report auth token status |
+| `signals-pp-cli doctor` | Resolve base URL; check that it answers (requests `/`, not `/api/health`); report auth token status |
 | `signals-pp-cli import contacts --file <path> [--dedupe] [--dry-run] [--niche <id>] [--event <id> [--event-role <role>]] [--workflow-run-id <id> [--template-id <id>]]` | Read staged CSV/JSON; dedupe; batch create/enrich; optionally attribute the cohort to a workflow run; emit summary JSON |
-| `signals-pp-cli reconcile --file <path>` | Preview dedupe / conflicts without mutating |
-| `signals-pp-cli health` | Compact pipeline snapshot for thread summary |
+| `signals-pp-cli reconcile --file <path>` | Preview dedupe / conflicts without mutating. With `--merge`, merge the duplicate groups staged in the file instead (`--dry-run` previews that) |
+| `signals-pp-cli targets list\|show\|prepare\|release` | List, inspect, prepare, and release platform acting targets. `prepare` leases, activates and verifies one; `release` ends the lease |
+| `signals-pp-cli health` | Print Signals' `/api/health` |
 
 #### `import contacts` contract (v1)
+
+This is the v1 contract. Dedupe has changed since (#567, #568, #582): the CLI checks every platform identity on a row and its email, and reports the row as `match`, `conflict`, `new` or `possible_duplicate`. The `realtimex-signals` skill has the current rules and also lists the newer row fields; where the dedupe rules below differ, they are history.
 
 **Input file paths** (workspace-relative or absolute):
 
@@ -168,13 +176,16 @@ handle, and a **failure with exit 5** when the row is matched by email. Neither 
 duplicate contact.
 
 **Exit codes:** `0` all succeeded or skipped cleanly · `2` usage error (a bad flag or flag
-combination) · `3` file not found, or the `--niche` or `--event` doesn't exist · `4` auth / `SIGNALS_NOT_RUNNING` · `5` partial row failure · `7` rate limited.
+combination), a file it can't accept, such as one with too many rows, or Signals rejects a check
+made before the rows as invalid · `3` file not found, or the `--niche` or `--event` doesn't exist ·
+`5` one or more rows failed, or Signals couldn't be reached or answered with any other error, auth,
+rate limit and not-found answers included.
 
 **Idempotency:** re-running import with the same file should skip or enrich existing contacts
 (dedupe), not duplicate them. For an evidence-backed row whose exact platform identity is already
 bound to the matched contact, the rerun does not resubmit the consumed one-use evidence token.
 
-**Batching (v1):** process rows in chunks of **50** (`--batch-size`, default 50, max 50). Hard cap **500 rows** per invocation (`--limit`, default unlimited up to 500); refuse above 500 with exit `2` and actionable message.
+**Batching (v1):** process rows in chunks of **50** (`--batch-size`, default 50, max 50). Hard cap **5,000 rows** per invocation (`--limit`, default 5,000; the cap was 500 before #567); refuse more with exit `2` and actionable message.
 
 #### Staged file schema (v1)
 
@@ -217,7 +228,7 @@ Printing Press archetype **CRM / project management** may add:
 - `search` — FTS over local mirror
 - `stale --days N` — neglected contacts
 
-Deferred until Layer 2 is shipped and dogfooded.
+Deferred until Layer 2 is shipped and dogfooded. The generated CLI has a `sync` command; it isn't part of this contract.
 
 ---
 
@@ -229,7 +240,7 @@ Extend `buildAgentWorkflowBrief` execution requirements:
 
 ```bash
 # After staging contacts.csv:
-signals-pp-cli import contacts \
+.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts \
   --file workflow-runs/<runId>/contacts.csv \
   --dedupe \
   --workflow-run-id <runId> \
@@ -240,11 +251,11 @@ Add explicit prohibitions:
 
 - Do **not** loop `create_contact` manually for bulk imports.
 - Do **not** manage Local Apps via `realtimex-pp-cli`.
-- Run `signals-pp-cli doctor` when health is uncertain before import.
+- Check health with `run-signals-pp-cli.sh health` before import.
 
 ### 5.2 Workspace provisioning
 
-- Bundle `signals-pp-cli` binary in Signals marketplace / workspace-provision plugin (§6).
+- The plugin provisions the launcher script, inside the `realtimex-signals` skill. Its zip also carries the CLI README. The `signals-pp-cli` binary comes with the Signals standalone artifact (§6.4).
 - Ship Printing Press–generated skill **or** slim `realtimex-signals` to delegate invoke to CLI.
 - **Preflight (recommended):** refuse agent thread dispatch when `GET {signalsBaseUrl}/api/health` ≠ `{ "app": "signals", "status": "ok" }`.
 
@@ -263,16 +274,16 @@ Add explicit prohibitions:
 
 ## 6. Build & distribution
 
-Follow the **realtimex-sdk** Printing Press pipeline for **generation**, but ship **`signals-pp-cli` in Signals release artifacts** — not as a public npm package like `@realtimex/pp-cli`.
+Follow the **realtimex-sdk** Printing Press pipeline for **generation**, but ship **`signals-pp-cli` inside the Signals standalone artifact** first. The public npm package `@realtimex/signals-pp-cli` is the fallback (§6.4).
 
-### 6.1 Why artifact-first (not npm)
+### 6.1 Why artifact-first (npm as the fallback)
 
 | | `@realtimex/pp-cli` | `signals-pp-cli` |
 |--|---------------------|------------------|
 | Scope | RTX platform — every workspace | Signals CRM — Signals workspaces only |
 | Version coupling | RTX app + moderator-sdk plugin | Signals app + agent-tools manifest |
 | Auth | Terminal session token, `x-app-id` | Localhost + optional `SIGNALS_AGENT_TOOL_TOKEN` |
-| Distribution | `npm install -g` (global infrastructure) | Bundled in standalone artifact + marketplace plugin zip |
+| Distribution | `npm install -g` (global infrastructure) | Bundled in the standalone artifact; npm package as the fallback |
 
 Artifact shipping avoids version skew between the running Local App and a globally installed CLI, and removes an install step agents often skip.
 
@@ -290,20 +301,22 @@ Artifact shipping avoids version skew between the running Local App and a global
 ├─────────────────────────────────────────────────────────────────┤
 │ 3. Patch generated source (Signals-specific)                     │
 │    patchSignalsCliSource() — auth, base URL, version pin         │
-│    + hand-maintained transcendence: import, reconcile, doctor    │
+│    + hand-maintained transcendence: import, reconcile, targets   │
 ├─────────────────────────────────────────────────────────────────┤
 │ 4. Cross-compile binaries                                        │
 │    go build per target → tools/signals-pp-cli/bin/<os>-<arch>/   │
 │    + optional Node shim: bin/signals-pp-cli.cjs                  │
 ├─────────────────────────────────────────────────────────────────┤
 │ 5. Verify                                                        │
-│    cli-printing-press scorecard + dogfood on generated source    │
+│    generate: go vet, build, govulncheck, run the new binary      │
+│    CI: Go unit tests + golden tests on the built binary          │
 ├─────────────────────────────────────────────────────────────────┤
 │ 6. Stage into release artifacts                                  │
 │    ├─ npm run build:standalone-artifact                          │
-│    └─ scripts/package-realtimex-plugin.sh                        │
-│         STAGING/tools/signals-pp-cli/…                           │
-│         STAGING/skills/realtimex-signals/ → uses bundled CLI     │
+│    │    STAGING/tools/signals-pp-cli/bin/ (the binary)           │
+│    └─ scripts/package-realtimex-plugin.sh (no binary)            │
+│         STAGING/tools/signals-pp-cli/README.md                   │
+│         STAGING/skills/realtimex-signals/ (the launcher)         │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -316,7 +329,7 @@ Artifact shipping avoids version skew between the running Local App and a global
 ```
 tools/signals-pp-cli/
   source/              # Printing Press output (regenerated; do not hand-edit)
-  transcendence/       # hand-maintained: import, reconcile, doctor, health
+  transcendence/       # hand-maintained: import, reconcile, targets
   patch/               # patchSignalsCliSource.mjs
   bin/<os>-<arch>/     # cross-compiled binaries
   bin/signals-pp-cli.cjs
@@ -332,21 +345,18 @@ Regenerating Printing Press output must not clobber `transcendence/`.
 | `generate-skill.mjs --printing-press-out` | Same pattern; output to `tools/signals-pp-cli/source/` |
 | `patchCliSource()` | `patchSignalsCliSource()` — localhost bearer auth, `SIGNALS_BASE_URL`, not terminal token |
 | `buildLocalCliPackage()` + `go build` matrix | Cross-compile into `tools/signals-pp-cli/bin/` |
-| `npm pack` + publish to npm | **Do not publish.** Stage binaries in artifact zip only |
+| `npm pack` + publish to npm | Stage binaries in the standalone artifact first; also publish `@realtimex/signals-pp-cli` to npm as the fallback (§6.4) |
 | Version from plugin manifest | Version from `package.json` / `realtimex.plugin.json` (same release train as Signals app) |
 
 ### 6.4 Artifact layout
 
-**Standalone artifact** (`build:standalone-artifact`):
+**Standalone artifact** (`build:standalone-artifact`). Each release artifact is for one target and holds that target's binary:
 
 ```
 dist/standalone/…/
   tools/signals-pp-cli/
     bin/
-      darwin-arm64/signals-pp-cli
-      darwin-x64/signals-pp-cli
-      linux-arm64/signals-pp-cli
-      linux-x64/signals-pp-cli
+      <os>-<arch>/signals-pp-cli  # darwin, linux or win32; arm64 or x64 (.exe on win32)
       signals-pp-cli.cjs          # platform-selecting shim (optional)
 ```
 
@@ -361,23 +371,24 @@ com.realtimex.signals-plugin.zip
   marketplace/release-manifest.json
 ```
 
-On workspace provision, terminal agents bootstrap `@realtimex/signals-pp-cli@<health.cliVersion>` via `skills/realtimex-signals/scripts/run-signals-pp-cli.sh`. Standalone app tarballs still bundle `tools/signals-pp-cli/bin/` for offline use.
+Terminal agents start the CLI through `skills/realtimex-signals/scripts/run-signals-pp-cli.sh`. `/api/health` reports `cliBinary`: the path of the host's binary inside the running install and the version it was built with (`null` when the install has none for the host, or when the request's `Host` is not loopback: `localhost`, `127.0.0.1`, `[::1]` or a `.localhost` name). So the path is left out of a request sent to a `SIGNALS_ALLOWED_HOSTS` name or a LAN address; `Host` comes from the caller or a proxy, so this is not a secrecy guarantee. The standalone entry sets `SIGNALS_RUNTIME_ROOT` to its real folder, so the path never goes through the Local App's `current` symlink. The launcher uses `SIGNALS_BASE_URL`, else `SIGNALS_PP_CLI_BASE_URL`, else the app it finds. It reads `cliBinary` only when that URL, matched as the exact text curl gets, is one of those loopback addresses, and asks such an app directly, ignoring proxy settings and `.curlrc`, so a Signals on another computer (or anything answering a remote URL) cannot name a local file to run. It runs that binary when it sits under `tools/signals-pp-cli/bin/<target>/` and its `--version` prints `signals-pp-cli <cliBinary.version>`. Those two checks find a copy that works; they are not a security bound, because whatever answers the loopback port picks both values (it could already pick the npm package). Otherwise it runs `npx --yes <cliPackage>@<cliVersion>`. Both get the resolved `SIGNALS_BASE_URL`, so the CLI talks to the app whose health picked it.
+
+**Revision (bundled first):** npm became the only route in #342 to stop agents running a stale global binary. The bundled copy solves that too, since it comes with the app version that names it, and it removes npm as a dependency of every agent call. npm is now the fallback: Signals versions without `cliBinary`, and installs without a usable host binary. The npm hold (`npm-release.json`) only changes which npm version that fallback runs.
 
 ### 6.5 CI integration
 
-Add to `.github/workflows/plugin-release.yml` (after `build:standalone-artifact`):
+`.github/workflows/release.yml`, from the checked-in `openapi/agent-tools.json`:
 
-1. Install Go + pinned `cli-printing-press`
-2. `npm run generate:agent-tools-openapi` (or equivalent)
-3. `npm run build:signals-pp-cli` — print, patch, cross-compile, verify
-4. `npm run package:realtimex-plugin` — includes CLI in zip
-5. Attach plugin zip + standalone artifact to release (existing flow)
+1. For each target, on its own runner: `npm run build:signals-pp-cli` (installs the pinned `cli-printing-press`, prints, patches, compiles), then `npm run build:standalone-artifact`, which stages that binary
+2. Cross-compile for macOS and Linux, then package and publish the npm fallback (nothing is published while `npm-release.json` pins a version)
+3. `npm run package:realtimex-plugin` — the CLI README and the launcher, no binary
+4. Attach plugin zip + standalone artifacts to the release
 
-**Dev loop:** `npm run build:signals-pp-cli` installs the local binary into the active Signals workspace or puts it on `PATH` for terminal-agent dogfooding (analogous to `dev-sdk-build.mjs` calling `npm install -g` for local RTX dev only — not for end-user distribution).
+**Dev loop:** `npm run build:signals-pp-cli` builds this computer's binary into `tools/signals-pp-cli/bin/<os>-<arch>/`. A Signals run from that checkout reports it in `cliBinary`; with `SIGNALS_BASE_URL` set to that Signals, the launcher uses it. Nothing is installed on `PATH`.
 
 ### 6.6 What we explicitly do not do
 
-- Publish `@signals/pp-cli` or `@realtimex/signals-pp-cli` to npm
+- Publish `@signals/pp-cli` to npm (`@realtimex/signals-pp-cli` is published as the fallback; see §6.4)
 - Require `npm install -g` for end users or provisioned workspaces
 - Apply RTX terminal-session auth patches to the generated client
 - Run `signals-pp-cli` from inside Signals server processes (P6a v1.1)
@@ -389,7 +400,7 @@ Add to `.github/workflows/plugin-release.yml` (after `build:standalone-artifact`
 - Merging Signals into `realtimex-pp-cli`
 - Replacing `signals-publish` browser workflow
 - `signals-pp-mcp` (follow-up; Printing Press emits alongside CLI)
-- Public npm distribution of `signals-pp-cli`
+- npm as the main way to get `signals-pp-cli` (it is the fallback; §6.4)
 - Server-side `import_contacts_batch` agent-tool (deferred v1.1 per ADR-174-2)
 - pp-cli inside Signals server processes (P6a v1.1 lesson: terminal auth unavailable in Local App executor)
 
@@ -397,20 +408,22 @@ Add to `.github/workflows/plugin-release.yml` (after `build:standalone-artifact`
 
 ## 8. Acceptance criteria
 
-- [ ] OpenAPI spec generated from agent-tools surface in CI
+- [ ] OpenAPI spec generated from agent-tools surface and checked in; CI fails when it drifts (`check:agent-tools-openapi`)
 - [ ] `signals-pp-cli` generated via CLI Printing Press from that spec
-- [ ] Cross-compiled binaries staged in standalone artifact and marketplace plugin zip
-- [ ] `doctor` resolves URL and reports health/auth with typed exit codes
+- [ ] Each standalone artifact holds the binary for its target; the marketplace plugin zip holds none
+- [ ] `doctor` resolves the URL and reports reachability and auth in its JSON; it exits `0` even when Signals is unreachable, unless `--fail-on` is set
 - [ ] `import contacts --file <csv|json> --dedupe` is idempotent; stdout suitable for thread summary
 - [ ] `buildAgentWorkflowBrief` references import command for bulk write-back
-- [ ] `package-realtimex-plugin.sh` includes `tools/signals-pp-cli/`
+- [ ] `package-realtimex-plugin.sh` includes `tools/signals-pp-cli/README.md` and the launcher script
 - [ ] `realtimex-signals` skill prefers bundled CLI over bash curl wrappers
-- [ ] QA reproduces Aug 2026 failure scenario → import succeeds when Signals is running (CLI provisioned with plugin, no global npm install)
-- [ ] Printing Press verification passes (dogfood + scorecard)
+- [ ] QA reproduces Aug 2026 failure scenario → import succeeds when Signals is running (CLI bundled with Signals, no global npm install)
+- [ ] The generator's own checks pass on the generated source during the build (`go vet`, `go build`, `govulncheck`, and `--help`, `version` and `doctor` run), and CI passes `test:signals-pp-cli-go` and `test:signals-pp-cli`
 
 ---
 
-## 9. Implementation slices
+## 9. Implementation slices (original plan)
+
+This is the plan as approved, kept as history. These parts ended up different: `doctor` comes from the generator and has no error codes, the plugin zip carries no binary (§6.4), nothing puts the CLI on `PATH`, and there is no separate plugin-release workflow (§6.5).
 
 | Slice | Deliverable |
 |-------|-------------|
@@ -429,11 +442,11 @@ Add to `.github/workflows/plugin-release.yml` (after `build:standalone-artifact`
 
 **ADR-174-1: OpenAPI is codegen from the agent-tools registry, not hand-authored.** — Accepted. `scripts/generate-agent-tools-openapi.mjs` imports `listAgentToolsManifest()` (or equivalent build-time export) and emits `openapi/agent-tools.json` wrapping `GET /api/agent-tools` + `POST /api/agent-tools/invoke` with per-tool `input` schemas. Checked in; CI fails on drift (`npm run check:agent-tools-openapi`). Rationale: registry + Zod is already the manifest source of truth; duplicating OpenAPI by hand will rot.
 
-**ADR-174-2: Client-side batch only in v1; no `import_contacts_batch` agent-tool.** — Accepted. `import contacts` loops `query_contacts` + `create_contact` / `enrich_contact` / `upsert_contact_identity` in chunks of 50, hard cap 500 rows/run. Rationale: ships faster, no server API change; revisit v1.1 only if dogfood shows >30s p95 for 100 rows or repeated `5` errors from overload.
+**ADR-174-2: Client-side batch only in v1; no `import_contacts_batch` agent-tool.** — Accepted. `import contacts` loops `query_contacts` + `create_contact` / `enrich_contact` / `upsert_contact_identity` in chunks of 50, hard cap 500 rows/run (5,000 since #567). Rationale: ships faster, no server API change; revisit v1.1 only if dogfood shows >30s p95 for 100 rows or repeated `5` errors from overload.
 
-**ADR-174-3: Canonical staged CSV schema is frozen in §4.2.** — Accepted. Agents writing `workflow-runs/<runId>/contacts.csv` must use the column table above; JSON uses the same field names. Briefs should reference this section, not invent per-template columns.
+**ADR-174-3: Canonical staged CSV schema is defined in §4.2.** — Accepted. Agents writing `workflow-runs/<runId>/contacts.csv` use the column table above, plus the newer row fields the `realtimex-signals` skill lists (#567, #582); JSON uses the same field names. Fields are added, not renamed. Briefs should reference this section, not invent per-template columns.
 
-**ADR-174-4: npm publish + health-pinned on-demand install (revised 2026-08, #342).** — Accepted. Publish `@realtimex/signals-pp-cli` to npm on every Signals release (version = `package.json`). `/api/health` exposes `cliPackage` and `cliVersion`. Terminal agents bootstrap via `run-signals-pp-cli.sh` (`npx --yes @realtimex/signals-pp-cli@<cliVersion>`). Marketplace plugin ships a thin pointer (`tools/signals-pp-cli/README.md` + skill bootstrap script only); standalone app artifacts retain bundled binaries for offline installs. While `pinnedVersion` in `src/lib/signals-pp-cli/npm-release.json` names a version, releases publish nothing to npm and `cliVersion` reports that version instead.
+**ADR-174-4: Bundled CLI first, health-pinned npm install as the fallback (revised 2026-08, #342; 2026-12, #731).** — Accepted. Publish `@realtimex/signals-pp-cli` to npm on every Signals release (version = `package.json`). `/api/health` exposes `cliBinary`, `cliPackage` and `cliVersion`. Terminal agents start the CLI via `run-signals-pp-cli.sh`: it runs the bundled binary health names when it can (§6.4), else `npx --yes @realtimex/signals-pp-cli@<cliVersion>`. Marketplace plugin ships a thin pointer (`tools/signals-pp-cli/README.md` + skill bootstrap script only); standalone app artifacts carry the bundled binaries. While `pinnedVersion` in `src/lib/signals-pp-cli/npm-release.json` names a version, releases publish nothing to npm and `cliVersion` reports that version instead.
 
 **ADR-174-5: Split generated vs hand-maintained CLI source.** — Accepted. Printing Press writes `tools/signals-pp-cli/source/`; transcendence commands live in `tools/signals-pp-cli/transcendence/` and link against the generated client package. `build:signals-pp-cli` composes both before `go build`. No regen-merge into a single tree.
 

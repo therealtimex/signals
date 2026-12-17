@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRequest, type RequestGuardEnv } from "@/lib/security/request-guard";
+import { checkRequest, isLoopbackHost, type RequestGuardEnv } from "@/lib/security/request-guard";
 
 function check(
   headers: Record<string, string>,
@@ -136,5 +136,16 @@ describe("checkRequest: cross-site writes", () => {
     const forwarded = { ...LOCAL, "x-forwarded-host": "signals.example.com" };
     expect(check({ ...forwarded, origin: "https://signals.example.com" })).toBeNull();
     expect(check({ ...forwarded, origin: "https://evil.example" })).toBe("CROSS_SITE_REQUEST");
+  });
+});
+
+describe("isLoopbackHost", () => {
+  it("accepts only names for this computer, with or without a port", () => {
+    for (const host of ["localhost", "127.0.0.1:3010", "[::1]:3010", "LOCALHOST:1", "signals.localhost", "localhost."]) {
+      expect(isLoopbackHost(host), host).toBe(true);
+    }
+    for (const host of ["", "signals.lan", "192.168.1.20:3010", "localhost.example", "127.0.0.2", "evil.com/localhost", "a@localhost"]) {
+      expect(isLoopbackHost(host), host).toBe(false);
+    }
   });
 });

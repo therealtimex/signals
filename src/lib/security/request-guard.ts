@@ -40,6 +40,16 @@ function hostnameOf(host: string): string | null {
   }
 }
 
+/**
+ * True when a `Host` value names this computer itself: `localhost`, `127.0.0.1`, `[::1]`, or a name
+ * under `.localhost` (reserved for loopback by RFC 6761). Hosts from `SIGNALS_ALLOWED_HOSTS` are not.
+ */
+export function isLoopbackHost(host: string): boolean {
+  const hostname = hostnameOf(host);
+  if (!hostname) return false;
+  return LOOPBACK_HOSTNAMES.has(hostname) || hostname.endsWith(".localhost");
+}
+
 /** Extra hostnames from `SIGNALS_ALLOWED_HOSTS` (comma-separated; a port is ignored). */
 function configuredHostnames(env: RequestGuardEnv): Set<string> {
   const names = (env.SIGNALS_ALLOWED_HOSTS ?? "").split(",").map((entry) => hostnameOf(entry.trim()));
@@ -49,12 +59,7 @@ function configuredHostnames(env: RequestGuardEnv): Set<string> {
 function isAllowedHost(host: string, env: RequestGuardEnv): boolean {
   const hostname = hostnameOf(host);
   if (!hostname) return false;
-  return (
-    LOOPBACK_HOSTNAMES.has(hostname) ||
-    // Reserved for loopback (RFC 6761): no outside site can own a name under it.
-    hostname.endsWith(".localhost") ||
-    configuredHostnames(env).has(hostname)
-  );
+  return isLoopbackHost(host) || configuredHostnames(env).has(hostname);
 }
 
 /**
