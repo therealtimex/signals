@@ -23,7 +23,7 @@ const seed = sqlite.transaction(() => {
     addEmployment.run(`fixture-employment-${i}`, contact, `fixture-org-${i % 800}`, `Role ${i % 20}`, "fixture");
     addIdentity.run(`fixture-identity-${i}`, contact, "x", `fixture-x-${i}`);
   }
-  for (let i = 0; i < 4_000; i++) addContent.run(`fixture-content-${i}`, "post", `Synthetic post ${i}`);
+  for (let i = 0; i < 24_000; i++) addContent.run(`fixture-content-${i}`, "post", `Synthetic post ${i}`);
   for (let i = 0; i < 8_000; i++) {
     for (let item = 0; item < 2; item++) {
       for (let event = 0; event < 2; event++) {
@@ -32,11 +32,15 @@ const seed = sqlite.transaction(() => {
       }
     }
   }
+  for (let i = 4_000; i < 24_000; i++) {
+    addInteraction.run(`fixture-wide-interaction-${i}`, "fixture-contact-0",
+      1_700_000_000 + i, `fixture-content-${i}`);
+  }
   for (let i = 0; i < 55_800; i++) {
     addEdge.run(`fixture-edge-${i}`, "contact", `fixture-contact-${i % 8_000}`, "content", `fixture-content-${(Math.floor(i / 8_000) * 571 + i % 4_000) % 4_000}`, "mentioned_in", payload);
   }
 });
 seed();
 const sizeMiB = Math.round(sqlite.pragma("page_count", { simple: true }) * sqlite.pragma("page_size", { simple: true }) / 1048576);
-console.log(`[boot-fixture] orgs=800 contacts=8000 employments=8000 identities=8000 content_items=4000 interactions=32000 graph_edges=55800 db_mib=${sizeMiB}`);
+console.log(`[boot-fixture] orgs=800 contacts=8000 employments=8000 identities=8000 content_items=24000 interactions=52000 wide_contact_groups=20002 graph_edges=55800 db_mib=${sizeMiB}`);
 sqlite.close();
