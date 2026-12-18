@@ -21,4 +21,10 @@ it("uses an indexed contact range for each engaged_with boot page", async () => 
   const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${pageSql}`).all(...parameters) as { detail: string }[];
   expect(plan.some(row => /SEARCH interactions USING INDEX idx_interactions_contact_time/.test(row.detail))).toBe(true);
   expect(plan.some(row => /SCAN interactions/.test(row.detail))).toBe(false);
+
+  const wideSql = statements.find(sql => sql.includes("content_item_id > ?") && sql.includes("LIMIT 25"));
+  expect(wideSql).toBeDefined();
+  const widePlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${wideSql}`).all("wide-contact", "") as { detail: string }[];
+  expect(widePlan.some(row => /SEARCH interactions USING INDEX idx_interactions_contact_time/.test(row.detail))).toBe(true);
+  expect(widePlan.some(row => /SCAN interactions/.test(row.detail))).toBe(false);
 });
