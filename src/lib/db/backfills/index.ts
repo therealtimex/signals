@@ -1,9 +1,9 @@
-import { backfillOrgs } from "@/lib/db/backfills/orgs";
-import { backfillWorksAt } from "@/lib/db/backfills/works-at";
-import { backfillInteractions } from "@/lib/db/backfills/interactions";
-import { backfillEngagedWithEdges } from "@/lib/db/backfills/engaged-with";
-import { backfillNichesFromInterests } from "@/lib/db/backfills/niches-from-interests";
-import { backfillInteractionReadParity } from "@/lib/db/backfills/interaction-read-parity";
+import { backfillOrgs, backfillOrgsAtBoot } from "@/lib/db/backfills/orgs";
+import { backfillWorksAt, backfillWorksAtAtBoot } from "@/lib/db/backfills/works-at";
+import { backfillInteractions, backfillInteractionsAtBoot } from "@/lib/db/backfills/interactions";
+import { backfillEngagedWithEdges, backfillEngagedWithEdgesAtBoot } from "@/lib/db/backfills/engaged-with";
+import { backfillNichesFromInterests, backfillNichesFromInterestsAtBoot } from "@/lib/db/backfills/niches-from-interests";
+import { backfillInteractionReadParity, backfillInteractionReadParityAtBoot } from "@/lib/db/backfills/interaction-read-parity";
 
 export type GraphBackfillResult = {
   orgs: { inserted: number };
@@ -31,4 +31,14 @@ export function runGraphBackfills(): GraphBackfillResult {
     niches: nicheResult,
     interactionParity,
   };
+}
+
+export async function runGraphBackfillsAtBoot(): Promise<GraphBackfillResult> {
+  const orgs = await backfillOrgsAtBoot();
+  const worksAt = await backfillWorksAtAtBoot();
+  const interactions = await backfillInteractionsAtBoot();
+  const engagedWith = await backfillEngagedWithEdgesAtBoot();
+  const niches = await backfillNichesFromInterestsAtBoot();
+  const interactionParity = await backfillInteractionReadParityAtBoot();
+  return { orgs, worksAt, interactions, engagedWith, niches, interactionParity };
 }

@@ -35,6 +35,8 @@ export type UpsertGraphEdgeInput = {
   propertiesPrivate?: string | null;
   scope?: "shared" | "local_only";
   source?: string | null;
+  /** Backfills preserve the writer of an existing edge and leave identical rows untouched. */
+  backfill?: boolean;
 };
 
 export type GraphQueryOptions = {
@@ -146,13 +148,20 @@ export function upsertGraphEdge(input: UpsertGraphEdgeInput): GraphEdge {
     .get();
 
   if (existing) {
+    const weight = input.weight ?? existing.weight;
+    const properties = input.properties ?? existing.properties;
+    const propertiesPrivate = input.propertiesPrivate ?? existing.propertiesPrivate;
+    const nextScope = input.scope ?? existing.scope;
+    const source = input.backfill ? existing.source : (input.source ?? existing.source);
+    if (input.backfill && weight === existing.weight && properties === existing.properties &&
+        propertiesPrivate === existing.propertiesPrivate && nextScope === existing.scope) return existing;
     db.update(graphEdges)
       .set({
-        weight: input.weight ?? existing.weight,
-        properties: input.properties ?? existing.properties,
-        propertiesPrivate: input.propertiesPrivate ?? existing.propertiesPrivate,
-        scope: input.scope ?? existing.scope,
-        source: input.source ?? existing.source,
+        weight,
+        properties,
+        propertiesPrivate,
+        scope: nextScope,
+        source,
         lastSeenAt: now,
         updatedAt: now,
       })

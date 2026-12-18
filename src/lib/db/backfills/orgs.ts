@@ -59,6 +59,42 @@ export function backfillOrgs(): { inserted: number } {
   return { inserted };
 }
 
+export async function backfillOrgsAtBoot(): Promise<{ inserted: number }> {
+  const column = sqlite.prepare("PRAGMA table_info(contacts)").all() as { name: string }[];
+  if (!column.some(row => row.name === "company")) return { inserted: 0 };
+  const lookup = new Map<string, { id: string; name: string }>();
+  const orgBatch = sqlite.prepare("SELECT id, name FROM orgs WHERE id > ? ORDER BY id LIMIT 25");
+  let orgCursor = "";
+  for (;;) {
+    const rows = orgBatch.all(orgCursor) as { id: string; name: string }[];
+    if (!rows.length) break;
+    for (const row of rows) lookup.set(orgDedupeKey(row.name), row);
+    orgCursor = rows[rows.length - 1]!.id;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  const batch = sqlite.prepare(`SELECT id, company FROM contacts
+    WHERE id > ? AND company IS NOT NULL ORDER BY id LIMIT 25`);
+  let cursor = "";
+  let inserted = 0;
+  for (;;) {
+    const rows = batch.all(cursor) as { id: string; company: string }[];
+    if (!rows.length) break;
+    sqlite.transaction(() => { for (const row of rows) {
+      cursor = row.id;
+      const displayName = normalizeOrgName(row.company);
+      if (!displayName) continue;
+      const key = orgDedupeKey(displayName);
+      if (lookup.has(key)) continue;
+      const id = nanoid();
+      db.insert(orgs).values({ id, name: displayName, source: SOURCE, scope: "shared" }).run();
+      lookup.set(key, { id, name: displayName });
+      inserted++;
+    } })();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return { inserted };
+}
+
 export function findOrgIdForCompany(
   company: string,
   lookup?: Map<string, { id: string; name: string }>,
