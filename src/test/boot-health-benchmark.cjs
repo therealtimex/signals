@@ -52,6 +52,8 @@ async function main() {
           console.log(`[boot-benchmark] first_health_ms=${Math.round(performance.now() - started)} state=${body.bootMaintenance?.state ?? "legacy"}`);
         }
         if (!body.bootMaintenance || ["done", "failed"].includes(body.bootMaintenance.state) && body.bootMaintenance.currentStep === null) {
+          // The maintenance runner prints its delay and total after the final state update.
+          await new Promise(resolve => setTimeout(resolve, 25));
           console.log(`[boot-benchmark] final_state=${body.bootMaintenance?.state ?? "legacy"}`);
           console.log(`[boot-benchmark] maintenance_requests=${maintenanceRequests} max_request_ms=${Math.round(maxMaintenanceRequestMs)} timeouts=${maintenanceTimeouts}`);
           for (const line of output.split(/\r?\n/)) if (line.includes("[boot-maintenance]")) console.log(line);
