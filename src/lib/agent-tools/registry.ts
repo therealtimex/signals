@@ -329,7 +329,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   create_contact: {
     name: "create_contact",
     description:
-      "Create a new contact record. At minimum a name is required. Set avatarUrl to auto to request a cached avatar and receive avatarOutcome. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity; Signals derives the identity from that browser evidence before Auto-commit. Optional provenance applies to the platform identity, with the same rules as upsert_contact_identity. An existing contact is reused (isExisting: true) when its platform identity or email matches, or when the name and a current company match exactly one contact. Otherwise a new contact is created, and existing contacts with the same name are listed in possibleDuplicates [{id, name, company}] and the message: nothing is merged and the identity is not attached to them, so check them with get_contact and use merge_contacts if one is the same person.",
+      "Create a new contact record. At minimum a name is required. Set avatarUrl to auto to request a cached avatar and receive avatarOutcome. Signals saves the identity first. The lookup may take up to 10 seconds. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity; Signals derives the identity from that browser evidence before Auto-commit. Optional provenance applies to the platform identity, with the same rules as upsert_contact_identity. An existing contact is reused (isExisting: true) when its platform identity or email matches, or when the name and a current company match exactly one contact. Otherwise a new contact is created, and existing contacts with the same name are listed in possibleDuplicates [{id, name, company}] and the message: nothing is merged and the identity is not attached to them, so check them with get_contact and use merge_contacts if one is the same person.",
     category: "contacts",
     schema: createContactSchema,
     parameters: zodToParameters(createContactSchema),
@@ -369,7 +369,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_contact_identity: {
     name: "upsert_contact_identity",
     description:
-      "Create or update a platform identity for a contact. Set avatarUrl to auto to request a cached avatar and receive avatarOutcome. Cross-claim conflicts return a reassign error. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity. Optional provenance {kind: self_declared|agent_verified|inferred, sourceUrl, observedAt} records where the identity came from; a weaker kind never overwrites a stronger stored one (provenanceWrite reports applied, kept_existing or not_provided).",
+      "Create or update a platform identity for a contact. Set avatarUrl to auto to request a cached avatar and receive avatarOutcome. Signals saves the identity first. The lookup may take up to 10 seconds. Cross-claim conflicts return a reassign error. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity. Optional provenance {kind: self_declared|agent_verified|inferred, sourceUrl, observedAt} records where the identity came from; a weaker kind never overwrites a stronger stored one (provenanceWrite reports applied, kept_existing or not_provided).",
     category: "contacts",
     schema: upsertContactIdentitySchema,
     parameters: zodToParameters(upsertContactIdentitySchema),

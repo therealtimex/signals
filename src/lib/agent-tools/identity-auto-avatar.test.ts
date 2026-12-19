@@ -1,15 +1,16 @@
+import { rmSync, utimesSync } from "node:fs";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { createContact } from "@/lib/db/queries/contacts";
-import { planAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
-import { updateSignalsConfig } from "@/lib/settings/signals-config";
+import { planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { resetCoreTables } from "@/test/db";
 
 beforeEach(() => resetCoreTables());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  updateSignalsConfig({ unavatarCooldownUntil: undefined });
+  rmSync(unavatarCooldownPath(), { force: true });
 });
 
 it("caches the Bluesky avatar when the identity upsert requests auto", async () => {
@@ -98,4 +99,23 @@ it.each([429, 503])("shares the unavatar cooldown across contacts after HTTP %i"
     expect(result).toMatchObject({ avatarOutcome: "queued" });
   }
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("observes a sweep refusal and resumes after the install cooldown expires", async () => {
+  const identity = { platform: "x", platformHandle: "sweepfixture", platformUserId: "sweepfixture" };
+  await invokeAgentTool("create_contact", { name: "Sweep fixture", ...identity });
+  const refusal = vi.fn(async () => new Response(null, { status: 429 }));
+  await runAvatarCacheSweep({ fetchImpl: refusal });
+  expect(refusal).toHaveBeenCalledTimes(1);
+
+  const image = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", image);
+  const request = (handle: string) => invokeAgentTool("create_contact", {
+    name: handle, platform: "x", platformHandle: handle, platformUserId: handle, avatarUrl: "auto",
+  });
+  expect(await request("whilelimited")).toMatchObject({ avatarOutcome: "queued" });
+  expect(image).not.toHaveBeenCalled();
+  utimesSync(unavatarCooldownPath(), 0, 0);
+  expect(await request("afterexpiry")).toMatchObject({ avatarOutcome: "cached" });
+  expect(image).toHaveBeenCalledTimes(1);
 });

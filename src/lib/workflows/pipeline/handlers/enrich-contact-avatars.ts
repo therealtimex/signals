@@ -1,3 +1,4 @@
+import { withUnavatarCooldown } from "@/lib/avatars/unavatar-cooldown";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
@@ -282,7 +283,7 @@ async function commitFirstWorkingCandidate(
   let transient: string | undefined;
 
   for (const candidate of candidates) {
-    const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, fetchImpl);
+    const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, withUnavatarCooldown(fetchImpl));
     if (result.status === "cached") {
       if (candidate.identity && !candidate.identity.avatarUrl?.trim()) {
         // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
@@ -397,7 +398,7 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     }
     if (email) candidates.push({ source: "gravatar", avatarUrl: gravatarProbeUrl(email) });
     for (const candidate of candidates) {
-      const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, boundedFetch);
+      const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, withUnavatarCooldown(boundedFetch));
       if (result.status === "cached") {
         patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
         recalcContactEnrichment(contactId);
@@ -409,7 +410,7 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
       }
     }
     patchAvatarEnrichMetadata(contactId, transient ? { throttledAt: nowUnix() } : { exhaustedAt: nowUnix() });
-    return "queued";
+    return transient ? "queued" : "not_found";
   } catch {
     try {
       patchAvatarEnrichMetadata(contactId, { autoRequested: true, throttledAt: nowUnix() });

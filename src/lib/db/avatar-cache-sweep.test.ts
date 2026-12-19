@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nanoid } from "nanoid";
 import { createContact } from "@/lib/db/queries/contacts";
 import { db } from "@/lib/db/client";
@@ -47,6 +49,8 @@ function throttledFetch(): typeof fetch {
   return vi.fn(async () => new Response(null, { status: 429 })) as unknown as typeof fetch;
 }
 
+afterEach(() => rmSync(unavatarCooldownPath(), { force: true }));
+
 describe("runAvatarCacheSweep", () => {
   beforeEach(() => {
     resetCoreTables();
@@ -76,10 +80,8 @@ describe("runAvatarCacheSweep", () => {
     expect(report.stoppedEarly).toBe(true);
     expect(report.transient).toBe(AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT);
     expect(report.cached).toBe(0);
-    // Stopped at the limit rather than walking all ten.
-    expect((fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(
-      AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT,
-    );
+    // Only the first refusal spends quota. The other two outcomes observe its cooldown.
+    expect((fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(1);
   });
 
   it("reports incomplete while work remains", async () => {

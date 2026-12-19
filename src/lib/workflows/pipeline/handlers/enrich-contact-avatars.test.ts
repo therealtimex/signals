@@ -1,5 +1,7 @@
+import { rmSync } from "node:fs";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import * as enrichmentRecalc from "@/lib/db/contact-enrichment-recalc";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
@@ -56,6 +58,8 @@ function readAvatarEnrich(contactId: string) {
   };
   return metadata.avatarEnrich ?? {};
 }
+
+afterEach(() => rmSync(unavatarCooldownPath(), { force: true }));
 
 describe("enrichContactAvatars", () => {
   beforeEach(() => {

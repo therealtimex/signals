@@ -218,7 +218,7 @@ Signals resolves avatars in this order:
 - **Never** treat `GenerateImage` output as linked until you upload it through Signals media.
 - After upload, `get_contact` returns `resolvedAvatarUrl` like `/api/media/<assetId>` (served by the Local App).
 
-Pass `avatarUrl: "auto"` on `upsert_contact_identity` or in the flat fields of `create_contact` to request a local avatar in the same call. The contact write commits first. The result adds `avatarOutcome`: `cached` means the avatar is available locally, `queued` leaves it for the existing sweep, and `not_found` means there is no usable source. Bluesky lookup uses the public AppView and downloads images from `cdn.bsky.app`. Existing URL inputs keep their current behavior.
+Pass `avatarUrl: "auto"` on `upsert_contact_identity` or in the flat fields of `create_contact` to request a local avatar in the same call. Signals saves the contact and identity first. The tool may then wait up to 10 seconds in total for the lookup. The result adds `avatarOutcome`: `cached` means the avatar is available locally, `queued` leaves it for the existing sweep, and `not_found` means the available sources were exhausted or none was available. Bluesky lookup uses the public AppView and downloads images from `cdn.bsky.app`. Existing URL inputs keep their current behavior.
 
 ### Set avatar from a local/generated image
 
