@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ContactExploreCard, ContactExplorePersona } from "@/lib/db/queries/contact-explore";
 import { selectPrimaryIdentity } from "@/components/explore/explore-utils";
+import { selectGoalTacticIdentity } from "@/lib/contact-identity-selection";
 import { ExploreIdentityHeader } from "@/components/explore/explore-identity-header";
 import { ExplorePersonaSection } from "@/components/explore/explore-persona-section";
 import { ExploreTargetPlaybook } from "@/components/explore/explore-target-playbook";
@@ -43,6 +44,10 @@ export function ContactExploreCardView({
   }, [contactId, initialExplore]);
 
   const primaryIdentity = selectPrimaryIdentity(explore.identities);
+  const playbookIdentity = selectGoalTacticIdentity(explore.identities, {
+    isEligible: (identity) =>
+      explore.contact.relationshipGoal !== "connect" || identity.platform === "linkedin",
+  });
 
   async function handlePlaybookGoalChange(goal: RelationshipGoal) {
     try {
@@ -152,8 +157,8 @@ export function ContactExploreCardView({
             lastName: explore.contact.lastName,
             company: explore.contact.company,
             title: explore.contact.title,
-            platform: primaryIdentity?.platform,
-            platformHandle: primaryIdentity?.platformHandle,
+            platform: playbookIdentity?.platform,
+            platformHandle: playbookIdentity?.platformHandle,
             relationshipGoal: explore.contact.relationshipGoal,
             relationshipGoalStatus: explore.contact.relationshipGoalStatus,
             completenessScore: explore.contact.completenessScore,
