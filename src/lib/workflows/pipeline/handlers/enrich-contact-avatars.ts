@@ -290,11 +290,16 @@ type AvatarCommit =
   | { status: "transient"; message: string };
 
 function rememberAvatarSourceOnIdentity(identity: ContactIdentity | undefined, avatarUrl: string): void {
-  const current = identity ? getIdentityById(identity.id) : undefined;
-  if (current && !current.avatarUrl?.trim()) {
-    // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
-    updateIdentity(current.id, { avatarUrl });
-  }
+  if (!identity) return;
+  const current = getIdentityById(identity.id);
+  if (!current || current.avatarUrl?.trim()) return;
+  if (
+    current.platform !== identity.platform ||
+    current.platformUserId !== identity.platformUserId ||
+    current.platformHandle !== identity.platformHandle
+  ) return;
+  // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
+  updateIdentity(current.id, { avatarUrl });
 }
 
 /**
