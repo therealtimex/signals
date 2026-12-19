@@ -129,4 +129,60 @@ describe("ExploreTargetPlaybook", () => {
     expect(html).toContain("Suggested Angle / Copy");
     expect(html).toContain("Copy draft");
   });
+
+
+  it("shows the no-goal prerequisite instead of default follow-back fabrication", () => {
+    const contactWithoutGoal = {
+      ...mockContact,
+      relationshipGoal: null,
+      completenessScore: 26,
+      seenPosts: [],
+      interactions: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: contactWithoutGoal,
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("No relationship goal set");
+    expect(html).not.toContain("Recommended Action Steps");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Copy Prompt");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it("shows the thin-evidence prerequisite with freshness facts", () => {
+    const thinContact = {
+      ...mockContact,
+      relationshipGoal: "follow_back",
+      completenessScore: 26,
+      seenPosts: [],
+      interactions: [],
+    };
+    const thinPersona = {
+      archetype: null,
+      tone: null,
+      summary: null,
+      interests: [],
+      conversionTriggers: [],
+      engagementFormats: [],
+      confidence: 0.3,
+    };
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: thinContact,
+        persona: thinPersona,
+      }),
+    );
+
+    expect(html).toContain("Thin evidence");
+    expect(html).toContain("0 recent seen posts");
+    expect(html).toContain("Profile completeness 26%");
+    expect(html).not.toContain("Recommended Action Steps");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Copy Prompt");
+    expect(html).not.toContain("Copy draft");
+  });
 });
