@@ -73,6 +73,8 @@ function listUnmeteredCandidates(limit: number, now: number): string[] {
                              AND m.role = 'avatar')
           AND (i.avatar_url LIKE '%licdn.com%'
                OR i.avatar_url LIKE '%pbs.twimg.com%'
+               OR i.avatar_url LIKE '%fbcdn.net%'
+               OR i.avatar_url LIKE '%cdninstagram.com%'
                OR i.platform_data LIKE '%profile_image_url%'
                OR i.platform_data LIKE '%photoUrl%'
                OR i.platform_data LIKE '%"picture"%')
