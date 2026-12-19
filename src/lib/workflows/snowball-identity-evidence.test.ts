@@ -451,6 +451,27 @@ describe("Snowball LinkedIn identity evidence", () => {
     });
   });
 
+  it.each([
+    ["Alex Do", "Alex DO, PhD"],
+    ["Alex Do", "Alex ĐỖ, MBA"],
+    ["Minh Anh Do", "Minh Anh ĐỖ, Ph.D."],
+  ])("accepts surname %s beside credentials as %s", async (name, visibleName) => {
+    const { run, scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, name, { visibleName })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: visibleName,
+    });
+  });
+
+  it("retains a non-ASCII uppercase surname as a wrong-person control", async () => {
+    const { scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, "Minh Anh", {
+      visibleName: "Minh Anh ĐỖ",
+    })).rejects.toMatchObject({ reason: "profile_name_mismatch" });
+  });
+
   it("still rejects a genuinely different person after name normalization", async () => {
     const { scopeToken } = createSnowballRun();
 
