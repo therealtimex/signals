@@ -410,24 +410,36 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
       return !assetId || !excluded.has(assetId);
     });
     const bluesky = orderIdentitiesForRecovery(identities).find(identity => identity.platform === "bluesky");
-    let transient = false;
-    if (bluesky && !candidates.some(candidate => candidate.identity?.id === bluesky.id)) {
-      const actor = (bluesky.platformHandle || bluesky.platformUserId).replace(/^@/, "");
-      const profile = await boundedFetch(
-        "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(actor),
-      );
-      if (profile.ok) {
-        const avatar: unknown = (await profile.json())?.avatar;
-        if (typeof avatar === "string" && allowedAutoUrl(avatar, "cdn.bsky.app")) {
-          candidates.unshift({ identity: bluesky, source: "bluesky", avatarUrl: avatar });
-        }
-      } else {
-        transient = profile.status === 429 || profile.status >= 500;
-      }
+    const steps: (AvatarCandidate | { lookup: ContactIdentity })[] = [...candidates];
+    if (bluesky) {
+      // Resolve lazily, immediately after the stored Bluesky image (or first if none exists).
+      const known = candidates.findIndex(candidate => candidate.identity?.id === bluesky.id);
+      steps.splice(known + 1, 0, { lookup: bluesky });
     }
-    if (email) candidates.push({ source: "gravatar", avatarUrl: gravatarProbeUrl(email) });
-    for (const candidate of candidates) {
-      const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, withUnavatarCooldown(boundedFetch));
+    if (email) steps.push({ source: "gravatar", avatarUrl: gravatarProbeUrl(email) });
+    const tried = new Set<string>();
+    let transient = false;
+    for (const step of steps) {
+      let avatarUrl: string;
+      if ("lookup" in step) {
+        const actor = (step.lookup.platformHandle || step.lookup.platformUserId).replace(/^@/, "");
+        const profile = await boundedFetch(
+          "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(actor),
+        );
+        if (profile.status === 429 || profile.status >= 500) {
+          transient = true;
+          break;
+        }
+        if (!profile.ok) continue;
+        const avatar: unknown = (await profile.json())?.avatar;
+        if (typeof avatar !== "string" || !allowedAutoUrl(avatar, "cdn.bsky.app")) continue;
+        avatarUrl = avatar;
+      } else {
+        avatarUrl = step.avatarUrl;
+      }
+      if (tried.has(avatarUrl)) continue;
+      tried.add(avatarUrl);
+      const result = await cacheAvatarFromUrl(contactId, avatarUrl, withUnavatarCooldown(boundedFetch));
       if (result.status === "cached") {
         patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
         recalcContactEnrichment(contactId);
