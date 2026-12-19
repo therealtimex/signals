@@ -153,3 +153,33 @@ it("arms an idle sweep and replaces an early run when all requested avatars are 
     expect(pending()).toHaveLength(0);
   });
 });
+
+it.each([200, 404, 503])("handles a stored Bluesky image returning HTTP %i", async status => {
+  const contact = createContact({ name: "Bluesky fixture" });
+  const oldImage = "https://cdn.bsky.app/img/avatar/plain/old.png";
+  const newImage = "https://cdn.bsky.app/img/avatar/plain/current.png";
+  const profile = "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=fixture.test";
+  const identity = { contactId: contact.id, platform: "bluesky", platformUserId: "fixture.test" };
+  await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: oldImage });
+
+  const requests: string[] = [];
+  const image = () => new Response("fixture image", { headers: { "content-type": "image/png" } });
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (url === oldImage) return status === 200 ? image() : new Response(null, { status });
+    if (url === profile) return Response.json({ avatar: newImage });
+    if (url === newImage) return image();
+    throw new Error("Unexpected avatar destination");
+  });
+  const result = await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" });
+  expect(requests).toEqual(status === 404 ? [oldImage, profile, newImage] : [oldImage]);
+  expect(result).toMatchObject({ avatarOutcome: status === 503 ? "queued" : "cached" });
+  if (status === 503) {
+    expect(listScheduledJobs({ enabled: true })).toEqual([
+      expect.objectContaining({ jobType: AVATAR_CACHE_SWEEP_JOB_TYPE, status: "pending" }),
+    ]);
+  } else {
+    expect(await invokeAgentTool("get_contact", { contactId: contact.id }))
+      .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
+  }
+});
