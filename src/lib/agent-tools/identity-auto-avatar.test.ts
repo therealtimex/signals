@@ -67,6 +67,27 @@ it("stores a discovered Bluesky avatar URL on the identity it came from", async 
   ]);
 });
 
+it("keeps an avatar URL written while the auto lookup is pending", async () => {
+  const contactId = createContact({ name: "Pending overwrite fixture" }).id;
+  const identity = { contactId, platform: "x", platformUserId: "fixture", platformHandle: "fixture" };
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const fetch = vi.fn(() => pending);
+  vi.stubGlobal("fetch", fetch);
+  let start!: () => Promise<void>;
+  expect(await invokeAgentTool("upsert_contact_identity",
+    { ...identity, avatarUrl: "auto" },
+    { afterResponse: work => { start = work; } },
+  )).toMatchObject({ avatarOutcome: "queued" });
+  const work = start();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const manual = "https://pbs.twimg.com/manual.png";
+  await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: manual });
+  finish(new Response("image", { headers: { "content-type": "image/png" } }));
+  await work;
+  expect(listIdentitiesByContact(contactId)[0]?.avatarUrl).toBe(manual);
+});
+
 it("caches a flat create_contact avatar with email alone", async () => {
   const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
   vi.stubGlobal("fetch", fetch);
