@@ -149,6 +149,29 @@ describe("getContactExploreCard", () => {
     resetCoreTables();
   });
 
+  it("serializes identities in stable import order when createdAt ties, ahead of the header sort", () => {
+    const contact = createContact({ name: "Import Order" });
+    createIdentity({
+      contactId: contact.id,
+      platform: "linkedin",
+      platformUserId: "li-import-order",
+      followersCount: 10,
+      createdAt: 1_700_000_000,
+    });
+    createIdentity({
+      contactId: contact.id,
+      platform: "x",
+      platformUserId: "x-import-order",
+      followersCount: 300,
+      createdAt: 1_700_000_000,
+      isPrimary: 1,
+    });
+
+    const card = getContactExploreCard(contact.id)!;
+
+    expect(card.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
+  });
+
   it("returns shared persona, identity metrics, and niche chips", () => {
     const contact = createContact({ name: "Alice" });
     const identity = createIdentity({
