@@ -49,7 +49,14 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
   function stopStarted(kill: typeof process.kill = process.kill) {
     for (const pid of groups) signalGroup({ pid }, "SIGKILL");
     killFixtureGroup();
-    for (const pid of started) if (running(pid)) kill(pid, "SIGKILL");
+    for (const pid of started) {
+      if (!running(pid)) continue;
+      try {
+        kill(pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
   }
 
   afterEach(() => {
@@ -131,6 +138,24 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     };
 
     expect(() => stopStarted(kill)).not.toThrow();
+  });
+
+  it("rethrows cleanup kill errors other than ESRCH", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });
+    started.push(child.pid!);
+    const eperm = new Error("kill EPERM") as NodeJS.ErrnoException;
+    eperm.code = "EPERM";
+    const kill: typeof process.kill = () => {
+      throw eperm;
+    };
+
+    let thrown: unknown;
+    try {
+      stopStarted(kill);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(eperm);
   });
 
   it("sends SIGKILL to the group when a member ignores SIGTERM past the timeout", async () => {
