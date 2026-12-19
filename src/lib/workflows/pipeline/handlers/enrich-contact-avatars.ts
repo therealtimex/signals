@@ -386,7 +386,7 @@ function permittedByEvidence(candidate: AvatarCandidate, state: AvatarEnrichMeta
 }
 
 /** Decide from local state only. The tool returns before the network worker starts. */
-export function queueContactAvatar(contactId: string): AvatarOutcome {
+export function queueContactAvatar(contactId: string, afterResponse?: (work: () => Promise<void>) => void): AvatarOutcome {
   try {
     if (hasAvatarPresent(contactId)) return "cached";
     const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
@@ -408,7 +408,9 @@ export function queueContactAvatar(contactId: string): AvatarOutcome {
         (state.throttledAt ?? 0) + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1));
     } else {
       const fetchImpl = fetch;
-      setImmediate(() => { void requestContactAvatar(contactId, fetchImpl).catch(() => undefined); });
+      const work = async () => { await requestContactAvatar(contactId, fetchImpl).catch(() => undefined); };
+      if (afterResponse) afterResponse(work);
+      else setImmediate(() => { void work(); });
     }
     return "queued";
   } catch {

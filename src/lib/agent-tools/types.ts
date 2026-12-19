@@ -10,7 +10,10 @@ export type AgentToolCategory =
   | "graph"
   | "platforms";
 
-export type AgentToolContext = { signalsBaseUrl?: string };
+export type AgentToolContext = {
+  signalsBaseUrl?: string;
+  afterResponse?: (work: () => Promise<void>) => void;
+};
 
 export type AgentToolDefinition<T extends z.ZodTypeAny = z.ZodTypeAny> = {
   name: string;
