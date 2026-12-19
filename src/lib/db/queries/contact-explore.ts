@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, notInArray, or, sql } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { pickCurrentEmployerCandidate } from "@/lib/db/queries/contact-employments";
 import { db } from "@/lib/db/client";
@@ -507,7 +507,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
   if (!contactRow) return undefined;
 
   const identityRows = db
-    .select()
+    .select({ ...getTableColumns(contactIdentities), importOrder: sql<number>`rowid` })
     .from(contactIdentities)
     .where(eq(contactIdentities.contactId, contactId))
     .orderBy(desc(contactIdentities.isPrimary), desc(contactIdentities.followersCount), asc(contactIdentities.createdAt))
@@ -515,9 +515,14 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
 
   const metricByIdentity = latestMetricsForIdentities(identityRows.map((identity) => identity.id));
 
-  const identities = identityRows.map((identity) =>
-    mapIdentityRow(identity, metricByIdentity.get(identity.id)),
-  );
+  // The serialized card carries the same stable import (insertion) order the dispatch reader
+  // returns: batch imports share one createdAt second, so the playbook selector and dispatch must
+  // tie-break on the same input order to pick the same first-imported identity. Display consumers
+  // (header, platform stats) re-sort their own copies; profile/avatar resolution keeps the query
+  // order above.
+  const identities = [...identityRows]
+    .sort((a, b) => a.importOrder - b.importOrder)
+    .map((identity) => mapIdentityRow(identity, metricByIdentity.get(identity.id)));
 
   const ownerId = getOwnerContactId();
   const profile = resolveContactProfile({ identities: identityRows });
