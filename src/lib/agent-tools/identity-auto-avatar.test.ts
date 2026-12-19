@@ -239,3 +239,20 @@ it.each([
     expect(fetch).toHaveBeenCalledOnce();
   },
 );
+
+it("leaves lookup to the HTTP after-response callback", async () => {
+  const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetch);
+  const afterResponse = vi.fn< (work: () => Promise<void>) => void >();
+  const input = { name: "Callback fixture", email: "callback@example.test", avatarUrl: "auto" };
+  expect(await invokeAgentTool("create_contact", input, { afterResponse }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(fetch).not.toHaveBeenCalled();
+  expect(afterResponse).toHaveBeenCalledOnce();
+  await afterResponse.mock.calls[0]![0]();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(await invokeAgentTool("create_contact", input, { afterResponse }))
+    .toMatchObject({ avatarOutcome: "cached" });
+  expect(afterResponse).toHaveBeenCalledOnce();
+});
