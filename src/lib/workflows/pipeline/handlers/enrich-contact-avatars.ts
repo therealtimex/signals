@@ -444,7 +444,11 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     const state = readAvatarEnrich(contact.metadata);
     const identities = loadActiveIdentities(contactId);
     const email = resolveContactPrimaryEmail(contactId);
-    if (!identities.length && !email) return "not_found";
+    if (!identities.length && !email) {
+      // The request flag alone admits the contact to the backlog; with no source left, drop it.
+      if (state.autoRequested) patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
+      return "not_found";
+    }
     patchAvatarEnrichMetadata(contactId, {
       autoRequested: true, exhaustedAt: undefined, gravatarVerifiedAt: undefined,
     });
