@@ -24,3 +24,50 @@ it("caches the Bluesky avatar when the identity upsert requests auto", async () 
   expect(result).toMatchObject({ avatarOutcome: "cached" });
   expect(requests).toEqual([profile, avatar]);
 });
+
+it("caches a flat create_contact avatar with email alone", async () => {
+  const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetch);
+  const result = await invokeAgentTool("create_contact", {
+    name: "Email Fixture", email: "fixture@example.test", avatarUrl: "auto",
+  }) as { id: string };
+  expect(result).toMatchObject({ avatarOutcome: "cached" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await invokeAgentTool("get_contact", { contactId: result.id }))
+    .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
+});
+
+it("reports no candidate without issuing a request", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  expect(await invokeAgentTool("create_contact", { name: "Empty Fixture", avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "not_found" });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["http://cdn.bsky.app/test", "https://example.test/photo"])(
+  "leaves an invalid Bluesky image for the sweep without fetching it (%s)", async avatar => {
+    const fetch = vi.fn(async () => Response.json({ avatar }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await invokeAgentTool("create_contact", {
+      name: "Fixture", platform: "bluesky", platformUserId: "fixture.test", avatarUrl: "auto",
+    })).toMatchObject({ avatarOutcome: "queued" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["network", "timeout"])("keeps the identity and observes cooldown after %s", async failure => {
+  const contact = createContact({ name: "Fixture" });
+  const fetch = vi.fn(async () => {
+    const saved = await invokeAgentTool("get_contact", { contactId: contact.id });
+    expect(saved).toMatchObject({ identities: [expect.objectContaining({ platformUserId: "fixture" })] });
+    throw new Error(failure);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const input = { contactId: contact.id, platform: "x", platformUserId: "fixture",
+    platformHandle: "fixture", avatarUrl: "auto" };
+  for (let i = 0; i < 2; i++) {
+    expect(await invokeAgentTool("upsert_contact_identity", input)).toMatchObject({ avatarOutcome: "queued" });
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

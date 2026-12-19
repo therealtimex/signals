@@ -1,3 +1,4 @@
+import { requestContactAvatar } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
@@ -724,6 +725,12 @@ function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
 }
 
 export async function handleCreateContact(input: z.infer<typeof createContactSchema>) {
+  const auto = input.avatarUrl === "auto";
+  const result = writeContact(auto ? { ...input, avatarUrl: undefined } : input);
+  return auto ? { ...result, avatarOutcome: await requestContactAvatar(result.id) } : result;
+}
+
+function writeContact(input: z.infer<typeof createContactSchema>) {
   assertProvenanceSourceUrlAllowed(input.provenance);
   let suppliedIds: { workflowRunId: string | null; templateId: string | null };
   try {
@@ -1474,7 +1481,11 @@ export async function handleUpsertContactIdentity(
   input: z.infer<typeof upsertContactIdentitySchema>,
 ) {
   try {
-    return db.transaction(() => upsertContactIdentityWithEvidence(input));
+    const auto = input.avatarUrl === "auto";
+    const result = db.transaction(() => upsertContactIdentityWithEvidence(
+      auto ? { ...input, avatarUrl: undefined } : input,
+    ));
+    return auto ? { ...result, avatarOutcome: await requestContactAvatar(input.contactId) } : result;
   } catch (error) {
     if (error instanceof SnowballIdentityEvidenceError) {
       throw snowballEvidenceToolError(error);

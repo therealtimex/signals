@@ -2,6 +2,10 @@
 
 Signals exposes a **local REST API** so RealTimeX terminal agents (and other automation) can read and mutate CRM data. In-app chat and embedded agent orchestration were removed in favor of RTX agents — see `docs/rtx-agent-orchestration.md`.
 
+## Contact avatars
+
+Pass `avatarUrl: "auto"` on `upsert_contact_identity` or in the flat fields of `create_contact` to request a local avatar in the same call. The contact write commits first. The result adds `avatarOutcome`: `cached` means the avatar is available locally, `queued` leaves it for the existing sweep, and `not_found` means there is no usable source. Bluesky lookup uses the public AppView and downloads images from `cdn.bsky.app`. Existing URL inputs keep their current behavior.
+
 ## Endpoints
 
 | Method | Path | Description |

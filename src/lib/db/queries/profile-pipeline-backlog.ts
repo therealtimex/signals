@@ -132,7 +132,7 @@ function needsAvatarPredicate(now: number): SQL {
   // A locally cached avatar is the only completion signal. A remote identity URL is *not* done:
   // it still has to be pulled local, or it breaks the moment the resolver throttles (#431).
   return and(
-    hasActiveIdentity(),
+    or(hasActiveIdentity(), sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`)!,
     not(hasAvatarMediaAttachment()),
     sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
     or(

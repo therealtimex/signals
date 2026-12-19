@@ -10,8 +10,10 @@ import {
 } from "@/lib/db/queries/contact-dto";
 import { updateIdentity } from "@/lib/db/queries/identities";
 import type { ContactIdentity } from "@/lib/db/types";
+import { isLinkedInNavbarThumbnailUrl } from "@/lib/platforms/linkedin/profile-photo-url";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
-import { cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
+import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
+import { AVATAR_FETCH_TIMEOUT_MS, cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
 import type {
   PipelineContactOutcome,
   PipelineStepContext,
@@ -23,6 +25,7 @@ const GRAVATAR_PROBE_TIMEOUT_MS = 5_000;
 const AVATAR_PROBE_TIMEOUT_MS = 5_000;
 
 type AvatarEnrichMetadata = {
+  autoRequested?: boolean;
   gravatarVerifiedAt?: number;
   gravatarMissAt?: number;
   exhaustedAt?: number;
@@ -35,6 +38,15 @@ function nowUnix(): number {
 }
 
 function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
+  if (readAvatarEnrich(contact.metadata).autoRequested) {
+    const outcome = await requestContactAvatar(contactId, ctx.fetchImpl);
+    if (outcome === "cached") return { contactId, status: "updated" };
+    const current = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
+    const throttledAt = readAvatarEnrich(current?.metadata ?? null).throttledAt;
+    const transient = throttledAt && nowUnix() - throttledAt < AVATAR_THROTTLE_COOLDOWN_SECONDS;
+    return { contactId, status: transient ? "failed" : "skipped", reason: outcome };
+  }
+
   if (identities.length === 0) return undefined;
   const explicit = identities.find((identity) => identity.isPrimary);
   if (explicit) return explicit;
@@ -70,6 +82,7 @@ function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata {
   if (!enrich || typeof enrich !== "object" || Array.isArray(enrich)) return {};
   const record = enrich as Record<string, unknown>;
   return {
+    autoRequested: record.autoRequested === true || undefined,
     gravatarVerifiedAt:
       typeof record.gravatarVerifiedAt === "number" ? record.gravatarVerifiedAt : undefined,
     gravatarMissAt:
@@ -325,6 +338,92 @@ async function probeGravatar(
     return { status: "failed", message };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+const AUTO_AVATAR_HOSTS = new Set([
+  "media.licdn.com", "pbs.twimg.com", "cdn.bsky.app", "www.gravatar.com", "unavatar.io",
+]);
+
+function allowedAutoUrl(raw: string, requiredHost?: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port &&
+      (requiredHost ? url.hostname === requiredHost : AUTO_AVATAR_HOSTS.has(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+type AvatarOutcome = "cached" | "queued" | "not_found";
+const pendingAvatarRequests = new Map<string, Promise<AvatarOutcome>>();
+
+export function requestContactAvatar(contactId: string, fetchImpl: typeof fetch = fetch) {
+  const pending = pendingAvatarRequests.get(contactId);
+  if (pending) return pending;
+  const attempt = attemptContactAvatar(contactId, fetchImpl)
+    .finally(() => pendingAvatarRequests.delete(contactId));
+  pendingAvatarRequests.set(contactId, attempt);
+  return attempt;
+}
+
+async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch): Promise<AvatarOutcome> {
+  try {
+    if (hasAvatarPresent(contactId)) return "cached";
+    const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
+    if (!contact) return "not_found";
+    const state = readAvatarEnrich(contact.metadata);
+    const identities = loadActiveIdentities(contactId);
+    const email = resolveContactPrimaryEmail(contactId);
+    if (!identities.length && !email) return "not_found";
+    patchAvatarEnrichMetadata(contactId, {
+      autoRequested: true, exhaustedAt: undefined, gravatarVerifiedAt: undefined,
+    });
+    if (state.throttledAt && nowUnix() - state.throttledAt < AVATAR_THROTTLE_COOLDOWN_SECONDS) {
+      return "queued";
+    }
+    const deadline = AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS);
+    const boundedFetch: typeof fetch = (url, init) => fetchImpl(url, {
+      ...init, signal: deadline, redirect: "error", credentials: "omit",
+    });
+    const candidates = buildAvatarCandidates(contact.metadata, identities)
+      .filter(candidate => allowedAutoUrl(candidate.avatarUrl) && !isLinkedInNavbarThumbnailUrl(candidate.avatarUrl));
+    const bluesky = orderIdentitiesForRecovery(identities).find(identity => identity.platform === "bluesky");
+    let transient = false;
+    if (bluesky && !candidates.some(candidate => candidate.identity?.id === bluesky.id)) {
+      const actor = (bluesky.platformHandle || bluesky.platformUserId).replace(/^@/, "");
+      const profile = await boundedFetch(
+        "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(actor),
+      );
+      if (profile.ok) {
+        const avatar: unknown = (await profile.json())?.avatar;
+        if (typeof avatar === "string" && allowedAutoUrl(avatar, "cdn.bsky.app")) {
+          candidates.unshift({ identity: bluesky, source: "bluesky", avatarUrl: avatar });
+        }
+      } else {
+        transient = profile.status === 429 || profile.status >= 500;
+      }
+    }
+    if (email) candidates.push({ source: "gravatar", avatarUrl: gravatarProbeUrl(email) });
+    for (const candidate of candidates) {
+      const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, boundedFetch);
+      if (result.status === "cached") {
+        patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
+        recalcContactEnrichment(contactId);
+        return "cached";
+      }
+      if (result.status === "transient") {
+        transient = true;
+        break;
+      }
+    }
+    patchAvatarEnrichMetadata(contactId, transient ? { throttledAt: nowUnix() } : { exhaustedAt: nowUnix() });
+    return "queued";
+  } catch {
+    try {
+      patchAvatarEnrichMetadata(contactId, { autoRequested: true, throttledAt: nowUnix() });
+    } catch { /* The contact write has already committed. */ }
+    return "queued";
   }
 }
 
