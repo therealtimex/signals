@@ -7,7 +7,9 @@ export function unavatarCooldownPath() {
   return join(resolveSignalsDataDir(), "unavatar-cooldown");
 }
 
-let inFlight = false;
+// Next.js can load this module more than once in one server (separate server bundles), and the
+// data-dir lock already keeps one server per install, so the flag lives on the process.
+const resolver = globalThis as typeof globalThis & { __signalsUnavatarInFlight?: boolean };
 
 /** One resolver request at a time. All workers and subsequent app sessions see the last refusal. */
 export function withUnavatarCooldown(fetchImpl: typeof fetch): typeof fetch {
@@ -17,17 +19,17 @@ export function withUnavatarCooldown(fetchImpl: typeof fetch): typeof fetch {
 
     const path = unavatarCooldownPath();
     const marker = statSync(path, { throwIfNoEntry: false });
-    if (inFlight || (marker && Date.now() < marker.mtimeMs + AVATAR_THROTTLE_COOLDOWN_SECONDS * 1000)) {
+    if (resolver.__signalsUnavatarInFlight || (marker && Date.now() < marker.mtimeMs + AVATAR_THROTTLE_COOLDOWN_SECONDS * 1000)) {
       return new Response(null, { status: 429 });
     }
 
-    inFlight = true;
+    resolver.__signalsUnavatarInFlight = true;
     try {
       const response = await fetchImpl(input, init);
       if (response.status === 429 || response.status >= 500) writeFileSync(path, "");
       return response;
     } finally {
-      inFlight = false;
+      resolver.__signalsUnavatarInFlight = false;
     }
   };
 }
