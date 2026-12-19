@@ -33,6 +33,25 @@ export const dispatchFixtureCapability: PersonalityCapabilityState = {
  * handle next to a verified self-bound one on the same `signals-publish` connection, and a voice
  * profile that is either approved or only a draft. Pick which target is the default.
  */
+export function seedIncompatibleXDefaultTarget() {
+  const connection = ensureBrowserConnection({
+    sessionName: "signals-publish-x-test",
+    kind: "shared",
+    source: "test",
+  });
+  const target = registerPlatformTarget({
+    connectionId: connection.id,
+    platform: "x",
+    kind: "account",
+    name: "X",
+    handle: "incompatible-x",
+    capabilities: ["browse", "publish"],
+    source: "test",
+  });
+  setDefaultTarget(target.id);
+  return target;
+}
+
 export async function seedDispatchFixture(
   storageDir: string,
   options: {

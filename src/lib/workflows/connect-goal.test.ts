@@ -191,18 +191,30 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
     });
 
-    it("uses a primary LinkedIn identity even when an X identity is first", async () => {
+    it.each([
+      { order: "linkedin-first", primary: "x" },
+      { order: "x-first", primary: "linkedin" },
+    ] as const)("uses the eligible LinkedIn identity for connect with $order and $primary primary", async ({ order, primary }) => {
       await ready();
       const contact = createContact({ name: "Two Identities" });
-      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "x-two", platformHandle: "two" });
-      createIdentity({
-        contactId: contact.id,
-        platform: "linkedin",
-        platformUserId: "li-two",
-        platformHandle: "li-two",
-        platformUrl: "https://www.linkedin.com/in/two",
-        isPrimary: 1,
-      });
+      const rows = [
+        {
+          platform: "linkedin" as const,
+          platformUserId: `li-two-${order}`,
+          platformHandle: "li-two",
+          platformUrl: "https://www.linkedin.com/in/two",
+          isPrimary: primary === "linkedin" ? 1 : 0,
+        },
+        {
+          platform: "x" as const,
+          platformUserId: `x-two-${order}`,
+          platformHandle: "two",
+          isPrimary: primary === "x" ? 1 : 0,
+        },
+      ];
+      for (const row of order === "linkedin-first" ? rows : [...rows].reverse()) {
+        createIdentity({ contactId: contact.id, ...row });
+      }
 
       const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
         tactic: { goal: string; agentPrompt: string };

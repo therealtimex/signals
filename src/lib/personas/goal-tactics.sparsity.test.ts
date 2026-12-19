@@ -144,6 +144,30 @@ describe("generateGoalTactic with sparse evidence (#733)", () => {
     expect(tactic!.recommendedActions[1]).toContain("already done");
   });
 
+
+
+  it("keeps local-only interactions out of the shared tactic but permits them for a local persona", () => {
+    const contact = {
+      ...sparseContact,
+      completenessScore: 82,
+      interactions: [
+        {
+          interactionType: "follow",
+          direction: "outbound",
+          platform: "linkedin",
+          occurredAt: 1_800_000_010,
+          scope: "local_only" as const,
+        },
+      ],
+    };
+
+    const shared = generateGoalTactic(contact, { confidence: 0.82, interests: ["CRM writebacks"], scope: "shared" }, "follow_back");
+    expect(shared!.recommendedActions[2]).not.toContain("already done");
+
+    const local = generateGoalTactic(contact, { confidence: 0.82, interests: ["CRM writebacks"], scope: "local_only" }, "follow_back");
+    expect(local!.recommendedActions[2]).toContain("already done");
+  });
+
   it("keeps a local-only seen post out of shared copy but allows it for a local persona", () => {
     const seenPost = {
       url: "https://x.com/sam/private-post",

@@ -242,6 +242,15 @@ describe("getContactExploreCard", () => {
       scope: "local_only",
       summary: "Private comment text",
     });
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "like",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_400,
+      scope: "shared",
+      summary: "Shared like metadata",
+    });
 
     const card = getContactExploreCard(contact.id)!;
     expect(card.contact.completenessScore).toBe(26);
@@ -252,12 +261,67 @@ describe("getContactExploreCard", () => {
       excerpt: "A shared post about CRM writebacks.",
       scope: "shared",
     });
+    expect(card.interactions).toHaveLength(1);
     expect(card.interactions?.[0]).toMatchObject({
-      interactionType: "comment",
+      interactionType: "like",
       direction: "outbound",
-      occurredAt: 1_800_000_300,
+      occurredAt: 1_800_000_400,
+      scope: "shared",
     });
     expect(card.interactions?.[0]).not.toHaveProperty("summary");
+  });
+
+  it("filters shared evidence before limiting rows so private rows cannot displace it", () => {
+    const contact = createContact({ name: "Crowded Evidence" });
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/oldest-shared-post",
+      excerpt: "The oldest shared post still counts.",
+      seenAt: 1_800_000_100,
+      scope: "shared",
+    });
+    for (let index = 0; index < 30; index += 1) {
+      logSeenPost({
+        contactId: contact.id,
+        url: `https://x.com/evidence/private-post-${index}`,
+        excerpt: `Private post ${index}`,
+        seenAt: 1_800_000_200 + index,
+        scope: "local_only",
+      });
+    }
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "comment",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_100,
+      scope: "shared",
+    });
+    for (let index = 0; index < 12; index += 1) {
+      logInteraction({
+        contactId: contact.id,
+        interactionType: "like",
+        direction: "outbound",
+        platform: "x",
+        occurredAt: 1_800_000_300 + index,
+        scope: "local_only",
+      });
+    }
+
+    const card = getContactExploreCard(contact.id)!;
+
+    expect(card.seenPosts).toHaveLength(1);
+    expect(card.seenPosts?.[0]).toMatchObject({
+      url: "https://x.com/evidence/oldest-shared-post",
+      excerpt: "The oldest shared post still counts.",
+      scope: "shared",
+    });
+    expect(card.interactions).toHaveLength(1);
+    expect(card.interactions?.[0]).toMatchObject({
+      interactionType: "comment",
+      occurredAt: 1_800_000_100,
+      scope: "shared",
+    });
   });
 
   it("hides local_only persona content while signaling visibility", () => {
