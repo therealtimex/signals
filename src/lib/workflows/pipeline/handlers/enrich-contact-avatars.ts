@@ -472,6 +472,11 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     const tried = new Set<string>();
     let transient = false;
     for (const step of steps) {
+      if (deadline.aborted) {
+        // Out of time: retry later rather than charge the resolver for our own deadline.
+        transient = true;
+        break;
+      }
       let avatarUrl: string;
       if ("lookup" in step) {
         const actor = (step.lookup.platformHandle || step.lookup.platformUserId).replace(/^@/, "");
