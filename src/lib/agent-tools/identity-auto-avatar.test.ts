@@ -339,3 +339,51 @@ it("does not start the resolver cooldown for a deadline spent on an earlier cand
   expect(requests).toEqual(["https://unavatar.io/linkedin/user:slowperson"]);
   expect(existsSync(unavatarCooldownPath())).toBe(false);
 });
+
+const blueskyProfile = (actor: string) =>
+  "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + actor;
+
+it.each([
+  ["a later identity has the avatar", false],
+  ["the first identity caches", true],
+])("looks up each Bluesky identity until one caches (%s)", async (_case, firstHasAvatar) => {
+  const contactId = createContact({ name: "Two Bluesky" }).id;
+  const first = { contactId, platform: "bluesky", platformUserId: "first.test", platformHandle: "first.test", isPrimary: true };
+  const second = { contactId, platform: "bluesky", platformUserId: "second.test", platformHandle: "second.test" };
+  await invokeAgentTool("upsert_contact_identity", first);
+  await invokeAgentTool("upsert_contact_identity", second);
+  const avatar = (actor: string) => `https://cdn.bsky.app/img/avatar/plain/${actor}.png`;
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (url === blueskyProfile("first.test")) return Response.json(firstHasAvatar ? { avatar: avatar("first") } : {});
+    if (url === blueskyProfile("second.test")) return Response.json({ avatar: avatar("second") });
+    if (url.startsWith("https://cdn.bsky.app/")) return new Response("image", { headers: { "content-type": "image/png" } });
+    throw new Error("Unexpected avatar destination");
+  });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...first, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await vi.waitFor(async () => expect(await invokeAgentTool("get_contact", { contactId }))
+    .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) }));
+  expect(requests).toEqual(firstHasAvatar
+    ? [blueskyProfile("first.test"), avatar("first")]
+    : [blueskyProfile("first.test"), blueskyProfile("second.test"), avatar("second")]);
+});
+
+it.each([
+  ["linkedin", "http://media.licdn.com/image.png"],
+  ["x", "http://pbs.twimg.com/image.png"],
+])("defers a stored http %s CDN image to the existing sweep", async (platform, avatarUrl) => {
+  const contactId = createContact({ name: "Http CDN" }).id;
+  const identity = { contactId, platform, platformUserId: "fixture", platformHandle: "fixture" };
+  const fetch = vi.fn(async (_url: RequestInfo | URL) => new Response("fixture", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetch);
+  await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(fetch).not.toHaveBeenCalled();
+  expect(listScheduledJobs({ enabled: true })).toEqual([expect.objectContaining({ jobType: AVATAR_CACHE_SWEEP_JOB_TYPE })]);
+  expect((await runAvatarCacheSweep({ fetchImpl: fetch })).cached).toBe(1);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([avatarUrl]);
+});
