@@ -9,13 +9,14 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { forgetPlatformTarget, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
 import { listTasks } from "@/lib/db/queries/tasks";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetCoreTables } from "@/test/db";
-import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+import { createDispatchContact, seedDispatchFixture, seedIncompatibleXDefaultTarget } from "@/test/dispatch-goal-fixture";
 
 const state = vi.hoisted(() => ({
   rtxCalls: [] as Array<{ config?: Record<string, unknown> }>,
@@ -143,6 +144,40 @@ describe("dispatch_goal_tactic and set_default_platform_target (#593)", () => {
       relationshipGoal: "warm_conversation",
       relationshipGoalStatus: "in_progress",
     });
+  });
+
+  it("keeps a formerly valid first-identity dispatch when the preferred identity's target is incompatible", async () => {
+    const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+    createIdentity({
+      contactId: contact.id,
+      platform: "x",
+      platformUserId: "tool-target-fallback-x",
+      platformHandle: "tool-target-fallback-x",
+      isPrimary: 1,
+      lastSyncedAt: 1_800_000_000,
+    });
+    seedIncompatibleXDefaultTarget();
+
+    const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "follow_back" }) as {
+      success: boolean;
+      tactic: { agentPrompt: string };
+    };
+    expect(result.success).toBe(true);
+    expect(result.tactic.agentPrompt).toContain("@tool-contact");
+    expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "follow_back" });
+
+    const routeContact = createDispatchContact("Route Target Fallback");
+    createIdentity({
+      contactId: routeContact.id,
+      platform: "x",
+      platformUserId: "route-target-fallback-x",
+      platformHandle: "route-target-fallback-x",
+      isPrimary: 1,
+      lastSyncedAt: 1_800_000_000,
+    });
+    const response = await routeDispatch(routeContact.id);
+    expect(response.status).toBe(201);
+    expect(state.rtxCalls[1]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "follow_back" });
   });
 
   it("set_default_platform_target answers NOT_FOUND for an unknown or forgotten target, as the route answers 404", async () => {

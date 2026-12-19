@@ -14,8 +14,11 @@
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { latestMetricsForIdentities } from "@/lib/db/queries/contact-explore";
+import type { ContactIdentity } from "@/lib/db/types";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
 import { createTask, getTaskById } from "@/lib/db/queries/tasks";
@@ -25,6 +28,10 @@ import {
   getPersonalityBindingView,
   type PersonalityStatusDependencies,
 } from "@/lib/personality/status";
+import {
+  firstImportedGoalTacticIdentity,
+  selectGoalTacticIdentity,
+} from "@/lib/contact-identity-selection";
 import { generateGoalTactic } from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
@@ -93,14 +100,39 @@ const PLATFORM_LABELS: Record<PlatformTargetPlatform, string> = {
   facebook: "Facebook",
 };
 
-/**
- * The platform the nurture run is dispatched for: the first identity's (`identities[0]`, as before
- * #593), else the profile URL's. This is not necessarily the identity marked primary, which the
- * contact page's playbook card uses; the PR's known limits say so.
- */
-export function resolveDispatchPlatform(contact: Pick<ContactDTO, "identities" | "profileUrl">): string {
+type DispatchIdentity = ContactIdentity & { metricSnapshotAt?: number | null };
+
+function withMetricSnapshots(identities: ContactIdentity[]): DispatchIdentity[] {
+  if (identities.length === 0) return [];
+  const metricByIdentity = latestMetricsForIdentities(identities.map((identity) => identity.id));
+  return identities.map((identity) => ({
+    ...identity,
+    metricSnapshotAt: metricByIdentity.get(identity.id)?.snapshotAt ?? null,
+  }));
+}
+
+function goalIdentityEligible(goal: RelationshipGoal, identity: Pick<ContactIdentity, "platform">): boolean {
+  return goal !== "connect" || identity.platform === "linkedin";
+}
+
+/** The identity a nurture dispatch prefers: primary first, then the most recently synced/measured one. */
+export function resolveDispatchIdentity(
+  contact: Pick<ContactDTO, "identities">,
+  options: { goal?: RelationshipGoal } = {},
+): ContactIdentity | undefined {
+  const goal = options.goal ?? "follow_back";
+  return selectGoalTacticIdentity(withMetricSnapshots(contact.identities ?? []), {
+    isEligible: (identity) => goalIdentityEligible(goal, identity),
+  });
+}
+
+/** The platform the nurture run is dispatched for: the selected identity's, else the profile URL's. */
+export function resolveDispatchPlatform(
+  contact: Pick<ContactDTO, "identities" | "profileUrl">,
+  goal: RelationshipGoal = "follow_back",
+): string {
   return (
-    contact.identities?.[0]?.platform
+    resolveDispatchIdentity(contact, { goal })?.platform
     || (contact.profileUrl?.includes("linkedin.com") ? "linkedin" : "x")
   );
 }
@@ -333,20 +365,24 @@ export async function dispatchGoalTactic(
   const contact = getContactById(input.contactId);
   if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
 
-  const contactPlatform = resolveDispatchPlatform(contact);
   const goal = input.goal ?? "follow_back";
+  const identities = withMetricSnapshots(contact.identities ?? []);
+  let dispatchIdentity = selectGoalTacticIdentity(identities, {
+    isEligible: (identity) => goalIdentityEligible(goal, identity),
+  });
+  let contactPlatform = dispatchIdentity?.platform
+    || (contact.profileUrl?.includes("linkedin.com") ? "linkedin" : "x");
   if (goal === "connect" && contactPlatform !== "linkedin") {
     const label = isPlatformTargetPlatform(contactPlatform) ? PLATFORM_LABELS[contactPlatform] : contactPlatform;
-    const identities = contact.identities ?? [];
-    // The dispatch uses the first identity (else the profile URL). Adding a LinkedIn identity helps
-    // only a contact with none; one that has a LinkedIn identity can't add it again.
+    // The dispatch prefers the primary or most recently active identity (else the profile URL). Adding
+    // a LinkedIn identity helps only a contact with none; one that has a LinkedIn identity can't add it again.
     const why = identities.length === 0
       ? "it has no identity, and its profile URL isn't LinkedIn"
-      : "the platform of its first identity";
+      : "the platform of its selected identity";
     const fix = identities.length === 0
       ? `Use follow_back on ${label}, or add the contact's LinkedIn identity first.`
       : identities.some((identity) => identity.platform === "linkedin")
-        ? `It has a LinkedIn identity, but the dispatch uses its first identity. Use follow_back on ${label}.`
+        ? `It has a LinkedIn identity; mark it primary or sync it most recently to dispatch connect there. Use follow_back on ${label}.`
         : `Use follow_back on ${label}.`;
     throw new AgentToolError(
       "VALIDATION_ERROR",
@@ -354,19 +390,40 @@ export async function dispatchGoalTactic(
       { reason: "goal_platform_unsupported", goal, platform: contactPlatform, use: "follow_back" },
     );
   }
-  const reasons = await preflightGoalTacticDispatch(
-    {
-      platform: contactPlatform,
-      goal,
-      contact: {
-        id: contact.id,
-        name: contact.name,
-        relationshipGoal: contact.relationshipGoal,
-        relationshipGoalStatus: contact.relationshipGoalStatus,
-      },
-    },
+
+  const preflightContact = {
+    id: contact.id,
+    name: contact.name,
+    relationshipGoal: contact.relationshipGoal,
+    relationshipGoalStatus: contact.relationshipGoalStatus,
+  };
+  const preflightPlatform = (platform: string) => preflightGoalTacticDispatch(
+    { platform, goal, contact: preflightContact },
     dependencies,
   );
+  let reasons = await preflightPlatform(contactPlatform);
+
+  // Rule 7: a dispatch the first imported identity could run before remains valid when the newer
+  // primary/recent preference points at a platform whose acting target cannot run. The fallback is
+  // only that formerly valid first-imported identity, and it is preflighted before it is used.
+  const firstImported = firstImportedGoalTacticIdentity(identities);
+  const targetRefused = reasons.some((reason) =>
+    reason.code === "default_target_incompatible" || reason.code === "no_default_target",
+  );
+  if (
+    targetRefused
+    && firstImported
+    && firstImported !== dispatchIdentity
+    && firstImported.platform !== contactPlatform
+    && goalIdentityEligible(goal, firstImported)
+  ) {
+    const firstReasons = await preflightPlatform(firstImported.platform);
+    if (firstReasons.length === 0) {
+      dispatchIdentity = firstImported;
+      contactPlatform = firstImported.platform;
+      reasons = firstReasons;
+    }
+  }
   if (reasons.length > 0) refuseDispatch(reasons);
 
   // The preflight awaited the Personality binding, so the contact's goal may have changed since it
@@ -394,18 +451,31 @@ export async function dispatchGoalTactic(
 
   // The tactic is written for the platform the run is for, as the contact card's playbook does;
   // without it the text fell back to X while the run targeted LinkedIn (#593).
+  const sharedGoalEvidence = getGoalTacticEvidence(contact.id);
+  const promptGoalEvidence = promptPersona?.scope === "local_only"
+    ? getGoalTacticEvidence(contact.id, { includeLocalOnly: true })
+    : sharedGoalEvidence;
   const tacticContact = {
     ...contact,
     platform: contactPlatform,
-    platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+    platformHandle: dispatchIdentity?.platformHandle ?? null,
+    completenessScore: contact.enrichmentScore,
   };
   const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl, dispatched: Boolean(template) };
-  const tactic = generateGoalTactic(tacticContact, sharedPersona, goal, tacticOptions);
+  const tactic = generateGoalTactic({
+    ...tacticContact,
+    seenPosts: sharedGoalEvidence.seenPosts,
+    interactions: sharedGoalEvidence.interactions,
+  }, sharedPersona, goal, tacticOptions);
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
   }
   const promptTactic = promptPersona && promptPersona.id !== sharedPersona?.id
-    ? generateGoalTactic(tacticContact, promptPersona, goal, tacticOptions) ?? tactic
+    ? generateGoalTactic({
+      ...tacticContact,
+      seenPosts: promptGoalEvidence.seenPosts,
+      interactions: promptGoalEvidence.interactions,
+    }, promptPersona, goal, tacticOptions) ?? tactic
     : tactic;
 
   const task = createTask({
