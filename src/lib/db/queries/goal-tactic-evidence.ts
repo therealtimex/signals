@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { interactions } from "@/lib/db/schema";
 import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
@@ -24,7 +24,10 @@ export function getGoalTacticEvidence(
   const rows = db
     .select()
     .from(interactions)
-    .where(eq(interactions.contactId, contactId))
+    .where(and(
+      eq(interactions.contactId, contactId),
+      options.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
+    ))
     .orderBy(desc(interactions.occurredAt), desc(interactions.id))
     .limit(GOAL_TACTIC_EVIDENCE_ROWS)
     .all();
@@ -37,7 +40,10 @@ export function getGoalTacticEvidence(
     .slice(0, GOAL_TACTIC_SEEN_POSTS)
     .map((row, index) => ({ ref: `sp${index + 1}`, ...toSeenPost(row) }));
   const exchanges = rows
-    .filter((row) => row.interactionType !== SEEN_POST_INTERACTION_TYPE)
+    .filter((row) =>
+      row.interactionType !== SEEN_POST_INTERACTION_TYPE
+      && (options.includeLocalOnly || row.scope === "shared"),
+    )
     .slice(0, GOAL_TACTIC_INTERACTIONS)
     .map((row) => ({
       interactionType: row.interactionType,

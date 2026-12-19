@@ -39,6 +39,15 @@ describe("selectPrimaryIdentity", () => {
     expect(chosen?.id).toBe("primary-low");
   });
 
+
+  it("prefers recent activity over follower count", () => {
+    const chosen = selectPrimaryIdentity([
+      identity("old-high", { followersCount: 5000, createdAt: 100, lastSyncedAt: 100 }),
+      identity("recent-low", { followersCount: 10, createdAt: 200, lastSyncedAt: 300 }),
+    ]);
+    expect(chosen?.id).toBe("recent-low");
+  });
+
   it("uses earliest createdAt when followers are equal and no primary", () => {
     const chosen = selectPrimaryIdentity([
       identity("later", { followersCount: 100, createdAt: 200 }),

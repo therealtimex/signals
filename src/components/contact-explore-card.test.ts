@@ -239,8 +239,8 @@ describe("ContactExploreCardView", () => {
       createElement(ContactExploreCardView, { contactId: "contact-1", explore }),
     );
 
-    expect(html).toContain("Follow @li-recent");
-    expect(html).not.toContain("Follow @x-old");
+    expect(html).toContain("Send a connection request to @li-recent");
+    expect(html).not.toContain("Send a connection request to @x-old");
   });
 
   it("hides the duplicate profile and empty audience sections on the contact page", () => {

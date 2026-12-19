@@ -131,8 +131,10 @@ function visibleSeenPosts(
 
 function visibleInteractions(
   contact: ContactGoalContext,
+  persona: PersonaGoalContext | null | undefined,
 ): GoalInteractionEvidence[] {
   return [...(contact.interactions ?? [])]
+    .filter((interaction) => evidenceVisibleForPersona(interaction.scope, persona))
     .sort((a, b) => (b.occurredAt ?? 0) - (a.occurredAt ?? 0));
 }
 
@@ -288,7 +290,7 @@ export function generateGoalTactic(
   const topic = interests[0] ?? null;
   const topicsList = interests.length > 0 ? interests.slice(0, 3).join(", ") : null;
   const seenPosts = visibleSeenPosts(contact, persona);
-  const interactions = visibleInteractions(contact);
+  const interactions = visibleInteractions(contact, persona);
   const seenPostQuote = primarySeenPostQuote(seenPosts);
 
   // Only a trigger the persona actually has; with none, the tactic makes no motivation claim.
