@@ -774,6 +774,7 @@ describe("Snowball LinkedIn identity evidence", () => {
         platform: "linkedin", avatarUrl: "auto", identityEvidenceToken: evidence.identityEvidenceToken,
         workflowRunId: run.id, platformData: { photoUrl: VIEWER_TOP_CARD },
       });
+      await new Promise(resolve => setImmediate(resolve));
       expect(attempts).not.toContain(VIEWER_TOP_CARD);
       expect(result).toMatchObject({ avatarOutcome: "queued" });
       expect(attempts.length).toBeGreaterThan(0);

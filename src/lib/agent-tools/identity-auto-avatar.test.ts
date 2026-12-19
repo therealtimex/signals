@@ -16,6 +16,13 @@ afterEach(() => {
   rmSync(unavatarCooldownPath(), { force: true });
 });
 
+// Observe the completed background turn for tests that inspect fake fetches and cache state.
+async function invokeAndFlush(tool: string, input: object) {
+  const result = await invokeAgentTool(tool, input);
+  await new Promise(resolve => setImmediate(resolve));
+  return result;
+}
+
 it("caches the Bluesky avatar when the identity upsert requests auto", async () => {
   const contact = createContact({ name: "Avatar Fixture" });
   const avatar = "https://cdn.bsky.app/img/avatar/plain/test.png";
@@ -27,30 +34,30 @@ it("caches the Bluesky avatar when the identity upsert requests auto", async () 
     if (String(url) === avatar) return new Response("fixture image", { headers: { "Content-Type": "image/png" } });
     throw new Error("Unexpected avatar destination");
   });
-  const result = await invokeAgentTool("upsert_contact_identity", {
+  const result = await invokeAndFlush("upsert_contact_identity", {
     contactId: contact.id, platform: "bluesky", platformUserId: "fixture.test",
     platformHandle: "fixture.test", avatarUrl: "auto",
   });
-  expect(result).toMatchObject({ avatarOutcome: "cached" });
+  expect(result).toMatchObject({ avatarOutcome: "queued" });
   expect(requests).toEqual([profile, avatar]);
 });
 
 it("caches a flat create_contact avatar with email alone", async () => {
   const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
   vi.stubGlobal("fetch", fetch);
-  const result = await invokeAgentTool("create_contact", {
+  const result = await invokeAndFlush("create_contact", {
     name: "Email Fixture", email: "fixture@example.test", avatarUrl: "auto",
   }) as { id: string };
-  expect(result).toMatchObject({ avatarOutcome: "cached" });
+  expect(result).toMatchObject({ avatarOutcome: "queued" });
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(await invokeAgentTool("get_contact", { contactId: result.id }))
+  expect(await invokeAndFlush("get_contact", { contactId: result.id }))
     .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
 });
 
 it("reports no candidate without issuing a request", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  expect(await invokeAgentTool("create_contact", { name: "Empty Fixture", avatarUrl: "auto" }))
+  expect(await invokeAndFlush("create_contact", { name: "Empty Fixture", avatarUrl: "auto" }))
     .toMatchObject({ avatarOutcome: "not_found" });
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -59,10 +66,10 @@ it.each(["http://cdn.bsky.app/test", "https://example.test/photo"])(
   "leaves an invalid Bluesky image for the sweep without fetching it (%s)", async avatar => {
     const fetch = vi.fn(async () => Response.json({ avatar }));
     vi.stubGlobal("fetch", fetch);
-    const result = await invokeAgentTool("create_contact", {
+    const result = await invokeAndFlush("create_contact", {
       name: "Fixture", platform: "bluesky", platformUserId: "fixture.test", avatarUrl: "auto",
     }) as { id: string };
-    expect(result).toMatchObject({ avatarOutcome: "not_found" });
+    expect(result).toMatchObject({ avatarOutcome: "queued" });
     expect(planAvatarCacheSweep().contactIds).not.toContain(result.id);
     expect(fetch).toHaveBeenCalledTimes(1);
   },
@@ -74,7 +81,7 @@ it.each(["network", "timeout"])("keeps the identity and observes cooldown after 
   const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
   let observed: unknown;
   const fetch = vi.fn(async (_url: string, init: RequestInit) => {
-    const saved = await invokeAgentTool("get_contact", { contactId: contact.id });
+    const saved = await invokeAndFlush("get_contact", { contactId: contact.id });
     observed = saved;
     if (failure === "timeout" && !init.signal?.aborted) {
       await new Promise(resolve => init.signal?.addEventListener("abort", resolve, { once: true }));
@@ -85,8 +92,9 @@ it.each(["network", "timeout"])("keeps the identity and observes cooldown after 
   const input = { contactId: contact.id, platform: "x", platformUserId: "fixture",
     platformHandle: "fixture", avatarUrl: "auto" };
   for (let i = 0; i < 2; i++) {
-    expect(await invokeAgentTool("upsert_contact_identity", input)).toMatchObject({ avatarOutcome: "queued" });
+    expect(await invokeAndFlush("upsert_contact_identity", input)).toMatchObject({ avatarOutcome: "queued" });
   }
+  await vi.waitFor(() => expect(listScheduledJobs({ enabled: true })).toHaveLength(1));
   expect(observed).toMatchObject({ identities: [expect.objectContaining({ platformUserId: "fixture" })] });
   expect(deadline).toHaveBeenCalledWith(10_000);
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -96,7 +104,7 @@ it.each([429, 503])("shares the unavatar cooldown across contacts after HTTP %i"
   const fetch = vi.fn(async () => new Response(null, { status }));
   vi.stubGlobal("fetch", fetch);
   for (const handle of ["firstuser", "seconduser"]) {
-    const result = await invokeAgentTool("create_contact", {
+    const result = await invokeAndFlush("create_contact", {
       name: handle, platform: "x", platformHandle: handle, platformUserId: handle, avatarUrl: "auto",
     });
     expect(result).toMatchObject({ avatarOutcome: "queued" });
@@ -106,20 +114,20 @@ it.each([429, 503])("shares the unavatar cooldown across contacts after HTTP %i"
 
 it("observes a sweep refusal and resumes after the install cooldown expires", async () => {
   const identity = { platform: "x", platformHandle: "sweepfixture", platformUserId: "sweepfixture" };
-  await invokeAgentTool("create_contact", { name: "Sweep fixture", ...identity });
+  await invokeAndFlush("create_contact", { name: "Sweep fixture", ...identity });
   const refusal = vi.fn(async () => new Response(null, { status: 429 }));
   await runAvatarCacheSweep({ fetchImpl: refusal });
   expect(refusal).toHaveBeenCalledTimes(1);
 
   const image = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
   vi.stubGlobal("fetch", image);
-  const request = (handle: string) => invokeAgentTool("create_contact", {
+  const request = (handle: string) => invokeAndFlush("create_contact", {
     name: handle, platform: "x", platformHandle: handle, platformUserId: handle, avatarUrl: "auto",
   });
   expect(await request("whilelimited")).toMatchObject({ avatarOutcome: "queued" });
   expect(image).not.toHaveBeenCalled();
   utimesSync(unavatarCooldownPath(), 0, 0);
-  expect(await request("afterexpiry")).toMatchObject({ avatarOutcome: "cached" });
+  expect(await request("afterexpiry")).toMatchObject({ avatarOutcome: "queued" });
   expect(image).toHaveBeenCalledTimes(1);
 });
 
@@ -129,7 +137,7 @@ it("arms an idle sweep and replaces an early run when all requested avatars are 
   clock.mockReturnValue(start * 1000);
   const fetch = vi.fn(async () => { throw new Error("offline"); });
   vi.stubGlobal("fetch", fetch);
-  const result = await invokeAgentTool("create_contact", {
+  const result = await invokeAndFlush("create_contact", {
     name: "Queued Fixture", email: "cooldown@example.test", avatarUrl: "auto",
   }) as { id: string };
   expect(result).toMatchObject({ avatarOutcome: "queued" });
@@ -148,7 +156,7 @@ it("arms an idle sweep and replaces an early run when all requested avatars are 
   vi.stubGlobal("fetch", async () => new Response("image", { headers: { "content-type": "image/png" } }));
   executeScheduledJob(pending()[0]!.id);
   await vi.waitFor(async () => {
-    expect(await invokeAgentTool("get_contact", { contactId: result.id }))
+    expect(await invokeAndFlush("get_contact", { contactId: result.id }))
       .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
     expect(pending()).toHaveLength(0);
   });
@@ -160,7 +168,7 @@ it.each([200, 404, 503])("handles a stored Bluesky image returning HTTP %i", asy
   const newImage = "https://cdn.bsky.app/img/avatar/plain/current.png";
   const profile = "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=fixture.test";
   const identity = { contactId: contact.id, platform: "bluesky", platformUserId: "fixture.test" };
-  await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: oldImage });
+  await invokeAndFlush("upsert_contact_identity", { ...identity, avatarUrl: oldImage });
 
   const requests: string[] = [];
   const image = () => new Response("fixture image", { headers: { "content-type": "image/png" } });
@@ -171,15 +179,15 @@ it.each([200, 404, 503])("handles a stored Bluesky image returning HTTP %i", asy
     if (url === newImage) return image();
     throw new Error("Unexpected avatar destination");
   });
-  const result = await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" });
+  const result = await invokeAndFlush("upsert_contact_identity", { ...identity, avatarUrl: "auto" });
   expect(requests).toEqual(status === 404 ? [oldImage, profile, newImage] : [oldImage]);
-  expect(result).toMatchObject({ avatarOutcome: status === 503 ? "queued" : "cached" });
+  expect(result).toMatchObject({ avatarOutcome: "queued" });
   if (status === 503) {
     expect(listScheduledJobs({ enabled: true })).toEqual([
       expect.objectContaining({ jobType: AVATAR_CACHE_SWEEP_JOB_TYPE, status: "pending" }),
     ]);
   } else {
-    expect(await invokeAgentTool("get_contact", { contactId: contact.id }))
+    expect(await invokeAndFlush("get_contact", { contactId: contact.id }))
       .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
   }
 });

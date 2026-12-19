@@ -1,4 +1,4 @@
-import { excludeSnowballViewerPhoto, requestContactAvatar } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
+import { excludeSnowballViewerPhoto, queueContactAvatar } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
@@ -727,7 +727,7 @@ function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
 export async function handleCreateContact(input: z.infer<typeof createContactSchema>) {
   const auto = input.avatarUrl === "auto";
   const result = writeContact(auto ? { ...input, avatarUrl: undefined } : input, auto);
-  return auto ? { ...result, avatarOutcome: await requestContactAvatar(result.id) } : result;
+  return auto ? { ...result, avatarOutcome: queueContactAvatar(result.id) } : result;
 }
 
 function writeContact(input: z.infer<typeof createContactSchema>, autoAvatar: boolean) {
@@ -1489,7 +1489,7 @@ export async function handleUpsertContactIdentity(
     const result = db.transaction(() => upsertContactIdentityWithEvidence(
       auto ? { ...input, avatarUrl: undefined } : input, undefined, auto,
     ));
-    return auto ? { ...result, avatarOutcome: await requestContactAvatar(input.contactId) } : result;
+    return auto ? { ...result, avatarOutcome: queueContactAvatar(input.contactId) } : result;
   } catch (error) {
     if (error instanceof SnowballIdentityEvidenceError) {
       throw snowballEvidenceToolError(error);

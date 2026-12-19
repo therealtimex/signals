@@ -351,7 +351,7 @@ async function probeGravatar(
 }
 
 const AUTO_AVATAR_HOSTS = new Set([
-  "media.licdn.com", "pbs.twimg.com", "cdn.bsky.app", "www.gravatar.com", "unavatar.io",
+  "cdn.bsky.app", "www.gravatar.com", "unavatar.io",
 ]);
 
 function allowedAutoUrl(raw: string, requiredHost?: string): boolean {
@@ -367,7 +367,56 @@ function allowedAutoUrl(raw: string, requiredHost?: string): boolean {
 type AvatarOutcome = "cached" | "queued" | "not_found";
 const pendingAvatarRequests = new Map<string, Promise<AvatarOutcome>>();
 
-export function requestContactAvatar(contactId: string, fetchImpl: typeof fetch = fetch) {
+function isPlatformImageForSweep(candidate: AvatarCandidate): boolean {
+  try {
+    const url = new URL(candidate.avatarUrl);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    return ["licdn.com", "twimg.com", "fbcdn.net", "cdninstagram.com"].some(
+      domain => url.hostname === domain || url.hostname.endsWith("." + domain),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function permittedByEvidence(candidate: AvatarCandidate, state: AvatarEnrichMetadata): boolean {
+  if (isLinkedInNavbarThumbnailUrl(candidate.avatarUrl)) return false;
+  const id = linkedInProfilePhotoAssetId(candidate.avatarUrl);
+  return !id || !state.excludedLinkedInAssetIds?.includes(id);
+}
+
+/** Decide from local state only. The tool returns before the network worker starts. */
+export function queueContactAvatar(contactId: string): AvatarOutcome {
+  try {
+    if (hasAvatarPresent(contactId)) return "cached";
+    const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
+    if (!contact) return "not_found";
+    const identities = loadActiveIdentities(contactId);
+    const state = readAvatarEnrich(contact.metadata);
+    const candidates = buildAvatarCandidates(contact.metadata, identities)
+      .filter(candidate => permittedByEvidence(candidate, state));
+    const deferred = candidates.some(isPlatformImageForSweep);
+    if (!deferred && !candidates.some(candidate => allowedAutoUrl(candidate.avatarUrl)) && !identities.some(identity => identity.platform === "bluesky") &&
+        !resolveContactPrimaryEmail(contactId)) return "not_found";
+
+    if (deferred) {
+      // A known platform image belongs to the ordinary sweep, even when a resolver is available.
+      patchAvatarEnrichMetadata(contactId, {
+        autoRequested: undefined, exhaustedAt: undefined, gravatarVerifiedAt: undefined,
+      });
+      scheduleAvatarCacheSweep(Math.max(nowUnix(),
+        (state.throttledAt ?? 0) + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1));
+    } else {
+      const fetchImpl = fetch;
+      setImmediate(() => { void requestContactAvatar(contactId, fetchImpl).catch(() => undefined); });
+    }
+    return "queued";
+  } catch {
+    return "not_found";
+  }
+}
+
+function requestContactAvatar(contactId: string, fetchImpl: typeof fetch = fetch) {
   const pending = pendingAvatarRequests.get(contactId);
   if (pending) return pending;
   const attempt = attemptContactAvatar(contactId, fetchImpl)
@@ -403,12 +452,8 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     const boundedFetch: typeof fetch = (url, init) => fetchImpl(url, {
       ...init, signal: deadline, redirect: "error", credentials: "omit",
     });
-    const excluded = new Set(state.excludedLinkedInAssetIds);
-    const candidates = buildAvatarCandidates(contact.metadata, identities).filter(({ avatarUrl }) => {
-      if (!allowedAutoUrl(avatarUrl) || isLinkedInNavbarThumbnailUrl(avatarUrl)) return false;
-      const assetId = linkedInProfilePhotoAssetId(avatarUrl);
-      return !assetId || !excluded.has(assetId);
-    });
+    const candidates = buildAvatarCandidates(contact.metadata, identities)
+      .filter(candidate => allowedAutoUrl(candidate.avatarUrl) && permittedByEvidence(candidate, state));
     const bluesky = orderIdentitiesForRecovery(identities).find(identity => identity.platform === "bluesky");
     const steps: (AvatarCandidate | { lookup: ContactIdentity })[] = [...candidates];
     if (bluesky) {
@@ -490,7 +535,8 @@ async function enrichOneContact(
 
   const commit = await commitFirstWorkingCandidate(
     contactId,
-    buildAvatarCandidates(contact.metadata, identities),
+    buildAvatarCandidates(contact.metadata, identities)
+      .filter(candidate => permittedByEvidence(candidate, readAvatarEnrich(contact.metadata))),
     ctx.fetchImpl,
   );
   if (commit.status === "cached") {
