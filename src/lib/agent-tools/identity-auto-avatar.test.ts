@@ -81,7 +81,7 @@ it.each(["network", "timeout"])("keeps the identity and observes cooldown after 
   const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
   let observed: unknown;
   const fetch = vi.fn(async (_url: string, init: RequestInit) => {
-    const saved = await invokeAndFlush("get_contact", { contactId: contact.id });
+    const saved = await invokeAgentTool("get_contact", { contactId: contact.id });
     observed = saved;
     if (failure === "timeout" && !init.signal?.aborted) {
       await new Promise(resolve => init.signal?.addEventListener("abort", resolve, { once: true }));
@@ -214,7 +214,13 @@ it.each(["create_contact", "upsert_contact_identity"] as const)(
   },
 );
 
-it.each([["linkedin", "https://media.licdn.com/image.png"], ["x", "https://pbs.twimg.com/image.png"]])(
+it.each([
+  ["linkedin", "https://media.licdn.com/image.png"],
+  ["x", "https://pbs.twimg.com/image.png"],
+  ["facebook", "https://images.fbcdn.net/image.png"],
+  ["instagram", "https://images.cdninstagram.com/image.png"],
+  ["threads", "https://images.cdninstagram.com/image.png"],
+])(
   "defers stored %s CDN images to the existing sweep", async (platform, avatarUrl) => {
     const contactId = createContact({ name: "Slow sweep" }).id;
     const identity = { contactId, platform, platformUserId: "fixture", platformHandle: "fixture" };
@@ -224,7 +230,12 @@ it.each([["linkedin", "https://media.licdn.com/image.png"], ["x", "https://pbs.t
     expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
       .toMatchObject({ avatarOutcome: "queued" });
     await new Promise(resolve => setImmediate(resolve));
-    expect(fetch.mock.calls).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(listScheduledJobs({ enabled: true })).toEqual([expect.objectContaining({ jobType: AVATAR_CACHE_SWEEP_JOB_TYPE })]);
+    const sweep = await runAvatarCacheSweep({ fetchImpl: fetch });
+    expect(sweep.cached).toBe(1);
+    expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
+      .toMatchObject({ avatarOutcome: "cached" });
+    expect(fetch).toHaveBeenCalledOnce();
   },
 );
