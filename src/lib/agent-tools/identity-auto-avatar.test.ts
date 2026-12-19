@@ -183,3 +183,40 @@ it.each([200, 404, 503])("handles a stored Bluesky image returning HTTP %i", asy
       .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
   }
 });
+
+it.each(["create_contact", "upsert_contact_identity"] as const)(
+  "%s responds before a slow avatar fetch and before that fetch starts", async tool => {
+    let release!: (response: Response) => void;
+    const blocked = new Promise<Response>(resolve => { release = resolve; });
+    const fetch = vi.fn(() => blocked);
+    vi.stubGlobal("fetch", fetch);
+    const owner = tool === "create_contact" ? { name: "No wait" }
+      : { contactId: createContact({ name: "No wait" }).id };
+    const call = invokeAgentTool(tool, { ...owner, platform: "bluesky", platformUserId: "fixture.test", avatarUrl: "auto" });
+    try {
+      const result = await Promise.race([call, new Promise(resolve => setTimeout(() => resolve("blocked"), 100))]);
+      expect(result).toMatchObject({ avatarOutcome: "queued" });
+      expect(fetch).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    } finally {
+      release(new Response(null, { status: 404 }));
+      await call;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  },
+);
+
+it.each([["linkedin", "https://media.licdn.com/image.png"], ["x", "https://pbs.twimg.com/image.png"]])(
+  "defers stored %s CDN images to the existing sweep", async (platform, avatarUrl) => {
+    const contactId = createContact({ name: "Slow sweep" }).id;
+    const identity = { contactId, platform, platformUserId: "fixture", platformHandle: "fixture" };
+    const fetch = vi.fn(async () => new Response("fixture", { headers: { "content-type": "image/png" } }));
+    vi.stubGlobal("fetch", fetch);
+    await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl });
+    expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
+      .toMatchObject({ avatarOutcome: "queued" });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fetch.mock.calls).toEqual([]);
+    expect(listScheduledJobs({ enabled: true })).toEqual([expect.objectContaining({ jobType: AVATAR_CACHE_SWEEP_JOB_TYPE })]);
+  },
+);
