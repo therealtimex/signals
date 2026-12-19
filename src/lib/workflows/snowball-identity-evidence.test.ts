@@ -376,13 +376,26 @@ describe("Snowball LinkedIn identity evidence", () => {
     })).rejects.toMatchObject({ reason: "profile_not_authenticated" });
   });
 
-  it("accepts post-nominal credentials and parenthetical alternate names", async () => {
+  it("accepts common post-nominal credentials", async () => {
     const { run, scopeToken } = createSnowballRun();
 
     for (const [candidateName, visibleName] of [
       ["Bryan Downie", "Bryan Downie, Ph.D."],
       ["Cathryn Lavery", "Cathryn Lavery, PhD"],
       ["Jane Doe", "Jane Doe, MBA, CFA"],
+      ["Jane Doe", "Jane Doe PE"],
+    ]) {
+      await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
+        workflowRunId: run.id,
+        displayName: visibleName,
+      });
+    }
+  });
+
+  it("accepts parenthetical nicknames and alternate names", async () => {
+    const { run, scopeToken } = createSnowballRun();
+
+    for (const [candidateName, visibleName] of [
       ["Alexandra Burbey", "Alexandra (Lexi) Burbey"],
       ["Chris Liu", "Chris (Xiaochen) Liu"],
       ["Gustaf von Segebaden", "Gustaf (fd Hedborg) von Segebaden"],
@@ -395,6 +408,38 @@ describe("Snowball LinkedIn identity evidence", () => {
     await expect(attestCandidate(scopeToken, "Dinh Van An", {
       visibleName: "Đinh Văn An",
     })).resolves.toMatchObject({ workflowRunId: run.id });
+  });
+
+  it("quarantines distinct short surnames without recording evidence", async () => {
+    const { run, scopeToken } = createSnowballRun();
+    const observer = vi.fn(observe({ visibleName: "Alex Pe" }));
+
+    await expect(handleAttestSnowballLinkedInIdentity(
+      {
+        snowballScopeToken: scopeToken,
+        candidateName: "Alex Do",
+        candidateCompany: "Acme Inc.",
+        candidateTitle: "Founder",
+        profileUrl: "https://www.linkedin.com/in/guessed-jane/",
+      },
+      {
+        attest: (input) => attestSnowballLinkedInIdentity(input, {
+          observe: observer,
+          now: () => 1_800_000_100,
+        }),
+      },
+    )).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: expect.objectContaining({ quarantined: true }),
+    });
+
+    expect(listSnowballCandidates({ workflowRunId: run.id }).data[0]).toMatchObject({
+      failureReason: "profile_name_mismatch",
+    });
+    expect(JSON.parse(getWorkflowRun(run.id)?.result ?? "{}")[
+      SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY
+    ] ?? []).toEqual([]);
+    expect(countContacts()).toBe(0);
   });
 
   it("still rejects a genuinely different person after name normalization", async () => {

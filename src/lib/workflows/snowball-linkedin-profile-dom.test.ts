@@ -498,6 +498,20 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
+  it("719 action before name", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a role="button" href="/in/jane-doe/">Book an appointment</a><a href="/in/jane-doe/"><h2>Jane Doe</h2></a><p>Engineer</p><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+    });
+
+    browserWindow.close();
+  });
+
   it("does not treat Contact info or activity chrome as the profile name", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
@@ -633,6 +647,35 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
       browserWindow.close();
     },
   );
+
+  it("719 profile name heading outranks a plain current-profile link", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a href="/in/jane-doe/">Open profile</a><h1>Jane Doe</h1><div class="text-body-medium break-words">Engineer</div><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 pronoun variant She/They does not become the headline", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a href="/in/jane-doe/"><h2>Jane Doe</h2></a><p>She/They</p><p>Engineer</p><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+      affiliationLine: "Acme",
+    });
+
+    browserWindow.close();
+  });
 
   it("extracts the first visible Experience entry when the section is on the loaded profile", () => {
     const browserWindow = renderLinkedInProfile(
