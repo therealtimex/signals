@@ -217,28 +217,8 @@ Signals resolves avatars in this order:
 - **Never** set `avatarUrl` to `file://`, absolute filesystem paths, or bare filenames — they will not render in Signals.
 - **Never** treat `GenerateImage` output as linked until you upload it through Signals media.
 - After upload, `get_contact` returns `resolvedAvatarUrl` like `/api/media/<assetId>` (served by the Local App).
-- **Set an avatar on every contact you create.** Nothing backfills one automatically — `enrich_contact_avatars`
-  only runs as a step of the "Contact profile pipeline" template, so a contact written without an avatar
-  renders as bare initials until that pipeline happens to reach it.
 
-### Resolver fallback when you have no scraped photo
-
-**Prefer a scraped platform-CDN URL** (`media.licdn.com`, `pbs.twimg.com`). Those have no request
-quota. `unavatar.io` is capped near **50 requests/day for the whole install**, so an avatar sourced
-there will not render until the enrichment pipeline has cached it locally — use it only when the
-scrape genuinely fails, and still never leave the field blank.
-
-Pick the namespace by the profile URL you actually visited — they are **not** interchangeable, each
-404s for the other's slugs:
-
-| Profile | Resolver |
-|---|---|
-| `linkedin.com/in/{slug}` (person) | `https://unavatar.io/linkedin/user:{slug}` |
-| `linkedin.com/company/{slug}` (organization) | `https://unavatar.io/linkedin/company:{slug}` |
-| `x.com/{handle}` | `https://unavatar.io/x/{handle}` |
-
-Verify HTTP 200 with an `image/*` content-type before saving. HTTP 429 means unavatar is throttling —
-back off and retry rather than dropping the avatar.
+Pass `avatarUrl: "auto"` in the flat fields of `create_contact` or `upsert_contact_identity`. The tool returns after saving. It never waits for an avatar fetch. At response time, `avatarOutcome` is `cached` if local media already exists, `queued` if background lookup or the existing sweep was scheduled, or `not_found` when there is no lookup to run. Background resolution uses Gravatar, unavatar or the Bluesky public AppView and CDN. LinkedIn, X, Facebook, Instagram and Threads image-server downloads are left to the existing sweep. Read `get_contact.resolvedAvatarUrl` later to find the cached image.
 
 ### Set avatar from a local/generated image
 

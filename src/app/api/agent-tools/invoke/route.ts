@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { authorizeAgentToolRequest } from "@/lib/agent-tools/auth";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await invokeAgentTool(parsed.data.tool, parsed.data.input ?? {}, {
+      afterResponse: after,
       signalsBaseUrl: resolveSignalsBaseUrlFromRequest(request),
     });
     return NextResponse.json({

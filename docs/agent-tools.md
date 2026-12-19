@@ -2,6 +2,10 @@
 
 Signals exposes a **local REST API** so RealTimeX terminal agents (and other automation) can read and mutate CRM data. In-app chat and embedded agent orchestration were removed in favor of RTX agents — see `docs/rtx-agent-orchestration.md`.
 
+## Contact avatars
+
+Pass `avatarUrl: "auto"` in the flat fields of `create_contact` or `upsert_contact_identity`. The tool returns after saving. It never waits for an avatar fetch. At response time, `avatarOutcome` is `cached` if local media already exists, `queued` if background lookup or the existing sweep was scheduled, or `not_found` when there is no lookup to run. Background resolution uses Gravatar, unavatar or the Bluesky public AppView and CDN. LinkedIn, X, Facebook, Instagram and Threads image-server downloads are left to the existing sweep. Read `get_contact.resolvedAvatarUrl` later to find the cached image.
+
 ## Endpoints
 
 | Method | Path | Description |

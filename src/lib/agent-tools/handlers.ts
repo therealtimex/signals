@@ -1,3 +1,5 @@
+import type { AgentToolContext } from "@/lib/agent-tools/types";
+import { excludeSnowballViewerPhoto, queueContactAvatar } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
@@ -723,7 +725,13 @@ function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
   );
 }
 
-export async function handleCreateContact(input: z.infer<typeof createContactSchema>) {
+export async function handleCreateContact(input: z.infer<typeof createContactSchema>, context?: AgentToolContext) {
+  const auto = input.avatarUrl === "auto";
+  const result = writeContact(auto ? { ...input, avatarUrl: undefined } : input, auto);
+  return auto ? { ...result, avatarOutcome: queueContactAvatar(result.id, context?.afterResponse) } : result;
+}
+
+function writeContact(input: z.infer<typeof createContactSchema>, autoAvatar: boolean) {
   assertProvenanceSourceUrlAllowed(input.provenance);
   let suppliedIds: { workflowRunId: string | null; templateId: string | null };
   try {
@@ -749,7 +757,9 @@ export async function handleCreateContact(input: z.infer<typeof createContactSch
           workflowRunId: suppliedIds.workflowRunId,
           templateId: suppliedIds.templateId,
         });
-        return createContactWithResolvedEvidence(input, suppliedIds, snowballEvidence);
+        const result = createContactWithResolvedEvidence(input, suppliedIds, snowballEvidence);
+        if (autoAvatar) excludeSnowballViewerPhoto(result.id, snowballEvidence.sessionViewerAvatarUrl);
+        return result;
       });
     } catch (error) {
       if (error instanceof SnowballIdentityEvidenceError) {
@@ -1177,6 +1187,7 @@ function assertIdentityValuesAllowed(args: {
 function upsertContactIdentityWithEvidence(
   input: z.infer<typeof upsertContactIdentitySchema>,
   preclaimedEvidence?: ClaimedSnowballLinkedInEvidence,
+  autoAvatar = false,
 ) {
   assertProvenanceSourceUrlAllowed(input.provenance);
   const contact = getContactById(input.contactId);
@@ -1244,6 +1255,7 @@ function upsertContactIdentityWithEvidence(
   }
 
   if (snowballEvidence) {
+    if (autoAvatar) excludeSnowballViewerPhoto(input.contactId, snowballEvidence.sessionViewerAvatarUrl);
     const replayIdentity = resolveSnowballEvidenceReplayIdentity(snowballEvidence, input);
     if (replayIdentity) {
       const replayProvenance = applyIdentityProvenance(replayIdentity, input.provenance);
@@ -1472,9 +1484,14 @@ function applyIdentityProvenance(
 
 export async function handleUpsertContactIdentity(
   input: z.infer<typeof upsertContactIdentitySchema>,
+  context?: AgentToolContext,
 ) {
   try {
-    return db.transaction(() => upsertContactIdentityWithEvidence(input));
+    const auto = input.avatarUrl === "auto";
+    const result = db.transaction(() => upsertContactIdentityWithEvidence(
+      auto ? { ...input, avatarUrl: undefined } : input, undefined, auto,
+    ));
+    return auto ? { ...result, avatarOutcome: queueContactAvatar(input.contactId, context?.afterResponse) } : result;
   } catch (error) {
     if (error instanceof SnowballIdentityEvidenceError) {
       throw snowballEvidenceToolError(error);

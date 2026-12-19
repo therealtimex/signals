@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nanoid } from "nanoid";
 import { createContact } from "@/lib/db/queries/contacts";
 import { db } from "@/lib/db/client";
@@ -47,6 +49,8 @@ function throttledFetch(): typeof fetch {
   return vi.fn(async () => new Response(null, { status: 429 })) as unknown as typeof fetch;
 }
 
+afterEach(() => rmSync(unavatarCooldownPath(), { force: true }));
+
 describe("runAvatarCacheSweep", () => {
   beforeEach(() => {
     resetCoreTables();
@@ -76,10 +80,8 @@ describe("runAvatarCacheSweep", () => {
     expect(report.stoppedEarly).toBe(true);
     expect(report.transient).toBe(AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT);
     expect(report.cached).toBe(0);
-    // Stopped at the limit rather than walking all ten.
-    expect((fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(
-      AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT,
-    );
+    // Only the first refusal spends quota. The other two outcomes observe its cooldown.
+    expect((fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(1);
   });
 
   it("reports incomplete while work remains", async () => {
@@ -124,6 +126,23 @@ describe("planAvatarCacheSweep", () => {
     expect(plan.contactIds[0]).toBe(cdnBacked.id);
     expect(plan.contactIds).toHaveLength(5);
     expect(plan.backlogTotal).toBeGreaterThan(5);
+  });
+
+  it.each([
+    ["facebook", "https://scontent.xx.fbcdn.net/v/photo.jpg"],
+    ["instagram", "https://scontent.cdninstagram.com/v/photo.jpg"],
+  ] as const)("selects %s CDN images ahead of resolver-only ones", (platform, avatarUrl) => {
+    // "auto" leaves these images to the sweep, so they must not wait behind resolver work.
+    for (let i = 0; i < 30; i++) seedContactNeedingAvatar(`Resolver ${i}`);
+    const cdnBacked = createContact({ name: "CDN backed" });
+    db.insert(contactIdentities)
+      .values({
+        id: nanoid(), contactId: cdnBacked.id, platform, platformUserId: "cdn-backed",
+        avatarUrl, isPrimary: 1, isActive: 1,
+      })
+      .run();
+
+    expect(planAvatarCacheSweep(5).contactIds[0]).toBe(cdnBacked.id);
   });
 
   it("still fills the batch from the general backlog when no unmetered work exists", () => {

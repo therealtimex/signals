@@ -132,7 +132,7 @@ function needsAvatarPredicate(now: number): SQL {
   // A locally cached avatar is the only completion signal. A remote identity URL is *not* done:
   // it still has to be pulled local, or it breaks the moment the resolver throttles (#431).
   return and(
-    hasActiveIdentity(),
+    or(hasActiveIdentity(), sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`)!,
     not(hasAvatarMediaAttachment()),
     sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
     or(
@@ -144,6 +144,25 @@ function needsAvatarPredicate(now: number): SQL {
       sql`json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt') < ${throttleCutoff}`,
     )!,
   )!;
+}
+
+/** First second the planner's strict cooldown cutoff admits a requested retry. */
+export function nextRequestedAvatarRetry(contactId?: string): number | null {
+  const throttledAt = sql<number>`json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt')`;
+  const row = db.select({
+    retryAt: sql<number | null>`min(${throttledAt}) + ${AVATAR_THROTTLE_COOLDOWN_SECONDS + 1}`,
+  }).from(contacts).where(and(
+    ...universeConditions(),
+    contactId === undefined ? undefined : eq(contacts.id, contactId),
+    not(hasAvatarMediaAttachment()),
+    or(
+      sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`,
+      and(hasActiveIdentity(), sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 'sweep'`),
+    ),
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') IS NULL`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+  )).get();
+  return row?.retryAt ?? null;
 }
 
 function hasActivePersonaAnyScope(): SQL {
