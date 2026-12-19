@@ -4,7 +4,7 @@ import { createContact } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
 beforeEach(() => resetCoreTables());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("caches the Bluesky avatar when the identity upsert requests auto", async () => {
   const contact = createContact({ name: "Avatar Fixture" });
@@ -19,7 +19,7 @@ it("caches the Bluesky avatar when the identity upsert requests auto", async () 
   });
   const result = await invokeAgentTool("upsert_contact_identity", {
     contactId: contact.id, platform: "bluesky", platformUserId: "fixture.test",
-    handle: "fixture.test", avatarUrl: "auto",
+    platformHandle: "fixture.test", avatarUrl: "auto",
   });
   expect(result).toMatchObject({ avatarOutcome: "cached" });
   expect(requests).toEqual([profile, avatar]);
@@ -58,9 +58,15 @@ it.each(["http://cdn.bsky.app/test", "https://example.test/photo"])(
 
 it.each(["network", "timeout"])("keeps the identity and observes cooldown after %s", async failure => {
   const contact = createContact({ name: "Fixture" });
-  const fetch = vi.fn(async () => {
+  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
+  let observed: unknown;
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
     const saved = await invokeAgentTool("get_contact", { contactId: contact.id });
-    expect(saved).toMatchObject({ identities: [expect.objectContaining({ platformUserId: "fixture" })] });
+    observed = saved;
+    if (failure === "timeout" && !init.signal?.aborted) {
+      await new Promise(resolve => init.signal?.addEventListener("abort", resolve, { once: true }));
+    }
     throw new Error(failure);
   });
   vi.stubGlobal("fetch", fetch);
@@ -69,5 +75,7 @@ it.each(["network", "timeout"])("keeps the identity and observes cooldown after 
   for (let i = 0; i < 2; i++) {
     expect(await invokeAgentTool("upsert_contact_identity", input)).toMatchObject({ avatarOutcome: "queued" });
   }
+  expect(observed).toMatchObject({ identities: [expect.objectContaining({ platformUserId: "fixture" })] });
+  expect(deadline).toHaveBeenCalledWith(10_000);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
