@@ -229,7 +229,6 @@ function normalizeHumanText(value: string): string {
 const UNAMBIGUOUS_POST_NOMINAL_CREDENTIALS = new Set([
   "phd",
   "dphil",
-  "mba",
   "cpa",
   "cfa",
   "edd",
@@ -277,6 +276,8 @@ function stripPostNominalCredentials(value: string): string {
       /[\p{Ll}]/u.test(result.slice(0, match.index));
     const commaOrDottedMarker = match[1].startsWith(",") || token.includes(".");
     const explicitCredentialMarker = commaOrDottedMarker || uppercaseShortCredential;
+    const mbaCredentialEvidence = key === "mba" &&
+      (commaOrDottedMarker || token === "MBA");
     // DO is a common Vietnamese and Chinese surname, so capitalization alone
     // never strips it: only a comma or a dotted degree (D.O.) is unambiguous.
     const shortCredentialEvidence = key === "do"
@@ -284,6 +285,7 @@ function stripPostNominalCredentials(value: string): string {
       : explicitCredentialMarker;
     const isCredential = asciiLetters && key.length > 0 &&
       (UNAMBIGUOUS_POST_NOMINAL_CREDENTIALS.has(key) ||
+        mbaCredentialEvidence ||
         (shortCredentialEvidence && SHORT_POST_NOMINAL_CREDENTIALS.has(key)));
     if (!isCredential) return result;
     const stripped = result.slice(0, match.index).trimEnd();
