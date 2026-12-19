@@ -189,7 +189,7 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
 
     expect(withPlatformBrowserPage).toHaveBeenCalledTimes(1);
     expect(second.gotoUrls).toEqual([]);
-    expect(first.gotoUrls).toEqual([HOME, PROFILE, PROFILE]);
+    expect(first.gotoUrls).toEqual([HOME, PROFILE]);
   });
 
   it("retries an authentication hiccup on the same tab without revisiting home", async () => {
@@ -200,11 +200,15 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
       _sessionName: string,
       callback: (page: Page) => Promise<unknown>,
     ) => callback(first.page)) as never);
-    vi.mocked(probeAuthenticatedPlatformIdentity).mockImplementation(async (_platform, page) => (
-      page.url() === PROFILE
-        ? { loggedIn: true, detectedHandle: OWNER_HANDLE }
-        : { loggedIn: false, detectedHandle: null }
-    ));
+    const probeUrls: string[] = [];
+    let probes = 0;
+    vi.mocked(probeAuthenticatedPlatformIdentity).mockImplementation(async (_platform, page) => {
+      probes += 1;
+      probeUrls.push(page.url());
+      return probes === 1
+        ? { loggedIn: false, detectedHandle: null }
+        : { loggedIn: true, detectedHandle: OWNER_HANDLE };
+    });
 
     await expect(attestSnowballLinkedInIdentity(
       inputFor(scopeToken),
@@ -214,6 +218,65 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     expect(withPlatformBrowserPage).toHaveBeenCalledTimes(1);
     expect(first.gotoUrls).toEqual([HOME, PROFILE]);
     expect(probeAuthenticatedPlatformIdentity).toHaveBeenCalledTimes(2);
+    expect(probeUrls).toEqual([HOME, HOME]);
+  });
+
+  it("fails closed on a confirmed different owner without visiting the candidate", async () => {
+    const { scopeToken } = createPageBoundSnowballRun();
+    const first = recordingPage("page1", usableExtraction);
+    vi.mocked(withPlatformBrowserPage).mockImplementation((async (
+      _platform: string,
+      _sessionName: string,
+      callback: (page: Page) => Promise<unknown>,
+    ) => callback(first.page)) as never);
+    vi.mocked(probeAuthenticatedPlatformIdentity).mockResolvedValue({
+      loggedIn: true,
+      detectedHandle: "/in/another-owner",
+    });
+
+    await expect(attestSnowballLinkedInIdentity(
+      inputFor(scopeToken),
+      { now: () => 1_800_000_100 },
+    )).rejects.toMatchObject({ reason: "profile_not_authenticated" });
+
+    expect(first.gotoUrls).toEqual([HOME]);
+    expect(probeAuthenticatedPlatformIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it("visits the candidate once when the probe self-redirects before a retry", async () => {
+    const { run, scopeToken } = createPageBoundSnowballRun();
+    let evaluations = 0;
+    const evaluate = async () => {
+      evaluations += 1;
+      if (evaluations === 1) {
+        throw new Error("Execution context was destroyed, most likely because of a navigation");
+      }
+      return usableExtraction();
+    };
+    const first = recordingPage("page1", evaluate);
+    vi.mocked(withPlatformBrowserPage).mockImplementation((async (
+      _platform: string,
+      _sessionName: string,
+      callback: (page: Page) => Promise<unknown>,
+    ) => callback(first.page)) as never);
+    vi.mocked(probeAuthenticatedPlatformIdentity).mockImplementation(async (_platform, page) => {
+      await page.goto("https://www.linkedin.com/in/me/");
+      await page.goto(`https://www.linkedin.com${OWNER_HANDLE}/`);
+      return { loggedIn: true, detectedHandle: OWNER_HANDLE };
+    });
+
+    await expect(attestSnowballLinkedInIdentity(
+      inputFor(scopeToken),
+      { now: () => 1_800_000_100 },
+    )).resolves.toMatchObject({ workflowRunId: run.id });
+
+    expect(first.gotoUrls).toEqual([
+      HOME,
+      "https://www.linkedin.com/in/me/",
+      `https://www.linkedin.com${OWNER_HANDLE}/`,
+      PROFILE,
+    ]);
+    expect(probeAuthenticatedPlatformIdentity).toHaveBeenCalledTimes(1);
   });
 
   it("polls boundedly for a delayed usable top card instead of stopping after fixed reads", async () => {

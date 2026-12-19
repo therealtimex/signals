@@ -442,6 +442,15 @@ describe("Snowball LinkedIn identity evidence", () => {
     expect(countContacts()).toBe(0);
   });
 
+  it.each(["Sukarno", "王小明", "Alex DO"])("accepts the identical single-script or exact-cased name %s", async (name) => {
+    const { run, scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, name, { visibleName: name })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: name,
+    });
+  });
+
   it("still rejects a genuinely different person after name normalization", async () => {
     const { scopeToken } = createSnowballRun();
 
