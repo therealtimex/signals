@@ -6,6 +6,7 @@ import { listScheduledJobs, updateScheduledJob } from "@/lib/db/queries/schedule
 import { executeScheduledJob } from "@/lib/scheduler/runner";
 import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { createContact } from "@/lib/db/queries/contacts";
+import { listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { AVATAR_CACHE_SWEEP_JOB_TYPE, planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { resetCoreTables } from "@/test/db";
 import { eq } from "drizzle-orm";
@@ -44,6 +45,26 @@ it("caches the Bluesky avatar when the identity upsert requests auto", async () 
   });
   expect(result).toMatchObject({ avatarOutcome: "queued" });
   expect(requests).toEqual([profile, avatar]);
+});
+
+it("stores a discovered Bluesky avatar URL on the identity it came from", async () => {
+  const contact = createContact({ name: "Avatar Source Fixture" });
+  const avatar = "https://cdn.bsky.app/img/avatar/plain/source-fixture.png";
+  const profile = "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=source.test";
+  vi.stubGlobal("fetch", async (url: URL | string) => {
+    if (String(url) === profile) return Response.json({ avatar });
+    if (String(url) === avatar) return new Response("fixture image", { headers: { "Content-Type": "image/png" } });
+    throw new Error("Unexpected avatar destination");
+  });
+  expect(await invokeAndFlush("upsert_contact_identity", {
+    contactId: contact.id, platform: "bluesky", platformUserId: "source.test",
+    platformHandle: "source.test", avatarUrl: "auto",
+  })).toMatchObject({ avatarOutcome: "queued" });
+  await vi.waitFor(async () => expect(await invokeAgentTool("get_contact", { contactId: contact.id }))
+    .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) }));
+  expect(listIdentitiesByContact(contact.id)).toEqual([
+    expect.objectContaining({ platformUserId: "source.test", avatarUrl: avatar }),
+  ]);
 });
 
 it("caches a flat create_contact avatar with email alone", async () => {
