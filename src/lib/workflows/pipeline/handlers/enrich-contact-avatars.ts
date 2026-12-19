@@ -461,12 +461,20 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     });
     const candidates = buildAvatarCandidates(contact.metadata, identities)
       .filter(candidate => allowedAutoUrl(candidate.avatarUrl) && permittedByEvidence(candidate, state));
-    const bluesky = orderIdentitiesForRecovery(identities).find(identity => identity.platform === "bluesky");
-    const steps: (AvatarCandidate | { lookup: ContactIdentity })[] = [...candidates];
-    if (bluesky) {
-      // Resolve lazily, immediately after the stored Bluesky image (or first if none exists).
-      const known = candidates.findIndex(candidate => candidate.identity?.id === bluesky.id);
-      steps.splice(known + 1, 0, { lookup: bluesky });
+    // Every Bluesky identity gets one lazy lookup: right after its stored image, or up front
+    // when it has none. The loop stops at the first cache, a transient failure or the deadline.
+    const bluesky = orderIdentitiesForRecovery(identities).filter(identity => identity.platform === "bluesky");
+    const stored = new Set(candidates.map(candidate => candidate.identity?.id));
+    const steps: (AvatarCandidate | { lookup: ContactIdentity })[] =
+      bluesky.filter(identity => !stored.has(identity.id)).map(identity => ({ lookup: identity }));
+    const placed = new Set<string>();
+    for (const candidate of candidates) {
+      steps.push(candidate);
+      const owner = candidate.identity;
+      if (owner?.platform === "bluesky" && !placed.has(owner.id)) {
+        placed.add(owner.id);
+        steps.push({ lookup: owner });
+      }
     }
     if (email) steps.push({ source: "gravatar", avatarUrl: gravatarProbeUrl(email) });
     const tried = new Set<string>();
