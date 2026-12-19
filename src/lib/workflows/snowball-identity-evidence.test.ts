@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { handleAttestSnowballLinkedInIdentity } from "@/lib/agent-tools/handlers";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import {
@@ -156,6 +158,8 @@ describe("Snowball LinkedIn identity evidence", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("derives the persisted identity from the final browser URL before auto-commit", async () => {
@@ -748,6 +752,41 @@ describe("Snowball LinkedIn identity evidence", () => {
     const contact = getContactById(created.id)!;
     expect(contact.identities[0].avatarUrl).toBeNull();
   });
+
+  it.each(["create_contact", "upsert_contact_identity"] as const)(
+    "%s excludes the viewer asset from both auto lookup and the sweep retry", async tool => {
+      const contact = createContact({
+        name: "Jane Doe", company: "Acme Inc.", title: "Founder",
+        metadata: JSON.stringify({ legacyAvatarUrl: VIEWER_TOP_CARD }),
+      });
+      const { run, scopeToken } = createSnowballRun();
+      const evidence = await attest(scopeToken, { avatarUrl: null, sessionViewerAvatarUrl: VIEWER_NAV_THUMB });
+      const attempts: string[] = [];
+      let available = false;
+      const fetch = vi.fn(async (url: string) => {
+        attempts.push(String(url));
+        if (String(url).startsWith("https://unavatar.io/") && !available) throw new Error("offline");
+        return new Response("fixture", { headers: { "content-type": "image/png" } });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const result = await invokeAgentTool(tool, {
+        contactId: contact.id, name: "Jane Doe", company: "Acme Inc.", title: "Founder",
+        platform: "linkedin", avatarUrl: "auto", identityEvidenceToken: evidence.identityEvidenceToken,
+        workflowRunId: run.id, platformData: { photoUrl: VIEWER_TOP_CARD },
+      });
+      expect(attempts).not.toContain(VIEWER_TOP_CARD);
+      expect(result).toMatchObject({ avatarOutcome: "queued" });
+      expect(attempts.length).toBeGreaterThan(0);
+
+      available = true;
+      attempts.length = 0;
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + (AVATAR_THROTTLE_COOLDOWN_SECONDS + 2) * 1000);
+      const sweep = await runAvatarCacheSweep({ fetchImpl: fetch as typeof globalThis.fetch });
+      expect(sweep.cached).toBe(1);
+      expect(attempts).not.toContain(VIEWER_TOP_CARD);
+      expect(attempts).toEqual([expect.stringMatching(/^https:\/\/unavatar\.io\/linkedin\//)]);
+    },
+  );
 
   it("drops a larger CDN photo that collides with the session viewer's asset", async () => {
     const { template, run, scopeToken } = createSnowballRun();
