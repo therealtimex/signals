@@ -71,7 +71,7 @@ describe("truncateExplorePostText", () => {
 });
 
 describe("selectPrimaryIdentity", () => {
-  it("prefers isPrimary before activity", () => {
+  it("prefers isPrimary then highest followers", () => {
     const primary = selectPrimaryIdentity([
       {
         id: "a",
