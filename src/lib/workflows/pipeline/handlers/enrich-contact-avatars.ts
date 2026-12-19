@@ -11,7 +11,7 @@ import {
 } from "@/lib/db/queries/contact-dto";
 import { updateIdentity } from "@/lib/db/queries/identities";
 import type { ContactIdentity } from "@/lib/db/types";
-import { isLinkedInNavbarThumbnailUrl } from "@/lib/platforms/linkedin/profile-photo-url";
+import { isLinkedInNavbarThumbnailUrl, linkedInProfilePhotoAssetId } from "@/lib/platforms/linkedin/profile-photo-url";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
 import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { AVATAR_FETCH_TIMEOUT_MS, cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
@@ -27,6 +27,7 @@ const AVATAR_PROBE_TIMEOUT_MS = 5_000;
 
 type AvatarEnrichMetadata = {
   autoRequested?: boolean;
+  excludedLinkedInAssetIds?: string[];
   gravatarVerifiedAt?: number;
   gravatarMissAt?: number;
   exhaustedAt?: number;
@@ -74,6 +75,9 @@ function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata {
   if (!enrich || typeof enrich !== "object" || Array.isArray(enrich)) return {};
   const record = enrich as Record<string, unknown>;
   return {
+    excludedLinkedInAssetIds: Array.isArray(record.excludedLinkedInAssetIds)
+      ? record.excludedLinkedInAssetIds.filter((id): id is string => typeof id === "string")
+      : undefined,
     autoRequested: record.autoRequested === true || undefined,
     gravatarVerifiedAt:
       typeof record.gravatarVerifiedAt === "number" ? record.gravatarVerifiedAt : undefined,
@@ -102,6 +106,18 @@ function patchAvatarEnrichMetadata(
     })
     .where(eq(contacts.id, contactId))
     .run();
+}
+
+/** Called inside the attested write transaction. Retain only the stable asset ID across retries. */
+export function excludeSnowballViewerPhoto(contactId: string, viewerUrl: string | null | undefined) {
+  const assetId = viewerUrl && linkedInProfilePhotoAssetId(viewerUrl);
+  if (!assetId) return;
+  const row = db.select({ metadata: contacts.metadata }).from(contacts).where(eq(contacts.id, contactId)).get();
+  if (!row) return;
+  const excluded = readAvatarEnrich(row.metadata).excludedLinkedInAssetIds ?? [];
+  if (!excluded.includes(assetId)) {
+    patchAvatarEnrichMetadata(contactId, { excludedLinkedInAssetIds: [...excluded, assetId] });
+  }
 }
 
 function readLegacyAvatarUrl(metadata: string | null): string | null {
@@ -378,8 +394,12 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
     const boundedFetch: typeof fetch = (url, init) => fetchImpl(url, {
       ...init, signal: deadline, redirect: "error", credentials: "omit",
     });
-    const candidates = buildAvatarCandidates(contact.metadata, identities)
-      .filter(candidate => allowedAutoUrl(candidate.avatarUrl) && !isLinkedInNavbarThumbnailUrl(candidate.avatarUrl));
+    const excluded = new Set(state.excludedLinkedInAssetIds);
+    const candidates = buildAvatarCandidates(contact.metadata, identities).filter(({ avatarUrl }) => {
+      if (!allowedAutoUrl(avatarUrl) || isLinkedInNavbarThumbnailUrl(avatarUrl)) return false;
+      const assetId = linkedInProfilePhotoAssetId(avatarUrl);
+      return !assetId || !excluded.has(assetId);
+    });
     const bluesky = orderIdentitiesForRecovery(identities).find(identity => identity.platform === "bluesky");
     let transient = false;
     if (bluesky && !candidates.some(candidate => candidate.identity?.id === bluesky.id)) {
