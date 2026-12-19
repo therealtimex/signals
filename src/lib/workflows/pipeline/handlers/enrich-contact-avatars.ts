@@ -371,7 +371,8 @@ const pendingAvatarRequests = new Map<string, Promise<AvatarOutcome>>();
 function isPlatformImageForSweep(candidate: AvatarCandidate): boolean {
   try {
     const url = new URL(candidate.avatarUrl);
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    // Identity URLs may be http(s); the sweep downloads either, so both are handed to it.
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.port) return false;
     return ["licdn.com", "twimg.com", "fbcdn.net", "cdninstagram.com"].some(
       domain => url.hostname === domain || url.hostname.endsWith("." + domain),
     );
