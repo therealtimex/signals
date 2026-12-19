@@ -2,8 +2,11 @@ import { rmSync, utimesSync } from "node:fs";
 import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { listScheduledJobs, updateScheduledJob } from "@/lib/db/queries/scheduled-jobs";
+import { executeScheduledJob } from "@/lib/scheduler/runner";
+import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { createContact } from "@/lib/db/queries/contacts";
-import { planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import { AVATAR_CACHE_SWEEP_JOB_TYPE, planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { resetCoreTables } from "@/test/db";
 
 beforeEach(() => resetCoreTables());
@@ -118,4 +121,35 @@ it("observes a sweep refusal and resumes after the install cooldown expires", as
   utimesSync(unavatarCooldownPath(), 0, 0);
   expect(await request("afterexpiry")).toMatchObject({ avatarOutcome: "cached" });
   expect(image).toHaveBeenCalledTimes(1);
+});
+
+it("arms an idle sweep and replaces an early run when all requested avatars are cooling down", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const start = Math.floor(Date.now() / 1000);
+  clock.mockReturnValue(start * 1000);
+  const fetch = vi.fn(async () => { throw new Error("offline"); });
+  vi.stubGlobal("fetch", fetch);
+  const result = await invokeAgentTool("create_contact", {
+    name: "Queued Fixture", email: "cooldown@example.test", avatarUrl: "auto",
+  }) as { id: string };
+  expect(result).toMatchObject({ avatarOutcome: "queued" });
+  const pending = () => listScheduledJobs({ enabled: true }).filter(job =>
+    job.jobType === AVATAR_CACHE_SWEEP_JOB_TYPE && job.status === "pending");
+  const retryAt = start + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1;
+  expect(pending()).toMatchObject([{ runAt: retryAt }]);
+
+  // An already-armed sweep for other work can become due before this cooldown expires.
+  const first = pending()[0]!;
+  updateScheduledJob(first.id, { runAt: start });
+  executeScheduledJob(first.id);
+  await vi.waitFor(() => expect(pending()).toMatchObject([{ runAt: retryAt }]));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(retryAt * 1000);
+  vi.stubGlobal("fetch", async () => new Response("image", { headers: { "content-type": "image/png" } }));
+  executeScheduledJob(pending()[0]!.id);
+  await vi.waitFor(async () => {
+    expect(await invokeAgentTool("get_contact", { contactId: result.id }))
+      .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) });
+    expect(pending()).toHaveLength(0);
+  });
 });
