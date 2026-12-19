@@ -8,6 +8,10 @@ import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipel
 import { createContact } from "@/lib/db/queries/contacts";
 import { AVATAR_CACHE_SWEEP_JOB_TYPE, planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { resetCoreTables } from "@/test/db";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { contactChannels } from "@/lib/db/schema";
+import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 
 beforeEach(() => resetCoreTables());
 afterEach(() => {
@@ -287,3 +291,31 @@ it("rearms a deferred X image after a sweep 503 on an idle installation", async 
   });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([avatarUrl, avatarUrl]);
 });
+
+it("drops a requested contact from the backlog once no avatar source remains", async () => {
+  const start = Math.floor(Date.now() / 1000);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start * 1000);
+  vi.stubGlobal("fetch", async () => { throw new Error("offline"); });
+  const { id } = await invokeAndFlush("create_contact", {
+    name: "Removed source", email: "removed@example.test", avatarUrl: "auto",
+  }) as { id: string };
+  await vi.waitFor(() => expect(listScheduledJobs({ enabled: true })).toHaveLength(1));
+  db.delete(contactChannels).where(eq(contactChannels.contactId, id)).run();
+
+  clock.mockReturnValue((start + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1) * 1000);
+  const fetch = vi.fn();
+  expect(planAvatarCacheSweep().contactIds).toEqual([id]);
+  await runAvatarCacheSweep({ fetchImpl: fetch });
+  expect(planAvatarCacheSweep(1).backlogTotal).toBe(0);
+  expect((await runAvatarCacheSweep({ fetchImpl: fetch })).selected).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["create_contact", "upsert_contact_identity"] as const)(
+  "%s describes auto as returning without waiting for a download", tool => {
+    const parameters = AGENT_TOOLS[tool].parameters as { properties: { avatarUrl: { description: string } } };
+    const description = parameters.properties.avatarUrl.description;
+    expect(description).toMatch(/^Pass auto to request an avatar; the tool returns without waiting for a download/);
+    expect(description).not.toContain("after the response");
+  },
+);

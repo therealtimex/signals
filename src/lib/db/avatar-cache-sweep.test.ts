@@ -128,6 +128,23 @@ describe("planAvatarCacheSweep", () => {
     expect(plan.backlogTotal).toBeGreaterThan(5);
   });
 
+  it.each([
+    ["facebook", "https://scontent.xx.fbcdn.net/v/photo.jpg"],
+    ["instagram", "https://scontent.cdninstagram.com/v/photo.jpg"],
+  ] as const)("selects %s CDN images ahead of resolver-only ones", (platform, avatarUrl) => {
+    // "auto" leaves these images to the sweep, so they must not wait behind resolver work.
+    for (let i = 0; i < 30; i++) seedContactNeedingAvatar(`Resolver ${i}`);
+    const cdnBacked = createContact({ name: "CDN backed" });
+    db.insert(contactIdentities)
+      .values({
+        id: nanoid(), contactId: cdnBacked.id, platform, platformUserId: "cdn-backed",
+        avatarUrl, isPrimary: 1, isActive: 1,
+      })
+      .run();
+
+    expect(planAvatarCacheSweep(5).contactIds[0]).toBe(cdnBacked.id);
+  });
+
   it("still fills the batch from the general backlog when no unmetered work exists", () => {
     for (let i = 0; i < 4; i++) seedContactNeedingAvatar(`Resolver ${i}`);
 
