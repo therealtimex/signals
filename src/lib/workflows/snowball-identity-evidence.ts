@@ -265,16 +265,26 @@ function stripPostNominalCredentials(value: string): string {
     const match = POST_NOMINAL_TOKEN_TAIL.exec(result);
     if (!match) return result;
     const token = match[2];
-    const key = foldLatinLetters(token).replace(/[^a-z]/g, "");
+    // Classify on the original token, never the Latin-folded one: folding
+    // turns the Vietnamese surname Đỗ into "do", and only plain ASCII letters
+    // can spell these credentials, so a non-ASCII token is always a name part.
+    const key = token.toLocaleLowerCase("en-US").replace(/[^a-z]/g, "");
     const lettersOnly = token.replace(/[.\s]/g, "");
-    const uppercaseShortCredential = lettersOnly === lettersOnly.toUpperCase() &&
+    const asciiLetters = /^[A-Za-z.]+$/.test(token);
+    const uppercaseShortCredential = asciiLetters &&
+      lettersOnly === lettersOnly.toUpperCase() &&
       lettersOnly !== lettersOnly.toLowerCase() &&
       /[\p{Ll}]/u.test(result.slice(0, match.index));
-    const explicitCredentialMarker = match[1].startsWith(",") ||
-      token.includes(".") ||
-      uppercaseShortCredential;
-    const isCredential = UNAMBIGUOUS_POST_NOMINAL_CREDENTIALS.has(key) ||
-      (explicitCredentialMarker && SHORT_POST_NOMINAL_CREDENTIALS.has(key));
+    const commaOrDottedMarker = match[1].startsWith(",") || token.includes(".");
+    const explicitCredentialMarker = commaOrDottedMarker || uppercaseShortCredential;
+    // DO is a common Vietnamese and Chinese surname, so capitalization alone
+    // never strips it: only a comma or a dotted degree (D.O.) is unambiguous.
+    const shortCredentialEvidence = key === "do"
+      ? commaOrDottedMarker
+      : explicitCredentialMarker;
+    const isCredential = asciiLetters && key.length > 0 &&
+      (UNAMBIGUOUS_POST_NOMINAL_CREDENTIALS.has(key) ||
+        (shortCredentialEvidence && SHORT_POST_NOMINAL_CREDENTIALS.has(key)));
     if (!isCredential) return result;
     const stripped = result.slice(0, match.index).trimEnd();
     if (!stripped || stripped === result) return result;
