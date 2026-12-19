@@ -256,3 +256,34 @@ it("leaves lookup to the HTTP after-response callback", async () => {
     .toMatchObject({ avatarOutcome: "cached" });
   expect(afterResponse).toHaveBeenCalledOnce();
 });
+
+it("rearms a deferred X image after a sweep 503 on an idle installation", async () => {
+  const start = Math.floor(Date.now() / 1000);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start * 1000);
+  const contactId = createContact({ name: "Deferred fixture" }).id;
+  const identity = { contactId, platform: "x", platformUserId: "fixture", platformHandle: "fixture" };
+  const avatarUrl = "https://pbs.twimg.com/image.png";
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response("image", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetch);
+  await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  const pending = () => listScheduledJobs({ enabled: true }).filter(job =>
+    job.jobType === AVATAR_CACHE_SWEEP_JOB_TYPE && job.status === "pending");
+  expect(pending()).toHaveLength(1);
+  expect(fetch).not.toHaveBeenCalled();
+  executeScheduledJob(pending()[0]!.id);
+  const retryAt = start + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1;
+  await vi.waitFor(() => expect(pending()).toMatchObject([{ runAt: retryAt }]));
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([avatarUrl]);
+  clock.mockReturnValue(retryAt * 1000);
+  executeScheduledJob(pending()[0]!.id);
+  await vi.waitFor(async () => {
+    expect(await invokeAgentTool("get_contact", { contactId })).toMatchObject({
+      resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//),
+    });
+    expect(pending()).toHaveLength(0);
+  });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([avatarUrl, avatarUrl]);
+});
