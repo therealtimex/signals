@@ -392,6 +392,29 @@ describe("Snowball LinkedIn identity evidence", () => {
     }
   });
 
+  it.each([
+    ["uppercase MBA", "Jane Doe MBA"],
+    ["comma-separated uppercase MBA", "Jane Doe, MBA"],
+    ["comma-separated title-case Mba", "Jane Doe, Mba"],
+    ["comma-separated lowercase mba", "Jane Doe, mba"],
+    ["dotted M.B.A.", "Jane Doe M.B.A."],
+  ])("accepts %s as MBA credential evidence", async (_label, visibleName) => {
+    const { run, scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, "Jane Doe", { visibleName })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: visibleName,
+    });
+  });
+
+  it.each(["Mba", "mba"])("treats plain %s without credential evidence as a surname", async (surname) => {
+    const { scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, "John Smith", {
+      visibleName: `John Smith ${surname}`,
+    })).rejects.toMatchObject({ reason: "profile_name_mismatch" });
+  });
+
   it("accepts parenthetical nicknames and alternate names", async () => {
     const { run, scopeToken } = createSnowballRun();
 
@@ -483,7 +506,7 @@ describe("Snowball LinkedIn identity evidence", () => {
     })).rejects.toMatchObject({ reason: "profile_name_mismatch" });
   });
 
-  it("retries a transient navigation race once before failing attestation", async () => {
+  it("retries a transient navigation race once and recovers", async () => {
     const { run, scopeToken } = createSnowballRun();
     const observer = vi.fn()
       .mockRejectedValueOnce(new Error("Execution context was destroyed, most likely because of a navigation"))
@@ -502,7 +525,7 @@ describe("Snowball LinkedIn identity evidence", () => {
     expect(observer).toHaveBeenCalledTimes(2);
   });
 
-  it("retries an authentication session hiccup once on the same browser target", async () => {
+  it("retries an authentication session hiccup once and recovers", async () => {
     const { run, scopeToken } = createSnowballRun();
     const observer = vi.fn()
       .mockImplementationOnce(async () => ({
@@ -532,7 +555,7 @@ describe("Snowball LinkedIn identity evidence", () => {
     expect(observer).toHaveBeenCalledTimes(2);
   });
 
-  it("retries a browser-target lease loss once before failing attestation", async () => {
+  it("retries a browser-target lease loss once and recovers", async () => {
     const { run, scopeToken } = createSnowballRun();
     const observer = vi.fn()
       .mockRejectedValueOnce(new SnowballIdentityEvidenceError(

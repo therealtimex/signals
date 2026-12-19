@@ -279,6 +279,35 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     expect(probeAuthenticatedPlatformIdentity).toHaveBeenCalledTimes(1);
   });
 
+  it("stops polling at the 54-extraction bound when no usable top card appears", async () => {
+    const { scopeToken } = createPageBoundSnowballRun();
+    let evaluations = 0;
+    const first = recordingPage("page1", () => {
+      evaluations += 1;
+      return {
+        ...usableExtraction(),
+        visibleName: "",
+        headline: "",
+        topCardText: "",
+        affiliationLine: "",
+      };
+    });
+    vi.mocked(withPlatformBrowserPage).mockImplementation((async (
+      _platform: string,
+      _sessionName: string,
+      callback: (page: Page) => Promise<unknown>,
+    ) => callback(first.page)) as never);
+
+    await expect(attestSnowballLinkedInIdentity(
+      inputFor(scopeToken),
+      { now: () => 1_800_000_100 },
+    )).rejects.toMatchObject({ reason: "profile_name_missing" });
+
+    expect(evaluations).toBe(54);
+    expect(first.gotoUrls).toEqual([HOME, PROFILE]);
+    expect(withPlatformBrowserPage).toHaveBeenCalledTimes(1);
+  });
+
   it("polls boundedly for a delayed usable top card instead of stopping after fixed reads", async () => {
     const { run, scopeToken } = createPageBoundSnowballRun();
     let evaluations = 0;
