@@ -191,10 +191,7 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
     });
 
-    // P2-R1 (verify r32): an X identity first and a LinkedIn identity marked primary. The dispatch
-    // uses the first identity; the message must say so and not offer to add the LinkedIn identity
-    // the contact already has (the unique platform index would refuse it).
-    it("names the first identity's platform and offers no LinkedIn identity the contact already has", async () => {
+    it("uses a primary LinkedIn identity even when an X identity is first", async () => {
       await ready();
       const contact = createContact({ name: "Two Identities" });
       createIdentity({ contactId: contact.id, platform: "x", platformUserId: "x-two", platformHandle: "two" });
@@ -202,21 +199,19 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
         contactId: contact.id,
         platform: "linkedin",
         platformUserId: "li-two",
-        platformHandle: "two",
+        platformHandle: "li-two",
         platformUrl: "https://www.linkedin.com/in/two",
         isPrimary: 1,
       });
 
-      const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
+        tactic: { goal: string; agentPrompt: string };
+      };
 
-      expect(error.code).toBe("VALIDATION_ERROR");
-      expect(error.message).toContain("dispatched for X (the platform of its first identity)");
-      expect(error.message).not.toContain("primary identity");
-      expect(error.message).not.toContain("add the contact's LinkedIn identity");
-      expect(error.message).toContain("It has a LinkedIn identity, but the dispatch uses its first identity");
-      expect(error.details).toMatchObject({ reason: "goal_platform_unsupported", platform: "x", use: "follow_back" });
-      expect(state.rtxCalls).toHaveLength(0);
-      expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+      expect(result.tactic.goal).toBe("connect");
+      expect(result.tactic.agentPrompt).toContain("@li-two");
+      expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
+      expect(listTasks({ assignee: "agent" })).toHaveLength(1);
     });
 
     it("refuses connect for a contact already connected, and says to mark the goal achieved", async () => {

@@ -22,6 +22,11 @@ import {
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isPersonaAgeStale } from "@/lib/persona/staleness";
 import type { ContactIdentity, IdentityMetric } from "@/lib/db/types";
+import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
+import type {
+  GoalInteractionEvidence,
+  GoalSeenPostEvidence,
+} from "@/lib/personas/goal-tactics";
 
 export type ContactExploreContact = {
   id: string;
@@ -35,6 +40,7 @@ export type ContactExploreContact = {
   location: string | null;
   relationshipGoal?: string | null;
   relationshipGoalStatus?: string | null;
+  completenessScore?: number;
 };
 
 export type ContactExplorePersona = {
@@ -63,6 +69,7 @@ export type ContactExploreIdentity = {
   engagementRate: number | null;
   statsUpdatedAt: number | null;
   metricSnapshotAt: number | null;
+  lastSyncedAt?: number | null;
   avatarUrl: string | null;
   bio: string | null;
   location: string | null;
@@ -110,6 +117,8 @@ export type ContactExploreCard = {
   relationship: ContactExploreRelationship | null;
   org: ContactExploreOrg | null;
   recentPosts: ContactExploreRecentPost[];
+  seenPosts?: GoalSeenPostEvidence[];
+  interactions?: GoalInteractionEvidence[];
 };
 
 const RECENT_POSTS_LIMIT = 5;
@@ -288,6 +297,7 @@ function mapIdentityRow(
     engagementRate: latest?.engagementRate ?? null,
     statsUpdatedAt: identity.statsUpdatedAt,
     metricSnapshotAt: latest?.snapshotAt ?? null,
+    lastSyncedAt: identity.lastSyncedAt,
     avatarUrl: identity.avatarUrl,
     bio: identity.bio,
     location: identity.location,
@@ -487,6 +497,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
       lastName: contacts.lastName,
       relationshipGoal: contacts.relationshipGoal,
       relationshipGoalStatus: contacts.relationshipGoalStatus,
+      enrichmentScore: contacts.enrichmentScore,
       // Carries `avatarEnrich.gravatarVerifiedAt` for the avatar resolver.
       metadata: contacts.metadata,
     })
@@ -517,6 +528,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
     gravatarVerified: hasVerifiedGravatar(contactRow.metadata),
   });
   const org = primaryOrgForContact(contactId);
+  const goalEvidence = getGoalTacticEvidence(contactId);
 
   return {
     contact: {
@@ -531,6 +543,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
       location: profile.location,
       relationshipGoal: contactRow.relationshipGoal,
       relationshipGoalStatus: contactRow.relationshipGoalStatus,
+      completenessScore: contactRow.enrichmentScore,
     },
     persona: buildPersonaProjection(contactId),
     identities,
@@ -538,5 +551,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
     relationship: deriveRelationship(contactId, ownerId),
     org,
     recentPosts: recentPostsForContact(contactId),
+    seenPosts: goalEvidence.seenPosts,
+    interactions: goalEvidence.interactions,
   };
 }

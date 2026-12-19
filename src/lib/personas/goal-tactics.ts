@@ -5,6 +5,38 @@ import {
   type RelationshipGoalStatus,
 } from "@/lib/relationship-goals";
 
+export type GoalTacticReadiness = "ready" | "thin_evidence" | "no_goal";
+
+export type GoalIdentityEvidence = {
+  platform: string;
+  platformHandle?: string | null;
+  postsCount?: number | null;
+  metricSnapshotAt?: number | null;
+  statsUpdatedAt?: number | null;
+  lastSyncedAt?: number | null;
+  isPrimary?: boolean | number | null;
+  createdAt?: number | null;
+};
+
+export type GoalSeenPostEvidence = {
+  id?: string;
+  ref?: string;
+  platform?: string | null;
+  url?: string | null;
+  excerpt?: string | null;
+  seenAt?: number | null;
+  scope?: "shared" | "local_only" | string | null;
+};
+
+export type GoalInteractionEvidence = {
+  interactionType: string;
+  direction?: "inbound" | "outbound" | "mutual" | string | null;
+  occurredAt?: number | null;
+  platform?: string | null;
+  summary?: string | null;
+  scope?: "shared" | "local_only" | string | null;
+};
+
 export interface ContactGoalContext {
   id: string;
   name: string;
@@ -16,6 +48,11 @@ export interface ContactGoalContext {
   platformHandle?: string | null;
   relationshipGoal?: RelationshipGoal | string | null;
   relationshipGoalStatus?: RelationshipGoalStatus | string | null;
+  completenessScore?: number | null;
+  personaConfidence?: number | null;
+  identities?: GoalIdentityEvidence[];
+  seenPosts?: GoalSeenPostEvidence[];
+  interactions?: GoalInteractionEvidence[];
 }
 
 export interface PersonaGoalContext {
@@ -25,11 +62,14 @@ export interface PersonaGoalContext {
   interests?: string[] | string | null;
   conversionTriggers?: string[] | string | null;
   engagementFormats?: string[] | string | null;
+  confidence?: number | null;
+  scope?: "shared" | "local_only" | string | null;
 }
 
 export interface GoalTactic {
   goal: RelationshipGoal;
   goalLabel: string;
+  readiness: GoalTacticReadiness;
   headline: string;
   strategy: string;
   recommendedActions: string[];
@@ -70,6 +110,161 @@ function parseArrayField(field: unknown): string[] {
 /** LinkedIn invitation notes: 200 characters fits the free-account limit as well as Premium's 300. */
 export const CONNECTION_NOTE_MAX = 200;
 
+const THIN_PERSONA_CONFIDENCE = 0.45;
+const SEEN_POST_QUOTE_MAX = 140;
+
+function evidenceVisibleForPersona(
+  scope: string | null | undefined,
+  persona: PersonaGoalContext | null | undefined,
+): boolean {
+  return persona?.scope === "local_only" || scope !== "local_only";
+}
+
+function visibleSeenPosts(
+  contact: ContactGoalContext,
+  persona: PersonaGoalContext | null | undefined,
+): GoalSeenPostEvidence[] {
+  return [...(contact.seenPosts ?? [])]
+    .filter((post) => evidenceVisibleForPersona(post.scope, persona))
+    .sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
+}
+
+function visibleInteractions(
+  contact: ContactGoalContext,
+): GoalInteractionEvidence[] {
+  return [...(contact.interactions ?? [])]
+    .sort((a, b) => (b.occurredAt ?? 0) - (a.occurredAt ?? 0));
+}
+
+export function computeGoalTacticReadiness(
+  contact: ContactGoalContext,
+  persona: PersonaGoalContext | null | undefined,
+  goal: RelationshipGoal | string | null | undefined,
+): GoalTacticReadiness {
+  if (!goal || !(goal in RELATIONSHIP_GOAL_LABELS)) return "no_goal";
+  const confidence = contact.personaConfidence ?? persona?.confidence;
+  if (typeof confidence === "number" && confidence < THIN_PERSONA_CONFIDENCE) {
+    return "thin_evidence";
+  }
+  if (knownList(persona?.interests).length === 0 && visibleSeenPosts(contact, persona).length === 0) {
+    return "thin_evidence";
+  }
+  return "ready";
+}
+
+export function resolveGoalTacticReadiness(
+  contact: ContactGoalContext,
+  persona: PersonaGoalContext | null | undefined,
+  overrideGoal?: RelationshipGoal | null,
+): GoalTacticReadiness {
+  return computeGoalTacticReadiness(contact, persona, overrideGoal ?? contact.relationshipGoal);
+}
+
+function cleanEvidenceText(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const cleaned = stripSeenPostCitations(text).replace(/\s+/g, " ").trim();
+  return cleaned || null;
+}
+
+function clipEvidenceText(text: string, max = SEEN_POST_QUOTE_MAX): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max - 1);
+  const boundary = head.lastIndexOf(" ");
+  return `${(boundary > max / 2 ? head.slice(0, boundary) : head).trimEnd()}…`;
+}
+
+function primarySeenPostQuote(posts: GoalSeenPostEvidence[]): string | null {
+  for (const post of posts) {
+    const excerpt = cleanEvidenceText(post.excerpt);
+    if (excerpt) return clipEvidenceText(excerpt);
+  }
+  return null;
+}
+
+function interactionMatchesPlatform(interaction: GoalInteractionEvidence, platform: string): boolean {
+  return !interaction.platform || interaction.platform === platform;
+}
+
+function hasOutboundInteraction(
+  interactions: GoalInteractionEvidence[],
+  types: readonly string[],
+  platform: string,
+): boolean {
+  const typeSet = new Set(types);
+  return interactions.some((interaction) =>
+    interaction.direction === "outbound"
+    && typeSet.has(interaction.interactionType)
+    && interactionMatchesPlatform(interaction, platform),
+  );
+}
+
+function countOutboundInteractions(
+  interactions: GoalInteractionEvidence[],
+  types: readonly string[],
+  platform: string,
+): number {
+  const typeSet = new Set(types);
+  return interactions.filter((interaction) =>
+    interaction.direction === "outbound"
+    && typeSet.has(interaction.interactionType)
+    && interactionMatchesPlatform(interaction, platform),
+  ).length;
+}
+
+function markDone(action: string, done: boolean): string {
+  return done ? `${action} (already done)` : action;
+}
+
+function evidenceInstruction(input: {
+  seenPostQuote: string | null;
+  topic: string | null;
+  purpose: string;
+}): string {
+  if (input.seenPostQuote) {
+    return `Ground the ${input.purpose} in this real post excerpt: "${input.seenPostQuote}". Do not cite provenance labels in the outward text.`;
+  }
+  if (input.topic) {
+    return `Ground the ${input.purpose} in the evidence-backed topic "${input.topic}".`;
+  }
+  return `Before writing or engaging, inspect the contact's real recent public posts and choose a specific point to reference. If none exists, do not invent a topic; stop and record why there is no grounded ${input.purpose}.`;
+}
+
+function suggestedDraftForGoal(input: {
+  goal: RelationshipGoal;
+  name: string;
+  handle: string;
+  topic: string | null;
+  seenPostQuote: string | null;
+}): string {
+  const { goal, name, handle, topic, seenPostQuote } = input;
+  if (!seenPostQuote && !topic) return "";
+
+  switch (goal) {
+    case "connect":
+      return "";
+    case "follow_back":
+      return seenPostQuote
+        ? `${name}, your recent post — “${seenPostQuote}” — is exactly the kind of work I’d like to follow more closely.`
+        : `${name}, your work on ${topic} is what I’d like to follow more closely.`;
+    case "repost_amplification":
+      return seenPostQuote
+        ? `Worth reading from ${handle}: “${seenPostQuote}”`
+        : `${handle}'s work on ${topic} is worth tracking.`;
+    case "mutual_engagement":
+      return seenPostQuote
+        ? `You wrote: “${seenPostQuote}” — I’d be interested in the story behind it.`
+        : `How are you seeing ${topic} evolve in practice?`;
+    case "warm_conversation":
+      return seenPostQuote
+        ? `Hey ${name}, I saw your post: “${seenPostQuote}”. Would you be open to comparing notes?`
+        : `Hey ${name}, I’d like to compare notes on ${topic}. Would you be open to a short exchange?`;
+    case "partnership":
+      return seenPostQuote
+        ? `Hey ${name}, I saw your post: “${seenPostQuote}”. Would you be open to exploring a concrete collaboration around it?`
+        : `Hey ${name}, would you be open to exploring a concrete collaboration around ${topic}?`;
+  }
+}
+
 export function generateGoalTactic(
   contact: ContactGoalContext,
   persona?: PersonaGoalContext | null,
@@ -81,18 +276,20 @@ export function generateGoalTactic(
     return null;
   }
 
+  const readiness = computeGoalTacticReadiness(contact, persona, goal);
   const name = contact.firstName || contact.name || "this contact";
   const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
-  const company = contact.company || "their project";
+  const company = known(contact.company);
   const role = known(contact.title) || known(persona?.archetype);
   const tone = known(persona?.tone) || "thoughtful and authentic";
 
   const interests = knownList(persona?.interests);
   const conversionTriggers = knownList(persona?.conversionTriggers);
-
-  const interestsList = interests.length > 0
-    ? interests.slice(0, 3).join(", ")
-    : "their core domain";
+  const topic = interests[0] ?? null;
+  const topicsList = interests.length > 0 ? interests.slice(0, 3).join(", ") : null;
+  const seenPosts = visibleSeenPosts(contact, persona);
+  const interactions = visibleInteractions(contact);
+  const seenPostQuote = primarySeenPostQuote(seenPosts);
 
   // Only a trigger the persona actually has; with none, the tactic makes no motivation claim.
   const trigger = conversionTriggers[0] ?? null;
@@ -111,6 +308,11 @@ export function generateGoalTactic(
   const replyInteractionType = isLinkedIn || isFacebook ? "comment" : "reply";
   const connectAction = isLinkedIn ? "send connection request to" : "follow";
   const connectLabel = isLinkedIn ? "connection" : "follow-back";
+  const suggestedDraft = suggestedDraftForGoal({ goal, name, handle, topic, seenPostQuote });
+  const grounding = evidenceInstruction({ seenPostQuote, topic, purpose: "touch" });
+  const completionInstruction = interactions.length > 0
+    ? "\n   Note: do not repeat a warm-up step that the recommended actions mark as already done."
+    : "";
 
   // A connection request exists only on LinkedIn; elsewhere the matching goal is follow_back.
   if (goal === "connect" && !isLinkedIn) return null;
@@ -119,21 +321,32 @@ export function generateGoalTactic(
     case "connect": {
       // A note only when the persona's evidence gives a topic to name; otherwise no note at all,
       // rather than a generic or invented reason. 200 characters fits LinkedIn's shortest limit.
-      const noteTopic = interests.length > 0 ? interests.slice(0, 2).join(" and ") : null;
-      const note = noteTopic ? `Hi ${name}, I'd like to connect about ${noteTopic}.`.slice(0, CONNECTION_NOTE_MAX) : "";
+      const noteTopic = seenPostQuote
+        ? null
+        : interests.length > 0
+          ? interests.slice(0, 2).join(" and ")
+          : null;
+      const note = seenPostQuote
+        ? `Hi ${name}, I saw your post “${seenPostQuote}” and would like to connect.`.slice(0, CONNECTION_NOTE_MAX)
+        : noteTopic
+          ? `Hi ${name}, I'd like to connect about ${noteTopic}.`.slice(0, CONNECTION_NOTE_MAX)
+          : "";
       const request = note
-        ? `Send a connection request to ${handle} from the acting profile with a short note about ${noteTopic}.`
+        ? seenPostQuote
+          ? `Send a connection request to ${handle} from the acting profile with a short note grounded in the real post.`
+          : `Send a connection request to ${handle} from the acting profile with a short note about ${noteTopic}.`
         : `Send a connection request to ${handle} from the acting profile without a note: the persona gives no evidence-backed topic to name.`;
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `LinkedIn Connection Request for ${name}`,
         strategy: note
-          ? `Connect with ${name} on LinkedIn, naming ${noteTopic}, which the persona evidence supports.`
+          ? `Connect with ${name} on LinkedIn using only the stored post or persona evidence as the reason.`
           : `Connect with ${name} on LinkedIn without a note.`,
         recommendedActions: [
           `Check that ${name} is not already a 1st-degree connection.`,
-          request,
+          markDone(request, hasOutboundInteraction(interactions, ["connection_request"], platformTarget)),
           options?.dispatched
             ? `When you observe ${name} accept the request, follow the acceptance rule in nurture step N3.`
             : `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
@@ -141,8 +354,9 @@ export function generateGoalTactic(
         suggestedDraft: note,
         agentPrompt: `Prepare a LinkedIn connection request to ${handle} (${name}) from the acting profile:
 1. Open ${handle}'s LinkedIn profile via RealTimeX Browser / CDP and read the connection degree. If ${name} is already a 1st-degree connection, ${options?.dispatched ? "follow the existing-connection rule in nurture step N3" : `mark the goal achieved with update_contact { "contactId": "${contact.id}", "relationshipGoalStatus": "achieved" }`} and stop.
-2. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
-3. WRITE BACK TO SIGNALS CRM (Required):
+2. ${evidenceInstruction({ seenPostQuote, topic: noteTopic, purpose: "connection note" })}
+3. Propose the connection request ${note ? `with this note (${CONNECTION_NOTE_MAX} characters at most): "${note}"` : "without a note"}. It is sent only after the operator approves it.
+4. WRITE BACK TO SIGNALS CRM (Required):
    a. After an approved request is actually sent, use log_interaction with contactId "${contact.id}", interactionType "connection_request", direction "outbound", platform "linkedin" and url set to the real profile URL. This does not achieve the goal.
    b. When you observe ${name} accept the request, ${options?.dispatched ? "follow the acceptance rule in nurture step N3." : `log the acceptance to mark the goal achieved:
       POST ${baseUrl}/api/agent-tools/invoke
@@ -153,22 +367,27 @@ export function generateGoalTactic(
     }
 
     case "follow_back": {
+      const likeDone = hasOutboundInteraction(interactions, ["like"], platformTarget);
+      const replyDone = hasOutboundInteraction(interactions, ["comment", "reply"], platformTarget);
+      const followDone = hasOutboundInteraction(interactions, ["follow", "connection_request"], platformTarget);
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `3-Touch ${isLinkedIn ? "Connection" : "Follow-Back"} Strategy for ${name}`,
-        strategy: `${trigger ? `${name} responds to ${trigger}. ` : ""}Establish familiarity and technical credibility before connecting/following to trigger a natural ${connectLabel}.`,
+        strategy: `${trigger ? `${name} responds to ${trigger}. ` : ""}Establish familiarity through real public interactions before connecting/following to trigger a natural ${connectLabel}.`,
         recommendedActions: [
-          `Like ${name}'s latest milestone or project update about ${company}.`,
-          `${isLinkedIn ? "Leave a thoughtful comment" : "Reply with a concise, high-signal technical observation"} on ${interestsList} in a ${tone} tone.`,
-          `${isLinkedIn ? "Send a connection request to" : "Follow"} ${handle} from the acting profile after positive interaction.`,
+          markDone(`Like or acknowledge one real recent post by ${name}; choose it only after inspecting what is actually there.`, likeDone),
+          markDone(`${isLinkedIn ? "Leave a thoughtful comment" : "Reply with a concise, high-signal technical observation"}${topicsList ? ` on ${topicsList}` : " when a real post gives a specific point to answer"} in a ${tone} tone.`, replyDone),
+          markDone(`${isLinkedIn ? "Send a connection request to" : "Follow"} ${handle} from the acting profile after positive interaction.`, followDone),
         ],
-        suggestedDraft: `Great work scaling ${company}. The focus on ${interestsList} is especially relevant as the space matures.`,
+        suggestedDraft,
         agentPrompt: `Execute 3-touch ${connectLabel} protocol on ${handle} (${name}):
 1. Inspect recent posts by ${handle} on ${platformName} via RealTimeX Browser / CDP.
-2. Leave a high-value comment on their post about ${interestsList} (Suggested angle: "${name}, great work scaling ${company}...").
-3. ${isLinkedIn ? "Send connection request to" : "Follow"} ${handle} from the acting profile after commenting.
-4. WRITE BACK TO SIGNALS CRM (Required):
+2. ${grounding}
+3. Leave a high-value comment on a real post only when the evidence supports it. Do not use generic flattery or claim a topic the evidence does not.
+4. ${isLinkedIn ? "Send connection request to" : "Follow"} ${handle} from the acting profile after commenting.${completionInstruction}
+5. WRITE BACK TO SIGNALS CRM (Required):
    a. Record the published comment with its real permalink (do not create a published content draft):
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "direction": "outbound", "platform": "${platformTarget}", "url": "<published comment url>", "summary": "<published comment text>" } }
@@ -179,21 +398,27 @@ export function generateGoalTactic(
     }
 
     case "repost_amplification": {
+      const subject = company ?? name;
+      const alreadyAmplified = hasOutboundInteraction(interactions, ["post", "quote", "share"], platformTarget);
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `Organic Amplification & Repost Plan for ${name}`,
-        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${company} in a curated teardown or spotlight can showcase it to ${handle}'s audience.`,
+        strategy: `${trigger ? `${role ? `As a ${role}, ` : ""}${name} values ${trigger}. ` : ""}Highlighting ${subject} in a curated teardown or spotlight can showcase it to ${handle}'s audience. The spotlight must cite a real post or evidence-backed topic.`,
         recommendedActions: [
-          `Draft a curated spotlight post or breakdown featuring ${company} and tag ${handle}.`,
-          `Highlight the unique mechanic or value proposition of ${company} around ${interestsList}.`,
+          markDone(`Draft a curated spotlight post or breakdown featuring ${subject} and tag ${handle} only when the evidence supports it.`, alreadyAmplified),
+          company
+            ? `Show the unique mechanic or value proposition of ${company} only insofar as the evidence supports it.`
+            : `Describe only what the stored evidence shows; do not infer a product, traction, or role.`,
           `Engage with ${name}'s reply when they acknowledge the spotlight.`,
         ],
-        suggestedDraft: `Fascinating approach by ${handle} with ${company} — tackling ${interestsList} with a fresh model. Worth checking out${trigger ? ` for anyone tracking ${trigger}` : ""}.`,
-        agentPrompt: `Draft and publish an organic spotlight post for ${handle} (${name}, ${company}):
-1. Draft high-signal spotlight highlighting ${company}'s work on ${interestsList} and tag ${handle}.
-2. Publish post via RealTimeX Browser session.
-3. WRITE BACK TO SIGNALS CRM (Required):
+        suggestedDraft,
+        agentPrompt: `Draft and publish an organic spotlight post for ${handle} (${name}${company ? `, ${company}` : ""}):
+1. ${grounding}
+2. Draft a high-signal spotlight that cites only that evidence and tag ${handle}. If no grounded evidence exists, do not publish generic praise.
+3. Publish post via RealTimeX Browser session.${completionInstruction}
+4. WRITE BACK TO SIGNALS CRM (Required):
    a. Record the published post:
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "post", "direction": "outbound", "platform": "${platformTarget}", "url": "<published post url>", "summary": "<published post text>" } }
@@ -203,21 +428,24 @@ export function generateGoalTactic(
     }
 
     case "mutual_engagement": {
+      const answerDone = hasOutboundInteraction(interactions, ["comment", "reply"], platformTarget);
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `Peer Engagement & Rapport Building with ${name}`,
-        strategy: `Build reciprocal engagement by answering ${name}'s open questions and contributing to their threads with genuine domain expertise.`,
+        strategy: `Build reciprocal engagement by answering ${name}'s real open questions and contributing to active threads without inventing domain context.`,
         recommendedActions: [
-          `Monitor ${handle}'s feed for questions, polls, or debate posts on ${interestsList}.`,
-          `Provide an answer that gives specific data or practical solutions without pitching.`,
+          `Monitor ${handle}'s feed for questions, polls, or debate posts${topicsList ? ` on ${topicsList}` : ""}.`,
+          markDone(`Provide an answer that gives specific data or practical solutions without pitching.`, answerDone),
           `Acknowledge their responses promptly to build conversational momentum.`,
         ],
-        suggestedDraft: `We noticed a similar pattern when testing ${interestsList} — decoupling the distribution layer made the biggest difference.`,
+        suggestedDraft,
         agentPrompt: `Engage on ${handle}'s active discussions:
-1. Find latest discussion post from ${handle} regarding ${interestsList}.
-2. Post an authoritative, value-dense answer in a ${tone} tone.
-3. WRITE BACK TO SIGNALS CRM (Required):
+1. Find latest discussion post from ${handle}${topicsList ? ` regarding ${topicsList}` : ""}.
+2. ${grounding}
+3. Post an authoritative, value-dense answer in a ${tone} tone only when the answer is grounded in the real discussion.${completionInstruction}
+4. WRITE BACK TO SIGNALS CRM (Required):
    a. Record the published answer:
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${replyInteractionType}", "direction": "outbound", "platform": "${platformTarget}", "url": "<published reply url>", "summary": "<reply text>" } }
@@ -227,20 +455,24 @@ export function generateGoalTactic(
     }
 
     case "warm_conversation": {
+      const publicTouchCount = countOutboundInteractions(interactions, ["like", "comment", "reply", "quote", "share"], platformTarget);
+      const messageDone = hasOutboundInteraction(interactions, ["message", "dm"], platformTarget);
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `Direct Conversation / DM Outreach for ${name}`,
-        strategy: `${trigger ? `${name} is motivated by ${trigger}. ` : ""}Bridge recent public interactions into a private message asking for their feedback or sharing a specific resource.`,
+        strategy: `${trigger ? `${name} is motivated by ${trigger}. ` : ""}Bridge recent public interactions into a private message only when there is a specific, grounded reason to write.`,
         recommendedActions: [
-          `Verify that at least 2 public interactions (likes/replies) have been completed.`,
-          `Send a short, personalized ${isLinkedIn ? "message" : "DM"} referencing their work on ${company}.`,
-          `Keep the ask low-friction: share a relevant insight or ask for their perspective on ${interestsList}.`,
+          `Public warm-up interactions recorded: ${Math.min(publicTouchCount, 2)} of at least 2 before private outreach.`,
+          markDone(`Send a short, personalized ${isLinkedIn ? "message" : "DM"} referencing a real post or evidence-backed topic.`, messageDone),
+          `Keep the ask low-friction: share a relevant insight or ask for their perspective${topic ? ` on ${topic}` : ""}.`,
         ],
-        suggestedDraft: `Hey ${name}, loved your recent point about ${interestsList}. Had a quick thought on how that relates to ${company} — open to comparing notes?`,
+        suggestedDraft,
         agentPrompt: `Send warm ${isLinkedIn ? "message" : "DM"} outreach to ${handle} (${name}):
-1. Send personalized ${isLinkedIn ? "message" : "DM"} referencing public engagement on ${company}${trigger ? ` focusing on ${trigger}` : ""}.
-2. WRITE BACK TO SIGNALS CRM (Required):
+1. ${grounding}
+2. Send personalized ${isLinkedIn ? "message" : "DM"} referencing that evidence${trigger ? ` and, where relevant, ${trigger}` : ""}. If the evidence is absent or stale, do not invent familiarity.${completionInstruction}
+3. WRITE BACK TO SIGNALS CRM (Required):
    a. Record the sent message (omit url if the platform exposes no message link; never invent one):
       POST ${baseUrl}/api/agent-tools/invoke
       { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "${isLinkedIn ? "message" : "dm"}", "direction": "outbound", "platform": "${platformTarget}", "summary": "<sent message text>" } }
@@ -251,24 +483,29 @@ export function generateGoalTactic(
     }
 
     case "partnership": {
+      const outreachDone = hasOutboundInteraction(interactions, ["email", "message", "dm"], platformTarget);
       return {
         goal,
         goalLabel: RELATIONSHIP_GOAL_LABELS[goal],
+        readiness,
         headline: `Partnership & Co-Marketing Proposal for ${name}`,
-        strategy: `${trigger ? `Align with ${name}'s goal of ${trigger}. ` : ""}Propose a mutual collaboration, cross-promotion, or ecosystem integration.`,
+        strategy: `${trigger ? `Align with ${name}'s goal of ${trigger}. ` : ""}Propose a mutual collaboration only around a concrete complement or evidence-backed topic.`,
         recommendedActions: [
-          `Identify a complementary distribution or integration hook between your product and ${company}.`,
-          `Draft a structured proposal highlighting mutual audience reach in ${interestsList}.`,
-          `Reach out through ${handle} with concrete mutual value metrics.`,
+          company
+            ? `Identify a complementary distribution or integration hook between your product and ${company}; if none is evidenced, do not send a pitch.`
+            : `Identify a complementary distribution or integration hook from stored evidence; if none is evidenced, do not send a pitch.`,
+          `Draft a structured proposal${topic ? ` around ${topic}` : " only after a real topic or complement is found"}.`,
+          markDone(`Reach out through ${handle} with concrete mutual value and no invented alignment.`, outreachDone),
         ],
-        suggestedDraft: `Hey ${name}, seeing great alignment between our ecosystems around ${interestsList}. Would love to explore a joint co-marketing feature that gives ${company} extra distribution.`,
-        agentPrompt: `Draft partnership proposal for ${name} (${company}):
-1. Scope mutual co-marketing opportunity around ${interestsList}${trigger ? ` emphasizing ${trigger}` : ""}.
-2. Reach out to ${handle} or stage brief in CRM.
-3. WRITE BACK TO SIGNALS CRM (Required):
+        suggestedDraft,
+        agentPrompt: `Draft partnership proposal for ${name}${company ? ` (${company})` : ""}:
+1. ${evidenceInstruction({ seenPostQuote, topic, purpose: "partnership angle" })}
+2. Scope a mutual co-marketing opportunity only if the evidence supports one${trigger ? `; include ${trigger} only because the persona evidence does` : ""}. If no complement exists after inspection, stop and record that rather than sending a generic pitch.
+3. Reach out to ${handle} or stage brief in CRM.${completionInstruction}
+4. WRITE BACK TO SIGNALS CRM (Required):
    a. Log interaction touchpoint:
       POST ${baseUrl}/api/agent-tools/invoke
-      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "email", "summary": "Staged partnership proposal for ${name} on ${interestsList}" } }
+      { "tool": "log_interaction", "input": { "contactId": "${contact.id}", "interactionType": "email", "summary": "Staged partnership proposal for ${name}" } }
    b. Update contact status:
       ${progressInstruction}`,
       };

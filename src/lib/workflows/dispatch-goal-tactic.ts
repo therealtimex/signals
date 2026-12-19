@@ -14,8 +14,10 @@
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import type { ContactIdentity } from "@/lib/db/types";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
 import { createTask, getTaskById } from "@/lib/db/queries/tasks";
@@ -93,14 +95,35 @@ const PLATFORM_LABELS: Record<PlatformTargetPlatform, string> = {
   facebook: "Facebook",
 };
 
-/**
- * The platform the nurture run is dispatched for: the first identity's (`identities[0]`, as before
- * #593), else the profile URL's. This is not necessarily the identity marked primary, which the
- * contact page's playbook card uses; the PR's known limits say so.
- */
+function identityActivityAt(identity: ContactIdentity): number {
+  const metricSnapshotAt = (identity as ContactIdentity & { metricSnapshotAt?: number | null }).metricSnapshotAt;
+  return Math.max(identity.lastSyncedAt ?? 0, identity.statsUpdatedAt ?? 0, metricSnapshotAt ?? 0);
+}
+
+/** The identity a nurture dispatch acts on: primary first, then the most recently synced/measured one. */
+export function resolveDispatchIdentity(
+  contact: Pick<ContactDTO, "identities">,
+): ContactIdentity | undefined {
+  const identities = contact.identities ?? [];
+  const primary = identities.find((identity) => Boolean(identity.isPrimary));
+  if (primary) return primary;
+
+  let mostActive: ContactIdentity | undefined;
+  let mostActiveAt = 0;
+  for (const identity of identities) {
+    const activeAt = identityActivityAt(identity);
+    if (activeAt > mostActiveAt) {
+      mostActive = identity;
+      mostActiveAt = activeAt;
+    }
+  }
+  return mostActive ?? identities[0];
+}
+
+/** The platform the nurture run is dispatched for: the selected identity's, else the profile URL's. */
 export function resolveDispatchPlatform(contact: Pick<ContactDTO, "identities" | "profileUrl">): string {
   return (
-    contact.identities?.[0]?.platform
+    resolveDispatchIdentity(contact)?.platform
     || (contact.profileUrl?.includes("linkedin.com") ? "linkedin" : "x")
   );
 }
@@ -338,15 +361,15 @@ export async function dispatchGoalTactic(
   if (goal === "connect" && contactPlatform !== "linkedin") {
     const label = isPlatformTargetPlatform(contactPlatform) ? PLATFORM_LABELS[contactPlatform] : contactPlatform;
     const identities = contact.identities ?? [];
-    // The dispatch uses the first identity (else the profile URL). Adding a LinkedIn identity helps
-    // only a contact with none; one that has a LinkedIn identity can't add it again.
+    // The dispatch uses the primary or most recently active identity (else the profile URL). Adding
+    // a LinkedIn identity helps only a contact with none; one that has a LinkedIn identity can't add it again.
     const why = identities.length === 0
       ? "it has no identity, and its profile URL isn't LinkedIn"
-      : "the platform of its first identity";
+      : "the platform of its selected identity";
     const fix = identities.length === 0
       ? `Use follow_back on ${label}, or add the contact's LinkedIn identity first.`
       : identities.some((identity) => identity.platform === "linkedin")
-        ? `It has a LinkedIn identity, but the dispatch uses its first identity. Use follow_back on ${label}.`
+        ? `It has a LinkedIn identity; mark it primary or sync it most recently to dispatch connect there. Use follow_back on ${label}.`
         : `Use follow_back on ${label}.`;
     throw new AgentToolError(
       "VALIDATION_ERROR",
@@ -394,10 +417,15 @@ export async function dispatchGoalTactic(
 
   // The tactic is written for the platform the run is for, as the contact card's playbook does;
   // without it the text fell back to X while the run targeted LinkedIn (#593).
+  const dispatchIdentity = resolveDispatchIdentity(contact);
+  const goalEvidence = getGoalTacticEvidence(contact.id, { includeLocalOnly: true });
   const tacticContact = {
     ...contact,
     platform: contactPlatform,
-    platformHandle: contact.identities?.[0]?.platformHandle ?? null,
+    platformHandle: dispatchIdentity?.platformHandle ?? null,
+    completenessScore: contact.enrichmentScore,
+    seenPosts: goalEvidence.seenPosts,
+    interactions: goalEvidence.interactions,
   };
   const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl, dispatched: Boolean(template) };
   const tactic = generateGoalTactic(tacticContact, sharedPersona, goal, tacticOptions);

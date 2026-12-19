@@ -17,6 +17,7 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { db } from "@/lib/db/client";
 import {
   contactPersonas,
+  contacts,
   contentItems,
   contentPosts,
   graphEdges,
@@ -25,6 +26,8 @@ import {
   platformAccounts,
 } from "@/lib/db/schema";
 import { PERSONA_STALE_AFTER_SECONDS } from "@/lib/persona/staleness";
+import { logInteraction } from "@/lib/db/queries/interactions";
+import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { resetCoreTables } from "@/test/db";
 
 function countDbSelectCalls(run: () => void): number {
@@ -213,6 +216,50 @@ describe("getContactExploreCard", () => {
     expect(card.recentPosts).toEqual([]);
   });
 
+  it("returns goal-tactic evidence with shared seen posts and recent interaction metadata", () => {
+    const contact = createContact({ name: "Evidence" });
+    db.update(contacts).set({ enrichmentScore: 26 }).where(eq(contacts.id, contact.id)).run();
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/shared-post",
+      excerpt: "A shared post about CRM writebacks.",
+      seenAt: 1_800_000_100,
+      scope: "shared",
+    });
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/private-post",
+      excerpt: "Private post text must stay out.",
+      seenAt: 1_800_000_200,
+      scope: "local_only",
+    });
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "comment",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_300,
+      scope: "local_only",
+      summary: "Private comment text",
+    });
+
+    const card = getContactExploreCard(contact.id)!;
+    expect(card.contact.completenessScore).toBe(26);
+    expect(card.seenPosts).toHaveLength(1);
+    expect(card.seenPosts?.[0]).toMatchObject({
+      ref: "sp1",
+      url: "https://x.com/evidence/shared-post",
+      excerpt: "A shared post about CRM writebacks.",
+      scope: "shared",
+    });
+    expect(card.interactions?.[0]).toMatchObject({
+      interactionType: "comment",
+      direction: "outbound",
+      occurredAt: 1_800_000_300,
+    });
+    expect(card.interactions?.[0]).not.toHaveProperty("summary");
+  });
+
   it("hides local_only persona content while signaling visibility", () => {
     const contact = createContact({ name: "Private", platform: "x", platformUserId: "priv-1" });
     db.insert(contactPersonas)
@@ -296,7 +343,7 @@ describe("getContactExploreCard", () => {
     });
 
     expect(sparseSelects).toBe(denseSelects);
-    expect(sparseSelects).toBeLessThanOrEqual(10);
+    expect(sparseSelects).toBeLessThanOrEqual(11);
   });
 
   it("marks shared personas stale by age only", () => {

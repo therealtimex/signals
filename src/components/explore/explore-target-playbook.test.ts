@@ -113,7 +113,13 @@ describe("ExploreTargetPlaybook", () => {
   it("leaves out the draft section when the tactic has no draft", () => {
     const html = renderToStaticMarkup(
       createElement(ExploreTargetPlaybook, {
-        contact: { ...mockContact, platform: "linkedin", platformHandle: "ozkan", relationshipGoal: "connect" },
+        contact: {
+          ...mockContact,
+          platform: "linkedin",
+          platformHandle: "ozkan",
+          relationshipGoal: "connect",
+          seenPosts: [{ excerpt: "", seenAt: 1_800_000_000, scope: "shared" }],
+        },
         persona: null,
       }),
     );

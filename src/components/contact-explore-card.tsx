@@ -156,6 +156,11 @@ export function ContactExploreCardView({
             platformHandle: primaryIdentity?.platformHandle,
             relationshipGoal: explore.contact.relationshipGoal,
             relationshipGoalStatus: explore.contact.relationshipGoalStatus,
+            completenessScore: explore.contact.completenessScore,
+            personaConfidence: explore.persona.confidence,
+            identities: explore.identities,
+            seenPosts: explore.seenPosts ?? [],
+            interactions: explore.interactions ?? [],
           }}
           persona={explore.persona}
           onGoalChange={handlePlaybookGoalChange}
