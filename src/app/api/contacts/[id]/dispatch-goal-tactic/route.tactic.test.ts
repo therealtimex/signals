@@ -124,6 +124,34 @@ describe("dispatch-goal-tactic tactic text for a LinkedIn contact (#593)", () =>
     expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
   });
 
+  it("dispatches connect through LinkedIn when the primary X row carries an older createdAt", async () => {
+    // Out-of-order timestamp control (#733): LinkedIn is imported first; the primary X row is
+    // inserted second with an older createdAt. The first-imported fallback is reader order, not
+    // timestamp order, so this connect must still succeed through LinkedIn.
+    const contact = createDispatchContact("Out Of Order Connect");
+    createIdentity({
+      contactId: contact.id,
+      platform: "x",
+      platformUserId: "out-of-order-x",
+      platformHandle: "out-of-order-x",
+      isPrimary: 1,
+      createdAt: 1600000000,
+    });
+
+    const response = await POST(
+      new NextRequest(`http://127.0.0.1:3000/api/contacts/${contact.id}/dispatch-goal-tactic`, {
+        method: "POST",
+        body: JSON.stringify({ goal: "connect" }),
+      }),
+      { params: Promise.resolve({ id: contact.id }) },
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
+    expect(body.tactic.agentPrompt).toContain("@out-of-order-connect");
+  });
+
   it("keeps a formerly valid first-identity dispatch when the preferred identity's target is incompatible", async () => {
     const contact = createDispatchContact("Target Fallback");
     createIdentity({
@@ -133,6 +161,9 @@ describe("dispatch-goal-tactic tactic text for a LinkedIn contact (#593)", () =>
       platformHandle: "target-fallback-x",
       isPrimary: 1,
       lastSyncedAt: 1_800_000_000,
+      // Out-of-order timestamp control (#733): an older createdAt on the second row must not
+      // reorder the first-imported fallback away from the first inserted identity.
+      createdAt: 1600000000,
     });
 
     seedIncompatibleXDefaultTarget();

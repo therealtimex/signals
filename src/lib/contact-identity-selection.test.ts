@@ -38,17 +38,26 @@ describe("selectGoalTacticIdentity", () => {
     expect(chosen?.id).toBe("recent-low-followers");
   });
 
-  it("uses the first imported identity when preference has no timestamp ordering", () => {
+  it("uses input order when preference ties, even when timestamps run backwards", () => {
+    // Both readers return insertion order, so the first imported identity is the first row of the
+    // input. A later row carrying an older createdAt must not jump ahead: base dispatch used the
+    // first row, and the fallback exists to preserve exactly that behavior.
+    const rows = [
+      identity("first-imported", { createdAt: 200 }),
+      identity("older-timestamp", { createdAt: 100 }),
+    ];
+
+    expect(selectGoalTacticIdentity(rows)?.id).toBe("first-imported");
+    expect(firstImportedGoalTacticIdentity(rows)?.id).toBe("first-imported");
+  });
+
+  it("uses input order when tied rows are both primary", () => {
     const chosen = selectGoalTacticIdentity([
-      identity("later", { createdAt: 200 }),
-      identity("earlier", { createdAt: 100 }),
+      identity("first-imported", { isPrimary: true, createdAt: 200 }),
+      identity("older-timestamp", { isPrimary: true, createdAt: 100 }),
     ]);
 
-    expect(chosen?.id).toBe("earlier");
-    expect(firstImportedGoalTacticIdentity([
-      identity("later", { createdAt: 200 }),
-      identity("earlier", { createdAt: 100 }),
-    ])?.id).toBe("earlier");
+    expect(chosen?.id).toBe("first-imported");
   });
 
   it("preserves the eligible first-imported path when the preferred identity is ineligible", () => {

@@ -159,6 +159,10 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     it("dispatches a LinkedIn contact with a connection-request tactic", async () => {
       await ready();
       const contact = createDispatchContact("Connect Contact");
+      // Out-of-order timestamp control (#733): the second row is primary and carries an older
+      // createdAt than the first LinkedIn row. Base dispatch used the first imported identity, so
+      // this connect must still dispatch through LinkedIn rather than refuse.
+      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "other", platformHandle: "other", isPrimary: 1, createdAt: 1600000000 });
 
       const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
         tactic: { goal: string; headline: string; agentPrompt: string };
