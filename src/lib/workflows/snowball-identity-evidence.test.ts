@@ -1,4 +1,6 @@
+import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { handleAttestSnowballLinkedInIdentity } from "@/lib/agent-tools/handlers";
@@ -160,6 +162,8 @@ describe("Snowball LinkedIn identity evidence", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    // The install-wide resolver cooldown lives outside SQLite, so a DB reset leaves it behind.
+    rmSync(unavatarCooldownPath(), { force: true });
   });
 
   it("derives the persisted identity from the final browser URL before auto-commit", async () => {

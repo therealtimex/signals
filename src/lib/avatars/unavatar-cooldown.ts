@@ -24,10 +24,16 @@ export function withUnavatarCooldown(fetchImpl: typeof fetch): typeof fetch {
     }
 
     resolver.__signalsUnavatarInFlight = true;
+    // A deadline already spent on earlier candidates says nothing about the resolver.
+    const abortedBefore = init?.signal?.aborted === true;
     try {
       const response = await fetchImpl(input, init);
       if (response.status === 429 || response.status >= 500) writeFileSync(path, "");
       return response;
+    } catch (error) {
+      // Timeouts and network failures back off install-wide too, like a refusal.
+      if (!abortedBefore) writeFileSync(path, "");
+      throw error;
     } finally {
       resolver.__signalsUnavatarInFlight = false;
     }
