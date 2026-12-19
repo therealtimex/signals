@@ -379,12 +379,15 @@ describe("Snowball LinkedIn identity evidence", () => {
   it("accepts post-nominal credentials and parenthetical alternate names", async () => {
     const { run, scopeToken } = createSnowballRun();
 
-    for (const visibleName of [
-      "Jane Doe, Ph.D.",
-      "Jane Doe, MBA, CFA",
-      "Jane (Janie) Doe",
+    for (const [candidateName, visibleName] of [
+      ["Bryan Downie", "Bryan Downie, Ph.D."],
+      ["Cathryn Lavery", "Cathryn Lavery, PhD"],
+      ["Jane Doe", "Jane Doe, MBA, CFA"],
+      ["Alexandra Burbey", "Alexandra (Lexi) Burbey"],
+      ["Chris Liu", "Chris (Xiaochen) Liu"],
+      ["Gustaf von Segebaden", "Gustaf (fd Hedborg) von Segebaden"],
     ]) {
-      await expect(attestCandidate(scopeToken, "Jane Doe", { visibleName })).resolves.toMatchObject({
+      await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
         workflowRunId: run.id,
         displayName: visibleName,
       });
@@ -451,6 +454,53 @@ describe("Snowball LinkedIn identity evidence", () => {
       },
       { observe: observer, now: () => 1_800_000_100 },
     )).resolves.toMatchObject({ workflowRunId: run.id });
+    expect(observer).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a browser-target lease loss once before failing attestation", async () => {
+    const { run, scopeToken } = createSnowballRun();
+    const observer = vi.fn()
+      .mockRejectedValueOnce(new SnowballIdentityEvidenceError(
+        "browser_target_unavailable",
+        "The server-bound LinkedIn browser-session lease changed before identity evidence could be recorded.",
+        { code: "LEASE_LOST" },
+      ))
+      .mockImplementation(observe());
+
+    await expect(attestSnowballLinkedInIdentity(
+      {
+        snowballScopeToken: scopeToken,
+        candidateName: "Jane Doe",
+        candidateCompany: "Acme Inc.",
+        candidateTitle: "Founder",
+        profileUrl: "https://www.linkedin.com/in/guessed-jane/",
+      },
+      { observe: observer, now: () => 1_800_000_100 },
+    )).resolves.toMatchObject({ workflowRunId: run.id });
+    expect(observer).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails a persistent authentication wall after exactly one retry", async () => {
+    const { scopeToken } = createSnowballRun();
+    const observer = vi.fn(observe({
+      finalUrl: "https://www.linkedin.com/authwall?trk=profile",
+      authenticated: false,
+      visibleName: "",
+      headline: "",
+      topCardText: "",
+      affiliationLine: "",
+    }));
+
+    await expect(attestSnowballLinkedInIdentity(
+      {
+        snowballScopeToken: scopeToken,
+        candidateName: "Jane Doe",
+        candidateCompany: "Acme Inc.",
+        candidateTitle: "Founder",
+        profileUrl: "https://www.linkedin.com/in/guessed-jane/",
+      },
+      { observe: observer, now: () => 1_800_000_100 },
+    )).rejects.toMatchObject({ reason: "profile_not_authenticated" });
     expect(observer).toHaveBeenCalledTimes(2);
   });
 

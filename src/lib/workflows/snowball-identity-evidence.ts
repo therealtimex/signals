@@ -20,6 +20,7 @@ import {
 import { normalizePlatformTargetIdentity } from "@/lib/platforms/target-identity";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import { sha256 } from "@/lib/writing/hash";
+import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
 import { isNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
 import {
   assertNetworkSnowballTargetLeaseCurrent,
@@ -222,6 +223,45 @@ function normalizeHumanText(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
+}
+
+const POST_NOMINAL_CREDENTIAL_PATTERN =
+  "(?:ph\\.?d\\.?|d\\.?\\s*phil\\.?|m\\.?d\\.?|m\\.?b\\.?a\\.?|c\\.?p\\.?a\\.?|c\\.?f\\.?a\\.?|p\\.?e\\.?|e\\.?d\\.?d\\.?|j\\.?d\\.?|d\\.?o\\.?|r\\.?n\\.?|psy\\.?d\\.?|pharm\\.?d\\.?|d\\.?d\\.?s\\.?|d\\.?v\\.?m\\.?|c\\.?f\\.?p\\.?|p\\.?m\\.?p\\.?|esq\\.?)";
+const POST_NOMINAL_CREDENTIAL_TAIL = new RegExp(
+  `(?:\\s*,)?\\s+${POST_NOMINAL_CREDENTIAL_PATTERN}\\s*$`,
+  "i",
+);
+
+function stripParentheticalNameParts(value: string): string {
+  let result = value;
+  for (;;) {
+    const stripped = result.replace(/\s*\([^()]*\)\s*/g, " ");
+    if (stripped === result) return result;
+    result = stripped;
+  }
+}
+
+function stripPostNominalCredentials(value: string): string {
+  let result = value;
+  for (;;) {
+    const stripped = result.replace(POST_NOMINAL_CREDENTIAL_TAIL, "");
+    if (stripped === result) return result;
+    result = stripped;
+  }
+}
+
+function normalizeAttestedPersonName(value: string): string {
+  return foldLatinLetters(stripPostNominalCredentials(stripParentheticalNameParts(value)))
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function attestedPersonNamesMatch(proposedName: string, observedName: string): boolean {
+  const proposed = normalizeAttestedPersonName(proposedName);
+  const observed = normalizeAttestedPersonName(observedName);
+  return Boolean(proposed && observed && proposed === observed);
 }
 
 function findCandidateContextMismatch(
@@ -567,10 +607,20 @@ export function extractLinkedInProfileDomObservation(): Pick<
   const headingSelector = "h1,h2,h3,[role='heading']";
   const rejectedNamePattern =
     /reposted|commented|followers|connections|contact info|view profile|message|connect|follow\b|about|experience|notifications|messaging/i;
+  const rejectedExactNamePattern =
+    /^(?:get advice(?: from me)?|show all|open to(?: work)?|add section|enhance profile|verify now|more|services|save|share|send(?: a)? message|connect|follow(?:ing)?)$/i;
+  const rejectedEmbeddedNamePattern =
+    /\b(?:get advice(?: from me)?|show all|open to(?: work)?|add section|enhance profile|verify now)\b/i;
+  const rejectedAudienceCountPattern = /\+\s*\d+\s+more\s*$/i;
+  const pronounsLinePattern =
+    /^\(?\s*(?:he|she|they)\s*\/\s*(?:him|her|them)(?:\s*\/\s*(?:his|hers|theirs))?\s*\)?$/i;
   const plausibleVisibleName = (value: string): string => {
     const normalized = value.replace(/\s+/g, " ").trim();
     if (!normalized || normalized.length > 80) return "";
     if (rejectedNamePattern.test(normalized)) return "";
+    if (rejectedExactNamePattern.test(normalized)) return "";
+    if (rejectedAudienceCountPattern.test(normalized)) return "";
+    if (pronounsLinePattern.test(normalized)) return "";
     if (/^[·•]?\s*\d+(st|nd|rd|th)\s*$/i.test(normalized)) return "";
     if (normalized.split(" ").length > 6) return "";
     if (!/\p{L}/u.test(normalized)) return "";
@@ -591,14 +641,44 @@ export function extractLinkedInProfileDomObservation(): Pick<
         (anchor) => linkedInProfilePath(anchor.href) === currentProfilePath,
       )
     : [];
+  const inlineNameText = (element: Element | null): string => {
+    if (!element) return "";
+    for (const node of element.querySelectorAll("span, strong, [data-anonymize='person-name']")) {
+      if (node.children.length > 0) continue;
+      const value = plausibleVisibleName(text(node));
+      if (value) return value;
+    }
+    return "";
+  };
+  const anchorNameText = (anchor: HTMLAnchorElement | null): string => {
+    if (!anchor) return "";
+    const anchorText = text(anchor);
+    const wholeAnchorName = plausibleVisibleName(anchorText);
+    return headingText(anchor) ||
+      plausibleVisibleName(text(enclosingHeading(anchor))) ||
+      (wholeAnchorName && !rejectedEmbeddedNamePattern.test(wholeAnchorName) ? wholeAnchorName : "") ||
+      (rejectedEmbeddedNamePattern.test(anchorText) ? inlineNameText(anchor) : "");
+  };
   const isVerificationTrigger = (anchor: HTMLAnchorElement): boolean =>
     (anchor.getAttribute("componentkey") ?? "").startsWith("ProfileVerificationTriggerRef-");
   const profileAnchor = matchingProfileAnchors.find((anchor) =>
-    isVerificationTrigger(anchor) && (headingText(anchor) || plausibleVisibleName(text(anchor))),
-  ) ?? matchingProfileAnchors.find((anchor) => headingText(anchor))
-    ?? matchingProfileAnchors.find((anchor) => enclosingHeading(anchor))
-    ?? matchingProfileAnchors.find((anchor) => plausibleVisibleName(text(anchor)))
+    isVerificationTrigger(anchor) && anchorNameText(anchor),
+  ) ?? matchingProfileAnchors.find((anchor) => anchorNameText(anchor))
     ?? null;
+
+  const degreeLinePattern = /^[·•]?\s*\d+(st|nd|rd|th)\s*$/i;
+  const leadingPronounsPattern =
+    /^\(?\s*(?:he|she|they)\s*\/\s*(?:him|her|them)(?:\s*\/\s*(?:his|hers|theirs))?\s*\)?\s*(?:[·•|,-]\s*)?/i;
+  const textWithoutLeadingPronouns = (element: Element | null): string =>
+    text(element).replace(leadingPronounsPattern, "").trim();
+  const topCardContentParagraphs = (paragraphs: Element[]): Element[] =>
+    paragraphs.filter((paragraph) => {
+      const value = text(paragraph);
+      return value &&
+        !degreeLinePattern.test(value) &&
+        !pronounsLinePattern.test(value) &&
+        textWithoutLeadingPronouns(paragraph);
+    });
 
   let structuralTopCard: Element | null = null;
   let structuralParagraphs: Element[] = [];
@@ -615,15 +695,13 @@ export function extractLinkedInProfileDomObservation(): Pick<
     // degree badge (for example, "· 2nd") for the headline.
     if (directParagraphs.length >= 2) {
       structuralTopCard = candidate;
-      structuralParagraphs = directParagraphs;
+      structuralParagraphs = topCardContentParagraphs(directParagraphs);
       break;
     }
   }
 
   const visibleName =
-    headingText(profileAnchor) ||
-    plausibleVisibleName(text(enclosingHeading(profileAnchor))) ||
-    plausibleVisibleName(text(profileAnchor)) ||
+    anchorNameText(profileAnchor) ||
     plausibleVisibleName(firstText([
       "main [data-view-name='profile-card'] h1",
       "main [data-view-name='profile-card'] [role='heading']",
@@ -654,11 +732,13 @@ export function extractLinkedInProfileDomObservation(): Pick<
       }
     }
   }
-  const headline = text(structuralParagraphs[0] ?? null) || firstText([
+  const fallbackHeadline = [
     "main .text-body-medium.break-words",
     ".pv-text-details__left-panel .text-body-medium",
     '[data-generated-suggestion-target*="headline"]',
-  ]);
+  ].map((selector) => text(document.querySelector(selector)).replace(leadingPronounsPattern, "").trim())
+    .find((value) => value && !pronounsLinePattern.test(value)) ?? "";
+  const headline = textWithoutLeadingPronouns(structuralParagraphs[0] ?? null) || fallbackHeadline;
   const topCardText = (text(structuralTopCard) || firstText([
     "main section:first-of-type",
     ".pv-top-card",
@@ -736,7 +816,7 @@ export function extractLinkedInProfileDomObservation(): Pick<
     findKeyedTopCard(structuralTopCard) ?? findKeyedTopCard(profileAnchor),
   );
   const avatarUrl = pickBestPhoto(topCardUrls);
-  const affiliationLine = text(structuralParagraphs[1] ?? null);
+  const affiliationLine = textWithoutLeadingPronouns(structuralParagraphs[1] ?? null);
   const experiencePreview = extractExperiencePreview(main);
 
   return {
@@ -805,7 +885,11 @@ async function observeLinkedInProfile(
       });
     }, { timeout: 8_000 }).catch(() => undefined);
     await page.waitForTimeout(250);
-    const extracted = await page.evaluate(extractLinkedInProfileDomObservation);
+    let extracted = await page.evaluate(extractLinkedInProfileDomObservation);
+    if (!extracted.visibleName.trim() || !extracted.headline.trim()) {
+      await page.waitForTimeout(750);
+      extracted = await page.evaluate(extractLinkedInProfileDomObservation);
+    }
     return {
       finalUrl: page.url(),
       authenticated,
@@ -853,7 +937,7 @@ function validateObservation(input: {
       { finalUrl: observation.finalUrl },
     );
   }
-  if (normalizeHumanText(input.candidateName) !== normalizeHumanText(observation.visibleName)) {
+  if (!attestedPersonNamesMatch(input.candidateName, observation.visibleName)) {
     throw new SnowballIdentityEvidenceError(
       "profile_name_mismatch",
       `LinkedIn profile name "${observation.visibleName}" does not match candidate "${input.candidateName}".`,
@@ -888,23 +972,24 @@ function validateObservation(input: {
   return { identity, matchedSignals };
 }
 
-export async function attestSnowballLinkedInIdentity(
-  input: {
-    snowballScopeToken: string;
-    candidateName: string;
-    candidateCompany?: string;
-    candidateTitle?: string;
-    profileUrl: string;
-  },
-  options: {
-    observe?: (
-      profileUrl: string,
-      sessionName: string,
-      expectedHandle: string,
-    ) => Promise<LinkedInProfileObservation>;
-    now?: () => number;
-  } = {},
-): Promise<{
+export type SnowballLinkedInAttestationInput = {
+  snowballScopeToken: string;
+  candidateName: string;
+  candidateCompany?: string;
+  candidateTitle?: string;
+  profileUrl: string;
+};
+
+type SnowballLinkedInAttestationOptions = {
+  observe?: (
+    profileUrl: string,
+    sessionName: string,
+    expectedHandle: string,
+  ) => Promise<LinkedInProfileObservation>;
+  now?: () => number;
+};
+
+export type SnowballLinkedInAttestationResult = {
   identityEvidenceToken: string;
   workflowRunId: string;
   templateId: string | null;
@@ -918,7 +1003,38 @@ export async function attestSnowballLinkedInIdentity(
   matchedSignals: string[];
   observedAt: number;
   expiresAt: number;
-}> {
+};
+
+const TRANSIENT_LINKEDIN_ATTESTATION_ERROR =
+  /execution context was destroyed|timeout\s+\d+(?:\.\d+)?ms\s+exceeded|target (?:closed|crashed)|browser (?:has been )?closed|connection (?:closed|reset)|websocket|frame was detached|page crashed/i;
+
+function isRetryableLinkedInAttestationError(error: unknown): boolean {
+  if (error instanceof SnowballIdentityEvidenceError) {
+    if (error.reason === "profile_not_authenticated") return true;
+    return error.reason === "browser_target_unavailable" &&
+      error.details?.code !== "SESSION_LEASE_HELD";
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return TRANSIENT_LINKEDIN_ATTESTATION_ERROR.test(message);
+}
+
+export async function attestSnowballLinkedInIdentity(
+  input: SnowballLinkedInAttestationInput,
+  options: SnowballLinkedInAttestationOptions = {},
+): Promise<SnowballLinkedInAttestationResult> {
+  try {
+    return await attestSnowballLinkedInIdentityOnce(input, options);
+  } catch (error) {
+    if (!isRetryableLinkedInAttestationError(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return attestSnowballLinkedInIdentityOnce(input, options);
+  }
+}
+
+async function attestSnowballLinkedInIdentityOnce(
+  input: SnowballLinkedInAttestationInput,
+  options: SnowballLinkedInAttestationOptions = {},
+): Promise<SnowballLinkedInAttestationResult> {
   if (!canonicalLinkedInProfile(input.profileUrl)) {
     throw new SnowballIdentityEvidenceError(
       "profile_url_invalid",

@@ -556,6 +556,54 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
+  it("does not read a leaf name from activity chrome", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a href="https://www.linkedin.com/in/jane-doe/">
+              <strong>Jane Doe</strong> reposted this
+            </a>
+            <h2>Activity</h2>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "",
+      unavailable: false,
+    });
+
+    browserWindow.close();
+  });
+
+  it("reads the leaf profile name when CTA copy shares the current-profile link", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a href="https://www.linkedin.com/in/jane-doe/">
+              <span>Get advice from me</span>
+              <span>Jane Doe</span>
+            </a>
+            <p>Founder &amp; CEO at Acme, Inc.</p>
+            <p>Acme, Inc. · Example University</p>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Founder & CEO at Acme, Inc.",
+    });
+
+    browserWindow.close();
+  });
+
   it.each(["He/Him", "She/Her", "They/Them", "they/them/theirs"])(
     "does not treat pronouns as the headline: %s",
     (pronouns) => {
