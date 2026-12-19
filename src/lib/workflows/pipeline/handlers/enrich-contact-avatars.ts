@@ -9,7 +9,7 @@ import {
   loadContactAvatarUploadAssetId,
   resolveContactPrimaryEmail,
 } from "@/lib/db/queries/contact-dto";
-import { updateIdentity } from "@/lib/db/queries/identities";
+import { getIdentityById, updateIdentity } from "@/lib/db/queries/identities";
 import type { ContactIdentity } from "@/lib/db/types";
 import { isLinkedInNavbarThumbnailUrl, linkedInProfilePhotoAssetId } from "@/lib/platforms/linkedin/profile-photo-url";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
@@ -290,9 +290,10 @@ type AvatarCommit =
   | { status: "transient"; message: string };
 
 function rememberAvatarSourceOnIdentity(identity: ContactIdentity | undefined, avatarUrl: string): void {
-  if (identity && !identity.avatarUrl?.trim()) {
+  const current = identity ? getIdentityById(identity.id) : undefined;
+  if (current && !current.avatarUrl?.trim()) {
     // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
-    updateIdentity(identity.id, { avatarUrl });
+    updateIdentity(current.id, { avatarUrl });
   }
 }
 
