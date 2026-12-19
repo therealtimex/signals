@@ -78,14 +78,12 @@ const MAINTENANCE_HANDLERS: Record<string, MaintenanceHandler> = {
   },
   [AVATAR_CACHE_SWEEP_JOB_TYPE]: async () => {
     const report = await runAvatarCacheSweep();
-    if (!report.complete) {
-      const now = Math.floor(Date.now() / 1000);
-      // A sweep that gave up on throttling waits out the same cooldown the contacts got; a
-      // productive one comes back promptly. Without the first case this would spin against a
-      // resolver that is refusing everything.
-      const delay = report.stoppedEarly ? AVATAR_THROTTLE_COOLDOWN_SECONDS : AVATAR_CACHE_SWEEP_DELAY_SECONDS;
-      ensureAvatarCacheSweepJob(now, now + delay);
-    }
+    const now = Math.floor(Date.now() / 1000);
+    // A sweep that gave up on throttling waits out the same cooldown the contacts got; a
+    // productive one comes back promptly. Without the first case this would spin against a
+    // resolver that is refusing everything.
+    const delay = report.stoppedEarly ? AVATAR_THROTTLE_COOLDOWN_SECONDS : AVATAR_CACHE_SWEEP_DELAY_SECONDS;
+    ensureAvatarCacheSweepJob(now, now + delay);
     return report;
   },
   [PROFILE_PIPELINE_DRAIN_JOB_TYPE]: async (payload) => {

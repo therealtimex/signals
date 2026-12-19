@@ -13,7 +13,8 @@ import { updateIdentity } from "@/lib/db/queries/identities";
 import type { ContactIdentity } from "@/lib/db/types";
 import { isLinkedInNavbarThumbnailUrl, linkedInProfilePhotoAssetId } from "@/lib/platforms/linkedin/profile-photo-url";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
-import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
+import { scheduleAvatarCacheSweep } from "@/lib/db/queries/avatar-sweep-job";
+import { AVATAR_THROTTLE_COOLDOWN_SECONDS, nextRequestedAvatarRetry } from "@/lib/db/queries/profile-pipeline-backlog";
 import { AVATAR_FETCH_TIMEOUT_MS, cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
 import type {
   PipelineContactOutcome,
@@ -370,6 +371,14 @@ export function requestContactAvatar(contactId: string, fetchImpl: typeof fetch 
   const pending = pendingAvatarRequests.get(contactId);
   if (pending) return pending;
   const attempt = attemptContactAvatar(contactId, fetchImpl)
+    .then((outcome): AvatarOutcome => {
+      if (outcome !== "queued") return outcome;
+      const retryAt = nextRequestedAvatarRetry(contactId);
+      if (retryAt === null) return "not_found";
+      scheduleAvatarCacheSweep(retryAt);
+      return "queued";
+    })
+    .catch((): AvatarOutcome => "not_found")
     .finally(() => pendingAvatarRequests.delete(contactId));
   pendingAvatarRequests.set(contactId, attempt);
   return attempt;

@@ -146,6 +146,22 @@ function needsAvatarPredicate(now: number): SQL {
   )!;
 }
 
+/** First second the planner's strict cooldown cutoff admits a requested retry. */
+export function nextRequestedAvatarRetry(contactId?: string): number | null {
+  const throttledAt = sql<number>`json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt')`;
+  const row = db.select({
+    retryAt: sql<number | null>`min(${throttledAt}) + ${AVATAR_THROTTLE_COOLDOWN_SECONDS + 1}`,
+  }).from(contacts).where(and(
+    ...universeConditions(),
+    contactId === undefined ? undefined : eq(contacts.id, contactId),
+    not(hasAvatarMediaAttachment()),
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') IS NULL`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+  )).get();
+  return row?.retryAt ?? null;
+}
+
 function hasActivePersonaAnyScope(): SQL {
   return exists(
     db

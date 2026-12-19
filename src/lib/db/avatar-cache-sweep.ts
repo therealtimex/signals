@@ -1,12 +1,12 @@
-import { and, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
-import { db, sqlite } from "@/lib/db/client";
+import { sqlite } from "@/lib/db/client";
 import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
   planProfilePipelineRun,
+  nextRequestedAvatarRetry,
 } from "@/lib/db/queries/profile-pipeline-backlog";
-import { scheduledJobs } from "@/lib/db/schema";
+import { scheduleAvatarCacheSweep } from "@/lib/db/queries/avatar-sweep-job";
+export { AVATAR_CACHE_SWEEP_JOB_TYPE } from "@/lib/db/queries/avatar-sweep-job";
 import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 
 /**
@@ -20,7 +20,6 @@ import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-c
  * It is deliberately slow. The resolver behind most remaining contacts allows on the order of 50
  * requests a day, so this is sized to trickle over weeks rather than to finish in one run (#435).
  */
-export const AVATAR_CACHE_SWEEP_JOB_TYPE = "maintenance:avatar-cache-sweep";
 export const AVATAR_CACHE_SWEEP_BATCH = 25;
 
 /**
@@ -166,30 +165,7 @@ export async function runAvatarCacheSweep(opts?: {
 /** Enqueue the next sweep when work remains and one is not already pending. */
 export function ensureAvatarCacheSweepJob(now = nowUnix(), runAt = now): boolean {
   const { backlogTotal } = planAvatarCacheSweep(1);
-  if (backlogTotal === 0) return false;
-
-  const existing = db
-    .select({ id: scheduledJobs.id })
-    .from(scheduledJobs)
-    .where(
-      and(
-        eq(scheduledJobs.jobType, AVATAR_CACHE_SWEEP_JOB_TYPE),
-        eq(scheduledJobs.status, "pending"),
-        eq(scheduledJobs.enabled, 1),
-      ),
-    )
-    .get();
-  if (existing) return false;
-
-  db.insert(scheduledJobs)
-    .values({
-      id: nanoid(),
-      jobType: AVATAR_CACHE_SWEEP_JOB_TYPE,
-      status: "pending",
-      runAt,
-      enabled: 1,
-      payload: JSON.stringify({}),
-    })
-    .run();
-  return true;
+  if (backlogTotal > 0) return scheduleAvatarCacheSweep(runAt);
+  const retryAt = nextRequestedAvatarRetry();
+  return retryAt !== null && scheduleAvatarCacheSweep(Math.max(now, retryAt));
 }
