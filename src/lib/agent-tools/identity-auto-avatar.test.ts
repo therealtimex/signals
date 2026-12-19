@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { createContact } from "@/lib/db/queries/contacts";
+import { planAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import { updateSignalsConfig } from "@/lib/settings/signals-config";
 import { resetCoreTables } from "@/test/db";
 
 beforeEach(() => resetCoreTables());
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  updateSignalsConfig({ unavatarCooldownUntil: undefined });
+});
 
 it("caches the Bluesky avatar when the identity upsert requests auto", async () => {
   const contact = createContact({ name: "Avatar Fixture" });
@@ -49,9 +55,11 @@ it.each(["http://cdn.bsky.app/test", "https://example.test/photo"])(
   "leaves an invalid Bluesky image for the sweep without fetching it (%s)", async avatar => {
     const fetch = vi.fn(async () => Response.json({ avatar }));
     vi.stubGlobal("fetch", fetch);
-    expect(await invokeAgentTool("create_contact", {
+    const result = await invokeAgentTool("create_contact", {
       name: "Fixture", platform: "bluesky", platformUserId: "fixture.test", avatarUrl: "auto",
-    })).toMatchObject({ avatarOutcome: "queued" });
+    }) as { id: string };
+    expect(result).toMatchObject({ avatarOutcome: "not_found" });
+    expect(planAvatarCacheSweep().contactIds).not.toContain(result.id);
     expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
@@ -77,5 +85,17 @@ it.each(["network", "timeout"])("keeps the identity and observes cooldown after 
   }
   expect(observed).toMatchObject({ identities: [expect.objectContaining({ platformUserId: "fixture" })] });
   expect(deadline).toHaveBeenCalledWith(10_000);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([429, 503])("shares the unavatar cooldown across contacts after HTTP %i", async status => {
+  const fetch = vi.fn(async () => new Response(null, { status }));
+  vi.stubGlobal("fetch", fetch);
+  for (const handle of ["firstuser", "seconduser"]) {
+    const result = await invokeAgentTool("create_contact", {
+      name: handle, platform: "x", platformHandle: handle, platformUserId: handle, avatarUrl: "auto",
+    });
+    expect(result).toMatchObject({ avatarOutcome: "queued" });
+  }
   expect(fetch).toHaveBeenCalledTimes(1);
 });
