@@ -46,10 +46,10 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     groups.length = 0;
   });
 
-  function stopStarted() {
+  function stopStarted(kill: typeof process.kill = process.kill) {
     for (const pid of groups) signalGroup({ pid }, "SIGKILL");
     killFixtureGroup();
-    for (const pid of started) if (running(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of started) if (running(pid)) kill(pid, "SIGKILL");
   }
 
   afterEach(() => {
@@ -120,6 +120,18 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     );
     return { parent, exited };
   }
+
+  it("treats a process that exits before cleanup as already stopped", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });
+    started.push(child.pid!);
+    const esrch = new Error("kill ESRCH") as NodeJS.ErrnoException;
+    esrch.code = "ESRCH";
+    const kill: typeof process.kill = () => {
+      throw esrch;
+    };
+
+    expect(() => stopStarted(kill)).not.toThrow();
+  });
 
   it("sends SIGKILL to the group when a member ignores SIGTERM past the timeout", async () => {
     const { wrapper, pidFile } = writeTree(true);
