@@ -434,6 +434,12 @@ it.each([
   expect(requests).toEqual(firstHasAvatar
     ? [blueskyProfile("first.test"), avatar("first")]
     : [blueskyProfile("first.test"), blueskyProfile("second.test"), avatar("second")]);
+  const rows = listIdentitiesByContact(contactId);
+  const owner = firstHasAvatar ? "first.test" : "second.test";
+  const other = firstHasAvatar ? "second.test" : "first.test";
+  expect(rows.find(identity => identity.platformUserId === owner)?.avatarUrl)
+    .toBe(avatar(firstHasAvatar ? "first" : "second"));
+  expect(rows.find(identity => identity.platformUserId === other)?.avatarUrl).toBeNull();
 });
 
 it.each([
