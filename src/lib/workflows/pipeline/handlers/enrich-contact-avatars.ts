@@ -38,15 +38,6 @@ function nowUnix(): number {
 }
 
 function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
-  if (readAvatarEnrich(contact.metadata).autoRequested) {
-    const outcome = await requestContactAvatar(contactId, ctx.fetchImpl);
-    if (outcome === "cached") return { contactId, status: "updated" };
-    const current = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
-    const throttledAt = readAvatarEnrich(current?.metadata ?? null).throttledAt;
-    const transient = throttledAt && nowUnix() - throttledAt < AVATAR_THROTTLE_COOLDOWN_SECONDS;
-    return { contactId, status: transient ? "failed" : "skipped", reason: outcome };
-  }
-
   if (identities.length === 0) return undefined;
   const explicit = identities.find((identity) => identity.isPrimary);
   if (explicit) return explicit;
@@ -440,6 +431,15 @@ async function enrichOneContact(
 
   if (hasAvatarPresent(contactId)) {
     return { contactId, status: "skipped", reason: "avatar_present" };
+  }
+
+  if (readAvatarEnrich(contact.metadata).autoRequested) {
+    const outcome = await requestContactAvatar(contactId, ctx.fetchImpl);
+    if (outcome === "cached") return { contactId, status: "updated" };
+    const current = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
+    const throttledAt = readAvatarEnrich(current?.metadata ?? null).throttledAt;
+    const transient = throttledAt && nowUnix() - throttledAt < AVATAR_THROTTLE_COOLDOWN_SECONDS;
+    return { contactId, status: transient ? "failed" : "skipped", reason: outcome };
   }
 
   if (identities.length === 0) {
