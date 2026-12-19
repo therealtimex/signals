@@ -155,7 +155,10 @@ export function nextRequestedAvatarRetry(contactId?: string): number | null {
     ...universeConditions(),
     contactId === undefined ? undefined : eq(contacts.id, contactId),
     not(hasAvatarMediaAttachment()),
-    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`,
+    or(
+      sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 1`,
+      and(hasActiveIdentity(), sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') = 'sweep'`),
+    ),
     sql`json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') IS NULL`,
     sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
   )).get();

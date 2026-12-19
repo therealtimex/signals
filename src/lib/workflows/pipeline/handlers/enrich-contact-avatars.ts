@@ -27,7 +27,8 @@ const GRAVATAR_PROBE_TIMEOUT_MS = 5_000;
 const AVATAR_PROBE_TIMEOUT_MS = 5_000;
 
 type AvatarEnrichMetadata = {
-  autoRequested?: boolean;
+  /** true runs the restricted resolver; "sweep" keeps a requested CDN image with the ordinary sweep. */
+  autoRequested?: true | "sweep";
   excludedLinkedInAssetIds?: string[];
   gravatarVerifiedAt?: number;
   gravatarMissAt?: number;
@@ -79,7 +80,7 @@ function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata {
     excludedLinkedInAssetIds: Array.isArray(record.excludedLinkedInAssetIds)
       ? record.excludedLinkedInAssetIds.filter((id): id is string => typeof id === "string")
       : undefined,
-    autoRequested: record.autoRequested === true || undefined,
+    autoRequested: record.autoRequested === "sweep" ? "sweep" : record.autoRequested === true || undefined,
     gravatarVerifiedAt:
       typeof record.gravatarVerifiedAt === "number" ? record.gravatarVerifiedAt : undefined,
     gravatarMissAt:
@@ -402,7 +403,7 @@ export function queueContactAvatar(contactId: string, afterResponse?: (work: () 
     if (deferred) {
       // A known platform image belongs to the ordinary sweep, even when a resolver is available.
       patchAvatarEnrichMetadata(contactId, {
-        autoRequested: undefined, exhaustedAt: undefined, gravatarVerifiedAt: undefined,
+        autoRequested: "sweep", exhaustedAt: undefined, gravatarVerifiedAt: undefined,
       });
       scheduleAvatarCacheSweep(Math.max(nowUnix(),
         (state.throttledAt ?? 0) + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1));
@@ -522,7 +523,8 @@ async function enrichOneContact(
     return { contactId, status: "skipped", reason: "avatar_present" };
   }
 
-  if (readAvatarEnrich(contact.metadata).autoRequested) {
+  const state = readAvatarEnrich(contact.metadata);
+  if (state.autoRequested === true) {
     const outcome = await requestContactAvatar(contactId, ctx.fetchImpl);
     if (outcome === "cached") return { contactId, status: "updated" };
     const current = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
@@ -538,10 +540,11 @@ async function enrichOneContact(
   const commit = await commitFirstWorkingCandidate(
     contactId,
     buildAvatarCandidates(contact.metadata, identities)
-      .filter(candidate => permittedByEvidence(candidate, readAvatarEnrich(contact.metadata))),
+      .filter(candidate => permittedByEvidence(candidate, state)),
     ctx.fetchImpl,
   );
   if (commit.status === "cached") {
+    if (state.autoRequested === "sweep") patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
     recalcContactEnrichment(contactId);
     return {
       contactId,
@@ -570,16 +573,17 @@ async function enrichOneContact(
   if (email) {
     const probe = await probeGravatar(email, ctx.fetchImpl);
     if (probe.status === "verified") {
-      patchAvatarEnrichMetadata(contactId, { gravatarVerifiedAt: nowUnix() });
+      patchAvatarEnrichMetadata(contactId, { autoRequested: undefined, gravatarVerifiedAt: nowUnix() });
       return { contactId, status: "verified", detail: { source: "gravatar" } };
     }
     if (probe.status === "failed") {
+      if (state.autoRequested === "sweep") patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix() });
       return { contactId, status: "failed", reason: probe.message, detail: { source: "gravatar" } };
     }
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
   }
 
-  patchAvatarEnrichMetadata(contactId, { exhaustedAt: nowUnix() });
+  patchAvatarEnrichMetadata(contactId, { autoRequested: undefined, exhaustedAt: nowUnix() });
   return { contactId, status: "skipped", reason: "no_source" };
 }
 
