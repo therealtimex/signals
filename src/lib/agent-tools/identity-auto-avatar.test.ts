@@ -1,4 +1,4 @@
-import { rmSync, utimesSync } from "node:fs";
+import { existsSync, rmSync, utimesSync } from "node:fs";
 import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
@@ -319,3 +319,23 @@ it.each(["create_contact", "upsert_contact_identity"] as const)(
     expect(description).not.toContain("after the response");
   },
 );
+
+it("does not start the resolver cooldown for a deadline spent on an earlier candidate", async () => {
+  const contactId = createContact({ name: "Deadline fixture" }).id;
+  const identity = { contactId, platform: "linkedin", platformUserId: "slowperson", platformHandle: "slowperson" };
+  await invokeAgentTool("upsert_contact_identity", identity);
+  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    requests.push(String(url));
+    if (init.signal?.aborted) throw init.signal.reason;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    return new Response(null, { status: 404 });
+  });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...identity, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await vi.waitFor(() => expect(listScheduledJobs({ enabled: true })).toHaveLength(1));
+  expect(requests).toEqual(["https://unavatar.io/linkedin/user:slowperson"]);
+  expect(existsSync(unavatarCooldownPath())).toBe(false);
+});
