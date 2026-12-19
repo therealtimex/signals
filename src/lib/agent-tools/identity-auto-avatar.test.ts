@@ -387,3 +387,46 @@ it.each([
   expect((await runAvatarCacheSweep({ fetchImpl: fetch })).cached).toBe(1);
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([avatarUrl]);
 });
+
+it("tries the primary Bluesky account's stored image before a secondary profile lookup", async () => {
+  const contactId = createContact({ name: "Primary image" }).id;
+  const primaryImage = "https://cdn.bsky.app/img/avatar/plain/primary.png";
+  const primary = { contactId, platform: "bluesky", platformUserId: "primary.test", platformHandle: "primary.test", isPrimary: true };
+  const secondary = { contactId, platform: "bluesky", platformUserId: "secondary.test", platformHandle: "secondary.test" };
+  await invokeAgentTool("upsert_contact_identity", { ...primary, avatarUrl: primaryImage });
+  await invokeAgentTool("upsert_contact_identity", secondary);
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (url === primaryImage) return new Response("image", { headers: { "content-type": "image/png" } });
+    if (url === blueskyProfile("secondary.test")) return new Response(null, { status: 503 });
+    throw new Error("Unexpected avatar destination");
+  });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...secondary, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await vi.waitFor(async () => expect(await invokeAgentTool("get_contact", { contactId }))
+    .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) }));
+  expect(requests).toEqual([primaryImage]);
+});
+
+it("tries every Bluesky account's stored image before any profile lookup", async () => {
+  const contactId = createContact({ name: "Two stored images" }).id;
+  const image = (actor: string) => `https://cdn.bsky.app/img/avatar/plain/${actor}.png`;
+  const first = { contactId, platform: "bluesky", platformUserId: "first.test", platformHandle: "first.test", isPrimary: true };
+  const second = { contactId, platform: "bluesky", platformUserId: "second.test", platformHandle: "second.test" };
+  await invokeAgentTool("upsert_contact_identity", { ...first, avatarUrl: image("first") });
+  await invokeAgentTool("upsert_contact_identity", { ...second, avatarUrl: image("second") });
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (url === image("first")) return new Response(null, { status: 404 });
+    if (url === image("second")) return new Response("image", { headers: { "content-type": "image/png" } });
+    if (url.startsWith("https://public.api.bsky.app/")) return Response.json({});
+    throw new Error("Unexpected avatar destination");
+  });
+  expect(await invokeAgentTool("upsert_contact_identity", { ...first, avatarUrl: "auto" }))
+    .toMatchObject({ avatarOutcome: "queued" });
+  await vi.waitFor(async () => expect(await invokeAgentTool("get_contact", { contactId }))
+    .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) }));
+  expect(requests).toEqual([image("first"), image("second")]);
+});
