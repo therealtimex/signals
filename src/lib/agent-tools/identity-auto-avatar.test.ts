@@ -1,4 +1,5 @@
 import { existsSync, rmSync, utimesSync } from "node:fs";
+import Database from "better-sqlite3";
 import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
@@ -6,13 +7,15 @@ import { listScheduledJobs, updateScheduledJob } from "@/lib/db/queries/schedule
 import { executeScheduledJob } from "@/lib/scheduler/runner";
 import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import { createContact } from "@/lib/db/queries/contacts";
-import { listIdentitiesByContact } from "@/lib/db/queries/identities";
+import * as identityQueries from "@/lib/db/queries/identities";
 import { AVATAR_CACHE_SWEEP_JOB_TYPE, planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { resetCoreTables } from "@/test/db";
 import { eq } from "drizzle-orm";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { contactChannels } from "@/lib/db/schema";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
+
+const { listIdentitiesByContact } = identityQueries;
 
 beforeEach(() => resetCoreTables());
 afterEach(() => {
@@ -110,6 +113,39 @@ it("does not store a source after the identity account changes while pending", a
   finish(new Response("image", { headers: { "content-type": "image/png" } }));
   await work;
   expect(listIdentitiesByContact(contactId)[0]?.avatarUrl).toBeNull();
+});
+
+it.each(["url", "account"] as const)("preserves a competing %s committed before the provenance write", async mode => {
+  const contactId = createContact({ name: "Competing provenance write" }).id;
+  vi.stubGlobal("fetch", async () => new Response("image", { headers: { "content-type": "image/png" } }));
+  let start!: () => Promise<void>;
+  expect(await invokeAgentTool("upsert_contact_identity", {
+    contactId, platform: "x", platformUserId: "fixture", platformHandle: "fixture", avatarUrl: "auto",
+  }, { afterResponse: work => { start = work; } })).toMatchObject({ avatarOutcome: "queued" });
+
+  const update = identityQueries.updateIdentity;
+  let changed = 0;
+  vi.spyOn(identityQueries, "updateIdentity").mockImplementationOnce(function (id, data) {
+    const other = new Database(sqlite.name);
+    try {
+      changed = other.prepare(mode === "url"
+        ? "UPDATE contact_identities SET avatar_url = 'https://pbs.twimg.com/manual.png' WHERE id = ?"
+        : "UPDATE contact_identities SET platform_handle = 'other' WHERE id = ?").run(id).changes;
+    } finally {
+      other.close();
+    }
+    return Reflect.apply(update, null, Array.from(arguments));
+  });
+
+  await start();
+  expect(changed).toBe(1);
+  const row = listIdentitiesByContact(contactId)[0];
+  if (mode === "url") {
+    expect(row?.avatarUrl).toBe("https://pbs.twimg.com/manual.png");
+  } else {
+    expect(row?.platformHandle).toBe("other");
+    expect(row?.avatarUrl).toBeNull();
+  }
 });
 
 it("caches a flat create_contact avatar with email alone", async () => {
