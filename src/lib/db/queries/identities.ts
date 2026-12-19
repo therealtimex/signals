@@ -1,4 +1,4 @@
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { assertPlatformAccountUnclaimed, PlatformAccountConflictError } from "@/lib/db/identity-claims";
@@ -65,35 +65,62 @@ export function createIdentity(data: Omit<NewContactIdentity, "id">): ContactIde
   return getIdentityById(id)!;
 }
 
+type IdentityWritePrecondition = {
+  platform: ContactIdentity["platform"];
+  platformUserId: string;
+  platformHandle: string | null;
+  blankAvatarUrl?: boolean;
+};
+
+type IdentityUpdateData = Partial<Omit<NewContactIdentity, "id">> & {
+  writePrecondition?: IdentityWritePrecondition;
+};
+
 export function updateIdentity(
   id: string,
-  data: Partial<Omit<NewContactIdentity, "id">>
+  data: IdentityUpdateData
 ): ContactIdentity | undefined {
   const existing = getIdentityById(id);
   if (!existing) return undefined;
 
-  const nextPlatform = data.platform ?? existing.platform;
-  const nextPlatformUserId = data.platformUserId ?? existing.platformUserId;
+  const { writePrecondition, ...writeData } = data;
+  const nextPlatform = writeData.platform ?? existing.platform;
+  const nextPlatformUserId = writeData.platformUserId ?? existing.platformUserId;
   guardContactIdentityClaim(nextPlatform, nextPlatformUserId);
 
   const lifted =
-    data.platformData !== undefined
-      ? liftIdentityStatsFromPlatformData(data.platformData, {
-          statsUpdatedAt: data.lastSyncedAt ?? existing.lastSyncedAt ?? undefined,
+    writeData.platformData !== undefined
+      ? liftIdentityStatsFromPlatformData(writeData.platformData, {
+          statsUpdatedAt: writeData.lastSyncedAt ?? existing.lastSyncedAt ?? undefined,
         })
       : {};
 
-  db.update(contactIdentities)
+  const conditions = [eq(contactIdentities.id, id)];
+  if (writePrecondition) {
+    conditions.push(
+      eq(contactIdentities.platform, writePrecondition.platform),
+      eq(contactIdentities.platformUserId, writePrecondition.platformUserId),
+      writePrecondition.platformHandle === null
+        ? isNull(contactIdentities.platformHandle)
+        : eq(contactIdentities.platformHandle, writePrecondition.platformHandle),
+    );
+    if (writePrecondition.blankAvatarUrl) {
+      conditions.push(sql`(${contactIdentities.avatarUrl} IS NULL OR trim(${contactIdentities.avatarUrl}) = '')`);
+    }
+  }
+
+  const changed = db.update(contactIdentities)
     .set({
-      ...data,
-      ...(data.platformHandle === undefined
+      ...writeData,
+      ...(writeData.platformHandle === undefined
         ? {}
-        : { platformHandle: normalizeHandleForWrite(nextPlatform, data.platformHandle) }),
+        : { platformHandle: normalizeHandleForWrite(nextPlatform, writeData.platformHandle) }),
       ...lifted,
       updatedAt: Math.floor(Date.now() / 1000),
     })
-    .where(eq(contactIdentities.id, id))
+    .where(and(...conditions))
     .run();
+  if (writePrecondition && changed.changes === 0) return undefined;
 
   return getIdentityById(id);
 }

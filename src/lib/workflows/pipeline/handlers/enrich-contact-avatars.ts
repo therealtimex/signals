@@ -299,7 +299,15 @@ function rememberAvatarSourceOnIdentity(identity: ContactIdentity | undefined, a
     current.platformHandle !== identity.platformHandle
   ) return;
   // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
-  updateIdentity(current.id, { avatarUrl });
+  updateIdentity(current.id, {
+    avatarUrl,
+    writePrecondition: {
+      platform: current.platform,
+      platformUserId: current.platformUserId,
+      platformHandle: current.platformHandle,
+      blankAvatarUrl: true,
+    },
+  });
 }
 
 /**

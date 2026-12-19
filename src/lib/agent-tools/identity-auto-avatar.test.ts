@@ -60,8 +60,7 @@ it("stores a discovered Bluesky avatar URL on the identity it came from", async 
     throw new Error("Unexpected avatar destination");
   });
   expect(await invokeAndFlush("upsert_contact_identity", {
-    contactId: contact.id, platform: "bluesky", platformUserId: "source.test",
-    platformHandle: "source.test", avatarUrl: "auto",
+    contactId: contact.id, platform: "bluesky", platformUserId: "source.test", avatarUrl: "auto",
   })).toMatchObject({ avatarOutcome: "queued" });
   await vi.waitFor(async () => expect(await invokeAgentTool("get_contact", { contactId: contact.id }))
     .toMatchObject({ resolvedAvatarUrl: expect.stringMatching(/^\/api\/media\//) }));
