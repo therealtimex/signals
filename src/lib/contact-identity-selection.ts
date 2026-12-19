@@ -6,7 +6,6 @@ export type GoalTacticIdentityEvidence = {
   lastSyncedAt?: number | null;
   statsUpdatedAt?: number | null;
   metricSnapshotAt?: number | null;
-  createdAt?: number | null;
 };
 
 export function goalTacticIdentityActivityAt(identity: GoalTacticIdentityEvidence): number {
@@ -17,17 +16,6 @@ export function goalTacticIdentityActivityAt(identity: GoalTacticIdentityEvidenc
   );
 }
 
-function createdAtOrder(identity: GoalTacticIdentityEvidence): number {
-  return identity.createdAt ?? Number.MAX_SAFE_INTEGER;
-}
-
-function compareCreatedAt(
-  a: GoalTacticIdentityEvidence,
-  b: GoalTacticIdentityEvidence,
-): number {
-  return createdAtOrder(a) - createdAtOrder(b);
-}
-
 function comparePreference(
   a: GoalTacticIdentityEvidence,
   b: GoalTacticIdentityEvidence,
@@ -35,20 +23,22 @@ function comparePreference(
   const aPrimary = Boolean(a.isPrimary);
   const bPrimary = Boolean(b.isPrimary);
   if (aPrimary !== bPrimary) return aPrimary ? -1 : 1;
-  const activity = goalTacticIdentityActivityAt(b) - goalTacticIdentityActivityAt(a);
-  if (activity !== 0) return activity;
-  return compareCreatedAt(a, b);
+  return goalTacticIdentityActivityAt(b) - goalTacticIdentityActivityAt(a);
 }
 
 function preferredIdentity<T extends GoalTacticIdentityEvidence>(identities: readonly T[]): T | undefined {
+  // Array.prototype.sort is stable, so rows tied on primary and activity keep input order — and
+  // both readers pass identities in insertion order. A createdAt comparison must not reorder them:
+  // base dispatch used the first row regardless of timestamps, and the compatibility fallback
+  // exists to preserve exactly that behavior.
   return [...identities].sort(comparePreference)[0];
 }
 
-/** The first imported identity, with input order breaking missing or equal timestamps. */
+/** The first imported identity: the first row of the input, which both readers return in insertion order. */
 export function firstImportedGoalTacticIdentity<T extends GoalTacticIdentityEvidence>(
   identities: readonly T[],
 ): T | undefined {
-  return [...identities].sort(compareCreatedAt)[0];
+  return identities[0];
 }
 
 /**
