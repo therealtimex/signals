@@ -67,6 +67,7 @@ export type LinkedInProfileObservation = {
   affiliationLine: string;
   experiencePreview: LinkedInExperiencePreview | null;
   unavailable?: boolean;
+  wrongOwner?: boolean;
   avatarUrl?: string | null;
   sessionViewerAvatarUrl?: string | null;
 };
@@ -281,18 +282,30 @@ function stripPostNominalCredentials(value: string): string {
   }
 }
 
-function normalizeAttestedPersonName(value: string): string {
-  return foldLatinLetters(stripPostNominalCredentials(stripParentheticalNameParts(value)))
+function normalizeExactPersonName(value: string): string {
+  return foldLatinLetters(value)
     .replace(/\p{M}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
 }
 
+function normalizeAttestedPersonName(value: string): string {
+  return normalizeExactPersonName(stripPostNominalCredentials(stripParentheticalNameParts(value)));
+}
+
 function attestedPersonNamesMatch(proposedName: string, observedName: string): boolean {
+  // Exact path first, before any lossy transformation: identical normalized
+  // names match even when they are a mononym, a single-script CJK name or an
+  // exact-cased short surname such as "Alex DO".
+  const proposedExact = normalizeExactPersonName(proposedName);
+  const observedExact = normalizeExactPersonName(observedName);
+  if (proposedExact && observedExact && proposedExact === observedExact) return true;
   const proposed = normalizeAttestedPersonName(proposedName);
   const observed = normalizeAttestedPersonName(observedName);
   if (!proposed || !observed) return false;
+  // The safety floor applies only to the lossy path: stripping credentials or
+  // parentheticals must never reduce the comparison to a shared first name.
   if (proposed.split(" ").length < 2 || observed.split(" ").length < 2) return false;
   return proposed === observed;
 }
@@ -934,7 +947,8 @@ async function observeLinkedInProfileOnPage(
   page: Page,
   proposedProfileUrl: string,
   expectedHandle: string,
-  options: { navigateHome: boolean; probeCurrentPage: boolean },
+  options: { navigateHome: boolean },
+  state: { identityConfirmed: boolean },
 ): Promise<LinkedInProfileObservation> {
   if (options.navigateHome) {
     await page.goto(getPlatformHomeUrl("linkedin"), {
@@ -942,53 +956,62 @@ async function observeLinkedInProfileOnPage(
       timeout: 30_000,
     });
   }
-  const expectedIdentity = normalizePlatformTargetIdentity("linkedin", expectedHandle);
-  const authenticatedAsExpected = (
-    liveIdentity: Awaited<ReturnType<typeof probeAuthenticatedPlatformIdentity>>,
-  ): boolean => {
+  if (!state.identityConfirmed) {
+    // Verify the session owner before any candidate navigation. The probe may
+    // resolve the handle through the account-owned /in/me/ redirect; that
+    // lands on the owner's own profile, never the candidate's.
+    const liveIdentity = await probeAuthenticatedPlatformIdentity("linkedin", page, 8_000);
+    const expectedIdentity = normalizePlatformTargetIdentity("linkedin", expectedHandle);
     const observedIdentity = normalizePlatformTargetIdentity(
       "linkedin",
       liveIdentity.detectedHandle,
     );
-    return Boolean(
+    const authenticated = Boolean(
       liveIdentity.loggedIn &&
       expectedIdentity.handleNormalized &&
       expectedIdentity.handleNormalized === observedIdentity.handleNormalized,
     );
+    if (authenticated) {
+      state.identityConfirmed = true;
+    } else {
+      // A logged-in probe whose normalized handle positively differs is a
+      // confirmed wrong owner: durable for this session, so it must fail
+      // closed without a retry and without ever visiting the candidate. A
+      // logged-out or otherwise inconclusive probe is the retryable session
+      // hiccup instead.
+      const wrongOwner = Boolean(
+        liveIdentity.loggedIn &&
+        expectedIdentity.handleNormalized &&
+        observedIdentity.handleNormalized &&
+        expectedIdentity.handleNormalized !== observedIdentity.handleNormalized,
+      );
+      return {
+        finalUrl: page.url(),
+        authenticated: false,
+        wrongOwner,
+        visibleName: "",
+        headline: "",
+        topCardText: "",
+        affiliationLine: "",
+        experiencePreview: null,
+        avatarUrl: null,
+        sessionViewerAvatarUrl: null,
+      };
+    }
+  }
+  const onProposedProfile = (): boolean => {
+    const current = canonicalLinkedInProfile(page.url());
+    const proposed = canonicalLinkedInProfile(proposedProfileUrl);
+    return Boolean(
+      current && proposed &&
+      current.platformUserId.toLocaleLowerCase("en-US") === proposed.platformUserId.toLocaleLowerCase("en-US"),
+    );
   };
-  let alreadyOnProposedProfile = false;
-  const probeIdentity = async (): Promise<boolean> => {
-    const urlBeforeProbe = page.url();
-    const identity = await probeAuthenticatedPlatformIdentity("linkedin", page, 8_000);
-    if (page.url() !== urlBeforeProbe) alreadyOnProposedProfile = false;
-    return authenticatedAsExpected(identity);
-  };
-  let authenticated = false;
-  if (options.probeCurrentPage) {
-    authenticated = await probeIdentity();
-  }
-  if (!authenticated && !options.navigateHome) {
-    await page.goto(proposedProfileUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: 30_000,
-    });
-    alreadyOnProposedProfile = true;
-    authenticated = await probeIdentity();
-  }
-  if (!authenticated) {
-    return {
-      finalUrl: page.url(),
-      authenticated: false,
-      visibleName: "",
-      headline: "",
-      topCardText: "",
-      affiliationLine: "",
-      experiencePreview: null,
-      avatarUrl: null,
-      sessionViewerAvatarUrl: null,
-    };
-  }
-  if (!alreadyOnProposedProfile) {
+  // Once the owner is confirmed on this page it stays confirmed for the one
+  // bounded retry: a retry reuses an in-place candidate visit instead of
+  // probing again, so the candidate is never visited twice and the retry adds
+  // no destination at all when the page is already there.
+  if (!onProposedProfile()) {
     await page.goto(proposedProfileUrl, {
       waitUntil: "domcontentloaded",
       timeout: 30_000,
@@ -997,7 +1020,7 @@ async function observeLinkedInProfileOnPage(
   const extracted = await readLinkedInProfileDomWithBoundedPolling(page);
   return {
     finalUrl: page.url(),
-    authenticated,
+    authenticated: true,
     ...extracted,
   };
 }
@@ -1017,7 +1040,10 @@ function validateObservation(input: {
     throw new SnowballIdentityEvidenceError(
       "profile_not_authenticated",
       "LinkedIn identity attestation requires an authenticated profile page, not a login, checkpoint, or auth-wall page.",
-      { finalUrl: observation.finalUrl },
+      {
+        finalUrl: observation.finalUrl,
+        ...(observation.wrongOwner ? { ownerMismatch: true } : {}),
+      },
     );
   }
   if (!identity) {
@@ -1114,7 +1140,9 @@ const TRANSIENT_LINKEDIN_ATTESTATION_ERROR =
 
 function isRetryableLinkedInAttestationError(error: unknown): boolean {
   if (error instanceof SnowballIdentityEvidenceError) {
-    if (error.reason === "profile_not_authenticated") return true;
+    if (error.reason === "profile_not_authenticated") {
+      return error.details?.ownerMismatch !== true;
+    }
     return error.reason === "browser_target_unavailable" &&
       error.details?.code !== "SESSION_LEASE_HELD";
   }
@@ -1173,10 +1201,10 @@ export async function attestSnowballLinkedInIdentity(
   const attestationHandle = () =>
     renewedTarget.verifiedHandle ?? renewedTarget.expectedHandle ?? expectedHandle;
 
+  const observeState = { identityConfirmed: false };
   const runAttempt = async (
     page: Page | null,
     navigateHome: boolean,
-    probeCurrentPage = true,
   ): Promise<SnowballLinkedInAttestationResult> => {
     const observation = options.observe
       ? await options.observe(
@@ -1188,7 +1216,8 @@ export async function attestSnowballLinkedInIdentity(
           page!,
           input.profileUrl,
           attestationHandle(),
-          { navigateHome, probeCurrentPage },
+          { navigateHome },
+          observeState,
         );
     const { identity, matchedSignals } = validateObservation({
       candidateName: input.candidateName,
@@ -1302,12 +1331,7 @@ export async function attestSnowballLinkedInIdentity(
       } else {
         await settleLinkedInPageForRetry(page);
       }
-      return runAttempt(
-        page,
-        false,
-        !(error instanceof SnowballIdentityEvidenceError &&
-          error.reason === "profile_not_authenticated"),
-      );
+      return runAttempt(page, false);
     }
   };
 
