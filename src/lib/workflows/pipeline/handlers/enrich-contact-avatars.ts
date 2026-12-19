@@ -289,6 +289,13 @@ type AvatarCommit =
   | { status: "none" }
   | { status: "transient"; message: string };
 
+function rememberAvatarSourceOnIdentity(identity: ContactIdentity | undefined, avatarUrl: string): void {
+  if (identity && !identity.avatarUrl?.trim()) {
+    // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
+    updateIdentity(identity.id, { avatarUrl });
+  }
+}
+
 /**
  * One network round trip per candidate: the download *is* the probe. Probing and then fetching
  * would spend two of a ~50/day allowance to land one avatar.
@@ -303,10 +310,7 @@ async function commitFirstWorkingCandidate(
   for (const candidate of candidates) {
     const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, withUnavatarCooldown(fetchImpl));
     if (result.status === "cached") {
-      if (candidate.identity && !candidate.identity.avatarUrl?.trim()) {
-        // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
-        updateIdentity(candidate.identity.id, { avatarUrl: candidate.avatarUrl });
-      }
+      rememberAvatarSourceOnIdentity(candidate.identity, candidate.avatarUrl);
       return { status: "cached", candidate, mediaAssetId: result.mediaAssetId };
     }
     if (result.status === "transient") {
@@ -487,7 +491,9 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
         break;
       }
       let avatarUrl: string;
+      let identity: ContactIdentity | undefined;
       if ("lookup" in step) {
+        identity = step.lookup;
         const actor = (step.lookup.platformHandle || step.lookup.platformUserId).replace(/^@/, "");
         const profile = await boundedFetch(
           "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(actor),
@@ -501,12 +507,14 @@ async function attemptContactAvatar(contactId: string, fetchImpl: typeof fetch):
         if (typeof avatar !== "string" || !allowedAutoUrl(avatar, "cdn.bsky.app")) continue;
         avatarUrl = avatar;
       } else {
+        identity = step.identity;
         avatarUrl = step.avatarUrl;
       }
       if (tried.has(avatarUrl)) continue;
       tried.add(avatarUrl);
       const result = await cacheAvatarFromUrl(contactId, avatarUrl, withUnavatarCooldown(boundedFetch));
       if (result.status === "cached") {
+        rememberAvatarSourceOnIdentity(identity, avatarUrl);
         patchAvatarEnrichMetadata(contactId, { autoRequested: undefined });
         recalcContactEnrichment(contactId);
         return "cached";
