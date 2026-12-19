@@ -88,6 +88,30 @@ it("keeps an avatar URL written while the auto lookup is pending", async () => {
   expect(listIdentitiesByContact(contactId)[0]?.avatarUrl).toBe(manual);
 });
 
+it("does not store a source after the identity account changes while pending", async () => {
+  const contactId = createContact({ name: "Changed account fixture" }).id;
+  const identity = { contactId, platform: "x", platformUserId: "fixture", platformHandle: "fixture" };
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const fetch = vi.fn(() => pending);
+  vi.stubGlobal("fetch", fetch);
+  let start!: () => Promise<void>;
+  expect(await invokeAgentTool("upsert_contact_identity",
+    { ...identity, avatarUrl: "auto" },
+    { afterResponse: work => { start = work; } },
+  )).toMatchObject({ avatarOutcome: "queued" });
+  const work = start();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const stored = listIdentitiesByContact(contactId)[0]!;
+  await invokeAgentTool("upsert_contact_identity", {
+    id: stored.id, contactId, platform: "x",
+    platformUserId: "newaccount", platformHandle: "newaccount",
+  });
+  finish(new Response("image", { headers: { "content-type": "image/png" } }));
+  await work;
+  expect(listIdentitiesByContact(contactId)[0]?.avatarUrl).toBeNull();
+});
+
 it("caches a flat create_contact avatar with email alone", async () => {
   const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/png" } }));
   vi.stubGlobal("fetch", fetch);
