@@ -5,22 +5,10 @@ import {
   probeAuthenticatedPlatformIdentity,
   withPlatformBrowserPage,
 } from "@/lib/platforms/browser-connection";
-import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import {
-  ensureBrowserConnection,
-  registerPlatformTarget,
-} from "@/lib/db/queries/platform-targets";
-import { acquireSessionLease } from "@/lib/leases/session-lease";
 import { resetCoreTables } from "@/test/db";
-import { buildNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
+import { createSnowballIdentityEvidenceRun } from "@/test/snowball-identity-evidence-run";
 import {
-  SNOWBALL_BROWSER_TARGET_CONFIG_KEY,
-} from "@/lib/workflows/network-snowball-target";
-import {
-  SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY,
   attestSnowballLinkedInIdentity,
-  mintSnowballIdentityScopeToken,
 } from "@/lib/workflows/snowball-identity-evidence";
 
 vi.mock("@/lib/platforms/browser-connection", async (importOriginal) => {
@@ -34,62 +22,6 @@ vi.mock("@/lib/platforms/browser-connection", async (importOriginal) => {
 
 const HOME = getPlatformHomeUrl("linkedin");
 const PROFILE = "https://www.linkedin.com/in/guessed-jane/";
-const OWNER_HANDLE = "/in/session-owner";
-
-function createPageBoundSnowballRun() {
-  const template = createTemplate({
-    name: "Network Snowball",
-    templateType: "prospecting",
-    status: "active",
-    config: JSON.stringify(buildNetworkSnowballTemplateConfig()),
-  });
-  const created = createWorkflowRun({
-    templateId: template.id,
-    workflowType: "search",
-    status: "running",
-    trigger: "template",
-    startedAt: 1_800_000_000,
-    config: JSON.stringify(buildNetworkSnowballTemplateConfig()),
-  });
-  const sessionName = "signals-publish-page-bound-test";
-  const connection = ensureBrowserConnection({ sessionName });
-  const target = registerPlatformTarget({
-    connectionId: connection.id,
-    platform: "linkedin",
-    kind: "profile",
-    name: OWNER_HANDLE,
-    handle: OWNER_HANDLE,
-    capabilities: ["browse", "publish"],
-    source: "test",
-  });
-  const lease = acquireSessionLease(connection.id, {
-    holder: `network-snowball:${created.id}`,
-    targetId: target.id,
-    intent: "browse",
-    ttlSeconds: 1_800,
-  });
-  const scope = mintSnowballIdentityScopeToken(created.id);
-  updateWorkflowRun(created.id, {
-    config: JSON.stringify({
-      ...buildNetworkSnowballTemplateConfig(),
-      [SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY]: scope.tokenHash,
-      [SNOWBALL_BROWSER_TARGET_CONFIG_KEY]: {
-        targetId: target.id,
-        platform: "linkedin",
-        source: "session",
-        sessionName,
-        startUrl: `https://www.linkedin.com${OWNER_HANDLE}`,
-        expectedHandle: OWNER_HANDLE,
-        verifiedHandle: OWNER_HANDLE,
-        leaseId: lease.leaseId,
-        leaseExpiresAt: lease.expiresAt,
-        preparedAt: Math.floor(Date.now() / 1_000),
-      },
-    }),
-  });
-  return { run: getWorkflowRun(created.id)!, scopeToken: scope.token };
-}
-
 type RecordedPage = {
   page: Page;
   calls: string[];
@@ -140,6 +72,13 @@ function usableExtraction() {
   };
 }
 
+function mockConfirmedOwner(ownerHandle: string) {
+  vi.mocked(probeAuthenticatedPlatformIdentity).mockResolvedValue({
+    loggedIn: true,
+    detectedHandle: ownerHandle,
+  });
+}
+
 function inputFor(scopeToken: string) {
   return {
     snowballScopeToken: scopeToken,
@@ -153,15 +92,13 @@ function inputFor(scopeToken: string) {
 describe("Snowball LinkedIn attestation page-bound retry", () => {
   beforeEach(() => {
     resetCoreTables();
-    vi.mocked(probeAuthenticatedPlatformIdentity).mockReset().mockResolvedValue({
-      loggedIn: true,
-      detectedHandle: OWNER_HANDLE,
-    });
+    vi.mocked(probeAuthenticatedPlatformIdentity).mockReset();
     vi.mocked(withPlatformBrowserPage).mockReset();
   });
 
   it("keeps one Page across a navigation-race retry and does not revisit home", async () => {
-    const { run, scopeToken } = createPageBoundSnowballRun();
+    const { run, scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
+    mockConfirmedOwner(ownerHandle);
     let evaluations = 0;
     const evaluate = async () => {
       evaluations += 1;
@@ -193,7 +130,7 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
   });
 
   it("retries an authentication hiccup on the same tab without revisiting home", async () => {
-    const { run, scopeToken } = createPageBoundSnowballRun();
+    const { run, scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
     const first = recordingPage("page1", usableExtraction);
     vi.mocked(withPlatformBrowserPage).mockImplementation((async (
       _platform: string,
@@ -207,7 +144,7 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
       probeUrls.push(page.url());
       return probes === 1
         ? { loggedIn: false, detectedHandle: null }
-        : { loggedIn: true, detectedHandle: OWNER_HANDLE };
+        : { loggedIn: true, detectedHandle: ownerHandle };
     });
 
     await expect(attestSnowballLinkedInIdentity(
@@ -222,7 +159,7 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
   });
 
   it("fails closed on a confirmed different owner without visiting the candidate", async () => {
-    const { scopeToken } = createPageBoundSnowballRun();
+    const { scopeToken } = createSnowballIdentityEvidenceRun();
     const first = recordingPage("page1", usableExtraction);
     vi.mocked(withPlatformBrowserPage).mockImplementation((async (
       _platform: string,
@@ -244,7 +181,7 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
   });
 
   it("visits the candidate once when the probe self-redirects before a retry", async () => {
-    const { run, scopeToken } = createPageBoundSnowballRun();
+    const { run, scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
     let evaluations = 0;
     const evaluate = async () => {
       evaluations += 1;
@@ -261,8 +198,8 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     ) => callback(first.page)) as never);
     vi.mocked(probeAuthenticatedPlatformIdentity).mockImplementation(async (_platform, page) => {
       await page.goto("https://www.linkedin.com/in/me/");
-      await page.goto(`https://www.linkedin.com${OWNER_HANDLE}/`);
-      return { loggedIn: true, detectedHandle: OWNER_HANDLE };
+      await page.goto(`https://www.linkedin.com${ownerHandle}/`);
+      return { loggedIn: true, detectedHandle: ownerHandle };
     });
 
     await expect(attestSnowballLinkedInIdentity(
@@ -273,14 +210,15 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     expect(first.gotoUrls).toEqual([
       HOME,
       "https://www.linkedin.com/in/me/",
-      `https://www.linkedin.com${OWNER_HANDLE}/`,
+      `https://www.linkedin.com${ownerHandle}/`,
       PROFILE,
     ]);
     expect(probeAuthenticatedPlatformIdentity).toHaveBeenCalledTimes(1);
   });
 
   it("stops polling at the 54-extraction bound when no usable top card appears", async () => {
-    const { scopeToken } = createPageBoundSnowballRun();
+    const { scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
+    mockConfirmedOwner(ownerHandle);
     let evaluations = 0;
     const first = recordingPage("page1", () => {
       evaluations += 1;
@@ -309,7 +247,8 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
   });
 
   it("polls boundedly for a delayed usable top card instead of stopping after fixed reads", async () => {
-    const { run, scopeToken } = createPageBoundSnowballRun();
+    const { run, scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
+    mockConfirmedOwner(ownerHandle);
     let evaluations = 0;
     const first = recordingPage("page1", () => {
       evaluations += 1;

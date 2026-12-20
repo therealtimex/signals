@@ -10,6 +10,7 @@ import {
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
+import { createSnowballIdentityEvidenceRun as createSnowballRun } from "@/test/snowball-identity-evidence-run";
 import {
   SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY,
   SNOWBALL_IDENTITY_PLATFORM_DATA_KEY,
@@ -18,13 +19,8 @@ import {
   auditSnowballLinkedInIdentityEvidence,
   attestSnowballLinkedInIdentity,
   claimSnowballLinkedInEvidence,
-  mintSnowballIdentityScopeToken,
 } from "@/lib/workflows/snowball-identity-evidence";
 import { buildNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
-import {
-  ensureBrowserConnection,
-  registerPlatformTarget,
-} from "@/lib/db/queries/platform-targets";
 import {
   acquireSessionLease,
   getSessionLease,
@@ -36,69 +32,6 @@ import {
   recordSnowballCandidateFailure,
 } from "@/lib/workflows/snowball-candidates";
 
-function createSnowballRun() {
-  const template = createTemplate({
-    name: "Network Snowball",
-    templateType: "prospecting",
-    status: "active",
-    config: JSON.stringify(buildNetworkSnowballTemplateConfig()),
-  });
-  const run = createWorkflowRun({
-    templateId: template.id,
-    workflowType: "search",
-    status: "running",
-    trigger: "template",
-    startedAt: 1_800_000_000,
-    config: JSON.stringify(buildNetworkSnowballTemplateConfig()),
-  });
-  const sessionName = `signals-publish-${run.id}`;
-  const ownerHandle = `/in/session-owner-${run.id}`;
-  const connection = ensureBrowserConnection({ sessionName });
-  const target = registerPlatformTarget({
-    connectionId: connection.id,
-    platform: "linkedin",
-    kind: "profile",
-    name: ownerHandle,
-    handle: ownerHandle,
-    capabilities: ["browse", "publish"],
-    source: "test",
-  });
-  const lease = acquireSessionLease(connection.id, {
-    holder: `network-snowball:${run.id}`,
-    targetId: target.id,
-    intent: "browse",
-    ttlSeconds: 1_800,
-  });
-  const scope = mintSnowballIdentityScopeToken(run.id);
-  updateWorkflowRun(run.id, {
-    config: JSON.stringify({
-      ...buildNetworkSnowballTemplateConfig(),
-      [SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY]: scope.tokenHash,
-      [SNOWBALL_BROWSER_TARGET_CONFIG_KEY]: {
-        targetId: target.id,
-        platform: "linkedin",
-        source: "session",
-        sessionName,
-        startUrl: `https://www.linkedin.com${ownerHandle}`,
-        expectedHandle: ownerHandle,
-        verifiedHandle: ownerHandle,
-        leaseId: lease.leaseId,
-        leaseExpiresAt: lease.expiresAt,
-        preparedAt: Math.floor(Date.now() / 1_000),
-      },
-    }),
-  });
-  return {
-    template,
-    run: getWorkflowRun(run.id)!,
-    scopeToken: scope.token,
-    sessionName,
-    connection,
-    target,
-    lease,
-  };
-}
-
 const VIEWER_NAV_THUMB =
   "https://media.licdn.com/dms/image/v2/C5103AQHThgCA9BePxw/profile-displayphoto-shrink_100_100/0/1";
 const VIEWER_TOP_CARD =
@@ -109,6 +42,7 @@ const JANE_TOP_CARD =
 function observe(overrides: Partial<{
   finalUrl: string;
   authenticated: boolean;
+  wrongOwner: boolean;
   visibleName: string;
   headline: string;
   topCardText: string;
@@ -376,20 +310,18 @@ describe("Snowball LinkedIn identity evidence", () => {
     })).rejects.toMatchObject({ reason: "profile_not_authenticated" });
   });
 
-  it("accepts common post-nominal credentials", async () => {
+  it.each([
+    ["Bryan Downie", "Bryan Downie, Ph.D."],
+    ["Cathryn Lavery", "Cathryn Lavery, PhD"],
+    ["Jane Doe", "Jane Doe, MBA, CFA"],
+    ["Jane Doe", "Jane Doe PE"],
+  ])("accepts post-nominal credential pair %s as %s", async (candidateName, visibleName) => {
     const { run, scopeToken } = createSnowballRun();
 
-    for (const [candidateName, visibleName] of [
-      ["Bryan Downie", "Bryan Downie, Ph.D."],
-      ["Cathryn Lavery", "Cathryn Lavery, PhD"],
-      ["Jane Doe", "Jane Doe, MBA, CFA"],
-      ["Jane Doe", "Jane Doe PE"],
-    ]) {
-      await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
-        workflowRunId: run.id,
-        displayName: visibleName,
-      });
-    }
+    await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: visibleName,
+    });
   });
 
   it.each([
@@ -415,22 +347,18 @@ describe("Snowball LinkedIn identity evidence", () => {
     })).rejects.toMatchObject({ reason: "profile_name_mismatch" });
   });
 
-  it("accepts parenthetical nicknames and alternate names", async () => {
+  it.each([
+    ["Alexandra Burbey", "Alexandra (Lexi) Burbey"],
+    ["Chris Liu", "Chris (Xiaochen) Liu"],
+    ["Gustaf von Segebaden", "Gustaf (fd Hedborg) von Segebaden"],
+    ["Dinh Van An", "Đinh Văn An"],
+  ])("accepts equivalent name pair %s as %s", async (candidateName, visibleName) => {
     const { run, scopeToken } = createSnowballRun();
 
-    for (const [candidateName, visibleName] of [
-      ["Alexandra Burbey", "Alexandra (Lexi) Burbey"],
-      ["Chris Liu", "Chris (Xiaochen) Liu"],
-      ["Gustaf von Segebaden", "Gustaf (fd Hedborg) von Segebaden"],
-    ]) {
-      await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
-        workflowRunId: run.id,
-        displayName: visibleName,
-      });
-    }
-    await expect(attestCandidate(scopeToken, "Dinh Van An", {
-      visibleName: "Đinh Văn An",
-    })).resolves.toMatchObject({ workflowRunId: run.id });
+    await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: visibleName,
+    });
   });
 
   it("quarantines distinct short surnames without recording evidence", async () => {
@@ -645,6 +573,33 @@ describe("Snowball LinkedIn identity evidence", () => {
       },
       { observe: observer, now: () => 1_800_000_100 },
     )).rejects.toMatchObject({ reason: "profile_name_mismatch" });
+    expect(observer).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a confirmed account-owner mismatch", async () => {
+    const { scopeToken } = createSnowballRun();
+    const observer = vi.fn(observe({
+      authenticated: false,
+      wrongOwner: true,
+      visibleName: "",
+      headline: "",
+      topCardText: "",
+      affiliationLine: "",
+    }));
+
+    await expect(attestSnowballLinkedInIdentity(
+      {
+        snowballScopeToken: scopeToken,
+        candidateName: "Jane Doe",
+        candidateCompany: "Acme Inc.",
+        candidateTitle: "Founder",
+        profileUrl: "https://www.linkedin.com/in/guessed-jane/",
+      },
+      { observe: observer, now: () => 1_800_000_100 },
+    )).rejects.toMatchObject({
+      reason: "profile_not_authenticated",
+      details: expect.objectContaining({ ownerMismatch: true }),
+    });
     expect(observer).toHaveBeenCalledTimes(1);
   });
 
