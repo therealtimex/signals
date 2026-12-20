@@ -498,6 +498,20 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
+  it("719 action before name", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a role="button" href="/in/jane-doe/">Book an appointment</a><a href="/in/jane-doe/"><h2>Jane Doe</h2></a><p>Engineer</p><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+    });
+
+    browserWindow.close();
+  });
+
   it("does not treat Contact info or activity chrome as the profile name", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
@@ -515,6 +529,149 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     expect(extractLinkedInProfileDomObservation()).toMatchObject({
       visibleName: "",
       unavailable: false,
+    });
+
+    browserWindow.close();
+  });
+
+  it.each([
+    {
+      label: "Get advice from me",
+      href: "https://www.linkedin.com/in/jane-doe/",
+    },
+    {
+      label: "Show all",
+      href: "https://www.linkedin.com/in/jane-doe/details/experience/",
+    },
+    {
+      label: "Citi + 12 more",
+      href: "https://www.linkedin.com/in/jane-doe/details/experience/",
+    },
+  ])("does not treat LinkedIn UI text as the profile name: $label", ({ label, href }) => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section data-view-name="profile-card">
+            <a href="${href}"><span>${label}</span></a>
+            <h1 class="text-heading-xlarge">Jane Doe</h1>
+            <div class="text-body-medium break-words">Managing Director, Citi Ventures</div>
+            <p>Citi Ventures · Stanford University</p>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Managing Director, Citi Ventures",
+    });
+
+    browserWindow.close();
+  });
+
+  it("does not read a leaf name from activity chrome", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a href="https://www.linkedin.com/in/jane-doe/">
+              <strong>Jane Doe</strong> reposted this
+            </a>
+            <h2>Activity</h2>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "",
+      unavailable: false,
+    });
+
+    browserWindow.close();
+  });
+
+  it("reads the leaf profile name when CTA copy shares the current-profile link", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a href="https://www.linkedin.com/in/jane-doe/">
+              <span>Get advice from me</span>
+              <span>Jane Doe</span>
+            </a>
+            <p>Founder &amp; CEO at Acme, Inc.</p>
+            <p>Acme, Inc. · Example University</p>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Founder & CEO at Acme, Inc.",
+    });
+
+    browserWindow.close();
+  });
+
+  it.each(["He/Him", "She/Her", "They/Them", "they/them/theirs"])(
+    "does not treat pronouns as the headline: %s",
+    (pronouns) => {
+      const browserWindow = renderLinkedInProfile(
+        "https://www.linkedin.com/in/jane-doe/",
+        `
+          <main>
+            <section>
+              <a href="https://www.linkedin.com/in/jane-doe/"
+                 componentkey="ProfileVerificationTriggerRef-jane-doe">
+                <h2>Jane Doe</h2>
+              </a>
+              <p>${pronouns}</p>
+              <p>Founder &amp; CEO at Acme, Inc.</p>
+              <p>Acme, Inc. · Example University</p>
+            </section>
+          </main>
+        `,
+      );
+
+      expect(extractLinkedInProfileDomObservation()).toMatchObject({
+        visibleName: "Jane Doe",
+        headline: "Founder & CEO at Acme, Inc.",
+        affiliationLine: "Acme, Inc. · Example University",
+      });
+
+      browserWindow.close();
+    },
+  );
+
+  it("719 profile name heading outranks a plain current-profile link", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a href="/in/jane-doe/">Open profile</a><h1>Jane Doe</h1><div class="text-body-medium break-words">Engineer</div><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 pronoun variant She/They does not become the headline", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section><a href="/in/jane-doe/"><h2>Jane Doe</h2></a><p>She/They</p><p>Engineer</p><p>Acme</p></section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Engineer",
+      affiliationLine: "Acme",
     });
 
     browserWindow.close();
