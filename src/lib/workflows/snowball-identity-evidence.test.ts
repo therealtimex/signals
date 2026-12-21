@@ -361,6 +361,30 @@ describe("Snowball LinkedIn identity evidence", () => {
     });
   });
 
+  it.each([
+    ["Matt Shumer", "Matt Shumer • 2nd"],
+    ["Zane Chee", "Zane Chee • 3rd+"],
+    ["Julien Brissonneau", "Julien Brissonneau · 2nd"],
+  ])("accepts LinkedIn degree suffix pair %s as %s", async (candidateName, visibleName) => {
+    const { run, scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, candidateName, { visibleName })).resolves.toMatchObject({
+      workflowRunId: run.id,
+      displayName: visibleName,
+    });
+  });
+
+  it.each([
+    ["Matt Shumer", "Matt Jones • 2nd"],
+    ["Zane Chee", "Zane Chen • 3rd+"],
+  ])("still rejects a different person behind a LinkedIn degree suffix: %s as %s", async (candidateName, visibleName) => {
+    const { scopeToken } = createSnowballRun();
+
+    await expect(attestCandidate(scopeToken, candidateName, { visibleName })).rejects.toMatchObject({
+      reason: "profile_name_mismatch",
+    });
+  });
+
   it("quarantines distinct short surnames without recording evidence", async () => {
     const { run, scopeToken } = createSnowballRun();
     const observer = vi.fn(observe({ visibleName: "Alex Pe" }));

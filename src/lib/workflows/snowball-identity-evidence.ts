@@ -302,8 +302,16 @@ function normalizeExactPersonName(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+function stripLinkedInConnectionDegreeSuffix(value: string): string {
+  return value.replace(/\s*[·•∙]\s*(?:1st|2nd|3rd\+?)\s*$/iu, "").trimEnd();
+}
+
 function normalizeAttestedPersonName(value: string): string {
-  return normalizeExactPersonName(stripPostNominalCredentials(stripParentheticalNameParts(value)));
+  return normalizeExactPersonName(
+    stripPostNominalCredentials(
+      stripParentheticalNameParts(stripLinkedInConnectionDegreeSuffix(value)),
+    ),
+  );
 }
 
 function attestedPersonNamesMatch(proposedName: string, observedName: string): boolean {
@@ -664,11 +672,11 @@ export function extractLinkedInProfileDomObservation(): Pick<
   const currentProfilePath = linkedInProfilePath(window.location.href);
   const headingSelector = "h1,h2,h3,[role='heading']";
   const rejectedNamePattern =
-    /reposted|commented|followers|connections|contact info|view profile|message|connect|follow\b|about|experience|notifications|messaging/i;
+    /reposted|commented|followers|connections|contact info|view profile|view all|show all|message|connect|follow\b|about|experience|notifications|messaging/i;
   const rejectedExactNamePattern =
-    /^(?:get advice(?: from me)?|show all|open to(?: work)?|add section|enhance profile|verify now|more|services|save|share|send(?: a)? message|connect|follow(?:ing)?|book(?: an)? appointment|schedule(?: an)? appointment|request services|view services|book now|open(?: full)? profile|view(?: full)? profile|visit profile)$/i;
+    /^(?:get advice(?: from me)?|show all|view all|open to(?: work)?|add section|enhance profile|verify now|more|services|save|share|send(?: a)? message|connect|follow(?:ing)?|book(?: an)? appointment|schedule(?: an)? appointment|request services|view services|book now|open(?: full)? profile|view(?: full)? profile|visit profile)$/i;
   const rejectedEmbeddedNamePattern =
-    /\b(?:get advice(?: from me)?|show all|open to(?: work)?|add section|enhance profile|verify now|book(?: an)? appointment|schedule(?: an)? appointment|request services|view services|book now)\b/i;
+    /\b(?:get advice(?: from me)?|show all|view all|open to(?: work)?|add section|enhance profile|verify now|book(?: an)? appointment|schedule(?: an)? appointment|request services|view services|book now)\b/i;
   const rejectedAudienceCountPattern = /\+\s*\d+\s+more\s*$/i;
   const pronounTokenPattern = "(?:he|him|his|she|her|hers|they|them|theirs)";
   const pronounsLinePattern = new RegExp(
@@ -745,21 +753,46 @@ export function extractLinkedInProfileDomObservation(): Pick<
   const isVerificationTrigger = (anchor: HTMLAnchorElement): boolean =>
     (anchor.getAttribute("componentkey") ?? "").startsWith("ProfileVerificationTriggerRef-");
   const isActionControlAnchor = (anchor: HTMLAnchorElement): boolean =>
-    (anchor.getAttribute("role") ?? "").toLocaleLowerCase("en-US") === "button" ||
-    anchor.hasAttribute("aria-haspopup") ||
-    anchor.querySelector("button") !== null;
+    !isVerificationTrigger(anchor) &&
+    ((anchor.getAttribute("role") ?? "").toLocaleLowerCase("en-US") === "button" ||
+      anchor.hasAttribute("aria-haspopup") ||
+      anchor.querySelector("button") !== null);
+  const evidenceStrength = (priority: number): number => (priority >= 50 ? 50 : priority);
+  const isBetterProfileAnchor = (
+    evidence: { priority: number },
+    isTrigger: boolean,
+    currentEvidence: { priority: number } | null,
+    currentIsTrigger: boolean,
+  ): boolean => {
+    if (!currentEvidence) return true;
+    const strength = evidenceStrength(evidence.priority);
+    const currentStrength = evidenceStrength(currentEvidence.priority);
+    if (strength !== currentStrength) return strength > currentStrength;
+    if (isTrigger !== currentIsTrigger) return isTrigger;
+    return evidence.priority > currentEvidence.priority;
+  };
   let profileAnchor: HTMLAnchorElement | null = null;
-  let profileAnchorPriority = -1;
+  let profileAnchorEvidence: { name: string; priority: number } | null = null;
+  let profileAnchorIsVerificationTrigger = false;
   for (const anchor of matchingProfileAnchors) {
     if (isActionControlAnchor(anchor)) continue;
     const evidence = anchorNameEvidence(anchor);
     if (!evidence) continue;
-    const priority = evidence.priority + (isVerificationTrigger(anchor) ? 15 : 0);
-    if (priority > profileAnchorPriority) {
+    const isTrigger = isVerificationTrigger(anchor);
+    if (
+      isBetterProfileAnchor(
+        evidence,
+        isTrigger,
+        profileAnchorEvidence,
+        profileAnchorIsVerificationTrigger,
+      )
+    ) {
       profileAnchor = anchor;
-      profileAnchorPriority = priority;
+      profileAnchorEvidence = evidence;
+      profileAnchorIsVerificationTrigger = isTrigger;
     }
   }
+  const profileAnchorPriority = profileAnchorEvidence?.priority ?? -1;
 
   const degreeLinePattern = /^[·•]?\s*\d+(st|nd|rd|th)\s*$/i;
   const leadingPronounsPattern = new RegExp(

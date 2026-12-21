@@ -677,6 +677,391 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
+  it("719 r2 extracts the Matt-like SDUI top card when the verification anchor opens a dialog", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/mattshumer/",
+      `
+        <main>
+          <section componentkey="com.linkedin.sdui.profile.card.refACoAACQJHDsTopcard">
+            <div>
+              <div>
+                <a href="https://www.linkedin.com/in/mattshumer/"
+                   componentkey="ProfileVerificationTriggerRef-mattshumer"
+                   aria-haspopup="dialog">
+                  <div><h2>Matt Shumer</h2></div>
+                </a>
+                <p>· 1st</p>
+                <p>· 2nd</p>
+                <p>GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI</p>
+                <p>HyperWrite (OthersideAI) + 1 more</p>
+                <p>New York, United States</p>
+              </div>
+              <div>
+                <a href="https://www.linkedin.com/in/mattshumer/">
+                  <span>Michael A. and 1 more of your connections</span>
+                </a>
+                <a href="https://www.linkedin.com/in/mattshumer/">
+                  <span>View all paths</span>
+                </a>
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2>Activity</h2>
+            <a href="https://www.linkedin.com/in/mattshumer/"><strong>Matt Shumer</strong></a>
+          </section>
+          <section id="experience">
+            <h2>Experience</h2>
+            <ul>
+              <li class="pvs-list__paged-list-item">
+                <div data-view-name="profile-component-entity">
+                  GP · Shumer Capital
+                  Full-time · 2024 – Present
+                </div>
+              </li>
+            </ul>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Matt Shumer",
+      headline: "GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI",
+      affiliationLine: "HyperWrite (OthersideAI) + 1 more",
+      experiencePreview: {
+        roleTitle: "GP",
+        roleCompany: "Shumer Capital",
+        snippet: expect.stringContaining("Shumer Capital"),
+      },
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 r2 extracts the Chris-like SDUI top card instead of the activity-author anchor", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/drxcliu/",
+      `
+        <main>
+          <section>
+            <div>
+              <a href="https://www.linkedin.com/in/drxcliu/"
+                 componentkey="ProfileVerificationTriggerRef-drxcliu"
+                 aria-haspopup="dialog">
+                <div><h2>Chris (Xiaochen) Liu</h2></div>
+              </a>
+              <p>· 1st</p>
+              <p>· 2nd</p>
+              <p>Co-founder of DeepReach AI (YC S26); Ex-Meta</p>
+              <p>DeepReach AI · University of Southern California</p>
+              <p>San Francisco Bay Area</p>
+            </div>
+          </section>
+          <section>
+            <h2>Activity</h2>
+            <a href="https://www.linkedin.com/in/drxcliu/"><strong>Chris Liu</strong></a>
+            <a href="https://www.linkedin.com/in/drxcliu/"><div>Chris Liu • 2nd</div></a>
+          </section>
+        </main>
+      `,
+    );
+
+    const extracted = extractLinkedInProfileDomObservation();
+    expect(extracted).toMatchObject({
+      visibleName: "Chris (Xiaochen) Liu",
+      headline: "Co-founder of DeepReach AI (YC S26); Ex-Meta",
+      affiliationLine: "DeepReach AI · University of Southern California",
+    });
+    expect(extracted.topCardText).toContain("DeepReach AI");
+
+    browserWindow.close();
+  });
+
+  it.each(["View all paths", "View all"])(
+    "719 r2 does not treat the generic control as a profile name: %s",
+    (label) => {
+      const browserWindow = renderLinkedInProfile(
+        "https://www.linkedin.com/in/mattshumer/",
+        `
+          <main>
+            <section>
+              <a href="https://www.linkedin.com/in/mattshumer/"><span>${label}</span></a>
+            </section>
+          </main>
+        `,
+      );
+
+      expect(extractLinkedInProfileDomObservation()).toMatchObject({
+        visibleName: "",
+        headline: "",
+      });
+
+      browserWindow.close();
+    },
+  );
+
+  it("719 r2 reads the name from the verification dialog anchor when action-control anchors come first", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/mattshumer/",
+      `
+        <main>
+          <section>
+            <a role="button" href="https://www.linkedin.com/in/mattshumer/"><h2>Action Person</h2></a>
+            <a aria-haspopup="menu" href="https://www.linkedin.com/in/mattshumer/"><h2>Popup Person</h2></a>
+            <a href="https://www.linkedin.com/in/mattshumer/"><button><h2>Nested Button Person</h2></button></a>
+          </section>
+          <section>
+            <div>
+              <a href="https://www.linkedin.com/in/mattshumer/"
+                 componentkey="ProfileVerificationTriggerRef-mattshumer"
+                 aria-haspopup="dialog">
+                <div><h2>Matt Shumer</h2></div>
+              </a>
+              <p>GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI</p>
+              <p>HyperWrite (OthersideAI) + 1 more</p>
+            </div>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Matt Shumer",
+      headline: "GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI",
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 r3 weak trigger evidence does not override a real profile heading", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <h1>Jane Doe</h1>
+            <p>Founder at Acme</p>
+            <p>Acme, Inc. · Example University</p>
+          </section>
+          <section>
+            <a href="https://www.linkedin.com/in/jane-doe/"
+               componentkey="ProfileVerificationTriggerRef-jane-doe">
+              <span>View all</span> <span>Trigger Label</span>
+            </a>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Jane Doe",
+      headline: "Founder at Acme",
+      affiliationLine: "Acme, Inc. · Example University",
+    });
+
+    browserWindow.close();
+  });
+
+  const weakInlineTriggerAnchor = `
+    <a href="https://www.linkedin.com/in/jane-doe/"
+       componentkey="ProfileVerificationTriggerRef-jane-doe">
+      <span>View all</span> <span>Trigger Label</span>
+    </a>
+  `;
+  const ordinaryDirectHeadingAnchor = `
+    <a href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Heading</h2></a>
+  `;
+
+  it.each([
+    ["trigger first", [weakInlineTriggerAnchor, ordinaryDirectHeadingAnchor]],
+    ["ordinary first", [ordinaryDirectHeadingAnchor, weakInlineTriggerAnchor]],
+  ])("719 r3 weak trigger evidence does not beat an ordinary direct-heading anchor: %s", (_order, fragments) => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section>${fragments.join("")}</section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("Ordinary Heading");
+
+    browserWindow.close();
+  });
+
+  const headingLevelTriggerMarkup = (kind: "direct" | "enclosing"): string =>
+    kind === "direct"
+      ? `
+        <a href="https://www.linkedin.com/in/jane-doe/"
+           componentkey="ProfileVerificationTriggerRef-jane-doe">
+          <h2>Canonical Person</h2>
+        </a>
+      `
+      : `
+        <h2><a href="https://www.linkedin.com/in/jane-doe/"
+           componentkey="ProfileVerificationTriggerRef-jane-doe">Canonical Person</a></h2>
+      `;
+  const ordinaryHeadingAnchor = `
+    <section>
+      <a href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Heading</h2></a>
+    </section>
+  `;
+
+  for (const kind of ["direct", "enclosing"] as const) {
+    for (const triggerFirst of [true, false]) {
+      it(`719 r3 ${kind} heading-level trigger wins when ${triggerFirst ? "trigger" : "ordinary anchor"} is first`, () => {
+        const triggerTopCard = `
+          <section>
+            <div>
+              ${headingLevelTriggerMarkup(kind)}
+              <p>Canonical Headline</p>
+              <p>Canonical Affiliation</p>
+            </div>
+          </section>
+        `;
+        const fragments = triggerFirst ? [triggerTopCard, ordinaryHeadingAnchor] : [ordinaryHeadingAnchor, triggerTopCard];
+        const browserWindow = renderLinkedInProfile(
+          "https://www.linkedin.com/in/jane-doe/",
+          `<main>${fragments.join("")}</main>`,
+        );
+
+        expect(extractLinkedInProfileDomObservation()).toMatchObject({
+          visibleName: "Canonical Person",
+          headline: "Canonical Headline",
+          affiliationLine: "Canonical Affiliation",
+        });
+
+        browserWindow.close();
+      });
+    }
+  }
+
+  const weakWholeTriggerAnchor = `
+    <a href="https://www.linkedin.com/in/jane-doe/"
+       componentkey="ProfileVerificationTriggerRef-jane-doe">Trigger Label</a>
+  `;
+  const weakWholeOrdinaryAnchor = `
+    <a href="https://www.linkedin.com/in/jane-doe/">Ordinary Label</a>
+  `;
+
+  it.each([
+    ["trigger first", [weakWholeTriggerAnchor, weakWholeOrdinaryAnchor]],
+    ["ordinary first", [weakWholeOrdinaryAnchor, weakWholeTriggerAnchor]],
+  ])("719 r3 equal weak evidence prefers the trigger: %s", (_order, fragments) => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section>${fragments.join("")}</section></main>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("Trigger Label");
+
+    browserWindow.close();
+  });
+
+  it("719 r3 accepts a verification trigger with role=button when ordinary action controls come first", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a role="button" href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Role Action</h2></a>
+            <a aria-haspopup="menu" href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Popup Action</h2></a>
+            <a href="https://www.linkedin.com/in/jane-doe/"><button><h2>Ordinary Nested Action</h2></button></a>
+          </section>
+          <section>
+            <div>
+              <a role="button"
+                 href="https://www.linkedin.com/in/jane-doe/"
+                 componentkey="ProfileVerificationTriggerRef-jane-doe">
+                <h2>Canonical Person</h2>
+              </a>
+              <p>Canonical Headline</p>
+              <p>Canonical Affiliation</p>
+            </div>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Canonical Person",
+      headline: "Canonical Headline",
+      affiliationLine: "Canonical Affiliation",
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 r3 accepts a verification trigger with a nested button when ordinary action controls come first", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `
+        <main>
+          <section>
+            <a role="button" href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Role Action</h2></a>
+            <a aria-haspopup="menu" href="https://www.linkedin.com/in/jane-doe/"><h2>Ordinary Popup Action</h2></a>
+            <a href="https://www.linkedin.com/in/jane-doe/"><button><h2>Ordinary Nested Action</h2></button></a>
+          </section>
+          <section>
+            <div>
+              <a href="https://www.linkedin.com/in/jane-doe/"
+                 componentkey="ProfileVerificationTriggerRef-jane-doe">
+                <button><h2>Canonical Person</h2></button>
+              </a>
+              <p>Canonical Headline</p>
+              <p>Canonical Affiliation</p>
+            </div>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Canonical Person",
+      headline: "Canonical Headline",
+      affiliationLine: "Canonical Affiliation",
+    });
+
+    browserWindow.close();
+  });
+
+  // No verification trigger and no other name source here: a trigger would win the
+  // tie-break and hide whether the ordinary anchor was rejected.
+  const renderOnlyNameAnchor = (anchor: string): Window =>
+    renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section>${anchor}</section></main>`,
+    );
+
+  it("719 r4 reads the name from a plain profile link when it is the only name source", () => {
+    const browserWindow = renderOnlyNameAnchor(
+      `<a href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("Jane Doe");
+
+    browserWindow.close();
+  });
+
+  it.each([
+    [
+      "role=button",
+      `<a role="button" href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    ],
+    [
+      "aria-haspopup=menu",
+      `<a aria-haspopup="menu" href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    ],
+    [
+      "nested button",
+      `<a href="https://www.linkedin.com/in/jane-doe/"><button><h2>Jane Doe</h2></button></a>`,
+    ],
+  ])("719 r4 rejects an ordinary action-control link as the only name source: %s", (_form, anchor) => {
+    const browserWindow = renderOnlyNameAnchor(anchor);
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("");
+
+    browserWindow.close();
+  });
+
   it("extracts the first visible Experience entry when the section is on the loaded profile", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
