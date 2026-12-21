@@ -677,6 +677,163 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
+  it("719 r2 extracts the Matt-like SDUI top card when the verification anchor opens a dialog", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/mattshumer/",
+      `
+        <main>
+          <section componentkey="com.linkedin.sdui.profile.card.refACoAACQJHDsTopcard">
+            <div>
+              <div>
+                <a href="https://www.linkedin.com/in/mattshumer/"
+                   componentkey="ProfileVerificationTriggerRef-mattshumer"
+                   aria-haspopup="dialog">
+                  <div><h2>Matt Shumer</h2></div>
+                </a>
+                <p>· 1st</p>
+                <p>· 2nd</p>
+                <p>GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI</p>
+                <p>HyperWrite (OthersideAI) + 1 more</p>
+                <p>New York, United States</p>
+              </div>
+              <div>
+                <a href="https://www.linkedin.com/in/mattshumer/">
+                  <span>Michael A. and 1 more of your connections</span>
+                </a>
+                <a href="https://www.linkedin.com/in/mattshumer/">
+                  <span>View all paths</span>
+                </a>
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2>Activity</h2>
+            <a href="https://www.linkedin.com/in/mattshumer/"><strong>Matt Shumer</strong></a>
+          </section>
+          <section id="experience">
+            <h2>Experience</h2>
+            <ul>
+              <li class="pvs-list__paged-list-item">
+                <div data-view-name="profile-component-entity">
+                  GP · Shumer Capital
+                  Full-time · 2024 – Present
+                </div>
+              </li>
+            </ul>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Matt Shumer",
+      headline: "GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI",
+      affiliationLine: "HyperWrite (OthersideAI) + 1 more",
+      experiencePreview: {
+        roleTitle: "GP",
+        roleCompany: "Shumer Capital",
+        snippet: expect.stringContaining("Shumer Capital"),
+      },
+    });
+
+    browserWindow.close();
+  });
+
+  it("719 r2 extracts the Chris-like SDUI top card instead of the activity-author anchor", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/drxcliu/",
+      `
+        <main>
+          <section>
+            <div>
+              <a href="https://www.linkedin.com/in/drxcliu/"
+                 componentkey="ProfileVerificationTriggerRef-drxcliu"
+                 aria-haspopup="dialog">
+                <div><h2>Chris (Xiaochen) Liu</h2></div>
+              </a>
+              <p>· 1st</p>
+              <p>· 2nd</p>
+              <p>Co-founder of DeepReach AI (YC S26); Ex-Meta</p>
+              <p>DeepReach AI · University of Southern California</p>
+              <p>San Francisco Bay Area</p>
+            </div>
+          </section>
+          <section>
+            <h2>Activity</h2>
+            <a href="https://www.linkedin.com/in/drxcliu/"><strong>Chris Liu</strong></a>
+            <a href="https://www.linkedin.com/in/drxcliu/"><div>Chris Liu • 2nd</div></a>
+          </section>
+        </main>
+      `,
+    );
+
+    const extracted = extractLinkedInProfileDomObservation();
+    expect(extracted).toMatchObject({
+      visibleName: "Chris (Xiaochen) Liu",
+      headline: "Co-founder of DeepReach AI (YC S26); Ex-Meta",
+      affiliationLine: "DeepReach AI · University of Southern California",
+    });
+    expect(extracted.topCardText).toContain("DeepReach AI");
+
+    browserWindow.close();
+  });
+
+  it.each(["View all paths", "View all"])(
+    "719 r2 does not treat the generic control as a profile name: %s",
+    (label) => {
+      const browserWindow = renderLinkedInProfile(
+        "https://www.linkedin.com/in/mattshumer/",
+        `
+          <main>
+            <section>
+              <a href="https://www.linkedin.com/in/mattshumer/"><span>${label}</span></a>
+            </section>
+          </main>
+        `,
+      );
+
+      expect(extractLinkedInProfileDomObservation()).toMatchObject({
+        visibleName: "",
+        headline: "",
+      });
+
+      browserWindow.close();
+    },
+  );
+
+  it("719 r2 keeps rejecting action-control anchors while allowing the verification dialog anchor", () => {
+    const browserWindow = renderLinkedInProfile(
+      "https://www.linkedin.com/in/mattshumer/",
+      `
+        <main>
+          <section>
+            <a role="button" href="https://www.linkedin.com/in/mattshumer/"><h2>Action Person</h2></a>
+            <a aria-haspopup="menu" href="https://www.linkedin.com/in/mattshumer/"><h2>Popup Person</h2></a>
+            <a href="https://www.linkedin.com/in/mattshumer/"><button><h2>Nested Button Person</h2></button></a>
+          </section>
+          <section>
+            <div>
+              <a href="https://www.linkedin.com/in/mattshumer/"
+                 componentkey="ProfileVerificationTriggerRef-mattshumer"
+                 aria-haspopup="dialog">
+                <div><h2>Matt Shumer</h2></div>
+              </a>
+              <p>GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI</p>
+              <p>HyperWrite (OthersideAI) + 1 more</p>
+            </div>
+          </section>
+        </main>
+      `,
+    );
+
+    expect(extractLinkedInProfileDomObservation()).toMatchObject({
+      visibleName: "Matt Shumer",
+      headline: "GP at Shumer Capital, Previously CEO and Co-Founder of OthersideAI",
+    });
+
+    browserWindow.close();
+  });
+
   it("extracts the first visible Experience entry when the section is on the loaded profile", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
