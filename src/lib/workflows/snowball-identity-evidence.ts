@@ -753,21 +753,46 @@ export function extractLinkedInProfileDomObservation(): Pick<
   const isVerificationTrigger = (anchor: HTMLAnchorElement): boolean =>
     (anchor.getAttribute("componentkey") ?? "").startsWith("ProfileVerificationTriggerRef-");
   const isActionControlAnchor = (anchor: HTMLAnchorElement): boolean =>
-    (anchor.getAttribute("role") ?? "").toLocaleLowerCase("en-US") === "button" ||
-    (anchor.hasAttribute("aria-haspopup") && !isVerificationTrigger(anchor)) ||
-    anchor.querySelector("button") !== null;
+    !isVerificationTrigger(anchor) &&
+    ((anchor.getAttribute("role") ?? "").toLocaleLowerCase("en-US") === "button" ||
+      anchor.hasAttribute("aria-haspopup") ||
+      anchor.querySelector("button") !== null);
+  const evidenceStrength = (priority: number): number => (priority >= 50 ? 50 : priority);
+  const isBetterProfileAnchor = (
+    evidence: { priority: number },
+    isTrigger: boolean,
+    currentEvidence: { priority: number } | null,
+    currentIsTrigger: boolean,
+  ): boolean => {
+    if (!currentEvidence) return true;
+    const strength = evidenceStrength(evidence.priority);
+    const currentStrength = evidenceStrength(currentEvidence.priority);
+    if (strength !== currentStrength) return strength > currentStrength;
+    if (isTrigger !== currentIsTrigger) return isTrigger;
+    return evidence.priority > currentEvidence.priority;
+  };
   let profileAnchor: HTMLAnchorElement | null = null;
-  let profileAnchorPriority = -1;
+  let profileAnchorEvidence: { name: string; priority: number } | null = null;
+  let profileAnchorIsVerificationTrigger = false;
   for (const anchor of matchingProfileAnchors) {
     if (isActionControlAnchor(anchor)) continue;
     const evidence = anchorNameEvidence(anchor);
     if (!evidence) continue;
-    const priority = evidence.priority + (isVerificationTrigger(anchor) ? 50 : 0);
-    if (priority > profileAnchorPriority) {
+    const isTrigger = isVerificationTrigger(anchor);
+    if (
+      isBetterProfileAnchor(
+        evidence,
+        isTrigger,
+        profileAnchorEvidence,
+        profileAnchorIsVerificationTrigger,
+      )
+    ) {
       profileAnchor = anchor;
-      profileAnchorPriority = priority;
+      profileAnchorEvidence = evidence;
+      profileAnchorIsVerificationTrigger = isTrigger;
     }
   }
+  const profileAnchorPriority = profileAnchorEvidence?.priority ?? -1;
 
   const degreeLinePattern = /^[·•]?\s*\d+(st|nd|rd|th)\s*$/i;
   const leadingPronounsPattern = new RegExp(
