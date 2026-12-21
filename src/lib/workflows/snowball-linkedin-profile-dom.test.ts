@@ -801,7 +801,7 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     },
   );
 
-  it("719 r2 keeps rejecting action-control anchors while allowing the verification dialog anchor", () => {
+  it("719 r2 reads the name from the verification dialog anchor when action-control anchors come first", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/mattshumer/",
       `
@@ -956,7 +956,7 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
-  it("719 r3 accepts a verification trigger with role=button while rejecting the ordinary equivalent", () => {
+  it("719 r3 accepts a verification trigger with role=button when ordinary action controls come first", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
       `
@@ -990,7 +990,7 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
     browserWindow.close();
   });
 
-  it("719 r3 accepts a verification trigger with a nested button while rejecting the ordinary equivalent", () => {
+  it("719 r3 accepts a verification trigger with a nested button when ordinary action controls come first", () => {
     const browserWindow = renderLinkedInProfile(
       "https://www.linkedin.com/in/jane-doe/",
       `
@@ -1019,6 +1019,45 @@ describe("LinkedIn Snowball profile DOM extraction", () => {
       headline: "Canonical Headline",
       affiliationLine: "Canonical Affiliation",
     });
+
+    browserWindow.close();
+  });
+
+  // No verification trigger and no other name source here: a trigger would win the
+  // tie-break and hide whether the ordinary anchor was rejected.
+  const renderOnlyNameAnchor = (anchor: string): Window =>
+    renderLinkedInProfile(
+      "https://www.linkedin.com/in/jane-doe/",
+      `<main><section>${anchor}</section></main>`,
+    );
+
+  it("719 r4 reads the name from a plain profile link when it is the only name source", () => {
+    const browserWindow = renderOnlyNameAnchor(
+      `<a href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    );
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("Jane Doe");
+
+    browserWindow.close();
+  });
+
+  it.each([
+    [
+      "role=button",
+      `<a role="button" href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    ],
+    [
+      "aria-haspopup=menu",
+      `<a aria-haspopup="menu" href="https://www.linkedin.com/in/jane-doe/"><h2>Jane Doe</h2></a>`,
+    ],
+    [
+      "nested button",
+      `<a href="https://www.linkedin.com/in/jane-doe/"><button><h2>Jane Doe</h2></button></a>`,
+    ],
+  ])("719 r4 rejects an ordinary action-control link as the only name source: %s", (_form, anchor) => {
+    const browserWindow = renderOnlyNameAnchor(anchor);
+
+    expect(extractLinkedInProfileDomObservation().visibleName).toBe("");
 
     browserWindow.close();
   });
