@@ -321,6 +321,8 @@ describe.each([
     ["Mary Ann Lee Jr.", null, { display: "Mary Ann Lee", given: "Mary Ann", family: "Lee" }, "Mary Ann Lee Jr."],
     ["John Smith Jr.", null, { display: "John King", given: "John", family: "King" }, "John King"],
     ["王伟", null, { given: "伟" }, "王伟"],
+    ["王小伟", null, { display: "王伟", given: "伟", family: "王" }, "王小伟"],
+    ["王伟", null, { display: "小王", given: "伟", family: "王" }, "王伟"],
     ["김철수", null, { given: "철수" }, "김철수"],
     // Each part in a word of its own, or both written together: the card's full name.
     ["Li Wu Jr.", "Wu", { display: "Lin, Li", given: "Li", family: "Lin" }, "Lin, Li"],

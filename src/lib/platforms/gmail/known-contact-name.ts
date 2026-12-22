@@ -55,15 +55,18 @@ const characterWords = (name: string) => wordsOf(name.normalize("NFKC").replace(
  * says "Smith". A part that isn't stored can be in the full name, in words that no other part needs.
  */
 function says(known: StoredName, card: CardName, part: Part): boolean {
+  const otherPart = part === "firstName" ? "lastName" : "firstName";
   const stored = known[part];
   const value = card[part] ?? "";
-  if (!stored) {
-    const both = [known.firstName || card.firstName, known.lastName || card.lastName];
-    return hasWords(characterWords(known.name), characterWords(both.filter(Boolean).join(" ")));
+  if (stored) {
+    const words = partWords(stored);
+    if (hasWords(words, partWords(value))) return true;
+    // "王伟" typed as one name is stored as the first name. Stored beside a last name, "伟明" and "伟" are two names.
+    return (!known[otherPart] || words.length > 1) && hasWords(characterWords(stored), characterWords(value));
   }
-  if (hasWords(partWords(stored), partWords(value))) return true;
-  // The whole of "王伟" typed as one name is stored as the first name.
-  return !known[part === "firstName" ? "lastName" : "firstName"] && hasWords(characterWords(stored), characterWords(value));
+  const isWholeName = partWords(known[otherPart]).length === partWords(known.name).length;
+  const other = isWholeName ? card[otherPart] : known[otherPart] || card[otherPart];
+  return hasWords(characterWords(known.name), characterWords(`${value} ${other ?? ""}`));
 }
 
 /**
@@ -103,6 +106,7 @@ function withChangedParts(known: StoredName, card: CardName): string {
         places[part] = part === "firstName" ? said[0] : said.at(-1);
         continue;
       }
+      if (says(known, card, part)) continue;
     }
     if (own) {
       edits.push({ start: written[own.from]!.start, end: written[own.to - 1]!.end, value });
