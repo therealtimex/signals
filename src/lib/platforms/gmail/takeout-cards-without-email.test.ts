@@ -218,6 +218,19 @@ describe("the name of a card that has it only in parts", () => {
   });
 });
 
+it.each([
+  ["vCard", "c.vcf", (phone: string) => `BEGIN:VCARD\nFN:John Smith\nN:Smith;John;Q;;Jr.\nTEL:${phone}\nEND:VCARD`],
+  ["CSV", "c.csv", (phone: string) =>
+    `Name,First Name,Middle Name,Last Name,Name Suffix,Phone 1 - Value\nJohn Smith,John,Q,Smith,Jr.,${phone}`],
+] as const)("%s: a contact typed as one name and found by all fields of a card keeps what the shown name leaves out", (_format, fileName, file) => {
+  const [phone] = BOB.phones!;
+  const { id } = createContact({ name: "John Q Smith Jr.", phone });
+  for (let round = 1; round <= 2; round++) {
+    expect(importTakeoutContacts(parseTakeoutContactsText(file(phone!), fileName))).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(getContactById(id)).toMatchObject({ name: "John Q Smith Jr.", firstName: "John", lastName: "Smith" });
+  }
+});
+
 describe("the shown name and the name fields of one card", () => {
   const PHONE = "+1 202-555-0119";
   const bring = (fn: string, n: string) =>

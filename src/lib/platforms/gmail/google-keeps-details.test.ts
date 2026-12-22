@@ -315,6 +315,13 @@ describe.each([
     // The same name in other letters: accents written as two characters, or another case.
     ["Hạ Đỗ Jr.", "Đỗ", { display: "Hạ Đỗ".normalize("NFD"), given: "Hạ".normalize("NFD"), family: "Đỗ".normalize("NFD") }, "Hạ Đỗ Jr."],
     ["john smith jr.", "smith", { display: "John Smith", given: "John", family: "Smith" }, "John Smith jr."],
+    // Typed as one name: the stored last name is "Smith Jr." or "Anna Rossi", and nothing changed in Google.
+    ["John Smith Jr.", null, { display: "John Smith", given: "John", family: "Smith" }, "John Smith Jr."],
+    ["Maria Anna Rossi", null, { display: "Maria Rossi", given: "Maria", family: "Rossi" }, "Maria Anna Rossi"],
+    ["Mary Ann Lee Jr.", null, { display: "Mary Ann Lee", given: "Mary Ann", family: "Lee" }, "Mary Ann Lee Jr."],
+    ["John Smith Jr.", null, { display: "John King", given: "John", family: "King" }, "John King"],
+    ["王伟", null, { given: "伟" }, "王伟"],
+    ["김철수", null, { given: "철수" }, "김철수"],
     // Each part in a word of its own, or both written together: the card's full name.
     ["Li Wu Jr.", "Wu", { display: "Lin, Li", given: "Li", family: "Lin" }, "Lin, Li"],
     ["伟 李", "李", { display: "王伟", given: "伟", family: "王" }, "王伟"],
@@ -333,6 +340,10 @@ describe.each([
     await bring({ given: "Ada", family: "Lovelace", email: EMAIL });
     expect(getContactById(id)).toMatchObject({ name: "Ada Lovelace", firstName: "Ada", lastName: "Lovelace" });
 
+    updateContact(id, { firstName: null, lastName: null });
+    updateContact(id, { name: "Ada Lovelace Jr." });
+    await bring({ given: "Ada", family: "Lovelace", email: EMAIL });
+    expect(getContactById(id)).toMatchObject({ name: "Ada Lovelace Jr.", firstName: "Ada", lastName: "Lovelace" });
   });
 });
 

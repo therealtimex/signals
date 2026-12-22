@@ -55,7 +55,7 @@ export function isWrittenTogether(word: string, first: string, last: string): bo
 }
 
 /** Whether every one of these words is among the others, a word that comes twice also twice. */
-function hasWords(words: string[], wanted: string[]): boolean {
+export function hasWords(words: string[], wanted: string[]): boolean {
   const left = new Map<string, number>();
   for (const word of words) left.set(word, (left.get(word) ?? 0) + 1);
   return wanted.every((word) => {

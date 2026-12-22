@@ -64,8 +64,19 @@ it.each([
   // Stored name, first, last; what the card shows, first, last; the full name afterwards.
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary Ann", "Ann", "Mary Ann Ann"],
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary", "Lee", "Mary Ann Lee"],
+  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "Smith", "Ann Smith-Jones Jr."],
+  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "King", "Ann King Jr."],
   // Li, Wu and Chen: the new first name is the old last name.
   ["Li Wu Jr.", "Li", "Wu", "Zed", "Wu", "Chen", "Wu Chen Jr."],
+  // Nothing on the card contradicts the stored name.
+  ["John Smith Jr.", "John", "Smith Jr.", "John Smith", "John", "Smith", "John Smith Jr."],
+  ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mary Ann Lee", "Mary Ann", "Lee", "Mary Ann Lee Jr."],
+  ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mia", "Mary Ann", "Lee", "Mary Ann Lee Jr."],
+  ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mary Ann King", "Mary Ann", "King", "Mary Ann King"],
+  ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mary Ann", "Mary Ann", undefined, "Mary Ann Lee Jr."],
+  ["John Smith Jr.", null, null, "John Smith", "John", "Smith", "John Smith Jr."],
+  ["John Smith", null, null, "Dr. John Smith", "John", "Smith", "Dr. John Smith"],
+  ["Lin Hill", null, null, "Li Hill", "Li", "Hill", "Li Hill"],
   ["Smith, John Jr.", "John", "Smith", "Johnny", "John", "King", "King, John Jr."],
   ["James", "James", "James", "Jim", "James", "King", "James King"],
   ["James Jr.", "James", "James", "Jim", "John", "James", "James Jr."],

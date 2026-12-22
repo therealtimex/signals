@@ -1,4 +1,4 @@
-import { isWrittenTogether, nameWords, takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
+import { hasWords, isWrittenTogether, nameWords } from "@/lib/platforms/gmail/takeout-parse";
 
 type Part = "firstName" | "lastName";
 type StoredName = { name: string } & Record<Part, string | null>;
@@ -9,6 +9,12 @@ type ChangedParts = Partial<Record<Part, string>>;
 type Place = { from: number; to: number };
 
 const wordsOf = (name: string) => nameWords(name).split(" ").filter(Boolean);
+
+/** Whether a stored name already says a part of a card, and maybe more: "Smith Jr." says "Smith", and "王伟" says "伟". */
+function says(stored: string, part: string): boolean {
+  const split = (name: string) => wordsOf(name.normalize("NFKC").replace(/[\p{Script=Han}\p{Script=Hangul}]/gu, " $& "));
+  return hasWords(split(stored), split(part));
+}
 
 const apart = (a: Place, b: Place | undefined) => !b || a.to <= b.from || b.to <= a.from;
 
@@ -77,9 +83,10 @@ function withChangedParts(known: StoredName, changed: ChangedParts): string {
     // The same words are written anew. Otherwise the name can already say it, in a longer form or in another place.
     const sameWords = own && valueWords.join(" ") === old[part].join(" ");
     if (!sameWords) {
+      if (says(known[part] ?? "", value)) continue;
       const said = placesOf(valueWords, words).filter((place) => apart(place, other));
       if (said.length > 0) {
-        if (!own || said.every((place) => apart(place, own))) places[part] = part === "firstName" ? said[0] : said.at(-1);
+        places[part] = part === "firstName" ? said[0] : said.at(-1);
         continue;
       }
     }
@@ -109,19 +116,35 @@ export function changedParts(known: StoredName, card: CardName): ChangedParts {
 }
 
 /**
- * The full name of a known contact after a Google card changed its first or last name: the one the
- * card shows if that has both parts, else the stored one with only the changed parts replaced. A
- * card can lack one of the two, or show less than both, like only a nickname.
+ * Whether the stored first name is only the beginning of the card's one, while the full name has all
+ * of it and the card's last name too. A name typed as one is split at its first space, so "Mary Ann
+ * Lee Jr." is stored with the first name "Mary", and a card for Mary Ann Lee changes nothing in it.
+ */
+function isSplitTooEarly(known: StoredName, card: CardName): boolean {
+  const words = partWords(known.name);
+  const first = partWords(card.firstName ?? null);
+  const storedFirst = partWords(known.firstName);
+  if (storedFirst.length === 0 || first.length <= storedFirst.length) return false;
+  if (placesOf(storedFirst, first)[0]?.from !== 0 || placesOf(first, words)[0]?.from !== 0) return false;
+  return !card.lastName || placesOf(partWords(card.lastName), words).some((place) => place.from >= first.length);
+}
+
+/**
+ * The full name of a known contact after a Google card changed its first or last name: the stored
+ * one with only the changed parts replaced, or the one the card shows. That one has to have both
+ * parts, because a card can show less, like only a nickname. And it must not drop anything while
+ * the stored name says all that the card says: a contact typed as "John Smith Jr." has the last
+ * name "Smith Jr.", and a card for John Smith is no reason to lose the "Jr.".
  */
 export function nameAfterCard(known: StoredName, card: CardName): string {
   const changed = changedParts(known, card);
-  // In another case or spacing it is still the same name, and no reason to drop the rest of the stored one.
-  const isNew = (["firstName", "lastName"] as const).some(
-    (part) => changed[part] && takeoutNameKey(changed[part]) !== takeoutNameKey(known[part] ?? ""),
-  );
+  const splitTooEarly = isSplitTooEarly(known, card);
   const { name, firstName, lastName } = card;
   if (name && firstName && lastName && showsBoth(name, firstName, lastName)) {
-    if (isNew || takeoutNameKey(name) === takeoutNameKey(known.name)) return name;
+    const isNew = (["firstName", "lastName"] as const).some(
+      (part) => changed[part] && !says(known[part] || known.name, changed[part]),
+    );
+    if ((isNew && !splitTooEarly) || hasWords(wordsOf(name), wordsOf(known.name))) return name;
   }
-  return withChangedParts(known, changed);
+  return splitTooEarly ? known.name : withChangedParts(known, changed);
 }
