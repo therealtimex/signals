@@ -52,10 +52,17 @@ describe("resolveDispatchPlatform (#733)", () => {
     expect(resolveDispatchPlatform({
       identities: [
         identity({ id: "x-first", platform: "x", createdAt: 1_000, lastSyncedAt: 1_000 }),
-        identity({ id: "linkedin-active", platform: "linkedin", createdAt: 2_000, lastSyncedAt: 3_000 }),
+        identity({ id: "linkedin-active", platform: "linkedin", createdAt: 1_000, lastSyncedAt: 3_000 }),
       ],
       profileUrl: null,
     })).toBe("linkedin");
+  });
+
+  it("uses a social identity ahead of a primary, later-synced mailbox", () => {
+    const gmail = identity({ id: "gmail", platform: "gmail", isPrimary: 1, lastSyncedAt: 9_000 });
+
+    expect(resolveDispatchPlatform({ identities: [gmail, identity({ id: "x", platform: "x" })], profileUrl: null })).toBe("x");
+    expect(resolveDispatchPlatform({ identities: [gmail], profileUrl: null })).toBe("gmail");
   });
 
   it("keeps the first-identity fallback when nothing distinguishes them", () => {

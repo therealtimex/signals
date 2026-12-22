@@ -195,9 +195,22 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
     });
 
+    it("refuses connect for a contact whose only identity is on X", async () => {
+      await ready();
+      const contact = createDispatchContact("Only X", "x");
+
+      const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
+
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toContain("dispatched for X (it has no LinkedIn identity)");
+      expect(error.details).toMatchObject({ reason: "goal_platform_unsupported", platform: "x", use: "follow_back" });
+      expect(state.rtxCalls).toHaveLength(0);
+    });
+
     it.each([
       { order: "linkedin-first", primary: "x" },
       { order: "x-first", primary: "linkedin" },
+      { order: "x-first", primary: "x" },
     ] as const)("uses the eligible LinkedIn identity for connect with $order and $primary primary", async ({ order, primary }) => {
       await ready();
       const contact = createContact({ name: "Two Identities" });

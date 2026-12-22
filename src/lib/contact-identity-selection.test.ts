@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  firstImportedGoalTacticIdentity,
+  fallbackGoalTacticIdentities,
   selectGoalTacticIdentity,
 } from "@/lib/contact-identity-selection";
 
@@ -48,7 +48,7 @@ describe("selectGoalTacticIdentity", () => {
     ];
 
     expect(selectGoalTacticIdentity(rows)?.id).toBe("first-imported");
-    expect(firstImportedGoalTacticIdentity(rows)?.id).toBe("first-imported");
+    expect(fallbackGoalTacticIdentities(rows).map(({ id }) => id)).toEqual(["first-imported"]);
   });
 
   it("uses input order when tied rows are both primary", () => {
@@ -60,17 +60,45 @@ describe("selectGoalTacticIdentity", () => {
     expect(chosen?.id).toBe("first-imported");
   });
 
-  it("preserves the eligible first-imported path when the preferred identity is ineligible", () => {
+  it("ranks only the identities that can serve the goal", () => {
     const rows = [
-      identity("linkedin-first", { platform: "linkedin", createdAt: 100 }),
-      identity("x-primary", { platform: "x", isPrimary: true, lastSyncedAt: 300, createdAt: 200 }),
+      identity("x-first-primary", { platform: "x", isPrimary: true, lastSyncedAt: 300 }),
+      identity("linkedin-older", { platform: "linkedin", lastSyncedAt: 100 }),
+      identity("linkedin-recent", { platform: "linkedin", lastSyncedAt: 200 }),
     ];
 
-    const chosen = selectGoalTacticIdentity(rows, {
-      isEligible: (row) => row.platform === "linkedin",
-    });
+    expect(selectGoalTacticIdentity(rows, { goal: "connect" })?.id).toBe("linkedin-recent");
+    expect(selectGoalTacticIdentity(rows, { goal: "follow_back" })?.id).toBe("x-first-primary");
+  });
 
-    expect(chosen?.id).toBe("linkedin-first");
-    expect(selectGoalTacticIdentity(rows)?.id).toBe("x-primary");
+  it("keeps the preferred identity when none can serve the goal", () => {
+    const rows = [
+      identity("x-first", { platform: "x" }),
+      identity("facebook-primary", { platform: "facebook", isPrimary: true }),
+    ];
+
+    expect(selectGoalTacticIdentity(rows, { goal: "connect" })?.id).toBe("facebook-primary");
+  });
+
+  it.each([null, "follow_back", "connect"])("puts a mailbox behind any social identity (goal %s)", (goal) => {
+    const gmail = identity("gmail", { platform: "gmail", isPrimary: true, lastSyncedAt: 900 });
+    const linkedin = identity("linkedin", { platform: "linkedin", lastSyncedAt: 100 });
+
+    expect(selectGoalTacticIdentity([gmail, linkedin], { goal })?.id).toBe("linkedin");
+    expect(selectGoalTacticIdentity([linkedin, gmail], { goal })?.id).toBe("linkedin");
+    expect(selectGoalTacticIdentity([gmail], { goal })?.id).toBe("gmail");
+  });
+
+  it("falls back to a mailbox only after the contact's social identities", () => {
+    const rows = [
+      identity("gmail-first", { platform: "gmail" }),
+      identity("x", { platform: "x" }),
+      identity("linkedin", { platform: "linkedin" }),
+    ];
+    const ids = (goal: string) => fallbackGoalTacticIdentities(rows, goal).map(({ id }) => id);
+
+    expect(ids("follow_back")).toEqual(["x", "linkedin", "gmail-first"]);
+    expect(ids("connect")).toEqual(["linkedin"]);
+    expect(fallbackGoalTacticIdentities([])).toEqual([]);
   });
 });

@@ -1,3 +1,6 @@
+import { isPlatformTargetPlatform } from "@/lib/platforms/target-identity";
+import type { RelationshipGoal } from "@/lib/relationship-goals";
+
 /** Shared, client-safe identity preference for the Target Playbook preview and nurture dispatch. */
 export type GoalTacticIdentityEvidence = {
   platform: string;
@@ -16,45 +19,53 @@ export function goalTacticIdentityActivityAt(identity: GoalTacticIdentityEvidenc
   );
 }
 
-function comparePreference(
-  a: GoalTacticIdentityEvidence,
-  b: GoalTacticIdentityEvidence,
-): number {
-  const aPrimary = Boolean(a.isPrimary);
-  const bPrimary = Boolean(b.isPrimary);
-  if (aPrimary !== bPrimary) return aPrimary ? -1 : 1;
-  return goalTacticIdentityActivityAt(b) - goalTacticIdentityActivityAt(a);
-}
-
-function preferredIdentity<T extends GoalTacticIdentityEvidence>(identities: readonly T[]): T | undefined {
-  // Array.prototype.sort is stable, so rows tied on primary and activity keep input order — and
-  // both readers pass identities in insertion order. A createdAt comparison must not reorder them:
-  // base dispatch used the first row regardless of timestamps, and the compatibility fallback
-  // exists to preserve exactly that behavior.
-  return [...identities].sort(comparePreference)[0];
-}
-
-/** The first imported identity: the first row of the input, which both readers return in insertion order. */
-export function firstImportedGoalTacticIdentity<T extends GoalTacticIdentityEvidence>(
-  identities: readonly T[],
-): T | undefined {
-  return identities[0];
+/** Whether an identity can serve the goal: a connection request exists only on LinkedIn. */
+export function isGoalTacticIdentityEligible(
+  goal: RelationshipGoal | string | null | undefined,
+  identity: Pick<GoalTacticIdentityEvidence, "platform">,
+): boolean {
+  return goal !== "connect" || identity.platform === "linkedin";
 }
 
 /**
- * Prefer the primary identity, then the most recently synced/measured one, then import order.
- * When that preferred identity is ineligible, preserve the formerly valid first-imported path if
- * that identity is eligible; otherwise keep the preferred identity so the refusal describes it.
+ * What dispatch may use instead when the selected identity's acting target is refused: the first
+ * imported identity, as before there was a preference. When that one is a mailbox, the contact's
+ * social identities come first. The input is in insertion order.
+ */
+export function fallbackGoalTacticIdentities<T extends GoalTacticIdentityEvidence>(
+  identities: readonly T[],
+  goal?: RelationshipGoal | string | null,
+): T[] {
+  const [first] = identities;
+  if (!first) return [];
+  const social = isPlatformTargetPlatform(first.platform)
+    ? []
+    : identities.filter((identity) => isPlatformTargetPlatform(identity.platform));
+  return [...social, first].filter((identity) => isGoalTacticIdentityEligible(goal, identity));
+}
+
+/**
+ * The identity a goal tactic is written for. In order: one that can serve the goal, one on a
+ * platform with acting targets (a mailbox can't take a follow or a comment), the primary one, the
+ * most recently synced or measured one, the first imported one. A contact with nothing better keeps
+ * the identity it has, so its dispatch or refusal is about that one.
  */
 export function selectGoalTacticIdentity<T extends GoalTacticIdentityEvidence>(
   identities: readonly T[] | undefined,
-  options: { isEligible?: (identity: T) => boolean } = {},
+  options: { goal?: RelationshipGoal | string | null } = {},
 ): T | undefined {
-  const rows = identities ?? [];
-  const preferred = preferredIdentity(rows);
-  if (!preferred) return undefined;
-  if (!options.isEligible || options.isEligible(preferred)) return preferred;
-  const firstImported = firstImportedGoalTacticIdentity(rows);
-  if (firstImported && options.isEligible(firstImported)) return firstImported;
-  return preferred;
+  const rank = (identity: T) => [
+    Number(isGoalTacticIdentityEligible(options.goal, identity)),
+    Number(isPlatformTargetPlatform(identity.platform)),
+    Number(Boolean(identity.isPrimary)),
+    goalTacticIdentityActivityAt(identity),
+  ];
+  // The sort is stable, so tied rows keep input order. createdAt must not reorder them: batch
+  // imports share one second, and dispatch has always used the first row.
+  return [...(identities ?? [])]
+    .map((identity) => ({ identity, rank: rank(identity) }))
+    .sort((a, b) => {
+      const at = a.rank.findIndex((value, index) => value !== b.rank[index]);
+      return at === -1 ? 0 : b.rank[at]! - a.rank[at]!;
+    })[0]?.identity;
 }

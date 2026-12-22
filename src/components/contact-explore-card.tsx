@@ -45,8 +45,7 @@ export function ContactExploreCardView({
 
   const primaryIdentity = selectPrimaryIdentity(explore.identities);
   const playbookIdentity = selectGoalTacticIdentity(explore.identities, {
-    isEligible: (identity) =>
-      explore.contact.relationshipGoal !== "connect" || identity.platform === "linkedin",
+    goal: explore.contact.relationshipGoal,
   });
 
   async function handlePlaybookGoalChange(goal: RelationshipGoal) {

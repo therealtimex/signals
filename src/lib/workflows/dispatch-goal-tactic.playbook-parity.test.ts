@@ -120,6 +120,61 @@ describe("playbook preview and dispatch identity parity on tied imports (#733)",
     expect(html).not.toContain("Follow @x-fb from the acting profile");
   });
 
+  // Gmail import adds a mailbox to contacts Signals already has, synced just now.
+  it.each([
+    { platform: "linkedin" as const, gmailPrimary: false, step: "Send a connection request to @social" },
+    { platform: "linkedin" as const, gmailPrimary: true, step: "Send a connection request to @social" },
+    { platform: "x" as const, gmailPrimary: false, step: "Follow @social" },
+    { platform: "x" as const, gmailPrimary: true, step: "Follow @social" },
+  ])("$platform with a later-synced Gmail identity (primary $gmailPrimary): both use $platform", async ({ platform, gmailPrimary, step }) => {
+    if (platform === "x") {
+      resetCoreTables();
+      resetPersonalityStore();
+      resetWritingStore();
+      state.personality = (await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified", platform })).personality;
+    }
+    const contact = createContact({ name: "Imported Mail", relationshipGoal: "follow_back" });
+    createIdentity({ contactId: contact.id, platform, platformUserId: "social", platformHandle: "social", lastSyncedAt: 1_700_000_000 });
+    createIdentity({
+      contactId: contact.id,
+      platform: "gmail",
+      platformUserId: "u@example.com",
+      platformHandle: "u@example.com",
+      lastSyncedAt: 1_800_000_000,
+      isPrimary: gmailPrimary ? 1 : 0,
+    });
+    seedReadySharedPersona(contact.id);
+
+    const { html } = renderAudienceCard(contact.id);
+    await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "follow_back" });
+
+    expect(state.rtxCalls[0]?.config?.targetPlatform).toBe(platform);
+    expect(state.rtxCalls[0]?.systemPrompt).toContain('"handle": "@social"');
+    expect(html).toContain(step);
+    expect(html).not.toContain("@u@example.com");
+  });
+
+  it.each([
+    { others: ["x", "linkedin"] as const, used: "linkedin" },
+    { others: ["x"] as const, used: "gmail" },
+  ])("a first-imported mailbox with $others, no X acting target: the run uses $used", async ({ others, used }) => {
+    const contact = createContact({ name: "Mailbox First", relationshipGoal: "follow_back" });
+    for (const platform of ["gmail", ...others] as const) {
+      createIdentity({
+        contactId: contact.id,
+        platform,
+        platformUserId: `first-${platform}`,
+        platformHandle: `first-${platform}`,
+        isPrimary: platform === "x" ? 1 : 0,
+      });
+    }
+
+    await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "follow_back" });
+
+    expect(state.rtxCalls[0]?.config?.targetPlatform).toBe(used);
+    expect(state.rtxCalls[0]?.systemPrompt).toContain(`"handle": "@first-${used}"`);
+  });
+
   it("connect: the preview and the run share the eligible first-imported LinkedIn identity when createdAt ties and X is primary", async () => {
     const contact = createContact({ name: "Tied Connect", relationshipGoal: "connect" });
     importLinkedInThenXWithTiedTimestamps(contact.id, "cn", { xPrimary: true });
