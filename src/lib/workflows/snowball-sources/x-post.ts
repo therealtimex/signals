@@ -31,14 +31,15 @@ export function isXPostSource(source: SourceIdentity | null | undefined): boolea
 /**
  * Titles X gives its own pages: "X", "Log in to X / X", "X. It's what's happening / X". A page with
  * such a title is about X, whatever its description says. In every saved read (#756), the empty
- * pages were titled "X" and none of the pages with post text was.
+ * pages were titled "X" and none of the pages with post text was. A bare "x.com" is not in the list:
+ * the extractor puts the host name there when a page has no title, and then the text decides.
  */
 const X_OWN_TITLE =
-  /^(?:(?:www\.)?(?:x|twitter)(?:\.com)?|(?:log ?in|sign ?in|sign ?up)(?: (?:to|for) (?:x|twitter))?|(?:x|twitter)\. it[’']s what[’']s happening|javascript is not available\.?|something went wrong(?:[.,] .*)?|page not found)$/i;
+  /^(?:x|twitter|(?:log ?in|sign ?in|sign ?up)(?: (?:to|for) (?:x|twitter))?|(?:x|twitter)\. it[’']s what[’']s happening|javascript is not available\.?|something went wrong(?:[.,] .*)?|page not found)$/i;
 
 /** Descriptions and headings X puts on any of its pages. They say nothing about the post. */
 const X_OWN_TEXT =
-  /^(?:from breaking news and entertainment to sports and politics, get the full story\b.*|(?:x|twitter)\. it[’']s what[’']s happening|(?:don[’']t miss )?what[’']s happening|see what[’']s happening in the world right now|happening now|join (?:x )?today|new to (?:x|twitter)\?|trending now|(?:x|twitter)(?:\.com)?|(?:log ?in|sign ?in|sign ?up)(?: (?:to|for) (?:x|twitter))?|javascript is not available|something went wrong(?:[.,] (?:try|but don[’']t fret)\b.*)?)$/i;
+  /^(?:the everything app|from breaking news and entertainment to sports and politics, get the full story\b.*|(?:x|twitter)\. it[’']s what[’']s happening|(?:don[’']t miss )?what[’']s happening|see what[’']s happening in the world right now|happening now|join (?:x )?today|new to (?:x|twitter)\?|trending now|(?:x|twitter)(?:\.com)?|(?:log ?in|sign ?in|sign ?up)(?: (?:to|for) (?:x|twitter))?|javascript is not available|something went wrong(?:[.,] (?:try|but don[’']t fret)\b.*)?)$/i;
 
 function isXOwnTitle(title: string): boolean {
   return X_OWN_TITLE.test(title.trim().replace(/\s*\/\s*(?:x|twitter)$/i, ""));

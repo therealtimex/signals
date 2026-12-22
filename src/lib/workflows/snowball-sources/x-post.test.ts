@@ -43,15 +43,17 @@ describe("#756 checkXPostReadable", () => {
   it.each([
     ["an empty description", '<title>X</title><meta name="description" content="">'],
     ["X's slogan", `<title>X</title><meta property="og:description" content="${SLOGAN}">`],
-    ["X's slogan in other words", '<title>X</title><meta name="description" content="The everything app.">'],
+    ["a slogan that isn't in the list, under X's own title", '<title>X</title><meta name="description" content="A new way to see the world.">'],
     ["X's slogan under the author's name", `<title>Acme on X</title><meta name="description" content="${SLOGAN}">`],
+    ["X's newer slogan under the author's name", '<title>Acme on X</title><meta name="description" content="The everything app.">'],
     ["a visible JavaScript notice", "<title>X</title><h1>JavaScript is not available.</h1>"],
     ["a JavaScript notice under the author's name", "<title>Acme on X</title><h1>JavaScript is not available.</h1>"],
     ["a sign-in wall", "<title>Log in to X / X</title><h1>Sign in to X</h1><h2>Happening now</h2><h2>Join today.</h2>"],
     ["a sign-in wall under the author's name", "<title>Acme on X</title><h1>Don’t miss what’s happening</h1><h2>New to X?</h2><h2>Sign up</h2>"],
     ["X's welcome page", "<title>X. It’s what’s happening / X</title><h1>Happening now</h1>"],
     ["structured data about X itself", '<title>Acme on X</title><script type="application/ld+json">{"@type":"WebSite","name":"X"}</script>'],
-    ["no title at all", `<meta name="description" content="${SLOGAN}">`],
+    ["no title, only X's slogan", `<meta name="description" content="${SLOGAN}">`],
+    ["no title and no text", '<div id="react-root"></div>'],
   ])("does not count %s as the post", async (_name, html) => {
     expect(await check(async (requested) => htmlResponse(requested, html))).toMatchObject({ reason: "no_text" });
   });
@@ -66,6 +68,11 @@ describe("#756 checkXPostReadable", () => {
     "JavaScript is not available on our new chip.",
   ])("counts a post that sounds like X's own text: %s", async (text) => {
     expect(await check(async (requested) => htmlResponse(requested, readableXPage(text)))).toBeNull();
+  });
+
+  it("counts the text of a page without a title", async () => {
+    const page = '<meta name="description" content="We raised a round.">';
+    expect(await check(async (requested) => htmlResponse(requested, page))).toBeNull();
   });
 
   it("counts a post with quotes and markup, and keeps its text whole", async () => {
