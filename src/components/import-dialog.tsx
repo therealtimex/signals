@@ -50,14 +50,17 @@ export interface ImportSuccess {
   added: number;
   updated: number;
   skipped: number;
+  /** Rows that failed. Only the count: the error texts can hold a contact's data. */
+  failed: number;
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
+  /** Set when the data was written but the run, or one of its runs, wasn't recorded. */
+  historyWarning?: string;
   /** X archive: per-phase breakdown from the import route. */
   contactsAdded?: number;
   contactsUpdated?: number;
   postsAdded?: number;
-  uniqueContactCount?: number;
   handlesUpdated?: number;
 }
 
@@ -69,14 +72,30 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Extensions from an `accept` list such as ".csv,.zip". */
+function acceptedExtensions(accept: string): string[] {
+  return accept
+    .split(",")
+    .map((extension) => extension.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** ".csv", ".csv or .zip", ".zip, .csv or .vcf" */
+function formatExtensions(extensions: string[]): string {
+  if (extensions.length < 2) return extensions.join("");
+  return `${extensions.slice(0, -1).join(", ")} or ${extensions[extensions.length - 1]}`;
+}
+
 interface ImportDialogProps {
   config: ImportDialogConfig;
   open: boolean;
   onClose: () => void;
   onSuccess: (result: ImportSuccess) => void;
+  /** The import endpoint answered with an error. It may have recorded a failed run. */
+  onFailure?: () => void;
 }
 
-export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogProps) {
+export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: ImportDialogProps) {
   const [phase, setPhase] = useState<Phase>("pick");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -100,6 +119,13 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
 
   const inspectFile = useCallback(
     async (selected: File) => {
+      const extensions = acceptedExtensions(config.accept);
+      const name = selected.name.toLowerCase();
+      if (!extensions.some((extension) => name.endsWith(extension))) {
+        setError(`Can't import "${selected.name}". Choose a ${formatExtensions(extensions)} file.`);
+        return;
+      }
+
       setFile(selected);
       setError(null);
       setPreview(null);
@@ -117,6 +143,8 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
           return;
         }
 
+        // Also clears the refusal of a wrong file dropped during this inspection.
+        setError(null);
         setPreview({
           ...data.preview,
           tweetCount: data.preview.tweetCount,
@@ -128,7 +156,7 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
         setPhase("pick");
       }
     },
-    [config.previewEndpoint]
+    [config.accept, config.previewEndpoint]
   );
 
   const runImport = useCallback(async () => {
@@ -140,25 +168,30 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch(config.importEndpoint, { method: "POST", body: formData });
-      const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error || "Import failed");
+        // An error page may not be JSON.
+        const failure = await res.json().catch(() => null);
+        setError(failure?.error || "Import failed");
         setPhase("ready");
+        onFailure?.();
         return;
       }
+
+      const data = await res.json();
 
       const result: ImportSuccess = {
         added: data.result?.added ?? 0,
         updated: data.result?.updated ?? 0,
         skipped: data.result?.skipped ?? 0,
+        failed: data.result?.errors?.length ?? 0,
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,
+        historyWarning: data.historyWarning,
         contactsAdded: data.contacts?.added,
         contactsUpdated: data.contacts?.updated,
         postsAdded: data.posts?.added,
-        uniqueContactCount: data.uniqueContactCount,
         handlesUpdated: data.handleBackfill?.updated,
       };
       reset();
@@ -167,7 +200,7 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
       setError("Import failed");
       setPhase("ready");
     }
-  }, [file, config.importEndpoint, reset, onSuccess]);
+  }, [file, config.importEndpoint, reset, onSuccess, onFailure]);
 
   const busy = phase === "previewing" || phase === "importing";
 
@@ -291,7 +324,10 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
         )}
 
         {error && (
-          <p className="text-sm text-destructive" data-testid="import-dialog-error">
+          <p
+            className="text-sm text-destructive [overflow-wrap:anywhere]"
+            data-testid="import-dialog-error"
+          >
             {error}
           </p>
         )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import { SignalsMascot } from "@/components/signals-mascot";
@@ -14,40 +14,54 @@ const AUTO_DISMISS_MS = 10_000;
 /**
  * Minimal toast with one action button. The app has no global toast system
  * yet; this stays local so callers own placement and state.
+ *
+ * It closes itself 10 seconds after it appears, however often the parent
+ * renders. Give each new toast its own `key` so it gets its own 10 seconds.
  */
 export function ActionToast({
   message,
+  detail,
   actionLabel,
   onAction,
   onDismiss,
   tone = "success",
 }: {
   message: string;
-  actionLabel: string;
-  onAction: () => void;
+  /** Second line, for something the reader should know about the result. */
+  detail?: string;
+  /** Omit both to show no action button. */
+  actionLabel?: string;
+  onAction?: () => void;
   onDismiss: () => void;
   tone?: SignalsMascotToastTone;
 }) {
+  const autoDismiss = useEffectEvent(() => onDismiss());
+
   useEffect(() => {
-    const timer = setTimeout(onDismiss, AUTO_DISMISS_MS);
+    const timer = setTimeout(() => autoDismiss(), AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [onDismiss]);
+  }, []);
 
   return (
     <div
       role={tone === "danger" || tone === "warning" ? "alert" : "status"}
-      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border bg-background p-3 pr-2 text-sm shadow-lg"
+      className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 sm:max-w-lg rounded-lg border bg-background p-3 pr-2 text-sm shadow-lg"
     >
       <SignalsMascot mood={mascotMoodForToast(tone)} size={28} />
-      <span>{message}</span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-7 text-xs"
-        onClick={onAction}
-      >
-        {actionLabel}
-      </Button>
+      <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
+        <p>{message}</p>
+        {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
+      </div>
+      {actionLabel && onAction && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 text-xs"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </Button>
+      )}
       <button
         type="button"
         aria-label="Dismiss"
