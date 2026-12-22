@@ -229,6 +229,10 @@ describe("the shown name and the name fields of one card", () => {
     ["Ann Marie Lee", "Marie Ann Lee", "Lee;Ann;Marie;;"],
     ["Dan Vo", "Đan Vo", "Vo;Dan;;;"],
     ["Nancy Lee", "Ann Lee", "Lee;Nancy;;;"],
+    ["An Jo", "Joan", "Jo;An;;;"],
+    ["Li Wu Chen", "Li Li", "Chen;Li;Wu;;"],
+    ["Li Wu", "Lin", "Lin;Li;;;"],
+    ["Jo Hill", "Joan Hill", "Hill;Jo;;;"],
   ])("%s is not the person on a card that is shown as %s", (known, fn, n) => {
     const { id } = createContact({ name: known, phone: PHONE });
     const before = getContactById(id);
@@ -241,11 +245,33 @@ describe("the shown name and the name fields of one card", () => {
     ["Maria Anna Rossi", "Rossi, Maria Anna", "Rossi;Maria;Anna;;"],
     ["Dr. John Smith Jr.", "Dr. Smith, John, Jr.", "Smith;John;;Dr.;Jr."],
     ["伟 王", "王伟", "王;伟;;;"],
+    ["Li Lin", "Lin", "Lin;Li;;;"],
+    ["Li Li", "Li, Li", "Li;Li;;;"],
   ])("%s is the person on a card that is shown as %s", (known, fn, n) => {
     const { id } = createContact({ name: known, phone: PHONE });
     expect(bring(fn, n)).toMatchObject({ added: 0, updated: 1, errors: [] });
     expect(listIdentitiesByContact(id)).toHaveLength(1);
   });
+});
+
+/** Short names that are inside each other, also with and without an accent. */
+const NAMES = ["Li", "Lin", "An", "Ann", "Anna", "Jo", "Joan", "Đo", "Do"];
+
+it("a card is recognized by its name fields only when they have every word it shows, each as often", () => {
+  const wrong: string[] = [];
+  for (const first of NAMES) for (const middle of NAMES) for (const last of NAMES) {
+    for (const shown of [first, last, last + first, first + last, `${first} ${first}`, `${last} ${last}`, `${last} ${first}`]) {
+      const [row] = parseTakeoutContactsText(`BEGIN:VCARD\nFN:${shown}\nN:${last};${first};${middle};;\nTEL:+1 202-555-0130\nEND:VCARD`, "c.vcf");
+      const made = `${first} ${middle} ${last}`.toLowerCase();
+      const left = made.split(" ");
+      const hasAll = shown.toLowerCase().split(" ").every((word) => {
+        const at = left.indexOf(word);
+        return at >= 0 && left.splice(at, 1).length > 0;
+      });
+      if (row!.match!.names.includes(made) !== hasAll) wrong.push(`${shown} (${first} ${middle} ${last})`);
+    }
+  }
+  expect(wrong.slice(0, 20), `${wrong.length}`).toEqual([]);
 });
 
 describe("vCard phone numbers with a label of their own", () => {

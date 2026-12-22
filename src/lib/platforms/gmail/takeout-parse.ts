@@ -42,6 +42,20 @@ function nameWords(name: string): string {
   return takeoutNameKey(name.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " "));
 }
 
+/** Scripts that write a first and a last name without a space between them. */
+const WITHOUT_SPACES = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]+$/u;
+
+/** Whether every one of these words is among the others, a word that comes twice also twice. */
+function hasWords(words: string[], wanted: string[]): boolean {
+  const left = new Map<string, number>();
+  for (const word of words) left.set(word, (left.get(word) ?? 0) + 1);
+  return wanted.every((word) => {
+    const count = left.get(word) ?? 0;
+    left.set(word, count - 1);
+    return count > 0;
+  });
+}
+
 /**
  * The full name of a card, and the other way to write it when its shown name and its name fields say
  * the same: every part, with the given or the family name first, or written together as in "王伟".
@@ -51,18 +65,18 @@ function nameWords(name: string): string {
 function fullNames(shown: string, parts: NameParts): string[] {
   const { prefix, first, middle, last, suffix } = parts;
   const made = fullNameOf(parts);
+  const together = last + first + middle;
   const orders = [
     made,
     joinName(prefix, last, first, middle, suffix),
     joinName(prefix, last, middle, first, suffix),
-    joinName(prefix, last + first + middle, suffix),
+    ...(WITHOUT_SPACES.test(together) ? [joinName(prefix, together, suffix)] : []),
   ];
   const said = nameWords(shown);
   if (said && orders.some((order) => nameWords(order) === said)) return [shown, made];
   const madeWords = nameWords(made).split(" ");
   const shownWords = said.split(" ");
-  const inMade = new Set(madeWords);
-  const shownIsShorter = madeWords.length > shownWords.length && shownWords.every((word) => inMade.has(word));
+  const shownIsShorter = madeWords.length > shownWords.length && hasWords(madeWords, shownWords);
   return [shownIsShorter ? made : shown];
 }
 
