@@ -10,20 +10,22 @@ export function backfillWorksAt(): { upserted: number; skipped: number } {
   return { upserted: result.inserted, skipped: result.skipped };
 }
 
-/** Boot path: legacy migration has already run; reconcile in bounded event-loop turns. */
+/**
+ * Boot path: legacy migration has already run; reconcile in bounded event-loop turns.
+ * Visits only contacts with an employment row, as the synchronous path does. A `works_at` edge of
+ * any other contact has no source of truth to reconcile against: it may be the only record of that
+ * company and title, so start-up must never read it as stale.
+ */
 export async function backfillWorksAtAtBoot(): Promise<{ upserted: number; skipped: number }> {
-  const batch = sqlite.prepare(`SELECT contactId FROM (
-    SELECT contact_id AS contactId FROM contact_employments WHERE contact_id > ?
-    UNION SELECT src_id AS contactId FROM graph_edges
-      WHERE edge_type = 'works_at' AND src_type = 'contact' AND src_id > ?
-    ) ORDER BY contactId LIMIT 25`);
+  const batch = sqlite.prepare(`SELECT DISTINCT contact_id AS contactId FROM contact_employments
+    WHERE contact_id > ? ORDER BY contact_id LIMIT 25`);
   let cursor = "";
   let processed = 0;
   const largeContact = sqlite.prepare(`SELECT
     (SELECT count(*) FROM contact_employments WHERE contact_id = ?) +
     (SELECT count(*) FROM graph_edges WHERE src_type = 'contact' AND src_id = ? AND edge_type = 'works_at') AS count`);
   for (;;) {
-    const rows = batch.all(cursor, cursor) as { contactId: string }[];
+    const rows = batch.all(cursor) as { contactId: string }[];
     if (!rows.length) break;
     let yieldedDuringPage = false;
     for (const row of rows) {

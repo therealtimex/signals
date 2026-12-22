@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, sqlite } from "@/lib/db/client";
 import { contactEmployments, graphEdges } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
@@ -112,8 +112,11 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
     ORDER BY id LIMIT 25`);
   const hasEmployment = sqlite.prepare(`SELECT 1 FROM contact_employments
     WHERE contact_id = ? AND org_id = ? LIMIT 1`);
+  const hasAnyEmployment = sqlite.prepare("SELECT 1 FROM contact_employments WHERE contact_id = ? LIMIT 1");
   let edgeCursor = "";
   for (;;) {
+    // A request may have removed the last employment during a yield; its edges are then not ours to judge.
+    if (!hasAnyEmployment.get(contactId)) return;
     const rows = edgePage.all(contactId, edgeCursor) as { id: string; orgId: string }[];
     if (!rows.length) break;
     sqlite.transaction(() => {
@@ -135,7 +138,10 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
     sqlite.transaction(() => {
       for (const row of rows) {
         const allStints = db.select().from(contactEmployments)
-          .where(and(eq(contactEmployments.contactId, contactId), eq(contactEmployments.orgId, row.orgId))).all();
+          .where(and(eq(contactEmployments.contactId, contactId), eq(contactEmployments.orgId, row.orgId)))
+          // Same order as listContactEmployments: it decides which title wins between equal stints.
+          .orderBy(desc(contactEmployments.isCurrent), desc(contactEmployments.startedAt), desc(contactEmployments.createdAt))
+          .all();
         if (!allStints.length) continue;
         const scope = resolveEdgeScope(allStints);
         const properties = aggregateOrgEdgeProperties(stintsForEdgeScope(allStints, scope));
