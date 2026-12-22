@@ -42,5 +42,10 @@ const seed = sqlite.transaction(() => {
 });
 seed();
 const sizeMiB = Math.round(sqlite.pragma("page_count", { simple: true }) * sqlite.pragma("page_size", { simple: true }) / 1048576);
-console.log(`[boot-fixture] orgs=800 contacts=8000 employments=8000 identities=8000 content_items=24000 interactions=52000 wide_contact_groups=20002 graph_edges=55800 db_mib=${sizeMiB}`);
+// Counted, not typed: contact 0 has the 20,000 wide items and its own two.
+const count = sql => sqlite.prepare(sql).pluck().get();
+const rows = ["orgs", "contacts", "contact_employments", "contact_identities", "content_items", "interactions", "graph_edges"]
+  .map(table => `${table}=${count(`SELECT count(*) FROM ${table}`)}`).join(" ");
+const wide = count("SELECT count(DISTINCT content_item_id) FROM interactions WHERE contact_id = 'fixture-contact-0'");
+console.log(`[boot-fixture] ${rows} wide_contact_groups=${wide} db_mib=${sizeMiB}`);
 sqlite.close();

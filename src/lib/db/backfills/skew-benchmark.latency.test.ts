@@ -34,9 +34,12 @@ it("projects a contact with many employers and aggregates a skewed interaction g
   await backfillEngagedWithEdgesAtBoot();
   await new Promise<void>(resolve => setImmediate(resolve));
   delay.disable();
+  const maxBlockMs = delay.max / 1e6;
   expect(sqlite.inTransaction).toBe(false);
   expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "works_at")).all()).toHaveLength(1000);
   const engagement = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "engaged_with")).get();
   expect(JSON.parse(engagement?.properties ?? "{}").count).toBe(10000);
-  console.log(`[skew-benchmark] works_at_ms=${Math.round(works-start)} engaged_with_ms=${Math.round(performance.now()-works)} max_block_ms=${Math.round(delay.max/1e6)}`);
+  console.log(`[skew-benchmark] works_at_ms=${Math.round(works-start)} engaged_with_ms=${Math.round(performance.now()-works)} max_block_ms=${Math.round(maxBlockMs)}`);
+  // Measured at 22 to 52 ms. In one turn the works_at step alone would block for 400 ms or more.
+  expect(maxBlockMs).toBeLessThan(250);
 }, 60000);
