@@ -53,6 +53,8 @@ export interface ImportSuccess {
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
+  /** Set when the data was written but the run, or one of its runs, wasn't recorded. */
+  historyWarning?: string;
   /** X archive: per-phase breakdown from the import route. */
   contactsAdded?: number;
   contactsUpdated?: number;
@@ -74,9 +76,11 @@ interface ImportDialogProps {
   open: boolean;
   onClose: () => void;
   onSuccess: (result: ImportSuccess) => void;
+  /** The import endpoint answered with an error. It may have recorded a failed run. */
+  onFailure?: () => void;
 }
 
-export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogProps) {
+export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: ImportDialogProps) {
   const [phase, setPhase] = useState<Phase>("pick");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -140,11 +144,13 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch(config.importEndpoint, { method: "POST", body: formData });
-      const data = await res.json();
+      // An error page may not be JSON; the server still answered.
+      const data = await res.json().catch(() => null);
 
-      if (!res.ok) {
-        setError(data.error || "Import failed");
+      if (!res.ok || !data) {
+        setError(data?.error || "Import failed");
         setPhase("ready");
+        onFailure?.();
         return;
       }
 
@@ -155,6 +161,7 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,
+        historyWarning: data.historyWarning,
         contactsAdded: data.contacts?.added,
         contactsUpdated: data.contacts?.updated,
         postsAdded: data.posts?.added,
@@ -167,7 +174,7 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
       setError("Import failed");
       setPhase("ready");
     }
-  }, [file, config.importEndpoint, reset, onSuccess]);
+  }, [file, config.importEndpoint, reset, onSuccess, onFailure]);
 
   const busy = phase === "previewing" || phase === "importing";
 
@@ -291,7 +298,10 @@ export function ImportDialog({ config, open, onClose, onSuccess }: ImportDialogP
         )}
 
         {error && (
-          <p className="text-sm text-destructive" data-testid="import-dialog-error">
+          <p
+            className="text-sm text-destructive [overflow-wrap:anywhere]"
+            data-testid="import-dialog-error"
+          >
             {error}
           </p>
         )}

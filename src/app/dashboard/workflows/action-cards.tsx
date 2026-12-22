@@ -18,6 +18,7 @@ import {
   ENRICH_ACTION_IDS,
   actionNeedsPlatformConnection,
   getActionRunButtonLabel,
+  importHistoryNotice,
 } from "@/app/dashboard/workflows/action-cards-utils";
 import {
   ImportDialog,
@@ -25,6 +26,7 @@ import {
   type ImportSuccess,
 } from "@/components/import-dialog";
 import { ActionToast } from "@/components/action-toast";
+import type { PlatformImportStats } from "@/lib/workflows/import-stats";
 
 const CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME = "Contact profile pipeline";
 
@@ -187,16 +189,11 @@ function getImportDialogConfig(action: ActionDef): ImportDialogConfig {
 
 type SyncStat = { totalSynced: number; lastSyncedAt: number | null };
 
-/** Last-run stats for a file import card, from the latest import workflow run. */
-type ImportStats = {
-  status: string;
-  added: number;
-  updated: number;
-  skipped: number;
-  lastRunAt: number;
-  source: "csv" | "zip" | null;
-  fileName: string | null;
-};
+/** Each platform's last recorded file import, read by the page on every render. */
+export type ImportStatsByPlatform = Record<
+  ActionDef["platform"],
+  PlatformImportStats | null
+>;
 
 type PlatformStatus = {
   connected: boolean;
@@ -208,7 +205,6 @@ type PlatformStatus = {
   googleContactCount: number | null;
   mailAccountCount: number;
   syncStats: Record<string, SyncStat>;
-  importStats: ImportStats | null;
 };
 
 /** Per-action restriction: reason text, optional navigation target, and whether the button is disabled (no nav target). */
@@ -283,14 +279,19 @@ function formatRelativeTime(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleDateString();
 }
 
-export function ActionCards() {
+export function ActionCards({ importStats }: { importStats: ImportStatsByPlatform }) {
   const router = useRouter();
   const [running, setRunning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
   const [result, setResult] = useState<{ id: string; message: string } | null>(null);
   const [importAction, setImportAction] = useState<ActionDef | null>(null);
-  const [toast, setToast] = useState<{ message: string; runId: string | null } | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    runId: string | null;
+    historyNotice?: string;
+  } | null>(null);
   const [pipelineFollowUp, setPipelineFollowUp] = useState<{
     uniqueContactCount: number;
     running: boolean;
@@ -298,9 +299,9 @@ export function ActionCards() {
 
   // Connection status for each platform (expanded with capability data)
   const [platformStatus, setPlatformStatus] = useState<Record<string, PlatformStatus>>({
-    x: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {}, importStats: null },
-    linkedin: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {}, importStats: null },
-    gmail: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {}, importStats: null },
+    x: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {} },
+    linkedin: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {} },
+    gmail: { connected: false, loading: true, syncCapable: false, grantedScopes: "", hasBrowserSession: false, contactsWithEmailCount: 999, googleContactCount: null, mailAccountCount: 0, syncStats: {} },
   });
 
   useEffect(() => {
@@ -336,7 +337,6 @@ export function ActionCards() {
           googleContactCount: null,
           mailAccountCount: 0,
           syncStats: xSyncStats,
-          importStats: xData.importStats ?? null,
         },
         linkedin: {
           connected: !!liData.connected,
@@ -348,7 +348,6 @@ export function ActionCards() {
           googleContactCount: null,
           mailAccountCount: 0,
           syncStats: liData.syncStats ?? {},
-          importStats: liData.importStats ?? null,
         },
         gmail: {
           connected: !!gmData.connected,
@@ -360,7 +359,6 @@ export function ActionCards() {
           googleContactCount: null,
           mailAccountCount: gmData.mailAccountCount ?? 0,
           syncStats: gmData.syncStats ?? {},
-          importStats: gmData.importStats ?? null,
         },
       });
     });
@@ -428,6 +426,14 @@ export function ActionCards() {
   const handleImportSuccess = useCallback((action: ActionDef, result: ImportSuccess) => {
     setImportAction(null);
 
+    const showToast = (message: string, imported: "contacts" | "archive") =>
+      setToast((prev) => ({
+        id: (prev?.id ?? 0) + 1,
+        message,
+        runId: result.workflowRunId,
+        historyNotice: result.historyWarning ? importHistoryNotice(imported, result) : undefined,
+      }));
+
     if (action.id === "x-import-archive") {
       const contactParts: string[] = [];
       if (result.contactsAdded != null) {
@@ -440,10 +446,7 @@ export function ActionCards() {
         result.postsAdded != null ? `${result.postsAdded} tweets imported` : null;
       const summary = [contactParts.join(", "), postsPart].filter(Boolean).join(" · ");
 
-      setToast({
-        message: summary || `Imported ${result.fileName}`,
-        runId: result.workflowRunId,
-      });
+      showToast(summary || `Imported ${result.fileName}`, "archive");
 
       if ((result.uniqueContactCount ?? 0) > 0) {
         setPipelineFollowUp({
@@ -452,28 +455,13 @@ export function ActionCards() {
         });
       }
     } else {
-      setToast({
-        message: `Imported ${result.fileName}: ${result.added} added, ${result.updated} updated, ${result.skipped} skipped`,
-        runId: result.workflowRunId,
-      });
+      showToast(
+        `Imported ${result.fileName}: ${result.added} added, ${result.updated} updated, ${result.skipped} skipped`,
+        "contacts"
+      );
     }
 
-    // Reflect the new last-run stats on the import card without a refetch
-    setPlatformStatus((prev) => ({
-      ...prev,
-      [action.platform]: {
-        ...prev[action.platform],
-        importStats: {
-          status: "completed",
-          added: result.added,
-          updated: result.updated,
-          skipped: result.skipped,
-          lastRunAt: Math.floor(Date.now() / 1000),
-          source: result.source,
-          fileName: result.fileName,
-        },
-      },
-    }));
+    // Re-reads the last recorded import, so the card says what a reload would say.
     router.refresh();
   }, [router]);
 
@@ -641,7 +629,7 @@ export function ActionCards() {
 
                       {action.type === "upload" ? (
                         (() => {
-                          const stats = status.importStats;
+                          const stats = isLoading ? null : importStats[platform];
                           if (!stats) return null;
                           return (
                             <div className="space-y-1 text-xs text-muted-foreground">
@@ -734,13 +722,18 @@ export function ActionCards() {
           open
           onClose={() => setImportAction(null)}
           onSuccess={(result) => handleImportSuccess(importAction, result)}
+          onFailure={() => router.refresh()}
         />
       )}
 
       {toast && (
         <ActionToast
+          key={toast.id}
           message={toast.message}
-          actionLabel="View in Runs"
+          detail={toast.historyNotice}
+          tone={toast.historyNotice ? "warning" : "success"}
+          // Without a recorded run there is nothing to view.
+          actionLabel={toast.historyNotice && !toast.runId ? undefined : "View in Runs"}
           onAction={() => {
             const target = toast.runId
               ? `/dashboard/workflows/${toast.runId}`

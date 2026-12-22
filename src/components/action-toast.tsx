@@ -17,14 +17,18 @@ const AUTO_DISMISS_MS = 10_000;
  */
 export function ActionToast({
   message,
+  detail,
   actionLabel,
   onAction,
   onDismiss,
   tone = "success",
 }: {
   message: string;
-  actionLabel: string;
-  onAction: () => void;
+  /** Second line, for something the reader should know about the result. */
+  detail?: string;
+  /** Omit both to show no action button. */
+  actionLabel?: string;
+  onAction?: () => void;
   onDismiss: () => void;
   tone?: SignalsMascotToastTone;
 }) {
@@ -36,18 +40,23 @@ export function ActionToast({
   return (
     <div
       role={tone === "danger" || tone === "warning" ? "alert" : "status"}
-      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border bg-background p-3 pr-2 text-sm shadow-lg"
+      className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 sm:max-w-lg rounded-lg border bg-background p-3 pr-2 text-sm shadow-lg"
     >
       <SignalsMascot mood={mascotMoodForToast(tone)} size={28} />
-      <span>{message}</span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-7 text-xs"
-        onClick={onAction}
-      >
-        {actionLabel}
-      </Button>
+      <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
+        <p>{message}</p>
+        {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
+      </div>
+      {actionLabel && onAction && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 text-xs"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </Button>
+      )}
       <button
         type="button"
         aria-label="Dismiss"
