@@ -144,6 +144,8 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
           return;
         }
 
+        // Also clears the refusal of a wrong file dropped during this inspection.
+        setError(null);
         setPreview({
           ...data.preview,
           tweetCount: data.preview.tweetCount,

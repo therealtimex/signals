@@ -426,6 +426,50 @@ describe("file imports on the Automation page", () => {
       expect(toast()?.textContent).not.toContain("Your contacts are imported");
     });
 
+    it("x: doesn't claim that only the history is missing when all contacts failed", async () => {
+      rejectRows("contacts");
+      rejectImportHistory();
+      await chooseFile("Import X archive", xArchive("archive.zip"));
+      await runImport();
+
+      expect(toast()?.textContent).toContain("0 contacts added · 1 tweets imported · 1 failed");
+      expect(toast()?.textContent).toContain("This import's history entry is missing, so it isn't listed in Runs.");
+      expect(toast()?.textContent).not.toContain("Your archive is imported");
+    });
+
+    it("x: says that part of the history is missing when contacts failed and one run was saved", async () => {
+      rejectRows("contacts");
+      rejectImportHistory("json_extract(NEW.config, '$.importSubType') = 'x_archive_contacts'");
+      await chooseFile("Import X archive", xArchive("archive.zip"));
+      await runImport();
+
+      expect(toast()?.textContent).toContain(
+        "Part of this import's history is missing, so Runs doesn't show all of it."
+      );
+      expect(toast()?.textContent).not.toContain("Your archive is imported");
+      expect(viewRun()).toBeDefined();
+    });
+
+    it("says that the import failed, as the server records it, when the other rows were skipped", async () => {
+      const followers = (...ids: string[]) => {
+        const list = ids.map((id) => `{"follower":{"accountId":"${id}"}}`).join(",");
+        const bytes = zipSync({ "data/follower.js": strToU8(`window.YTD.follower.part0 = [${list}]`) });
+        return new File([new Uint8Array(bytes)], "archive.zip");
+      };
+      await chooseFile("Import X archive", followers("130130"));
+      await runImport();
+      // The first follower is known by now and is skipped; the new one fails.
+      rejectRows("contacts");
+      await chooseFile("Import X archive", followers("130130", "130131"));
+      await runImport();
+
+      expect(importRuns()).toEqual([{ status: "completed" }, { status: "failed" }]);
+      expect(toast()?.textContent).toContain(
+        "Import failed. archive.zip: 0 added, 0 updated, 1 skipped, 1 failed"
+      );
+      expect(card("Import X archive").textContent).toContain("Last import failed");
+    });
+
     it("doesn't turn the card red when every row failed and the run could not be recorded", async () => {
       rejectRows("contacts");
       rejectImportHistory();

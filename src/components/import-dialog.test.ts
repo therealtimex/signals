@@ -217,6 +217,38 @@ describe("ImportDialog", () => {
     expect(container.querySelector('[data-testid="import-dialog-error"]')).toBeNull();
   });
 
+  it("drops the message about a wrong file when the inspection under way succeeds", async () => {
+    let answer: (response: unknown) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+    await act(async () => {
+      root.render(
+        createElement(ImportDialog, { config: CONFIG, open: true, onClose: vi.fn(), onSuccess: vi.fn() })
+      );
+    });
+    const dropZone = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Drop your export here")
+    )!;
+    await selectFile(container, new File(["csv-bytes"], "Connections.csv"));
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [new File(["x"], "notes.txt")] } });
+    await act(async () => {
+      dropZone.dispatchEvent(drop);
+    });
+    expect(container.querySelector('[data-testid="import-dialog-error"]')?.textContent).toContain("notes.txt");
+
+    await act(async () => {
+      answer({
+        ok: true,
+        json: async () => ({
+          preview: { source: "csv", fileName: "Connections.csv", fileSize: 9, totalRows: 2 },
+        }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector('[data-testid="import-dialog-inspection"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="import-dialog-error"]')).toBeNull();
+  });
+
   it.each([
     [".csv,.zip", "Connections.CSV"],
     [".csv,.zip", "Export.Zip"],
