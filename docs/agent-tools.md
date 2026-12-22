@@ -625,10 +625,28 @@ surfaces.
 `semantic_search` requires Signals running as a RealtimeX Local App with the `llm.embed` permission granted. Vectors are stored locally in SQLite; only embedding generation is delegated to RealtimeX.
 
 `generate_persona` resolves the global persona mode at call time. Structured workflow requires the
-embedded runtime plus `llm.chat`. Terminal-agent mode creates one fresh RTX thread per contact,
+embedded runtime plus `llm.chat`. Terminal-agent mode requires the embedded runtime plus
+`desktop.runtime-sessions`; it sends every job to one dedicated RTX thread, "Persona Generation",
 writes a frozen evidence brief, and blocks programmatic callers until `complete_persona_job`
-validates and persists the result. Automated persona jobs must not call `get_persona_evidence` or
-`upsert_persona`; Signals owns their evidence, validation, provenance, and write.
+validates and persists the result, or until the wait ends (5 minutes by default). Automated persona
+jobs must not call `get_persona_evidence` or `upsert_persona`; Signals owns their evidence,
+validation, provenance, and write.
+
+`generate_persona` refuses or fails like this. The tool answers HTTP 500 `EXECUTION_ERROR` with the
+message, which names the fix when there is one; `POST /api/contacts/{id}/generate-persona`, which the
+dashboard uses, gives each case its own status and code.
+
+| Case | `POST /api/contacts/{id}/generate-persona` | Workflow run |
+|------|--------------------------------------------|--------------|
+| Contact not found | 404 `NOT_FOUND` | None |
+| Not enough evidence (no active identity, published post or seen post, and fewer than 3 shared interactions) | 409 `PERSONA_EVIDENCE_ERROR` | None |
+| The active persona was scoped `local_only` by hand | 409 `PERSONA_SCOPE_ERROR` | None, or `failed` if it was scoped so while a terminal agent was working |
+| RealTimeX, a permission or the terminal agent is unavailable, or the agent fails or doesn't answer in time | 503 `PERSONA_GENERATION_UNAVAILABLE` | `failed` |
+| The model's output is still invalid after the retry | 502 `PERSONA_SYNTHESIS_ERROR` | `failed` |
+| Invalid request | 400 `VALIDATION_ERROR` with `details` (the tool answers 400 `VALIDATION_ERROR` too) | None |
+
+A failed embedding is not an error: the persona is saved, and the run completes with the reason in
+its `errors`.
 
 **Publish lane** (`get_publish_job`, `update_publish_job`, `complete_publish`) coordinates CRM publish jobs with RTX terminal agents. Each job target may snapshot `targetId`, `expectedHandle`, and `sessionName`; callbacks should return `targetId` and the preparation `leaseId`. Browser content manipulation runs in the `signals-publish` skill. Signals owns target activation and live identity verification through `prepare_platform_target`.
 
