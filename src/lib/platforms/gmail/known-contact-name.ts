@@ -10,12 +10,6 @@ type Place = { from: number; to: number };
 
 const wordsOf = (name: string) => nameWords(name).split(" ").filter(Boolean);
 
-/** Whether a stored name already says a part of a card, and maybe more: "Smith Jr." says "Smith", and "王伟" says "伟". */
-function says(stored: string, part: string): boolean {
-  const split = (name: string) => wordsOf(name.normalize("NFKC").replace(/[\p{Script=Han}\p{Script=Hangul}]/gu, " $& "));
-  return hasWords(split(stored), split(part));
-}
-
 const apart = (a: Place, b: Place | undefined) => !b || a.to <= b.from || b.to <= a.from;
 
 /** Every place where the words of a part stand one after the other. Letters inside a word don't count: "Li" isn't in "Lin". */
@@ -53,11 +47,31 @@ function writtenWords(name: string) {
 
 const partWords = (part: string | null) => writtenWords(part ?? "").map((word) => word.key);
 
+/** The words of a name, where every Chinese or Korean character counts as one: "王伟" has no space to split it at. */
+const characterWords = (name: string) => wordsOf(name.normalize("NFKC").replace(/[\p{Script=Han}\p{Script=Hangul}]/gu, " $& "));
+
+/**
+ * Whether the stored name already says a part of the card, and maybe more: the last name "Smith Jr."
+ * says "Smith". A part that isn't stored can be in the full name, in words that no other part needs.
+ */
+function says(known: StoredName, card: CardName, part: Part): boolean {
+  const stored = known[part];
+  const value = card[part] ?? "";
+  if (!stored) {
+    const both = [known.firstName || card.firstName, known.lastName || card.lastName];
+    return hasWords(characterWords(known.name), characterWords(both.filter(Boolean).join(" ")));
+  }
+  if (hasWords(partWords(stored), partWords(value))) return true;
+  // The whole of "王伟" typed as one name is stored as the first name.
+  return !known[part === "firstName" ? "lastName" : "firstName"] && hasWords(characterWords(stored), characterWords(value));
+}
+
 /**
  * The stored full name with only the changed parts replaced. Everything else in it stays: a middle
  * name, a suffix, and a longer form of the same name. No word of it counts for both parts.
  */
-function withChangedParts(known: StoredName, changed: ChangedParts): string {
+function withChangedParts(known: StoredName, card: CardName): string {
+  const changed = changedParts(known, card);
   const written = writtenWords(known.name);
   const words = written.map((word) => word.key);
   const old = { firstName: partWords(known.firstName), lastName: partWords(known.lastName) };
@@ -83,7 +97,7 @@ function withChangedParts(known: StoredName, changed: ChangedParts): string {
     // The same words are written anew. Otherwise the name can already say it, in a longer form or in another place.
     const sameWords = own && valueWords.join(" ") === old[part].join(" ");
     if (!sameWords) {
-      if (says(known[part] ?? "", value)) continue;
+      if (known[part] && says(known, card, part)) continue;
       const said = placesOf(valueWords, words).filter((place) => apart(place, other));
       if (said.length > 0) {
         places[part] = part === "firstName" ? said[0] : said.at(-1);
@@ -142,9 +156,9 @@ export function nameAfterCard(known: StoredName, card: CardName): string {
   const { name, firstName, lastName } = card;
   if (name && firstName && lastName && showsBoth(name, firstName, lastName)) {
     const isNew = (["firstName", "lastName"] as const).some(
-      (part) => changed[part] && !says(known[part] || known.name, changed[part]),
+      (part) => changed[part] && !says(known, card, part),
     );
     if ((isNew && !splitTooEarly) || hasWords(wordsOf(name), wordsOf(known.name))) return name;
   }
-  return splitTooEarly ? known.name : withChangedParts(known, changed);
+  return splitTooEarly ? known.name : withChangedParts(known, card);
 }
