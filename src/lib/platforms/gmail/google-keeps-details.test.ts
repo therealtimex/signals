@@ -1,0 +1,329 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { ensureOrgByName } from "@/lib/db/queries/orgs";
+import { db } from "@/lib/db/client";
+import { platformAccounts } from "@/lib/db/schema";
+import type { SyncResult } from "@/lib/platforms/adapter";
+import type { GooglePerson } from "@/lib/platforms/gmail/client";
+import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
+import { parseTakeoutContactsText } from "@/lib/platforms/gmail/takeout-parse";
+import { syncContactsFromGmail } from "@/lib/platforms/sync-gmail-contacts";
+import { resetCoreTables } from "@/test/db";
+
+const google = vi.hoisted(() => ({ people: [] as unknown[] }));
+vi.mock("@/lib/platforms/gmail/client", () => ({
+  getGoogleContacts: vi.fn(async () => ({ connections: google.people })),
+}));
+
+const EMAIL = "ada@example.com";
+const PHONE = "+1 202-555-0101";
+const SECOND_PHONE = "+1 202-555-0102";
+const GOOGLE_ID = "c1";
+
+/** What one Google card says; a missing key is a value the card doesn't have. */
+type Card = {
+  /** The full name as Google shows it, when it is more than the first and last name. */
+  display?: string;
+  given?: string;
+  family?: string;
+  email?: string;
+  phone?: string;
+  company?: string;
+  title?: string;
+};
+
+/** The card in a Google Contacts export, read by the real parser. */
+async function importFile(card: Card): Promise<SyncResult> {
+  const text = [
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    `UID:${GOOGLE_ID}`,
+    ...(card.display ? [`FN:${card.display}`] : []),
+    ...(card.given || card.family ? [`N:${card.family ?? ""};${card.given ?? ""};;;`] : []),
+    ...(card.email ? [`EMAIL:${card.email}`] : []),
+    ...(card.phone ? [`TEL:${card.phone}`] : []),
+    ...(card.company || card.title ? [`ORG:${card.company ?? ""};${card.title ?? ""}`] : []),
+    "END:VCARD",
+  ].join("\r\n");
+  return importTakeoutContacts(parseTakeoutContactsText(text, "contacts.vcf"));
+}
+
+async function syncPerson(person: Omit<GooglePerson, "resourceName">): Promise<SyncResult> {
+  google.people = [{ resourceName: `people/${GOOGLE_ID}`, ...person }];
+  return syncContactsFromGmail("google-account");
+}
+
+/** The card as the People API answers it: a field without a value is left out. */
+async function syncAccount(card: Card): Promise<SyncResult> {
+  return syncPerson({
+    ...(card.given || card.family
+      ? {
+          names: [
+            {
+              displayName: card.display ?? [card.given, card.family].filter(Boolean).join(" "),
+              givenName: card.given,
+              familyName: card.family,
+            },
+          ],
+        }
+      : {}),
+    ...(card.email ? { emailAddresses: [{ value: card.email }] } : {}),
+    ...(card.phone ? { phoneNumbers: [{ value: card.phone }] } : {}),
+    ...(card.company || card.title ? { organizations: [{ name: card.company, title: card.title }] } : {}),
+  });
+}
+
+/** A contact with everything filled, and the identity that makes its Google account known. */
+function filledContact(googleUserId: string | null): string {
+  const contact = createContact({
+    name: "Ada Lovelace",
+    firstName: "Ada",
+    lastName: "Lovelace",
+    email: EMAIL,
+    phone: PHONE,
+    company: "Acme",
+    title: "CTO",
+  });
+  createIdentity({
+    contactId: contact.id,
+    platform: googleUserId ? "gmail" : "linkedin",
+    platformUserId: googleUserId ?? "ada-lovelace",
+    platformHandle: EMAIL,
+    headline: "CTO at Acme",
+    bio: "Writes about engines.",
+    location: "London",
+    websiteUrl: "https://ada.example.com",
+    avatarUrl: "https://images.example.com/ada.png",
+    isPrimary: 1,
+  });
+  return contact.id;
+}
+
+function addPhone(contactId: string, value: string): void {
+  createContactChannel({ contactId, channelType: "phone", value, source: "test" });
+}
+
+/** Everything of the contact that a Google card could take away. */
+function details(contactId: string) {
+  const contact = getContactById(contactId)!;
+  return {
+    name: contact.name,
+    firstName: contact.firstName,
+    lastName: contact.lastName,
+    email: contact.email,
+    phone: contact.phone,
+    company: contact.company,
+    title: contact.title,
+    headline: contact.headline,
+    bio: contact.bio,
+    location: contact.location,
+    website: contact.website,
+    avatarUrl: contact.avatarUrl,
+    channels: listContactChannels(contactId)
+      .map((channel) => `${channel.channelType} ${channel.value}${channel.isPrimary ? " (main)" : ""}`)
+      .sort(),
+    jobs: listContactEmployments(contactId)
+      .map((job) => `${job.title}${job.isCurrent ? " (current)" : ""}`)
+      .sort(),
+  };
+}
+
+const WAYS = [
+  { way: "file import, known Google account", bring: importFile, googleUserId: `takeout:${GOOGLE_ID}` },
+  { way: "file import, known email address", bring: importFile, googleUserId: null },
+  { way: "contact sync, known Google account", bring: syncAccount, googleUserId: GOOGLE_ID },
+  { way: "contact sync, known email address", bring: syncAccount, googleUserId: null },
+];
+
+beforeEach(() => {
+  resetCoreTables();
+  db.insert(platformAccounts)
+    .values({ id: "google-account", platform: "gmail", displayName: "Test Google", authType: "oauth" })
+    .onConflictDoNothing()
+    .run();
+});
+
+describe.each(WAYS)("$way: a value the Google card doesn't have changes nothing", ({ bring, googleUserId }) => {
+  async function expectUnchangedTwice(contactId: string, card: Card): Promise<void> {
+    const before = details(contactId);
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(card)).toMatchObject({ added: 0, updated: 1, errors: [] });
+      expect(details(contactId), `after round ${round}`).toEqual(before);
+    }
+  }
+
+  it("a card with only a name and an email address", async () => {
+    await expectUnchangedTwice(filledContact(googleUserId), { given: "Ada", family: "Lovelace", email: EMAIL });
+  });
+
+  it("the same for a contact with two phone numbers", async () => {
+    const contactId = filledContact(googleUserId);
+    addPhone(contactId, SECOND_PHONE);
+    await expectUnchangedTwice(contactId, { given: "Ada", family: "Lovelace", email: EMAIL });
+  });
+
+  // From here on the cards have the phone number, so each test fails only for the value it names.
+  it("a card without a name keeps the name", async () => {
+    await expectUnchangedTwice(filledContact(googleUserId), { email: EMAIL, phone: PHONE });
+  });
+
+  it("a card with only a first name keeps the last name", async () => {
+    await expectUnchangedTwice(filledContact(googleUserId), { given: "Ada", email: EMAIL, phone: PHONE });
+  });
+
+  it("a card with the company but no job title keeps the title", async () => {
+    await expectUnchangedTwice(filledContact(googleUserId), {
+      given: "Ada",
+      family: "Lovelace",
+      email: EMAIL,
+      phone: PHONE,
+      company: "Acme",
+    });
+  });
+
+  it("a card without a company keeps every current job", async () => {
+    const contactId = filledContact(googleUserId);
+    createContactEmployment({
+      contactId,
+      orgId: ensureOrgByName("Initech", "test").id,
+      title: "Advisor",
+      isCurrent: true,
+      source: "test",
+    });
+    await expectUnchangedTwice(contactId, { given: "Ada", family: "Lovelace", email: EMAIL, phone: PHONE });
+  });
+
+  it("a new company without a job title leaves the old title with the old job", async () => {
+    const contactId = filledContact(googleUserId);
+    await bring({ given: "Ada", family: "Lovelace", email: EMAIL, phone: PHONE, company: "Globex" });
+    expect(details(contactId)).toMatchObject({ company: "Globex", title: null, jobs: ["CTO", "null (current)"] });
+  });
+
+  it("values the card has still arrive", async () => {
+    const contactId = filledContact(googleUserId);
+    const card = {
+      given: "Augusta",
+      family: "King",
+      email: EMAIL,
+      phone: "+1 202-555-0103",
+      company: "Globex",
+      title: "VP Engineering",
+    };
+    expect(await bring(card)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(details(contactId)).toMatchObject({
+      name: "Augusta King",
+      firstName: "Augusta",
+      lastName: "King",
+      email: EMAIL,
+      phone: "+1 202-555-0103",
+      company: "Globex",
+      title: "VP Engineering",
+      channels: [`email ${EMAIL} (main)`, `phone ${PHONE}`, "phone +1 202-555-0103 (main)"].sort(),
+      jobs: ["CTO", "VP Engineering (current)"],
+    });
+  });
+});
+
+describe.each([
+  { way: "file import", bring: importFile },
+  { way: "contact sync", bring: syncAccount },
+])("$way: the same card again keeps the full name", ({ bring }) => {
+  const names = () => listContacts({}).data.map((contact) => contact.name);
+
+  it.each([
+    { display: "John Smith Jr.", given: "John", family: "Smith" },
+    { display: "Maria Anna Rossi", given: "Maria", family: "Rossi" },
+    { display: "王伟", given: "伟", family: "王" },
+  ])("$display", async (name) => {
+    for (let round = 1; round <= 3; round++) {
+      await bring({ ...name, email: EMAIL });
+      expect(names(), `after round ${round}`).toEqual([name.display]);
+    }
+    // A name that did change arrives, and in full.
+    for (let round = 1; round <= 2; round++) {
+      await bring({ given: name.given, family: "King", display: `${name.given} van King`, email: EMAIL });
+      expect(names()).toEqual([`${name.given} van King`]);
+    }
+  });
+
+  it("a name changed in Signals only", async () => {
+    await bring({ display: "John Smith", given: "John", family: "Smith", email: EMAIL });
+    updateContact(listContacts({}).data[0]!.id, { name: "Johnny Smith" });
+    await bring({ display: "John Smith", given: "John", family: "Smith", email: EMAIL });
+    expect(names()).toEqual(["Johnny Smith"]);
+  });
+
+  it("a contact typed in Signals with the same full name", async () => {
+    createContact({ name: "John Smith Jr.", email: EMAIL });
+    await bring({ display: "John Smith Jr.", given: "John", family: "Smith", email: EMAIL });
+    await bring({ display: "John Smith Jr.", given: "John", family: "Smith", email: EMAIL });
+    expect(names()).toEqual(["John Smith Jr."]);
+  });
+
+  it("emptied first and last name fields are filled again", async () => {
+    const { id } = createContact({ name: "Ada Lovelace", email: EMAIL });
+    updateContact(id, { firstName: null, lastName: null });
+    await bring({ given: "Ada", family: "Lovelace", email: EMAIL });
+    expect(getContactById(id)).toMatchObject({ name: "Ada Lovelace", firstName: "Ada", lastName: "Lovelace" });
+  });
+});
+
+describe.each(WAYS.filter((way) => way.googleUserId))("$way", ({ bring, googleUserId }) => {
+  it("a card without an email address keeps it, and a new one arrives", async () => {
+    const contactId = filledContact(googleUserId);
+    const before = details(contactId);
+    await bring({ given: "Ada", family: "Lovelace", phone: PHONE });
+    await bring({ given: "Ada", family: "Lovelace", phone: PHONE });
+    expect(details(contactId)).toEqual(before);
+
+    await bring({ given: "Ada", family: "Lovelace", email: "ada.new@example.com", phone: PHONE });
+    expect(details(contactId).channels).toEqual(
+      [`email ${EMAIL}`, "email ada.new@example.com (main)", `phone ${PHONE} (main)`].sort(),
+    );
+  });
+});
+
+describe("file import: the full name of a card that doesn't write one", () => {
+  it.each([
+    ["vCard", "contacts.vcf", ["BEGIN:VCARD", "N:Nguyen;Lan;Thi;Dr.;Jr.", `EMAIL:${EMAIL}`, "END:VCARD"]],
+    [
+      "CSV",
+      "contacts.csv",
+      [
+        "First Name,Middle Name,Last Name,Name Prefix,Name Suffix,E-mail 1 - Value",
+        `Lan,Thi,Nguyen,Dr.,Jr.,${EMAIL}`,
+      ],
+    ],
+  ])("%s, twice", (_format, fileName, lines) => {
+    for (let round = 1; round <= 2; round++) {
+      expect(importTakeoutContacts(parseTakeoutContactsText(lines.join("\n"), fileName)).errors).toEqual([]);
+      expect(listContacts({}).data).toMatchObject([
+        { name: "Dr. Lan Thi Nguyen Jr.", firstName: "Lan", lastName: "Nguyen", email: EMAIL },
+      ]);
+    }
+  });
+});
+
+describe("contact sync: empty and blank values in Google's answer are no values", () => {
+  it.each([
+    ["known Google account", GOOGLE_ID],
+    ["known email address", null],
+  ])("%s", async (_name, googleUserId) => {
+    const contactId = filledContact(googleUserId);
+    const before = details(contactId);
+    for (const blank of ["", "  "]) {
+      const result = await syncPerson({
+        names: [{ displayName: blank, givenName: blank, familyName: blank }],
+        // The main address is blank; the second one is what an unknown account is found by.
+        emailAddresses: [{ value: blank, metadata: { primary: true } }, { value: EMAIL }],
+        phoneNumbers: [{ value: blank }],
+        organizations: [{ name: blank, title: blank }],
+      });
+      expect(result).toMatchObject({ added: 0, updated: 1, errors: [] });
+      expect(details(contactId)).toEqual(before);
+    }
+  });
+});

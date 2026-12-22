@@ -14,6 +14,16 @@ export interface TakeoutContactRow {
   notes: string | null;
 }
 
+/** The parts of a name in the order they are read. */
+type NameParts = Record<"prefix" | "first" | "middle" | "last" | "suffix", string>;
+
+const joinName = (...parts: string[]) => parts.filter(Boolean).join(" ");
+
+/** The full name of a card that doesn't write one itself. */
+function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string {
+  return first || last ? joinName(prefix, first, middle, last, suffix) : "";
+}
+
 function unfoldVcardLines(text: string): string[] {
   const raw = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines: string[] = [];
@@ -37,11 +47,9 @@ function parseVcardProperty(line: string): { key: string; value: string } | null
   return { key, value };
 }
 
-function parseStructuredName(value: string): { firstName: string; lastName: string } {
-  const parts = value.split(";").map((part) => part.trim());
-  const lastName = parts[0] ?? "";
-  const firstName = parts[1] ?? "";
-  return { firstName, lastName };
+function parseStructuredName(value: string): NameParts {
+  const [last = "", first = "", middle = "", prefix = "", suffix = ""] = value.split(";").map((part) => part.trim());
+  return { prefix, first, middle, last, suffix };
 }
 
 function makeResourceId(email: string | null, uid: string | null, index: number): string {
@@ -70,7 +78,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
     const fn = props.get("FN")?.[0] ?? "";
     const n = props.get("N")?.[0];
-    const nameParts = n ? parseStructuredName(n) : { firstName: "", lastName: "" };
+    const nameParts = parseStructuredName(n ?? "");
     const email =
       props.get("EMAIL")?.find(Boolean)?.toLowerCase() ??
       props.get("ITEM1.EMAIL")?.find(Boolean)?.toLowerCase() ??
@@ -84,7 +92,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
     const displayName =
       fn ||
-      [nameParts.firstName, nameParts.lastName].filter(Boolean).join(" ") ||
+      fullNameOf(nameParts) ||
       email ||
       "";
 
@@ -92,8 +100,8 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
     rows.push({
       resourceId: makeResourceId(email, uid, index),
-      firstName: nameParts.firstName,
-      lastName: nameParts.lastName,
+      firstName: nameParts.first,
+      lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
       phone,
@@ -137,6 +145,9 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
 
   const getGiven = pick("given name", "first name");
   const getFamily = pick("family name", "last name");
+  const getMiddle = pick("middle name", "additional name");
+  const getPrefix = pick("name prefix");
+  const getSuffix = pick("name suffix");
   const getName = pick("name");
   const getEmail = pick("e-mail 1 - value", "email", "e-mail address");
   const getPhone = pick("phone 1 - value", "phone");
@@ -153,18 +164,22 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
 
   for (let i = 1; i < records.length; i++) {
     const fields = records[i]!;
-    const firstName = getGiven(fields);
-    const lastName = getFamily(fields);
-    const displayName =
-      getName(fields) || [firstName, lastName].filter(Boolean).join(" ") || getEmail(fields);
+    const nameParts: NameParts = {
+      prefix: getPrefix(fields),
+      first: getGiven(fields),
+      middle: getMiddle(fields),
+      last: getFamily(fields),
+      suffix: getSuffix(fields),
+    };
+    const displayName = getName(fields) || fullNameOf(nameParts) || getEmail(fields);
     const email = getEmail(fields).toLowerCase() || null;
 
     if (!displayName && !email) continue;
 
     rows.push({
       resourceId: makeResourceId(email, null, i),
-      firstName,
-      lastName,
+      firstName: nameParts.first,
+      lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
       phone: getPhone(fields) || null,
