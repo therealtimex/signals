@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { handleCompletePersonaJob } from "@/lib/agent-tools/persona-job-handlers";
+import { handleCompletePersonaJob, handleGetPersonaJob } from "@/lib/agent-tools/persona-job-handlers";
 import { db } from "@/lib/db/client";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
@@ -21,8 +21,11 @@ import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { personaJobs } from "@/lib/db/schema";
 import { preparePersonaGeneration } from "@/lib/persona/generation/prepare";
 import { awaitPersonaJob, startPersonaAgentJob } from "@/lib/persona/agent-job/service";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
+import { formatPersonaCompletionThreadMessage } from "@/lib/rtx/persona-completion-thread";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import { resetCoreTables } from "@/test/db";
+import { assertNoAddress, importTakeoutContact } from "@/test/takeout-contact";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
 
 const validSynthesis = {
@@ -425,6 +428,36 @@ describe("PersonaAgentJob service", () => {
     expect(graceBrief).not.toContain("Ada Isolated");
     assertNoPrivacySentinels(adaBrief);
     assertNoPrivacySentinels(graceBrief);
+  });
+
+  it("keeps an imported contact's email address out of the brief, the thread and get_persona_job", async () => {
+    const storageDir = mkdtempSync(join(tmpdir(), "persona-agent-address-"));
+    const email = "robin@example.com";
+    const contact = importTakeoutContact(email);
+    expect(contact.name).toBe(email);
+    const prepared = preparePersonaGeneration(contact.id);
+    if (prepared.kind !== "ready") throw new Error("expected a ready persona generation");
+    const harness = createDispatchHarness();
+
+    const job = await startPersonaAgentJob(contact.id, prepared, {
+      env: testEnv(storageDir),
+      fetchImpl: harness.fetchImpl as unknown as typeof fetch,
+    });
+
+    const brief = readFileSync(
+      join(storageDir, "working-data", "signals", "persona-jobs", job.id, "brief.md"),
+      "utf8",
+    );
+    expect(brief).toContain(NAME_NOT_KNOWN);
+    expect(harness.routingMessages[0]).toContain(`Signals persona handoff -> ${NAME_NOT_KNOWN}`);
+    const completion = formatPersonaCompletionThreadMessage(job, { status: "completed" });
+    expect(completion).toContain(`Job \`${job.id}\` · ${contact.id}`);
+    const read = await handleGetPersonaJob({ jobId: job.id });
+    expect(read).toMatchObject({ evidence: { contact: { name: NAME_NOT_KNOWN } } });
+    for (const payload of [brief, completion, read, job, harness.fetchImpl.mock.calls]) assertNoAddress(payload, email);
+
+    updateContact(contact.id, { name: "+1 555 0100 222" });
+    expect(formatPersonaCompletionThreadMessage(job, { status: "completed" })).toBe(completion);
   });
 
   it("reuses a matching live chat-linked session in the dedicated thread", async () => {

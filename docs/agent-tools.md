@@ -101,7 +101,7 @@ tools included, with `403` and a `code`:
 | `update_task` | tasks | Inside a goal-tactic dispatch run, move the task that dispatch created to `in_progress` or `done`. Requires `runId` and that dispatch's `taskId` (any other task is a `VALIDATION_ERROR`). Moves only forward: a `done` or `blocked` task is never reopened or flipped (`CONFLICT`), a task no longer linked to the dispatch's contact is refused (`CONFLICT`), and a run that failed, reported a refusal, or whose task settlement blocked is refused (`CONFLICT`). Repeating the current status returns `changed: false` |
 | `get_persona` | contacts | Get active AI persona for a contact |
 | `upsert_persona` | contacts | Save versioned persona (supersedes prior active). A persona generated from a `local_only` seen post is marked `sourceWindow.derivedFromPrivateEvidence`. Every version that keeps any of its text keeps the mark, whatever its scope or `sourceWindow`: a text field (`archetype`, `tone`, `summary`, `description`, `interests`, `conversionTriggers`, `engagementFormats`) left out, or given with the same string, or with a list item the marked list holds. A write that would make such a version `shared` is refused with a `VALIDATION_ERROR` (reason `persona_evidence_private`). `generate_persona` replaces a marked persona, unless it was scoped `local_only` by hand. An upsert whose text repeats none of the marked text drops the mark |
-| `get_persona_evidence` | contacts | Read the evidence bundle for persona synthesis: shared-scope surfaces plus the contact's seen posts of any scope (`seenPosts`, with citation refs); `provenance.scope` is the scope the persona will get |
+| `get_persona_evidence` | contacts | Read the evidence bundle for persona synthesis: shared-scope surfaces plus the contact's seen posts of any scope (`seenPosts`, with citation refs); `provenance.scope` is the scope the persona will get. An email address that Signals recognizes is taken out of the contact's name and of an account's handle and display name (some unusual ones, such as one with a quoted part that starts with a space and contains an @, are not recognized). A phone number of 7 to 15 digits is left out when it is the whole name or a WhatsApp account's handle or display name (on other platforms only one that starts with "+" or `tel:`), if it is written with only digits, spaces, dots, dashes, brackets and "+", with or without `tel:` in front; one written another way, such as with a slash or an extension, stays. When nothing else is left, the handle or display name is `null` and the name is "(name not known)". Wind Tunnel grounding does the same |
 | `generate_persona` | contacts | Synthesize a persona with the globally configured structured-workflow or terminal-agent backend. Evidence includes the contact's seen posts (`log_seen_post`); the prompt asks the model to end an interest or conversion trigger taken from one with its citation, e.g. "(seen post sp1)", which is best effort: nothing checks that a citation is present or that an uncited item didn't come from a seen post. `sourceWindow.seenPosts` maps each ref to the post's id and URL. The persona takes the most restrictive scope of its evidence: shared, unless a `local_only` seen post is in it, then `local_only` (`sourceWindow.evidenceScope`). Generation replaces such a private persona in either direction; a persona scoped `local_only` by hand (`upsert_persona`) is still never replaced |
 | `get_persona_job` | contacts | Read PersonaAgentJob status and matching evidence for degraded-mode recovery |
 | `complete_persona_job` | contacts | Return a validated synthesis or failure for a stateless PersonaAgentJob |
@@ -625,10 +625,28 @@ surfaces.
 `semantic_search` requires Signals running as a RealtimeX Local App with the `llm.embed` permission granted. Vectors are stored locally in SQLite; only embedding generation is delegated to RealtimeX.
 
 `generate_persona` resolves the global persona mode at call time. Structured workflow requires the
-embedded runtime plus `llm.chat`. Terminal-agent mode creates one fresh RTX thread per contact,
+embedded runtime plus `llm.chat`. Terminal-agent mode requires the embedded runtime plus
+`desktop.runtime-sessions`; it sends every job to one dedicated RTX thread, "Persona Generation",
 writes a frozen evidence brief, and blocks programmatic callers until `complete_persona_job`
-validates and persists the result. Automated persona jobs must not call `get_persona_evidence` or
-`upsert_persona`; Signals owns their evidence, validation, provenance, and write.
+validates and persists the result, or until the wait ends (5 minutes by default). Automated persona
+jobs must not call `get_persona_evidence` or `upsert_persona`; Signals owns their evidence,
+validation, provenance, and write.
+
+`generate_persona` refuses or fails like this. The tool answers HTTP 500 `EXECUTION_ERROR` with the
+message, which names the fix when there is one; `POST /api/contacts/{id}/generate-persona`, which the
+dashboard uses, gives each case its own status and code.
+
+| Case | `POST /api/contacts/{id}/generate-persona` | Workflow run |
+|------|--------------------------------------------|--------------|
+| Contact not found | 404 `NOT_FOUND` | None |
+| Not enough evidence (no active identity, published post or seen post, and fewer than 3 shared interactions) | 409 `PERSONA_EVIDENCE_ERROR` | None |
+| The active persona was scoped `local_only` by hand | 409 `PERSONA_SCOPE_ERROR` | None, or `failed` if it was scoped so while a terminal agent was working |
+| RealTimeX, a permission or the terminal agent is unavailable, or the agent fails or doesn't answer in time | 503 `PERSONA_GENERATION_UNAVAILABLE` | `failed` |
+| The model's output is still invalid after the retry | 502 `PERSONA_SYNTHESIS_ERROR` | `failed` |
+| Invalid request | 400 `VALIDATION_ERROR` with `details` (the tool answers 400 `VALIDATION_ERROR` too) | None |
+
+A failed embedding is not an error: the persona is saved, and the run completes with the reason in
+its `errors`.
 
 **Publish lane** (`get_publish_job`, `update_publish_job`, `complete_publish`) coordinates CRM publish jobs with RTX terminal agents. Each job target may snapshot `targetId`, `expectedHandle`, and `sessionName`; callbacks should return `targetId` and the preparation `leaseId`. Browser content manipulation runs in the `signals-publish` skill. Signals owns target activation and live identity verification through `prepare_platform_target`.
 
