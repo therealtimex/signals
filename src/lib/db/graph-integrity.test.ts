@@ -8,8 +8,9 @@ import {
   deleteEdgesTouchingContact,
   repairGraphIntegrity,
   runGraphIntegrityJob,
+  runGraphIntegrityJobAtBoot,
 } from "@/lib/db/graph-integrity";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { contacts, embeddings, graphEdges, niches } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
@@ -34,6 +35,38 @@ describe("graph integrity", () => {
     const report = auditGraphIntegrity();
     expect(report.issueCount).toBe(1);
     expect(report.issues[0]?.reason).toBe("missing_endpoint");
+  });
+
+  it("repairs missing endpoints in the yielding boot audit", async () => {
+    db.insert(graphEdges).values({ id: "boot-orphan", srcType: "contact", srcId: "missing",
+      dstType: "org", dstId: "missing", edgeType: "works_at", scope: "shared" }).run();
+    const result = await runGraphIntegrityJobAtBoot();
+    expect(result.repairedCount).toBe(1);
+    expect(db.select().from(graphEdges).all()).toHaveLength(0);
+  });
+
+  it("re-reads pages after a request adds, edits and deletes an edge", async () => {
+    const contact = createContact({ name: "Survivor" });
+    for (let i = 0; i < 25; i++) db.insert(graphEdges).values({ id: `a-${i}`,
+      srcType: "contact", srcId: `missing-${i}`, dstType: "contact", dstId: contact.id,
+      edgeType: `test-${i}`, scope: "shared" }).run();
+    for (const id of ["z-edit", "z-delete"]) db.insert(graphEdges).values({ id,
+      srcType: "contact", srcId: `missing-${id}`, dstType: "contact", dstId: contact.id,
+      edgeType: `test-${id}`, scope: "shared" }).run();
+    let transactionOpenAtRequest = true;
+    setImmediate(() => {
+      transactionOpenAtRequest = sqlite.inTransaction;
+      db.update(graphEdges).set({ srcId: contact.id }).where(eq(graphEdges.id, "z-edit")).run();
+      db.delete(graphEdges).where(eq(graphEdges.id, "z-delete")).run();
+      db.insert(graphEdges).values({ id: "z-new", srcType: "contact", srcId: contact.id,
+        dstType: "contact", dstId: contact.id, edgeType: "test-new", scope: "shared" }).run();
+    });
+    const result = await runGraphIntegrityJobAtBoot();
+    expect(transactionOpenAtRequest).toBe(false);
+    expect(result.repairedCount).toBe(25);
+    expect(db.select().from(graphEdges).where(eq(graphEdges.id, "z-edit")).get()?.srcId).toBe(contact.id);
+    expect(db.select().from(graphEdges).where(eq(graphEdges.id, "z-delete")).get()).toBeUndefined();
+    expect(db.select().from(graphEdges).where(eq(graphEdges.id, "z-new")).get()).toBeDefined();
   });
 
   it("repairs orphaned and archived-contact edges", () => {
