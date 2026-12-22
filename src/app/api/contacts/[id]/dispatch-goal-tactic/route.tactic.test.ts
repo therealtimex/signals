@@ -78,7 +78,8 @@ describe("dispatch-goal-tactic tactic text for a LinkedIn contact (#593)", () =>
     expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin" });
     const task = listTasks({ assignee: "agent" })[0]!;
     for (const text of [body.tactic.agentPrompt, state.rtxCalls[0]!.systemPrompt!, task.description!]) {
-      expect(text).toContain("Send connection request to @yuri-probe");
+      expect(text).toContain("Send connection request to the contact");
+      expect(text).toContain('"handle": "@yuri-probe"');
       expect(text).not.toContain("high-signal technical observation");
       expect(text).not.toContain("Unknown from available evidence");
       expect(text).not.toContain("shared technical interests");
