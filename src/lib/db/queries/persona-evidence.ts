@@ -228,12 +228,23 @@ function sharedNichesForContact(contactId: string): Array<{ slug: string; name: 
     )
     .all();
 
-  const results: Array<{ slug: string; name: string; nicheType: string; weight: number | null }> = [];
-  for (const edge of edges) {
-    // Persona-generation side effects are outputs, not independent input evidence.
-    if (edge.source?.startsWith("persona:")) continue;
+  // Persona-generation side effects are outputs, not independent input evidence.
+  const inputEdges = edges.filter((edge) => !edge.source?.startsWith("persona:"));
+  if (inputEdges.length === 0) return [];
 
-    const niche = db.select().from(niches).where(eq(niches.id, edge.nicheId)).get();
+  const nicheById = new Map(
+    db
+      .select()
+      .from(niches)
+      .where(inArray(niches.id, inputEdges.map((edge) => edge.nicheId)))
+      .all()
+      .map((niche) => [niche.id, niche]),
+  );
+
+  // Keep the edge order: the evidence hash depends on it.
+  const results: Array<{ slug: string; name: string; nicheType: string; weight: number | null }> = [];
+  for (const edge of inputEdges) {
+    const niche = nicheById.get(edge.nicheId);
     if (!niche || niche.scope !== "shared") continue;
     results.push({
       slug: niche.slug,
