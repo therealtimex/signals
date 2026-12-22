@@ -1,6 +1,7 @@
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import { resolveWorkflowRunSubjects } from "@/lib/workflows/workflow-run-subjects";
+import { getPlatformImportStats } from "@/lib/workflows/import-stats";
 import { AutomationTabs } from "./automation-tabs";
 import type { WorkflowRun } from "@/lib/db/types";
 
@@ -60,6 +61,11 @@ export default function WorkflowsPage() {
         runs={enrichedRuns}
         totalRuns={result.total}
         subjectsByRunId={subjectsByRunId}
+        importStats={{
+          x: getPlatformImportStats("x"),
+          linkedin: getPlatformImportStats("linkedin"),
+          gmail: getPlatformImportStats("gmail"),
+        }}
       />
     </div>
   );
