@@ -1,5 +1,4 @@
 import type { ContactExploreIdentity } from "@/lib/db/queries/contact-explore";
-import { compareIdentitiesForDisplay } from "@/components/explore/explore-utils";
 import {
   formatAccountAge,
   formatCount,
@@ -21,7 +20,7 @@ export function ExplorePlatformStats({ identities }: ExplorePlatformStatsProps) 
   return (
     <Card className="gap-0 py-0">
       <ul className="divide-y">
-        {[...identities].sort(compareIdentitiesForDisplay).map((identity) => {
+        {identities.map((identity) => {
           const label = platformLabels[identity.platform] ?? identity.platform;
           const accountAge =
             identity.platformCreatedAt != null

@@ -9,6 +9,8 @@ export type GoalTacticIdentityEvidence = {
   lastSyncedAt?: number | null;
   statsUpdatedAt?: number | null;
   metricSnapshotAt?: number | null;
+  /** Place in insertion order, for a list that is in another order. */
+  importOrder?: number;
 };
 
 export function goalTacticIdentityActivityAt(identity: GoalTacticIdentityEvidence): number {
@@ -60,12 +62,13 @@ export function selectGoalTacticIdentity<T extends GoalTacticIdentityEvidence>(
     Number(Boolean(identity.isPrimary)),
     goalTacticIdentityActivityAt(identity),
   ];
-  // The sort is stable, so tied rows keep input order. createdAt must not reorder them: batch
-  // imports share one second, and dispatch has always used the first row.
+  // Ties go to the first imported: importOrder where the list has it, else input order (the sort is
+  // stable). createdAt can't tell, since batch imports share one second.
   return [...(identities ?? [])]
     .map((identity) => ({ identity, rank: rank(identity) }))
     .sort((a, b) => {
       const at = a.rank.findIndex((value, index) => value !== b.rank[index]);
-      return at === -1 ? 0 : b.rank[at]! - a.rank[at]!;
+      if (at === -1) return (a.identity.importOrder ?? 0) - (b.identity.importOrder ?? 0);
+      return b.rank[at]! - a.rank[at]!;
     })[0]?.identity;
 }

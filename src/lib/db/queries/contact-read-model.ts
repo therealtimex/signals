@@ -10,7 +10,7 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
 
   // Insertion order (rowid), made explicit: dispatch tie-breaks goal-tactic identity selection on
   // this order for batch imports whose rows share one createdAt second, and the explore card
-  // serializes the same order so preview and dispatch agree.
+  // carries the same order as importOrder, so preview and dispatch agree.
   const allIdentities = db
     .select()
     .from(contactIdentities)

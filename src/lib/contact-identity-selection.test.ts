@@ -51,6 +51,12 @@ describe("selectGoalTacticIdentity", () => {
     expect(fallbackGoalTacticIdentities(rows).map(({ id }) => id)).toEqual(["first-imported"]);
   });
 
+  it("uses importOrder when the list is in display order", () => {
+    const rows = [identity("popular", { importOrder: 1 }), identity("first-imported", { importOrder: 0 })];
+
+    expect(selectGoalTacticIdentity(rows)?.id).toBe("first-imported");
+  });
+
   it("uses input order when tied rows are both primary", () => {
     const chosen = selectGoalTacticIdentity([
       identity("first-imported", { isPrimary: true, createdAt: 200 }),

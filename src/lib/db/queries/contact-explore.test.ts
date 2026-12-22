@@ -149,27 +149,29 @@ describe("getContactExploreCard", () => {
     resetCoreTables();
   });
 
-  it("serializes identities in stable import order when createdAt ties, ahead of the header sort", () => {
+  it("keeps identities in display order and gives each its import order", () => {
     const contact = createContact({ name: "Import Order" });
-    createIdentity({
+    const add = (platform: "linkedin" | "x" | "facebook", followersCount: number, isPrimary = 0) => createIdentity({
       contactId: contact.id,
-      platform: "linkedin",
-      platformUserId: "li-import-order",
-      followersCount: 10,
+      platform,
+      platformUserId: `${platform}-import-order`,
+      followersCount,
       createdAt: 1_700_000_000,
+      isPrimary,
     });
-    createIdentity({
-      contactId: contact.id,
-      platform: "x",
-      platformUserId: "x-import-order",
-      followersCount: 300,
-      createdAt: 1_700_000_000,
-      isPrimary: 1,
-    });
+    const linkedin = add("linkedin", 10);
+    add("facebook", 300);
+    add("x", 5, 1);
+    // A newer metric snapshot changes the count shown, not the order of the list.
+    db.insert(identityMetrics).values({ id: nanoid(), contactIdentityId: linkedin.id, followersCount: 9_000 }).run();
 
     const card = getContactExploreCard(contact.id)!;
 
-    expect(card.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
+    expect(card.identities.map(({ platform, importOrder }) => ({ platform, importOrder }))).toEqual([
+      { platform: "x", importOrder: 2 },
+      { platform: "facebook", importOrder: 1 },
+      { platform: "linkedin", importOrder: 0 },
+    ]);
   });
 
   it("returns shared persona, identity metrics, and niche chips", () => {

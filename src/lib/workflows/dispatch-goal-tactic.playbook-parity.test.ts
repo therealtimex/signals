@@ -44,7 +44,7 @@ vi.mock("@/lib/personality/status", async (importOriginal) => {
  * #733 review: batch imports give every row the same one-second createdAt, so the preview and
  * dispatch tie-break on input order. The explore query used to order by primary/followers while the
  * dispatch reader returns insertion order, so the card could instruct one platform while the run
- * targeted another. Both readers must expose the same stable import (insertion) order.
+ * targeted another. The card's list keeps its display order and carries each identity's import order.
  */
 describe("playbook preview and dispatch identity parity on tied imports (#733)", () => {
   let storageDir = "";
@@ -110,7 +110,7 @@ describe("playbook preview and dispatch identity parity on tied imports (#733)",
     seedReadySharedPersona(contact.id);
 
     const { explore, html } = renderAudienceCard(contact.id);
-    expect(explore.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
+    expect(explore.identities.map((identity) => identity.platform)).toEqual(["x", "linkedin"]);
     expect(getContactById(contact.id)!.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
 
     await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "follow_back" });
@@ -181,7 +181,7 @@ describe("playbook preview and dispatch identity parity on tied imports (#733)",
     seedReadySharedPersona(contact.id);
 
     const { explore, html } = renderAudienceCard(contact.id);
-    expect(explore.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
+    expect(explore.identities.map((identity) => identity.platform)).toEqual(["x", "linkedin"]);
     expect(getContactById(contact.id)!.identities.map((identity) => identity.platform)).toEqual(["linkedin", "x"]);
 
     await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });

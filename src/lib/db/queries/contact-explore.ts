@@ -70,6 +70,8 @@ export type ContactExploreIdentity = {
   statsUpdatedAt: number | null;
   metricSnapshotAt: number | null;
   lastSyncedAt?: number | null;
+  /** Place in insertion order (0 first); the list itself is in display order. */
+  importOrder?: number;
   avatarUrl: string | null;
   bio: string | null;
   location: string | null;
@@ -507,7 +509,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
   if (!contactRow) return undefined;
 
   const identityRows = db
-    .select({ ...getTableColumns(contactIdentities), importOrder: sql<number>`rowid` })
+    .select({ ...getTableColumns(contactIdentities), rowid: sql<number>`rowid` })
     .from(contactIdentities)
     .where(eq(contactIdentities.contactId, contactId))
     .orderBy(desc(contactIdentities.isPrimary), desc(contactIdentities.followersCount), asc(contactIdentities.createdAt))
@@ -515,14 +517,13 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
 
   const metricByIdentity = latestMetricsForIdentities(identityRows.map((identity) => identity.id));
 
-  // The serialized card carries the same stable import (insertion) order the dispatch reader
-  // returns: batch imports share one createdAt second, so the playbook selector and dispatch must
-  // tie-break on the same input order to pick the same first-imported identity. Display consumers
-  // (header, platform stats) re-sort their own copies; profile/avatar resolution keeps the query
-  // order above.
-  const identities = [...identityRows]
-    .sort((a, b) => a.importOrder - b.importOrder)
-    .map((identity) => mapIdentityRow(identity, metricByIdentity.get(identity.id)));
+  // Rows stay in display order. importOrder is each identity's place in insertion order, the order
+  // the dispatch reader returns, so the playbook and dispatch break ties the same way.
+  const byImport = [...identityRows].sort((a, b) => a.rowid - b.rowid);
+  const identities = identityRows.map((identity) => ({
+    ...mapIdentityRow(identity, metricByIdentity.get(identity.id)),
+    importOrder: byImport.indexOf(identity),
+  }));
 
   const ownerId = getOwnerContactId();
   const profile = resolveContactProfile({ identities: identityRows });
