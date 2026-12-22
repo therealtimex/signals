@@ -293,10 +293,21 @@ describe.each([
     });
   });
 
-  it.each(["John", "Johnny"])("a card shown as %s with both parts doesn't drop the last name", async (display) => {
-    createContact({ name: "John Doe Jr.", firstName: "John", lastName: "Doe", email: EMAIL });
-    await bring({ display, given: "John", family: "Smith", email: EMAIL });
-    expect(names()).toEqual(["John Smith"]);
+  // A card that has both parts but shows less than both changes only these parts too.
+  it.each([
+    // Typed as one name, so the stored last name is "Smith Jr.".
+    ["John Smith Jr.", null, { display: "Johnny", given: "John", family: "Smith" }, "John Smith Jr."],
+    ["John Doe Jr.", "Doe", { display: "Johnny", given: "John", family: "Smith" }, "John Smith Jr."],
+    ["John Doe Jr.", "Doe", { display: "John", given: "John", family: "Smith" }, "John Smith Jr."],
+    ["Maria Anna Rossi", "Rossi", { display: "Mia R.", given: "Mary", family: "Rossi" }, "Mary Anna Rossi"],
+    ["Maria Anna Rossi", "Rossi", { display: "Mia", given: "Mary", family: "Bianchi" }, "Mary Anna Bianchi"],
+    ["Jon", null, { display: "Johnny", given: "John", family: "Smith" }, "John Smith"],
+  ] as const)("%s (last name %s) and a card %j", async (name, lastName, card, expected) => {
+    createContact({ name, email: EMAIL, ...(lastName ? { firstName: name.split(" ")[0], lastName } : {}) });
+    for (let round = 1; round <= 2; round++) {
+      await bring({ ...card, email: EMAIL });
+      expect(names(), `after round ${round}`).toEqual([expected]);
+    }
   });
 
   it("emptied first and last name fields are filled again", async () => {

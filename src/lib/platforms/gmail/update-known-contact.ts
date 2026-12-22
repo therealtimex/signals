@@ -5,7 +5,7 @@ import { takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
 type StoredName = { name: string; firstName: string | null; lastName: string | null };
 
 /**
- * The full name after a card that has only a first or only a last name changed that one. Everything
+ * The full name after a card without a usable full name changed the first or last name. Everything
  * else in the stored name stays: a middle name, a suffix, and a longer form of the same name.
  */
 function withChangedPart(known: StoredName, part: "firstName" | "lastName", value: string): string {
@@ -27,8 +27,8 @@ function withChangedPart(known: StoredName, part: "firstName" | "lastName", valu
  *
  * `updateContact` makes the full name of the first and last name, which drops a middle name or a
  * suffix ("John Smith Jr." becomes "John Smith"). So a first or last name that is already stored
- * isn't passed on. When one did change, the contact gets the card's full name if that has both. From
- * a card with only one of the two it keeps its own full name with that part changed.
+ * isn't passed on. When one did change, the contact gets the card's full name if that has both.
+ * Otherwise it keeps its own full name with only the changed part replaced.
  */
 export function updateKnownContact(contactId: string, card: ContactWriteInput, source?: string): void {
   const known = getContactById(contactId);
@@ -37,19 +37,17 @@ export function updateKnownContact(contactId: string, card: ContactWriteInput, s
   const firstName = card.firstName === known.firstName ? undefined : card.firstName;
   const lastName = card.lastName === known.lastName ? undefined : card.lastName;
 
-  let name: string | undefined;
-  if (card.firstName && card.lastName) {
-    // A card can show less than its two parts, like only a nickname; then these make the full name.
-    const shown = takeoutNameKey(fullName ?? "");
-    if ([card.firstName, card.lastName].every((part) => shown.includes(takeoutNameKey(part)))) name = fullName;
-  } else if (firstName) {
-    name = withChangedPart(known, "firstName", firstName);
-  } else if (lastName) {
-    name = withChangedPart(known, "lastName", lastName);
+  // A card can lack one of the two, or show less than both, like only a nickname.
+  const shown = takeoutNameKey(fullName ?? "");
+  const showsBoth = [card.firstName, card.lastName].every((part) => part && shown.includes(takeoutNameKey(part)));
+  let name = showsBoth && fullName ? fullName : known.name;
+  if (!showsBoth && firstName) name = withChangedPart(known, "firstName", firstName);
+  if (!showsBoth && lastName) {
+    name = withChangedPart({ ...known, name, firstName: firstName ?? known.firstName }, "lastName", lastName);
   }
 
   db.transaction(() => {
     updateContact(contactId, { ...details, firstName, lastName }, source);
-    if ((firstName || lastName) && name) updateContact(contactId, { name }, source);
+    if (firstName || lastName) updateContact(contactId, { name }, source);
   });
 }
