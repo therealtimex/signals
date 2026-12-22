@@ -8,7 +8,8 @@ import {
 
 const MAX_REDIRECTS = 3;
 const MAX_BYTES = 2 * 1024 * 1024;
-const REQUEST_TIMEOUT_MS = 30_000;
+/** Time limit for one read, redirects included. */
+export const PUBLIC_SOURCE_READ_TIMEOUT_MS = 30_000;
 
 type LookupAddress = { address: string; family: number };
 type LookupImpl = (
@@ -236,7 +237,7 @@ export function createPublicSnowballSourceTransport(
     const limits = {
       maxRedirects: requestedLimits.maxRedirects ?? MAX_REDIRECTS,
       maxBytes: requestedLimits.maxBytes ?? MAX_BYTES,
-      timeoutMs: requestedLimits.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      timeoutMs: requestedLimits.timeoutMs ?? PUBLIC_SOURCE_READ_TIMEOUT_MS,
     };
     let current = resolveSnowballSourceUrl(value)?.canonicalUrl;
     if (!current) throw new Error("invalid_source_url");
@@ -291,7 +292,7 @@ export async function assertPublicSnowballSourceDestination(
   const source = resolveSnowballSourceUrl(value);
   if (!source) throw new Error("invalid_source_url");
   const deadline = createDeadlineSignal(
-    dependencies.timeoutMs ?? REQUEST_TIMEOUT_MS,
+    dependencies.timeoutMs ?? PUBLIC_SOURCE_READ_TIMEOUT_MS,
     dependencies.signal,
   );
   try {
