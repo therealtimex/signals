@@ -158,7 +158,16 @@ export type SnowballIdentityEvidenceErrorReason =
   | "evidence_run_mismatch"
   | "evidence_template_mismatch";
 
+/** A picture that a check saw on a profile page, and the profile it saw it on. */
+export type ObservedProfilePicture = { url: string; profileUrl: string };
+
 export class SnowballIdentityEvidenceError extends Error {
+  /**
+   * Null when the check read the profile page and found no usable picture, undefined when it never
+   * read one. Not part of `details`: those go back to the agent, and this profile isn't confirmed.
+   */
+  observedPicture?: ObservedProfilePicture | null;
+
   constructor(
     public readonly reason: SnowballIdentityEvidenceErrorReason,
     message: string,
@@ -1247,6 +1256,7 @@ export async function attestSnowballLinkedInIdentity(
     renewedTarget.verifiedHandle ?? renewedTarget.expectedHandle ?? expectedHandle;
 
   const observeState = { identityConfirmed: false };
+  let observedPicture: ObservedProfilePicture | null | undefined;
   const runAttempt = async (
     page: Page | null,
     navigateHome: boolean,
@@ -1264,6 +1274,8 @@ export async function attestSnowballLinkedInIdentity(
           { navigateHome },
           observeState,
         );
+    const picture = observedProfilePicture(observation);
+    if (picture !== undefined) observedPicture = picture;
     const { identity, matchedSignals } = validateObservation({
       candidateName: input.candidateName,
       candidateCompany: input.candidateCompany,
@@ -1380,8 +1392,13 @@ export async function attestSnowballLinkedInIdentity(
     }
   };
 
-  if (options.observe) return runAttempts(null);
-  return withPlatformBrowserPage("linkedin", renewedTarget.sessionName, runAttempts);
+  try {
+    if (options.observe) return await runAttempts(null);
+    return await withPlatformBrowserPage("linkedin", renewedTarget.sessionName, runAttempts);
+  } catch (error) {
+    if (error instanceof SnowballIdentityEvidenceError) error.observedPicture = observedPicture;
+    throw error;
+  }
 }
 
 export function resolveSnowballIdentityScope(
@@ -1648,6 +1665,20 @@ function sanitizeAttestedLinkedInAvatarUrl(
     return null;
   }
   return trimmed;
+}
+
+/** What a check can say about the picture of the profile it opened (#757). */
+function observedProfilePicture(
+  observation: LinkedInProfileObservation,
+): ObservedProfilePicture | null | undefined {
+  if (!observation.authenticated || observation.unavailable) return undefined;
+  const profile = canonicalLinkedInProfile(observation.finalUrl);
+  if (!profile) return undefined;
+  const url = sanitizeAttestedLinkedInAvatarUrl(
+    observation.avatarUrl,
+    observation.sessionViewerAvatarUrl,
+  );
+  return url ? { url, profileUrl: profile.platformUrl } : null;
 }
 
 /**

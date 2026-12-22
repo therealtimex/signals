@@ -111,6 +111,10 @@ Each step shows its timestamp and duration. You can trace the agent's entire dec
 
 Network Snowball preserves LinkedIn discoveries that fail the identity-evidence gate without adding them to Contacts or Companies. Open **Quarantine** in the sidebar to review the proposed person, company and role, gate failure, attempt history, seed, source workflow run, and agent thread. You can dismiss a candidate without deleting its audit trail, reopen it for a future verification attempt, or promote it after you open the LinkedIn profile and confirm the identity. Agents still cannot write a fallback contact; a candidate joins the CRM through a successful authenticated-browser attestation or this human promote path.
 
+When the check had read the person's LinkedIn page, the promoted contact gets the picture seen there. The contact shows initials instead when that page had no usable picture, when you correct the profile address during promotion, or when LinkedIn's address for the picture has expired.
+
+Contacts you promoted without a picture can still get one: run **Contact profile pipeline** from the agent gallery. It looks for a picture online and also writes a persona for contacts that have none. Each run takes up to 20 contacts, those with the lowest enrichment score first. For particular people, ask your agent to start that workflow for those contacts only, up to 50 at a time. Not everyone has a picture that can be found this way.
+
 ### Timeline vs. Graph View
 
 Toggle between **Timeline** (chronological list) and **Graph** (visual dependency graph) views. The graph shows how steps connect — which searches led to which scrapes, which scrapes led to which contact updates.

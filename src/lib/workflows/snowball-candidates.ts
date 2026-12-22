@@ -3,7 +3,9 @@ import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
 import type { SnowballCandidate } from "@/lib/db/types";
+import { isExpiredLinkedInPhotoUrl } from "@/lib/platforms/linkedin/profile-photo-url";
 import { readNetworkSnowballConfig } from "@/lib/workflows/network-snowball";
+import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
 
@@ -101,10 +103,38 @@ export function normalizeSnowballCandidateProfile(rawUrl: string): {
   }
 }
 
+/** Where `failure_details` keeps the picture. It serves promotion only, so views leave it out. */
+const OBSERVED_PICTURE_KEY = "observedPicture";
+
+function readObservedPicture(candidate: SnowballCandidate): ObservedProfilePicture | null {
+  const picture = parseJsonObject(candidate.failureDetails)[OBSERVED_PICTURE_KEY];
+  if (!picture || typeof picture !== "object") return null;
+  const { url, profileUrl } = picture as Partial<ObservedProfilePicture>;
+  return typeof url === "string" && typeof profileUrl === "string" ? { url, profileUrl } : null;
+}
+
+/**
+ * The picture saved with a quarantined person, for a promotion to `profileKey` (#757). Only when
+ * that is the profile the person was quarantined with and the one the picture was read from, and
+ * while the address still works.
+ */
+export function savedPictureForPromotion(
+  candidate: SnowballCandidate,
+  profileKey: string,
+  now: number,
+): string | null {
+  const picture = readObservedPicture(candidate);
+  if (!picture || candidate.profileKey !== profileKey) return null;
+  if (normalizeSnowballCandidateProfile(picture.profileUrl)?.profileKey !== profileKey) return null;
+  return isExpiredLinkedInPhotoUrl(picture.url, now) ? null : picture.url;
+}
+
 export function serializeSnowballCandidate(candidate: SnowballCandidate): SnowballCandidateView {
+  const { [OBSERVED_PICTURE_KEY]: _picture, ...failureDetails } =
+    parseJsonObject(candidate.failureDetails);
   return {
     ...candidate,
-    failureDetails: parseJsonObject(candidate.failureDetails),
+    failureDetails,
     failureHistory: parseFailureHistory(candidate.failureHistory),
   };
 }
@@ -118,6 +148,8 @@ export function recordSnowballCandidateFailure(input: {
   reason: string;
   message: string;
   details?: Record<string, unknown>;
+  /** Null: the profile page had no usable picture. Undefined: the page wasn't read this time. */
+  observedPicture?: ObservedProfilePicture | null;
   now?: number;
 }): SnowballCandidateView | null {
   const profile = normalizeSnowballCandidateProfile(input.profileUrl);
@@ -139,6 +171,14 @@ export function recordSnowballCandidateFailure(input: {
     eq(snowballCandidates.profileKey, profile.profileKey),
   )).get();
 
+  // A failure that never reached the profile page says nothing about the picture saved earlier.
+  const picture = input.observedPicture === undefined && existing
+    ? readObservedPicture(existing)
+    : input.observedPicture;
+  const failureDetails = JSON.stringify(
+    picture ? { ...details, [OBSERVED_PICTURE_KEY]: picture } : details,
+  );
+
   if (existing) {
     const history = [...parseFailureHistory(existing.failureHistory), failure]
       .slice(-MAX_FAILURE_HISTORY);
@@ -150,7 +190,7 @@ export function recordSnowballCandidateFailure(input: {
       proposedTitle: input.candidateTitle?.trim() || null,
       failureReason: input.reason,
       failureMessage: input.message,
-      failureDetails: JSON.stringify(details),
+      failureDetails,
       failureHistory: JSON.stringify(history),
       attemptCount: existing.attemptCount + 1,
       lastAttemptAt: now,
@@ -178,7 +218,7 @@ export function recordSnowballCandidateFailure(input: {
     status: "identity_unverified",
     failureReason: input.reason,
     failureMessage: input.message,
-    failureDetails: JSON.stringify(details),
+    failureDetails,
     failureHistory: JSON.stringify([failure]),
     attemptCount: 1,
     lastAttemptAt: now,

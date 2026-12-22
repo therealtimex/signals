@@ -49,6 +49,16 @@ export function linkedInProfilePhotosCollide(
   return Boolean(leftId && rightId && leftId === rightId);
 }
 
+/** LinkedIn signs its photo addresses; `e` is the Unix second after which one stops working. */
+export function isExpiredLinkedInPhotoUrl(url: string, now: number): boolean {
+  try {
+    const expiresAt = new URL(url).searchParams.get("e") ?? "";
+    return /^\d+$/.test(expiresAt) && Number(expiresAt) <= now;
+  } catch {
+    return false;
+  }
+}
+
 function photoScore(url: string): number {
   if (isLinkedInNavbarThumbnailUrl(url)) return -1;
   const lower = url.toLowerCase();
