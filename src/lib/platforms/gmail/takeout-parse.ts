@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { normalizeChannelValue } from "@/lib/db/channel-types";
 import { parseCsv } from "@/lib/platforms/csv-records";
 
 /** Parsed contact row from Google Takeout vCard or Contacts CSV. */
@@ -12,6 +14,79 @@ export interface TakeoutContactRow {
   title: string | null;
   location: string | null;
   notes: string | null;
+  /**
+   * Only on a card with neither an email address nor an id of its own. It is a known contact's when
+   * one of these names (see `takeoutNameKey`) and one of these phone numbers are equal. The contact
+   * gets all of the numbers, because a later card of the same person can have only one of them.
+   */
+  match?: { names: string[]; phones: string[] };
+}
+
+/** A full name as compared for "the same person": case and spacing don't count, accents do. */
+export function takeoutNameKey(name: string): string {
+  return name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** The parts of a name in the order they are read. */
+type NameParts = Record<"prefix" | "first" | "middle" | "last" | "suffix", string>;
+
+const joinName = (...parts: string[]) => parts.filter(Boolean).join(" ");
+
+/** The full name of a card that doesn't write one itself. */
+function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string {
+  return first || last ? joinName(prefix, first, middle, last, suffix) : "";
+}
+
+/** The words of a name in their order, without its punctuation. */
+export function nameWords(name: string): string {
+  return takeoutNameKey(name.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " "));
+}
+
+/** Scripts that write a first and a last name without a space between them. */
+const WITHOUT_SPACES = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]+$/u;
+
+/**
+ * Whether one word of a name is the first and the last name written together, in either order, as in
+ * "王伟". Never in other scripts, where such a word is another name: "Joan" isn't An Jo.
+ */
+export function isWrittenTogether(word: string, first: string, last: string): boolean {
+  if (![first, last].every((part) => WITHOUT_SPACES.test(part)) || word.length < first.length + last.length) return false;
+  return (word.startsWith(last) && word.endsWith(first)) || (word.startsWith(first) && word.endsWith(last));
+}
+
+/** Whether every one of these words is among the others, a word that comes twice also twice. */
+export function hasWords(words: string[], wanted: string[]): boolean {
+  const left = new Map<string, number>();
+  for (const word of words) left.set(word, (left.get(word) ?? 0) + 1);
+  return wanted.every((word) => {
+    const count = left.get(word) ?? 0;
+    left.set(word, count - 1);
+    return count > 0;
+  });
+}
+
+/**
+ * The full name of a card, and the other way to write it when its shown name and its name fields say
+ * the same: every part, with the given or the family name first, or written together as in "王伟".
+ * Family members can share a phone number and differ only in a middle name or a suffix, so when the
+ * shown name only leaves something out, the parts count, and when the two disagree, the shown name.
+ */
+function fullNames(shown: string, parts: NameParts): string[] {
+  const { prefix, first, middle, last, suffix } = parts;
+  const made = fullNameOf(parts);
+  const together = last + first + middle;
+  const orders = [
+    made,
+    joinName(prefix, last, first, middle, suffix),
+    joinName(prefix, last, middle, first, suffix),
+    ...(WITHOUT_SPACES.test(together) ? [joinName(prefix, together, suffix)] : []),
+  ];
+  const said = nameWords(shown);
+  if (said && orders.some((order) => nameWords(order) === said)) return [shown, made];
+  const madeWords = nameWords(made).split(" ");
+  const shownWords = said.split(" ");
+  const shownIsShorter = madeWords.length > shownWords.length && hasWords(madeWords, shownWords);
+  return [shownIsShorter ? made : shown];
 }
 
 function unfoldVcardLines(text: string): string[] {
@@ -37,17 +112,47 @@ function parseVcardProperty(line: string): { key: string; value: string } | null
   return { key, value };
 }
 
-function parseStructuredName(value: string): { firstName: string; lastName: string } {
-  const parts = value.split(";").map((part) => part.trim());
-  const lastName = parts[0] ?? "";
-  const firstName = parts[1] ?? "";
-  return { firstName, lastName };
+function parseStructuredName(value: string): NameParts {
+  const [last = "", first = "", middle = "", prefix = "", suffix = ""] = value.split(";").map((part) => part.trim());
+  return { prefix, first, middle, last, suffix };
 }
 
-function makeResourceId(email: string | null, uid: string | null, index: number): string {
-  if (uid) return `takeout:${uid}`;
-  if (email) return `takeout:${email.toLowerCase()}`;
-  return `takeout:unknown-${index}`;
+/** The phone numbers of a card as it writes them, by their normalized form. Text without a digit is none. */
+function phoneNumbers(values: string[]): Map<string, string> {
+  const numbers = new Map<string, string>();
+  for (const value of values) {
+    if (!/\d/.test(value)) continue;
+    const normalized = normalizeChannelValue("phone", value);
+    if (!numbers.has(normalized)) numbers.set(normalized, value.trim());
+  }
+  return numbers;
+}
+
+/**
+ * What a card is recognized by when it is imported again: its own id, else its email address, else
+ * its content, which is the full name and the phone numbers, or everything on the card when it has
+ * no phone number. Never its place in the file: the card in the same place of another file is another
+ * person. Earlier versions stored that place (`takeout:unknown-<n>`); no card gets such an id now.
+ */
+function recognition(card: {
+  uid: string | null;
+  email: string | null;
+  displayName: string;
+  nameParts: NameParts;
+  phones: Map<string, string>;
+  /** Every value on the card, with the name of its field. */
+  content: string[];
+}): Pick<TakeoutContactRow, "resourceId" | "match"> {
+  if (card.uid && !/^unknown-\d+$/.test(card.uid)) return { resourceId: `takeout:${card.uid}` };
+  if (card.email) return { resourceId: `takeout:${card.email.toLowerCase()}` };
+
+  const ways = fullNames(card.displayName, card.nameParts);
+  const names = [...new Set(ways.map(takeoutNameKey))];
+  const content = card.phones.size > 0 ? [...card.phones.keys()] : [...card.content];
+  const hash = createHash("sha256")
+    .update(JSON.stringify([names[0], content.sort()]))
+    .digest("hex");
+  return { resourceId: `takeout:card-${hash}`, match: { names, phones: [...card.phones.values()] } };
 }
 
 /** Parse one or more vCard blocks from Takeout export text. */
@@ -56,12 +161,16 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
   const blocks = normalized.split(/BEGIN:VCARD/i).slice(1);
   const rows: TakeoutContactRow[] = [];
 
-  blocks.forEach((block, index) => {
+  for (const block of blocks) {
     const body = block.split(/END:VCARD/i)[0] ?? "";
     const props = new Map<string, string[]>();
+    const content: string[] = [];
 
-    for (const line of unfoldVcardLines(body)) {
-      const parsed = parseVcardProperty(line.trim());
+    for (const unfolded of unfoldVcardLines(body)) {
+      const line = unfolded.trim();
+      // These say how and when the file was written, not who the card is.
+      if (line && !/^(VERSION|PRODID|REV)[;:]/i.test(line)) content.push(line);
+      const parsed = parseVcardProperty(line);
       if (!parsed || !parsed.value) continue;
       const existing = props.get(parsed.key) ?? [];
       existing.push(parsed.value);
@@ -70,12 +179,16 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
     const fn = props.get("FN")?.[0] ?? "";
     const n = props.get("N")?.[0];
-    const nameParts = n ? parseStructuredName(n) : { firstName: "", lastName: "" };
+    const nameParts = parseStructuredName(n ?? "");
     const email =
       props.get("EMAIL")?.find(Boolean)?.toLowerCase() ??
       props.get("ITEM1.EMAIL")?.find(Boolean)?.toLowerCase() ??
       null;
-    const phone = props.get("TEL")?.find(Boolean) ?? null;
+    // A number with a label of its own is written as "item1.TEL". The plain ones come first.
+    const phones = phoneNumbers([
+      ...(props.get("TEL") ?? []),
+      ...[...props].flatMap(([key, values]) => (/^ITEM\d+\.TEL$/.test(key) ? values : [])),
+    ]);
     const orgRaw = props.get("ORG")?.[0] ?? "";
     const [company = "", title = ""] = orgRaw.split(";").map((part) => part.trim());
     const location = props.get("ADR")?.[0]?.split(";").filter(Boolean).join(", ") ?? null;
@@ -84,25 +197,32 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
 
     const displayName =
       fn ||
-      [nameParts.firstName, nameParts.lastName].filter(Boolean).join(" ") ||
+      fullNameOf(nameParts) ||
       email ||
       "";
 
-    if (!displayName && !email) return;
+    if (!displayName && !email) continue;
 
     rows.push({
-      resourceId: makeResourceId(email, uid, index),
-      firstName: nameParts.firstName,
-      lastName: nameParts.lastName,
+      ...recognition({
+        uid,
+        email,
+        displayName,
+        nameParts,
+        phones,
+        content,
+      }),
+      firstName: nameParts.first,
+      lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
-      phone,
+      phone: [...phones.values()][0] ?? null,
       company: company || null,
       title: title || null,
       location,
       notes,
     });
-  });
+  }
 
   return rows;
 }
@@ -123,8 +243,11 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
 
   const headerFields = records[0]!;
   const colMap = new Map<string, number>();
+  const phoneColumns: number[] = [];
   for (let i = 0; i < headerFields.length; i++) {
-    colMap.set(headerFields[i].trim().toLowerCase(), i);
+    const name = headerFields[i].trim().toLowerCase();
+    colMap.set(name, i);
+    if (/^phone( \d+ - value)?$/.test(name)) phoneColumns.push(i);
   }
 
   const pick = (...names: string[]) => {
@@ -137,9 +260,11 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
 
   const getGiven = pick("given name", "first name");
   const getFamily = pick("family name", "last name");
+  const getMiddle = pick("middle name", "additional name");
+  const getPrefix = pick("name prefix");
+  const getSuffix = pick("name suffix");
   const getName = pick("name");
   const getEmail = pick("e-mail 1 - value", "email", "e-mail address");
-  const getPhone = pick("phone 1 - value", "phone");
   const getOrg = pick(
     "organization 1 - name",
     "organization name",
@@ -153,21 +278,36 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
 
   for (let i = 1; i < records.length; i++) {
     const fields = records[i]!;
-    const firstName = getGiven(fields);
-    const lastName = getFamily(fields);
-    const displayName =
-      getName(fields) || [firstName, lastName].filter(Boolean).join(" ") || getEmail(fields);
+    const nameParts: NameParts = {
+      prefix: getPrefix(fields),
+      first: getGiven(fields),
+      middle: getMiddle(fields),
+      last: getFamily(fields),
+      suffix: getSuffix(fields),
+    };
+    const displayName = getName(fields) || fullNameOf(nameParts) || getEmail(fields);
     const email = getEmail(fields).toLowerCase() || null;
 
     if (!displayName && !email) continue;
+    const phones = phoneNumbers(phoneColumns.map((idx) => fields[idx] ?? ""));
 
     rows.push({
-      resourceId: makeResourceId(email, null, i),
-      firstName,
-      lastName,
+      ...recognition({
+        uid: null,
+        email,
+        displayName,
+        nameParts,
+        phones,
+        content: [...colMap].flatMap(([name, idx]) => {
+          const value = (fields[idx] ?? "").trim();
+          return value ? [`${name}: ${value}`] : [];
+        }),
+      }),
+      firstName: nameParts.first,
+      lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
-      phone: getPhone(fields) || null,
+      phone: [...phones.values()][0] ?? null,
       company: getOrg(fields) || null,
       title: getTitle(fields) || null,
       location: getLocation(fields) || null,
