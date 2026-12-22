@@ -28,6 +28,25 @@ export const dispatchFixtureCapability: PersonalityCapabilityState = {
   maxTotalBytes: 4 * 1024 * 1024,
 };
 
+export function seedIncompatibleXDefaultTarget() {
+  const connection = ensureBrowserConnection({
+    sessionName: "signals-publish-x-test",
+    kind: "shared",
+    source: "test",
+  });
+  const target = registerPlatformTarget({
+    connectionId: connection.id,
+    platform: "x",
+    kind: "account",
+    name: "X",
+    handle: "incompatible-x",
+    capabilities: ["browse", "publish"],
+    source: "test",
+  });
+  setDefaultTarget(target.id);
+  return target;
+}
+
 /**
  * The #593 setup: a bound Personality, a `backfill:platform-targets-v1` LinkedIn target with no
  * handle next to a verified self-bound one on the same `signals-publish` connection, and a voice
