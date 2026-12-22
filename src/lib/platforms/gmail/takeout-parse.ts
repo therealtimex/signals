@@ -38,12 +38,21 @@ function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string 
 }
 
 /** The words of a name in their order, without its punctuation. */
-function nameWords(name: string): string {
+export function nameWords(name: string): string {
   return takeoutNameKey(name.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " "));
 }
 
 /** Scripts that write a first and a last name without a space between them. */
 const WITHOUT_SPACES = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]+$/u;
+
+/**
+ * Whether one word of a name is the first and the last name written together, in either order, as in
+ * "王伟". Never in other scripts, where such a word is another name: "Joan" isn't An Jo.
+ */
+export function isWrittenTogether(word: string, first: string, last: string): boolean {
+  if (![first, last].every((part) => WITHOUT_SPACES.test(part)) || word.length < first.length + last.length) return false;
+  return (word.startsWith(last) && word.endsWith(first)) || (word.startsWith(first) && word.endsWith(last));
+}
 
 /** Whether every one of these words is among the others, a word that comes twice also twice. */
 function hasWords(words: string[], wanted: string[]): boolean {

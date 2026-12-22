@@ -302,6 +302,23 @@ describe.each([
     ["Maria Anna Rossi", "Rossi", { display: "Mia R.", given: "Mary", family: "Rossi" }, "Mary Anna Rossi"],
     ["Maria Anna Rossi", "Rossi", { display: "Mia", given: "Mary", family: "Bianchi" }, "Mary Anna Bianchi"],
     ["Jon", null, { display: "Johnny", given: "John", family: "Smith" }, "John Smith"],
+    // One word never counts for both parts: "Lin" has the letters of "Li", but not Li's name.
+    ["Li Wu Jr.", "Wu", { display: "Lin", given: "Li", family: "Lin" }, "Li Lin Jr."],
+    ["Li Wu Jr.", "Wu", { display: "Chen", given: "Li", family: "Chen" }, "Li Chen Jr."],
+    ["Ann Lee Sr.", "Lee", { display: "Anna", given: "Ann", family: "Anna" }, "Ann Anna Sr."],
+    ["Jo Hill Jr.", "Hill", { display: "Joan", given: "Joan", family: "Jo" }, "Joan Jo Jr."],
+    ["An Vo Jr.", "Vo", { display: "Anna", given: "An", family: "Na" }, "An Na Jr."],
+    ["Đỗ Hà Jr.", "Hà", { display: "Đỗ", given: "Đỗ", family: "Đ" }, "Đỗ Đ Jr."],
+    ["Li Wu Jr.", "Wu", { display: "Lin", given: "Wu", family: "Li" }, "Wu Li Jr."],
+    ["Li Wu Jr.", "Wu", { display: "Li", given: "Li", family: "Li" }, "Li Li Jr."],
+    ["はな 山 様", "山", { display: "はなこ", given: "はな", family: "なこ" }, "はな なこ 様"],
+    // The same name in other letters: accents written as two characters, or another case.
+    ["Hạ Đỗ Jr.", "Đỗ", { display: "Hạ Đỗ".normalize("NFD"), given: "Hạ".normalize("NFD"), family: "Đỗ".normalize("NFD") }, "Hạ Đỗ Jr."],
+    ["john smith jr.", "smith", { display: "John Smith", given: "John", family: "Smith" }, "John Smith jr."],
+    // Each part in a word of its own, or both written together: the card's full name.
+    ["Li Wu Jr.", "Wu", { display: "Lin, Li", given: "Li", family: "Lin" }, "Lin, Li"],
+    ["伟 李", "李", { display: "王伟", given: "伟", family: "王" }, "王伟"],
+    ["伟 李", "李", { display: "王小伟", given: "伟", family: "王" }, "王小伟"],
   ] as const)("%s (last name %s) and a card %j", async (name, lastName, card, expected) => {
     createContact({ name, email: EMAIL, ...(lastName ? { firstName: name.split(" ")[0], lastName } : {}) });
     for (let round = 1; round <= 2; round++) {
@@ -315,6 +332,7 @@ describe.each([
     updateContact(id, { firstName: null, lastName: null });
     await bring({ given: "Ada", family: "Lovelace", email: EMAIL });
     expect(getContactById(id)).toMatchObject({ name: "Ada Lovelace", firstName: "Ada", lastName: "Lovelace" });
+
   });
 });
 

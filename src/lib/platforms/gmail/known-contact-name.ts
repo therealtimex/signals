@@ -1,0 +1,127 @@
+import { isWrittenTogether, nameWords, takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
+
+type Part = "firstName" | "lastName";
+type StoredName = { name: string } & Record<Part, string | null>;
+type CardName = { name?: string } & Partial<Record<Part, string | null>>;
+type ChangedParts = Partial<Record<Part, string>>;
+
+/** Where a part of a name stands in the words of a full name: its first word, and the one after it. */
+type Place = { from: number; to: number };
+
+const wordsOf = (name: string) => nameWords(name).split(" ").filter(Boolean);
+
+const apart = (a: Place, b: Place | undefined) => !b || a.to <= b.from || b.to <= a.from;
+
+/** Every place where the words of a part stand one after the other. Letters inside a word don't count: "Li" isn't in "Lin". */
+function placesOf(part: string[], words: string[]): Place[] {
+  if (part.length === 0) return [];
+  return words.flatMap((_, from) =>
+    part.every((word, i) => words[from + i] === word) ? [{ from, to: from + part.length }] : [],
+  );
+}
+
+/** A place for the first and one for the last name that share no word, the first as early and the last as late as possible. */
+function placesApart(firsts: Place[], lasts: Place[]): Record<Part, Place> | undefined {
+  for (const firstName of firsts) {
+    const lastName = lasts.findLast((place) => apart(place, firstName));
+    if (lastName) return { firstName, lastName };
+  }
+  return undefined;
+}
+
+/** Whether a shown name has the first and the last name, each in words of its own or both written together as in "王伟". */
+function showsBoth(shown: string, firstName: string, lastName: string): boolean {
+  const words = wordsOf(shown);
+  const first = wordsOf(firstName);
+  const last = wordsOf(lastName);
+  if (placesApart(placesOf(first, words), placesOf(last, words))) return true;
+  return words.some((word) => isWrittenTogether(word, first.join(" "), last.join(" ")));
+}
+
+/** The words of a stored name as they are compared, and where each one is written. "Smith-Jones" and "O'Brien" are one word. */
+function writtenWords(name: string) {
+  return [...name.matchAll(/[\p{L}\p{M}\p{N}\p{Pd}'’.]+/gu)]
+    .map((match) => ({ key: nameWords(match[0]), start: match.index, end: match.index + match[0].length }))
+    .filter((word) => word.key);
+}
+
+const partWords = (part: string | null) => writtenWords(part ?? "").map((word) => word.key);
+
+/**
+ * The stored full name with only the changed parts replaced. Everything else in it stays: a middle
+ * name, a suffix, and a longer form of the same name. No word of it counts for both parts.
+ */
+function withChangedParts(known: StoredName, changed: ChangedParts): string {
+  const written = writtenWords(known.name);
+  const words = written.map((word) => word.key);
+  const old = { firstName: partWords(known.firstName), lastName: partWords(known.lastName) };
+  const firsts = placesOf(old.firstName, words);
+  const lasts = placesOf(old.lastName, words);
+  const places: Partial<Record<Part, Place>> = placesApart(firsts, lasts) ?? {
+    firstName: firsts[0],
+    lastName: lasts.at(-1),
+  };
+  // Both stand only in the same words, as in "James" for James James: these are the part that didn't change.
+  if (places.firstName && places.lastName && !apart(places.firstName, places.lastName)) {
+    delete places[changed.firstName && !changed.lastName ? "firstName" : "lastName"];
+  }
+
+  const edits: { start: number; end: number; value: string }[] = [];
+  for (const part of ["firstName", "lastName"] as const) {
+    const value = changed[part];
+    const valueWords = partWords(value ?? null);
+    if (!value || valueWords.length === 0) continue;
+    const own = places[part];
+    const other = places[part === "firstName" ? "lastName" : "firstName"];
+
+    // The same words are written anew. Otherwise the name can already say it, in a longer form or in another place.
+    const sameWords = own && valueWords.join(" ") === old[part].join(" ");
+    if (!sameWords) {
+      const said = placesOf(valueWords, words).filter((place) => apart(place, other));
+      if (said.length > 0) {
+        if (!own || said.every((place) => apart(place, own))) places[part] = part === "firstName" ? said[0] : said.at(-1);
+        continue;
+      }
+    }
+    if (own) {
+      edits.push({ start: written[own.from]!.start, end: written[own.to - 1]!.end, value });
+    } else if (other && other.to - other.from === words.length) {
+      // A name that is only the other part loses nothing when this one is added.
+      const at = part === "firstName" ? 0 : known.name.length;
+      edits.push({ start: at, end: at, value: part === "firstName" ? `${value} ` : ` ${value}` });
+    }
+  }
+
+  return edits
+    .sort((a, b) => b.start - a.start || b.end - a.end)
+    .reduce((name, { start, end, value }) => name.slice(0, start) + value + name.slice(end), known.name)
+    .trim();
+}
+
+/**
+ * The first and last name of a card that aren't the stored ones. Some address books write "ạ" as
+ * two characters; that is no change.
+ */
+export function changedParts(known: StoredName, card: CardName): ChangedParts {
+  const changed = (part: Part) =>
+    card[part] && card[part].normalize("NFC") !== known[part]?.normalize("NFC") ? card[part] : undefined;
+  return { firstName: changed("firstName"), lastName: changed("lastName") };
+}
+
+/**
+ * The full name of a known contact after a Google card changed its first or last name: the one the
+ * card shows if that has both parts, else the stored one with only the changed parts replaced. A
+ * card can lack one of the two, or show less than both, like only a nickname.
+ */
+export function nameAfterCard(known: StoredName, card: CardName): string {
+  const changed = changedParts(known, card);
+  // In another case or spacing it is still the same name, and no reason to drop the rest of the stored one.
+  const isNew = (["firstName", "lastName"] as const).some(
+    (part) => changed[part] && takeoutNameKey(changed[part]) !== takeoutNameKey(known[part] ?? ""),
+  );
+  const { name, firstName, lastName } = card;
+  if (name && firstName && lastName && showsBoth(name, firstName, lastName)) {
+    if (isNew || takeoutNameKey(name) === takeoutNameKey(known.name)) return name;
+  }
+  return withChangedParts(known, changed);
+}
