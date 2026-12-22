@@ -197,6 +197,98 @@ describe("ContactExploreCardView", () => {
     expect(html).not.toContain("Followers:");
   });
 
+
+  it("uses the same recency-ordered identity as dispatch in the playbook preview", () => {
+    const identity = (overrides: Partial<ContactExploreCard["identities"][number]>): ContactExploreCard["identities"][number] => ({
+      id: "identity",
+      platform: "x",
+      platformHandle: "handle",
+      displayName: null,
+      followersCount: null,
+      followingCount: null,
+      postsCount: null,
+      listedCount: null,
+      engagementRate: null,
+      statsUpdatedAt: null,
+      metricSnapshotAt: null,
+      lastSyncedAt: null,
+      avatarUrl: null,
+      bio: null,
+      location: null,
+      isVerified: null,
+      platformCreatedAt: null,
+      platformUrl: null,
+      isPrimary: false,
+      createdAt: 1,
+      ...overrides,
+    });
+    const explore: ContactExploreCard = {
+      ...sharedExplore("Visible summary"),
+      contact: {
+        ...baseContact,
+        relationshipGoal: "follow_back",
+        relationshipGoalStatus: "not_started",
+      },
+      identities: [
+        identity({ id: "x-old", platform: "x", platformHandle: "x-old", followersCount: 5_000, createdAt: 100, lastSyncedAt: 100 }),
+        identity({ id: "li-recent", platform: "linkedin", platformHandle: "li-recent", followersCount: 10, createdAt: 200, lastSyncedAt: 300 }),
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ContactExploreCardView, { contactId: "contact-1", explore }),
+    );
+
+    expect(html).toContain("Send a connection request to @li-recent");
+    expect(html).not.toContain("Send a connection request to @x-old");
+  });
+
+
+  it("uses the goal-eligible identity in the connect playbook preview", () => {
+    const identity = (overrides: Partial<ContactExploreCard["identities"][number]>): ContactExploreCard["identities"][number] => ({
+      id: "identity",
+      platform: "x",
+      platformHandle: "handle",
+      displayName: null,
+      followersCount: null,
+      followingCount: null,
+      postsCount: null,
+      listedCount: null,
+      engagementRate: null,
+      statsUpdatedAt: null,
+      metricSnapshotAt: null,
+      lastSyncedAt: null,
+      avatarUrl: null,
+      bio: null,
+      location: null,
+      isVerified: null,
+      platformCreatedAt: null,
+      platformUrl: null,
+      isPrimary: false,
+      createdAt: 1,
+      ...overrides,
+    });
+    const explore: ContactExploreCard = {
+      ...sharedExplore("Visible summary"),
+      contact: {
+        ...baseContact,
+        relationshipGoal: "connect",
+        relationshipGoalStatus: "not_started",
+      },
+      identities: [
+        identity({ id: "li-first", platform: "linkedin", platformHandle: "li-first", followersCount: 10, createdAt: 100, lastSyncedAt: 100 }),
+        identity({ id: "x-primary", platform: "x", platformHandle: "x-primary", followersCount: 5_000, createdAt: 200, lastSyncedAt: 300, isPrimary: true }),
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ContactExploreCardView, { contactId: "contact-1", explore }),
+    );
+
+    expect(html).toContain("Send a connection request to @li-first");
+    expect(html).not.toContain("Send a connection request to @x-primary");
+  });
+
   it("hides the duplicate profile and empty audience sections on the contact page", () => {
     const html = renderToStaticMarkup(
       createElement(ContactExploreCardView, {

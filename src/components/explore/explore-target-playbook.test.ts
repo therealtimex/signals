@@ -113,7 +113,13 @@ describe("ExploreTargetPlaybook", () => {
   it("leaves out the draft section when the tactic has no draft", () => {
     const html = renderToStaticMarkup(
       createElement(ExploreTargetPlaybook, {
-        contact: { ...mockContact, platform: "linkedin", platformHandle: "ozkan", relationshipGoal: "connect" },
+        contact: {
+          ...mockContact,
+          platform: "linkedin",
+          platformHandle: "ozkan",
+          relationshipGoal: "connect",
+          seenPosts: [{ excerpt: "", seenAt: 1_800_000_000, scope: "shared" }],
+        },
         persona: null,
       }),
     );
@@ -128,5 +134,100 @@ describe("ExploreTargetPlaybook", () => {
 
     expect(html).toContain("Suggested Angle / Copy");
     expect(html).toContain("Copy draft");
+  });
+
+
+  it("shows the no-goal prerequisite instead of default follow-back fabrication", () => {
+    const contactWithoutGoal = {
+      ...mockContact,
+      relationshipGoal: null,
+      completenessScore: 26,
+      seenPosts: [],
+      interactions: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: contactWithoutGoal,
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("No relationship goal set");
+    expect(html).not.toContain("Recommended Action Steps");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Copy Prompt");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it.each(["toString", "constructor", "__proto__"])("treats the stored goal %s as no goal", (relationshipGoal) => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, relationshipGoal },
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("No relationship goal set");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+  });
+
+  it("shows the thin-evidence prerequisite with freshness facts", () => {
+    const thinContact = {
+      ...mockContact,
+      relationshipGoal: "follow_back",
+      completenessScore: 26,
+      seenPosts: [],
+      interactions: [],
+    };
+    const thinPersona = {
+      archetype: null,
+      tone: null,
+      summary: null,
+      interests: [],
+      conversionTriggers: [],
+      engagementFormats: [],
+      confidence: 0.3,
+    };
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: thinContact,
+        persona: thinPersona,
+      }),
+    );
+
+    expect(html).toContain("Thin evidence");
+    expect(html).toContain("0 recent seen posts");
+    expect(html).toContain("Profile completeness 26%");
+    expect(html).not.toContain("Recommended Action Steps");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+    expect(html).not.toContain("Copy Prompt");
+    expect(html).not.toContain("Copy draft");
+  });
+
+  it("counts and dates only the evidence the persona may use, not private posts or profile syncs", () => {
+    const contact = {
+      ...mockContact,
+      relationshipGoal: "follow_back",
+      identities: [{ platform: "x", lastSyncedAt: 1_900_000_000, statsUpdatedAt: 1_900_000_000, metricSnapshotAt: 1_900_000_000 }],
+      seenPosts: [
+        { excerpt: "Private one", seenAt: 1_800_000_000, scope: "local_only" },
+        { excerpt: "Private two", seenAt: 1_800_000_100, scope: "local_only" },
+      ],
+      interactions: [{ interactionType: "like", direction: "outbound", occurredAt: 1_800_000_200, scope: "local_only" }],
+    };
+    const render = (overrides: Partial<typeof contact>) => renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...contact, ...overrides },
+        persona: { ...mockPersona, interests: [], scope: "shared" },
+      }),
+    );
+
+    const privateOnly = render({});
+    expect(privateOnly).toContain("Thin evidence");
+    expect(privateOnly).toContain("0 recent seen posts");
+    expect(privateOnly).toContain("No recent signal timestamp");
+
+    const sharedLike = render({ interactions: [{ interactionType: "like", direction: "outbound", occurredAt: 1_700_000_000, scope: "shared" }] });
+    expect(sharedLike).toContain("Last signal 2023-11-14 22:13 UTC");
   });
 });

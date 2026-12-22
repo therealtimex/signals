@@ -1,4 +1,4 @@
-import { eq, inArray, and } from "drizzle-orm";
+import { eq, inArray, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contactChannels, contactEmployments, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
 import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
@@ -8,10 +8,14 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
 
+  // Insertion order (rowid), made explicit: dispatch tie-breaks goal-tactic identity selection on
+  // this order for batch imports whose rows share one createdAt second, and the explore card
+  // carries the same order as importOrder, so preview and dispatch agree.
   const allIdentities = db
     .select()
     .from(contactIdentities)
     .where(inArray(contactIdentities.contactId, ids))
+    .orderBy(sql`rowid`)
     .all();
 
   const allChannels = db

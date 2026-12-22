@@ -661,7 +661,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
 
       // The response and the recorded task use the shared persona, or none (#593 H1).
       expect(result.tactic.suggestedDraft).toBe("");
-      expect(state.rtxCalls[0]!.systemPrompt).toContain("I'd like to connect about Agent tooling");
+      expect(state.rtxCalls[0]!.systemPrompt).toContain("I saw your post “Agents that write back to the CRM cut our follow-up time in half.”");
       expect(state.rtxCalls[0]!.systemPrompt).not.toContain("seen post");
     });
   });
