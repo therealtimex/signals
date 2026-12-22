@@ -11,7 +11,7 @@ import { POST as invokeToolRoute } from "@/app/api/agent-tools/invoke/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { assembleEmbedText } from "@/lib/db/queries/embeddings";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { createIdentity } from "@/lib/db/queries/identities";
@@ -42,10 +42,12 @@ import {
 } from "@/lib/db/schema";
 import { truncateEmbedText } from "@/lib/embeddings/vector-utils";
 import { PERSONA_PROMPT_VERSION } from "@/lib/persona/synthesis";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/email-in-text";
 import { sha256EmbedText } from "@/lib/rtx/llm";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
 import { resetCoreTables } from "@/test/db";
+import { assertNoAddress, importTakeoutContact } from "@/test/takeout-contact";
 
 const RTX_ENV = { RTX_APP_ID: "app-1", SERVER_URL: "http://127.0.0.1:3001" };
 
@@ -144,11 +146,17 @@ describe("persona generation spec §12", () => {
   });
 
   describe("§12.1 privacy", () => {
+    /** The import stores addresses in lower case, which the sentinel scan alone would miss. */
+    function assertNothingPrivate(payload: unknown) {
+      assertNoPrivacySentinels(payload);
+      assertNoAddress(payload, PRIVACY_SENTINELS.email);
+    }
+
     /** Puts every sentinel in a private place of a contact that also has shared evidence of each kind. */
     function seedPrivateContact() {
-      const contact = createContact({
-        name: "Robin Sample",
-        email: PRIVACY_SENTINELS.email,
+      // The import stores the email address as the Google account's handle too.
+      const contact = importTakeoutContact(PRIVACY_SENTINELS.email, "Robin Sample");
+      updateContact(contact.id, {
         phone: PRIVACY_SENTINELS.phone,
         tags: JSON.stringify([PRIVACY_SENTINELS.tags]),
         metadata: JSON.stringify({ note: PRIVACY_SENTINELS.propertiesPrivate }),
@@ -214,20 +222,23 @@ describe("persona generation spec §12", () => {
         [contacts, contactChannels, contactIdentities, contactEmployments, contentItems, interactions, orgs, graphEdges, niches, contactPersonas]
           .map((table) => db.select().from(table).all()),
       );
-      for (const sentinel of Object.values(PRIVACY_SENTINELS)) expect(stored).toContain(sentinel);
+      for (const sentinel of Object.values(PRIVACY_SENTINELS)) expect(stored.toLowerCase()).toContain(sentinel.toLowerCase());
 
       const bundle = assemblePersonaEvidence(contact.id);
       // The shared half of each surface is there, so an empty bundle can't pass.
       expect(bundle.evidence).toMatchObject({
         contact: { company: "Visible Corp", title: "Founder" },
-        identities: [{ platformHandle: "robin-sample" }],
+        identities: [
+          { platform: "gmail", platformHandle: null },
+          { platform: "x", platformHandle: "robin-sample" },
+        ],
         content: [{ body: "Public release notes" }],
         interactions: [{ summary: "Liked the launch post" }],
         org: { name: "Visible Corp" },
         niches: [{ name: "Tooling" }],
       });
-      assertNoPrivacySentinels(bundle);
-      assertNoPrivacySentinels(renderPersonaEvidencePrompt(bundle.evidence));
+      assertNothingPrivate(bundle);
+      assertNothingPrivate(renderPersonaEvidencePrompt(bundle.evidence));
 
       const host = fakeHost([golden()]);
       installHost(host);
@@ -239,17 +250,49 @@ describe("persona generation spec §12", () => {
       };
 
       expect(generated).toMatchObject({ embedded: true, nicheEdgesUpserted: 2, persona: { scope: "shared" } });
-      assertNoPrivacySentinels(evidenceOutput);
-      assertNoPrivacySentinels(generated);
+      assertNothingPrivate(evidenceOutput);
+      assertNothingPrivate(generated);
       // What left Signals: the chat prompt and the text to embed.
       expect(host.bodies).toHaveLength(2);
-      assertNoPrivacySentinels(host.bodies);
+      assertNothingPrivate(host.bodies);
 
-      assertNoPrivacySentinels(personaRow(generated.persona.id));
+      assertNothingPrivate(personaRow(generated.persona.id));
       const written = db.select().from(graphEdges).all().filter((edge) => edge.source?.startsWith("persona:"));
       expect(written).toHaveLength(2);
-      assertNoPrivacySentinels(written);
-      assertNoPrivacySentinels(db.select().from(workflowRuns).all());
+      assertNothingPrivate(written);
+      assertNothingPrivate(db.select().from(workflowRuns).all());
+    });
+
+    it.each([
+      { handle: "an address as its account's handle", name: "Robin Sample", evidenceName: "Robin Sample" },
+      { handle: "an address as its name too", name: undefined, evidenceName: NAME_NOT_KNOWN },
+      { handle: "an address inside its name", name: "Robin Sample <robin@example.com>", evidenceName: "Robin Sample" },
+    ])("§10.6 invariant: a contact imported from Google Contacts with $handle", async ({ name, evidenceName }) => {
+      const email = "robin@example.com";
+      const contact = importTakeoutContact(email, name);
+      expect(contact.name).toBe(name ?? email);
+      expect(db.select().from(contactIdentities).all()).toMatchObject([{ platform: "gmail", platformHandle: email }]);
+      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "x1", platformHandle: "robin", displayName: email, isActive: 1 });
+      const host = fakeHost([golden()]);
+      installHost(host);
+
+      const evidence = await invokeAgentTool("get_persona_evidence", { contactId: contact.id });
+      const generated = await invokeAgentTool("generate_persona", { contactId: contact.id });
+
+      // The accounts are still evidence, without the address.
+      expect(evidence).toMatchObject({
+        evidence: {
+          contact: { name: evidenceName },
+          identities: [
+            { platform: "gmail", platformHandle: null },
+            { platform: "x", platformHandle: "robin", displayName: null },
+          ],
+        },
+      });
+      expect(generated).toMatchObject({ generated: true, persona: { scope: "shared" } });
+      expect(host.bodies).toHaveLength(2);
+      const rows = [contactPersonas, workflowRuns, graphEdges].map((table) => db.select().from(table).all());
+      for (const payload of [evidence, generated, host.bodies, rows]) assertNoAddress(payload, email);
     });
   });
 

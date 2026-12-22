@@ -39,10 +39,12 @@ import {
   SimulationRunStateError,
   SimulationScopeError,
 } from "@/lib/db/queries/simulation-errors";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/email-in-text";
 import { SimulationValidationError } from "@/lib/db/simulation-validation";
 import { pruneSimulationTranscripts } from "@/lib/db/simulation-transcript-retention";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
 import { resetCoreTables } from "@/test/db";
+import { assertNoAddress, importTakeoutContact } from "@/test/takeout-contact";
 
 /** Matches SQLite `TEXT` default BINARY collation for ASCII nanoid IDs. */
 function compareBinaryDesc(a: string, b: string): number {
@@ -270,6 +272,28 @@ describe("simulation runs (slice 3.1)", () => {
       includeAgents: true,
     });
     assertNoPrivacySentinels(listed);
+  });
+
+  it("never passes an imported contact's email address to a run, from its handle or its name", async () => {
+    const named = importTakeoutContact("robin@example.com", "Robin Sample");
+    const unnamed = importTakeoutContact("kim@example.com");
+    expect(unnamed.name).toBe("kim@example.com");
+    db.update(contactIdentities).set({ displayName: "kim@example.com" }).where(eq(contactIdentities.contactId, unnamed.id)).run();
+    const { variant } = seedSharedLaunchWithVariant();
+
+    const created = await invokeAgentTool("create_simulation_run", {
+      variantId: variant.id,
+      populationSpec: { contactIds: [named.id, unnamed.id] },
+    });
+    const listed = await invokeAgentTool("query_simulations", { variantId: variant.id, includeAgents: true });
+
+    const google = { platform: "gmail", platformHandle: null, displayName: null };
+    expect(assembleAgentGrounding(named.id)).toMatchObject({ contact: { name: "Robin Sample" }, identities: [google] });
+    expect(assembleAgentGrounding(unnamed.id)).toMatchObject({ contact: { name: NAME_NOT_KNOWN }, identities: [google] });
+    for (const payload of [created, listed, db.select().from(simulationAgents).all()]) {
+      assertNoAddress(payload, "robin@example.com");
+      assertNoAddress(payload, "kim@example.com");
+    }
   });
 
   it("rolls back workflow-path run creation when agent materialization fails", () => {

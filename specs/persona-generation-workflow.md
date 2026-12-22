@@ -84,7 +84,7 @@ This spec closes the §9 follow-on boundary from Phase 2: *"inputs = identities 
 
 ### 3.2 Denied by construction (never in the digest, prompt, or output)
 
-`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`) other than a seen post (§3.1), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
+`contacts.email / phone / tags / funnelStage / score / metadata / enrichmentScore`, `contact_identities.platformData / syncErrors`, any `local_only` interaction (including its `summary`) other than a seen post (§3.1), any `local_only` edge or `properties_private`, `local_only` orgs/niches/personas, content of type `email` or `dm` regardless of direction, `engagementSnapshot` internals, CRM notes of any kind. An email address is also taken out of the contact's name and of an account's handle and display name, because an import can store it there (#67); the simulation grounding does the same. Text such as a bio, a post or an interaction summary stays as written. The §12 sentinel suite seeds every one of these and scans the digest, the rendered prompt string, and the persisted persona row.
 
 ### 3.3 Types and budget
 
