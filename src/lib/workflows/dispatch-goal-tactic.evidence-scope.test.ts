@@ -137,7 +137,10 @@ describe("dispatch_goal_tactic evidence scopes (#733)", () => {
       tactic: { recommendedActions: string[] };
     };
 
-    expect(result.tactic.recommendedActions[2]).not.toContain("already done");
-    expect(listTasks({ assignee: "agent" })[0]?.description).not.toContain("Send a connection request to @private-touch from the acting profile after positive interaction. (already done)");
+    const step = "Send a connection request to @private-touch from the acting profile after positive interaction.";
+    expect(result.tactic.recommendedActions[2]).toBe(step);
+    const description = listTasks({ assignee: "agent" })[0]!.description;
+    expect(description).toContain(step);
+    expect(description).not.toContain("(already done)");
   });
 });

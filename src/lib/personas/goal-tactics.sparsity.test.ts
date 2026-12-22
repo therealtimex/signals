@@ -93,6 +93,8 @@ describe("generateGoalTactic with sparse evidence (#733)", () => {
     expect(tactic!.suggestedDraft).toContain("public CRM writeback loop");
     expect(tactic!.suggestedDraft).not.toContain("Great work scaling");
     expect(tactic!.suggestedDraft).not.toContain("their core domain");
+    expect(tacticText(tactic)).toContain("Agent CRM writebacks");
+    expect(tacticText(tactic)).not.toContain("seen post sp1");
   });
 
   it("marks warm-up steps already recorded in recent interactions", () => {
