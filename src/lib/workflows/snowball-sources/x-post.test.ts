@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { checkXPostReadable, isUnreadableXPost } from "@/lib/workflows/snowball-sources/x-post";
-import { emptyXPostTransport, htmlResponse, readableXPostTransport } from "@/test/x-post-pages";
+import { emptyXPostTransport, htmlResponse, readableXPage, readableXPostTransport } from "@/test/x-post-pages";
 
 const post = { provider: "x", kind: "post" } as const;
 const text = [{ label: "description", value: "We raised a round." }];
@@ -17,7 +17,7 @@ describe("#756 which reads of an X post count as unreadable", () => {
     ["a Facebook post without facts", { provider: "facebook", kind: "post" }, { provider: "facebook", kind: "post" }, [], false],
     ["a plain page without facts", { provider: "generic", kind: "page" }, { provider: "generic", kind: "page" }, [], false],
   ] as const)("%s", (_name, requested, resolved, facts, expected) => {
-    expect(isUnreadableXPost({ requested, resolved, publicSource: { facts: [...facts] } })).toBe(expected);
+    expect(isUnreadableXPost({ requested, resolved, publicSource: { title: "Acme on X", facts: [...facts] } })).toBe(expected);
   });
 });
 
@@ -36,6 +36,41 @@ describe("#756 checkXPostReadable", () => {
     const linksOnly = '<title>X</title><a href="https://x.com/acme">Acme</a><a href="https://acme.test/">Site</a>';
     expect(await check(async (requested) => htmlResponse(requested, linksOnly))).toMatchObject({ reason: "no_text" });
   });
+
+  const SLOGAN = "From breaking news and entertainment to sports and politics, get the full story with all the live commentary.";
+  it.each([
+    ["an empty description", '<title>X</title><meta name="description" content="">'],
+    ["X's slogan", `<title>X</title><meta property="og:description" content="${SLOGAN}">`],
+    ["X's slogan in other words", '<title>X</title><meta name="description" content="The everything app.">'],
+    ["X's slogan under the author's name", `<title>Acme on X</title><meta name="description" content="${SLOGAN}">`],
+    ["a visible JavaScript notice", "<title>X</title><h1>JavaScript is not available.</h1>"],
+    ["a JavaScript notice under the author's name", "<title>Acme on X</title><h1>JavaScript is not available.</h1>"],
+    ["a sign-in wall", "<title>Log in to X / X</title><h1>Sign in to X</h1><h2>Happening now</h2><h2>Join today.</h2>"],
+    ["a sign-in wall under the author's name", "<title>Acme on X</title><h1>Don’t miss what’s happening</h1><h2>New to X?</h2><h2>Sign up</h2>"],
+    ["X's welcome page", "<title>X. It’s what’s happening / X</title><h1>Happening now</h1>"],
+    ["structured data about X itself", '<title>Acme on X</title><script type="application/ld+json">{"@type":"WebSite","name":"X"}</script>'],
+    ["no title at all", `<meta name="description" content="${SLOGAN}">`],
+  ])("does not count %s as the post", async (_name, html) => {
+    expect(await check(async (requested) => htmlResponse(requested, html))).toMatchObject({ reason: "no_text" });
+  });
+
+  it.each([
+    "Log in to X and tell us what you think of the new Acme rocket.",
+    "Something new went live today: Acme 2.0.",
+    "X is where we first showed Acme.",
+    "Join today's launch at 5 pm.",
+    "Don't miss what's happening at Acme this week.",
+    "Something went wrong with our launch, and here is what we learned.",
+    "JavaScript is not available on our new chip.",
+  ])("counts a post that sounds like X's own text: %s", async (text) => {
+    expect(await check(async (requested) => htmlResponse(requested, readableXPage(text)))).toBeNull();
+  });
+
+  it.each(["SignUp Genius on X", "Login.gov on X", "X Corp on X", "Something Went Wrong Club on X"])(
+    "counts a post by an author whose name sounds like X's own title: %s", async (title) => {
+      const page = `<title>${title}</title><meta name="description" content="We raised a round.">`;
+      expect(await check(async (requested) => htmlResponse(requested, page))).toBeNull();
+    });
 
   it("makes one read with the given time limit", async () => {
     const transport = vi.fn(emptyXPostTransport);
