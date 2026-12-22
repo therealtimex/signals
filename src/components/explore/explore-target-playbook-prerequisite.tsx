@@ -1,31 +1,21 @@
-import type {
-  ContactGoalContext,
-  GoalTacticReadiness,
+import {
+  visibleGoalEvidence,
+  type ContactGoalContext,
+  type GoalTacticReadiness,
+  type PersonaGoalContext,
 } from "@/lib/personas/goal-tactics";
 
 function formatSignalTime(timestamp: number): string {
   return `${new Date(timestamp * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-function evidenceFacts(contact: ContactGoalContext): {
-  seenPostCount: number;
-  lastSignalAt: number | null;
-  completenessScore: number | null;
-} {
-  const times: number[] = [];
-  for (const post of contact.seenPosts ?? []) {
-    if (typeof post.seenAt === "number") times.push(post.seenAt);
-  }
-  for (const interaction of contact.interactions ?? []) {
-    if (typeof interaction.occurredAt === "number") times.push(interaction.occurredAt);
-  }
-  for (const identity of contact.identities ?? []) {
-    for (const time of [identity.metricSnapshotAt, identity.statsUpdatedAt, identity.lastSyncedAt]) {
-      if (typeof time === "number") times.push(time);
-    }
-  }
+/** Freshness of what readiness is judged on. A sync or metrics check is not a signal from the contact. */
+function evidenceFacts(contact: ContactGoalContext, persona: PersonaGoalContext | null | undefined) {
+  const { seenPosts, interactions } = visibleGoalEvidence(contact, persona);
+  const times = [...seenPosts.map((post) => post.seenAt), ...interactions.map((interaction) => interaction.occurredAt)]
+    .filter((time) => typeof time === "number");
   return {
-    seenPostCount: contact.seenPosts?.length ?? 0,
+    seenPostCount: seenPosts.length,
     lastSignalAt: times.length > 0 ? Math.max(...times) : null,
     completenessScore: contact.completenessScore ?? null,
   };
@@ -34,11 +24,13 @@ function evidenceFacts(contact: ContactGoalContext): {
 export function PrerequisiteState({
   readiness,
   contact,
+  persona,
 }: {
   readiness: Exclude<GoalTacticReadiness, "ready">;
   contact: ContactGoalContext;
+  persona?: PersonaGoalContext | null;
 }) {
-  const facts = evidenceFacts(contact);
+  const facts = evidenceFacts(contact, persona);
   const completeness = facts.completenessScore ?? 0;
   return (
     <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.04] p-3.5 space-y-2">

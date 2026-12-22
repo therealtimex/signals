@@ -203,4 +203,31 @@ describe("ExploreTargetPlaybook", () => {
     expect(html).not.toContain("Copy Prompt");
     expect(html).not.toContain("Copy draft");
   });
+
+  it("counts and dates only the evidence the persona may use, not private posts or profile syncs", () => {
+    const contact = {
+      ...mockContact,
+      relationshipGoal: "follow_back",
+      identities: [{ platform: "x", lastSyncedAt: 1_900_000_000, statsUpdatedAt: 1_900_000_000, metricSnapshotAt: 1_900_000_000 }],
+      seenPosts: [
+        { excerpt: "Private one", seenAt: 1_800_000_000, scope: "local_only" },
+        { excerpt: "Private two", seenAt: 1_800_000_100, scope: "local_only" },
+      ],
+      interactions: [{ interactionType: "like", direction: "outbound", occurredAt: 1_800_000_200, scope: "local_only" }],
+    };
+    const render = (overrides: Partial<typeof contact>) => renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...contact, ...overrides },
+        persona: { ...mockPersona, interests: [], scope: "shared" },
+      }),
+    );
+
+    const privateOnly = render({});
+    expect(privateOnly).toContain("Thin evidence");
+    expect(privateOnly).toContain("0 recent seen posts");
+    expect(privateOnly).toContain("No recent signal timestamp");
+
+    const sharedLike = render({ interactions: [{ interactionType: "like", direction: "outbound", occurredAt: 1_700_000_000, scope: "shared" }] });
+    expect(sharedLike).toContain("Last signal 2023-11-14 22:13 UTC");
+  });
 });

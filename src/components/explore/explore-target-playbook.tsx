@@ -191,7 +191,7 @@ export function ExploreTargetPlaybook({
 
       {readiness !== "ready" ? (
         <CardContent>
-          <PrerequisiteState readiness={readiness} contact={contact} />
+          <PrerequisiteState readiness={readiness} contact={contact} persona={persona} />
         </CardContent>
       ) : !tactic ? (
         <CardContent>

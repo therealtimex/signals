@@ -139,6 +139,14 @@ function visibleInteractions(
     .sort((a, b) => (b.occurredAt ?? 0) - (a.occurredAt ?? 0));
 }
 
+/** The seen posts and interactions this persona may use: private ones only for a private persona. */
+export function visibleGoalEvidence(
+  contact: ContactGoalContext,
+  persona: PersonaGoalContext | null | undefined,
+): { seenPosts: GoalSeenPostEvidence[]; interactions: GoalInteractionEvidence[] } {
+  return { seenPosts: visibleSeenPosts(contact, persona), interactions: visibleInteractions(contact, persona) };
+}
+
 export function computeGoalTacticReadiness(
   contact: ContactGoalContext,
   persona: PersonaGoalContext | null | undefined,

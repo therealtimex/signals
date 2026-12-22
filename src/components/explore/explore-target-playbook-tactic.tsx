@@ -182,7 +182,7 @@ export function ExploreTargetPlaybookTactic({
         )}
 
         {dispatchError && (
-          <p className="text-[11px] text-destructive">
+          <p role="alert" className="text-[11px] text-destructive">
             ✕ {dispatchError}
           </p>
         )}
