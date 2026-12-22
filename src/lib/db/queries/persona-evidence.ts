@@ -18,6 +18,7 @@ import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { PersonaEvidenceError } from "@/lib/db/queries/persona-errors";
 import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
+import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 
 export const MAX_EVIDENCE_CHARS = 24_000;
 export const MAX_PERSONA_CONTENT_ITEMS = 20;
@@ -228,12 +229,23 @@ function sharedNichesForContact(contactId: string): Array<{ slug: string; name: 
     )
     .all();
 
-  const results: Array<{ slug: string; name: string; nicheType: string; weight: number | null }> = [];
-  for (const edge of edges) {
-    // Persona-generation side effects are outputs, not independent input evidence.
-    if (edge.source?.startsWith("persona:")) continue;
+  // Persona-generation side effects are outputs, not independent input evidence.
+  const inputEdges = edges.filter((edge) => !edge.source?.startsWith("persona:"));
+  if (inputEdges.length === 0) return [];
 
-    const niche = db.select().from(niches).where(eq(niches.id, edge.nicheId)).get();
+  const nicheById = new Map(
+    db
+      .select()
+      .from(niches)
+      .where(inArray(niches.id, inputEdges.map((edge) => edge.nicheId)))
+      .all()
+      .map((niche) => [niche.id, niche]),
+  );
+
+  // Keep the edge order: the evidence hash depends on it.
+  const results: Array<{ slug: string; name: string; nicheType: string; weight: number | null }> = [];
+  for (const edge of inputEdges) {
+    const niche = nicheById.get(edge.nicheId);
     if (!niche || niche.scope !== "shared") continue;
     results.push({
       slug: niche.slug,
@@ -306,8 +318,9 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
     const latest = metricByIdentity.get(identity.id);
     return {
       platform: identity.platform,
-      platformHandle: identity.platformHandle,
-      displayName: identity.displayName,
+      // A Google account's handle is the contact's email address (#67).
+      platformHandle: accountLabelForModel(identity.platform, identity.platformHandle),
+      displayName: accountLabelForModel(identity.platform, identity.displayName),
       bio: identity.bio,
       isVerified: identity.isVerified,
       followersCount: latest?.followersCount ?? identity.followersCount,
@@ -376,7 +389,7 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
 
   const evidenceDraft: PersonaEvidence = {
     contact: {
-      name: contact.name,
+      name: contactNameForModel(contact.name) ?? NAME_NOT_KNOWN,
       title: career.title,
       company: career.company,
       location: profile.location,

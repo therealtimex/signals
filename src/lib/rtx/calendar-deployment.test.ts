@@ -14,6 +14,12 @@ vi.mock("./cli-provisioning", () => ({
   resolveSignalsRtxWorkspaceSlug: vi.fn(async () => "signals-workspace"),
   resolveNetworkSnowballDispatchThread: vi.fn(async () => "snowball-thread"),
 }));
+
+// #756: the Scout reads an X post before it proposes it. In these tests every X post is readable.
+vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflows/snowball-sources/public-fetch")>()),
+  fetchPublicSnowballSource: (await import("@/test/x-post-pages")).readableXPostTransport,
+}));
 const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-deployment-only", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" };
 const config = () => ({ ...readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()), templateId: "actual-scout-template" });
 const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
@@ -39,7 +45,8 @@ it("uses one stable deployment template for X, LinkedIn and their supported alia
   expect(bodies[0].template.definition.dataSchema.properties).toMatchObject({
     platform: { enum: ["linkedin", "x"] }, seedValue: { hosts: ["linkedin.com", "lnkd.in", "twitter.com", "x.com"] },
   });
-  expect(bodies.map((body) => body.data.platform)).toEqual(["x", "x", "linkedin", "linkedin"]);
+  // X links are read before they are sent (#756), so the LinkedIn ones may go first.
+  expect(bodies.map((body) => body.data.platform).sort()).toEqual(["linkedin", "linkedin", "x", "x"]);
 });
 
 it("rejects unsupported hosts, mismatched platform and unconfigured platforms without sending or reserving", async () => {

@@ -1,4 +1,5 @@
 import { getContactById } from "@/lib/db/queries/contacts";
+import { contactNameForModel } from "@/lib/privacy/contact-labels";
 import type { PersonaJobView } from "@/lib/db/queries/persona-jobs";
 import { appendRtxThreadMessage } from "@/lib/rtx/runtime-sessions";
 import type { EnvLike } from "@/lib/rtx/env";
@@ -12,7 +13,7 @@ export function formatPersonaCompletionThreadMessage(
   }
 ): string {
   const contact = getContactById(job.contactId);
-  const contactLabel = contact?.name?.trim() || job.contactId;
+  const contactLabel = contactNameForModel(contact?.name ?? null)?.trim() || job.contactId;
 
   const lines = [
     "**Persona synthesis — Done**",

@@ -14,6 +14,12 @@ vi.mock("./cli-provisioning", () => ({
   resolveNetworkSnowballDispatchThread: vi.fn(async () => "snowball"),
 }));
 
+// #756: the Scout reads an X post before it proposes it. In these tests every X post is readable.
+vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflows/snowball-sources/public-fetch")>()),
+  fetchPublicSnowballSource: (await import("@/test/x-post-pages")).readableXPostTransport,
+}));
+
 const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
 const seeds = [{ url: "https://x.com/acme/status/998", platform: "x" }];
 const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "synthetic-only", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" };

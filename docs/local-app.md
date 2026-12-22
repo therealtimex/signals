@@ -128,6 +128,8 @@ Terminal agents own open-ended intelligence: they read evidence (`get_persona_ev
 | `webhook.trigger` | Allow RTX flows to trigger agent tasks against Signals |
 | `llm.embed` | On-demand embedding for semantic search (vectors stay local in Signals) |
 | `llm.chat` | Structured persona synthesis workflow (`generate_persona`) |
+| `desktop.browser` | Open and use RealTimeX Browser sessions for connected platforms |
+| `desktop.runtime-sessions` | Run RealTimeX terminal agents: publishing, agent workflow runs, and persona generation in terminal-agent mode |
 | `workspace.personality.write` | Commit approved Personality proposals through the host's locked, recoverable transaction writer |
 
 ### Personality writer recovery
