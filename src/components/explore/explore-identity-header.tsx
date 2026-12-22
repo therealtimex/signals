@@ -6,6 +6,7 @@ import type {
 } from "@/lib/db/queries/contact-explore";
 import { formatAccountAge, platformLabels } from "@/components/explore/explore-format";
 import { ExplorePlatformHandle } from "@/components/explore/explore-platform-handle";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 
 type ExploreIdentityHeaderProps = {
@@ -37,18 +38,13 @@ export function ExploreIdentityHeader({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-start gap-3">
-        {avatarUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={avatarUrl}
-            alt=""
-            className="h-12 w-12 rounded-full object-cover"
-          />
-        ) : (
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-sm font-medium">
+        {/* Avatar shows the initial until the image has loaded, and keeps it when it can't. */}
+        <Avatar className="size-12">
+          {avatarUrl ? <AvatarImage src={avatarUrl} alt="" className="object-cover" /> : null}
+          <AvatarFallback className="font-medium text-foreground">
             {displayName.slice(0, 1).toUpperCase()}
-          </div>
-        )}
+          </AvatarFallback>
+        </Avatar>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{displayName}</span>
