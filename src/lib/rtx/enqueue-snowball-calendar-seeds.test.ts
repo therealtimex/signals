@@ -19,6 +19,12 @@ vi.mock("@/lib/rtx/cli-provisioning", () => ({
   ),
 }));
 
+// #756: the Scout reads an X post before it proposes it. In these tests every X post is readable.
+vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflows/snowball-sources/public-fetch")>()),
+  fetchPublicSnowballSource: (await import("@/test/x-post-pages")).readableXPostTransport,
+}));
+
 describe("enqueueSnowballCalendarSeeds", () => {
   beforeEach(async () => {
     resetCoreTables();

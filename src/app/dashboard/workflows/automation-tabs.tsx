@@ -6,7 +6,7 @@ import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
 import { TemplateGallery } from "./template-gallery";
-import { ActionCards } from "./action-cards";
+import { ActionCards, type ImportStatsByPlatform } from "./action-cards";
 import { WorkflowViewSwitcher } from "./workflow-view-switcher";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
@@ -31,9 +31,10 @@ interface AutomationTabsProps {
   runs: WorkflowRun[];
   totalRuns: number;
   subjectsByRunId: Record<string, WorkflowRunSubject[]>;
+  importStats: ImportStatsByPlatform;
 }
 
-function AutomationTabsInner({ runs, totalRuns, subjectsByRunId }: AutomationTabsProps) {
+function AutomationTabsInner({ runs, totalRuns, subjectsByRunId, importStats }: AutomationTabsProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const activeTab = resolveTab(searchParams.get("tab"));
@@ -104,7 +105,7 @@ function AutomationTabsInner({ runs, totalRuns, subjectsByRunId }: AutomationTab
                 Sync and import data from connected platforms and file exports.
               </p>
             </div>
-            <ActionCards />
+            <ActionCards importStats={importStats} />
           </section>
 
           <section className="space-y-3">

@@ -9,6 +9,8 @@ import {
   readNetworkSnowballConfig,
   type NetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
+import { previewSnowballSource } from "@/lib/workflows/snowball-sources/service";
+import { emptyXPostTransport } from "@/test/x-post-pages";
 
 function initialConfig(seedValue = "https://luma.com/build-night"): NetworkSnowballConfig {
   return readNetworkSnowballConfig({
@@ -140,6 +142,29 @@ describe("NetworkSnowballEventFields", () => {
     expect(container.querySelector("#snowball-participant-access")).toBeNull();
     expect(container.querySelector("#snowball-event-depth")).toBeNull();
     expect(container.querySelector("#snowball-max-events")).toBeNull();
+  });
+
+  it("does not call the evidence ready when X sends an empty page (#756)", async () => {
+    vi.useFakeTimers();
+    const preview = await previewSnowballSource({
+      seedUrl: "https://x.com/acme/status/756",
+      transport: emptyXPostTransport,
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("source-sessions")) return sessionResponse();
+      if (String(url).includes("source-preview")) {
+        return new Response(JSON.stringify({ success: true, preview }), { status: 200 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    await act(async () => root.render(createElement(NetworkSnowballEventFields, {
+      value: initialConfig("https://x.com/acme/status/756"),
+      onChange: () => undefined,
+    })));
+    await act(async () => vi.advanceTimersByTimeAsync(451));
+    expect(container.textContent).not.toContain("Public evidence ready");
+    expect(container.textContent).toContain("Public preview unavailable");
+    expect(container.textContent).toContain("X did not show the text of this post");
   });
 
   it("debounces previews and cancels stale source requests", async () => {
