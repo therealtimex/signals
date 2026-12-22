@@ -126,7 +126,10 @@ export function validateEdgeEndpoints(
   }
 }
 
-/** Upsert by natural key (edge_type + src + dst); bumps last_seen_at on conflict. */
+/**
+ * Upsert by natural key (edge_type + src + dst). A conflict bumps last_seen_at, except for a
+ * `backfill` write that would change nothing: that leaves the stored row alone.
+ */
 export function upsertGraphEdge(input: UpsertGraphEdgeInput): GraphEdge {
   validateEdgeEndpoints(input.srcType, input.srcId, input.dstType, input.dstId);
 

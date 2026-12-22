@@ -33,6 +33,11 @@ export function runGraphBackfills(): GraphBackfillResult {
   };
 }
 
+/**
+ * The same backfills in bounded pages that yield between commits. Unlike `runGraphBackfills`, it
+ * does not migrate legacy `contacts.company` values: run `backfillEmploymentsAtBoot` first, as
+ * boot maintenance does.
+ */
 export async function runGraphBackfillsAtBoot(): Promise<GraphBackfillResult> {
   const orgs = await backfillOrgsAtBoot();
   const worksAt = await backfillWorksAtAtBoot();

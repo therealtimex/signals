@@ -255,7 +255,9 @@ function* applyContactRule(
   let applied = 0;
   let cursor = "";
   for (;;) {
-    const rows = db.select().from(contacts).where(and(isNull(contacts.createdSource), gt(contacts.id, cursor)))
+    // The unary plus keeps SQLite on the primary key. Through the created_source index it would
+    // read and sort every remaining row, with all its columns, again for each page.
+    const rows = db.select().from(contacts).where(and(sql`+${contacts.createdSource} IS NULL`, gt(contacts.id, cursor)))
       .orderBy(asc(contacts.id)).limit(25).all();
     if (!rows.length) break;
     sqlite.transaction(() => {
@@ -282,7 +284,7 @@ function* applyOrgRule(
   let applied = 0;
   let cursor = "";
   for (;;) {
-    const rows = db.select().from(orgs).where(and(isNull(orgs.createdSource), gt(orgs.id, cursor)))
+    const rows = db.select().from(orgs).where(and(sql`+${orgs.createdSource} IS NULL`, gt(orgs.id, cursor)))
       .orderBy(asc(orgs.id)).limit(25).all();
     if (!rows.length) break;
     sqlite.transaction(() => {

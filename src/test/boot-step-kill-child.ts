@@ -1,9 +1,15 @@
+import { backfillEmploymentsAtBoot } from "@/lib/db/backfills/employments";
+import { backfillInteractionsAtBoot } from "@/lib/db/backfills/interactions";
+import { backfillNichesFromInterestsAtBoot } from "@/lib/db/backfills/niches-from-interests";
 import { backfillWorksAtAtBoot } from "@/lib/db/backfills/works-at";
 import { backfillEngagedWithEdgesAtBoot } from "@/lib/db/backfills/engaged-with";
 import { backfillCreationProvenanceAtBoot } from "@/lib/db/backfills/creation-provenance";
 import { runGraphIntegrityJobAtBoot } from "@/lib/db/graph-integrity";
 
 const steps: Record<string, () => Promise<unknown>> = {
+  "legacy employments": backfillEmploymentsAtBoot,
+  "copied engagements": backfillInteractionsAtBoot,
+  "niche edges": backfillNichesFromInterestsAtBoot,
   "employment edges": backfillWorksAtAtBoot,
   "engagement edges": backfillEngagedWithEdgesAtBoot,
   "creation provenance": backfillCreationProvenanceAtBoot,

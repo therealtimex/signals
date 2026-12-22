@@ -61,7 +61,7 @@ export async function backfillEngagedWithEdgesAtBoot(): Promise<{ upserted: numb
   const pageSize = 25;
   const contacts = sqlite.prepare(`SELECT DISTINCT contact_id AS contactId FROM interactions
     WHERE contact_id > ? AND content_item_id IS NOT NULL AND scope = 'shared'
-    ORDER BY contact_id LIMIT 25`);
+    ORDER BY contact_id LIMIT ${pageSize}`);
   const groupCount = sqlite.prepare(`SELECT count(DISTINCT content_item_id) AS count FROM interactions
     WHERE contact_id = ? AND content_item_id IS NOT NULL AND scope = 'shared'`);
   const groups = sqlite.prepare(`SELECT contact_id AS contactId, content_item_id AS contentItemId, count(*) AS count
@@ -70,7 +70,7 @@ export async function backfillEngagedWithEdgesAtBoot(): Promise<{ upserted: numb
     GROUP BY contact_id, content_item_id`);
   const wideGroups = sqlite.prepare(`SELECT content_item_id AS contentItemId, count(*) AS count FROM interactions
     WHERE contact_id = ? AND content_item_id IS NOT NULL AND scope = 'shared' AND content_item_id > ?
-    GROUP BY content_item_id ORDER BY content_item_id LIMIT 25`);
+    GROUP BY content_item_id ORDER BY content_item_id LIMIT ${pageSize}`);
   let cursor = "";
   let wideContact: string | null = null;
   let contentCursor = "";

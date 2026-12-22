@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, sqlite } from "@/lib/db/client";
 import { engagements, interactions } from "@/lib/db/schema";
 
@@ -44,7 +44,13 @@ export async function backfillInteractionReadParityAtBoot(): Promise<{ updated: 
     const rows = db.select({ interactionId: interactions.id, contentPostId: engagements.contentPostId,
       platform: engagements.platform, workflowRunId: engagements.workflowRunId })
       .from(interactions).innerJoin(engagements, eq(interactions.engagementId, engagements.id))
-      .where(and(gt(interactions.id, cursor), isNotNull(interactions.engagementId), isNull(interactions.contentPostId)))
+      // An engagement without a content post leaves its interaction eligible for ever: skip it
+      // once there is nothing left to copy, so a repeat start writes nothing.
+      .where(and(gt(interactions.id, cursor), isNotNull(interactions.engagementId),
+        // The unary plus pages along the primary key instead of sorting every such row for each page.
+        sql`+${interactions.contentPostId} IS NULL`,
+        sql`(${engagements.contentPostId} IS NOT NULL OR ${interactions.platform} IS NOT ${engagements.platform}
+          OR ${interactions.workflowRunId} IS NOT ${engagements.workflowRunId})`))
       .orderBy(asc(interactions.id)).limit(25).all();
     if (!rows.length) break;
     sqlite.transaction(() => { for (const row of rows) {

@@ -38,14 +38,24 @@ export async function backfillNichesFromInterestsAtBoot(): Promise<{ nichesCreat
       .where(and(eq(contactPersonas.status, "active"), sql`${rowid} > ${cursor}`))
       .orderBy(rowid).limit(25).all();
     if (!personas.length) break;
-    sqlite.transaction(() => {
+    // One persona that can't be projected stops this step, as on the synchronous path. The ones
+    // before it are kept: its own savepoint is undone, not the page.
+    const failure = sqlite.transaction((): { error: unknown } | null => {
       for (const row of personas) {
-        const result = projectPersonaInterestsToNiches(row.persona, PERSONA_INTEREST_BACKFILL_SOURCE);
+        let result: { nichesCreated: number; edgesUpserted: number };
+        try {
+          result = sqlite.transaction(() =>
+            projectPersonaInterestsToNiches(row.persona, PERSONA_INTEREST_BACKFILL_SOURCE))();
+        } catch (error) {
+          return { error };
+        }
         nichesCreated += result.nichesCreated;
         edgesUpserted += result.edgesUpserted;
         cursor = row.rowid;
       }
+      return null;
     })();
+    if (failure) throw failure.error;
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { nichesCreated, edgesUpserted };

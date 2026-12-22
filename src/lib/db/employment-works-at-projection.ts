@@ -105,8 +105,14 @@ export function projectWorksAtFromEmployments(
   }
 }
 
-/** Boot reconciliation for contacts with many stints or edges; each page commits before yielding. */
-export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, source: string): Promise<void> {
+/**
+ * Boot reconciliation for contacts with many stints or edges; each page commits before yielding.
+ * Returns how many edges it created, updated or removed.
+ */
+export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, source: string): Promise<number> {
+  const totalChanges = sqlite.prepare("SELECT total_changes() AS count");
+  const changes = () => (totalChanges.get() as { count: number }).count;
+  let changed = 0;
   const edgePage = sqlite.prepare(`SELECT id, dst_id AS orgId FROM graph_edges
     WHERE src_type = 'contact' AND src_id = ? AND edge_type = 'works_at' AND id > ?
     ORDER BY id LIMIT 25`);
@@ -116,9 +122,10 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
   let edgeCursor = "";
   for (;;) {
     // A request may have removed the last employment during a yield; its edges are then not ours to judge.
-    if (!hasAnyEmployment.get(contactId)) return;
+    if (!hasAnyEmployment.get(contactId)) return changed;
     const rows = edgePage.all(contactId, edgeCursor) as { id: string; orgId: string }[];
     if (!rows.length) break;
+    const before = changes();
     sqlite.transaction(() => {
       for (const row of rows) {
         if (!hasEmployment.get(contactId, row.orgId)) {
@@ -127,6 +134,7 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
         edgeCursor = row.id;
       }
     })();
+    changed += changes() - before;
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   const orgPage = sqlite.prepare(`SELECT DISTINCT org_id AS orgId FROM contact_employments
@@ -135,6 +143,7 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
   for (;;) {
     const rows = orgPage.all(contactId, orgCursor) as { orgId: string }[];
     if (!rows.length) break;
+    const before = changes();
     sqlite.transaction(() => {
       for (const row of rows) {
         const allStints = db.select().from(contactEmployments)
@@ -150,8 +159,10 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
         orgCursor = row.orgId;
       }
     })();
+    changed += changes() - before;
     await new Promise<void>(resolve => setImmediate(resolve));
   }
+  return changed;
 }
 
 /** Convenience for DTO assembly — not used for writes. */

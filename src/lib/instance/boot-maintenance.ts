@@ -119,11 +119,14 @@ export async function runBootMaintenanceSteps(orderedSteps: Step[]): Promise<voi
   const probeIntervalMs = 10;
   let lastProbe = started;
   let maxEventLoopDelayMs = 0;
-  const probe = setInterval(() => {
+  // Reported on every start: on a slow machine this line is the only record of how long
+  // maintenance kept requests waiting.
+  const sampleDelay = () => {
     const now = performance.now();
     maxEventLoopDelayMs = Math.max(maxEventLoopDelayMs, now - lastProbe - probeIntervalMs);
     lastProbe = now;
-  }, probeIntervalMs);
+  };
+  const probe = setInterval(sampleDelay, probeIntervalMs);
   probe.unref();
   let failedStep: string | null = null;
   for (const step of orderedSteps) {
@@ -143,7 +146,7 @@ export async function runBootMaintenanceSteps(orderedSteps: Step[]): Promise<voi
     await new Promise<void>(resolve => setImmediate(resolve));
   }
   updateBootMaintenanceState({ state: failedStep ? "failed" : "done", currentStep: null, failedStep });
-  await new Promise<void>(resolve => setTimeout(resolve, probeIntervalMs));
+  sampleDelay();
   clearInterval(probe);
   console.log(`[boot-maintenance] max event-loop delay: ${Math.round(maxEventLoopDelayMs)} ms`);
   console.log(`[boot-maintenance] total: ${Math.round(performance.now() - started)} ms; state=${failedStep ? "failed" : "done"}`);
