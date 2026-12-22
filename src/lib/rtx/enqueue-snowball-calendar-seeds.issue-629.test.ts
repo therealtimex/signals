@@ -12,6 +12,12 @@ vi.mock("@/lib/rtx/cli-provisioning", () => ({
   resolveNetworkSnowballDispatchThread: vi.fn(async () => "network-snowball"),
 }));
 
+// #756: the Scout reads an X post before it proposes it. In these tests every X post is readable.
+vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflows/snowball-sources/public-fetch")>()),
+  fetchPublicSnowballSource: (await import("@/test/x-post-pages")).readableXPostTransport,
+}));
+
 // #629: RealTimeX 1.2.312 refuses the human-only schedule route for a Local App
 // (HTTP 502, confirmed sign-in required), so the Scout harvested seeds and queued
 // none. A seed must go to the verified agent-submission route, authenticated

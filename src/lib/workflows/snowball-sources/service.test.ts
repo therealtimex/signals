@@ -4,7 +4,10 @@ import { db } from "@/lib/db/client";
 import { contentItems } from "@/lib/db/schema";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
+import { emptyXPostTransport, htmlResponse, readableXPage } from "@/test/x-post-pages";
+import { redirectTransport } from "@/test/x-post-redirect";
 import { readEventTraversalPolicy } from "@/lib/workflows/event-sources/policy";
+import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/public-fetch";
 import {
   prepareNetworkSnowballSource,
   previewSnowballSource,
@@ -57,6 +60,116 @@ describe("Network Snowball generic source preparation", () => {
       resolvedSource: { provider: "x", kind: "post" },
       accessPlan: { mode: "public_only" },
       publicSource: null,
+    });
+  });
+
+  describe("#756 an X post without text", () => {
+    const seedUrl = "https://x.com/acme/status/756";
+    const prepare = (url: string, body: string) => {
+      const run = createWorkflowRun({ workflowType: "search", status: "running", trigger: "template" });
+      return prepareNetworkSnowballSource({
+        runId: run.id,
+        ownerWorkspace: "signals",
+        seedUrl: url,
+        traversal: readEventTraversalPolicy({}),
+        participantAccess: { enabled: false, browserSessionName: "" },
+        transport: body === "" ? emptyXPostTransport : async (requested) => htmlResponse(requested, body),
+      });
+    };
+
+    it("keeps the text saved earlier when a later read is empty", async () => {
+      await prepare(seedUrl, readableXPage("We raised a round."));
+      const saved = db.select().from(contentItems).all();
+      expect(saved).toEqual([expect.objectContaining({ body: "description: We raised a round." })]);
+
+      const result = await prepare(seedUrl, "");
+      expect(result).toMatchObject({
+        publicSource: null,
+        contentItemIds: [],
+        partial: true,
+        unreadable: { reason: "no_text" },
+      });
+      expect(db.select().from(contentItems).all()).toEqual(saved);
+    });
+
+    it("saves nothing when the first read is empty", async () => {
+      await prepare(seedUrl, "");
+      expect(db.select().from(contentItems).all()).toEqual([]);
+    });
+
+    it.each([
+      "https://www.linkedin.com/posts/acme_launch-activity-756",
+      "https://www.facebook.com/acme/posts/756",
+      "https://acme.example/news",
+    ])("saves a page without a description from %s as before", async (url) => {
+      const result = await prepare(url, "<title>Acme</title><p>We build rockets.</p>");
+      expect(result).toMatchObject({ publicSource: { title: "Acme", facts: [] }, errors: [], partial: false });
+      expect(result).not.toHaveProperty("unreadable");
+      expect(db.select().from(contentItems).all()).toEqual([expect.objectContaining({ title: "Acme", body: "" })]);
+    });
+
+    describe("a link that redirects", () => {
+      const shortUrl = "https://short.example/756";
+      const follow = (transport: PublicSourceTransport, url = shortUrl) => {
+        const run = createWorkflowRun({ workflowType: "search", status: "running", trigger: "template" });
+        return prepareNetworkSnowballSource({
+          runId: run.id,
+          ownerWorkspace: "signals",
+          seedUrl: url,
+          traversal: readEventTraversalPolicy({}),
+          participantAccess: { enabled: false, browserSessionName: "" },
+          transport,
+        });
+      };
+
+      it.each([
+        ["an X post", seedUrl],
+        ["an X post on www", "https://www.x.com/acme/status/756"],
+        ["an old Twitter address", "https://twitter.com/acme/status/756"],
+      ])("is not readable when it leads to %s and the read fails there", async (_name, to) => {
+        expect(await follow(redirectTransport(to, 404))).toMatchObject({
+          publicSource: null, contentItemIds: [], unreadable: { reason: "read_failed" },
+        });
+      });
+
+      it.each([
+        ["another site", "https://acme.example/news"],
+        ["a LinkedIn post", "https://www.linkedin.com/posts/acme_launch-activity-756"],
+        ["an X profile", "https://x.com/acme"],
+      ])("stays usable as before when it leads to %s and the read fails there", async (_name, to) => {
+        const result = await follow(redirectTransport(to, 404));
+        expect(result).toMatchObject({ publicSource: null, partial: true });
+        expect(result).not.toHaveProperty("unreadable");
+      });
+
+      it("is not readable when an X post leads to another site and the read fails there", async () => {
+        const result = await follow(redirectTransport("https://acme.example/news", 404), seedUrl);
+        expect(result).toMatchObject({ publicSource: null, unreadable: { reason: "read_failed" } });
+      });
+
+      it("stays usable as before when the short link itself fails", async () => {
+        const result = await follow(redirectTransport(shortUrl, 404));
+        expect(result).toMatchObject({ publicSource: null, partial: true });
+        expect(result).not.toHaveProperty("unreadable");
+      });
+
+      it("is read when it leads to an X post with text", async () => {
+        const result = await follow(redirectTransport(seedUrl, 200, readableXPage("We raised a round.")));
+        expect(result).toMatchObject({ resolvedSource: { canonicalUrl: seedUrl }, partial: false });
+        expect(result).not.toHaveProperty("unreadable");
+      });
+    });
+
+    it("previews the empty page as not readable, and a plain page as before", async () => {
+      expect(await previewSnowballSource({ seedUrl, transport: emptyXPostTransport })).toMatchObject({
+        resolvedSource: { provider: "x", kind: "post" },
+        publicSource: null,
+        errors: [expect.stringContaining("did not show the text")],
+      });
+      expect(await previewSnowballSource({
+        seedUrl: "https://acme.example/news",
+        transport: async (requested) => htmlResponse(requested, "<title>Acme</title><p>We build rockets.</p>"),
+      })).toMatchObject({ publicSource: { title: "Acme", facts: [] }, errors: [] });
     });
   });
 

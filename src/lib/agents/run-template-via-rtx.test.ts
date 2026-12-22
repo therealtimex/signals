@@ -62,6 +62,7 @@ import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowba
 import { SNOWBALL_BROWSER_TARGET_CONFIG_KEY } from "@/lib/workflows/network-snowball-target";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
 import { resetCoreTables } from "@/test/db";
+import { readableXPostTransport } from "@/test/x-post-pages";
 import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 
 const preparedResearchTarget = {
@@ -818,7 +819,7 @@ describe("runTemplateViaRtx health preflight", () => {
         STORAGE_DIR: storageDir,
       },
       fetchImpl,
-      undefined,
+      readableXPostTransport,
       allowPublicSourceDestination,
     );
 
