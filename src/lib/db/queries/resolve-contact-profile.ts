@@ -18,6 +18,11 @@ export const CONTACT_PROFILE_COLUMNS = {
   bio: "bio",
 } as const satisfies Record<ContactProfileField, keyof ContactIdentity>;
 
+/** Text of only spaces is no value: it would show as blank and hide another account's (#754). */
+export function profileValueOrNull(value: string | null | undefined): string | null {
+  return value?.trim() ? value : null;
+}
+
 export type ResolveContactProfileInput = {
   identities: ContactIdentity[];
   legacy?: Partial<ContactProfile>;
@@ -46,15 +51,18 @@ export function pickProfileFieldIdentity(
 ): ContactIdentity | undefined {
   const column = CONTACT_PROFILE_COLUMNS[field];
   const primary = pickPrimaryIdentity(identities);
-  if (primary?.[column]) return primary;
-  return pickMostRecentlySynced(identities.filter((identity) => identity[column])) ?? primary;
+  const hasValue = (identity: ContactIdentity) => profileValueOrNull(identity[column]) !== null;
+  if (primary && hasValue(primary)) return primary;
+  return pickMostRecentlySynced(identities.filter(hasValue)) ?? primary;
 }
 
 function readProfileField(
   identities: ContactIdentity[],
   field: ContactProfileField,
 ): string | null {
-  return pickProfileFieldIdentity(identities, field)?.[CONTACT_PROFILE_COLUMNS[field]] || null;
+  return profileValueOrNull(
+    pickProfileFieldIdentity(identities, field)?.[CONTACT_PROFILE_COLUMNS[field]],
+  );
 }
 
 /** Profile resolution: primary identity → newest identity → legacy scalar shim. */

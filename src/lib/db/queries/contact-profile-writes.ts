@@ -12,6 +12,7 @@ import {
   CONTACT_PROFILE_COLUMNS,
   CONTACT_PROFILE_FIELDS,
   pickProfileFieldIdentity,
+  profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
 
@@ -62,7 +63,7 @@ export function updateContactWithProfile(
       let stored = false;
       for (const field of CONTACT_PROFILE_FIELDS) {
         if (data[field] === undefined) continue;
-        const value = data[field] || null;
+        const value = profileValueOrNull(data[field]);
         if (value === before[field]) continue;
         const identity = pickProfileFieldIdentity(before.identities, field);
         if (!identity) {

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import { PATCH, PUT } from "@/app/api/contacts/[id]/route";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createIdentity, getIdentityById } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { db } from "@/lib/db/client";
-import { orgIdentities } from "@/lib/db/schema";
+import { contactIdentities, orgIdentities } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 const FIELDS = [
@@ -70,7 +71,7 @@ describe("contact profile fields on PUT and PATCH (#754)", () => {
         expect(getContactById(id)).toMatchObject({ [field]: null, funnelStage: "engaged" });
       });
 
-      for (const [label, empty] of [["empty text", ""], ["null", null]] as const) {
+      for (const [label, empty] of [["empty text", ""], ["only spaces", " \n "], ["null", null]] as const) {
         it(`${method} ${field}: ${label} clears the stored value`, async () => {
           const { id, identities } = contactWithAccounts({ isPrimary: 1, [column]: "Old value" });
           const res = await send(method, id, { [field]: empty });
@@ -185,9 +186,23 @@ describe("contact profile fields on PUT and PATCH (#754)", () => {
     expect(getIdentityById(identities[0].id)).toEqual(before);
   });
 
+  it("only spaces on the primary account do not hide another account's value", async () => {
+    const { id, identities } = contactWithAccounts(
+      { isPrimary: 1 },
+      { platform: "linkedin", bio: "LinkedIn bio" },
+    );
+    // Written past `createIdentity`, as a platform sync writes an account.
+    db.update(contactIdentities).set({ bio: "  " }).where(eq(contactIdentities.id, identities[0].id)).run();
+    expect(getContactById(id)?.bio).toBe("LinkedIn bio");
+
+    const res = await send("PATCH", id, { bio: "Typed bio" });
+    expect(res.body.bio).toBe("Typed bio");
+    expect(getIdentityById(identities[1].id)?.bio).toBe("Typed bio");
+  });
+
   it("an empty field on a contact without an account loses nothing, so nothing is reported", async () => {
     const { id } = contactWithAccounts();
-    const res = await send("PUT", id, { bio: "", headline: "" });
+    const res = await send("PUT", id, { bio: "", headline: "", location: "  " });
     expect(res.status).toBe(200);
     expect(res.body).not.toHaveProperty("notStored");
   });

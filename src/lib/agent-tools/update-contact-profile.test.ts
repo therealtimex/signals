@@ -41,9 +41,10 @@ describe("update_contact profile fields (#754)", () => {
       expect(result.warnings).toEqual([
         `${field} not stored: contact has no platform identity; add one with upsert_contact_identity`,
       ]);
+      expect(getContactById(contact.id)).toMatchObject({ [field]: null, funnelStage: "engaged" });
     });
 
-    for (const [label, empty] of [["empty text", ""], ["null", null]] as const) {
+    for (const [label, empty] of [["empty text", ""], ["only spaces", " \n "], ["null", null]] as const) {
       it(`clears ${field} with ${label}`, async () => {
         const contact = createContact({ name: "Test Person" });
         const identity = createIdentity({
@@ -74,4 +75,45 @@ describe("update_contact profile fields (#754)", () => {
     expect(result.warnings).toHaveLength(2);
     expect(result.warnings?.join("\n")).toContain("headline, bio not stored");
   });
+});
+
+describe("a profile value of only spaces is empty in the other tools too (#754)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  for (const [field, column, value] of FIELDS) {
+    it(`upsert_contact_identity stores no ${column} of only spaces`, async () => {
+      const contact = createContact({ name: "Test Person" });
+      const account = { contactId: contact.id, platform: "x", platformUserId: "spaces" };
+      await invokeAgentTool("upsert_contact_identity", { ...account, [column]: "  " });
+      const [identity] = getContactById(contact.id)!.identities;
+      expect(identity[column]).toBeNull();
+
+      await invokeAgentTool("upsert_contact_identity", { ...account, [column]: value });
+      expect(getIdentityById(identity.id)?.[column]).toBe(value);
+      await invokeAgentTool("upsert_contact_identity", { ...account, [column]: "  " });
+      expect(getIdentityById(identity.id)?.[column]).toBeNull();
+    });
+
+    it(`enrich_contact skips a ${field} of only spaces`, async () => {
+      const contact = createContact({ name: "Test Person" });
+      const send = () => invokeAgentTool("enrich_contact", { contactId: contact.id, [field]: "  " });
+      expect(await send()).not.toHaveProperty("warnings");
+
+      const identity = createIdentity({ contactId: contact.id, platform: "x", platformUserId: "spaces", isPrimary: 1 });
+      expect(await send()).toMatchObject({ fieldsUpdated: [] });
+      expect(getIdentityById(identity.id)?.[column]).toBeNull();
+    });
+
+    it(`create_contact on a known contact skips a ${field} of only spaces`, async () => {
+      const contact = createContact({ name: "Test Person", email: "person@example.com" });
+      const identity = createIdentity({ contactId: contact.id, platform: "x", platformUserId: "spaces", isPrimary: 1 });
+      const result = await invokeAgentTool("create_contact", {
+        name: "Test Person", email: "person@example.com", [field]: "  ",
+      });
+      expect(result).toMatchObject({ id: contact.id, isExisting: true });
+      expect(getIdentityById(identity.id)?.[column]).toBeNull();
+    });
+  }
 });
