@@ -21,6 +21,8 @@ import {
   engagementMetrics,
   workflowRuns,
   personaJobs,
+  runbookJobs,
+  contactRunbooks,
   workflowSteps,
   scheduledJobs,
   mediaAssets,
@@ -144,6 +146,10 @@ export type WorkflowRun = InferSelectModel<typeof workflowRuns>;
 export type NewWorkflowRun = InferInsertModel<typeof workflowRuns>;
 export type PersonaJob = InferSelectModel<typeof personaJobs>;
 export type NewPersonaJob = InferInsertModel<typeof personaJobs>;
+export type RunbookJob = InferSelectModel<typeof runbookJobs>;
+export type NewRunbookJob = InferInsertModel<typeof runbookJobs>;
+export type ContactRunbook = InferSelectModel<typeof contactRunbooks>;
+export type NewContactRunbook = InferInsertModel<typeof contactRunbooks>;
 export type WorkflowStep = InferSelectModel<typeof workflowSteps>;
 export type NewWorkflowStep = InferInsertModel<typeof workflowSteps>;
 export type WorkflowRunWithSteps = WorkflowRun & { steps: WorkflowStep[] };

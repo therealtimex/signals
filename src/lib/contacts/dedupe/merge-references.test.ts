@@ -50,6 +50,10 @@ const LEFT_IN_PLACE: Record<Node, Record<string, string>> = {
       "personas. Moved, the secondary's jobs would count as newer jobs of the survivor, and " +
       "`claimPersonaJobCompletion` would then supersede the survivor's own running job. The " +
       "secondary's jobs that could still finish end first (`supersedePersonaJobsForMergedContact`).",
+    "runbook_jobs.contact_id":
+      "A job is the history of the research on the contact it ran on; `mergeRunbooks` moves the runbooks. " +
+      "Moved while open, it could collide with the survivor's own open job for the same goal. Open ones " +
+      "end first (`supersedeRunbookJobsForMergedContact`).",
   },
   org: {},
 };

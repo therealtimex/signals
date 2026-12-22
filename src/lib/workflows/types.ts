@@ -9,7 +9,8 @@ export type WorkflowType =
   | "agent"
   | "simulate"
   | "calibrate"
-  | "persona";
+  | "persona"
+  | "runbook";
 
 /** Step types for workflow observability. */
 export type WorkflowStepType =
@@ -45,6 +46,7 @@ export const WORKFLOW_TYPE_LABELS: Record<WorkflowType, string> = {
   simulate: "Wind Tunnel Simulation",
   calibrate: "Simulation Calibration",
   persona: "Persona Generation",
+  runbook: "Contact Runbook Research",
 };
 
 /** Sub-type qualifiers for sync workflows. */

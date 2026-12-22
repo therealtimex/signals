@@ -12,6 +12,13 @@ import {
 } from "../relationship-goals";
 import { CONTACT_FIT_TIER_ENUM } from "../contact-fit";
 import { IDENTITY_PROVENANCE_KIND_ENUM } from "../identity-provenance";
+import {
+  RUNBOOK_ARCHETYPE_ENUM,
+  RUNBOOK_DISPATCH_STATE_ENUM,
+  RUNBOOK_JOB_MODE_ENUM,
+  RUNBOOK_JOB_STATUS_ENUM,
+  RUNBOOK_JOB_TRIGGER_ENUM,
+} from "../runbook/enums";
 
 export const COMPANY_SIZE_ENUM = [
   "1-10",
@@ -650,7 +657,7 @@ export const workflowRuns = sqliteTable("workflow_runs", {
   id: text("id").primaryKey(),
   templateId: text("template_id").references(() => workflowTemplates.id),
   workflowType: text("workflow_type", {
-    enum: ["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate", "persona"],
+    enum: ["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate", "persona", "runbook"],
   }).notNull(),
   platformAccountId: text("platform_account_id").references(() => platformAccounts.id),
   status: text("status", {
@@ -1697,6 +1704,91 @@ export const contactPersonas = sqliteTable("contact_personas", {
   ...timestamps,
 }, (table) => [
   index("idx_personas_contact_status").on(table.contactId, table.status),
+]);
+
+// --- Contact Runbooks (#733 Phase 2: evidence-cited outreach strategy, versioned per goal) ---
+
+/** One researched strategy for a contact and goal. At most one is active; a newer one supersedes it. */
+export const contactRunbooks = sqliteTable("contact_runbooks", {
+  id: text("id").primaryKey(),
+  contactId: text("contact_id")
+    .notNull()
+    .references(() => contacts.id, { onDelete: "cascade" }),
+  goal: text("goal", { enum: RELATIONSHIP_GOAL_ENUM }).notNull(),
+  status: text("status", { enum: ["active", "superseded"] })
+    .notNull()
+    .default("active"),
+  scope: text("scope", { enum: ["shared", "local_only"] })
+    .notNull()
+    .default("local_only"),
+  archetype: text("archetype", { enum: RUNBOOK_ARCHETYPE_ENUM }).notNull(),
+  recommendedChannel: text("recommended_channel").notNull(),
+  channelHandleOrUrl: text("channel_handle_or_url"),
+  channelRationale: text("channel_rationale"),
+  headline: text("headline").notNull(),
+  strategy: text("strategy").notNull(),
+  liveHooks: text("live_hooks").notNull().default("[]"), // JSON LiveHook[]
+  steps: text("steps").notNull().default("[]"), // JSON RunbookStep[]
+  profileDeltas: text("profile_deltas").notNull().default("[]"), // JSON ProfileDelta[]
+  confidence: real("confidence").notNull(), // 0–1
+  evidenceHash: text("evidence_hash").notNull(), // the contact as it was when the job started
+  sourceWindow: text("source_window").notNull().default("{}"), // JSON: evidence ids and scope
+  liveReconAt: integer("live_recon_at"),
+  expiresAt: integer("expires_at").notNull(),
+  model: text("model"),
+  workflowRunId: text("workflow_run_id").references(() => workflowRuns.id, { onDelete: "set null" }),
+  generatedAt: integer("generated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  supersededAt: integer("superseded_at"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("idx_contact_runbooks_active")
+    .on(table.contactId, table.goal)
+    .where(sql`status = 'active'`),
+  index("idx_contact_runbooks_contact").on(table.contactId, table.goal, table.status),
+]);
+
+/** One research run for a contact and goal. At most one is open (`queued` or `running`). */
+export const runbookJobs = sqliteTable("runbook_jobs", {
+  id: text("id").primaryKey(),
+  contactId: text("contact_id")
+    .notNull()
+    .references(() => contacts.id, { onDelete: "cascade" }),
+  goal: text("goal", { enum: RELATIONSHIP_GOAL_ENUM }).notNull(),
+  status: text("status", { enum: RUNBOOK_JOB_STATUS_ENUM }).notNull().default("queued"),
+  mode: text("mode", { enum: RUNBOOK_JOB_MODE_ENUM }).notNull().default("live_recon"),
+  trigger: text("trigger", { enum: RUNBOOK_JOB_TRIGGER_ENUM }).notNull(),
+  promptVersion: integer("prompt_version").notNull(),
+  evidenceHash: text("evidence_hash").notNull(),
+  evidence: text("evidence").notNull(), // JSON: the snapshot the agent was given
+  provenance: text("provenance").notNull(), // JSON: source ids and scope
+  supersededRunbookId: text("superseded_runbook_id"),
+  workflowRunId: text("workflow_run_id")
+    .notNull()
+    .references(() => workflowRuns.id, { onDelete: "cascade" }),
+  dispatchState: text("dispatch_state", { enum: RUNBOOK_DISPATCH_STATE_ENUM }),
+  rtxWorkspaceSlug: text("rtx_workspace_slug"),
+  rtxThreadSlug: text("rtx_thread_slug"),
+  rtxRuntimeSessionId: text("rtx_runtime_session_id"),
+  browserLeaseId: text("browser_lease_id"),
+  agentModel: text("agent_model"),
+  attempts: integer("attempts").notNull().default(0),
+  resultRunbookId: text("result_runbook_id"),
+  error: text("error"),
+  errorCode: text("error_code"),
+  deadlineAt: integer("deadline_at").notNull(),
+  dispatchedAt: integer("dispatched_at"),
+  completedAt: integer("completed_at"),
+  releasedAt: integer("released_at"), // when the ended job's terminal and browser were released
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("idx_runbook_jobs_open")
+    .on(table.contactId, table.goal)
+    .where(sql`status IN ('queued', 'running')`),
+  index("idx_runbook_jobs_contact").on(table.contactId, table.goal, table.status),
+  index("idx_runbook_jobs_status").on(table.status, table.deadlineAt),
+  index("idx_runbook_jobs_workflow_run").on(table.workflowRunId),
 ]);
 
 // --- Goal Progress (time-series snapshots) ---
