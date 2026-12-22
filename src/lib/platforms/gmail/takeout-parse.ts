@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { normalizeChannelValue } from "@/lib/db/channel-types";
 import { parseCsv } from "@/lib/platforms/csv-records";
 
 /** Parsed contact row from Google Takeout vCard or Contacts CSV. */
@@ -12,6 +14,16 @@ export interface TakeoutContactRow {
   title: string | null;
   location: string | null;
   notes: string | null;
+  /**
+   * Only on a card with neither an email address nor an id of its own. It is a known contact's when
+   * one of these names (see `takeoutNameKey`) and one of these normalized phone numbers are equal.
+   */
+  match?: { names: string[]; phones: string[] };
+}
+
+/** A full name as compared for "the same person": case and spacing don't count, accents do. */
+export function takeoutNameKey(name: string): string {
+  return name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 /** The parts of a name in the order they are read. */
@@ -22,6 +34,25 @@ const joinName = (...parts: string[]) => parts.filter(Boolean).join(" ");
 /** The full name of a card that doesn't write one itself. */
 function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string {
   return first || last ? joinName(prefix, first, middle, last, suffix) : "";
+}
+
+/** The letters and digits of a name, in no order: equal when neither name leaves something out. */
+function nameLetters(name: string): string {
+  return [...takeoutNameKey(name).replace(/[^\p{L}\p{M}\p{N}]/gu, "")].sort().join("");
+}
+
+/**
+ * The full name of a card, and every way to write it. Family members can share a phone number and
+ * differ only in a middle name or a suffix, so a way that leaves out a part doesn't count.
+ */
+function fullNames(shown: string, parts: NameParts): string[] {
+  const ways = [
+    shown,
+    fullNameOf(parts),
+    joinName(parts.first, parts.last),
+  ].filter(Boolean);
+  const fullest = ways.reduce((a, b) => (nameLetters(b).length > nameLetters(a).length ? b : a));
+  return [fullest, ...ways.filter((way) => way !== fullest && nameLetters(way) === nameLetters(fullest))];
 }
 
 function unfoldVcardLines(text: string): string[] {
@@ -52,10 +83,39 @@ function parseStructuredName(value: string): NameParts {
   return { prefix, first, middle, last, suffix };
 }
 
-function makeResourceId(email: string | null, uid: string | null, index: number): string {
-  if (uid) return `takeout:${uid}`;
-  if (email) return `takeout:${email.toLowerCase()}`;
-  return `takeout:unknown-${index}`;
+/**
+ * What a card is recognized by when it is imported again: its own id, else its email address, else
+ * its content, which is the full name and the phone numbers, or everything on the card when it has
+ * no phone number. Never its place in the file: the card in the same place of another file is another
+ * person. Earlier versions stored that place (`takeout:unknown-<n>`); no card gets such an id now.
+ */
+function recognition(card: {
+  uid: string | null;
+  email: string | null;
+  displayName: string;
+  nameParts: NameParts;
+  phones: string[];
+  /** Every value on the card, with the name of its field. */
+  content: string[];
+}): Pick<TakeoutContactRow, "resourceId" | "match"> {
+  if (card.uid && !/^unknown-\d+$/.test(card.uid)) return { resourceId: `takeout:${card.uid}` };
+  if (card.email) return { resourceId: `takeout:${card.email.toLowerCase()}` };
+
+  const phones = [
+    ...new Set(
+      card.phones
+        .filter((phone) => phone.trim())
+        .map((phone) => normalizeChannelValue("phone", phone))
+        .filter((phone) => /\d/.test(phone)),
+    ),
+  ].sort();
+  const ways = fullNames(card.displayName, card.nameParts);
+  const names = [...new Set(ways.map(takeoutNameKey))];
+  const content = phones.length > 0 ? phones : [...card.content].sort();
+  const hash = createHash("sha256")
+    .update(JSON.stringify([names[0], content]))
+    .digest("hex");
+  return { resourceId: `takeout:card-${hash}`, match: { names, phones } };
 }
 
 /** Parse one or more vCard blocks from Takeout export text. */
@@ -64,11 +124,12 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
   const blocks = normalized.split(/BEGIN:VCARD/i).slice(1);
   const rows: TakeoutContactRow[] = [];
 
-  blocks.forEach((block, index) => {
+  for (const block of blocks) {
     const body = block.split(/END:VCARD/i)[0] ?? "";
     const props = new Map<string, string[]>();
+    const lines = unfoldVcardLines(body);
 
-    for (const line of unfoldVcardLines(body)) {
+    for (const line of lines) {
       const parsed = parseVcardProperty(line.trim());
       if (!parsed || !parsed.value) continue;
       const existing = props.get(parsed.key) ?? [];
@@ -96,10 +157,18 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       email ||
       "";
 
-    if (!displayName && !email) return;
+    if (!displayName && !email) continue;
 
     rows.push({
-      resourceId: makeResourceId(email, uid, index),
+      ...recognition({
+        uid,
+        email,
+        displayName,
+        nameParts,
+        phones: props.get("TEL") ?? [],
+        // These say how and when the file was written, not who the card is.
+        content: lines.map((line) => line.trim()).filter((line) => line && !/^(VERSION|PRODID|REV)[;:]/i.test(line)),
+      }),
       firstName: nameParts.first,
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
@@ -110,7 +179,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       location,
       notes,
     });
-  });
+  }
 
   return rows;
 }
@@ -151,6 +220,7 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
   const getName = pick("name");
   const getEmail = pick("e-mail 1 - value", "email", "e-mail address");
   const getPhone = pick("phone 1 - value", "phone");
+  const phoneColumns = [...colMap].filter(([name]) => /^phone( \d+ - value)?$/.test(name)).map(([, idx]) => idx);
   const getOrg = pick(
     "organization 1 - name",
     "organization name",
@@ -177,7 +247,17 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
     if (!displayName && !email) continue;
 
     rows.push({
-      resourceId: makeResourceId(email, null, i),
+      ...recognition({
+        uid: null,
+        email,
+        displayName,
+        nameParts,
+        phones: phoneColumns.map((idx) => fields[idx] ?? ""),
+        content: [...colMap]
+          .map(([name, idx]) => [name, (fields[idx] ?? "").trim()] as const)
+          .filter(([, value]) => value)
+          .map(([name, value]) => `${name}: ${value}`),
+      }),
       firstName: nameParts.first,
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
