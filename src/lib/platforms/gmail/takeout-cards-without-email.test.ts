@@ -201,6 +201,36 @@ describe("the name of a card that has it only in parts", () => {
   });
 });
 
+describe("the shown name and the name fields of one card", () => {
+  const PHONE = "+1 202-555-0119";
+  const bring = (fn: string, n: string) =>
+    importTakeoutContacts(parseTakeoutContactsText(`BEGIN:VCARD\nFN:${fn}\nN:${n}\nTEL:${PHONE}\nEND:VCARD`, "c.vcf"));
+
+  it.each([
+    ["Nan Lee", "Ann Lee", "Lee;Nan;;;"],
+    ["May Ng", "Amy Ng", "Ng;May;;;"],
+    ["Ann Marie Lee", "Marie Ann Lee", "Lee;Ann;Marie;;"],
+    ["Dan Vo", "Đan Vo", "Vo;Dan;;;"],
+    ["Nancy Lee", "Ann Lee", "Lee;Nancy;;;"],
+  ])("%s is not the person on a card that is shown as %s", (known, fn, n) => {
+    const { id } = createContact({ name: known, phone: PHONE });
+    const before = getContactById(id);
+    expect(bring(fn, n)).toMatchObject({ added: 1, updated: 0, errors: [] });
+    expect(getContactById(id)).toEqual(before);
+  });
+
+  it.each([
+    ["Đức Văn Nguyễn", "Nguyễn Văn Đức", "Nguyễn;Đức;Văn;;"],
+    ["Maria Anna Rossi", "Rossi, Maria Anna", "Rossi;Maria;Anna;;"],
+    ["Dr. John Smith Jr.", "Dr. Smith, John, Jr.", "Smith;John;;Dr.;Jr."],
+    ["伟 王", "王伟", "王;伟;;;"],
+  ])("%s is the person on a card that is shown as %s", (known, fn, n) => {
+    const { id } = createContact({ name: known, phone: PHONE });
+    expect(bring(fn, n)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(listIdentitiesByContact(id)).toHaveLength(1);
+  });
+});
+
 it("a card with an email address or an id of its own is recognized as before", () => {
   const rows = parseTakeoutContactsText(
     ["BEGIN:VCARD", "UID:abc", "FN:Ada", "TEL:+1 202-555-0116", "END:VCARD", "BEGIN:VCARD", "FN:Ben", "EMAIL:Ben@example.com", "END:VCARD"].join("\n"),

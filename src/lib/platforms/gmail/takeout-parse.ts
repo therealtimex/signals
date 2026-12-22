@@ -36,23 +36,33 @@ function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string 
   return first || last ? joinName(prefix, first, middle, last, suffix) : "";
 }
 
-/** The letters and digits of a name, in no order: equal when neither name leaves something out. */
-function nameLetters(name: string): string {
-  return [...takeoutNameKey(name).replace(/[^\p{L}\p{M}\p{N}]/gu, "")].sort().join("");
+/** The words of a name in their order, without its punctuation. */
+function nameWords(name: string): string {
+  return takeoutNameKey(name.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " "));
 }
 
 /**
- * The full name of a card, and every way to write it. Family members can share a phone number and
- * differ only in a middle name or a suffix, so a way that leaves out a part doesn't count.
+ * The full name of a card, and the other way to write it when its shown name and its name fields say
+ * the same: every part, with the given or the family name first, or written together as in "王伟".
+ * Family members can share a phone number and differ only in a middle name or a suffix, so when the
+ * shown name only leaves something out, the parts count, and when the two disagree, the shown name.
  */
 function fullNames(shown: string, parts: NameParts): string[] {
-  const ways = [
-    shown,
-    fullNameOf(parts),
-    joinName(parts.first, parts.last),
-  ].filter(Boolean);
-  const fullest = ways.reduce((a, b) => (nameLetters(b).length > nameLetters(a).length ? b : a));
-  return [fullest, ...ways.filter((way) => way !== fullest && nameLetters(way) === nameLetters(fullest))];
+  const { prefix, first, middle, last, suffix } = parts;
+  const made = fullNameOf(parts);
+  const orders = [
+    made,
+    joinName(prefix, last, first, middle, suffix),
+    joinName(prefix, last, middle, first, suffix),
+    joinName(prefix, last + first + middle, suffix),
+  ];
+  const said = nameWords(shown);
+  if (said && orders.some((order) => nameWords(order) === said)) return [shown, made];
+  const madeWords = nameWords(made).split(" ");
+  const shownWords = said.split(" ");
+  const inMade = new Set(madeWords);
+  const shownIsShorter = madeWords.length > shownWords.length && shownWords.every((word) => inMade.has(word));
+  return [shownIsShorter ? made : shown];
 }
 
 function unfoldVcardLines(text: string): string[] {
