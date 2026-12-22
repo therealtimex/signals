@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
 import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { findContactByChannel } from "@/lib/db/queries/contact-channels";
+import { ensureContactChannel } from "@/lib/db/queries/contact-channel-writes";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { applyLegacyCompanyTitle } from "@/lib/db/queries/contact-employment-writes";
 import { findContactByNameAndPhone } from "@/lib/platforms/gmail/find-known-contact";
@@ -45,6 +46,13 @@ function mapTakeoutRowToIdentity(row: TakeoutContactRow, contactId: string) {
   };
 }
 
+/** Keep every phone number the card is recognized by; the first one is written as the main number. */
+function keepPhoneNumbers(contactId: string, row: TakeoutContactRow): void {
+  for (const value of row.match?.phones ?? []) {
+    ensureContactChannel({ contactId, channelType: "phone", value, source: "import:gmail_takeout" });
+  }
+}
+
 function processTakeoutRow(
   row: TakeoutContactRow,
   result: SyncResult,
@@ -65,6 +73,7 @@ function processTakeoutRow(
 
   if (existingIdentity) {
     updateKnownContact(existingIdentity.contactId, contactData);
+    keepPhoneNumbers(existingIdentity.contactId, row);
     if (row.company) {
       applyLegacyCompanyTitle(
         existingIdentity.contactId,
@@ -82,6 +91,7 @@ function processTakeoutRow(
     : row.match && findContactByNameAndPhone(row.match);
   if (existingContact) {
     updateKnownContact(existingContact.id, contactData);
+    keepPhoneNumbers(existingContact.id, row);
     createIdentity(mapTakeoutRowToIdentity(row, existingContact.id));
     if (row.company) {
       applyLegacyCompanyTitle(
@@ -99,6 +109,7 @@ function processTakeoutRow(
     tag: "import:gmail_takeout",
     workflowRunId: workflowRunId ?? null,
   });
+  keepPhoneNumbers(contact.id, row);
   createIdentity(mapTakeoutRowToIdentity(row, contact.id));
   if (row.company) {
     applyLegacyCompanyTitle(

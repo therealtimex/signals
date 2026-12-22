@@ -119,6 +119,23 @@ describe.each([
     expect(listContacts({}).data).toMatchObject([{ id, name: "Bob Stone", email: "bob@example.com" }]);
   });
 
+  it("a later card with only another one of the numbers is still the same person, and a relative stays", () => {
+    const [second, third] = ["+1 202-555-0120", "+1 202-555-0121"] as const;
+    const eve: Card = { name: "Eve Stone", phones: [second] };
+    bring(eve);
+    expect(bring({ ...BOB, phones: [BOB.phones![0]!, second] })).toMatchObject({ added: 1, updated: 0, errors: [] });
+    expect(bring({ ...BOB, phones: [second] })).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(bring({ ...BOB, phones: [third] })).toMatchObject({ added: 1, updated: 0, errors: [] });
+    expect(people()).toEqual([line({ ...BOB, phones: [BOB.phones![0]!, second] }), line({ ...BOB, phones: [third] }), line(eve)]);
+  });
+
+  it("the first number is the main one, and text without a digit is no number", () => {
+    bring({ ...BOB, phones: ["n/a", BOB.phones![0]!] });
+    expect(people()).toEqual([line(BOB)]);
+    bring({ ...CAROL, phones: [CAROL.phones![0]!, "+1 202-555-0122"] });
+    expect(listContacts({}).data.map((contact) => contact.phone).sort()).toEqual([BOB.phones![0], CAROL.phones![0]]);
+  });
+
   it("with two contacts of the same name and number nobody is changed, and one contact is added once", () => {
     const [phone] = BOB.phones!;
     const ids = ["father@example.com", "son@example.com"].map((email) => createContact({ name: BOB.name, email, phone }).id);
@@ -228,6 +245,31 @@ describe("the shown name and the name fields of one card", () => {
     const { id } = createContact({ name: known, phone: PHONE });
     expect(bring(fn, n)).toMatchObject({ added: 0, updated: 1, errors: [] });
     expect(listIdentitiesByContact(id)).toHaveLength(1);
+  });
+});
+
+describe("vCard phone numbers with a label of their own", () => {
+  const card = (...lines: string[]) => ["BEGIN:VCARD", `FN:${BOB.name}`, ...lines, "item1.X-ABLabel:Boat", "END:VCARD"].join("\n");
+  const bring = (...lines: string[]) => importTakeoutContacts(parseTakeoutContactsText(card(...lines), "c.vcf"));
+
+  it.each(["item1.TEL", "ITEM12.TEL;TYPE=CELL"])("%s finds a known contact and is stored for a new one", (key) => {
+    const { id } = createContact({ name: BOB.name, phone: BOB.phones![0] });
+    expect(bring(`${key}:${BOB.phones![0]}`)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(listIdentitiesByContact(id)).toHaveLength(1);
+    resetCoreTables();
+    bring(`${key}:${BOB.phones![0]}`);
+    expect(people()).toEqual([line(BOB)]);
+  });
+
+  it("a plain number stays the main one", () => {
+    bring("item1.TEL:+1 202-555-0123", `TEL:${BOB.phones![0]}`);
+    expect(listContacts({}).data).toMatchObject([{ phone: BOB.phones![0] }]);
+    expect(people()).toEqual([line({ ...BOB, phones: [BOB.phones![0]!, "+1 202-555-0123"] })]);
+  });
+
+  it("is also read on a card with an email address", () => {
+    bring("EMAIL:bob@example.com", `item1.TEL:${BOB.phones![0]}`);
+    expect(listContacts({}).data).toMatchObject([{ email: "bob@example.com", phone: BOB.phones![0] }]);
   });
 });
 
