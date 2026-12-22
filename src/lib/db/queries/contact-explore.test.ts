@@ -347,6 +347,37 @@ describe("getContactExploreCard", () => {
     });
   });
 
+  it("reads seen posts and exchanges with separate limits, so neither pushes out the other", () => {
+    const contact = createContact({ name: "Busy Evidence" });
+    const post = (index: number, seenAt: number) => logSeenPost({
+      contactId: contact.id,
+      url: `https://x.com/evidence/post-${index}`,
+      excerpt: `Post ${index}`,
+      seenAt,
+      scope: "shared",
+    });
+    const like = (occurredAt: number) => logInteraction({
+      contactId: contact.id,
+      interactionType: "like",
+      direction: "outbound",
+      platform: "x",
+      occurredAt,
+      scope: "shared",
+    });
+    post(0, 1_800_000_000);
+    for (let index = 0; index < 35; index += 1) like(1_800_000_100 + index);
+
+    const afterExchanges = getContactExploreCard(contact.id)!;
+    expect(afterExchanges.seenPosts?.map((row) => row.excerpt)).toEqual(["Post 0"]);
+    expect(afterExchanges.interactions).toHaveLength(12);
+
+    for (let index = 1; index <= 35; index += 1) post(index, 1_800_000_200 + index);
+
+    const afterPosts = getContactExploreCard(contact.id)!;
+    expect(afterPosts.seenPosts?.map((row) => row.excerpt)).toEqual(["Post 35", "Post 34", "Post 33", "Post 32", "Post 31"]);
+    expect(afterPosts.interactions).toHaveLength(12);
+  });
+
   it("hides local_only persona content while signaling visibility", () => {
     const contact = createContact({ name: "Private", platform: "x", platformUserId: "priv-1" });
     db.insert(contactPersonas)
@@ -430,7 +461,7 @@ describe("getContactExploreCard", () => {
     });
 
     expect(sparseSelects).toBe(denseSelects);
-    expect(sparseSelects).toBeLessThanOrEqual(11);
+    expect(sparseSelects).toBeLessThanOrEqual(12);
   });
 
   it("marks shared personas stale by age only", () => {
