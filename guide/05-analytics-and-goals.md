@@ -148,4 +148,6 @@ The goal becomes the organizing principle. Instead of randomly running agents, e
 
 You've set up analytics to understand your CRM and goals to direct it. Use RealTimeX terminal agents with `/api/agent-tools` for conversational CRM queries and workflow triggers.
 
+**Next: [AI Personas](07-ai-personas.md)** — A short portrait of a contact, written from what Signals knows about them.
+
 **See also:** [AI Agents and Automation](04-ai-agents-and-automation.md) — RTX orchestration and agent-tools integration.
