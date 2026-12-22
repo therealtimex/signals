@@ -74,7 +74,7 @@ const UNFOLDED_LATIN_LETTER = /[^\P{Script=Latin}a-z]/u;
  * `personNameKey` and `nameSimilarity`), the import's same-name key (`exactPersonNameKey`) and
  * the org dedupe key (`orgNameKey`) therefore agree on every letter the table folds.
  */
-function foldLatinLetters(raw: string): string {
+export function foldLatinLetters(raw: string): string {
   return raw
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
