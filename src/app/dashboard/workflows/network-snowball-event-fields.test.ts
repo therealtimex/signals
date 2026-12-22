@@ -150,9 +150,13 @@ describe("NetworkSnowballEventFields", () => {
       seedUrl: "https://x.com/acme/status/756",
       transport: emptyXPostTransport,
     });
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("source-sessions")
-      ? sessionResponse()
-      : new Response(JSON.stringify({ success: true, preview }), { status: 200 })));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("source-sessions")) return sessionResponse();
+      if (String(url).includes("source-preview")) {
+        return new Response(JSON.stringify({ success: true, preview }), { status: 200 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
     await act(async () => root.render(createElement(NetworkSnowballEventFields, {
       value: initialConfig("https://x.com/acme/status/756"),
       onChange: () => undefined,

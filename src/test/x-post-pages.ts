@@ -11,8 +11,9 @@ export const EMPTY_X_PAGE = `<!DOCTYPE html><html dir="ltr" lang="en"><head><met
 
 /** A hand-written page like X's up to 16 December 2026, with the post's text in the description. */
 export function readableXPage(text = "We just raised our seed round to build Acme."): string {
+  const escaped = text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   return `<!DOCTYPE html><html lang="en"><head><title>Acme on X</title>
-<meta property="og:title" content="Acme (@acme) on X" /><meta property="og:description" content="${text}" />
+<meta property="og:title" content="Acme (@acme) on X" /><meta property="og:description" content="${escaped}" />
 </head><body><div id="react-root"></div></body></html>`;
 }
 

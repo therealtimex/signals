@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { extractPublicSnowballSource } from "@/lib/workflows/snowball-sources/extract";
+import { resolveSnowballSourceUrl } from "@/lib/workflows/snowball-sources/url";
 import { checkXPostReadable, isUnreadableXPost } from "@/lib/workflows/snowball-sources/x-post";
 import { emptyXPostTransport, htmlResponse, readableXPage, readableXPostTransport } from "@/test/x-post-pages";
 
@@ -64,6 +66,15 @@ describe("#756 checkXPostReadable", () => {
     "JavaScript is not available on our new chip.",
   ])("counts a post that sounds like X's own text: %s", async (text) => {
     expect(await check(async (requested) => htmlResponse(requested, readableXPage(text)))).toBeNull();
+  });
+
+  it("counts a post with quotes and markup, and keeps its text whole", async () => {
+    const text = 'We said "ship it" & <b>did</b>.';
+    const transport = async (requested: string) => htmlResponse(requested, readableXPage(text));
+    expect(await check(transport)).toBeNull();
+    const source = resolveSnowballSourceUrl(url)!;
+    expect(extractPublicSnowballSource({ source, finalUrl: url, html: readableXPage(text) }).envelope.facts)
+      .toEqual([{ label: "description", value: text }]);
   });
 
   it.each(["SignUp Genius on X", "Login.gov on X", "X Corp on X", "Something Went Wrong Club on X"])(
