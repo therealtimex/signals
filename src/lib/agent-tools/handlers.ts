@@ -5,10 +5,10 @@ import {
   getContactById,
   getContactsByIds,
   createContact,
-  updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
@@ -1036,11 +1036,18 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   }
 
   const writesGoal = fields.relationshipGoal !== undefined || fields.relationshipGoalStatus !== undefined;
-  const updated = withGoalWriteRun(writesGoal ? runId : undefined, () =>
-    updateContact(contactId, updates, "agent:update_contact"),
+  const result = withGoalWriteRun(writesGoal ? runId : undefined, () =>
+    updateContactWithProfile(contactId, updates, "agent:update_contact"),
   );
-  if (!updated) {
+  if (!result) {
     return { error: `Failed to update contact: ${contactId}` };
+  }
+  const { contact: updated, notStored } = result;
+  if (notStored.length > 0) {
+    // The same words enrich_contact uses.
+    warnings.push(
+      `${notStored.map(({ field }) => field).join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
+    );
   }
 
   return {

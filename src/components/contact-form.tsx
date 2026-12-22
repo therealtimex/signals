@@ -33,7 +33,25 @@ interface ContactFormProps {
    */
   onChannelsChange?: (channels: DraftContactChannel[]) => void;
   onEmploymentsChange?: (employments: DraftContactEmployment[]) => void;
+  /** Profile fields the last save could not store, because the contact has no account (#754). */
+  notStoredFields?: string[];
 }
+
+function notStoredId(field: string, notStoredFields: string[]) {
+  return notStoredFields.includes(field) ? `${field}-not-stored` : undefined;
+}
+
+function NotStoredNote({ field, notStoredFields }: { field: string; notStoredFields: string[] }) {
+  const id = notStoredId(field, notStoredFields);
+  if (!id) return null;
+  return (
+    <p id={id} className="text-sm text-destructive">
+      Not saved. This contact has no account to keep it on. Add one under Identities &amp; Channels.
+    </p>
+  );
+}
+
+const NO_FIELDS: string[] = [];
 
 export function ContactForm({
   defaultValues,
@@ -42,6 +60,7 @@ export function ContactForm({
   onIdentitiesChange,
   onChannelsChange,
   onEmploymentsChange,
+  notStoredFields = NO_FIELDS,
 }: ContactFormProps) {
   function handleChange(field: string, value: string) {
     onChange({ [field]: value });
@@ -120,10 +139,12 @@ export function ContactForm({
         <Label htmlFor="headline">Headline</Label>
         <Input
           id="headline"
+          aria-describedby={notStoredId("headline", notStoredFields)}
           defaultValue={defaultValues?.headline ?? ""}
           onChange={(e) => handleChange("headline", e.target.value)}
           placeholder="Professional headline"
         />
+        <NotStoredNote field="headline" notStoredFields={notStoredFields} />
       </div>
 
       {onChannelsChange ? (
@@ -138,19 +159,23 @@ export function ContactForm({
           <Label htmlFor="location">Location</Label>
           <Input
             id="location"
+            aria-describedby={notStoredId("location", notStoredFields)}
             defaultValue={defaultValues?.location ?? ""}
             onChange={(e) => handleChange("location", e.target.value)}
             placeholder="City, Country"
           />
+          <NotStoredNote field="location" notStoredFields={notStoredFields} />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="website">Website</Label>
           <Input
             id="website"
+            aria-describedby={notStoredId("website", notStoredFields)}
             defaultValue={defaultValues?.website ?? ""}
             onChange={(e) => handleChange("website", e.target.value)}
             placeholder="https://..."
           />
+          <NotStoredNote field="website" notStoredFields={notStoredFields} />
         </div>
       </div>
 
@@ -181,11 +206,13 @@ export function ContactForm({
         <Label htmlFor="bio">Bio</Label>
         <Textarea
           id="bio"
+          aria-describedby={notStoredId("bio", notStoredFields)}
           defaultValue={defaultValues?.bio ?? ""}
           onChange={(e) => handleChange("bio", e.target.value)}
           placeholder="Short bio..."
           rows={3}
         />
+        <NotStoredNote field="bio" notStoredFields={notStoredFields} />
       </div>
 
       <div className="grid gap-2">

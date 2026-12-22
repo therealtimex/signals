@@ -1,0 +1,93 @@
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { contactIdentities } from "@/lib/db/schema";
+import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import {
+  getContactById,
+  recalcEnrichment,
+  updateContact,
+  type ContactUpdateInput,
+} from "@/lib/db/queries/contacts";
+import {
+  CONTACT_PROFILE_COLUMNS,
+  CONTACT_PROFILE_FIELDS,
+  pickProfileFieldIdentity,
+  type ContactProfileField,
+} from "@/lib/db/queries/resolve-contact-profile";
+
+/** Read from the contact's uploaded photo or accounts; there is no one place to store an edit. */
+const DERIVED_FIELDS = ["avatarUrl", "photoUrl", "profileUrl"] as const;
+
+/**
+ * - `no_account`: the field is kept on one of the contact's accounts, and the contact has none.
+ * - `derived_field`: the field is worked out from the contact's photo and accounts. Set it there.
+ */
+export type NotStoredField =
+  | { field: ContactProfileField; reason: "no_account" }
+  | { field: (typeof DERIVED_FIELDS)[number]; reason: "derived_field" };
+
+export type ContactEditResult = { contact: ContactDTO; notStored: NotStoredField[] };
+
+/**
+ * `updateContact` for a person's or an agent's edit of one contact (#754): it also stores
+ * headline, location, website and bio on the account each is shown from, and names every changed
+ * value it did not store.
+ *
+ * `updateContact` itself keeps dropping these fields. Imports send them through it, and must not
+ * overwrite an account's profile.
+ */
+export function updateContactWithProfile(
+  id: string,
+  data: ContactUpdateInput,
+  source: string,
+): ContactEditResult | undefined {
+  const sendsProfile = [...CONTACT_PROFILE_FIELDS, ...DERIVED_FIELDS].some(
+    (field) => data[field] !== undefined,
+  );
+  if (!sendsProfile) {
+    const contact = updateContact(id, data, source);
+    return contact && { contact, notStored: [] };
+  }
+
+  // One transaction, so a refused update stores no profile value either. Immediate, because it
+  // reads before it writes.
+  return db.transaction(
+    () => {
+      const before = getContactById(id);
+      if (!before) return undefined;
+      const contact = updateContact(id, data, source);
+      if (!contact) return undefined;
+
+      const notStored: NotStoredField[] = [];
+      let stored = false;
+      for (const field of CONTACT_PROFILE_FIELDS) {
+        if (data[field] === undefined) continue;
+        const value = data[field] || null;
+        if (value === before[field]) continue;
+        const identity = pickProfileFieldIdentity(before.identities, field);
+        if (!identity) {
+          notStored.push({ field, reason: "no_account" });
+          continue;
+        }
+        // Not `updateIdentity`: its claim guard refuses an account an organization also holds.
+        db.update(contactIdentities)
+          .set({
+            [CONTACT_PROFILE_COLUMNS[field]]: value,
+            updatedAt: Math.floor(Date.now() / 1000),
+          })
+          .where(eq(contactIdentities.id, identity.id))
+          .run();
+        stored = true;
+      }
+      for (const field of DERIVED_FIELDS) {
+        if (data[field] === undefined || (data[field] || null) === before[field]) continue;
+        notStored.push({ field, reason: "derived_field" });
+      }
+
+      if (!stored) return { contact, notStored };
+      recalcEnrichment(id);
+      return { contact: getContactById(id)!, notStored };
+    },
+    { behavior: "immediate" },
+  );
+}
