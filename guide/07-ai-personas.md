@@ -9,7 +9,7 @@
 A contact record tells you who someone is. A persona describes how to talk to them. An AI model reads the evidence Signals holds about a contact and writes:
 
 - **Archetype and tone** — A short label for the kind of person this is, and how they write
-- **Summary** — A few sentences on what they do and care about
+- **Summary** — A line or two on what they do and care about
 - **Interests** — The topics they return to
 - **What converts them** — What is likely to win them over
 - **Formats they engage with** — The kinds of posts they respond to
@@ -96,13 +96,14 @@ The message appears in the **Persona** card. These are the common ones:
 
 These never go into the evidence for a persona:
 
-- The contact's email address and phone number fields. If an email address is also stored in the contact's name or in an account's handle, as an import can do, it is left out there too.
+- The contact's email address and phone number fields. If an email address is also stored in the contact's name, or in an account's handle or display name, as an import can do, it is left out there too.
+- A phone number that is the contact's whole name, or the handle or display name of a WhatsApp account. On other platforms, digits alone can be an account id, so a number is left out only if it starts with +. A number inside a longer name is sent.
 - The text of emails and direct messages stored in Signals
 - Tags, funnel stage and scores
 - Interactions marked as private, except seen posts
 - Employers, companies and niches marked as private
 
-Other text is sent as it is written. An email address in someone's bio or in a post goes along with that text, and so does the summary of a shared interaction, also when it describes an email or a direct message.
+Other text is sent as it is written. An email address or a phone number in a job title, a company name, someone's bio or a post goes along with that text, and so does the summary of a shared interaction, also when it describes an email or a direct message.
 
 ### Private seen posts make the persona private
 
@@ -110,7 +111,7 @@ A post your agent logs is private unless the agent marks it as shared. A private
 
 A private persona stays out of sight:
 
-- The **Persona** card shows only the **Private persona** badge, with no text and no button.
+- The **Persona** card shows a **Private persona** badge and a short note, but none of the persona's text and no button.
 - There is no Target Playbook for the contact.
 - Wind Tunnel runs simulate the contact without a persona.
 - It isn't indexed for semantic search, and the niche links it adds are private.
