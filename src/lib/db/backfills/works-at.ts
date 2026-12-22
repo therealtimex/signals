@@ -36,6 +36,7 @@ export async function backfillWorksAtAtBoot(): Promise<{ upserted: number; skipp
     for (const row of rows) {
       const count = (largeContact.get(row.contactId, row.contactId) as { count: number }).count;
       if (count > 25) {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one contact at a time, so requests run in between
         const changed = await projectWorksAtFromEmploymentsAtBoot(row.contactId, "backfill:contacts-company-title");
         upserted += changed;
         if (!changed) skipped++;

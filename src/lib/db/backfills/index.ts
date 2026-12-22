@@ -39,11 +39,15 @@ export function runGraphBackfills(): GraphBackfillResult {
  * boot maintenance does.
  */
 export async function runGraphBackfillsAtBoot(): Promise<GraphBackfillResult> {
+  // react-doctor-disable-next-line react-doctor/async-parallel -- later steps read rows that earlier ones add
   const orgs = await backfillOrgsAtBoot();
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- one SQLite connection: in parallel these would only compete with requests
   const worksAt = await backfillWorksAtAtBoot();
   const interactions = await backfillInteractionsAtBoot();
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- reads the interactions added just above
   const engagedWith = await backfillEngagedWithEdgesAtBoot();
   const niches = await backfillNichesFromInterestsAtBoot();
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- one SQLite connection: in parallel these would only compete with requests
   const interactionParity = await backfillInteractionReadParityAtBoot();
   return { orgs, worksAt, interactions, engagedWith, niches, interactionParity };
 }
