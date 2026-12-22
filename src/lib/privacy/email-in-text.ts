@@ -1,9 +1,10 @@
 /**
  * An email address, with an optional `mailto:`. The domain needs a dot, so "Robin@Acme" is no
- * address. A fediverse handle ("robin@social.example") looks the same as one and counts as one.
+ * address. Invisible characters (`Cf`) and other Unicode dots don't hide one. A fediverse handle
+ * ("robin@social.example") looks the same as an address and counts as one.
  */
 const EMAIL_ADDRESS =
-  /(?<![\p{L}\p{N}\p{M}.!#$%&'*+/=?^_`{|}~-])(?:mailto:)?(?:"[^"@]{1,64}"|[\p{L}\p{N}\p{M}.!#$%&'*+/=?^_`{|}~-]+)[@＠][\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+(?:\?[^\s<>]*)?/giu;
+  /(?<![\p{L}\p{N}\p{M}\p{Cf}.!#$%&'*+/=?^_`{|}~-])(?:mailto:)?(?:"[^"@]{1,64}"|[\p{L}\p{N}\p{M}\p{Cf}.!#$%&'*+/=?^_`{|}~-]+)[@＠﹫][\p{L}\p{N}\p{M}\p{Cf}_-]+(?:[.。．｡][\p{L}\p{N}\p{M}\p{Cf}_-]+)+(?:\?[^\s<>]*)?/giu;
 
 /** What a model reads as the name of a contact whose stored name was only an email address. */
 export const NAME_NOT_KNOWN = "(name not known)";

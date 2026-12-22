@@ -19,6 +19,17 @@ describe("withoutEmailAddresses", () => {
     "robin@example.com, rs@example.org",
     "robin@example.com.",
     "@robin@social.example",
+    "robin@\u200bexample.com",
+    "robin@example\u200b.com",
+    "robin@exam\u00adple.com",
+    "robin@mail.example.c\u200bom",
+    "robin\u2060@example.com",
+    "\u200brobin@example.com\ufeff",
+    "robin@example\u3002com",
+    "robin@example\uff0ecom",
+    "robin@example\uff61com",
+    "robin\ufe6bexample.com",
+    "robin@mail_eu.example.com",
   ])("leaves nothing of %j", (value) => {
     expect(withoutEmailAddresses(value)).toBeNull();
   });
@@ -47,13 +58,15 @@ describe("withoutEmailAddresses", () => {
     "Robin@Acme",
     "example.com",
     "R. O'Neil (Bob) <3",
+    "Robin\u200b Sample",
+    "robin_sample",
   ])("returns %j unchanged", (value) => {
     expect(withoutEmailAddresses(value)).toBe(value);
   });
 
   it("stays fast on a long value that almost is an address", () => {
     const started = performance.now();
-    for (const value of ["a".repeat(50_000), '"'.repeat(50_000), `a@${"b.".repeat(25_000)}`, "a@".repeat(25_000)]) {
+    for (const value of ["a".repeat(50_000), '"'.repeat(50_000), `a@${"b.".repeat(25_000)}`, "a@".repeat(25_000), `a@${"b_".repeat(25_000)}`, "\u200b".repeat(50_000)]) {
       withoutEmailAddresses(value);
     }
     expect(performance.now() - started).toBeLessThan(1_000);
