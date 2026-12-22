@@ -4,6 +4,7 @@ import { db, sqlite } from "@/lib/db/client";
 import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
+  nextThrottledAvatarRetry,
   planProfilePipelineRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { scheduledJobs } from "@/lib/db/schema";
@@ -163,10 +164,18 @@ export async function runAvatarCacheSweep(opts?: {
   };
 }
 
-/** Enqueue the next sweep when work remains and one is not already pending. */
+/**
+ * Enqueue the next sweep when work remains and one is not already pending. When all that remains is
+ * cooling down after a refusal, the sweep is armed for the end of that cooldown: nothing else
+ * would start one (#739).
+ */
 export function ensureAvatarCacheSweepJob(now = nowUnix(), runAt = now): boolean {
   const { backlogTotal } = planAvatarCacheSweep(1);
-  if (backlogTotal === 0) return false;
+  if (backlogTotal === 0) {
+    const retryAt = nextThrottledAvatarRetry(now);
+    if (retryAt === null) return false;
+    runAt = Math.max(runAt, retryAt);
+  }
 
   const existing = db
     .select({ id: scheduledJobs.id })
