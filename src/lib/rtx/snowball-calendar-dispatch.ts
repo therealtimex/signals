@@ -3,7 +3,7 @@ import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import type { WorkflowRun } from "@/lib/db/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { type EnvLike } from "@/lib/rtx/env";
-import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
+import { parseWorkflowRunConfig, readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
@@ -112,14 +112,31 @@ function reserveCalendarWorkflowRun(
 /** Launches this process is still working on; a repeated request must not start another. */
 const launchesInProgress = new Set<string>();
 
-function firstRunError(run: WorkflowRun): string | null {
+function nonEmptyStrings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    : [];
+}
+
+/**
+ * Why the run failed. `errors` also keeps earlier warnings: the launcher stores a missing signed-in
+ * browser there and goes on, and an agent can report warnings with a run that the identity audit
+ * then fails. Those are not the reason.
+ */
+function runFailureReason(run: WorkflowRun): string | null {
+  const result = parseWorkflowRunConfig(run.result);
+  const audit = parseWorkflowRunConfig(result.identityEvidenceAudit);
+  const browserWarning = parseWorkflowRunConfig(result.browserFallback).message;
+  let errors: string[] = [];
   try {
-    const errors: unknown = JSON.parse(run.errors ?? "[]");
-    const first = Array.isArray(errors) ? errors.find((entry) => typeof entry === "string") : null;
-    return first?.trim() || null;
+    errors = nonEmptyStrings(JSON.parse(run.errors ?? "[]"));
   } catch {
-    return null;
+    // An unreadable list is no reason.
   }
+  const summary = typeof result.summary === "string" ? result.summary.trim().split("\n")[0] : "";
+  return nonEmptyStrings(audit.violations)[0]
+    ?? errors.find((entry) => entry !== browserWarning)
+    ?? (summary || null);
 }
 
 /**
@@ -152,7 +169,7 @@ function resolveCalendarTaskReport(input: {
   });
   if (run?.status === "cancelled") return fail("The Network Snowball run was cancelled.");
   if (!run || run.status === "failed" || dispatchState === "failed") {
-    const reason = (run && firstRunError(run)) || launchError || "no reason was recorded";
+    const reason = (run && runFailureReason(run)) || launchError || "no reason was recorded";
     return fail(`The Network Snowball run failed: ${reason}`);
   }
 
@@ -180,6 +197,7 @@ export async function dispatchSnowballCalendarTask(
   let workflowStatus: string | null = null;
   let duplicate = false;
   let launchError: string | undefined;
+  let alreadyEnded = false;
 
   const template = getSystemTemplateByName(context.workflowTemplate);
   if (!template) {
@@ -236,6 +254,7 @@ export async function dispatchSnowballCalendarTask(
         reservation.run.status === "failed" ||
         reservation.run.status === "cancelled"
       ) {
+        alreadyEnded = true;
         launchError = `Workflow run ${reservation.run.id} is already ${reservation.run.status}`;
       }
     }
@@ -251,7 +270,9 @@ export async function dispatchSnowballCalendarTask(
     workflowRunId, workflowStatus, duplicate, dispatchState,
     ...resolveCalendarTaskReport({
       run: workflowRunId ? getWorkflowRun(workflowRunId) : undefined,
-      launchConfirmed, dispatchState, launchError,
+      launchConfirmed, dispatchState,
+      // "already failed" is not a reason.
+      launchError: alreadyEnded ? undefined : launchError,
     }),
     calendarTaskAcknowledged: false,
     dispatcherTerminalSessionId: null,

@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/snowball-seed-scout/calendar-dispatch/route";
+import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import * as resourceTeardown from "@/lib/rtx/resource-teardown";
+import * as completionThread from "@/lib/rtx/workflow-completion-thread";
 import {
   beginWorkflowTerminalDispatch,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
+import * as workflowEvents from "@/lib/webhooks/workflow-events";
+import * as identityEvidence from "@/lib/workflows/snowball-identity-evidence";
 import { resetCoreTables } from "@/test/db";
 
 /**
@@ -179,5 +184,75 @@ describe("a Calendar task ends with its Network Snowball run (#679)", () => {
     expect(calendarTaskError).toContain("Can t read Đặng s page; (touch x) id");
     expect(calendarTaskError).not.toMatch(/['"`$\\|&<>%!\n]/);
     expect([...calendarTaskError!].length).toBe(300);
+  });
+});
+
+describe("the reason a failed Calendar task gives (#679)", () => {
+  const BROWSER_WARNING = "No signed-in LinkedIn browser session is available";
+  const REASON = "The source page is not public";
+
+  beforeEach(() => {
+    resetCoreTables();
+    runTemplateViaRtx.mockReset();
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue({ emitted: false, reason: "test" } as never);
+    vi.spyOn(completionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: false } as never);
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({ stopped: [], failed: [] });
+    createTemplate({
+      name: "Network Snowball", templateType: "prospecting", status: "active", isSystem: 1,
+      config: JSON.stringify({ networkSnowball: { version: 1 } }),
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** An accepted Snowball run; `browserWarning` is what the launcher stores when it goes on without a signed-in browser. */
+  async function startRun(options: { browserWarning?: boolean } = {}) {
+    launchesAs("accepted");
+    await send();
+    updateWorkflowRun(RUN, {
+      config: JSON.stringify({ ...JSON.parse(getWorkflowRun(RUN)!.config!), networkSnowball: { version: 1 } }),
+      ...(options.browserWarning ? {
+        errors: JSON.stringify([BROWSER_WARNING]),
+        errorItems: 1,
+        result: JSON.stringify({ partial: true, browserFallback: { code: "no_session", message: BROWSER_WARNING } }),
+      } : {}),
+    });
+  }
+
+  it("names the agent's error, not the launcher's earlier browser warning", async () => {
+    await startRun({ browserWarning: true });
+    await handleCompleteWorkflowRun({ runId: RUN, status: "failed", errors: [REASON] } as never);
+    expect(JSON.parse(getWorkflowRun(RUN)!.errors!)).toEqual([BROWSER_WARNING, REASON]);
+    expect(await send()).toMatchObject({
+      calendarTaskAction: "fail", calendarTaskError: `The Network Snowball run failed: ${REASON}`,
+    });
+  });
+
+  it("names the first line of the agent's summary when it reported no errors", async () => {
+    await startRun();
+    await handleCompleteWorkflowRun({ runId: RUN, status: "failed", summary: `${REASON}\nMore detail` } as never);
+    expect(await send()).toMatchObject({
+      calendarTaskAction: "fail", calendarTaskError: `The Network Snowball run failed: ${REASON}`,
+    });
+  });
+
+  it("names the identity audit's violation, not a warning the agent reported with a completed run", async () => {
+    vi.spyOn(identityEvidence, "auditSnowballLinkedInIdentityEvidence")
+      .mockReturnValue({ auditedIdentityIds: [], errors: ["identity_evidence_missing"] } as never);
+    await startRun();
+    await handleCompleteWorkflowRun({ runId: RUN, status: "completed", errors: ["one avatar was not found"] } as never);
+    expect(getWorkflowRun(RUN)!.status).toBe("failed");
+    expect(await send()).toMatchObject({
+      calendarTaskAction: "fail", calendarTaskError: "The Network Snowball run failed: identity_evidence_missing",
+    });
+  });
+
+  it("says that no reason was recorded instead of 'is already failed'", async () => {
+    await startRun();
+    updateWorkflowRun(RUN, { status: "failed" });
+    expect(await send()).toMatchObject({
+      calendarTaskAction: "fail",
+      calendarTaskError: "The Network Snowball run failed: no reason was recorded",
+      error: `Workflow run ${RUN} is already failed`,
+    });
   });
 });
