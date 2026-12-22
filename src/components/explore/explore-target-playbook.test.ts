@@ -159,6 +159,18 @@ describe("ExploreTargetPlaybook", () => {
     expect(html).not.toContain("Copy draft");
   });
 
+  it.each(["toString", "constructor", "__proto__"])("treats the stored goal %s as no goal", (relationshipGoal) => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, relationshipGoal },
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("No relationship goal set");
+    expect(html).not.toContain("Dispatch to Nurture Agent");
+  });
+
   it("shows the thin-evidence prerequisite with freshness facts", () => {
     const thinContact = {
       ...mockContact,

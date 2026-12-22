@@ -143,7 +143,7 @@ export function computeGoalTacticReadiness(
   persona: PersonaGoalContext | null | undefined,
   goal: RelationshipGoal | string | null | undefined,
 ): GoalTacticReadiness {
-  if (!goal || !(goal in RELATIONSHIP_GOAL_LABELS)) return "no_goal";
+  if (!goal || !Object.hasOwn(RELATIONSHIP_GOAL_LABELS, goal)) return "no_goal";
   const confidence = contact.personaConfidence ?? persona?.confidence;
   if (typeof confidence === "number" && confidence < THIN_PERSONA_CONFIDENCE) {
     return "thin_evidence";
@@ -274,7 +274,7 @@ export function generateGoalTactic(
   options?: { signalsBaseUrl?: string; dispatched?: boolean },
 ): GoalTactic | null {
   const goal = (overrideGoal ?? contact.relationshipGoal) as RelationshipGoal | null;
-  if (!goal || !(goal in RELATIONSHIP_GOAL_LABELS)) {
+  if (!goal || !Object.hasOwn(RELATIONSHIP_GOAL_LABELS, goal)) {
     return null;
   }
 

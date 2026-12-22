@@ -45,7 +45,7 @@ function noTacticReason(contact: ContactGoalContext, goal: RelationshipGoal): st
 }
 
 function validRelationshipGoal(value: unknown): RelationshipGoal | null {
-  return typeof value === "string" && value in RELATIONSHIP_GOAL_LABELS
+  return typeof value === "string" && Object.hasOwn(RELATIONSHIP_GOAL_LABELS, value)
     ? value as RelationshipGoal
     : null;
 }
