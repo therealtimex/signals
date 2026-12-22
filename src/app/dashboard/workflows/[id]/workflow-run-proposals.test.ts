@@ -1,0 +1,99 @@
+// @vitest-environment happy-dom
+
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkflowRunProposalsPanel } from "@/app/dashboard/workflows/[id]/workflow-run-proposals";
+import type {
+  ValidWorkflowRunProposal,
+  WorkflowRunProposals,
+} from "@/lib/writing/workflow-run-proposals";
+
+function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkflowRunProposal {
+  return {
+    valid: true,
+    variantId: "var_connect",
+    launchId: "launch_1",
+    launchName: "Nurture",
+    platform: "linkedin",
+    surface: "linkedin/direct_message",
+    contentType: "dm",
+    recipient: { contactId: "c1", handle: "alexr", name: "Alex Rivera", href: "/dashboard/contacts/c1" },
+    goal: { relationshipGoal: "connect", writingGoal: "follows" },
+    ask: null,
+    body: "",
+    audit: { verdict: "pass", findings: [] },
+    approval: { schemaVersion: 1, state: "pending", riskTier: "low", policy: "explicit" },
+    capability: { publish: "draft_only" },
+    mandate: "assist_only",
+    materializedContentItemId: null,
+    revisionRequest: null,
+    variantStatus: "draft",
+    href: "/dashboard/launches/launch_1/variants/var_connect",
+    ...overrides,
+  };
+}
+
+function payload(proposals: ValidWorkflowRunProposal[]): WorkflowRunProposals {
+  return {
+    launches: [{ id: "launch_1", name: "Nurture", href: "/dashboard/launches/launch_1" }],
+    objective: null,
+    objectiveSource: null,
+    proposals,
+    summary: { total: proposals.length, pendingReview: proposals.length, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 0 },
+  };
+}
+
+describe("workflow run proposal card: LinkedIn connection request (#644)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let response: WorkflowRunProposals;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(response), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  async function render(proposals: ValidWorkflowRunProposal[]) {
+    response = payload(proposals);
+    await act(async () => {
+      root.render(createElement(WorkflowRunProposalsPanel, { runId: "run_1", refreshKey: "k", onSummaryChange: vi.fn() }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    return [...container.querySelectorAll('[data-testid="workflow-proposal-card"]')];
+  }
+
+  it("shows an empty connection note as \"No note\" and names the action", async () => {
+    const [card] = await render([proposal()]);
+    expect(card.querySelector('[data-testid="proposal-body"]')?.textContent).toBe("No note");
+    expect(card.textContent).toContain("LinkedIn connection request");
+    expect(card.textContent).not.toContain("Linkedin DM");
+    // Still an ordinary pending proposal the operator approves.
+    expect([...card.querySelectorAll("button")].some((button) => /approve/i.test(button.textContent ?? ""))).toBe(true);
+  });
+
+  it("shows a connection note's text, and every other card as before", async () => {
+    const cards = await render([
+      proposal({ variantId: "var_note", body: "Hi Alex, I'd like to connect about onboarding." }),
+      proposal({ variantId: "var_dm", goal: { relationshipGoal: "warm_conversation", writingGoal: "replies" }, body: "Hi Alex" }),
+    ]);
+    expect(cards[0].querySelector('[data-testid="proposal-body"]')?.textContent).toBe("Hi Alex, I'd like to connect about onboarding.");
+    expect(cards[0].textContent).toContain("LinkedIn connection request");
+    expect(cards[1].querySelector('[data-testid="proposal-body"]')?.textContent).toBe("Hi Alex");
+    expect(cards[1].textContent).toContain("Linkedin DM");
+  });
+});

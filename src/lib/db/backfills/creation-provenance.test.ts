@@ -5,8 +5,8 @@ import { createContact } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
-import { backfillCreationProvenance } from "@/lib/db/backfills/creation-provenance";
-import { db } from "@/lib/db/client";
+import { backfillCreationProvenance, backfillCreationProvenanceAtBoot } from "@/lib/db/backfills/creation-provenance";
+import { db, sqlite } from "@/lib/db/client";
 import {
   contactChannels,
   contactEmployments,
@@ -21,6 +21,26 @@ import { resetCoreTables } from "@/test/db";
 describe("creation provenance backfill", () => {
   beforeEach(() => {
     resetCoreTables();
+  });
+
+  it("re-reads pages after a request adds, edits and deletes an org", async () => {
+    for (let i = 0; i < 25; i++) db.insert(orgs).values({ id: `a-${i}`, name: `Org ${i}`, source: "ui" }).run();
+    db.insert(orgs).values({ id: "z-edit", name: "Original", source: "ui" }).run();
+    db.insert(orgs).values({ id: "z-delete", name: "Delete", source: "ui" }).run();
+    let transactionOpenAtRequest = true;
+    setImmediate(() => {
+      transactionOpenAtRequest = sqlite.inTransaction;
+      db.update(orgs).set({ name: "Edited", source: "agent" }).where(eq(orgs.id, "z-edit")).run();
+      db.delete(orgs).where(eq(orgs.id, "z-delete")).run();
+      db.insert(orgs).values({ id: "z-new", name: "Added", source: "ui" }).run();
+    });
+    await backfillCreationProvenanceAtBoot();
+    expect(transactionOpenAtRequest).toBe(false);
+    expect(db.select().from(orgs).where(eq(orgs.id, "z-edit")).get()).toMatchObject({
+      name: "Edited", source: "agent", createdSourceDetail: "agent:create_contact",
+    });
+    expect(db.select().from(orgs).where(eq(orgs.id, "z-delete")).get()).toBeUndefined();
+    expect(db.select().from(orgs).where(eq(orgs.id, "z-new")).get()?.createdSourceDetail).toBe("manual:create_org");
   });
 
   it("C1 recovers agent provenance from contact_create workflow steps", () => {

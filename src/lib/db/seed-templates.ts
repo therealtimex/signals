@@ -479,7 +479,7 @@ If no user handle is configured, search for recent trending posts in technology 
 5. Skip spam, irrelevant, or negative posts
 6. Report progress after each batch
 
-Do NOT ask questions — you are autonomous. Make reasonable assumptions and proceed.
+Before each X reply, ask the user to approve the exact text, source post and acting profile. Supply the approval and workflowRunId to x-reply.cjs as documented in signals-publish/reference.md. Do not send without confirmation or write a duplicate record.
 
 ## Rules
 - Always like before replying — it's a goodwill signal
@@ -512,7 +512,7 @@ If no specific target contacts are configured, search for recent posts from infl
 5. Move to the next contact
 6. Report progress after each contact
 
-Do NOT ask questions — you are autonomous. Make reasonable assumptions and proceed.
+Before each X reply, ask the user to approve the exact text, source post and acting profile. Supply the approval and workflowRunId to x-reply.cjs as documented in signals-publish/reference.md. Do not send without confirmation or write a duplicate record.
 
 ## Rules
 - Add genuine value in every comment — no generic "Great post!" responses
@@ -554,7 +554,7 @@ lease, connect, patrol, approve, mine, write back, release. Follow it in order.
 2. Lurk & Chain: iterate through monitored communities, groups, and keyword search feeds. Paginate and scroll feeds to discover fresh, qualifying pain posts.
 3. For each candidate thread:
    a. Draft a value-first technical reply that solves the poster's specific problem without pitching.
-   b. If approval is ON, batch 3–5 drafts for user confirmation; if OFF, publish directly.
+   b. Always request explicit confirmation of the text, source post and acting profile for each X reply. For other platforms follow the configured approval checkpoint.
    c. On X, publish with \`.claude/skills/signals-publish/scripts/x-reply.cjs\` (one CDP Input.insertText of the entire reply; prefer the reply dialog composer when it covers the inline box; a fail-closed pre-submit Draft-leaf / EditorState snapshot check with one re-inject; then confirmation of the full reply text on the acting profile replies timeline). Never type paragraphs separately or use document.execCommand insert/selectAll/delete. If the command returns \`verify_uncertain\`, the Reply click already happened — do not click Reply again. Then apply a randomized 20s–45s salted sleep delay between posts to maintain safe human cadence.
    d. Scrape the post author plus likers/repliers (extracting profile picture image avatar_url) and stage them into \`contacts.csv\`.
    e. Advance to the next candidate thread.
@@ -709,7 +709,7 @@ Follow the numbered "Network Snowball execution contract" below.
 7. Link Hop 1/Hop 2 people to the Hop 0 organization with link_contact_to_org (employment) or upsert_edge (investor_in, advisor_of, board_member). Do not write works_at through upsert_edge.
 8. In the notes column, clearly record the causal anchor (e.g. "role: Lead Investor in Acme Seed round" or "role: Founder of Acme (Hop 0 seed)").
 9. Report the mapped ecosystem cluster with links in this thread, including Hop 0 org id and author outcome.
-10. Teardown & Resource Release: Call complete_workflow_run when finished (Signals stops running browser sessions and releases the terminal session automatically), and do not continue in this thread.
+10. Teardown & Resource Release: Call complete_workflow_run when finished (Signals releases the terminal session automatically and, with local RealTimeX and no other active run on this thread, stops running browser sessions owned by this thread; signals-publish and the borrowed event session stay running), and do not continue in this thread.
 
 ## Rules
 - Focus on real human decision-makers. Apply the 'Engage for visibility, skip for contacts' bot rule.

@@ -74,11 +74,13 @@ const VALID_CAPABILITY_KEYS = new Set([
   "skills",
   "workspace_skills",
   "workspace_provisions",
+  "local_apps",
 ]);
 const DECLARATIVE_ONLY_CAPABILITIES = new Set([
   "skills",
   "workspace_skills",
   "workspace_provisions",
+  "local_apps",
 ]);
 const SKILL_NAME_REGEX = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const UUID_REGEX =

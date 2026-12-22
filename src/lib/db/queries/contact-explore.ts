@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, notInArray, or, sql } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { pickCurrentEmployerCandidate } from "@/lib/db/queries/contact-employments";
 import { db } from "@/lib/db/client";
@@ -22,6 +22,11 @@ import {
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isPersonaAgeStale } from "@/lib/persona/staleness";
 import type { ContactIdentity, IdentityMetric } from "@/lib/db/types";
+import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
+import type {
+  GoalInteractionEvidence,
+  GoalSeenPostEvidence,
+} from "@/lib/personas/goal-tactics";
 
 export type ContactExploreContact = {
   id: string;
@@ -35,6 +40,7 @@ export type ContactExploreContact = {
   location: string | null;
   relationshipGoal?: string | null;
   relationshipGoalStatus?: string | null;
+  completenessScore?: number;
 };
 
 export type ContactExplorePersona = {
@@ -63,6 +69,9 @@ export type ContactExploreIdentity = {
   engagementRate: number | null;
   statsUpdatedAt: number | null;
   metricSnapshotAt: number | null;
+  lastSyncedAt?: number | null;
+  /** Place in insertion order (0 first); the list itself is in display order. */
+  importOrder?: number;
   avatarUrl: string | null;
   bio: string | null;
   location: string | null;
@@ -110,6 +119,8 @@ export type ContactExploreCard = {
   relationship: ContactExploreRelationship | null;
   org: ContactExploreOrg | null;
   recentPosts: ContactExploreRecentPost[];
+  seenPosts?: GoalSeenPostEvidence[];
+  interactions?: GoalInteractionEvidence[];
 };
 
 const RECENT_POSTS_LIMIT = 5;
@@ -288,6 +299,7 @@ function mapIdentityRow(
     engagementRate: latest?.engagementRate ?? null,
     statsUpdatedAt: identity.statsUpdatedAt,
     metricSnapshotAt: latest?.snapshotAt ?? null,
+    lastSyncedAt: identity.lastSyncedAt,
     avatarUrl: identity.avatarUrl,
     bio: identity.bio,
     location: identity.location,
@@ -487,6 +499,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
       lastName: contacts.lastName,
       relationshipGoal: contacts.relationshipGoal,
       relationshipGoalStatus: contacts.relationshipGoalStatus,
+      enrichmentScore: contacts.enrichmentScore,
       // Carries `avatarEnrich.gravatarVerifiedAt` for the avatar resolver.
       metadata: contacts.metadata,
     })
@@ -496,7 +509,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
   if (!contactRow) return undefined;
 
   const identityRows = db
-    .select()
+    .select({ ...getTableColumns(contactIdentities), rowid: sql<number>`rowid` })
     .from(contactIdentities)
     .where(eq(contactIdentities.contactId, contactId))
     .orderBy(desc(contactIdentities.isPrimary), desc(contactIdentities.followersCount), asc(contactIdentities.createdAt))
@@ -504,9 +517,13 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
 
   const metricByIdentity = latestMetricsForIdentities(identityRows.map((identity) => identity.id));
 
-  const identities = identityRows.map((identity) =>
-    mapIdentityRow(identity, metricByIdentity.get(identity.id)),
-  );
+  // Rows stay in display order. importOrder is each identity's place in insertion order, the order
+  // the dispatch reader returns, so the playbook and dispatch break ties the same way.
+  const byImport = [...identityRows].sort((a, b) => a.rowid - b.rowid);
+  const identities = identityRows.map((identity) => ({
+    ...mapIdentityRow(identity, metricByIdentity.get(identity.id)),
+    importOrder: byImport.indexOf(identity),
+  }));
 
   const ownerId = getOwnerContactId();
   const profile = resolveContactProfile({ identities: identityRows });
@@ -517,6 +534,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
     gravatarVerified: hasVerifiedGravatar(contactRow.metadata),
   });
   const org = primaryOrgForContact(contactId);
+  const goalEvidence = getGoalTacticEvidence(contactId);
 
   return {
     contact: {
@@ -531,6 +549,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
       location: profile.location,
       relationshipGoal: contactRow.relationshipGoal,
       relationshipGoalStatus: contactRow.relationshipGoalStatus,
+      completenessScore: contactRow.enrichmentScore,
     },
     persona: buildPersonaProjection(contactId),
     identities,
@@ -538,5 +557,7 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
     relationship: deriveRelationship(contactId, ownerId),
     org,
     recentPosts: recentPostsForContact(contactId),
+    seenPosts: goalEvidence.seenPosts,
+    interactions: goalEvidence.interactions,
   };
 }

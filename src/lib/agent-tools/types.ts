@@ -10,13 +10,15 @@ export type AgentToolCategory =
   | "graph"
   | "platforms";
 
+export type AgentToolContext = { signalsBaseUrl?: string };
+
 export type AgentToolDefinition<T extends z.ZodTypeAny = z.ZodTypeAny> = {
   name: string;
   description: string;
   category: AgentToolCategory;
   parameters: Record<string, unknown>;
   schema: T;
-  execute: (input: z.infer<T>) => Promise<unknown>;
+  execute: (input: z.infer<T>, context?: AgentToolContext) => Promise<unknown>;
 };
 
 export type AgentToolErrorCode =

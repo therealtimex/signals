@@ -43,17 +43,49 @@ function isBrowserSessionRunning(entry: RtxBrowserSessionEntry): boolean {
   return status === "running" || status === "active";
 }
 
+/**
+ * True when RealTimeX recorded that a terminal agent in exactly this workspace and thread created
+ * the session. A missing, `app` or `unknown` owner is never a match: when ownership is not known,
+ * the session is kept (#645).
+ */
+function isOwnedByThread(
+  entry: RtxBrowserSessionEntry,
+  thread: { workspaceSlug: string; threadSlug: string },
+): boolean {
+  const owner = entry.owner;
+  if (!owner || owner.kind !== "agent") return false;
+  return (
+    owner.workspaceSlug?.trim() === thread.workspaceSlug &&
+    owner.threadSlug?.trim() === thread.threadSlug
+  );
+}
+
 export async function stopRunningRtxBrowserSessions(
   input: {
     sessionNames?: string[];
+    /** Keep shared borrowed sessions, even when another selector matches them. */
+    keepSessionNames?: string[];
     stopAllRunning?: boolean;
+    /** Stop the running sessions a terminal agent created from this workspace and thread (#645). */
+    ownedByThread?: { workspaceSlug: string; threadSlug: string };
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch
 ): Promise<BrowserSessionTeardownResult> {
   const result: BrowserSessionTeardownResult = { stopped: [], failed: [] };
 
-  if (!input.stopAllRunning && (!input.sessionNames || input.sessionNames.length === 0)) {
+  const ownedByThread = input.ownedByThread
+    ? {
+        workspaceSlug: input.ownedByThread.workspaceSlug.trim(),
+        threadSlug: input.ownedByThread.threadSlug.trim(),
+      }
+    : null;
+  const hasOwnerScope = Boolean(ownedByThread?.workspaceSlug && ownedByThread.threadSlug);
+  if (
+    !input.stopAllRunning &&
+    !hasOwnerScope &&
+    (!input.sessionNames || input.sessionNames.length === 0)
+  ) {
     return result;
   }
 
@@ -74,10 +106,14 @@ export async function stopRunningRtxBrowserSessions(
     if (trimmed) requestedNames.add(trimmed);
   }
 
+  const keptNames = new Set((input.keepSessionNames ?? []).map((name) => name.trim().toLowerCase()));
+
   const targets = sessions.filter((entry) => {
     if (!entry.sessionName?.trim() || !isBrowserSessionRunning(entry)) return false;
     if (entry.sessionName.trim().toLowerCase() === RTX_PUBLISH_SESSION_NAME) return false;
+    if (keptNames.has(entry.sessionName.trim().toLowerCase())) return false;
     if (input.stopAllRunning) return true;
+    if (hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) return true;
     return requestedNames.has(entry.sessionName.trim().toLowerCase());
   });
 

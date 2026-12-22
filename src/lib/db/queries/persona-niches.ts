@@ -153,6 +153,7 @@ export function projectPersonaInterestsToNiches(
       weight: preserveIndependentSource ? undefined : (persona.confidence ?? undefined),
       scope: preserveIndependentSource ? undefined : edgeScope,
       source: preserveIndependentSource ? undefined : source,
+      backfill: source === PERSONA_INTEREST_BACKFILL_SOURCE,
     });
     edgesUpserted++;
   }

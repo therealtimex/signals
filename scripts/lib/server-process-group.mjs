@@ -68,13 +68,19 @@ export async function stopGroup(child, timeoutMs = 5000) {
 }
 
 /**
- * A synchronous backstop: SIGKILL the group on exit or before exiting for SIGINT/SIGTERM/SIGHUP.
+ * A synchronous backstop: SIGKILL the group on exit, IPC disconnect or SIGINT/SIGTERM/SIGHUP.
  * Signal handlers are prepended ahead of existing handlers so cleanup happens before exiting. There
  * is no grace period here; normal teardown uses stopGroup. SIGKILL of this process is uncatchable.
  * Returns a function that removes all hooks once the group has been stopped normally.
  */
 export function killGroupOnExit(child) {
-  const onExit = () => signalGroup(child, "SIGKILL");
+  // A signal or disconnect can be followed by exit. Never signal the same group twice.
+  let sent = false;
+  const onExit = () => {
+    if (sent) return;
+    signalGroup(child, "SIGKILL");
+    sent = true;
+  };
   const signalHandlers = [
     ["SIGINT", 130],
     ["SIGTERM", 143],
@@ -88,7 +94,11 @@ export function killGroupOnExit(child) {
     return [signal, onSignal];
   });
   process.prependOnceListener("exit", onExit);
+  // In a Vitest fork only the runner may have received the signal. Its IPC channel closes
+  // while the server's pipes can still keep the fork alive, so waiting for exit is too late.
+  process.prependOnceListener("disconnect", onExit);
   return () => {
+    process.removeListener("disconnect", onExit);
     process.removeListener("exit", onExit);
     for (const [signal, handler] of signalHandlers) process.removeListener(signal, handler);
   };

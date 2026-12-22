@@ -8,11 +8,12 @@ import {
   getLatestWorkflowStepCreatedAt,
   getWorkflowRun,
   listActiveContactWebResearchRuns,
+  listActiveUncertainScopeHoldRuns,
   listRunningTerminalAgentWorkflowRuns,
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
-import type { EnvLike } from "@/lib/rtx/env";
+import { isLoopbackRtxApiBase, type EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
   stopRunningRtxBrowserSessions,
@@ -27,22 +28,32 @@ import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reco
 import {
   parseWorkflowRunConfig,
   readWorkflowTerminalLifecycle,
+  readWorkflowRunThread,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
+import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
+import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
+import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
 import {
   DISPATCH_LOST_ERROR_CODE,
+  DISPATCH_LOST_SCOPED_SUMMARY,
   DISPATCH_LOST_SUMMARY,
   TERMINAL_RUN_TIMEOUT_SUMMARY,
+  UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY,
 } from "@/lib/rtx/workflow-run-watchdog-markers";
 
 export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
 
 /**
- * Dispatch-liveness window for Contact Web Research (#572). Healthy runs finish in 3–6 minutes;
- * a run with no heartbeat for this long, and no busy terminal of its own, was lost in dispatch.
+ * Dispatch-liveness window for Contact Web Research (#572), and for scoped runs kept live after an
+ * uncertain handoff (#581). Healthy research runs finish in 3–6 minutes; a run with no heartbeat for
+ * this long, and no busy terminal of its own, was lost in dispatch. While RealTimeX cannot say what
+ * the terminal is doing, or the terminal stays busy on the run, the hold lasts up to the terminal-run
+ * timeout (4 hours by default) instead. An uncertain dispatch knows no session of its own, so for it
+ * any busy terminal in the run's thread counts.
  */
 export const DEFAULT_WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS = 15 * 60 * 1000;
 export const WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_ENV = "WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS";
@@ -59,6 +70,32 @@ export const DEFAULT_WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS = 15_000;
 export const WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_ENV = "WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS";
 
 const TIMEOUT_SUMMARY = TERMINAL_RUN_TIMEOUT_SUMMARY;
+
+/**
+ * The run config with its scopes revoked, for a watchdog that is failing the run (#581), or
+ * `undefined` when there is nothing to revoke.
+ *
+ * Only a run kept live after an uncertain handoff while holding a scope is revoked here, and only
+ * while its dispatch is still recorded as uncertain: a dispatch later recorded as accepted ends as
+ * an accepted run does today. Revoking means deleting the stored hashes, so the plaintext tokens in
+ * the run's brief verify against nothing.
+ */
+export function revokeUncertainDispatchScopes(runConfig: string | null): string | undefined {
+  if (!isUncertainDispatchScopeHold(runConfig)) return undefined;
+  const revoked = { ...parseWorkflowRunConfig(runConfig) };
+  delete revoked[WRITING_SCOPE_TOKEN_CONFIG_KEY];
+  delete revoked[SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY];
+  delete revoked[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY];
+  return JSON.stringify(revoked);
+}
+
+/** A scoped run kept live after an uncertain handoff whose dispatch is still recorded as uncertain. */
+function isUncertainDispatchScopeHold(runConfig: string | null): boolean {
+  return (
+    parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true &&
+    readWorkflowTerminalLifecycle(runConfig)?.dispatch.state === "uncertain"
+  );
+}
 
 export function resolveWorkflowTerminalRunTimeoutMs(env: EnvLike = process.env): number {
   const parsed = Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10);
@@ -107,10 +144,13 @@ export async function releaseTimedOutWorkflowTerminalRun(
   const completedAt = Math.floor(Date.now() / 1000);
   // Only if the run is still as read: another release (another process, or the dispatch-liveness
   // sweep in the same pass) may have failed it, or the run may have finished, since.
+  // The scopes go in the same write that fails the run (#581).
+  const revokedConfig = revokeUncertainDispatchScopes(run.config);
   const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
     errors: JSON.stringify([TIMEOUT_SUMMARY]),
     result: JSON.stringify({ summary: TIMEOUT_SUMMARY, timedOut: true }),
+    ...(revokedConfig !== undefined ? { config: revokedConfig } : {}),
   });
   if (!updated) {
     return { released: false, runId, reason: "changed_concurrently" };
@@ -253,7 +293,12 @@ function readRunTerminalRef(run: Pick<WorkflowRun, "config" | "startedAt">): Run
   const threadSlug =
     lifecycle?.dispatch.routing.threadSlug ||
     (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "");
-  if (aliases.length === 0 || !workspaceSlug.trim() || !threadSlug.trim()) return null;
+  // An uncertain dispatch never learned its session (RTX returned no descriptor), but it knows its
+  // thread, so the watchdog can still ask RTX about that thread (#581).
+  const uncertain = lifecycle?.dispatch.state === "uncertain";
+  if ((aliases.length === 0 && !uncertain) || !workspaceSlug.trim() || !threadSlug.trim()) {
+    return null;
+  }
   return {
     workspaceSlug: workspaceSlug.trim(),
     threadSlug: threadSlug.trim(),
@@ -328,6 +373,9 @@ function inspectThreadSessionsWithDeadline(
  * `unknown` when RTX was asked and did not answer (an error, a relay failure, the deadline): a
  * transient outage is not evidence that the terminal is idle. `idle` when Signals has no RTX API
  * at all, since nothing there can be holding the turn.
+ *
+ * An uncertain dispatch recorded no session (#581), so its run is placed by its thread: `busy`
+ * when any session in that thread is busy and no newer active run was dispatched into the thread.
  */
 async function inspectRunTerminalActivity(
   run: WorkflowRun,
@@ -340,13 +388,17 @@ async function inspectRunTerminalActivity(
   if (!ref) return "idle";
 
   const ownAliases = new Set(ref.aliases);
+  // A run with no known session (an uncertain dispatch) can only be placed by its thread.
+  const threadOnly = ownAliases.size === 0;
   const newerOwner = activeRuns.some((other) => {
     if (other.id === run.id) return false;
     const otherRef = readRunTerminalRef(other);
     return Boolean(
       otherRef &&
         otherRef.dispatchedAtMs > ref.dispatchedAtMs &&
-        otherRef.aliases.some((alias) => ownAliases.has(alias)),
+        (threadOnly
+          ? otherRef.workspaceSlug === ref.workspaceSlug && otherRef.threadSlug === ref.threadSlug
+          : otherRef.aliases.some((alias) => ownAliases.has(alias))),
     );
   });
   if (newerOwner) return "idle";
@@ -359,6 +411,9 @@ async function inspectRunTerminalActivity(
   }
   const { available, sessions, unavailableReason } = await inspection;
   if (!available) return unavailableReason === "not_configured" ? "idle" : "unknown";
+  if (threadOnly) {
+    return sessions.some((candidate) => isTerminalRuntimeSessionBusy(candidate)) ? "busy" : "idle";
+  }
   const session = sessions.find((candidate) =>
     [candidate.id, ...(candidate.aliases ?? [])].some((alias) => ownAliases.has(alias)),
   );
@@ -378,6 +433,35 @@ export type LostWorkflowDispatchOutcome = {
     | "changed_concurrently";
   message?: string;
 };
+
+/**
+ * #645: stop the browser sessions an agent created from a lost nurture run's thread, once, bounded
+ * like the other RealTimeX calls in this pass. Nurture runs share their template's thread, so this
+ * can include a session another nurture run's agent made there. Resolves to null for any other run, or when the run has no
+ * recorded workspace and thread. Never rejects: the run is already failed.
+ */
+function ownedBrowserTeardownForLostNurtureRun(
+  run: WorkflowRun,
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+): Promise<BrowserSessionTeardownResult | null> {
+  const config = parseWorkflowRunConfig(run.config);
+  if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
+  const thread = readWorkflowRunThread(run.config);
+  if (!thread) return Promise.resolve(null);
+  // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
+  if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);
+  return withRtxDeadline(
+    (boundedFetch) =>
+      stopRunningRtxBrowserSessions({ ownedByThread: thread }, env, boundedFetch),
+    (deadlineMs): BrowserSessionTeardownResult => ({
+      stopped: [],
+      failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],
+    }),
+    env,
+    fetchImpl,
+  ).catch(() => null);
+}
 
 async function releaseLostWorkflowDispatchFromSnapshot(
   run: WorkflowRun,
@@ -413,14 +497,20 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   const lastHeartbeatAt = Math.floor(getWorkflowRunHeartbeatAtMs(run, latestStepAt) / 1000);
   const completedAt = Math.floor(Date.now() / 1000);
   const previousResult = parseWorkflowRunConfig(run.result);
+  // A scoped run kept live after an uncertain handoff (#581): its scopes are revoked in the same
+  // write that fails it, and it gets a summary that does not talk about research.
+  const scopeHold = isUncertainDispatchScopeHold(run.config);
+  const revokedConfig = revokeUncertainDispatchScopes(run.config);
+  const summary = scopeHold ? DISPATCH_LOST_SCOPED_SUMMARY : DISPATCH_LOST_SUMMARY;
   const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
-    errors: JSON.stringify([DISPATCH_LOST_SUMMARY]),
+    errors: JSON.stringify([summary]),
     errorItems: 1,
+    ...(revokedConfig !== undefined ? { config: revokedConfig } : {}),
     result: JSON.stringify({
       ...previousResult,
-      summary: DISPATCH_LOST_SUMMARY,
-      message: DISPATCH_LOST_SUMMARY,
+      summary,
+      message: summary,
       errorCode: DISPATCH_LOST_ERROR_CODE,
       dispatchLost: true,
       timedOut: true,
@@ -440,7 +530,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     stepType: "error",
     status: "failed",
     tool: "workflow_dispatch_watchdog",
-    error: DISPATCH_LOST_SUMMARY,
+    error: summary,
     output: JSON.stringify({
       code: DISPATCH_LOST_ERROR_CODE,
       previousStatus: run.status,
@@ -450,8 +540,12 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     durationMs: 0,
   });
 
-  // Browser sessions are deliberately left alone: the research target is the shared, signed-in
-  // `signals-publish` session, and a lost dispatch never owned it beyond the lease released here.
+  // Shared browser sessions are deliberately left alone: the research target is the shared,
+  // signed-in `signals-publish` session, and a lost dispatch never owned it beyond the lease
+  // released here. A nurture run's agent may still have created a session of its own (#645): stop
+  // only the running sessions RealTimeX records as created by an agent from this run's workspace
+  // and thread (nurture runs share one thread, so possibly by an earlier run's agent), never `signals-publish`, and keep any session whose owner is not known.
+  const nurtureOwnedBrowserTeardown = ownedBrowserTeardownForLostNurtureRun(run, env, fetchImpl);
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
     "workflow_dispatch_lost_resumable",
@@ -459,13 +553,16 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     fetchImpl,
   );
   releaseContactWebResearchTargetFromRunConfig(run.config);
+  // A kept-live Network Snowball run held its target's lease; the browser session is shared and
+  // stays running, as for research.
+  if (scopeHold) releaseNetworkSnowballTargetForRun(run.id);
   // Bounded like the listing: a hung RTX must not keep the pass from reaching cleanup, nor the
   // web-research route from answering. The run is already failed and the contact free by now.
   const completionThreadMessage = await withRtxDeadline(
     (boundedFetch) =>
       postWorkflowCompletionThreadMessage(
         updated,
-        { status: "failed", summary: DISPATCH_LOST_SUMMARY },
+        { status: "failed", summary },
         env,
         boundedFetch,
       ),
@@ -473,13 +570,17 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     env,
     fetchImpl,
   ).catch(() => ({ posted: false }));
+  const ownedBrowserTeardown = await nurtureOwnedBrowserTeardown;
 
   return {
     released: true,
     runId: run.id,
     message: [
-      DISPATCH_LOST_SUMMARY,
+      summary,
       terminalSessionTeardown.scheduled ? "Terminal session release scheduled." : "",
+      ownedBrowserTeardown && ownedBrowserTeardown.stopped.length > 0
+        ? `Stopped browser session(s) created from the run's thread: ${ownedBrowserTeardown.stopped.join(", ")}.`
+        : "",
       completionThreadMessage.posted ? "Completion summary posted to thread." : "",
     ]
       .filter(Boolean)
@@ -517,7 +618,8 @@ export async function releaseLostWorkflowDispatch(
 }
 
 /**
- * Sweep every unfinished Contact Web Research run for lost dispatches.
+ * Sweep every unfinished Contact Web Research run, and every scoped run kept live after an
+ * uncertain handoff (#581), for lost dispatches.
  *
  * Driven by the always-on terminal cleanup runner, not the optional scheduler: installed Local
  * Apps run with `SIGNALS_SCHEDULER_ENABLED=0`, where a scheduler-only sweep never runs.
@@ -527,7 +629,12 @@ export async function releaseLostWorkflowDispatches(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ scanned: number; released: string[]; skipped: Array<{ runId: string; reason: string }> }> {
   const timeoutMs = resolveWorkflowDispatchLivenessTimeoutMs(env);
-  const activeRuns = listActiveContactWebResearchRuns();
+  const researchRuns = listActiveContactWebResearchRuns();
+  const researchIds = new Set(researchRuns.map((run) => run.id));
+  const activeRuns = [
+    ...researchRuns,
+    ...listActiveUncertainScopeHoldRuns().filter((run) => !researchIds.has(run.id)),
+  ];
   const cache: ThreadInspectionCache = new Map();
   const released: string[] = [];
   const skipped: Array<{ runId: string; reason: string }> = [];

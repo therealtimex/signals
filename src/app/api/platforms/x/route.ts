@@ -17,7 +17,7 @@ export async function GET() {
 
 /**
  * DELETE /api/platforms/x
- * Disconnect OAuth account (revoke tokens, delete row).
+ * Disconnect OAuth while keeping the account's import and sync history.
  */
 export async function DELETE() {
   const account = getPlatformAccountByPlatform("x");

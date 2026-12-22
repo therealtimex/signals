@@ -112,7 +112,12 @@ export function getTemplateToolsHint(
   if (config && isNetworkSnowballTemplateConfig(config)) {
     return [...NETWORK_SNOWBALL_TOOLS];
   }
-  const base = TOOLS_BY_TYPE[templateType] ?? ["query_contacts", "create_task"];
+  const base = config && isProfilePublishTemplateConfig(config)
+    ? [
+        "list_platform_targets", "query_content", "get_content", "upload_publish_media",
+        "create_publish_draft", "send_content_to_agent", "get_publish_job", "complete_workflow_run",
+      ]
+    : TOOLS_BY_TYPE[templateType] ?? ["query_contacts", "create_task"];
   if (!config || !readWritingIntentComposition(config)) return base;
   return [...new Set([...base, ...WRITING_COMPOSITION_TOOLS])];
 }
@@ -327,10 +332,8 @@ export function buildAgentWorkflowBrief(input: {
     `# 1. Export base URL for CLI tools in this session:`,
     `export SIGNALS_BASE_URL="${input.signalsBaseUrl}"`,
     "",
-    `# 2. Verify health and pin CLI version from Local App (expect app=signals, status=ok, cliVersion):`,
+    `# 2. Verify health and run the CLI that ships with this Local App (expect app=signals, status=ok, cliVersion):`,
     `.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health`,
-    "",
-    `# Or: npx --yes @realtimex/signals-pp-cli@"$(curl -sf ${input.signalsBaseUrl}/api/health | jq -r .cliVersion)" health`,
     "```",
     "",
     "Execution requirements:",
@@ -339,7 +342,7 @@ export function buildAgentWorkflowBrief(input: {
     "3. BULK INGESTION REQUIREMENT: After staging workflow-runs/<runId>/contacts.csv (or contacts.json), commit CRM rows with:",
     `   .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe --workflow-run-id ${input.workflowRunId} --template-id ${input.template.id}`,
     "4. Do NOT call create_contact in a loop for bulk mining — the CLI import performs deduplication, platform claim validation, and rate-limit buffering.",
-    "5. Prefer run-signals-pp-cli.sh (health-pinned npx) over bare signals-pp-cli on PATH or bash invoke-tool.sh wrappers.",
+    "5. Prefer run-signals-pp-cli.sh (the CLI bundled with this Signals, else the health-pinned npm package) over bare signals-pp-cli on PATH or bash invoke-tool.sh wrappers.",
     "6. When you create contacts or orgs via agent-tools, pass `workflowRunId` and `templateId` from this brief so Signals can attribute them to this run.",
     `7. Discover tools: GET ${input.signalsBaseUrl}/api/agent-tools`,
     `8. For single-record edits, invoke tools (${tools}) via POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON { \"tool\": \"...\", \"input\": { ... } }.`,

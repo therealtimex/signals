@@ -59,6 +59,42 @@ export function backfillOrgs(): { inserted: number } {
   return { inserted };
 }
 
+export async function backfillOrgsAtBoot(): Promise<{ inserted: number }> {
+  const column = sqlite.prepare("PRAGMA table_info(contacts)").all() as { name: string }[];
+  if (!column.some(row => row.name === "company")) return { inserted: 0 };
+  const allOrgs = sqlite.prepare("SELECT name FROM orgs");
+  let known = new Set<string>();
+  const batch = sqlite.prepare(`SELECT id, company FROM contacts
+    WHERE id > ? AND company IS NOT NULL ORDER BY id LIMIT 25`);
+  let cursor = "";
+  let inserted = 0;
+  for (;;) {
+    const rows = batch.all(cursor) as { id: string; company: string }[];
+    if (!rows.length) break;
+    sqlite.transaction(() => {
+      // A request may have added this company since the last page, so a name we don't know is
+      // looked up again before it is inserted. Nothing can change within one page.
+      let current = false;
+      for (const row of rows) {
+        cursor = row.id;
+        const displayName = normalizeOrgName(row.company);
+        if (!displayName) continue;
+        const key = orgDedupeKey(displayName);
+        if (!known.has(key) && !current) {
+          known = new Set((allOrgs.all() as { name: string }[]).map(org => orgDedupeKey(org.name)));
+          current = true;
+        }
+        if (known.has(key)) continue;
+        db.insert(orgs).values({ id: nanoid(), name: displayName, source: SOURCE, scope: "shared" }).run();
+        known.add(key);
+        inserted++;
+      }
+    })();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return { inserted };
+}
+
 export function findOrgIdForCompany(
   company: string,
   lookup?: Map<string, { id: string; name: string }>,

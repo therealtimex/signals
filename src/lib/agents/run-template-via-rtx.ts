@@ -13,6 +13,11 @@ import {
   isContactNurtureTemplateConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
 import {
+  CONTACT_NURTURE_BROWSER_SETTINGS_PATH,
+  CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY,
+} from "@/lib/workflows/contact-nurture-browser-target";
+import { verifyContactNurtureBrowserTarget } from "@/lib/workflows/contact-nurture-browser-preflight";
+import {
   NURTURE_APPROVAL_GATE_CONFIG_KEY,
   resolveNurtureApprovalGate,
 } from "@/lib/workflows/nurture-approval-gate";
@@ -35,6 +40,7 @@ import {
   assessTemplateThreadLiveness,
   type TemplateThreadLiveness,
 } from "@/lib/rtx/template-thread-liveness";
+import { UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isRtxEmbedded } from "@/lib/rtx/env";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
@@ -140,9 +146,9 @@ export type RunTemplateViaRtxInput = {
   goalTacticDispatch?: GoalTacticDispatchRecord;
 };
 
-/** What a caller is told when RealTimeX could not confirm a Contact Web Research handoff (#581). */
+/** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
 export const UNCERTAIN_DISPATCH_MESSAGE =
-  "RealTimeX did not confirm the handoff in time, but the research agent may already have it. " +
+  "RealTimeX did not confirm the handoff in time, but the agent may already have it. " +
   "The run stays pending: poll it instead of dispatching again. If the agent never reports back, " +
   "Signals fails the run as dispatch_lost after the liveness window, and a new request is allowed then.";
 
@@ -321,6 +327,9 @@ export async function runTemplateViaRtx(
   // A goal-tactic dispatch's record of what a failed run must undo (#623) is server-owned too: only
   // the dispatch writes it, through its typed input, never through caller config.
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
+  // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
+  // is reserved only for nurture: other templates' configs pass it through unchanged.
+  if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
   if (input.goalTacticDispatch) {
     mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY] = input.goalTacticDispatch;
   }
@@ -771,6 +780,67 @@ export async function runTemplateViaRtx(
         }
       }
     }
+    // #645: a nurture run browses only in the signed-in `signals-publish` session. Check it once,
+    // before any scope is minted, brief written or hand-off sent, and fail the run with a clear
+    // "no signed-in session" result instead of letting the agent open a new, signed-out browser.
+    if (isContactNurture) {
+      const browser = await verifyContactNurtureBrowserTarget(
+        { config: runtimeConfig, workflowRunId: run.id },
+        env,
+        fetchImpl,
+      );
+      if (!browser.ok) {
+        const completedAt = Math.floor(Date.now() / 1000);
+        updateWorkflowRun(run.id, {
+          status: "failed",
+          completedAt,
+          errors: JSON.stringify([browser.error.message]),
+          errorItems: 1,
+          result: JSON.stringify({
+            ...parseObject(getWorkflowRun(run.id)?.result),
+            message: browser.error.message,
+            errorCode: browser.error.code,
+            blocked: browser.error.reason,
+          }),
+        });
+        createWorkflowStep({
+          workflowRunId: run.id,
+          stepIndex: nextStepIndex(run.id),
+          stepType: "error",
+          status: "failed",
+          tool: "platform_target_preflight",
+          error: browser.error.message,
+          output: JSON.stringify({
+            code: browser.error.code,
+            reason: browser.error.reason,
+            platform: browser.error.platform,
+            sessionName: browser.error.sessionName,
+          }),
+          durationMs: 0,
+        });
+        return {
+          success: false,
+          error: browser.error.message,
+          errorCode: browser.error.code,
+          httpStatus: 409,
+          workflowRunId: run.id,
+          details: {
+            reason: browser.error.reason,
+            platform: browser.error.platform,
+            sessionName: browser.error.sessionName,
+            settingsPath: CONTACT_NURTURE_BROWSER_SETTINGS_PATH,
+            settingsTab: "Platform connections",
+          },
+        };
+      }
+      runtimeConfig = {
+        ...runtimeConfig,
+        [CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY]: browser.target,
+      };
+      updateWorkflowRun(run.id, {
+        config: buildStoredRunConfig(template, runtimeConfig, { workspaceSlug, threadSlug }),
+      });
+    }
     // Mint the composed dispatch's capability here, where the server still owns the whole context.
     // Only the hash is persisted (under a `_` key, so `stripInternalConfigKeys` keeps it out of the
     // brief's config block); the plaintext goes to this run's brief and nowhere else.
@@ -976,12 +1046,20 @@ export async function runTemplateViaRtx(
     // Research, failing the run here sent callers to re-POST while the agent was already working,
     // and stopped the browser session and released the research lease under it. Keep the run live
     // instead: the dispatch-liveness watchdog (#572) fails it as `dispatch_lost` if nothing is
-    // heard within its window, and a completion from the agent settles it normally. Templates the
-    // watchdog does not cover keep failing fast below, since nothing else would bound the hold.
+    // heard within its window, and a completion from the agent settles it normally.
+    //
+    // A run holding a writing or Snowball identity scope (Contact Relationship Nurture and other
+    // composed writing runs, Network Snowball) is kept live the same way, with its scope valid
+    // until the watchdog settles the run: 15 minutes without a heartbeat while the terminal is
+    // idle, or up to the 4-hour terminal-run timeout while RealTimeX stays unreachable or a
+    // terminal in the run's thread stays busy (no session is known for an uncertain dispatch, so
+    // the watchdog asks about the thread). When a watchdog fails it, both scopes are revoked (the
+    // scope-hold marker below tells it to). Templates without a scope keep failing fast below.
+    const holdsScope = writingScopeMinted || snowballIdentityScopeMinted;
     if (
       !launch.success &&
       launch.dispatchState === "uncertain" &&
-      isContactWebResearchTemplateConfig(runtimeConfig)
+      (isContactWebResearchTemplateConfig(runtimeConfig) || holdsScope)
     ) {
       // From here the agent may own the run's resources; a bookkeeping failure must not take
       // them away (see the catch block).
@@ -991,9 +1069,14 @@ export async function runTemplateViaRtx(
           dispatchLifecycle,
         { state: "uncertain", error: launch.error },
       );
+      const currentConfig = parseObject(getWorkflowRun(run.id)?.config);
       const updatedRun = updateWorkflowRun(run.id, {
         config: writeWorkflowTerminalLifecycle(
-          getWorkflowRun(run.id)?.config,
+          JSON.stringify(
+            holdsScope
+              ? { ...currentConfig, [UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY]: true }
+              : currentConfig,
+          ),
           uncertainLifecycle,
         ),
       });

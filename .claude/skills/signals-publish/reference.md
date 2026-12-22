@@ -70,12 +70,25 @@ X Draft.js / Lexical serializes only the focused active block when paragraphs ar
 
 ### x-reply.cjs payload
 
+Set `SIGNALS_BASE_URL` to the Local App origin in the brief. Obtain explicit user approval in the thread for the source, acting profile and verbatim text. Record the actual decision time (Unix seconds) and evidence. Include the workflow run ID on workflow replies. Every live browser reply requires the materialized `contentItemId` of an explicitly approved standalone `x/reply` from signals-writing. Never send a composed assist-only proposal or invent evidence. A dry run never submits or records a reply.
+
 ```jsonc
 {
-  "text": "Entire multi-paragraph reply in one string",
-  "sourcePostUrl": "https://x.com/user/status/123"
+  "contentItemId": "approved_reply_example",
+  "text": "Entire reply",
+  "tweetId": "123",
+  "sourcePostUrl": "https://x.com/user/status/123",
+  "targetId": "tgt_example",
+  "workflowRunId": "run_example",
+  "approval": {
+    "by": "user", "at": 1797100000,
+    "text": "Entire reply", "tweetId": "123", "targetId": "tgt_example",
+    "evidence": { "kind": "thread_message", "workspaceSlug": "signals", "threadSlug": "example" }
+  }
 }
 ```
+
+The script calls Signals before submission and again after verification. Keep the returned `contentItemId` and `engagementId`. Only a confirmed pre-click rejection (click_rejected) releases the draft. For click_uncertain or verify_uncertain, keep the attemptId and reconcile the original record with that attemptId, contentItemId and verified platformPostId via the confirm action at `/api/platforms/x/replies`. Do not click Reply again.
 
 Inline replies are for Social Intent Patrol / agent-browser outbound comments. They are **not** a `PublishJobKind`. Success stdout is the new owned reply, not the parent:
 

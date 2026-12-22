@@ -17,6 +17,7 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { db } from "@/lib/db/client";
 import {
   contactPersonas,
+  contacts,
   contentItems,
   contentPosts,
   graphEdges,
@@ -25,6 +26,8 @@ import {
   platformAccounts,
 } from "@/lib/db/schema";
 import { PERSONA_STALE_AFTER_SECONDS } from "@/lib/persona/staleness";
+import { logInteraction } from "@/lib/db/queries/interactions";
+import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { resetCoreTables } from "@/test/db";
 
 function countDbSelectCalls(run: () => void): number {
@@ -146,6 +149,31 @@ describe("getContactExploreCard", () => {
     resetCoreTables();
   });
 
+  it("keeps identities in display order and gives each its import order", () => {
+    const contact = createContact({ name: "Import Order" });
+    const add = (platform: "linkedin" | "x" | "facebook", followersCount: number, isPrimary = 0) => createIdentity({
+      contactId: contact.id,
+      platform,
+      platformUserId: `${platform}-import-order`,
+      followersCount,
+      createdAt: 1_700_000_000,
+      isPrimary,
+    });
+    const linkedin = add("linkedin", 10);
+    add("facebook", 300);
+    add("x", 5, 1);
+    // A newer metric snapshot changes the count shown, not the order of the list.
+    db.insert(identityMetrics).values({ id: nanoid(), contactIdentityId: linkedin.id, followersCount: 9_000 }).run();
+
+    const card = getContactExploreCard(contact.id)!;
+
+    expect(card.identities.map(({ platform, importOrder }) => ({ platform, importOrder }))).toEqual([
+      { platform: "x", importOrder: 2 },
+      { platform: "facebook", importOrder: 1 },
+      { platform: "linkedin", importOrder: 0 },
+    ]);
+  });
+
   it("returns shared persona, identity metrics, and niche chips", () => {
     const contact = createContact({ name: "Alice" });
     const identity = createIdentity({
@@ -211,6 +239,145 @@ describe("getContactExploreCard", () => {
     expect(card.relationship).toBeNull();
     expect(card.org).toBeNull();
     expect(card.recentPosts).toEqual([]);
+  });
+
+  it("returns goal-tactic evidence with shared seen posts and recent interaction metadata", () => {
+    const contact = createContact({ name: "Evidence" });
+    db.update(contacts).set({ enrichmentScore: 26 }).where(eq(contacts.id, contact.id)).run();
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/shared-post",
+      excerpt: "A shared post about CRM writebacks.",
+      seenAt: 1_800_000_100,
+      scope: "shared",
+    });
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/private-post",
+      excerpt: "Private post text must stay out.",
+      seenAt: 1_800_000_200,
+      scope: "local_only",
+    });
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "comment",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_300,
+      scope: "local_only",
+      summary: "Private comment text",
+    });
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "like",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_400,
+      scope: "shared",
+      summary: "Shared like metadata",
+    });
+
+    const card = getContactExploreCard(contact.id)!;
+    expect(card.contact.completenessScore).toBe(26);
+    expect(card.seenPosts).toHaveLength(1);
+    expect(card.seenPosts?.[0]).toMatchObject({
+      ref: "sp1",
+      url: "https://x.com/evidence/shared-post",
+      excerpt: "A shared post about CRM writebacks.",
+      scope: "shared",
+    });
+    expect(card.interactions).toHaveLength(1);
+    expect(card.interactions?.[0]).toMatchObject({
+      interactionType: "like",
+      direction: "outbound",
+      occurredAt: 1_800_000_400,
+      scope: "shared",
+    });
+    expect(card.interactions?.[0]).not.toHaveProperty("summary");
+  });
+
+  it("filters shared evidence before limiting rows so private rows cannot displace it", () => {
+    const contact = createContact({ name: "Crowded Evidence" });
+    logSeenPost({
+      contactId: contact.id,
+      url: "https://x.com/evidence/oldest-shared-post",
+      excerpt: "The oldest shared post still counts.",
+      seenAt: 1_800_000_100,
+      scope: "shared",
+    });
+    for (let index = 0; index < 30; index += 1) {
+      logSeenPost({
+        contactId: contact.id,
+        url: `https://x.com/evidence/private-post-${index}`,
+        excerpt: `Private post ${index}`,
+        seenAt: 1_800_000_200 + index,
+        scope: "local_only",
+      });
+    }
+    logInteraction({
+      contactId: contact.id,
+      interactionType: "comment",
+      direction: "outbound",
+      platform: "x",
+      occurredAt: 1_800_000_100,
+      scope: "shared",
+    });
+    for (let index = 0; index < 12; index += 1) {
+      logInteraction({
+        contactId: contact.id,
+        interactionType: "like",
+        direction: "outbound",
+        platform: "x",
+        occurredAt: 1_800_000_300 + index,
+        scope: "local_only",
+      });
+    }
+
+    const card = getContactExploreCard(contact.id)!;
+
+    expect(card.seenPosts).toHaveLength(1);
+    expect(card.seenPosts?.[0]).toMatchObject({
+      url: "https://x.com/evidence/oldest-shared-post",
+      excerpt: "The oldest shared post still counts.",
+      scope: "shared",
+    });
+    expect(card.interactions).toHaveLength(1);
+    expect(card.interactions?.[0]).toMatchObject({
+      interactionType: "comment",
+      occurredAt: 1_800_000_100,
+      scope: "shared",
+    });
+  });
+
+  it("reads seen posts and exchanges with separate limits, so neither pushes out the other", () => {
+    const contact = createContact({ name: "Busy Evidence" });
+    const post = (index: number, seenAt: number) => logSeenPost({
+      contactId: contact.id,
+      url: `https://x.com/evidence/post-${index}`,
+      excerpt: `Post ${index}`,
+      seenAt,
+      scope: "shared",
+    });
+    const like = (occurredAt: number) => logInteraction({
+      contactId: contact.id,
+      interactionType: "like",
+      direction: "outbound",
+      platform: "x",
+      occurredAt,
+      scope: "shared",
+    });
+    post(0, 1_800_000_000);
+    for (let index = 0; index < 35; index += 1) like(1_800_000_100 + index);
+
+    const afterExchanges = getContactExploreCard(contact.id)!;
+    expect(afterExchanges.seenPosts?.map((row) => row.excerpt)).toEqual(["Post 0"]);
+    expect(afterExchanges.interactions).toHaveLength(12);
+
+    for (let index = 1; index <= 35; index += 1) post(index, 1_800_000_200 + index);
+
+    const afterPosts = getContactExploreCard(contact.id)!;
+    expect(afterPosts.seenPosts?.map((row) => row.excerpt)).toEqual(["Post 35", "Post 34", "Post 33", "Post 32", "Post 31"]);
+    expect(afterPosts.interactions).toHaveLength(12);
   });
 
   it("hides local_only persona content while signaling visibility", () => {
@@ -296,7 +463,7 @@ describe("getContactExploreCard", () => {
     });
 
     expect(sparseSelects).toBe(denseSelects);
-    expect(sparseSelects).toBeLessThanOrEqual(10);
+    expect(sparseSelects).toBeLessThanOrEqual(12);
   });
 
   it("marks shared personas stale by age only", () => {

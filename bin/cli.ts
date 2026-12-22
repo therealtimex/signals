@@ -7,6 +7,7 @@ import { spawn } from "child_process";
 import { createServer } from "net";
 import Database from "better-sqlite3";
 import { migrateWithForeignKeysOff } from "../src/lib/db/migrate-foreign-keys-off";
+import { withMigrationBackup } from "../src/lib/db/migration-backup";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -82,7 +83,7 @@ async function startApp(port: number) {
     const migrationsDir = join(__dirname, "..", "src", "lib", "db", "migrations");
     try {
       // Foreign keys off while migrating, so a table rebuild can't cascade-delete child rows.
-      migrateWithForeignKeysOff(sqlite, migrationsDir);
+      withMigrationBackup(sqlite, migrationsDir, () => migrateWithForeignKeysOff(sqlite, migrationsDir));
     } finally {
       sqlite.close();
     }
@@ -121,7 +122,7 @@ async function startApp(port: number) {
       // Seed module may not be available in all contexts
     }
   } catch (e) {
-    console.log("  Database initialization skipped (will retry on first request)");
+    throw new Error("Signals database initialization failed", { cause: e });
   }
 
   // Find available port

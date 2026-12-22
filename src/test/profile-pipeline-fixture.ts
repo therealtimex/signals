@@ -1,6 +1,10 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { db } from "@/lib/db/client";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
+import { db, sqlite } from "@/lib/db/client";
+import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import { resetCoreTables, resetWritingStore } from "@/test/db";
 import { createContact, archiveContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { upsertPersona } from "@/lib/db/queries/personas";
@@ -286,5 +290,105 @@ export function buildProfilePipelineFixture(
       exhaustedAvatar: exhaustedAvatar.id,
       localOnlyPersona: localOnlyPersona.id,
     },
+  };
+}
+
+/**
+ * A digest of every row in every table of the test database (FTS and other virtual tables through
+ * their shadow tables). Two equal digests mean the database holds the same rows.
+ */
+export function databaseFingerprint(): string {
+  const tables = sqlite
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table'
+         AND (name NOT LIKE 'sqlite\\_%' ESCAPE '\\' OR name = 'sqlite_sequence')
+         AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'
+       ORDER BY name`,
+    )
+    .pluck()
+    .all() as string[];
+  const hash = createHash("sha256");
+  for (const table of tables) {
+    const rows = sqlite
+      .prepare(`SELECT * FROM "${table.replaceAll('"', '""')}"`)
+      .raw()
+      .all()
+      .map((row) =>
+        JSON.stringify(row, (_key, value: unknown) =>
+          Buffer.isBuffer(value) ? value.toString("base64") : value,
+        ),
+      )
+      .sort();
+    hash.update(`${table}\0${rows.length}\0${rows.join("\n")}\0`);
+  }
+  return hash.digest("hex");
+}
+
+export type SharedProfilePipelineFixture = {
+  /** The fixture built once for this file; every test starts with the database holding it. */
+  fixture(): ProfilePipelineFixture;
+  /** The `now` the fixture was built with. */
+  now(): number;
+};
+
+/**
+ * Builds the 756-contact fixture once per file instead of once per test (#684), and gives every
+ * test the same starting database: each test runs inside a transaction that is rolled back after
+ * it. Call at the top of the `describe`.
+ *
+ * Before every test the whole database is compared with the state right after the build, so a
+ * write that escaped a test's rollback (a commit, or async work that outlived its test) fails the
+ * next test instead of leaking into it. A test that needs empty core tables calls
+ * `resetCoreTables()` itself; the rollback brings the fixture back afterwards.
+ */
+export function useSharedProfilePipelineFixture(): SharedProfilePipelineFixture {
+  let fixture: ProfilePipelineFixture | undefined;
+  let builtAt = 0;
+  let baseline = "";
+
+  beforeAll(() => {
+    resetCoreTables();
+    builtAt = Math.floor(Date.now() / 1000);
+    fixture = buildProfilePipelineFixture(builtAt);
+    baseline = databaseFingerprint();
+  });
+
+  beforeEach(() => {
+    // The file-store half of resetCoreTables(), which a rollback does not cover.
+    resetWritingStore();
+    resetPersonalityStore();
+    if (sqlite.inTransaction) {
+      throw new Error("profile-pipeline fixture: a transaction is already open before the test");
+    }
+    if (databaseFingerprint() !== baseline) {
+      throw new Error(
+        "profile-pipeline fixture: the database differs from the fixture state before this test; " +
+          "an earlier test's writes escaped its rollback",
+      );
+    }
+    sqlite.exec("BEGIN");
+  });
+
+  afterEach(() => {
+    if (!sqlite.inTransaction) {
+      throw new Error(
+        "profile-pipeline fixture: the test's transaction ended early, so its writes were committed",
+      );
+    }
+    sqlite.exec("ROLLBACK");
+  });
+
+  afterAll(() => {
+    if (sqlite.inTransaction) sqlite.exec("ROLLBACK");
+    resetCoreTables();
+  });
+
+  return {
+    fixture() {
+      if (!fixture) throw new Error("profile-pipeline fixture: used before beforeAll built it");
+      return fixture;
+    },
+    now: () => builtAt,
   };
 }

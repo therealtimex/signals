@@ -9,11 +9,13 @@ describe("instrumentation entry", () => {
   // ran it (#484). Keep exactly one hook, and keep it in src/.
   it("bootstraps RTX from the single src/ instrumentation hook", () => {
     const source = readFileSync(join(process.cwd(), "src/instrumentation.ts"), "utf8");
+    const maintenance = readFileSync(join(process.cwd(), "src/lib/instance/boot-maintenance.ts"), "utf8");
 
-    expect(source).toContain("bootstrapRtxIfEmbedded");
-    expect(source).toContain("initWorkflowTerminalCleanupReconciler");
-    expect(source.indexOf("initWorkflowTerminalCleanupReconciler")).toBeLessThan(
-      source.indexOf("initScheduler"),
+    expect(source).toContain("installBootMaintenance");
+    expect(maintenance).toContain("bootstrapRtxIfEmbedded");
+    expect(maintenance).toContain("initWorkflowTerminalCleanupReconciler");
+    expect(maintenance.indexOf("initWorkflowTerminalCleanupReconciler")).toBeLessThan(
+      maintenance.indexOf("initScheduler"),
     );
     expect(existsSync(join(process.cwd(), "instrumentation.ts"))).toBe(false);
   });

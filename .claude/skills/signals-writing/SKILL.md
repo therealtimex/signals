@@ -130,7 +130,7 @@ Render every value from the persisted response and context:
 
 ```text
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
-Body     <full text, unit-numbered for threads>
+Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Claims   <preserved>/<total> preserved  ·  altered: <ids or none>  ·  missing: <ids or none>  ·  invented: none
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
@@ -164,12 +164,14 @@ evidence. Copy the user's approval message verbatim into the evidence note.
 | `x/post`, `x/thread` | supported | direct |
 | `linkedin/post` | supported | beta |
 | `facebook/post` | supported | direct |
-| `x/reply`, `x/direct_message` | supported | draft_only |
+| `x/reply` | supported | draft_only for publishing, explicit standalone engagement via `x-reply.cjs` |
+| `x/direct_message` | supported | draft_only |
 | `linkedin/comment`, `linkedin/direct_message` | supported | draft_only |
 | `facebook/comment`, `facebook/direct_message` | supported | draft_only |
 | all other surfaces | no writing overlay | draft/export boundary from context |
 
-The `draft_only` rows are assist-only surfaces: full spine, voice, audit, approval card, and
+For a standalone X reply follow core/approval.md. Supply the approved materialized contentItemId
+to x-reply.cjs. Composed X replies stay assist-only. All other `draft_only` rows are assist-only surfaces: full spine, voice, audit, approval card, and
 materialization, but no publish adapter and no send. Never submit one to a publish job, and never
 describe it as publishable. A composed workflow reaches them through the writing-intent contract
 (`docs/composable-writing-intent.md`), which pins explicit approval — `auto_low_risk` does not

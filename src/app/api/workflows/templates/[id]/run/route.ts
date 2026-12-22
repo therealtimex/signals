@@ -110,6 +110,10 @@ export async function POST(
         threadPath: result.threadPath,
         threadResolution: result.threadResolution,
         eventReportCapability: result.eventReportCapability,
+        // #581: RealTimeX could not confirm the handoff; poll the run, do not run it again.
+        ...(result.dispatchState === "uncertain"
+          ? { dispatchState: result.dispatchState, dispatchMessage: result.dispatchMessage }
+          : {}),
       },
       { status: 201 },
     );

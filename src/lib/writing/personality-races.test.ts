@@ -1,9 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { build, type Options } from "tsup";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { updateContact } from "@/lib/db/queries/contacts";
 import { getContentItem } from "@/lib/db/queries/content";
@@ -24,10 +27,62 @@ import {
 } from "@/test/personality-writing-fixture";
 
 const children = new Set<ChildProcess>();
-// Each race starts a vite-node child, which takes seconds on a loaded host. The tests wait on the
+// Each race starts a Node child, which takes seconds on a loaded host. The tests wait on the
 // child's marker and exit, never on a clock; this limit is only a backstop for a hung child.
 const HANG_BACKSTOP_MS = 180_000;
 let storageDir = "";
+// The race child, bundled once for this file (#684). Every race still starts its own process
+// from it, with its own SQLite connection and its own locks; only the TypeScript transform that
+// vite-node used to repeat in every child is done once here.
+let childBundleDir = "";
+let childBundle = "";
+
+type EsbuildPlugin = NonNullable<Options["esbuildPlugins"]>[number];
+
+/**
+ * Leaves every package out of the bundle, as vite-node did, but imports it by the file esbuild
+ * resolves for it: Node's own ESM loader refuses extensionless subpaths such as `next/server`.
+ */
+const externalPackagesByFile: EsbuildPlugin = {
+  name: "external-packages-by-file",
+  setup(pluginBuild) {
+    pluginBuild.onResolve({ filter: /^[^./]/ }, async (args) => {
+      if (args.path.startsWith("@/") || args.pluginData === "external-packages-by-file") {
+        return undefined;
+      }
+      if (isBuiltin(args.path)) return { path: args.path, external: true };
+      const resolved = await pluginBuild.resolve(args.path, {
+        kind: args.kind,
+        resolveDir: args.resolveDir,
+        importer: args.importer,
+        pluginData: "external-packages-by-file",
+      });
+      if (resolved.errors.length > 0) return { errors: resolved.errors };
+      return { path: pathToFileURL(resolved.path).href, external: true };
+    });
+  },
+};
+
+async function bundleRaceChild(): Promise<void> {
+  const cacheDir = resolve(process.cwd(), "node_modules/.cache");
+  mkdirSync(cacheDir, { recursive: true });
+  childBundleDir = mkdtempSync(join(cacheDir, "personality-race-child-"));
+  await build({
+    entry: { "race-child": resolve(process.cwd(), "src/test/personality-writing-race-child.ts") },
+    outDir: childBundleDir,
+    format: ["esm"],
+    platform: "node",
+    target: "node24",
+    tsconfig: resolve(process.cwd(), "tsconfig.json"),
+    // tsup would mark package.json dependencies external by bare name; the plugin does it by file.
+    noExternal: [/^[^./]/],
+    esbuildPlugins: [externalPackagesByFile],
+    splitting: false,
+    config: false,
+    silent: true,
+  });
+  childBundle = join(childBundleDir, "race-child.js");
+}
 
 function sendEnv(): NodeJS.ProcessEnv {
   return {
@@ -80,9 +135,7 @@ async function spawnRace(
   marker: string,
   extraEnv: Record<string, string | undefined> = {},
 ) {
-  const runner = resolve(process.cwd(), "node_modules/vite-node/vite-node.mjs");
-  const script = resolve(process.cwd(), "src/test/personality-writing-race-child.ts");
-  const child = spawn(process.execPath, [runner, "--config", "vitest.config.ts", script, mode], {
+  const child = spawn(process.execPath, [childBundle, mode], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -106,8 +159,9 @@ async function spawnRace(
     });
   });
   // Wait for the child's own signal that it holds the lock, or for its exit; no deadline. Starting
-  // vite-node and transforming the personality graph took over 10 s on a loaded host, which a
-  // fixed 10 s limit here reported as "did not reach <marker>" although nothing had raced.
+  // a child under vite-node, which transformed the personality graph each time, took over 10 s on
+  // a loaded host, which a fixed 10 s limit here reported as "did not reach <marker>" although
+  // nothing had raced.
   await new Promise<void>((resolveMarker, reject) => {
     child.stdout!.on("data", () => {
       if (stdout.includes(marker)) resolveMarker();
@@ -131,6 +185,12 @@ function sendFixture(fixture: Awaited<ReturnType<typeof createPersonalityWriting
 }
 
 describe.sequential("Personality writing winner-order barriers", () => {
+  beforeAll(bundleRaceChild, HANG_BACKSTOP_MS);
+
+  afterAll(() => {
+    if (childBundleDir) rmSync(childBundleDir, { recursive: true, force: true });
+  });
+
   beforeEach(() => {
     resetCoreTables();
     resetPersonalityStore();

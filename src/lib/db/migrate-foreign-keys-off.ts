@@ -25,30 +25,39 @@ export function migrateWithForeignKeysOff(sqlite: Database.Database, migrationsF
     throw new Error("migrateWithForeignKeysOff: could not turn foreign keys off before migrating");
   }
   try {
-    applyPendingMigrations(sqlite, migrationsFolder);
+    const migrations = readMigrationFiles({ migrationsFolder });
+    const hasJournal = sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(MIGRATIONS_TABLE);
+    if (hasJournal && pendingMigrations(sqlite, migrations).length === 0) return;
+    // Another connection may finish the upgrade before this one gets the writer lock.
+    sqlite.transaction(() => applyPendingMigrations(sqlite, migrationsFolder, migrations)).immediate();
   } finally {
     sqlite.pragma("foreign_keys = ON");
   }
 }
 
+type Migrations = ReturnType<typeof readMigrationFiles>;
+
+function pendingMigrations(sqlite: Database.Database, migrations: Migrations) {
+  const last = sqlite
+    .prepare(`SELECT id, hash, created_at FROM "${MIGRATIONS_TABLE}" ORDER BY created_at DESC LIMIT 1`)
+    .get() as { created_at: number | string } | undefined;
+  return migrations.filter((migration) => !last || Number(last.created_at) < migration.folderMillis);
+}
+
 /**
  * drizzle's migrator for better-sqlite3 (`SQLiteSyncDialect.migrate`, drizzle-orm 0.45.1) with a
- * check between each migration's statements and its `__drizzle_migrations` row. It reads the
- * folder with drizzle's own `readMigrationFiles` and keeps drizzle's bookkeeping exactly: the same
+ * check between each migration's statements and its `__drizzle_migrations` row. The caller loads the
+ * migrations with drizzle's `readMigrationFiles`. This function keeps the same bookkeeping: the same
  * table, the same "newer than the last created_at" rule, the same row per migration
  * (migrate-foreign-keys-off.test.ts compares the two). The check needs queries between
  * migrations, inside the transaction, which drizzle's migrator gives no hook for.
  */
-function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: string): void {
-  const migrations = readMigrationFiles({ migrationsFolder });
+function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: string, migrations: Migrations): void {
   // Byte for byte drizzle's statement: SQLite keeps a table's CREATE text in sqlite_master.
   sqlite.exec(
     `\n\t\t\tCREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (\n\t\t\t\tid SERIAL PRIMARY KEY,\n\t\t\t\thash text NOT NULL,\n\t\t\t\tcreated_at numeric\n\t\t\t)\n\t\t`,
   );
-  const last = sqlite
-    .prepare(`SELECT id, hash, created_at FROM "${MIGRATIONS_TABLE}" ORDER BY created_at DESC LIMIT 1`)
-    .get() as { created_at: number | string } | undefined;
-  const pending = migrations.filter((migration) => !last || Number(last.created_at) < migration.folderMillis);
+  const pending = pendingMigrations(sqlite, migrations);
   if (pending.length === 0) return;
 
   const journal = JSON.parse(readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8")) as {
@@ -57,20 +66,18 @@ function applyPendingMigrations(sqlite: Database.Database, migrationsFolder: str
   const tagOf = new Map(journal.entries.map((entry) => [entry.when, entry.tag]));
   const record = sqlite.prepare(`INSERT INTO "${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES (?, ?)`);
 
-  sqlite.transaction(() => {
-    const before = danglingReferences(sqlite);
-    for (const migration of pending) {
-      for (const statement of migration.sql) sqlite.prepare(statement).run();
-      const added = addedReferences(before, danglingReferences(sqlite));
-      if (added) {
-        const tag = tagOf.get(migration.folderMillis) ?? `created_at ${migration.folderMillis}`;
-        throw new Error(
-          `Migration ${tag} left foreign keys pointing at missing rows: ${added}. Every pending migration was rolled back.`,
-        );
-      }
-      record.run(migration.hash, migration.folderMillis);
+  const before = danglingReferences(sqlite);
+  for (const migration of pending) {
+    for (const statement of migration.sql) sqlite.prepare(statement).run();
+    const added = addedReferences(before, danglingReferences(sqlite));
+    if (added) {
+      const tag = tagOf.get(migration.folderMillis) ?? `created_at ${migration.folderMillis}`;
+      throw new Error(
+        `Migration ${tag} left foreign keys pointing at missing rows: ${added}. Every pending migration was rolled back.`,
+      );
     }
-  })();
+    record.run(migration.hash, migration.folderMillis);
+  }
 }
 
 type Violation = { table: string; rowid: number | null; parent: string; fkid: number };

@@ -8,6 +8,7 @@ import { ensureChannelBackfillBeforeDrop } from "@/lib/db/migrate-channel-pre-dr
 import { ensureMediaAttachmentBackfillBeforeDrop } from "@/lib/db/migrate-media-pre-drop";
 import { ensureAvatarBackfillBeforeDrop } from "@/lib/db/migrate-avatar-pre-drop";
 import { migrateWithForeignKeysOff } from "@/lib/db/migrate-foreign-keys-off";
+import { withMigrationBackup } from "@/lib/db/migration-backup";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -19,11 +20,6 @@ export function runMigrations(dataDir?: string) {
   }
 
   const dbPath = join(dir, "data.db");
-  ensureEmploymentBackfillBeforeCompanyDrop(dbPath);
-  ensureChannelBackfillBeforeDrop(dbPath);
-  ensureMediaAttachmentBackfillBeforeDrop(dbPath);
-  ensureAvatarBackfillBeforeDrop(dbPath);
-
   const sqlite = new Database(dbPath);
   try {
     sqlite.pragma("journal_mode = WAL");
@@ -34,7 +30,13 @@ export function runMigrations(dataDir?: string) {
       join(__dirname, "migrations");
     if (existsSync(migrationsDir)) {
       // Foreign keys off while migrating, so a table rebuild can't cascade-delete child rows.
-      migrateWithForeignKeysOff(sqlite, migrationsDir);
+      withMigrationBackup(sqlite, migrationsDir, () => {
+        ensureEmploymentBackfillBeforeCompanyDrop(dbPath);
+        ensureChannelBackfillBeforeDrop(dbPath);
+        ensureMediaAttachmentBackfillBeforeDrop(dbPath);
+        ensureAvatarBackfillBeforeDrop(dbPath);
+        migrateWithForeignKeysOff(sqlite, migrationsDir);
+      });
     }
   } finally {
     sqlite.close();

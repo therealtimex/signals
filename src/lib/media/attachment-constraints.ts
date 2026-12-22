@@ -54,7 +54,7 @@ function sizeLimitForMime(mimeType: string): number {
   return ATTACHMENT_MIME_LIMITS[category] ?? ATTACHMENT_MIME_LIMITS.application;
 }
 
-function extensionMatchesMime(fileName: string, mimeType: string): boolean {
+export function extensionMatchesMime(fileName: string, mimeType: string): boolean {
   const ext = extname(fileName).toLowerCase();
   const hints = MIME_EXTENSION_HINTS[mimeType];
   if (!hints || hints.length === 0) return true;

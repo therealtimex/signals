@@ -2,7 +2,9 @@
 
 Signals **does not** publish X content in-process. Compose sends drafts to a **RealTimeX terminal agent** via `POST /api/content/send-to-agent`; the agent runs deterministic publish scripts in the `signals-publish` browser session and reports back through agent-tools.
 
-LinkedIn is best-effort (beta): the agent may use interactive browser automation until a deterministic script ships.
+LinkedIn uses the deterministic `linkedin-publish.cjs` script in beta. Signals does not collect LinkedIn or Facebook post metrics.
+
+X replies are engagements. The dashboard and `x-reply.cjs` both require explicit approval for the acting profile, source post and exact reply. Signals records the attempt before submission and links a confirmed reply to its content post and outbound engagement. An uncertain result requires reconciliation before another attempt. Assist-only nurture proposals remain export-only.
 
 Facebook publish runs on the same agent lane as X via `facebook-publish.cjs` inside the `signals-publish` skill. Browser connect in Settings still handles session validation and target registration.
 

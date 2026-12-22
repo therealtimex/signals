@@ -41,8 +41,16 @@ const turbopackRoot = resolveTurbopackRoot();
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  images: { unoptimized: true },
+  outputFileTracingExcludes: {
+    "/*": ["node_modules/sharp/**/*", "node_modules/@img/**/*"],
+  },
   serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
   devIndicators: false,
+  // A request src/proxy.ts handles is buffered and cut at this size, 10 MB by default. Under a
+  // SIGNALS_ALLOWED_HOSTS name that includes uploads, which may be a 512 MB video. Refused requests
+  // are buffered up to this size too, as /api/media already does with any upload it parses.
+  experimental: { proxyClientMaxBodySize: "600mb" },
   // Since 16.3, dev resources are refused to origins outside this list
   // (localhost is implicit). Tooling opens Signals at 127.0.0.1, where a refused
   // HMR socket leaves the page reloading itself about once a minute.

@@ -1,3 +1,4 @@
+import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
@@ -32,7 +33,7 @@ import {
 } from "@/lib/identity-handle-validation";
 import { resolvePlatformClaim } from "@/lib/db/identity-claims";
 import { getDashboardMetrics } from "@/lib/db/queries/dashboard";
-import { getWorkflowRun, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { getWorkflowRun, hasOtherNonTerminalWorkflowRunOnThread, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { getTemplate, listTemplates } from "@/lib/db/queries/workflow-templates";
 import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
@@ -82,7 +83,7 @@ import {
   DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
   resolveTemplateRunRoute,
 } from "@/lib/workflows/template-run-route";
-import { isRtxEmbedded } from "@/lib/rtx/env";
+import { isLoopbackRtxApiBase, isRtxEmbedded } from "@/lib/rtx/env";
 import { getOrCreateOrchestratorThread } from "@/lib/rtx/orchestrator-thread";
 import { postOrchestratorDispatchThreadMessage } from "@/lib/rtx/orchestrator-completion-thread";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
@@ -1888,6 +1889,10 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       message: `Workflow launched in RealTimeX thread ${rtxResult.threadSlug}`,
       threadSlug: rtxResult.threadSlug,
       threadPath: rtxResult.threadPath,
+      // #581: RealTimeX could not confirm the handoff; poll the run, do not start it again.
+      ...(rtxResult.dispatchState === "uncertain"
+        ? { dispatchState: rtxResult.dispatchState, dispatchMessage: rtxResult.dispatchMessage }
+        : {}),
     };
   }
 
@@ -2471,18 +2476,22 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       leaseRelease = releaseContactWebResearchTargetFromRunConfig(run.config);
     }
   } else if (isSnowball) {
-    if (snowballBrowserTarget) {
-      try {
-        browserSessionTeardown = snowballBrowserTarget.sessionName === borrowedEventSessionName
-          ? { stopped: [], failed: [] }
-          : await stopRunningRtxBrowserSessions({
-              sessionNames: [snowballBrowserTarget.sessionName],
-            });
-      } finally {
-        leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
-      }
-    } else {
-      browserSessionTeardown = { stopped: [], failed: [] };
+    try {
+      const thread = isLoopbackRtxApiBase() ? readWorkflowRunThread(run.config) : null;
+      // Template threads can be reused. Keep their sessions while another run is active.
+      const sharedThread = thread && hasOtherNonTerminalWorkflowRunOnThread(run.id, thread);
+      const ownedByThread = thread && !sharedThread ? thread : null;
+      const sessionNames = snowballBrowserTarget && snowballBrowserTarget.sessionName !== borrowedEventSessionName
+        ? [snowballBrowserTarget.sessionName] : [];
+      browserSessionTeardown = ownedByThread || sessionNames.length > 0
+        ? await stopRunningRtxBrowserSessions({
+            sessionNames,
+            ...(ownedByThread ? { ownedByThread } : {}),
+            ...(borrowedEventSessionName ? { keepSessionNames: [borrowedEventSessionName] } : {}),
+          })
+        : { stopped: [], failed: [] };
+    } finally {
+      leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
     }
   }
 

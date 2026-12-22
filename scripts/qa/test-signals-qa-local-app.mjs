@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import "./test-managed-signals-working-dir.mjs";
+import "./test-managed-signals-protection-platform.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -23,6 +25,7 @@ import {
   isCanonicalWorkingDir,
   legacyQaStatePaths,
   marketplaceDeployRoot,
+  managedProtectionSkipReason,
   parseCliJson,
   qaAppDisplayName,
   qaTemporaryRoot,
@@ -63,6 +66,10 @@ import {
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(dirname(scriptDir));
+const protectionSkipReason = managedProtectionSkipReason(process.platform);
+if (protectionSkipReason) {
+  console.log(`managed Signals restore protection: SKIP (${protectionSkipReason})`);
+}
 
 assert.equal(qaAppDisplayName("#356"), "Signals issue-356 QA");
 assert.equal(qaTemporaryRoot("darwin", "/ignored"), "/private/tmp");
@@ -97,6 +104,39 @@ const cliPayload = parseCliJson(
 );
 assert.equal(appsFromCliPayload(cliPayload)[0].id, "dev-app-id");
 
+// #706: pin the real managed identity independently of the implementation constant.
+const legacyId = "47e45f71-3279-42f5-8e95-731de01b6eae"; // #541 restore fixture only
+const managedId = "b74ecb1d-f174-5832-b8bb-d0fecd88302a";
+const managedRow = {
+  id: managedId,
+  display_name: "Signals",
+  config: {
+    command: "node", args: ["server.js"],
+    working_dir: `/storage/local-apps/${managedId}/current`,
+    env: { SIGNALS_DATA_DIR: "~/.signals" },
+  },
+};
+const managedProblems = (row) => canonicalConfigProblems(row, "/repo/signals", undefined, {
+  marketplaceDeployRoot: "/storage/marketplace-deploy",
+});
+assert.deepEqual(managedProblems(managedRow), []);
+for (const leaf of ["current", "v0.2.38", "v0.2.39-dev.1"]) {
+  assert.deepEqual(managedProblems({ ...managedRow, config: { ...managedRow.config,
+    working_dir: `/storage/local-apps/${managedId}/${leaf}` } }), []);
+}
+for (const working_dir of [
+  `/elsewhere/local-apps/${managedId}/current`,
+  "/storage/local-apps/another-app/current",
+  `/storage/local-apps/${managedId}/current/src`,
+  `/storage/local-apps/${managedId}/vlatest`,
+  "/repo/worktrees/issue-706",
+]) {
+  assert.ok(managedProblems({ ...managedRow, config: { ...managedRow.config, working_dir } }).length);
+}
+assert.ok(managedProblems({ ...managedRow, id: "wrong-id" }).includes("canonical id does not match"));
+assert.ok(managedProblems({ ...managedRow, config: { ...managedRow.config,
+  env: { SIGNALS_DATA_DIR: "/tmp/qa-data" } } }).includes("canonical SIGNALS_DATA_DIR is not ~/.signals"));
+
 const cleanCanonical = {
   id: CANONICAL_SIGNALS_APP_ID,
   display_name: "Signals",
@@ -126,6 +166,15 @@ assert.deepEqual(
     "canonical command or args reference ephemeral QA state",
   ],
 );
+
+assert.deepEqual(managedProblems({ ...managedRow, config: { ...managedRow.config,
+  working_dir: "/repo/worktrees/issue-706" } }), [
+  `canonical working_dir is neither /repo/signals nor a Signals marketplace deploy under /storage/marketplace-deploy nor /storage/local-apps/${managedId}/(current|v<version>)`,
+]);
+const personaHelp = spawnSync("bash", [join(scriptDir, "run-embedded-generate-persona.sh"), "--help"],
+  { encoding: "utf8" });
+assert.equal(personaHelp.status, 0, personaHelp.stderr);
+assert.match(personaHelp.stdout, /RTX_APP_ID\s+Signals Local App UUID \(default: Marketplace-managed canonical Signals app\)/);
 
 // A marketplace install runs the canonical app from <storage>/marketplace-deploy/signals-<version> (#535).
 assert.equal(marketplaceDeployRoot("/storage/realtimex.db"), "/storage/marketplace-deploy");
@@ -470,6 +519,7 @@ try {
 
 const sqliteAvailable = spawnSync("sqlite3", ["-version"], { encoding: "utf8" }).status === 0;
 if (sqliteAvailable) {
+  if (!protectionSkipReason) await import("./test-managed-signals-protection.mjs");
   const recoveryRoot = mkdtempSync(join(tmpdir(), "signals-canonical-recovery-test-"));
   const recoveryUser = "qa-test-user";
   const productionDb = join(
@@ -541,7 +591,7 @@ if (sqliteAvailable) {
     assert.equal(
       execFileSync(
         "sqlite3",
-        [devDb, `SELECT display_name FROM local_apps WHERE id = '${CANONICAL_SIGNALS_APP_ID}';`],
+        [devDb, `SELECT display_name FROM local_apps WHERE id = '${legacyId}';`],
         { encoding: "utf8" },
       ).trim(),
       "Signals",
@@ -558,15 +608,26 @@ if (sqliteAvailable) {
       ],
       { encoding: "utf8", env: explicitAppDbEnv },
     );
-    assert.equal(explicitAppDbResult.status, 0, explicitAppDbResult.stderr);
-    const productionConfig = JSON.parse(
-      execFileSync(
-        "sqlite3",
-        [productionDb, `SELECT config FROM local_apps WHERE id = '${CANONICAL_SIGNALS_APP_ID}';`],
-        { encoding: "utf8" },
-      ).trim(),
-    );
-    assert.equal(productionConfig.env.REALTIMEX_BASE_URL, "http://127.0.0.1:3001/cli");
+    assert.notEqual(explicitAppDbResult.status, 0);
+    assert.match(explicitAppDbResult.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
+    assert.equal(execFileSync("sqlite3", [productionDb,
+      `SELECT display_name FROM local_apps WHERE id = '${managedId}';`], { encoding: "utf8" }).trim(), "Production Sentinel");
+    // Explicit --db retains the successful legacy-only restore path.
+    const explicitDevDbResult = spawnSync(process.execPath,
+      [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", devDb],
+      { encoding: "utf8", env: explicitAppDbEnv });
+    assert.equal(explicitDevDbResult.status, 0, explicitDevDbResult.stderr);
+    const restoredConfig = JSON.parse(execFileSync("sqlite3",
+      [devDb, `SELECT config FROM local_apps WHERE id = '${legacyId}';`],
+      { encoding: "utf8" }).trim());
+    assert.equal(restoredConfig.env.REALTIMEX_BASE_URL, "http://127.0.0.1:3101/cli");
+    // A plugin-owned row is protected even if it happens to carry the legacy id.
+    execFileSync("sqlite3", [devDb, `UPDATE local_apps SET metadata = '{"managed_by":"plugin"}' WHERE id = '${legacyId}';`]);
+    const pluginRestore = spawnSync(process.execPath,
+      [join(scriptDir, "provision-signals-local-app.mjs"), "--restore-canonical", "--db", devDb],
+      { encoding: "utf8", env: recoveryEnv });
+    assert.notEqual(pluginRestore.status, 0);
+    assert.match(pluginRestore.stderr, /Error: Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target\./);
   } finally {
     rmSync(recoveryRoot, { recursive: true, force: true });
   }

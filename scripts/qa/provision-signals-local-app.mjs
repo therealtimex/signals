@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
+ * Restores the legacy hand-deployed row; intended for owner-directed Dev-profile rollback.
+ * --db or RTX_DB_PATH writes to whatever database is given; there is no path guard.
+ * The restore refuses a database containing the managed row, or a legacy row that a plugin manages.
+ * These are its only row-protection guards; both are checked atomically with the write.
  * RESTORE PATH FOR THE #541 SLICE-1 MIGRATION ONLY. It recreates the pre-#541 RealTimeX Dev row
  * "Signals" (47e45f71-…, SIGNALS_DATA_DIR=~/.signals, port 3010, all permissions pre-granted)
  * exactly as it was before migrate-dev-signals-row.mjs replaced it with "Signals Dev · main".
  * That row is the hazard #541 removed, so run this only on the owner's decision to undo the
- * migration, never against the installed app, and never from QA: Signals Dev apps are managed by
+ * migration, and never from normal QA: Signals Dev apps are managed by
  * scripts/qa/qa-local-app.mjs. A follow-up deletes this script once the migration is confirmed.
  *
  * Usage:
@@ -28,7 +32,7 @@ import {
   SIGNALS_NODE_MODULE_ABI,
   SIGNALS_NODE_VERSION_WITH_PREFIX,
 } from "../node-runtime-contract.mjs";
-import { canonicalSignalsRepoRoot } from "./signals-qa-local-app.mjs";
+import { CANONICAL_SIGNALS_APP_ID, LEGACY_SIGNALS_APP_ID, canonicalSignalsRepoRoot } from "./signals-qa-local-app.mjs";
 
 if (!process.argv.includes("--restore-canonical")) {
   console.error("Refusing to update the canonical Signals Local App without --restore-canonical.");
@@ -38,7 +42,7 @@ if (!process.argv.includes("--restore-canonical")) {
   process.exit(2);
 }
 
-const SIGNALS_APP_ID = "47e45f71-3279-42f5-8e95-731de01b6eae";
+const SIGNALS_APP_ID = LEGACY_SIGNALS_APP_ID;
 const SIGNALS_PERMISSIONS = [
   "credentials.list",
   "credentials.use",
@@ -152,7 +156,7 @@ function sqlQuote(value) {
 }
 
 function runSqlite(dbPath, sql) {
-  const result = spawnSync("sqlite3", [dbPath, sql], { encoding: "utf8" });
+  const result = spawnSync("sqlite3", ["-bail", "-cmd", ".timeout 5000", dbPath, sql], { encoding: "utf8" });
   if (result.status !== 0) {
     throw new Error(result.stderr || `sqlite3 failed (${result.status})`);
   }
@@ -224,57 +228,52 @@ const metadata = JSON.stringify({
   },
 });
 
-const existing = runSqlite(
-  dbPath,
-  `SELECT id FROM local_apps WHERE id = ${sqlQuote(SIGNALS_APP_ID)};`
-);
-
-if (existing) {
-  runSqlite(
-    dbPath,
-    `UPDATE local_apps SET
-      display_name = 'Signals',
-      name = 'signals',
-      description = 'Local-first social GTM and relationship knowledge graph',
-      app_type = 'node',
-      config = ${sqlQuote(config)},
-      metadata = ${sqlQuote(metadata)},
-      enabled = 1,
-      status = 'stopped',
-      is_configured = 1,
-      updatedAt = datetime('now')
-    WHERE id = ${sqlQuote(SIGNALS_APP_ID)};`
+// Hold the writer lock while evaluating both protection conditions and writing.
+const restoreAllowed = `
+  NOT EXISTS (SELECT 1 FROM local_apps WHERE id = ${sqlQuote(CANONICAL_SIGNALS_APP_ID)})
+  AND NOT EXISTS (
+    SELECT 1 FROM local_apps
+    WHERE id = ${sqlQuote(SIGNALS_APP_ID)} AND json_extract(metadata, '$.managed_by') = 'plugin'
+  )`;
+const restored = JSON.parse(runSqlite(dbPath, `
+  BEGIN IMMEDIATE;
+  INSERT INTO local_apps (
+    id, display_name, name, description, app_type, config, metadata,
+    enabled, status, is_configured, createdAt, updatedAt
+  )
+  SELECT
+    ${sqlQuote(SIGNALS_APP_ID)}, 'Signals', 'signals',
+    'Local-first social GTM and relationship knowledge graph', 'node',
+    ${sqlQuote(config)}, ${sqlQuote(metadata)}, 1, 'stopped', 1,
+    datetime('now'), datetime('now')
+  WHERE ${restoreAllowed}
+  ON CONFLICT(id) DO UPDATE SET
+    display_name = excluded.display_name,
+    name = excluded.name,
+    description = excluded.description,
+    app_type = excluded.app_type,
+    config = excluded.config,
+    metadata = excluded.metadata,
+    enabled = excluded.enabled,
+    status = excluded.status,
+    is_configured = excluded.is_configured,
+    updatedAt = excluded.updatedAt
+  WHERE ${restoreAllowed};
+  SELECT json_object(
+    'changed', changes(),
+    'id', (SELECT id FROM local_apps WHERE id = ${sqlQuote(SIGNALS_APP_ID)}),
+    'display_name', (SELECT display_name FROM local_apps WHERE id = ${sqlQuote(SIGNALS_APP_ID)})
   );
-  console.log(`Updated Signals Local App ${SIGNALS_APP_ID} in ${dbPath}`);
-} else {
-  runSqlite(
-    dbPath,
-    `INSERT INTO local_apps (
-      id, display_name, name, description, app_type, config, metadata,
-      enabled, status, is_configured, createdAt, updatedAt
-    ) VALUES (
-      ${sqlQuote(SIGNALS_APP_ID)},
-      'Signals',
-      'signals',
-      'Local-first social GTM and relationship knowledge graph',
-      'node',
-      ${sqlQuote(config)},
-      ${sqlQuote(metadata)},
-      1,
-      'stopped',
-      1,
-      datetime('now'),
-      datetime('now')
-    );`
-  );
-  console.log(`Created Signals Local App ${SIGNALS_APP_ID} in ${dbPath}`);
+  COMMIT;
+`));
+if (restored.changed === 0) {
+  throw new Error("Refusing legacy restore in a database containing the managed Signals row or a plugin-managed target.");
 }
-
-const verify = runSqlite(
-  dbPath,
-  `SELECT id, display_name FROM local_apps WHERE id = ${sqlQuote(SIGNALS_APP_ID)};`
-);
-console.log(`Verified row: ${verify}`);
+if (restored.changed !== 1 || restored.id !== SIGNALS_APP_ID || restored.display_name !== "Signals") {
+  throw new Error("The legacy restore transaction did not confirm exactly one restored row.");
+}
+console.log(`Restored Signals Local App ${SIGNALS_APP_ID} in ${dbPath}`);
+console.log(`Verified row: ${restored.id}|${restored.display_name}`);
 console.log("Pre-granted permissions:", SIGNALS_PERMISSIONS.join(", "));
 console.log("");
 console.log("Next: package and upload agent skills to the signals workspace:");

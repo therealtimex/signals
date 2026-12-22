@@ -17,6 +17,21 @@ import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetCoreTables } from "@/test/db";
 import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
 
+// #645: every nurture dispatch checks the signed-in browser session first. These tests are about
+// other parts of the dispatch, so the check passes as if signals-publish were signed in.
+vi.mock("@/lib/workflows/contact-nurture-browser-preflight", () => ({
+  verifyContactNurtureBrowserTarget: async () => ({
+    ok: true,
+    target: {
+      sessionName: "signals-publish",
+      platform: "linkedin",
+      targetId: "target-nurture-signed-in",
+      verifiedHandle: "/in/session-owner",
+      verifiedAt: 1_800_000_000,
+    },
+  }),
+}));
+
 // A private seen post makes the persona local_only (#593 part 2). dispatch_goal_tactic gives that
 // persona to the run's agent prompt only: the task it records, the run rows and its response use
 // the shared persona, or none, because tasks have no scope and show on the contact page.

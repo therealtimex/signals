@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import {
-  buildProfilePipelineFixture,
   seedCachedAvatar,
+  useSharedProfilePipelineFixture,
 } from "@/test/profile-pipeline-fixture";
 import { planProfilePipelineRun } from "@/lib/db/queries/profile-pipeline-backlog";
 import { db } from "@/lib/db/client";
@@ -49,13 +49,15 @@ function createPipelineTemplate(scheduleDrain = true) {
 }
 
 describe("profile pipeline drain", () => {
+  // Built once for the file; each test starts from it and is rolled back afterwards (#684).
+  const shared = useSharedProfilePipelineFixture();
+
   beforeEach(() => {
-    resetCoreTables();
     vi.restoreAllMocks();
   });
 
   it("enqueues a drain job with NULL templateId column (schedule-policy safe)", () => {
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate();
 
     expect(ensureProfilePipelineDrainJob(template.id)).toBe(true);
@@ -72,7 +74,7 @@ describe("profile pipeline drain", () => {
   });
 
   it("does not enqueue duplicate pending jobs for the same template", () => {
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate();
 
     expect(ensureProfilePipelineDrainJob(template.id)).toBe(true);
@@ -81,13 +83,14 @@ describe("profile pipeline drain", () => {
   });
 
   it("does not enqueue when backlog is empty", () => {
+    resetCoreTables();
     const template = createPipelineTemplate();
     expect(ensureProfilePipelineDrainJob(template.id)).toBe(false);
   });
 
   it("does not schedule drain when scheduleDrain is false", async () => {
     const ensureSpy = vi.spyOn(drainModule, "ensureProfilePipelineDrainJob");
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate(true);
     const plan = planProfilePipelineRun({ batchSize: 5 });
     const run = createWorkflowRun({
@@ -119,7 +122,7 @@ describe("profile pipeline drain", () => {
 
   it("enqueues drain when a run clears contacts and backlog remains", async () => {
     const ensureSpy = vi.spyOn(drainModule, "ensureProfilePipelineDrainJob");
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate(true);
     const plan = planProfilePipelineRun({ batchSize: 5 });
 
@@ -188,7 +191,7 @@ describe("profile pipeline drain", () => {
 
   it("does not enqueue drain when cleared is zero (skip-only batch)", async () => {
     const ensureSpy = vi.spyOn(drainModule, "ensureProfilePipelineDrainJob");
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate(true);
     const plan = planProfilePipelineRun({ batchSize: 5 });
 
@@ -249,7 +252,7 @@ describe("profile pipeline drain", () => {
 
   it("MAINTENANCE_HANDLERS entry runs pipeline from payload.templateId", async () => {
     vi.spyOn(await import("@/lib/rtx/env"), "isRtxEmbedded").mockReturnValue(false);
-    buildProfilePipelineFixture();
+    shared.fixture();
     const template = createPipelineTemplate(false);
 
     const jobId = "drain-job-1";
@@ -285,7 +288,7 @@ describe("profile pipeline drain", () => {
     "runUntilCaughtUp respects maxBatches and stops on errors",
     async () => {
       vi.spyOn(await import("@/lib/rtx/env"), "isRtxEmbedded").mockReturnValue(false);
-      buildProfilePipelineFixture();
+      shared.fixture();
       const template = createPipelineTemplate(false);
 
       const report = await runProfilePipelineUntilCaughtUp(template.id, {

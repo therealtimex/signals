@@ -140,6 +140,8 @@ export function resolveComposedRunAuthority(
  * Returns the validated record for a composed artifact and `null` for ordinary writing.
  */
 export function assertWritingIntentAuthority(input: {
+  /** Derived from the persisted launch spine, never the submitted run pointer. */
+  standaloneReplySourceId?: string | null;
   /** Server-stamped scope on the variant's launch; `null` for an ordinary writing launch. */
   composition: LaunchComposition | null;
   intent: unknown;
@@ -158,6 +160,7 @@ export function assertWritingIntentAuthority(input: {
         "This launch was not created under a composed dispatch, so it cannot carry a writing intent",
       );
     }
+    if (input.surface === "x/reply" && input.targetId && input.standaloneReplySourceId) return null;
     if (isAssistOnlySurface(input.surface)) {
       return fail(
         "composed_scope_required",

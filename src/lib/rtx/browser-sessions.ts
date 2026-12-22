@@ -50,6 +50,17 @@ export type RtxBrowserSessionEntry = {
     remoteDebugPort?: number;
     port?: number;
   };
+  /**
+   * Who created the session, stamped once by RealTimeX at creation (host 1.2.67-dev and later,
+   * realtimex-ai-app ADR-2530-2). `kind: "agent"` carries the creating terminal agent's workspace
+   * and thread. Older hosts and pre-owner records send none, or `kind: "unknown"`.
+   */
+  owner?: {
+    kind?: string;
+    workspaceSlug?: string | null;
+    threadSlug?: string | null;
+    live?: string;
+  } | null;
 };
 
 function buildAppHeaders(appId: string): HeadersInit {

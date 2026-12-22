@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   enqueueSnowballCalendarSeeds,
   formatSnowballCalendarTitle,
+  snowballDispatchPrompt,
 } from "@/lib/rtx/enqueue-snowball-calendar-seeds";
 import { resetCoreTables } from "@/test/db";
 import { connectCalendarTasks } from "@/lib/rtx/calendar-connection";
@@ -61,6 +62,26 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(db.select().from(snowballCalendarSubmissions).get()?.requestKey).toBe(original?.requestKey);
   });
 
+  it("resends the exact stored body and key after its due time", async () => {
+    const now = 1_700_000_000_400;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const fetchImpl = vi.fn().mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ eventUuid: "evt-retry", admissionState: "pending_review" })));
+    const config = readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig());
+    const env = { REALTIMEX_CALENDAR_SUBMISSION_TOKEN: "test-private-launch-token", REALTIMEX_CALENDAR_SUBMISSION_BASE_URL: "http://127.0.0.1:3101" };
+    const seeds = [{ url: "https://x.com/acme/status/123", platform: "x" }];
+    await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl);
+    const original = db.select().from(snowballCalendarSubmissions).get()!;
+    const body = JSON.parse(original.intentJson);
+    clock.mockReturnValue(Math.max(now + 21 * 60_000, Date.parse(body.dueAt) + 60_000));
+    const result = await enqueueSnowballCalendarSeeds(seeds, config, env, fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0][1].body).toBe(original.intentJson);
+    expect(fetchImpl.mock.calls[1][1].body).toBe(original.intentJson);
+    expect(result.success && result.queued[0]).toMatchObject({ submissionRequestKey: original.requestKey, scheduledAt: body.dueAt });
+    expect(db.select().from(snowballCalendarSubmissions).all()).toHaveLength(1);
+  });
+
   it("posts calendar events with snowball metadata", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
@@ -105,6 +126,20 @@ describe("enqueueSnowballCalendarSeeds", () => {
       admissionState: "pending_review",
       submissionRequestKey: body.requestKey,
     });
+  });
+
+  // #679: "report completed ... with the workflowRunId" made the dispatcher pass
+  // Signals' run id as `--run`, which realtimex-task rejects locally
+  // (RUN_ID_INVALID, not_sent). A Calendar context has no RealTimeX run id, and
+  // RealTimeX binds the run itself when `--run` is omitted.
+  it("tells the dispatcher to report with the webhook_auth commands and no --run", () => {
+    const prompt = snowballDispatchPrompt("http://127.0.0.1:3010");
+    expect(prompt).not.toContain("with the workflowRunId");
+    expect(prompt).toContain("dispatchState=accepted");
+    expect(prompt).toContain("run the complete command exactly as webhook_auth gives it");
+    expect(prompt).toContain("For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message.");
+    expect(prompt).toContain("Do not add --run");
+    expect(prompt).toContain("For dispatchState=uncertain keep the task unresolved and reconcile the same request.");
   });
 
   it("canonicalizes source URLs before they enter queue metadata or descriptions", async () => {
@@ -547,7 +582,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(starts[2]).toBe(starts[1] + minGapMs);
   });
 
-  it("starts immediately when the previous run's last seed is already past the min gap", async () => {
+  it("keeps the minimum future margin when the previous run's last seed is stale", async () => {
     const now = 1_700_000_000_000;
     vi.spyOn(Date, "now").mockReturnValue(now);
     vi.spyOn(Math, "random").mockReturnValue(0);
@@ -590,7 +625,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
 
     const [, init] = secondRunFetch.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.dueAt).getTime()).toBe(twentyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(twentyMinutesLater + 10 * 60_000);
   });
 
   it("does not let deduped seeds consume queue delay slots", async () => {
@@ -637,7 +672,7 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(secondRun).toHaveBeenCalledTimes(1);
     const [, init] = secondRun.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(String(init?.body));
-    expect(new Date(body.dueAt).getTime()).toBe(eightyMinutesLater);
+    expect(new Date(body.dueAt).getTime()).toBe(eightyMinutesLater + 10 * 60_000);
   });
 
   it("reserves distinct schedule slots for overlapping enqueue batches", async () => {

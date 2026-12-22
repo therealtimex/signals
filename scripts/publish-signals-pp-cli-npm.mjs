@@ -19,6 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist", "npm");
 const ORDER_PATH = path.join(OUT_ROOT, "publish-order.json");
+const NPM_RELEASE_PATH = path.join(ROOT, "src", "lib", "signals-pp-cli", "npm-release.json");
 
 export function publishedVersionExists(packageName, version, runner = spawnSync) {
   const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -55,7 +56,38 @@ function packageDir(packageName) {
   return path.join(OUT_ROOT, packageName);
 }
 
-function main() {
+/**
+ * While a version is pinned, agents install that one, so a release must not go out unless npm can
+ * still serve all of it: npm removed one platform package of 0.2.39, which left only its launcher.
+ */
+export async function assertPinnedVersionAvailable(version, fetchImpl = fetch) {
+  const manifest = async (packageName) => {
+    const url = `https://registry.npmjs.org/${packageName}/${version}`;
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) {
+      throw new Error(`Pinned ${packageName}@${version} is not available on npm (HTTP ${response.status})`);
+    }
+    return response.json();
+  };
+  const launcher = await manifest("@realtimex/signals-pp-cli");
+  const platforms = Object.keys(launcher.optionalDependencies ?? {});
+  if (platforms.length === 0) {
+    throw new Error(`Pinned @realtimex/signals-pp-cli@${version} names no platform packages`);
+  }
+  for (const packageName of platforms) await manifest(packageName);
+  return platforms;
+}
+
+async function main() {
+  const { pinnedVersion } = JSON.parse(fs.readFileSync(NPM_RELEASE_PATH, "utf8"));
+  if (pinnedVersion) {
+    const platforms = await assertPinnedVersionAvailable(pinnedVersion);
+    console.log(
+      `[signals-pp-cli npm] publishing is on hold: agents keep using ${pinnedVersion}, ` +
+        `available on npm for ${platforms.length} platforms`,
+    );
+    return;
+  }
   if (!fs.existsSync(ORDER_PATH)) {
     throw new Error("Missing dist/npm/publish-order.json — run: npm run package:signals-pp-cli-npm");
   }
@@ -82,5 +114,5 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main();
+  await main();
 }

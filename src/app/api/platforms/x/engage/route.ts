@@ -1,3 +1,6 @@
+import { AgentToolError } from "@/lib/agent-tools/types";
+import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
+import { beginXReply, confirmXReply, markDashboardReplyRejected, replyRequestSchema } from "@/lib/platforms/x/replies";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getPlatformAccountByPlatform } from "@/lib/db/queries/platform-accounts";
@@ -12,6 +15,7 @@ import {
   replyToTweet,
   RateLimitError,
   TierRestrictedError,
+  XApiRequestError,
 } from "@/lib/platforms/x/client";
 import {
   assertExternalEffectAllowed,
@@ -22,8 +26,7 @@ import {
 const engageSchema = z.object({
   action: z.enum(["like", "unlike", "retweet", "unretweet", "reply"]),
   tweetId: z.string().min(1),
-  contentPostId: z.string().optional(),
-  text: z.string().optional(),
+  contentPostId: z.string().nullish(),
 });
 
 /**
@@ -47,10 +50,20 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { action, tweetId, contentPostId, text } = engageSchema.parse(body);
+    const { action, tweetId, contentPostId } = engageSchema.parse(body);
 
-    if (action === "reply" && !text) {
-      return NextResponse.json({ error: "Reply text is required" }, { status: 400 });
+    if (action === "reply") {
+      const input = replyRequestSchema.parse(body);
+      const { contentItemId, attemptId } = await beginXReply(input, { accountId: account.id });
+      const result = await replyToTweet(account.id, tweetId, input.text).catch((error: unknown) => {
+        if (error instanceof RateLimitError || error instanceof TierRestrictedError ||
+            (error instanceof XApiRequestError && error.status >= 400 && error.status < 500 && error.status !== 408)) {
+          markDashboardReplyRejected(contentItemId);
+        }
+        throw error;
+      });
+      confirmXReply(contentItemId, result.id, attemptId, false);
+      return NextResponse.json({ success: true, action, result, contentItemId });
     }
 
     // Get the authenticated user's platform ID (needed for like/retweet endpoints)
@@ -71,9 +84,6 @@ export async function POST(req: NextRequest) {
       case "unretweet":
         result = await unretweet(account.id, me.id, tweetId);
         break;
-      case "reply":
-        result = await replyToTweet(account.id, tweetId, text!);
-        break;
     }
 
     // Record the engagement in the database
@@ -82,7 +92,6 @@ export async function POST(req: NextRequest) {
       unlike: "like",
       retweet: "retweet",
       unretweet: "retweet",
-      reply: "reply",
     } as const;
 
     const targetContactId = contentPostId
@@ -94,7 +103,7 @@ export async function POST(req: NextRequest) {
       platformAccountId: account.id,
       engagementType: engagementTypeMap[action],
       direction: "outbound",
-      content: action === "reply" ? text ?? null : null,
+      content: null,
       templateId: null,
       workflowRunId: null,
       contentPostId: contentPostId ?? null,
@@ -110,6 +119,9 @@ export async function POST(req: NextRequest) {
     if (error instanceof ExternalEffectDeniedError) {
       return externalEffectDeniedResponse(error);
     }
+    if (error instanceof AgentToolError) {
+      return NextResponse.json({ error: error.message }, { status: agentToolErrorStatus(error.code) });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.errors }, { status: 400 });
     }
@@ -124,6 +136,9 @@ export async function POST(req: NextRequest) {
         { error: "This action requires a higher X API tier.", code: "TIER_RESTRICTED" },
         { status: 403 }
       );
+    }
+    if (error instanceof XApiRequestError && error.status >= 400 && error.status < 500) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
     const message = error instanceof Error ? error.message : "Engagement action failed";
     return NextResponse.json({ error: message }, { status: 500 });

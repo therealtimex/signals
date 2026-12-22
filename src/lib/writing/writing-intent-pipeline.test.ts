@@ -11,8 +11,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { POST as browserReply } from "@/app/api/platforms/x/replies/route";
+import * as replies from "@/lib/platforms/x/replies";
 import { db } from "@/lib/db/client";
+import { getEngagementByPlatformId } from "@/lib/db/queries/engagements";
 import { getContentItem } from "@/lib/db/queries/content";
 import {
   ensureBrowserConnection,
@@ -20,8 +24,9 @@ import {
 } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
-import { contentItems, launches, variants, workflowRuns } from "@/lib/db/schema";
+import { contentItems, contentPosts, platformTargets, launches, variants, workflowRuns } from "@/lib/db/schema";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
+import { setTargetRepresentation } from "@/lib/personality/use-cases";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
@@ -50,6 +55,7 @@ import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { observeObjectiveSources, observeObjectiveSourcesForRun } from "@/lib/writing/objective-sources";
 import { COMMERCIAL_BRIEF, PRODUCTS_FIXTURE, bigProductsFixture } from "@/test/account-objective-fixture";
 
+const { beginXReply, confirmXReply, rejectBrowserReply } = replies;
 let storageDir = "";
 
 /** Embedded-host env; without it `sendContentToAgent` short-circuits before the capability gate. */
@@ -74,14 +80,15 @@ let actingTargetId = "";
  */
 async function composedLaunch(
   dispatch: ComposedDispatch,
-  surfaces: readonly ("x/reply" | "x/direct_message")[] = ["x/reply"],
+  surfaces: readonly ("x/reply" | "x/direct_message" | "linkedin/direct_message")[] = ["x/reply"],
+  targetId: string = actingTargetId,
 ): Promise<string> {
   const created = await invokeAgentTool("upsert_launch", {
     ...personalityLaunchPayload({
       name: `Nurture proposals ${dispatch.run.id}`,
-      targetId: actingTargetId,
+      targetId,
       workflowRunId: dispatch.run.id,
-      surfaces: surfaces.map((surface) => ({ platform: "x", surface, targetId: actingTargetId })),
+      surfaces: surfaces.map((surface) => ({ platform: surface.split("/")[0], surface, targetId })),
     }),
     writingScopeToken: dispatch.token,
   }) as { id: string };
@@ -153,14 +160,15 @@ function intentFor(
   dispatch: ComposedDispatch,
   overrides: {
     contactId?: string;
-    relationshipGoal?: "follow_back" | "partnership";
+    relationshipGoal?: "follow_back" | "partnership" | "connect" | "warm_conversation";
     workflowRunId?: string;
     templateId?: string;
-    surface?: "x/reply" | "x/direct_message";
+    surface?: "x/reply" | "x/direct_message" | "linkedin/direct_message";
     targetId?: string | null;
   } = {},
 ): Record<string, unknown> {
   const contactId = overrides.contactId ?? "contact_recipient";
+  const platform = (overrides.surface ?? "x/reply").split("/")[0] as "x" | "linkedin";
   return toWritingIntentRecord({
     ...buildWritingIntentDraft({
       intentId: "wint_nurture1",
@@ -170,14 +178,14 @@ function intentFor(
         templateId: overrides.templateId ?? dispatch.template.id,
         templateName: "Contact Relationship Nurture",
       },
-      recipient: { kind: "contact", contactId, platform: "x" },
+      recipient: { kind: "contact", contactId, platform },
       goal: {
         relationshipGoal: overrides.relationshipGoal ?? "follow_back",
         writingGoal: "follows",
       },
       // The intent's acting target must equal the variant's; a mismatch is rejected.
       target: {
-        platform: "x",
+        platform,
         targetId: "targetId" in overrides ? overrides.targetId! : actingTargetId,
       },
       surface: overrides.surface ?? "x/reply",
@@ -195,7 +203,7 @@ function propose(
     intent?: Record<string, unknown>;
     id?: string;
     targetId?: string | null;
-    surface?: "x/reply" | "x/post";
+    surface?: "x/reply" | "x/post" | "x/direct_message" | "linkedin/direct_message";
     body?: string;
   },
 ) {
@@ -569,6 +577,85 @@ describe("assist-only writing intent authority", () => {
     expect(db.select().from(contentItems).all().some((item) => item.contentType === "reply")).toBe(false);
   });
 
+  it("permits a standalone audited X reply only against its approved source", async () => {
+    const fixture = await newFixture();
+    const workflowRunId = plainRun().id;
+    const targetId = fixture.target.id;
+    const payload = personalityLaunchPayload({
+      name: "Reply to one post", targetId, workflowRunId,
+      surfaces: [{ platform: "x", surface: "x/reply", targetId }],
+    });
+    const source = {
+      id: "src_personality1", kind: "url", url: "https://x.com/author/status/123",
+      retrievedAt: 1, sha256: "a".repeat(64), sensitivity: { level: "public", reason: "public_default" },
+    };
+    const launch = await invokeAgentTool("upsert_launch", {
+      ...payload, metadata: { writing: {
+        ...payload.metadata.writing, sources: [source],
+        spine: { ...payload.metadata.writing.spine, sources: [source] },
+      } },
+    }) as { id: string };
+    const text = "A specific answer";
+    const proposal = await propose(fixture, { launchId: launch.id, workflowRunId, body: text });
+    const { contentItemId } = await approve(fixture, proposal.id);
+    const input = {
+      action: "begin", contentItemId, targetId, tweetId: "123", text,
+      sourcePostUrl: source.url, browserHandle: "@personality",
+      approval: { by: "user", at: 12, text, targetId, tweetId: "123",
+        evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    };
+    // Use the real route and approval logic with the fixture's isolated Personality workspace.
+    const begin = replies.beginXReply;
+    const injectWorkspace = vi.spyOn(replies, "beginXReply").mockImplementation(
+      (request, sender) => begin(request, sender, fixture.dependencies),
+    );
+    const send = (change: object = {}) => browserReply(new NextRequest("http://localhost/api/platforms/x/replies", {
+      method: "POST", headers: { host: "localhost" }, body: JSON.stringify({ ...input, ...change }),
+    }));
+    const refusal = async (change: object, reason: string) => {
+      const response = await send(change);
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toContain(reason);
+    };
+    let attemptId: string;
+    try {
+      expect(() => confirmXReply(contentItemId, "456", "missing", true)).toThrow("No X reply reservation");
+      await refusal({ tweetId: "999", sourcePostUrl: "https://x.com/author/status/999",
+        approval: { ...input.approval, tweetId: "999" } }, "matching source post");
+      await refusal({ text: "changed" }, "Approval does not match");
+      await refusal({ targetId: "other" }, "Approval does not match");
+      await refusal({ browserHandle: "@other" }, "acting profile mismatch");
+      await refusal({ workflowRunId: "missing" }, "Workflow or confirmation thread mismatch");
+      db.update(platformTargets).set({ status: "forgotten" }).where(eq(platformTargets.id, targetId)).run();
+      await refusal({}, "Reply Personality is stale");
+      db.update(platformTargets).set({ status: "active" }).where(eq(platformTargets.id, targetId)).run();
+      const accepted = await send();
+      expect(accepted.status).toBe(200);
+      const first = await accepted.json();
+      expect(first.contentItemId).toBe(contentItemId);
+      rejectBrowserReply(contentItemId, first.attemptId);
+      expect(getContentItem(contentItemId)?.status).toBe("approved");
+      const retry = await send();
+      expect(retry.status).toBe(200);
+      attemptId = (await retry.json()).attemptId;
+      expect(attemptId).not.toBe(first.attemptId);
+      expect(() => rejectBrowserReply(contentItemId, first.attemptId)).toThrow("No matching pending");
+      expect(() => confirmXReply(contentItemId, "456", first.attemptId, true)).toThrow("pending reply");
+      expect((await send()).status).toBe(409);
+    } finally {
+      injectWorkspace.mockRestore();
+    }
+    expect(getEngagementByPlatformId("456")).toBeUndefined();
+    expect(() => confirmXReply(contentItemId, "123", attemptId, true)).toThrow("distinct confirmed post ID");
+    const engagementId = confirmXReply(contentItemId, "456", attemptId, true);
+    expect(() => confirmXReply(contentItemId, "456", attemptId, true)).toThrow("pending reply");
+    expect(getEngagementByPlatformId("456")).toMatchObject({
+      id: engagementId, platformEngagementId: "456", direction: "outbound", source: "agent", content: text,
+    });
+    expect(db.select().from(contentPosts).get()).toMatchObject({ contentItemId, targetId, platformPostId: "456" });
+    expect(getContentItem(contentItemId)?.status).toBe("published");
+  });
+
   it("materializes an explicitly approved proposal as a reply that carries its intent", async () => {
     const fixture = await newFixture();
     const dispatch = composedRun();
@@ -592,6 +679,11 @@ describe("assist-only writing intent authority", () => {
       recipient: { contactId: "contact_recipient" },
       goal: { id: "follow_back" },
     });
+    await expect(beginXReply({
+      contentItemId: item.id, targetId: fixture.target.id, tweetId: "123", text: item.body!,
+      approval: { by: "user", at: 12, text: item.body!, targetId: fixture.target.id, tweetId: "123",
+        evidence: { kind: "thread_message", workspaceSlug: "signals", threadSlug: "test" } },
+    }, { browserHandle: "@personality" }, fixture.dependencies)).rejects.toThrow(/Expected a standalone/);
     expect(stored.intent.bindingId).toBeUndefined();
     expect(stored.personality.bindingId).toBe(fixture.binding.id);
   });
@@ -1232,5 +1324,143 @@ describe("objective sources that change after launch (#549, ADR-549-24)", () => 
     const state = JSON.parse(db.select().from(launches).where(eq(launches.id, launchId)).get()!.metadata ?? "{}").writing.objectiveState;
     expect(state.observedSourceHash).not.toBe("forged");
     expect(state.observedSourceHash).toBe(launchCompositionOf(launchId)!.objective && (launchCompositionOf(launchId)!.objective as AccountObjective).sourceHash);
+  });
+});
+
+describe("a LinkedIn connection request with no note (#644)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    resetPersonalityStore();
+    storageDir = mkdtempSync(join(tmpdir(), "signals-writing-intent-"));
+    env.STORAGE_DIR = storageDir;
+    actingTargetId = "";
+  });
+
+  afterEach(() => {
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  /** An active LinkedIn profile represented by the fixture's Personality, like a real acting target. */
+  async function linkedInTarget(fixture: Fixture): Promise<string> {
+    const target = registerPlatformTarget({
+      connectionId: fixture.connection.id,
+      platform: "linkedin",
+      kind: "profile",
+      name: "Personality LinkedIn",
+      handle: "personality-linkedin",
+      capabilities: [],
+      source: "test",
+    });
+    await setTargetRepresentation({
+      targetId: target.id,
+      bindingId: fixture.binding.id,
+      represents: { kind: "self", contactId: fixture.self.id },
+      evidence: { kind: "ui", route: "/settings/personality" },
+    }, fixture.dependencies);
+    return target.id;
+  }
+
+  /** A composed proposal whose audit records what the skill records for it: an empty note cites no claim. */
+  function proposeNote(fixture: Fixture, options: {
+    dispatch: ComposedDispatch;
+    launchId: string;
+    targetId: string;
+    surface: "x/direct_message" | "linkedin/direct_message";
+    relationshipGoal: "connect" | "warm_conversation";
+    body: string;
+  }) {
+    const payload = personalityVariantPayload({
+      launchId: options.launchId,
+      bindingId: fixture.binding.id,
+      targetId: options.targetId,
+      surface: options.surface,
+      body: options.body,
+      voiceProfile: fixture.voiceProfile,
+      workflowRunId: options.dispatch.run.id,
+      intent: intentFor(options.dispatch, {
+        surface: options.surface,
+        relationshipGoal: options.relationshipGoal,
+        targetId: options.targetId,
+      }),
+    });
+    if (!options.body.trim()) {
+      payload.metadata.writing.claimMap = [];
+      payload.metadata.writing.audit.claims = { total: 0, preserved: 0, altered: [], missing: [], invented: [], privateIncluded: [] };
+    }
+    return upsertVariantUseCase(payload, fixture.dependencies);
+  }
+
+  it("proposes, audits, approves and materializes the empty note as one exact empty unit", async () => {
+    const fixture = await newFixture();
+    const targetId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
+    const proposal = await proposeNote(fixture, {
+      dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "",
+    });
+
+    const writing = writingOf(proposal.id) as ReturnType<typeof writingOf> & {
+      units: { texts: string[] };
+      audit: { verdict: string; claims: { total: number } };
+    };
+    expect(writing.units.texts).toEqual([""]);
+    expect(writing.audit).toMatchObject({ verdict: "pass", claims: { total: 0 } });
+    expect(writing.approval).toMatchObject({ state: "pending", policy: "explicit" });
+
+    const card = listWorkflowRunProposals(dispatch.run.id).proposals.find((entry) => entry.variantId === proposal.id);
+    expect(card).toMatchObject({
+      valid: true,
+      surface: "linkedin/direct_message",
+      goal: { relationshipGoal: "connect" },
+      body: "",
+      approval: { state: "pending" },
+    });
+
+    const materialized = await approve(fixture, proposal.id);
+    const item = getContentItem(materialized.contentItemId)!;
+    expect(item).toMatchObject({ contentType: "dm", status: "approved", body: "" });
+    expect(materialized.nextAction).toBe("export");
+    expect(JSON.parse(item.platformData ?? "{}").writing).toMatchObject({
+      units: { texts: [""] },
+      intent: { goal: { id: "connect" } },
+    });
+  });
+
+  it("keeps a non-empty connection note to today's rules", async () => {
+    const fixture = await newFixture();
+    const targetId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
+    const proposal = await proposeNote(fixture, {
+      dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal: "connect",
+      body: "Personality-bound publish proof.",
+    });
+    expect(writingOf(proposal.id)).toMatchObject({ approval: { state: "pending" } });
+  });
+
+  it("stores blank writing units verbatim for existing API callers", async () => {
+    const fixture = await newFixture();
+    const linkedInId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const linkedInLaunch = await composedLaunch(dispatch, ["linkedin/direct_message"], linkedInId);
+    const xLaunch = await composedLaunch(dispatch, ["x/direct_message"]);
+
+    function expectStored(id: string, body: string) {
+      expect(db.select({ body: variants.body }).from(variants).where(eq(variants.id, id)).get()).toEqual({ body });
+      expect(writingOf(id)).toMatchObject({ units: { count: 1, texts: [body], chars: [body.length] } });
+    }
+
+    for (const options of [
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "connect", body: "  " },
+      { launchId: linkedInLaunch, targetId: linkedInId, surface: "linkedin/direct_message", relationshipGoal: "warm_conversation", body: "" },
+      { launchId: xLaunch, targetId: actingTargetId, surface: "x/direct_message", relationshipGoal: "connect", body: "" },
+    ] as const) {
+      const proposal = await proposeNote(fixture, { dispatch, ...options });
+      expectStored(proposal.id, options.body);
+    }
+    for (const body of ["", "\n\t "]) {
+      const proposal = await propose(fixture, { workflowRunId: plainRun().id, surface: "x/post", body });
+      expectStored(proposal.id, body);
+    }
   });
 });

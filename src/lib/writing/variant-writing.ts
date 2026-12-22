@@ -9,6 +9,7 @@ import { deriveAuditVerdict, deriveRiskTier, validateAuditFindingSemantics } fro
 import { getSurfaceCapabilities, isAssistOnlySurface } from "@/lib/writing/capabilities";
 import { isAssistOnlyIntent } from "@/lib/writing/writing-intent";
 import { assertWritingIntentAuthority } from "@/lib/writing/writing-intent-authority";
+import { xReplySourceId } from "@/lib/writing/x-reply-source";
 import {
   type ApprovalState,
   type LaunchWriting,
@@ -291,6 +292,7 @@ export function persistWritingVariant(
   // it rather than trusted to select it.
   const launchComposition = launchResult.data.composition ?? null;
   assertWritingIntentAuthority({
+    standaloneReplySourceId: xReplySourceId(launchResult.data.spine?.sources ?? []),
     composition: launchComposition,
     intent: authoritativeWriting.intent,
     surface: authoritativeWriting.surface,

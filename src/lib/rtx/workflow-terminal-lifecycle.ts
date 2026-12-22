@@ -69,6 +69,24 @@ export function parseWorkflowRunConfig(value: unknown): Record<string, unknown> 
     : {};
 }
 
+/** Dispatch routing wins over legacy top-level routing for the run thread. */
+export function readWorkflowRunThread(configValue: unknown): {
+  workspaceSlug: string;
+  threadSlug: string;
+} | null {
+  const config = parseWorkflowRunConfig(configValue);
+  const lifecycle = readWorkflowTerminalLifecycle(configValue);
+  const workspaceSlug = (
+    lifecycle?.dispatch.routing.workspaceSlug ||
+    (typeof config.rtxWorkspaceSlug === "string" ? config.rtxWorkspaceSlug : "")
+  ).trim();
+  const threadSlug = (
+    lifecycle?.dispatch.routing.threadSlug ||
+    (typeof config.rtxThreadSlug === "string" ? config.rtxThreadSlug : "")
+  ).trim();
+  return workspaceSlug && threadSlug ? { workspaceSlug, threadSlug } : null;
+}
+
 export function readWorkflowTerminalLifecycle(
   config: unknown,
   key: WorkflowTerminalLifecycleConfigKey = RTX_TERMINAL_LIFECYCLE_CONFIG_KEY,

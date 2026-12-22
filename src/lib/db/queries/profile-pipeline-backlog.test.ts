@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
@@ -16,13 +16,13 @@ import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 import {
-  buildProfilePipelineFixture,
   type FixtureContact,
   seedActiveIdentity,
   seedEvidence,
   seedCachedAvatar,
   seedSharedPersona,
   setContactOrdering,
+  useSharedProfilePipelineFixture,
 } from "@/test/profile-pipeline-fixture";
 
 function expectedBacklogOrder(backlog: FixtureContact[]): string[] {
@@ -40,9 +40,8 @@ function expectedBacklogOrder(backlog: FixtureContact[]): string[] {
 }
 
 describe("profile pipeline backlog", () => {
-  beforeEach(() => {
-    resetCoreTables();
-  });
+  // Built once for the file; each test starts from it and is rolled back afterwards (#684).
+  const shared = useSharedProfilePipelineFixture();
 
   it("exports constants and planner registry", () => {
     expect(AVATAR_ENRICH_RETRY_SECONDS).toBe(30 * 24 * 60 * 60);
@@ -52,7 +51,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("counts 300 backlog contacts and plans batch 20 in enrichment order", () => {
-    const fixture = buildProfilePipelineFixture();
+    const fixture = shared.fixture();
     expect(countProfilePipelineBacklog()).toBe(300);
 
     const plan = planProfilePipelineRun({ batchSize: 20 });
@@ -70,7 +69,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("narrows backlog with platform, maxEnrichmentScore, and flag toggles", () => {
-    const fixture = buildProfilePipelineFixture();
+    const fixture = shared.fixture();
 
     const maxScore = fixture.backlog[fixture.backlog.length - 1]!.enrichmentScore;
     expect(countProfilePipelineBacklog({ maxEnrichmentScore: maxScore - 1 })).toBe(
@@ -100,7 +99,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("never selects archived, self, or platformActor contacts", () => {
-    const fixture = buildProfilePipelineFixture();
+    const fixture = shared.fixture();
     const plan = planProfilePipelineRun({ batchSize: PROFILE_PIPELINE_MAX_BATCH });
     const excluded = new Set([
       fixture.edges.archivedBacklogLike,
@@ -114,7 +113,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("excludes cleared contacts on the second plan", () => {
-    buildProfilePipelineFixture();
+    shared.fixture();
     const firstPlan = planProfilePipelineRun({ batchSize: 20 });
     const clearedCount = 5;
 
@@ -132,7 +131,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("supports explicit mode and rejects unknown or archived ids", () => {
-    const fixture = buildProfilePipelineFixture();
+    const fixture = shared.fixture();
     const targetId = fixture.backlog[0]!.id;
 
     const plan = planProfilePipelineRun({ contactIds: [targetId] });
@@ -150,6 +149,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("stands a throttled contact down so the queue advances past it", () => {
+    resetCoreTables();
     // Selection order is deterministic: without a cooldown the same failing batch is re-picked
     // every run and every contact behind it starves.
     const now = Math.floor(Date.now() / 1000);
@@ -180,6 +180,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("keeps a contact with only a remote avatar in the backlog until it is cached", () => {
+    resetCoreTables();
     // A URL on the identity is not completion — it breaks as soon as the host throttles (#431).
     const contact = createContact({ name: "Remote Only" });
     db.insert(contactIdentities)
@@ -202,8 +203,9 @@ describe("profile pipeline backlog", () => {
   });
 
   it("keeps loop-unsafe contacts out of the backlog predicates", () => {
-    const now = Math.floor(Date.now() / 1000);
-    const fixture = buildProfilePipelineFixture(now);
+    // The fixture's 50 stale personas and the exhausted avatar were built with this `now`.
+    const now = shared.now();
+    const fixture = shared.fixture();
 
     expect(countProfilePipelineBacklog()).toBe(300);
     expect(
@@ -279,7 +281,7 @@ describe("profile pipeline backlog", () => {
   });
 
   it("clamps batch size to PROFILE_PIPELINE_MAX_BATCH", () => {
-    buildProfilePipelineFixture();
+    shared.fixture();
     const plan = planProfilePipelineRun({ batchSize: 999 });
     expect(plan.batchSize).toBe(PROFILE_PIPELINE_MAX_BATCH);
     expect(plan.selectedContactIds).toHaveLength(PROFILE_PIPELINE_MAX_BATCH);

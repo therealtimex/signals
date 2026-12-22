@@ -34,8 +34,7 @@ export default defineConfig({
     globalSetup: ["./src/test/test-data-root.ts"],
     setupFiles: [
       "./src/test/setup-env.ts",
-      "./src/test/setup-template-db.ts",
-      "./src/test/setup.ts",
+      "./src/test/setup-file-db.ts",
       "./src/test/setup-event-loop-yield.ts",
     ],
     coverage: {
@@ -54,20 +53,12 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP, "./src/test/unit-db-global-setup.ts"],
           // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
           // several times that under coverage, which trips Vitest's 5s default on slower runners.
           testTimeout: 20_000,
-          ...(process.env.CI === "true"
-            ? {
-                // CI runners are ~3x slower per test under v8 coverage; cap workers so
-                // fixture-heavy files don't starve each other. (The worker RPC timeout is a
-                // separate mechanism — see src/test/setup-event-loop-yield.ts.)
-                maxWorkers: 2,
-                minWorkers: 1,
-                hookTimeout: 60_000,
-              }
-            : {}),
+          // Allow slower fixture setup on CI. Vitest defaults to three workers on four CPUs.
+          ...(process.env.CI === "true" ? { hookTimeout: 60_000 } : {}),
           include: ["src/**/*.test.ts"],
           exclude: [
             "**/node_modules/**",

@@ -1,3 +1,5 @@
+import { trustedCalendarOrigin } from "@/lib/rtx/calendar-origin";
+
 const API_BASE_ENV_KEYS = [
   "RTX_API_BASE_URL",
   "SERVER_URL",
@@ -48,4 +50,14 @@ export function resolveRtxApiBase(env: EnvLike = process.env): string | null {
 
   const port = env.SERVER_PORT?.trim() || "3001";
   return `http://127.0.0.1:${port}`;
+}
+
+/**
+ * True when the RealTimeX API base is an explicit loopback origin. Uses the same strict check as
+ * the Calendar credential: a base with a path, another host or an odd spelling is refused. #645
+ * keeps its nurture browser check and lost-run stop to loopback (decision-rule8-645).
+ */
+export function isLoopbackRtxApiBase(env: EnvLike = process.env): boolean {
+  const base = resolveRtxApiBase(env);
+  return base !== null && trustedCalendarOrigin(base) !== null;
 }

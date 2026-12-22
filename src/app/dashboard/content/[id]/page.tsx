@@ -71,7 +71,7 @@ export default async function ContentDetailPage({
   // Engagement actions are X-only for now (see /api/platforms/x/engage)
   const xAccount = isX ? getPlatformAccountByPlatform("x") : undefined;
   const platformPostId = item.post?.platformPostId ?? extractPlatformPostId(item);
-  const canEngage = !!xAccount && xAccount.status === "active" && !!platformPostId;
+  const canEngage = !!xAccount?.credentialsEncrypted && xAccount.status === "active" && !!platformPostId;
 
   // Get engagement history for this post
   const engagementHistory = item.post
@@ -225,6 +225,7 @@ export default async function ContentDetailPage({
       {/* Engagement action bar */}
       {canEngage && platformPostId && (
         <EngagementActions
+          targetId={xAccount.id}
           tweetId={platformPostId}
           contentPostId={item.post?.id}
           engagementHistory={engagementHistory}

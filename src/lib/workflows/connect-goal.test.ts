@@ -159,6 +159,10 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
     it("dispatches a LinkedIn contact with a connection-request tactic", async () => {
       await ready();
       const contact = createDispatchContact("Connect Contact");
+      // Out-of-order timestamp control (#733): the second row is primary and carries an older
+      // createdAt than the first LinkedIn row. Base dispatch used the first imported identity, so
+      // this connect must still dispatch through LinkedIn rather than refuse.
+      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "other", platformHandle: "other", isPrimary: 1, createdAt: 1600000000 });
 
       const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
         tactic: { goal: string; headline: string; agentPrompt: string };
@@ -191,32 +195,52 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(getContactById(contact.id)!.relationshipGoal).toBeNull();
     });
 
-    // P2-R1 (verify r32): an X identity first and a LinkedIn identity marked primary. The dispatch
-    // uses the first identity; the message must say so and not offer to add the LinkedIn identity
-    // the contact already has (the unique platform index would refuse it).
-    it("names the first identity's platform and offers no LinkedIn identity the contact already has", async () => {
+    it("refuses connect for a contact whose only identity is on X", async () => {
       await ready();
-      const contact = createContact({ name: "Two Identities" });
-      createIdentity({ contactId: contact.id, platform: "x", platformUserId: "x-two", platformHandle: "two" });
-      createIdentity({
-        contactId: contact.id,
-        platform: "linkedin",
-        platformUserId: "li-two",
-        platformHandle: "two",
-        platformUrl: "https://www.linkedin.com/in/two",
-        isPrimary: 1,
-      });
+      const contact = createDispatchContact("Only X", "x");
 
       const error = await toolError("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" });
 
       expect(error.code).toBe("VALIDATION_ERROR");
-      expect(error.message).toContain("dispatched for X (the platform of its first identity)");
-      expect(error.message).not.toContain("primary identity");
-      expect(error.message).not.toContain("add the contact's LinkedIn identity");
-      expect(error.message).toContain("It has a LinkedIn identity, but the dispatch uses its first identity");
+      expect(error.message).toContain("dispatched for X (it has no LinkedIn identity)");
       expect(error.details).toMatchObject({ reason: "goal_platform_unsupported", platform: "x", use: "follow_back" });
       expect(state.rtxCalls).toHaveLength(0);
-      expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+    });
+
+    it.each([
+      { order: "linkedin-first", primary: "x" },
+      { order: "x-first", primary: "linkedin" },
+      { order: "x-first", primary: "x" },
+    ] as const)("uses the eligible LinkedIn identity for connect with $order and $primary primary", async ({ order, primary }) => {
+      await ready();
+      const contact = createContact({ name: "Two Identities" });
+      const rows = [
+        {
+          platform: "linkedin" as const,
+          platformUserId: `li-two-${order}`,
+          platformHandle: "li-two",
+          platformUrl: "https://www.linkedin.com/in/two",
+          isPrimary: primary === "linkedin" ? 1 : 0,
+        },
+        {
+          platform: "x" as const,
+          platformUserId: `x-two-${order}`,
+          platformHandle: "two",
+          isPrimary: primary === "x" ? 1 : 0,
+        },
+      ];
+      for (const row of order === "linkedin-first" ? rows : [...rows].reverse()) {
+        createIdentity({ contactId: contact.id, ...row });
+      }
+
+      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
+        tactic: { goal: string; agentPrompt: string };
+      };
+
+      expect(result.tactic.goal).toBe("connect");
+      expect(result.tactic.agentPrompt).toContain("@li-two");
+      expect(state.rtxCalls[0]!.config).toMatchObject({ targetPlatform: "linkedin", relationshipGoal: "connect" });
+      expect(listTasks({ assignee: "agent" })).toHaveLength(1);
     });
 
     it("refuses connect for a contact already connected, and says to mark the goal achieved", async () => {
@@ -366,6 +390,30 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(withReason.suggestedDraft.length).toBeLessThanOrEqual(200);
       expect(without.recommendedActions.join("\n")).toContain("without a note");
       expect(without.suggestedDraft).toBe("");
+    });
+
+    // #733 review: the finished note was cut at 200 characters, losing the end of its sentence.
+    it.each([
+      { name: "a long name", firstName: "Lee ".repeat(20).trim(), greeting: "Hi Lee Lee" },
+      { name: "a name that leaves no room", firstName: "Lee ".repeat(60).trim(), greeting: "Hi, I" },
+    ])("shortens the evidence, not the sentence, with $name", ({ firstName, greeting }) => {
+      const long = "Agents that write back to the CRM cut follow-up time ".repeat(6);
+      const fromPost = generateGoalTactic({ ...contact, firstName, seenPosts: [{ excerpt: long, scope: "shared" }] }, null, "connect")!.suggestedDraft;
+      const fromTopic = generateGoalTactic({ ...contact, firstName }, { interests: [long] }, "connect")!.suggestedDraft;
+
+      for (const note of [fromPost, fromTopic]) {
+        expect(note.length).toBeLessThanOrEqual(200);
+        expect(note.startsWith(greeting)).toBe(true);
+      }
+      expect(fromPost).toMatch(/“Agents .*…” and would like to connect\.$/);
+      expect(fromTopic).toMatch(/connect about Agents .*…\.$/);
+    });
+
+    it("never cuts an emoji in half", () => {
+      const note = generateGoalTactic({ ...contact, seenPosts: [{ excerpt: "\u{1f680}".repeat(120), scope: "shared" }] }, null, "connect")!.suggestedDraft;
+
+      expect(note.isWellFormed()).toBe(true);
+      expect(note).toMatch(/…” and would like to connect\.$/);
     });
 
     it("is LinkedIn-only", () => {

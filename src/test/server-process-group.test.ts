@@ -46,10 +46,17 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     groups.length = 0;
   });
 
-  function stopStarted() {
+  function stopStarted(kill: typeof process.kill = process.kill) {
     for (const pid of groups) signalGroup({ pid }, "SIGKILL");
     killFixtureGroup();
-    for (const pid of started) if (running(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of started) {
+      if (!running(pid)) continue;
+      try {
+        kill(pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
   }
 
   afterEach(() => {
@@ -112,7 +119,7 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
             ? `const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)}) && fs.readFileSync(${JSON.stringify(pidFile)}, "utf8")) { clearInterval(wait); process.exit(0); } }, 50);\n`
             : "setInterval(() => undefined, 1000);\n"),
       ],
-      { stdio: "ignore" },
+      { stdio: ["ignore", "ignore", "ignore", "ipc"] },
     );
     started.push(parent.pid!);
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
@@ -120,6 +127,36 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     );
     return { parent, exited };
   }
+
+  it("treats a process that exits before cleanup as already stopped", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });
+    started.push(child.pid!);
+    const esrch = new Error("kill ESRCH") as NodeJS.ErrnoException;
+    esrch.code = "ESRCH";
+    const kill: typeof process.kill = () => {
+      throw esrch;
+    };
+
+    expect(() => stopStarted(kill)).not.toThrow();
+  });
+
+  it("rethrows cleanup kill errors other than ESRCH", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });
+    started.push(child.pid!);
+    const eperm = new Error("kill EPERM") as NodeJS.ErrnoException;
+    eperm.code = "EPERM";
+    const kill: typeof process.kill = () => {
+      throw eperm;
+    };
+
+    let thrown: unknown;
+    try {
+      stopStarted(kill);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(eperm);
+  });
 
   it("sends SIGKILL to the group when a member ignores SIGTERM past the timeout", async () => {
     const { wrapper, pidFile } = writeTree(true);
@@ -176,6 +213,17 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
       // Also clean a fail-before run, where the exit hook never ran.
       killFixtureGroup();
     }
+  }, 20_000);
+
+  it("stops the server when the runner disconnects from a still-running fork", async () => {
+    const { wrapper, pidFile } = writeTree(true);
+    const { parent: worker } = startParent(wrapper, pidFile, false);
+    const pid = await serverPid(pidFile);
+
+    // Only the runner was signalled. The fork sees its IPC channel close, not a signal.
+    worker.disconnect();
+    expect(await eventually(() => !running(pid), 3_000)).toBe(true);
+    expect(running(worker.pid!)).toBe(true);
   }, 20_000);
 
   it("cleans the wrapper group when a fixture parent is killed before its exit hook", async () => {
