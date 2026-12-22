@@ -1,18 +1,14 @@
 import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
-import {
-  createContact,
-  getContactsByIds,
-  isContactArchived,
-  recalcEnrichment,
-} from "@/lib/db/queries/contacts";
-import { findContactByChannel, listChannelsByNormalizedValue } from "@/lib/db/queries/contact-channels";
+import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { findContactByChannel } from "@/lib/db/queries/contact-channels";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { applyLegacyCompanyTitle } from "@/lib/db/queries/contact-employment-writes";
+import { findContactByNameAndPhone } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import type { SyncResult } from "@/lib/platforms/adapter";
-import { takeoutNameKey, type TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
+import type { TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
 
 function mapTakeoutRowToContact(row: TakeoutContactRow) {
   return {
@@ -49,21 +45,6 @@ function mapTakeoutRowToIdentity(row: TakeoutContactRow, contactId: string) {
   };
 }
 
-/**
- * The known contact a card without an email address or an id of its own belongs to: the full name
- * and one phone number are both equal. When in doubt there is none, and the card becomes a new
- * contact: a duplicate is better than an overwritten person.
- */
-function findContactByNameAndPhone({ match }: TakeoutContactRow) {
-  if (!match) return undefined;
-  const contactIds = match.phones.flatMap((phone) =>
-    listChannelsByNormalizedValue("phone", phone).map((channel) => channel.contactId),
-  );
-  return getContactsByIds([...new Set(contactIds)]).find(
-    (contact) => !isContactArchived(contact.metadata) && match.names.includes(takeoutNameKey(contact.name)),
-  );
-}
-
 function processTakeoutRow(
   row: TakeoutContactRow,
   result: SyncResult,
@@ -98,7 +79,7 @@ function processTakeoutRow(
 
   const existingContact = row.email
     ? findContactByChannel("email", row.email)
-    : findContactByNameAndPhone(row);
+    : row.match && findContactByNameAndPhone(row.match);
   if (existingContact) {
     updateKnownContact(existingContact.id, contactData);
     createIdentity(mapTakeoutRowToIdentity(row, existingContact.id));

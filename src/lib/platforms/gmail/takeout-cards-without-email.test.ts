@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
-import { archiveContact, createContact, listContacts } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
 import { parseTakeoutContactsText } from "@/lib/platforms/gmail/takeout-parse";
@@ -117,6 +117,23 @@ describe.each([
     expect(bring(BOB)).toMatchObject({ added: 0, updated: 1, errors: [] });
     expect(listIdentitiesByContact(id).map((identity) => identity.platform)).toEqual(["gmail"]);
     expect(listContacts({}).data).toMatchObject([{ id, name: "Bob Stone", email: "bob@example.com" }]);
+  });
+
+  it("with two contacts of the same name and number nobody is changed, and one contact is added once", () => {
+    const [phone] = BOB.phones!;
+    const ids = ["father@example.com", "son@example.com"].map((email) => createContact({ name: BOB.name, email, phone }).id);
+    const before = ids.map((id) => getContactById(id));
+    expect(bring(BOB)).toMatchObject({ added: 1, updated: 0, errors: [] });
+    expect(bring(BOB)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(ids.map((id) => getContactById(id))).toEqual(before);
+    expect(people()).toEqual([line(BOB), ...["father", "son"].map((who) => `${BOB.name} | ${phone} | ${who}@example.com`)]);
+  });
+
+  it("an archived contact with the same name and number doesn't make it two", () => {
+    archiveContact(createContact({ name: BOB.name, phone: BOB.phones![0] }).id, "test");
+    const { id } = createContact({ name: BOB.name, phone: BOB.phones![0] });
+    expect(bring(BOB)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(listIdentitiesByContact(id)).toHaveLength(1);
   });
 
   it("an archived contact is not taken for the person", () => {
