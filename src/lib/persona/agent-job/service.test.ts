@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { handleCompletePersonaJob, handleGetPersonaJob } from "@/lib/agent-tools/persona-job-handlers";
 import { db } from "@/lib/db/client";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
@@ -21,7 +21,7 @@ import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { personaJobs } from "@/lib/db/schema";
 import { preparePersonaGeneration } from "@/lib/persona/generation/prepare";
 import { awaitPersonaJob, startPersonaAgentJob } from "@/lib/persona/agent-job/service";
-import { NAME_NOT_KNOWN } from "@/lib/privacy/email-in-text";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { formatPersonaCompletionThreadMessage } from "@/lib/rtx/persona-completion-thread";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import { resetCoreTables } from "@/test/db";
@@ -455,6 +455,9 @@ describe("PersonaAgentJob service", () => {
     const read = await handleGetPersonaJob({ jobId: job.id });
     expect(read).toMatchObject({ evidence: { contact: { name: NAME_NOT_KNOWN } } });
     for (const payload of [brief, completion, read, job, harness.fetchImpl.mock.calls]) assertNoAddress(payload, email);
+
+    updateContact(contact.id, { name: "+1 555 0100 222" });
+    expect(formatPersonaCompletionThreadMessage(job, { status: "completed" })).toBe(completion);
   });
 
   it("reuses a matching live chat-linked session in the dedicated thread", async () => {

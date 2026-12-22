@@ -33,13 +33,14 @@ import {
   assembleAgentGrounding,
 } from "@/lib/db/queries/simulations";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import {
   SimulationAgentOwnershipError,
   SimulationRunStateError,
   SimulationScopeError,
 } from "@/lib/db/queries/simulation-errors";
-import { NAME_NOT_KNOWN } from "@/lib/privacy/email-in-text";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { SimulationValidationError } from "@/lib/db/simulation-validation";
 import { pruneSimulationTranscripts } from "@/lib/db/simulation-transcript-retention";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
@@ -294,6 +295,22 @@ describe("simulation runs (slice 3.1)", () => {
       assertNoAddress(payload, "robin@example.com");
       assertNoAddress(payload, "kim@example.com");
     }
+  });
+
+  it("leaves a phone number out of the grounding when it is the name or a WhatsApp handle", () => {
+    const { id } = createContact({ name: "+1 555 0100 222" });
+    const account = { contactId: id, platformHandle: "15550100222", displayName: "+1 555 0100 222", isActive: 1 };
+    createIdentity({ ...account, platform: "whatsapp", platformUserId: "wa1" });
+    createIdentity({ ...account, platform: "facebook", platformUserId: "f1" });
+
+    const grounding = assembleAgentGrounding(id);
+    expect(grounding.contact).toMatchObject({ name: NAME_NOT_KNOWN });
+    expect(grounding.identities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ platform: "whatsapp", platformHandle: null, displayName: null }),
+        expect.objectContaining({ platform: "facebook", platformHandle: "15550100222", displayName: null }),
+      ]),
+    );
   });
 
   it("rolls back workflow-path run creation when agent materialization fails", () => {

@@ -6,9 +6,6 @@
 const EMAIL_ADDRESS =
   /(?<![\p{L}\p{N}\p{M}\p{Cf}.!#$%&'*+/=?^_`{|}~-])(?:mailto:)?(?:"[^"@]{1,64}"|[\p{L}\p{N}\p{M}\p{Cf}.!#$%&'*+/=?^_`{|}~-]+)[@＠﹫][\p{L}\p{N}\p{M}\p{Cf}_-]+(?:[.。．｡][\p{L}\p{N}\p{M}\p{Cf}_-]+)+(?:\?[^\s<>]*)?/giu;
 
-/** What a model reads as the name of a contact whose stored name was only an email address. */
-export const NAME_NOT_KNOWN = "(name not known)";
-
 /**
  * A name or handle without the email addresses in it: "Robin <robin@example.com>" gives "Robin",
  * and a value that was nothing but an address gives null. Any other value comes back unchanged.

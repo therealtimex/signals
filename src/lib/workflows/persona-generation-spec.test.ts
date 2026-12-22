@@ -42,7 +42,7 @@ import {
 } from "@/lib/db/schema";
 import { truncateEmbedText } from "@/lib/embeddings/vector-utils";
 import { PERSONA_PROMPT_VERSION } from "@/lib/persona/synthesis";
-import { NAME_NOT_KNOWN } from "@/lib/privacy/email-in-text";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { sha256EmbedText } from "@/lib/rtx/llm";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
@@ -293,6 +293,40 @@ describe("persona generation spec §12", () => {
       expect(host.bodies).toHaveLength(2);
       const rows = [contactPersonas, workflowRuns, graphEdges].map((table) => db.select().from(table).all());
       for (const payload of [evidence, generated, host.bodies, rows]) assertNoAddress(payload, email);
+    });
+
+    it("§10.6 invariant: a contact whose name and WhatsApp handle are a phone number", async () => {
+      const contact = createContact({ name: "+1 555 0100 222" });
+      await invokeAgentTool("upsert_contact_identity", {
+        contactId: contact.id,
+        platform: "whatsapp",
+        platformUserId: "wa1",
+        platformHandle: "15550100222",
+      });
+      expect(db.select().from(contactIdentities).all()).toMatchObject([{ platformHandle: "15550100222" }]);
+      db.update(contactIdentities).set({ displayName: "15550100222" }).run();
+      createIdentity({ contactId: contact.id, platform: "facebook", platformUserId: "f1", platformHandle: "100012345678901", isActive: 1 });
+      const host = fakeHost([golden()]);
+      installHost(host);
+
+      const evidence = await invokeAgentTool("get_persona_evidence", { contactId: contact.id });
+      const generated = await invokeAgentTool("generate_persona", { contactId: contact.id });
+
+      expect(evidence).toMatchObject({
+        evidence: {
+          contact: { name: NAME_NOT_KNOWN },
+          identities: expect.arrayContaining([
+            expect.objectContaining({ platform: "whatsapp", platformHandle: null, displayName: null }),
+            // Digits alone can be an account id on another platform.
+            expect.objectContaining({ platform: "facebook", platformHandle: "100012345678901" }),
+          ]),
+        },
+      });
+      expect(generated).toMatchObject({ generated: true });
+      const rows = [contactPersonas, workflowRuns, graphEdges].map((table) => db.select().from(table).all());
+      for (const payload of [evidence, generated, host.bodies, rows]) {
+        expect(JSON.stringify(payload)).not.toMatch(/5550100222|555 0100 222/);
+      }
     });
   });
 

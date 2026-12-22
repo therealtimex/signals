@@ -18,7 +18,7 @@ import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { PersonaEvidenceError } from "@/lib/db/queries/persona-errors";
 import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
-import { NAME_NOT_KNOWN, withoutEmailAddresses } from "@/lib/privacy/email-in-text";
+import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 
 export const MAX_EVIDENCE_CHARS = 24_000;
 export const MAX_PERSONA_CONTENT_ITEMS = 20;
@@ -319,8 +319,8 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
     return {
       platform: identity.platform,
       // A Google account's handle is the contact's email address (#67).
-      platformHandle: withoutEmailAddresses(identity.platformHandle),
-      displayName: withoutEmailAddresses(identity.displayName),
+      platformHandle: accountLabelForModel(identity.platform, identity.platformHandle),
+      displayName: accountLabelForModel(identity.platform, identity.displayName),
       bio: identity.bio,
       isVerified: identity.isVerified,
       followersCount: latest?.followersCount ?? identity.followersCount,
@@ -389,7 +389,7 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
 
   const evidenceDraft: PersonaEvidence = {
     contact: {
-      name: withoutEmailAddresses(contact.name) ?? NAME_NOT_KNOWN,
+      name: contactNameForModel(contact.name) ?? NAME_NOT_KNOWN,
       title: career.title,
       company: career.company,
       location: profile.location,
