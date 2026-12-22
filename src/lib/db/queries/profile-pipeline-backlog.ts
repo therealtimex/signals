@@ -354,26 +354,28 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 }
 
 /**
- * When the first contact that only waits out a refusal is due again, or null when none does (#739).
+ * When the first contacts that only wait out a refusal are due again, earliest first (#739).
  *
  * Asks the backlog predicate itself what it will admit once every cooldown running now has ended,
- * so this never names a contact the planner would then leave out. The result is always after
+ * so this never names a contact the planner would then leave out. The results are always after
  * `now`: a contact whose cooldown has ended is in the backlog already, not in this list.
  */
-export function nextThrottledAvatarRetry(now = nowUnix()): number | null {
+export function nextThrottledAvatarRetries(now: number, limit: number): number[] {
   const throttledAt = sql<number>`json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt')`;
   const whereClause = buildWhereClause(
     { needsAvatar: true, needsPersona: false, personaStale: false },
     now + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1,
     [sql`${throttledAt} >= ${now - AVATAR_THROTTLE_COOLDOWN_SECONDS}`],
   );
-  const row = db
-    .select({ first: sql<number | null>`min(${throttledAt})` })
+  // The planner's cutoff is strict, so a contact is due one second after the cooldown.
+  return db
+    .select({ at: throttledAt })
     .from(contacts)
     .where(whereClause)
-    .get();
-  // The planner's cutoff is strict, so the contact is due one second after the cooldown.
-  return row?.first == null ? null : row.first + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1;
+    .orderBy(throttledAt)
+    .limit(limit)
+    .all()
+    .map((row) => row.at + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1);
 }
 
 export const PIPELINE_PLANNERS = {
