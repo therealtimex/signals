@@ -44,6 +44,7 @@ The dashboard is organized into five tabs, each answering a different question:
 **"How is my content performing?"**
 
 - **Publishing volume** — Posts created and published over time
+- **Top posts** — For each platform, the posts with the most engagement (likes, replies, retweets and so on). Views have their own column and only decide the order of posts with equal engagement. A post counts when Signals read its numbers within the selected range, whenever it was published
 - **Platform distribution** — Content split across X vs LinkedIn
 - **Draft-to-publish ratio** — How many drafts actually ship
 
