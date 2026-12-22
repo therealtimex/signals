@@ -121,7 +121,7 @@ Recurring runs are owned by the RealTimeX host app, not by Signals. Schedule a w
 
 Signals no longer has a scheduling UI. The **Scheduled Workflows** table was removed — it could only show local maintenance sweeps and disabled legacy rows, never the Agent Flows and calendar events that hold your real schedules. `POST /api/workflows/schedule` now refuses agent templates with `RTX_SCHEDULING_REQUIRED`.
 
-Signals keeps an internal 60-second job tick for its own housekeeping — avatar caching, embedding backfill, persona refresh, dedupe merge, simulation retention and calibration, profile pipeline drain, and the stale-terminal watchdog. These are not user-facing schedules and need no configuration.
+Signals keeps an internal 60-second job tick for its own housekeeping — avatar caching, embedding backfill, dedupe merge, simulation retention and calibration, profile pipeline drain, and the stale-terminal watchdog. These are not user-facing schedules and need no configuration.
 
 ## Triggering Agents from RealTimeX
 

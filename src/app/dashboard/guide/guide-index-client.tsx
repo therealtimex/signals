@@ -8,6 +8,7 @@ import {
   Zap,
   BarChart3,
   MessageSquare,
+  UserRoundSearch,
   ArrowRight,
   type LucideIcon,
 } from "lucide-react";
@@ -26,6 +27,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Zap,
   BarChart3,
   MessageSquare,
+  UserRoundSearch,
 };
 
 interface GuideIndexClientProps {

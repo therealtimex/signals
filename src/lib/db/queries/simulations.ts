@@ -15,6 +15,7 @@ import {
   variants,
 } from "@/lib/db/schema";
 import { getActivePersona } from "@/lib/db/queries/personas";
+import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { getLaunchById } from "@/lib/db/queries/launches";
@@ -279,8 +280,8 @@ export function assembleAgentGrounding(contactId: string): Record<string, unknow
 
   const identities = identityRows.map((identity) => ({
       platform: identity.platform,
-      platformHandle: identity.platformHandle,
-      displayName: identity.displayName,
+      platformHandle: accountLabelForModel(identity.platform, identity.platformHandle),
+      displayName: accountLabelForModel(identity.platform, identity.displayName),
       bio: identity.bio,
       isVerified: identity.isVerified,
       followersCount: identity.followersCount,
@@ -322,7 +323,7 @@ export function assembleAgentGrounding(contactId: string): Record<string, unknow
 
   return {
     contact: {
-      name: contact.name,
+      name: contactNameForModel(contact.name) ?? NAME_NOT_KNOWN,
       title: career.title,
       company: career.company,
       location: profile.location,

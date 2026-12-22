@@ -45,6 +45,15 @@ const GUIDES: GuideMeta[] = [
     description: "Dashboard analytics, goal tracking, and demand generation",
     icon: "BarChart3",
   },
+  {
+    slug: "ai-personas",
+    filename: "07-ai-personas.md",
+    order: 6,
+    title: "AI Personas",
+    description:
+      "What a persona is, how to generate and refresh one, and what stays private",
+    icon: "UserRoundSearch",
+  },
 ];
 
 /** Returns all guide metas ordered by `order`. */
