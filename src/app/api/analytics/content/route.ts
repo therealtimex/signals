@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     publishedOverTime: getContentPublishedOverTime(since),
-    topPosts: getTopPostsByEngagement(),
+    topPosts: getTopPostsByEngagement(since),
     typeDistribution: getContentTypeDistribution(),
     avgMetrics: getAverageEngagementMetrics(since),
   });

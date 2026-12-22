@@ -33,6 +33,7 @@ import {
 import { likeIcon } from "@/lib/platforms/platform-icons";
 import {
   getAnalyticsSectionLabel,
+  getEngagementMetrics,
   type AnalyticsMetricKey,
 } from "@/lib/analytics/platform-columns";
 import {
@@ -126,7 +127,7 @@ export function AnalyticsDashboard() {
           </TabsContent>
 
           <TabsContent value="content" className="mt-4">
-            {loading.content ? <ContentSkeleton /> : <ContentTab data={data.content} />}
+            {loading.content ? <ContentSkeleton /> : <ContentTab data={data.content} range={range} />}
           </TabsContent>
 
           <TabsContent value="sync-health" className="mt-4">
@@ -365,14 +366,15 @@ function PlatformEngagementSection({ section }: { section: PlatformSection }) {
         data={posts}
         columns={[
           { key: "title", label: "Title", format: (v) => String(v ?? "Untitled") },
-          ...metrics.map((metric) => ({
+          ...getEngagementMetrics(platform).map((metric) => ({
             key: metric.key,
             label: metric.label,
             align: "right" as const,
           })),
-          { key: "total", label: "Total", align: "right" as const },
+          { key: "engagement", label: "Engagement", align: "right" as const },
+          { key: "impressions", label: "Views", align: "right" as const },
         ]}
-        barKey="total"
+        barKey="engagement"
       />
       {averages && (
         <StatCardsRow
@@ -387,7 +389,7 @@ function PlatformEngagementSection({ section }: { section: PlatformSection }) {
   );
 }
 
-function ContentTab({ data }: { data: any }) {
+function ContentTab({ data, range }: { data: any; range: TimeRange }) {
   if (!data) return null;
 
   const topPosts: TopPostRow[] = data.topPosts ?? [];
@@ -413,6 +415,9 @@ function ContentTab({ data }: { data: any }) {
           description="Best performing content"
           data={[]}
           columns={[{ key: "title", label: "Title" }]}
+          emptyMessage={
+            range === "all" ? undefined : "No engagement numbers were collected in this time range."
+          }
         />
       )}
       <DonutChartCard

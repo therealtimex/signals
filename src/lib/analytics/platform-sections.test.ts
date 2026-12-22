@@ -13,6 +13,7 @@ function post(platform: string | null, title: string): TopPostRow {
     retweets: 1,
     quotes: 1,
     impressions: 1,
+    engagement: 5,
     total: 6,
   };
 }
