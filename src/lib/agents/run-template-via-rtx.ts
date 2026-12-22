@@ -100,7 +100,16 @@ import {
   stripServerOwnedNetworkSnowballConfig,
   type NetworkSnowballBrowserFallback,
 } from "@/lib/workflows/network-snowball";
-import type { SnowballSourcePreparation } from "@/lib/workflows/snowball-sources/types";
+import type {
+  SnowballSourcePreparation,
+  UnreadableSnowballSource,
+} from "@/lib/workflows/snowball-sources/types";
+import { resolveSnowballSourceUrl } from "@/lib/workflows/snowball-sources/url";
+import {
+  isXPostSource,
+  X_POST_READ_FAILED,
+  X_POST_UNREADABLE_CODE,
+} from "@/lib/workflows/snowball-sources/x-post";
 import {
   prepareNetworkSnowballSource,
   SNOWBALL_RESOLVED_SOURCE_CONFIG_KEY,
@@ -638,6 +647,128 @@ export async function runTemplateViaRtx(
     });
     let snowballTarget: NetworkSnowballPreparedTarget | undefined;
     let snowballBrowserFallback: NetworkSnowballBrowserFallback | null = null;
+    // #756: read the source before the signed-in browser is prepared and leased, so a post that can't
+    // be read never takes it.
+    if (isNetworkSnowballTemplateConfig(runtimeConfig)) {
+      const snowball = readNetworkSnowballConfig(runtimeConfig);
+      if (snowball.seedType === "source_url" && snowball.seedValue) {
+        let unreadableSource: UnreadableSnowballSource | null = null;
+        try {
+          sourcePreparation = await prepareNetworkSnowballSource({
+            runId: run.id,
+            ownerWorkspace: workspaceSlug,
+            seedUrl: snowball.seedValue,
+            traversal: snowball.eventTraversal,
+            participantAccess: snowball.participantAccess,
+            writeGraphEdges: snowball.autoLinkGraphEdges && !snowball.requireApproval,
+            fetchImpl,
+            transport: sourceTransport,
+            env,
+          });
+          unreadableSource = sourcePreparation?.unreadable ?? null;
+          if (sourcePreparation && !unreadableSource) {
+            borrowedEventSessionName = sourcePreparation.accessPlan.mode === "public_and_signed_in"
+              ? snowball.participantAccess.browserSessionName.trim() || null
+              : null;
+            runtimeConfig = {
+              ...runtimeConfig,
+              [SNOWBALL_RESOLVED_SOURCE_CONFIG_KEY]: sourcePreparation.resolvedSource,
+              [SNOWBALL_SOURCE_ACCESS_CONFIG_KEY]: sourcePreparation.accessPlan,
+              participantAccess: sourcePreparation.accessPlan.signedInSupported
+                ? snowball.participantAccess
+                : { enabled: false },
+            };
+            updateWorkflowRun(run.id, {
+              config: buildStoredRunConfig(template, runtimeConfig, { workspaceSlug, threadSlug }),
+              ...(sourcePreparation.partial
+                ? {
+                    result: JSON.stringify({
+                      ...parseObject(getWorkflowRun(run.id)?.result),
+                      partial: true,
+                    }),
+                  }
+                : {}),
+            });
+            createWorkflowStep({
+              workflowRunId: run.id,
+              stepIndex: nextStepIndex(run.id),
+              stepType: "tool_call",
+              status: sourcePreparation.errors.length > 0 ? "failed" : "completed",
+              tool: "snowball_source_ingest",
+              output: JSON.stringify({
+                resolvedSource: sourcePreparation.resolvedSource,
+                accessPlan: sourcePreparation.accessPlan,
+                contentItemIds: sourcePreparation.contentItemIds,
+                partial: sourcePreparation.partial,
+                errors: sourcePreparation.errors,
+              }),
+              durationMs: 0,
+            });
+            if (sourcePreparation.accessPlan.reason) {
+              createWorkflowStep({
+                workflowRunId: run.id,
+                stepIndex: nextStepIndex(run.id),
+                stepType: "tool_call",
+                status: "completed",
+                tool: "snowball_source_access_preflight",
+                output: JSON.stringify(sourcePreparation.accessPlan),
+                durationMs: 0,
+              });
+            }
+          }
+        } catch {
+          if (!sourcePreparation && isXPostSource(resolveSnowballSourceUrl(snowball.seedValue))) {
+            unreadableSource = X_POST_READ_FAILED;
+          } else {
+            createWorkflowStep({
+              workflowRunId: run.id,
+              stepIndex: nextStepIndex(run.id),
+              stepType: "error",
+              status: "failed",
+              tool: "snowball_source_ingest",
+              error: "Source extraction failed",
+              durationMs: 0,
+            });
+          }
+        }
+        // #756: without the post's text the agent has nothing to work with. End the run here,
+        // before any lease, scope, brief or hand-off exists.
+        if (unreadableSource) {
+          const message = `${unreadableSource.message} No agent was started.`;
+          const details = { reason: unreadableSource.reason, sourceUrl: snowball.seedValue };
+          updateWorkflowRun(run.id, {
+            status: "failed",
+            completedAt: Math.floor(Date.now() / 1000),
+            errors: JSON.stringify([message]),
+            errorItems: 1,
+            result: JSON.stringify({
+              ...parseObject(getWorkflowRun(run.id)?.result),
+              message,
+              errorCode: X_POST_UNREADABLE_CODE,
+              blocked: unreadableSource.reason,
+            }),
+          });
+          createWorkflowStep({
+            workflowRunId: run.id,
+            stepIndex: nextStepIndex(run.id),
+            stepType: "error",
+            status: "failed",
+            tool: "snowball_source_ingest",
+            error: message,
+            output: JSON.stringify({ code: X_POST_UNREADABLE_CODE, ...details }),
+            durationMs: 0,
+          });
+          return {
+            success: false,
+            error: message,
+            errorCode: X_POST_UNREADABLE_CODE,
+            httpStatus: 409,
+            workflowRunId: run.id,
+            details,
+          };
+        }
+      }
+    }
     if (isNetworkSnowballTemplateConfig(runtimeConfig)) {
       const snowball = readNetworkSnowballConfig(runtimeConfig);
       const prepared = await prepareNetworkSnowballTarget(
@@ -700,84 +831,6 @@ export async function runTemplateViaRtx(
             browserFallback: snowballBrowserFallback,
           }),
         });
-      }
-    }
-    if (isNetworkSnowballTemplateConfig(runtimeConfig)) {
-      const snowball = readNetworkSnowballConfig(runtimeConfig);
-      if (snowball.seedType === "source_url" && snowball.seedValue) {
-        try {
-          sourcePreparation = await prepareNetworkSnowballSource({
-            runId: run.id,
-            ownerWorkspace: workspaceSlug,
-            seedUrl: snowball.seedValue,
-            traversal: snowball.eventTraversal,
-            participantAccess: snowball.participantAccess,
-            writeGraphEdges: snowball.autoLinkGraphEdges && !snowball.requireApproval,
-            fetchImpl,
-            transport: sourceTransport,
-            env,
-          });
-          if (sourcePreparation) {
-            borrowedEventSessionName = sourcePreparation.accessPlan.mode === "public_and_signed_in"
-              ? snowball.participantAccess.browserSessionName.trim() || null
-              : null;
-            runtimeConfig = {
-              ...runtimeConfig,
-              [SNOWBALL_RESOLVED_SOURCE_CONFIG_KEY]: sourcePreparation.resolvedSource,
-              [SNOWBALL_SOURCE_ACCESS_CONFIG_KEY]: sourcePreparation.accessPlan,
-              participantAccess: sourcePreparation.accessPlan.signedInSupported
-                ? snowball.participantAccess
-                : { enabled: false },
-            };
-            updateWorkflowRun(run.id, {
-              config: buildStoredRunConfig(template, runtimeConfig, { workspaceSlug, threadSlug }),
-              ...(sourcePreparation.partial
-                ? {
-                    result: JSON.stringify({
-                      ...parseObject(getWorkflowRun(run.id)?.result),
-                      partial: true,
-                    }),
-                  }
-                : {}),
-            });
-            createWorkflowStep({
-              workflowRunId: run.id,
-              stepIndex: nextStepIndex(run.id),
-              stepType: "tool_call",
-              status: sourcePreparation.errors.length > 0 ? "failed" : "completed",
-              tool: "snowball_source_ingest",
-              output: JSON.stringify({
-                resolvedSource: sourcePreparation.resolvedSource,
-                accessPlan: sourcePreparation.accessPlan,
-                contentItemIds: sourcePreparation.contentItemIds,
-                partial: sourcePreparation.partial,
-                errors: sourcePreparation.errors,
-              }),
-              durationMs: 0,
-            });
-            if (sourcePreparation.accessPlan.reason) {
-              createWorkflowStep({
-                workflowRunId: run.id,
-                stepIndex: nextStepIndex(run.id),
-                stepType: "tool_call",
-                status: "completed",
-                tool: "snowball_source_access_preflight",
-                output: JSON.stringify(sourcePreparation.accessPlan),
-                durationMs: 0,
-              });
-            }
-          }
-        } catch {
-          createWorkflowStep({
-            workflowRunId: run.id,
-            stepIndex: nextStepIndex(run.id),
-            stepType: "error",
-            status: "failed",
-            tool: "snowball_source_ingest",
-            error: "Source extraction failed",
-            durationMs: 0,
-          });
-        }
       }
     }
     // #645: a nurture run browses only in the signed-in `signals-publish` session. Check it once,

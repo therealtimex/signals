@@ -30,6 +30,12 @@ import {
   resolveSnowballSourceUrl,
   sourceAccessPlan,
 } from "@/lib/workflows/snowball-sources/url";
+import {
+  isUnreadableXPost,
+  isXPostSource,
+  X_POST_NO_TEXT,
+  X_POST_READ_FAILED,
+} from "@/lib/workflows/snowball-sources/x-post";
 
 export const SNOWBALL_SOURCE_RESULT_KEY = "source";
 export const SNOWBALL_SOURCE_RUNTIME_RESULT_KEY = "sourceRuntime";
@@ -192,11 +198,18 @@ export async function previewSnowballSource(input: {
       finalUrl: response.url,
       html: response.body,
     });
+    const unreadable = isUnreadableXPost({
+      requested: source,
+      resolved: extracted.resolvedSource,
+      publicSource: extracted.envelope,
+    });
     return {
       resolvedSource: extracted.resolvedSource,
       accessPlan: sourceAccessPlan(extracted.resolvedSource, input.signedInRequested === true),
-      publicSource: extracted.envelope,
-      errors: [],
+      publicSource: unreadable ? null : extracted.envelope,
+      errors: unreadable
+        ? [`${X_POST_NO_TEXT.message} Signals reads it again at launch and starts no agent if the text is still missing.`]
+        : [],
     };
   } catch (error) {
     if (input.signal?.aborted) throw error;
@@ -330,13 +343,20 @@ export async function prepareNetworkSnowballSource(input: {
           finalUrl: response.url,
           html: response.body,
         });
+        // An unreadable X page is never stored: it would replace text saved earlier for the link.
+        const unreadable = isUnreadableXPost({
+          requested: initialSource,
+          resolved: extracted.resolvedSource,
+          publicSource: extracted.envelope,
+        });
         preparation = {
           resolvedSource: extracted.resolvedSource,
           accessPlan: sourceAccessPlan(extracted.resolvedSource, input.participantAccess.enabled),
-          publicSource: extracted.envelope,
-          contentItemIds: [upsertPublicSnowballSource(extracted.envelope)],
-          errors: [],
-          partial: false,
+          publicSource: unreadable ? null : extracted.envelope,
+          contentItemIds: unreadable ? [] : [upsertPublicSnowballSource(extracted.envelope)],
+          errors: unreadable ? [X_POST_NO_TEXT.message] : [],
+          partial: unreadable,
+          ...(unreadable ? { unreadable: X_POST_NO_TEXT } : {}),
         };
       }
     } catch {
@@ -347,6 +367,7 @@ export async function prepareNetworkSnowballSource(input: {
         contentItemIds: [],
         errors: ["The public source could not be read within the safe request boundary."],
         partial: true,
+        ...(isXPostSource(initialSource) ? { unreadable: X_POST_READ_FAILED } : {}),
       };
     }
   }

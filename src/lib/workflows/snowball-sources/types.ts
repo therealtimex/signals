@@ -66,6 +66,12 @@ export type SnowballSourceAccessPlan = {
   reason: string | null;
 };
 
+/** Why a source gave no usable text, and the sentence a person sees for it. */
+export type UnreadableSnowballSource = {
+  reason: "no_text" | "read_failed";
+  message: string;
+};
+
 export type SnowballSourcePreparation = {
   resolvedSource: ResolvedSnowballSource;
   accessPlan: SnowballSourceAccessPlan;
@@ -73,6 +79,8 @@ export type SnowballSourcePreparation = {
   contentItemIds: string[];
   errors: string[];
   partial: boolean;
+  /** Set only for an X post without readable text (#756): no agent may start from it. */
+  unreadable?: UnreadableSnowballSource;
   /** Full bounded public Luma context; protected participant observations are never included. */
   lumaContext?: {
     canonicalSeedUrl: string;
