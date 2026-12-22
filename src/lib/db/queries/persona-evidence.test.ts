@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { createContact } from "@/lib/db/queries/contacts";
@@ -7,7 +7,7 @@ import { createOrg } from "@/lib/db/queries/orgs";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { projectPersonaInterestsToNiches } from "@/lib/db/queries/persona-niches";
-import { ensureNicheByName } from "@/lib/db/queries/niches";
+import { ensureNicheByName, upsertNiche } from "@/lib/db/queries/niches";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
   PersonaEvidenceError,
@@ -24,6 +24,8 @@ import {
   contentItems,
   contentPosts,
   contacts,
+  graphEdges,
+  niches,
   platformAccounts,
   workflowRuns,
 } from "@/lib/db/schema";
@@ -207,5 +209,77 @@ describe("assemblePersonaEvidence", () => {
     const after = assemblePersonaEvidence(contact.id);
     expect(after.provenance.evidenceHash).toBe(before.provenance.evidenceHash);
     expect(after.evidence.niches).toHaveLength(1);
+  });
+
+  /** A direct insert, so an edge can point at a niche that isn't there. */
+  function linkNiche(contactId: string, nicheId: string, edge: Partial<typeof graphEdges.$inferInsert> = {}) {
+    db.insert(graphEdges)
+      .values({
+        id: nanoid(),
+        srcType: "contact",
+        srcId: contactId,
+        dstType: "niche",
+        dstId: nicheId,
+        edgeType: "belongs_to_niche",
+        scope: "shared",
+        source: "manual",
+        ...edge,
+      })
+      .run();
+  }
+
+  it("lists the shared niches in edge order with the weight of each edge, and skips private, missing and generated ones", () => {
+    const contact = createContact({ name: "Niche order", platform: "x", platformUserId: "niche-order" });
+    createIdentity({ contactId: contact.id, platform: "x", platformUserId: nanoid(), isActive: 1 });
+    // Linked in id order, the order both graph_edges indexes give, and created in the reverse one.
+    const rows = [
+      { id: "n1", name: "Gamma", edge: { weight: 0.3 } },
+      { id: "n2", name: "Private niche", scope: "local_only" as const },
+      { id: "n3", name: "Alpha", edge: { weight: 0.1 } },
+      { id: "n4", name: "Private edge", edge: { scope: "local_only" as const } },
+      { id: "n5", name: "Generated", edge: { source: "persona:run-1" } },
+      { id: "n6", name: "Beta" },
+    ];
+    for (const { id, name, scope } of rows.toReversed()) {
+      db.insert(niches).values({ id, name, slug: id, nicheType: "interest", scope: scope ?? "shared" }).run();
+    }
+    for (const { id, edge } of rows) linkNiche(contact.id, id, edge);
+    linkNiche(contact.id, "n7-missing");
+
+    expect(assemblePersonaEvidence(contact.id).evidence.niches).toEqual([
+      { name: "Gamma", nicheType: "interest", weight: 0.3 },
+      { name: "Alpha", nicheType: "interest", weight: 0.1 },
+      { name: "Beta", nicheType: "interest", weight: null },
+    ]);
+  });
+
+  it("uses a bounded number of select queries however much evidence there is", () => {
+    const selects = (contactId: string) => {
+      const spy = vi.spyOn(db, "select");
+      const { evidence } = assemblePersonaEvidence(contactId);
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return { count, niches: evidence.niches.length };
+    };
+    const seed = (name: string, size: number, nicheCount = size) => {
+      const contact = createContact({ name, platform: "x", platformUserId: name });
+      for (let i = 0; i < size; i += 1) {
+        createIdentity({ contactId: contact.id, platform: "x", platformUserId: nanoid(), isActive: 1 });
+        seedPublishedContent(contact.id, 1_790_000_000 + i);
+        logInteraction({ contactId: contact.id, interactionType: "like", scope: "shared" });
+      }
+      for (let i = 0; i < nicheCount; i += 1) {
+        linkNiche(contact.id, upsertNiche({ name: `${name} niche ${i}`, nicheType: "interest", scope: "shared" }).id);
+      }
+      return contact.id;
+    };
+
+    const sparse = selects(seed("Sparse", 1));
+    const dense = selects(seed("Dense", 6));
+    const withoutNiches = selects(seed("Without niches", 1, 0));
+
+    expect([sparse.niches, dense.niches, withoutNiches.niches]).toEqual([1, 6, 0]);
+    expect(dense.count).toBe(sparse.count);
+    expect(withoutNiches.count).toBe(sparse.count - 1);
   });
 });
