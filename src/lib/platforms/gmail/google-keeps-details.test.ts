@@ -320,6 +320,15 @@ describe.each([
     ["Maria Anna Rossi", null, { display: "Maria Rossi", given: "Maria", family: "Rossi" }, "Maria Anna Rossi"],
     ["Mary Ann Lee Jr.", null, { display: "Mary Ann Lee", given: "Mary Ann", family: "Lee" }, "Mary Ann Lee Jr."],
     ["John Smith Jr.", null, { display: "John King", given: "John", family: "King" }, "John King"],
+    // The family name in front: the stored first name is "Nguyễn" and the last name "Văn Đức".
+    ["Nguyễn Văn Đức", null, { given: "Đức" }, "Nguyễn Văn Đức"],
+    ["Nguyễn Văn Đức", null, { family: "Nguyễn" }, "Nguyễn Văn Đức"],
+    ["Nguyễn Văn Đức", null, { display: "Đức", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
+    ["Nguyễn Văn Đức", null, { display: "Đức Nguyễn", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
+    ["Nguyễn Văn Đức", null, { display: "Nguyễn Đức", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
+    // A name that did change: the first word is replaced, because it is stored as the first name.
+    ["Nguyễn Văn Đức", null, { given: "Dũng" }, "Dũng Văn Đức"],
+    ["Nguyễn Văn Đức", null, { display: "Dũng Nguyễn", given: "Dũng", family: "Nguyễn" }, "Dũng Nguyễn"],
     ["王伟", null, { given: "伟" }, "王伟"],
     ["王小伟", null, { display: "王伟", given: "伟", family: "王" }, "王小伟"],
     ["王伟", null, { display: "小王", given: "伟", family: "王" }, "王伟"],
@@ -334,6 +343,13 @@ describe.each([
       await bring({ ...card, email: EMAIL });
       expect(names(), `after round ${round}`).toEqual([expected]);
     }
+  });
+
+  it.each([[{ given: "Đức" }], [{ family: "Nguyễn" }]])("a name typed with the family name in front stays when the card has only %j first and both later", async (card) => {
+    createContact({ name: "Nguyễn Văn Đức", email: EMAIL });
+    await bring({ ...card, email: EMAIL });
+    await bring({ display: "Đức Nguyễn", given: "Đức", family: "Nguyễn", email: EMAIL });
+    expect(listContacts({}).data).toMatchObject([{ name: "Nguyễn Văn Đức", firstName: "Đức", lastName: "Nguyễn" }]);
   });
 
   it("emptied first and last name fields are filled again", async () => {

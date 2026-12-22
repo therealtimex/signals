@@ -48,7 +48,7 @@ function writtenWords(name: string) {
 const partWords = (part: string | null) => writtenWords(part ?? "").map((word) => word.key);
 
 /** The words of a name, where every Chinese or Korean character counts as one: "王伟" has no space to split it at. */
-const characterWords = (name: string) => wordsOf(name.normalize("NFKC").replace(/[\p{Script=Han}\p{Script=Hangul}]/gu, " $& "));
+const characterWords = (name: string) => partWords(name.normalize("NFKC").replace(/[\p{Script=Han}\p{Script=Hangul}]/gu, " $& "));
 
 /**
  * Whether the stored name already says a part of the card, and maybe more: the last name "Smith Jr."
@@ -148,6 +148,19 @@ function isSplitTooEarly(known: StoredName, card: CardName): boolean {
 }
 
 /**
+ * Whether the full name has every word of the card's first and last name, while the stored first and
+ * last name are only a guess. They are when they are just the full name split at its first space,
+ * which is wrong with the family name in front: "Nguyễn Văn Đức" gets the first name "Nguyễn". They
+ * still are when a card has corrected only one of them, so that both can't be in the full name.
+ */
+function isSaidAsTyped(known: StoredName, card: CardName): boolean {
+  const together = [known.firstName, known.lastName].filter(Boolean).join(" ");
+  const words = characterWords(known.name);
+  if (known.name !== together && hasWords(words, characterWords(together))) return false;
+  return hasWords(words, characterWords(`${card.firstName ?? ""} ${card.lastName ?? ""}`));
+}
+
+/**
  * The full name of a known contact after a Google card changed its first or last name: the stored
  * one with only the changed parts replaced, or the one the card shows. That one has to have both
  * parts, because a card can show less, like only a nickname. And it must not drop anything while
@@ -156,13 +169,13 @@ function isSplitTooEarly(known: StoredName, card: CardName): boolean {
  */
 export function nameAfterCard(known: StoredName, card: CardName): string {
   const changed = changedParts(known, card);
-  const splitTooEarly = isSplitTooEarly(known, card);
+  const staysAsTyped = isSplitTooEarly(known, card) || isSaidAsTyped(known, card);
   const { name, firstName, lastName } = card;
   if (name && firstName && lastName && showsBoth(name, firstName, lastName)) {
     const isNew = (["firstName", "lastName"] as const).some(
       (part) => changed[part] && !says(known, card, part),
     );
-    if ((isNew && !splitTooEarly) || hasWords(wordsOf(name), wordsOf(known.name))) return name;
+    if ((isNew && !staysAsTyped) || hasWords(wordsOf(name), wordsOf(known.name))) return name;
   }
-  return splitTooEarly ? known.name : withChangedParts(known, card);
+  return staysAsTyped ? known.name : withChangedParts(known, card);
 }
