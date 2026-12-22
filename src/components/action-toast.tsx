@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import { SignalsMascot } from "@/components/signals-mascot";
@@ -14,6 +14,9 @@ const AUTO_DISMISS_MS = 10_000;
 /**
  * Minimal toast with one action button. The app has no global toast system
  * yet; this stays local so callers own placement and state.
+ *
+ * It closes itself 10 seconds after it appears, however often the parent
+ * renders. Give each new toast its own `key` so it gets its own 10 seconds.
  */
 export function ActionToast({
   message,
@@ -32,10 +35,12 @@ export function ActionToast({
   onDismiss: () => void;
   tone?: SignalsMascotToastTone;
 }) {
+  const autoDismiss = useEffectEvent(() => onDismiss());
+
   useEffect(() => {
-    const timer = setTimeout(onDismiss, AUTO_DISMISS_MS);
+    const timer = setTimeout(() => autoDismiss(), AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [onDismiss]);
+  }, []);
 
   return (
     <div
