@@ -43,6 +43,7 @@ it.each(["done", "failed"])("isolates benchmark credentials and reports %s", sta
     const http = require("node:http");
     const inherited = ${JSON.stringify(Object.keys(hostSettings))}.filter(key => key in process.env);
     console.log("[boot-maintenance] inherited parent keys=" + inherited.join(","));
+    setTimeout(() => console.log("[boot-maintenance] total: 1 ms; state=" + ${JSON.stringify(state)}), 300);
     http.createServer((req, res) => res.end(JSON.stringify({bootMaintenance:{state:${JSON.stringify(state)},currentStep:null}})))
       .listen(Number(process.argv.at(-1)), "127.0.0.1");
   `);
@@ -53,5 +54,7 @@ it.each(["done", "failed"])("isolates benchmark credentials and reports %s", sta
   expect(result.error).toBeUndefined();
   expect(result.stdout).toContain("final_state=" + state);
   expect(result.stdout.split(/\r?\n/)).toContain("[boot-maintenance] inherited parent keys=");
+  // Printed well after the final state was served: the benchmark waits for the line itself.
+  expect(result.stdout).toContain("[boot-maintenance] total: 1 ms; state=" + state);
   expect(result.status).toBe(state === "failed" ? 1 : 0);
 });
