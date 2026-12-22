@@ -326,9 +326,14 @@ export async function prepareNetworkSnowballSource(input: {
       canonicalSeedUrl: initialSource.canonicalUrl,
       maxRequests: input.traversal.maxProviderRequests,
     });
+    // The reader announces every address before it tries it, redirects included.
+    let lastTriedUrl = initialSource.canonicalUrl;
     try {
       const response = await transport(initialSource.canonicalUrl, {
-        beforeRequest: budget.consume,
+        beforeRequest: (url) => {
+          lastTriedUrl = url;
+          return budget.consume(url);
+        },
       });
       const finalSource = resolveSnowballSourceUrl(response.url) ?? initialSource;
       if (finalSource.provider === "luma") {
@@ -360,6 +365,9 @@ export async function prepareNetworkSnowballSource(input: {
         };
       }
     } catch {
+      // #756: a short link that led to an X post and failed there has no text either.
+      const failedOnXPost = isXPostSource(initialSource)
+        || isXPostSource(resolveSnowballSourceUrl(lastTriedUrl));
       preparation = {
         resolvedSource: initialSource,
         accessPlan: sourceAccessPlan(initialSource, input.participantAccess.enabled),
@@ -367,7 +375,7 @@ export async function prepareNetworkSnowballSource(input: {
         contentItemIds: [],
         errors: ["The public source could not be read within the safe request boundary."],
         partial: true,
-        ...(isXPostSource(initialSource) ? { unreadable: X_POST_READ_FAILED } : {}),
+        ...(failedOnXPost ? { unreadable: X_POST_READ_FAILED } : {}),
       };
     }
   }

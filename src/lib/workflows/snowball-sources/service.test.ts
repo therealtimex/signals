@@ -5,7 +5,9 @@ import { contentItems } from "@/lib/db/schema";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
 import { emptyXPostTransport, htmlResponse, readableXPage } from "@/test/x-post-pages";
+import { redirectTransport } from "@/test/x-post-redirect";
 import { readEventTraversalPolicy } from "@/lib/workflows/event-sources/policy";
+import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/public-fetch";
 import {
   prepareNetworkSnowballSource,
   previewSnowballSource,
@@ -104,6 +106,58 @@ describe("Network Snowball generic source preparation", () => {
       expect(result).toMatchObject({ publicSource: { title: "Acme", facts: [] }, errors: [], partial: false });
       expect(result).not.toHaveProperty("unreadable");
       expect(db.select().from(contentItems).all()).toEqual([expect.objectContaining({ title: "Acme", body: "" })]);
+    });
+
+    describe("a link that redirects", () => {
+      const shortUrl = "https://short.example/756";
+      const follow = (transport: PublicSourceTransport, url = shortUrl) => {
+        const run = createWorkflowRun({ workflowType: "search", status: "running", trigger: "template" });
+        return prepareNetworkSnowballSource({
+          runId: run.id,
+          ownerWorkspace: "signals",
+          seedUrl: url,
+          traversal: readEventTraversalPolicy({}),
+          participantAccess: { enabled: false, browserSessionName: "" },
+          transport,
+        });
+      };
+
+      it.each([
+        ["an X post", seedUrl],
+        ["an X post on www", "https://www.x.com/acme/status/756"],
+        ["an old Twitter address", "https://twitter.com/acme/status/756"],
+      ])("is not readable when it leads to %s and the read fails there", async (_name, to) => {
+        expect(await follow(redirectTransport(to, 404))).toMatchObject({
+          publicSource: null, contentItemIds: [], unreadable: { reason: "read_failed" },
+        });
+      });
+
+      it.each([
+        ["another site", "https://acme.example/news"],
+        ["a LinkedIn post", "https://www.linkedin.com/posts/acme_launch-activity-756"],
+        ["an X profile", "https://x.com/acme"],
+      ])("stays usable as before when it leads to %s and the read fails there", async (_name, to) => {
+        const result = await follow(redirectTransport(to, 404));
+        expect(result).toMatchObject({ publicSource: null, partial: true });
+        expect(result).not.toHaveProperty("unreadable");
+      });
+
+      it("is not readable when an X post leads to another site and the read fails there", async () => {
+        const result = await follow(redirectTransport("https://acme.example/news", 404), seedUrl);
+        expect(result).toMatchObject({ publicSource: null, unreadable: { reason: "read_failed" } });
+      });
+
+      it("stays usable as before when the short link itself fails", async () => {
+        const result = await follow(redirectTransport(shortUrl, 404));
+        expect(result).toMatchObject({ publicSource: null, partial: true });
+        expect(result).not.toHaveProperty("unreadable");
+      });
+
+      it("is read when it leads to an X post with text", async () => {
+        const result = await follow(redirectTransport(seedUrl, 200, readableXPage("We raised a round.")));
+        expect(result).toMatchObject({ resolvedSource: { canonicalUrl: seedUrl }, partial: false });
+        expect(result).not.toHaveProperty("unreadable");
+      });
     });
 
     it("previews the empty page as not readable, and a plain page as before", async () => {

@@ -37,6 +37,7 @@ import {
 import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/public-fetch";
 import { resetCoreTables } from "@/test/db";
 import { emptyXPostTransport, htmlResponse, readableXPostTransport } from "@/test/x-post-pages";
+import { redirectTransport } from "@/test/x-post-redirect";
 
 const X_POST = "https://x.com/acme/status/756";
 const failingTransport: PublicSourceTransport = async () => { throw new Error("source_http_404"); };
@@ -94,11 +95,13 @@ describe("#756 a Network Snowball run from an X post that can't be read", () => 
     async () => undefined,
   );
 
-  function expectEndedWithoutAgent(result: Awaited<ReturnType<typeof launch>>, reason: string, sentence: string) {
+  function expectEndedWithoutAgent(
+    result: Awaited<ReturnType<typeof launch>>, reason: string, sentence: string, sourceUrl = X_POST,
+  ) {
     expect(events).not.toContain("agent");
     expect(result).toMatchObject({
       success: false, errorCode: "x_post_unreadable", httpStatus: 409,
-      error: expect.stringContaining(sentence), details: { reason, sourceUrl: X_POST },
+      error: expect.stringContaining(sentence), details: { reason, sourceUrl },
     });
     const run = getWorkflowRun(result.workflowRunId!);
     expect(run).toMatchObject({ status: "failed", errorItems: 1, completedAt: expect.any(Number) });
@@ -119,6 +122,19 @@ describe("#756 a Network Snowball run from an X post that can't be read", () => 
 
   it("ends when the read fails", async () => {
     expectEndedWithoutAgent(await launch(X_POST, failingTransport), "read_failed", "could not read this X post");
+  });
+
+  it("ends when a short link leads to an X post that can't be read", async () => {
+    const shortUrl = "https://short.example/756";
+    expectEndedWithoutAgent(
+      await launch(shortUrl, redirectTransport(X_POST, 404)), "read_failed", "could not read this X post", shortUrl,
+    );
+  });
+
+  it("still starts the agent when a short link fails on another site", async () => {
+    expect(await launch("https://short.example/756", redirectTransport("https://acme.example/news", 404)))
+      .toMatchObject({ success: true });
+    expect(events).toContain("agent");
   });
 
   it("ends when preparing the source throws", async () => {
