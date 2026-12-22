@@ -113,7 +113,7 @@ Network Snowball preserves LinkedIn discoveries that fail the identity-evidence 
 
 When the check had read the person's LinkedIn page, the promoted contact gets the picture seen there. The contact shows initials instead when that page had no usable picture, when you correct the profile address during promotion, or when LinkedIn's address for the picture has expired.
 
-Contacts you promoted without a picture can still get one: run **Contact profile pipeline** from the agent gallery. It looks for a picture online and also writes a persona for contacts that have none. Each run takes up to 20 contacts, those with the lowest enrichment score first. For particular people, ask your agent to start that workflow for those contacts only, up to 50 at a time. Not everyone has a picture that can be found this way.
+Contacts you promoted without a picture can still get one: run **Contact profile pipeline** from the agent gallery. It looks for a picture online and also writes a persona for contacts that have none. Each run takes up to 20 contacts, those with the lowest enrichment score first. For particular people, ask your agent to start that workflow for those contacts only, up to 50 at a time. The personas need RealTimeX's language model. If it doesn't answer, the run stops after the first person whose persona it couldn't write, and the people after that one get no picture in that run. Not everyone has a picture that can be found this way.
 
 ### Timeline vs. Graph View
 
