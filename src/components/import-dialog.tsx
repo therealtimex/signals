@@ -165,15 +165,17 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch(config.importEndpoint, { method: "POST", body: formData });
-      // An error page may not be JSON; the server still answered.
-      const data = await res.json().catch(() => null);
 
-      if (!res.ok || !data) {
-        setError(data?.error || "Import failed");
+      if (!res.ok) {
+        // An error page may not be JSON.
+        const failure = await res.json().catch(() => null);
+        setError(failure?.error || "Import failed");
         setPhase("ready");
         onFailure?.();
         return;
       }
+
+      const data = await res.json();
 
       const result: ImportSuccess = {
         added: data.result?.added ?? 0,
