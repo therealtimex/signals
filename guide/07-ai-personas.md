@@ -96,12 +96,16 @@ The message appears in the **Persona** card. These are the common ones:
 
 These never go into the evidence for a persona:
 
-- The contact's email address and phone number fields. If an email address is also stored in the contact's name, or in an account's handle or display name, as an import can do, it is left out there too.
-- A phone number that is the contact's whole name, or the handle or display name of a WhatsApp account. On other platforms, digits alone can be an account id, so a number is left out only if it starts with +. A number inside a longer name is sent.
+- The contact's email address and phone number fields
 - The text of emails and direct messages stored in Signals
 - Tags, funnel stage and scores
 - Interactions marked as private, except seen posts
 - Employers, companies and niches marked as private
+
+An import can also store an email address or a phone number as the contact's name, or as an account's handle or display name. Signals filters these three places:
+
+- **Email addresses** that it recognizes are taken out. Some unusual ones are not recognized and can still reach the model, for example an address with a quoted part that starts with a space and contains an @.
+- **Phone numbers** of 7 to 15 digits are left out when the number is the contact's whole name, or the handle or display name of a WhatsApp account, and is written with only digits, spaces, dots, dashes, brackets and +, with or without tel: in front. On other platforms, digits alone can be an account id, so such a number is left out only if it starts with + or tel:. A number written another way, for example with a slash or an extension, can still reach the model, and so can a number inside a longer name.
 
 Other text is sent as it is written. An email address or a phone number in a job title, a company name, someone's bio or a post goes along with that text, and so does the summary of a shared interaction, also when it describes an email or a direct message.
 
