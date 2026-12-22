@@ -67,26 +67,33 @@ export function AnalyticsDashboard() {
     content: false,
     "sync-health": false,
   });
+  const [failed, setFailed] = useState(false);
 
   const fetchTab = useCallback(
-    async (tab: TabId, r: TimeRange) => {
+    async (tab: TabId, r: TimeRange, signal: AbortSignal) => {
       setLoading((prev) => ({ ...prev, [tab]: true }));
+      setFailed(false);
+      let json: unknown = null;
       try {
-        const res = await fetch(`/api/analytics/${tab}?range=${r}`);
-        if (res.ok) {
-          const json = await res.json();
-          setData((prev) => ({ ...prev, [tab]: json }));
-        }
-      } finally {
-        setLoading((prev) => ({ ...prev, [tab]: false }));
+        const res = await fetch(`/api/analytics/${tab}?range=${r}`, { signal });
+        if (res.ok) json = await res.json();
+      } catch {
+        // No answer: handled below like a refused one.
       }
+      // Only the newest request may change the page; an older one was aborted.
+      if (signal.aborted) return;
+      setData((prev) => ({ ...prev, [tab]: json }));
+      setFailed(json === null);
+      setLoading((prev) => ({ ...prev, [tab]: false }));
     },
     []
   );
 
   // Fetch active tab when tab or range changes
   useEffect(() => {
-    fetchTab(activeTab, range);
+    const controller = new AbortController();
+    void fetchTab(activeTab, range, controller.signal);
+    return () => controller.abort();
   }, [activeTab, range, fetchTab]);
 
   return (
@@ -113,6 +120,12 @@ export function AnalyticsDashboard() {
               </SelectContent>
             </Select>
           </div>
+
+          {failed && (
+            <p role="alert" className="mt-4 text-sm text-destructive">
+              Could not load analytics for this time range. Reload the page to try again.
+            </p>
+          )}
 
           <TabsContent value="overview" className="mt-4">
             {loading.overview ? <OverviewSkeleton /> : <OverviewTab data={data.overview} />}

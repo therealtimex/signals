@@ -169,6 +169,137 @@ describe("AnalyticsDashboard Content tab", () => {
     expect(titles()).toEqual(["Old post"]);
   });
 
+  describe("when the range changes again before the first answer", () => {
+    const EMPTY = "No engagement numbers were collected in this time range.";
+    const isLoading = () => container.querySelector('[data-slot="skeleton"]') !== null;
+    const alertText = () => container.querySelector('[role="alert"]')?.textContent ?? null;
+
+    /** Holds each request until the test answers it, in any order. */
+    function holdRequests({ honourAbort = false } = {}) {
+      const held = new Map<string, { resolve: (r: Response) => void; reject: (e: Error) => void }>();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (url: string, init?: RequestInit) =>
+            new Promise<Response>((resolve, reject) => {
+              held.set(url, { resolve, reject });
+              if (honourAbort) {
+                init?.signal?.addEventListener("abort", () =>
+                  reject(new DOMException("The operation was aborted.", "AbortError"))
+                );
+              }
+            })
+        )
+      );
+      const url = (range: string) => `/api/analytics/content?range=${range}`;
+      return {
+        async answer(range: string) {
+          held.get(url(range))!.resolve(await GET(new NextRequest(`http://localhost${url(range)}`)));
+          await flush();
+        },
+        async refuse(range: string) {
+          held.get(url(range))!.resolve(new Response(null, { status: 500 }));
+          await flush();
+        },
+        async drop(range: string) {
+          held.get(url(range))!.reject(new TypeError("Failed to fetch"));
+          await flush();
+        },
+      };
+    }
+
+    // "Last 7 days" is empty, "Last 30 days" has one post and "Last 90 days" has two.
+    beforeEach(async () => {
+      seedPost("d20", "acct-x", "Twenty days", daysAgo(20), { likes: 2 });
+      seedPost("d60", "acct-x", "Sixty days", daysAgo(60), { likes: 3 });
+      await openContentTab("30d");
+      expect(titles()).toEqual(["Twenty days"]);
+    });
+
+    it("keeps loading when the older answer comes first", async () => {
+      const requests = holdRequests();
+      await selectRange("90d");
+      await selectRange("7d");
+
+      await requests.answer("90d");
+      expect(isLoading()).toBe(true);
+      expect(titles()).toEqual([]);
+
+      await requests.answer("7d");
+      expect(isLoading()).toBe(false);
+      expect(container.textContent).toContain(EMPTY);
+    });
+
+    it("keeps the empty message when the older answer comes last", async () => {
+      const requests = holdRequests();
+      await selectRange("90d");
+      await selectRange("7d");
+
+      await requests.answer("7d");
+      await requests.answer("90d");
+      expect(titles()).toEqual([]);
+      expect(container.textContent).toContain(EMPTY);
+    });
+
+    it("keeps the table when the older, empty answer comes last", async () => {
+      const requests = holdRequests();
+      await selectRange("7d");
+      await selectRange("90d");
+
+      await requests.answer("90d");
+      await requests.answer("7d");
+      expect(titles()).toEqual(["Sixty days", "Twenty days"]);
+      expect(container.textContent).not.toContain(EMPTY);
+    });
+
+    it.each(["refuse", "drop"] as const)("ignores an older failure (%s)", async (fail) => {
+      const requests = holdRequests();
+      await selectRange("7d");
+      await selectRange("90d");
+
+      await requests[fail]("7d");
+      expect(isLoading()).toBe(true);
+      expect(alertText()).toBeNull();
+
+      await requests.answer("90d");
+      expect(titles()).toEqual(["Sixty days", "Twenty days"]);
+      expect(alertText()).toBeNull();
+    });
+
+    it("shows no error for the request it aborts", async () => {
+      const requests = holdRequests({ honourAbort: true });
+      await selectRange("7d");
+      await selectRange("90d");
+      expect(isLoading()).toBe(true);
+      expect(alertText()).toBeNull();
+
+      await requests.answer("90d");
+      expect(titles()).toEqual(["Sixty days", "Twenty days"]);
+      expect(alertText()).toBeNull();
+    });
+
+    it.each(["refuse", "drop"] as const)(
+      "says that the newest range failed and drops the older numbers (%s)",
+      async (fail) => {
+        const requests = holdRequests();
+        await selectRange("90d");
+        await selectRange("7d");
+
+        await requests[fail]("7d");
+        await requests.answer("90d");
+        expect(isLoading()).toBe(false);
+        expect(titles()).toEqual([]);
+        expect(container.textContent).not.toContain(EMPTY);
+        expect(alertText()).toContain("Could not load analytics for this time range.");
+
+        await selectRange("30d");
+        expect(alertText()).toBeNull();
+        await requests.answer("30d");
+        expect(titles()).toEqual(["Twenty days"]);
+      }
+    );
+  });
+
   it("keeps the plain empty state for all time", async () => {
     await openContentTab("all");
 
