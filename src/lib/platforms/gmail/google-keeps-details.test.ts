@@ -263,6 +263,42 @@ describe.each([
     expect(names()).toEqual(["John Smith Jr."]);
   });
 
+  // A card with only a first or only a last name changes that part and keeps the rest.
+  it.each([
+    ["John Smith Jr.", "John", "Smith", { given: "Johnny" }, "Johnny Smith Jr."],
+    ["John Smith Jr.", "John", "Smith", { family: "King" }, "John King Jr."],
+    ["Maria Anna Rossi", "Maria", "Rossi", { given: "Mary" }, "Mary Anna Rossi"],
+    ["John Smith", "John", "Smith", { given: "Johnny" }, "Johnny Smith"],
+    ["James James", "James", "James", { family: "King" }, "James King"],
+    // The stored name already says it, in a longer form.
+    ["John Smith Jr.", "John", "Smith Jr.", { family: "Smith" }, "John Smith Jr."],
+    ["Mary Ann Lee", "Mary Ann", "Lee", { given: "Mary" }, "Mary Ann Lee"],
+    // The old part isn't a word of the full name.
+    ["Johnny Smith Jr.", "John", "Smith", { given: "Jack" }, "Johnny Smith Jr."],
+    ["王伟", "伟", "王", { given: "偉" }, "王伟"],
+    // The missing part is added to a name that was only the other one.
+    ["John", "John", null, { family: "Smith" }, "John Smith"],
+    ["Dr. Strange", null, null, { given: "Stephen" }, "Dr. Strange"],
+  ] as const)("%s (%s, %s) and a card with only %j", async (name, firstName, lastName, card, expected) => {
+    const { id } = createContact({ name, email: EMAIL });
+    updateContact(id, { firstName, lastName });
+    updateContact(id, { name });
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring({ ...card, email: EMAIL })).toMatchObject({ added: 0, updated: 1, errors: [] });
+      expect(names(), `after round ${round}`).toEqual([expected]);
+    }
+    expect(getContactById(id)).toMatchObject({
+      firstName: "given" in card ? card.given : firstName,
+      lastName: "family" in card ? card.family : lastName,
+    });
+  });
+
+  it.each(["John", "Johnny"])("a card shown as %s with both parts doesn't drop the last name", async (display) => {
+    createContact({ name: "John Doe Jr.", firstName: "John", lastName: "Doe", email: EMAIL });
+    await bring({ display, given: "John", family: "Smith", email: EMAIL });
+    expect(names()).toEqual(["John Smith"]);
+  });
+
   it("emptied first and last name fields are filled again", async () => {
     const { id } = createContact({ name: "Ada Lovelace", email: EMAIL });
     updateContact(id, { firstName: null, lastName: null });
