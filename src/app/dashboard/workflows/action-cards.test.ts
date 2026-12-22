@@ -339,21 +339,107 @@ describe("file imports on the Automation page", () => {
     expect(toast()?.textContent).toContain("View in Runs");
   });
 
-  it("says 'Last import failed' when the import answers but saved no row, as the server records it", async () => {
-    sqlite.exec(`CREATE TEMP TRIGGER t130_rows BEFORE INSERT ON contacts
-      BEGIN SELECT RAISE(ABORT, 'no row'); END`);
-    try {
-      await chooseFile("Import Connections Export", new File([LINKEDIN_CSV], "Connections.csv"));
-      await runImport();
-    } finally {
-      sqlite.exec("DROP TRIGGER temp.t130_rows");
+  describe("when rows fail but the route answers 200", () => {
+    /** The database refuses these rows, as a constraint or a full disk would. */
+    function rejectRows(table: string, when = "1") {
+      sqlite.exec(`CREATE TEMP TRIGGER t130_rows_${table} BEFORE INSERT ON ${table} WHEN ${when}
+        BEGIN SELECT RAISE(ABORT, 'secret detail'); END`);
     }
 
-    expect(importRuns()).toEqual([{ status: "failed" }]);
-    const shown = card("Import Connections Export").textContent;
-    expect(shown).toContain("Last import failed");
-    await reload();
-    expect(card("Import Connections Export").textContent).toBe(shown);
+    afterEach(() => {
+      sqlite.exec("DROP TRIGGER IF EXISTS temp.t130_rows_contacts");
+      sqlite.exec("DROP TRIGGER IF EXISTS temp.t130_rows_content_items");
+    });
+
+    const expectNoErrorText = () => {
+      for (const text of ["secret detail", "Failed to process", "Sample", "130130"]) {
+        expect(toast()?.textContent).not.toContain(text);
+      }
+    };
+    const viewRun = () =>
+      [...toast()!.querySelectorAll("button")].find((b) => b.textContent === "View in Runs");
+
+    it.each(PLATFORMS)("$platform: says that the import failed when no row was saved", async (entry) => {
+      rejectRows("contacts");
+      rejectRows("content_items");
+      await chooseFile(entry.card, entry.goodFile());
+      await runImport();
+
+      const name = entry.goodFile().name;
+      expect(importRuns().every((run) => run.status === "failed")).toBe(true);
+      expect(toast()?.textContent).toContain(
+        `Import failed. ${name}: 0 added, 0 updated, 0 skipped, 2 failed`
+      );
+      expect(toast()?.textContent).not.toContain("Imported");
+      expect(toast()?.getAttribute("role")).toBe("alert");
+      expectNoErrorText();
+      expect(container.textContent).not.toContain("contacts need profile work");
+      const shown = card(entry.card).textContent;
+      expect(shown).toContain("Last import failed");
+      await click(viewRun()!);
+      const runIds = sqlite.prepare("SELECT id FROM workflow_runs WHERE workflow_type = 'import'").all() as Array<{ id: string }>;
+      expect(runIds.map((run) => `/dashboard/workflows/${run.id}`)).toContain(router.push.mock.calls[0][0]);
+      await reload();
+      expect(card(entry.card).textContent).toBe(shown);
+    });
+
+    it.each(PLATFORMS.filter((entry) => entry.platform !== "x"))(
+      "$platform: names how many rows failed next to the other numbers",
+      async (entry) => {
+        rejectRows("contacts", "NEW.name LIKE 'Ben%'");
+        await chooseFile(entry.card, entry.goodFile());
+        await runImport();
+
+        expect(importRuns()).toEqual([{ status: "completed" }]);
+        expect(toast()?.textContent).toContain(
+          `Imported ${entry.goodFile().name}: 1 added, 0 updated, 0 skipped, 1 failed`
+        );
+        expect(toast()?.getAttribute("role")).toBe("alert");
+        expectNoErrorText();
+        expect(card(entry.card).textContent).toContain("1 added · 0 updated · 0 skipped");
+      }
+    );
+
+    it.each([
+      ["contacts", "0 contacts added · 1 tweets imported · 1 failed", "1 added · 0 updated · 0 skipped"],
+      ["content_items", "1 contacts added · 0 tweets imported · 1 failed", "Last import failed"],
+    ])("x: judges both parts together when only %s fail", async (table, message, cardText) => {
+      rejectRows(table);
+      await chooseFile("Import X archive", xArchive("archive.zip"));
+      await runImport();
+
+      expect(toast()?.textContent).toContain(message);
+      expect(toast()?.textContent).not.toContain("Import failed");
+      expectNoErrorText();
+      // The card shows the last of the two runs, the tweets.
+      expect(card("Import X archive").textContent).toContain(cardText);
+    });
+
+    it("doesn't claim that only the history is missing when rows failed too", async () => {
+      rejectRows("contacts", "NEW.name LIKE 'Ben%'");
+      rejectImportHistory();
+      await chooseFile("Import Connections Export", new File([LINKEDIN_CSV], "Connections.csv"));
+      await runImport();
+
+      expect(toast()?.textContent).toContain("1 added, 0 updated, 0 skipped, 1 failed");
+      expect(toast()?.textContent).toContain("This import's history entry is missing, so it isn't listed in Runs.");
+      expect(toast()?.textContent).not.toContain("Your contacts are imported");
+    });
+
+    it("doesn't turn the card red when every row failed and the run could not be recorded", async () => {
+      rejectRows("contacts");
+      rejectImportHistory();
+      await chooseFile("Import Connections Export", new File([LINKEDIN_CSV], "Connections.csv"));
+      await runImport();
+
+      expect(importRuns()).toEqual([]);
+      expect(toast()?.textContent).toContain("Import failed. Connections.csv");
+      expect(viewRun()).toBeUndefined();
+      const shown = card("Import Connections Export").textContent;
+      expect(shown).not.toContain("Last import failed");
+      await reload();
+      expect(card("Import Connections Export").textContent).toBe(shown);
+    });
   });
 
   it("doesn't reload the page when no server answered", async () => {

@@ -50,6 +50,8 @@ export interface ImportSuccess {
   added: number;
   updated: number;
   skipped: number;
+  /** Rows that failed. Only the count: the error texts can hold a contact's data. */
+  failed: number;
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
@@ -181,6 +183,7 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         added: data.result?.added ?? 0,
         updated: data.result?.updated ?? 0,
         skipped: data.result?.skipped ?? 0,
+        failed: data.result?.errors?.length ?? 0,
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,

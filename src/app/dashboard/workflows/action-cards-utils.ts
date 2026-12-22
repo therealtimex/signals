@@ -12,23 +12,44 @@ export function actionNeedsPlatformConnection(
   return !isConnected && !isLoading;
 }
 
+type ImportCounts = { added: number; updated: number; skipped: number; failed: number };
+
+/** Nothing written and at least one failed row: what the server records as a failed run. */
+export function importFailedEntirely(result: ImportCounts): boolean {
+  return result.failed > 0 && result.added + result.updated === 0;
+}
+
+/** "Imported contacts.csv: 3 added, 0 updated, 0 skipped", with the failed rows when there are any. */
+export function importResultMessage(result: ImportCounts & { fileName: string }): string {
+  const counts = [
+    `${result.added} added`,
+    `${result.updated} updated`,
+    `${result.skipped} skipped`,
+    ...(result.failed > 0 ? [`${result.failed} failed`] : []),
+  ].join(", ");
+  return importFailedEntirely(result)
+    ? `Import failed. ${result.fileName}: ${counts}`
+    : `Imported ${result.fileName}: ${counts}`;
+}
+
 /**
  * What to tell someone whose data was imported but whose run, or one of whose
  * runs, could not be recorded (`historyWarning` in the import routes' answers).
  */
 export function importHistoryNotice(
   imported: "contacts" | "archive",
-  result: { added: number; updated: number; workflowRunId: string | null }
+  result: ImportCounts & { workflowRunId: string | null }
 ): string {
-  const wrote = result.added + result.updated > 0;
+  // With failed rows, "only the history is missing" would be wrong.
+  const complete = result.failed === 0 && result.added + result.updated > 0;
   const outcome = imported === "contacts" ? "Your contacts are imported." : "Your archive is imported.";
   // An X archive records two runs, so one of them can be there.
   if (result.workflowRunId) {
-    return wrote
+    return complete
       ? `${outcome} Only part of the history is missing, so Runs doesn't show all of this import.`
       : "Part of this import's history is missing, so Runs doesn't show all of it.";
   }
-  return wrote
+  return complete
     ? `${outcome} Only the history entry is missing, so this import isn't listed in Runs.`
     : "This import's history entry is missing, so it isn't listed in Runs.";
 }

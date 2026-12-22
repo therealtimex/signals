@@ -132,6 +132,7 @@ describe("ImportDialog", () => {
       added: 2,
       updated: 0,
       skipped: 0,
+      failed: 0,
       source: "csv",
       fileName: "Connections.csv",
       workflowRunId: "run-123",

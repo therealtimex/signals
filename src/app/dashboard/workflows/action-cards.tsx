@@ -18,7 +18,9 @@ import {
   ENRICH_ACTION_IDS,
   actionNeedsPlatformConnection,
   getActionRunButtonLabel,
+  importFailedEntirely,
   importHistoryNotice,
+  importResultMessage,
 } from "@/app/dashboard/workflows/action-cards-utils";
 import {
   ImportDialog,
@@ -289,6 +291,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
   const [toast, setToast] = useState<{
     id: number;
     message: string;
+    tone: "success" | "warning" | "danger";
     runId: string | null;
     historyNotice?: string;
   } | null>(null);
@@ -429,15 +432,21 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
   const handleImportSuccess = useCallback((action: ActionDef, result: ImportSuccess) => {
     setImportAction(null);
 
+    const failedEntirely = importFailedEntirely(result);
     const showToast = (message: string, imported: "contacts" | "archive") =>
       setToast((prev) => ({
         id: (prev?.id ?? 0) + 1,
         message,
+        tone: failedEntirely
+          ? "danger"
+          : result.failed > 0 || result.historyWarning
+            ? "warning"
+            : "success",
         runId: result.workflowRunId,
         historyNotice: result.historyWarning ? importHistoryNotice(imported, result) : undefined,
       }));
 
-    if (action.id === "x-import-archive") {
+    if (action.id === "x-import-archive" && !failedEntirely) {
       const contactParts: string[] = [];
       if (result.contactsAdded != null) {
         contactParts.push(`${result.contactsAdded} contacts added`);
@@ -447,7 +456,8 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
       }
       const postsPart =
         result.postsAdded != null ? `${result.postsAdded} tweets imported` : null;
-      const summary = [contactParts.join(", "), postsPart].filter(Boolean).join(" · ");
+      const failedPart = result.failed > 0 ? `${result.failed} failed` : null;
+      const summary = [contactParts.join(", "), postsPart, failedPart].filter(Boolean).join(" · ");
 
       showToast(summary || `Imported ${result.fileName}`, "archive");
 
@@ -459,14 +469,15 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
       }
     } else {
       showToast(
-        `Imported ${result.fileName}: ${result.added} added, ${result.updated} updated, ${result.skipped} skipped`,
-        "contacts"
+        importResultMessage(result),
+        action.id === "x-import-archive" ? "archive" : "contacts"
       );
     }
 
     setUnrecordedImports((prev) => ({
       ...prev,
-      [action.platform]: result.workflowRunId
+      // An import that failed shows on the card only if the server recorded it.
+      [action.platform]: result.workflowRunId || failedEntirely
         ? null
         : {
             status: "completed",
@@ -756,7 +767,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
           key={toast.id}
           message={toast.message}
           detail={toast.historyNotice}
-          tone={toast.historyNotice ? "warning" : "success"}
+          tone={toast.tone}
           // Without a recorded run there is nothing to view.
           actionLabel={toast.historyNotice && !toast.runId ? undefined : "View in Runs"}
           onAction={() => {
