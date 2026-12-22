@@ -227,9 +227,34 @@ describe("file imports on the Automation page", () => {
       );
       expect(toast()?.getAttribute("role")).toBe("alert");
       expect(toast()?.textContent).not.toContain("View in Runs");
-      const shown = card(title).textContent;
-      await reload();
-      expect(card(title).textContent).toBe(shown);
+      expect(card(title).textContent).toMatch(/\d added · 0 updated · 0 skipped/);
+    });
+
+    it("doesn't leave 'Last import failed' on the card after a good retry without history", async () => {
+      const badFile = () => {
+        const form = new FormData();
+        form.append("file", new File([`${LINKEDIN_HEADER}\n`], goodFile().name));
+        return importRoute(formRequest({ body: form }));
+      };
+      await chooseFile(title, goodFile());
+      overrides[importUrl] = badFile;
+      await runImport();
+      expect(card(title).textContent).toContain("Last import failed");
+
+      delete overrides[importUrl];
+      rejectImportHistory();
+      await runImport();
+      expect(importRuns()).toEqual([{ status: "failed" }]);
+      expect(toast()?.textContent).toContain(imported);
+      expect(card(title).textContent).not.toContain("Last import failed");
+      expect(card(title).textContent).toMatch(/\d added · 0 updated · 0 skipped/);
+
+      // The next recorded failure shows again.
+      sqlite.exec("DROP TRIGGER temp.t130_history");
+      await chooseFile(title, goodFile());
+      overrides[importUrl] = badFile;
+      await runImport();
+      expect(card(title).textContent).toContain("Last import failed");
     });
 
     it("shows no warning, and the way to the run, when the run was recorded", async () => {

@@ -292,6 +292,9 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
     runId: string | null;
     historyNotice?: string;
   } | null>(null);
+  // Imports whose run could not be recorded, so the page can't read them back. Without this the
+  // card would keep showing the import before, for example "Last import failed" after a good retry.
+  const [unrecordedImports, setUnrecordedImports] = useState<Partial<ImportStatsByPlatform>>({});
   const [pipelineFollowUp, setPipelineFollowUp] = useState<{
     uniqueContactCount: number;
     running: boolean;
@@ -461,7 +464,27 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
       );
     }
 
+    setUnrecordedImports((prev) => ({
+      ...prev,
+      [action.platform]: result.workflowRunId
+        ? null
+        : {
+            status: "completed",
+            added: result.added,
+            updated: result.updated,
+            skipped: result.skipped,
+            lastRunAt: Math.floor(Date.now() / 1000),
+            source: result.source,
+            fileName: result.fileName,
+          },
+    }));
     // Re-reads the last recorded import, so the card says what a reload would say.
+    router.refresh();
+  }, [router]);
+
+  const handleImportFailure = useCallback((action: ActionDef) => {
+    setUnrecordedImports((prev) => ({ ...prev, [action.platform]: null }));
+    // Shows "Last import failed" if, and only if, the server recorded a failed run.
     router.refresh();
   }, [router]);
 
@@ -629,7 +652,9 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
 
                       {action.type === "upload" ? (
                         (() => {
-                          const stats = isLoading ? null : importStats[platform];
+                          const stats = isLoading
+                            ? null
+                            : unrecordedImports[platform] ?? importStats[platform];
                           if (!stats) return null;
                           return (
                             <div className="space-y-1 text-xs text-muted-foreground">
@@ -722,7 +747,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
           open
           onClose={() => setImportAction(null)}
           onSuccess={(result) => handleImportSuccess(importAction, result)}
-          onFailure={() => router.refresh()}
+          onFailure={() => handleImportFailure(importAction)}
         />
       )}
 
