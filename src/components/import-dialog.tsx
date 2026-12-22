@@ -61,7 +61,6 @@ export interface ImportSuccess {
   contactsAdded?: number;
   contactsUpdated?: number;
   postsAdded?: number;
-  uniqueContactCount?: number;
   handlesUpdated?: number;
 }
 
@@ -193,7 +192,6 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         contactsAdded: data.contacts?.added,
         contactsUpdated: data.contacts?.updated,
         postsAdded: data.posts?.added,
-        uniqueContactCount: data.uniqueContactCount,
         handlesUpdated: data.handleBackfill?.updated,
       };
       reset();

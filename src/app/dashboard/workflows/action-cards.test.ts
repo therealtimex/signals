@@ -59,12 +59,13 @@ const TAKEOUT_CSV = [
   "Ben Sample,Ben,Sample,ben.t130@example.com",
 ].join("\n");
 
+const X_TWEETS =
+  'window.YTD.tweets.part0 = [{"tweet":{"id_str":"130001","full_text":"Sample","created_at":"Wed Oct 10 20:19:24 +0000 2018"}}]';
+
 function xArchive(name: string): File {
   const bytes = zipSync({
     "data/follower.js": strToU8('window.YTD.follower.part0 = [{"follower":{"accountId":"130130"}}]'),
-    "data/tweets.js": strToU8(
-      'window.YTD.tweets.part0 = [{"tweet":{"id_str":"130001","full_text":"Sample","created_at":"Wed Oct 10 20:19:24 +0000 2018"}}]'
-    ),
+    "data/tweets.js": strToU8(X_TWEETS),
   });
   return new File([new Uint8Array(bytes)], name);
 }
@@ -415,6 +416,83 @@ describe("file imports on the Automation page", () => {
       expect(card("Import X archive").textContent).toContain(cardText);
     });
 
+    /** An X archive with these followers, and accounts followed or tweets when given. */
+    const followers = (ids: string[], { following = [] as string[], tweets = "" } = {}) => {
+      const slice = (key: string, accounts: string[]) =>
+        strToU8(
+          `window.YTD.${key}.part0 = ${JSON.stringify(accounts.map((accountId) => ({ [key]: { accountId } })))}`
+        );
+      const bytes = zipSync({
+        "data/follower.js": slice("follower", ids),
+        ...(following.length > 0 ? { "data/following.js": slice("following", following) } : {}),
+        ...(tweets ? { "data/tweets.js": strToU8(tweets) } : {}),
+      });
+      return new File([new Uint8Array(bytes)], "archive.zip");
+    };
+    const profileHint = () => container.textContent?.match(/(\d+) X archive contacts need profile work/)?.[1];
+
+    it("x: asks for profile work only for contacts that were saved", async () => {
+      // All contacts fail, the tweet is saved.
+      rejectRows("contacts");
+      await chooseFile("Import X archive", followers(["130130", "130131"], { tweets: X_TWEETS }));
+      await runImport();
+      expect(toast()?.textContent).toContain("0 contacts added · 1 tweets imported · 2 failed");
+      expect(profileHint()).toBeUndefined();
+
+      // One of the two contacts fails.
+      sqlite.exec("DROP TRIGGER temp.t130_rows_contacts");
+      rejectRows("contacts", "NEW.name LIKE '%130131'");
+      await chooseFile("Import X archive", followers(["130130", "130131"], { tweets: X_TWEETS }));
+      await runImport();
+      expect(toast()?.textContent).toContain("1 contacts added · 0 tweets imported · 1 failed");
+      expect(profileHint()).toBe("1");
+    });
+
+    it("x: asks for profile work when contacts were saved and all tweets failed", async () => {
+      rejectRows("content_items");
+      await chooseFile("Import X archive", followers(["130130", "130131"], { tweets: X_TWEETS }));
+      await runImport();
+      expect(toast()?.textContent).toContain("2 contacts added · 0 tweets imported · 1 failed");
+      expect(profileHint()).toBe("2");
+    });
+
+    it("x: doesn't ask for profile work when an import neither added nor updated a contact", async () => {
+      await chooseFile("Import X archive", followers(["130130"]));
+      await runImport();
+      expect(profileHint()).toBe("1");
+
+      // The contact is known and skipped, the tweet is new.
+      await reload();
+      await chooseFile("Import X archive", followers(["130130"], { tweets: X_TWEETS }));
+      await runImport();
+      expect(toast()?.textContent).toContain("0 contacts added · 1 tweets imported");
+      expect(profileHint()).toBeUndefined();
+
+      // Only the contact's handle is new, from a reply.
+      await reload();
+      const reply = X_TWEETS.replace(
+        '"id_str":"130001"',
+        '"id_str":"130002","in_reply_to_user_id_str":"130130","in_reply_to_screen_name":"sample_130"'
+      );
+      await chooseFile("Import X archive", followers(["130130"], { tweets: reply }));
+      await runImport();
+      expect(toast()?.textContent).toContain("0 contacts added, 1 handles from tweets · 1 tweets imported");
+      expect(profileHint()).toBeUndefined();
+    });
+
+    it("x: counts updated contacts in the request for profile work, and no skipped ones", async () => {
+      await chooseFile("Import X archive", followers(["130130", "130131"]));
+      await runImport();
+      expect(profileHint()).toBe("2");
+
+      // One known contact is now also followed, one is new and one is skipped.
+      await reload();
+      await chooseFile("Import X archive", followers(["130130", "130131", "130132"], { following: ["130130"] }));
+      await runImport();
+      expect(toast()?.textContent).toContain("1 contacts added");
+      expect(profileHint()).toBe("2");
+    });
+
     it("doesn't claim that only the history is missing when rows failed too", async () => {
       rejectRows("contacts", "NEW.name LIKE 'Ben%'");
       rejectImportHistory();
@@ -451,16 +529,11 @@ describe("file imports on the Automation page", () => {
     });
 
     it("says that the import failed, as the server records it, when the other rows were skipped", async () => {
-      const followers = (...ids: string[]) => {
-        const list = ids.map((id) => `{"follower":{"accountId":"${id}"}}`).join(",");
-        const bytes = zipSync({ "data/follower.js": strToU8(`window.YTD.follower.part0 = [${list}]`) });
-        return new File([new Uint8Array(bytes)], "archive.zip");
-      };
-      await chooseFile("Import X archive", followers("130130"));
+      await chooseFile("Import X archive", followers(["130130"]));
       await runImport();
       // The first follower is known by now and is skipped; the new one fails.
       rejectRows("contacts");
-      await chooseFile("Import X archive", followers("130130", "130131"));
+      await chooseFile("Import X archive", followers(["130130", "130131"]));
       await runImport();
 
       expect(importRuns()).toEqual([{ status: "completed" }, { status: "failed" }]);

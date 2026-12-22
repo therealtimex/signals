@@ -299,7 +299,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
   // card would keep showing the import before, for example "Last import failed" after a good retry.
   const [unrecordedImports, setUnrecordedImports] = useState<Partial<ImportStatsByPlatform>>({});
   const [pipelineFollowUp, setPipelineFollowUp] = useState<{
-    uniqueContactCount: number;
+    contactCount: number;
     running: boolean;
   } | null>(null);
 
@@ -461,12 +461,9 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
 
       showToast(summary || `Imported ${result.fileName}`, "archive");
 
-      if ((result.uniqueContactCount ?? 0) > 0) {
-        setPipelineFollowUp({
-          uniqueContactCount: result.uniqueContactCount ?? 0,
-          running: false,
-        });
-      }
+      // Only the saved contacts: the tweets can be imported when every contact failed.
+      const contactCount = (result.contactsAdded ?? 0) + (result.contactsUpdated ?? 0);
+      if (contactCount > 0) setPipelineFollowUp({ contactCount, running: false });
     } else {
       showToast(
         importResultMessage(result),
@@ -559,7 +556,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
       {pipelineFollowUp && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm flex flex-wrap items-center justify-between gap-3">
           <p>
-            <span className="font-medium">{pipelineFollowUp.uniqueContactCount}</span> X archive
+            <span className="font-medium">{pipelineFollowUp.contactCount}</span> X archive
             contacts need profile work (avatars + personas). Run the Contact profile pipeline in
             batches of 20.
           </p>
