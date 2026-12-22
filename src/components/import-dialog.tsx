@@ -71,6 +71,20 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Extensions from an `accept` list such as ".csv,.zip". */
+function acceptedExtensions(accept: string): string[] {
+  return accept
+    .split(",")
+    .map((extension) => extension.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** ".csv", ".csv or .zip", ".zip, .csv or .vcf" */
+function formatExtensions(extensions: string[]): string {
+  if (extensions.length < 2) return extensions.join("");
+  return `${extensions.slice(0, -1).join(", ")} or ${extensions[extensions.length - 1]}`;
+}
+
 interface ImportDialogProps {
   config: ImportDialogConfig;
   open: boolean;
@@ -104,6 +118,13 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
 
   const inspectFile = useCallback(
     async (selected: File) => {
+      const extensions = acceptedExtensions(config.accept);
+      const name = selected.name.toLowerCase();
+      if (!extensions.some((extension) => name.endsWith(extension))) {
+        setError(`Can't import "${selected.name}". Choose a ${formatExtensions(extensions)} file.`);
+        return;
+      }
+
       setFile(selected);
       setError(null);
       setPreview(null);
@@ -132,7 +153,7 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         setPhase("pick");
       }
     },
-    [config.previewEndpoint]
+    [config.accept, config.previewEndpoint]
   );
 
   const runImport = useCallback(async () => {

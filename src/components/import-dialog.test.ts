@@ -164,6 +164,81 @@ describe("ImportDialog", () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
+  async function dropFile(file: File) {
+    const dropZone = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Drop your export here")
+    )!;
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
+    await act(async () => {
+      dropZone.dispatchEvent(drop);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it.each([
+    [".csv,.zip", "Choose a .csv or .zip file."],
+    [".zip,.csv,.vcf", "Choose a .zip, .csv or .vcf file."],
+    [".zip", "Choose a .zip file."],
+  ])("refuses a dropped file the dialog doesn't take (%s) without a request", async (accept, hint) => {
+    const fetchMock = mockImportFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const onFailure = vi.fn();
+    await act(async () => {
+      root.render(
+        createElement(ImportDialog, {
+          config: { ...CONFIG, accept },
+          open: true,
+          onClose: vi.fn(),
+          onSuccess: vi.fn(),
+          onFailure,
+        })
+      );
+    });
+
+    for (const name of ["notes.txt", "export", "contacts.csv.txt"]) {
+      await dropFile(new File(["text"], name));
+      expect(container.querySelector('[data-testid="import-dialog-error"]')?.textContent).toBe(
+        `Can't import "${name}". ${hint}`
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Drop your export here or click to browse");
+    expect(
+      container.querySelector('[data-testid="import-dialog-file-input"]')?.getAttribute("accept")
+    ).toBe(accept);
+
+    // The right file still goes through, and the message goes away.
+    await dropFile(new File(["bytes"], "export.zip"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="import-dialog-error"]')).toBeNull();
+  });
+
+  it.each([
+    [".csv,.zip", "Connections.CSV"],
+    [".csv,.zip", "Export.Zip"],
+    [".zip,.csv,.vcf", "CONTACTS.VCF"],
+  ])("takes capital letters in a dropped file's extension (%s, %s)", async (accept, name) => {
+    const fetchMock = mockImportFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(
+        createElement(ImportDialog, {
+          config: { ...CONFIG, accept },
+          open: true,
+          onClose: vi.fn(),
+          onSuccess: vi.fn(),
+        })
+      );
+    });
+
+    await dropFile(new File(["bytes"], name));
+    expect(fetchMock).toHaveBeenCalledWith(CONFIG.previewEndpoint, expect.anything());
+    expect(container.querySelector('[data-testid="import-dialog-error"]')).toBeNull();
+  });
+
   it("keeps the modal open with the error when the import fails", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.endsWith("/preview")) {
