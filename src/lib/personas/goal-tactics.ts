@@ -171,7 +171,8 @@ function cleanEvidenceText(text: string | null | undefined): string | null {
 
 function clipEvidenceText(text: string, max = SEEN_POST_QUOTE_MAX): string {
   if (text.length <= max) return text;
-  const head = text.slice(0, max - 1);
+  // A cut between the two halves of a surrogate pair (an emoji) would leave half of it.
+  const head = text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "");
   const boundary = head.lastIndexOf(" ");
   return `${(boundary > max / 2 ? head.slice(0, boundary) : head).trimEnd()}…`;
 }
@@ -182,6 +183,19 @@ function primarySeenPostQuote(posts: GoalSeenPostEvidence[]): string | null {
     if (excerpt) return clipEvidenceText(excerpt);
   }
   return null;
+}
+
+const NOTE_EVIDENCE_MIN = 40;
+
+/**
+ * A connection note within CONNECTION_NOTE_MAX. The evidence is shortened to the room the sentence
+ * leaves, never the finished note; a name too long to leave room for it is dropped.
+ */
+function connectionNote(name: string, evidence: string, sentence: (evidence: string) => string): string {
+  const roomFor = (greeting: string) => CONNECTION_NOTE_MAX - greeting.length - sentence("").length;
+  const named = `Hi ${name}, `;
+  const greeting = roomFor(named) >= Math.min(evidence.length, NOTE_EVIDENCE_MIN) ? named : "Hi, ";
+  return greeting + sentence(clipEvidenceText(evidence, roomFor(greeting)));
 }
 
 function interactionMatchesPlatform(interaction: GoalInteractionEvidence, platform: string): boolean {
@@ -358,9 +372,9 @@ export function generateGoalTactic(
           ? interests.slice(0, 2).join(" and ")
           : null;
       const note = seenPostQuote
-        ? `Hi ${name}, I saw your post “${seenPostQuote}” and would like to connect.`.slice(0, CONNECTION_NOTE_MAX)
+        ? connectionNote(name, seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
         : noteTopic
-          ? `Hi ${name}, I'd like to connect about ${noteTopic}.`.slice(0, CONNECTION_NOTE_MAX)
+          ? connectionNote(name, noteTopic, (topic) => `I'd like to connect about ${topic}.`)
           : "";
       const request = note
         ? seenPostQuote

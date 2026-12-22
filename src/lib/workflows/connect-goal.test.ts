@@ -379,6 +379,30 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(without.suggestedDraft).toBe("");
     });
 
+    // #733 review: the finished note was cut at 200 characters, losing the end of its sentence.
+    it.each([
+      { name: "a long name", firstName: "Lee ".repeat(20).trim(), greeting: "Hi Lee Lee" },
+      { name: "a name that leaves no room", firstName: "Lee ".repeat(60).trim(), greeting: "Hi, I" },
+    ])("shortens the evidence, not the sentence, with $name", ({ firstName, greeting }) => {
+      const long = "Agents that write back to the CRM cut follow-up time ".repeat(6);
+      const fromPost = generateGoalTactic({ ...contact, firstName, seenPosts: [{ excerpt: long, scope: "shared" }] }, null, "connect")!.suggestedDraft;
+      const fromTopic = generateGoalTactic({ ...contact, firstName }, { interests: [long] }, "connect")!.suggestedDraft;
+
+      for (const note of [fromPost, fromTopic]) {
+        expect(note.length).toBeLessThanOrEqual(200);
+        expect(note.startsWith(greeting)).toBe(true);
+      }
+      expect(fromPost).toMatch(/“Agents .*…” and would like to connect\.$/);
+      expect(fromTopic).toMatch(/connect about Agents .*…\.$/);
+    });
+
+    it("never cuts an emoji in half", () => {
+      const note = generateGoalTactic({ ...contact, seenPosts: [{ excerpt: "\u{1f680}".repeat(120), scope: "shared" }] }, null, "connect")!.suggestedDraft;
+
+      expect(note.isWellFormed()).toBe(true);
+      expect(note).toMatch(/…” and would like to connect\.$/);
+    });
+
     it("is LinkedIn-only", () => {
       expect(generateGoalTactic({ ...contact, platform: "x" }, null, "connect")).toBeNull();
     });
