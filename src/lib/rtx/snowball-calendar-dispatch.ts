@@ -109,7 +109,13 @@ function reserveCalendarWorkflowRun(
   }
 }
 
-/** Launches this process is still working on; a repeated request must not start another. */
+/**
+ * Launches this process is still working on; a repeated request must not start another.
+ *
+ * Memory is enough: one server process at a time serves a data directory (`server-lock.ts`), and
+ * its launches end with it. The run record decides after a restart. `pending` means that nothing
+ * was handed over yet, so the next request launches; from `running` on, no request does.
+ */
 const launchesInProgress = new Set<string>();
 
 function nonEmptyStrings(value: unknown): string[] {

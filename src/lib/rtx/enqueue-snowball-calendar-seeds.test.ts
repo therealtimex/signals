@@ -143,8 +143,12 @@ describe("enqueueSnowballCalendarSeeds", () => {
     expect(lines).toContain("- complete: run the complete command exactly as webhook_auth gives it.");
     expect(lines).toContain("- fail: run the fail command exactly as webhook_auth gives it, with calendarTaskError as its message.");
     expect(lines).toContain("- wait: the run has no result yet. Wait 60 seconds, then send the same request again.");
-    expect(prompt).toContain("Stop after 15 requests or 15 minutes, whichever comes first.");
-    expect(prompt).toContain("otherwise the fail command with the message 'Signals gave no result for the run in time. The run may still have started.'");
+    expect(lines).toContain(
+      "Also wait 60 seconds and send the same request again when there is no answer or the answer has no calendarTaskAction. " +
+      "Stop after 15 requests or 15 minutes, whichever comes first. " +
+      "If there is still no complete or fail by then, run the complete command if the last answer has dispatchState=accepted, " +
+      "otherwise the fail command with the message 'Signals gave no result for the run in time. The run may still have started.'",
+    );
     expect(prompt).toContain("Do not add --run");
     expect(prompt).toContain("If the reporter answers with outcome not_sent, run the same command once more.");
     expect(prompt).toContain("If it refuses the report or the outcome is unknown, do not try another way");

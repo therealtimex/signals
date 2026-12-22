@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/snowball-seed-scout/calendar-dispatch/route";
 import { handleCompleteWorkflowRun } from "@/lib/agent-tools/handlers";
-import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { createTemplate, getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
+import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
 import * as completionThread from "@/lib/rtx/workflow-completion-thread";
 import {
@@ -118,7 +118,12 @@ describe("a Calendar task ends with its Network Snowball run (#679)", () => {
 
   it("fails the task when the launch is refused before the run changes", async () => {
     runTemplateViaRtx.mockResolvedValue({ success: false, error: "Source links must be public" });
-    expect(await send()).toMatchObject({ calendarTaskAction: "fail", dispatchState: "failed" });
+    expect(await send()).toMatchObject({
+      success: false,
+      dispatchState: "failed",
+      calendarTaskAction: "fail",
+      calendarTaskError: "The Network Snowball run failed: Source links must be public",
+    });
   });
 
   it("fails the task when the run was cancelled", async () => {
@@ -171,6 +176,45 @@ describe("a Calendar task ends with its Network Snowball run (#679)", () => {
     finishLaunch();
     expect(await first).toMatchObject({ dispatchState: "accepted", calendarTaskAction: "wait" });
     expect(runTemplateViaRtx).toHaveBeenCalledTimes(1);
+  });
+
+  // After a restart only the run record is left: no launch is in progress in the new process.
+  describe("when Signals stopped during the first launch", () => {
+    function runLeftBehind(status: "pending" | "running", handingOver = false) {
+      const config = JSON.stringify({ networkSnowball: { version: 1 } });
+      createWorkflowRun({
+        id: RUN, templateId: getSystemTemplateByName("Network Snowball")!.id, workflowType: "search", trigger: "template",
+        status, ...(status === "running" ? { startedAt: START / 1000 } : {}),
+        config: handingOver ? writeWorkflowTerminalLifecycle(config, beginWorkflowTerminalDispatch(config, {
+          runId: RUN, workspaceSlug: "signals", threadSlug: "research", briefPath: "brief.md", message: "launch",
+        })) : config,
+      });
+    }
+
+    it.each([
+      ["before the hand-over", false],
+      ["during the hand-over", true],
+    ])("starts no second run for a run left running %s, and ends the task", async (_when, handingOver) => {
+      runLeftBehind("running", handingOver);
+      launchesAs("accepted");
+      expect(await send()).toMatchObject({ duplicate: true, dispatchState: "uncertain", calendarTaskAction: "wait" });
+      vi.setSystemTime(START + 12 * MINUTE);
+      expect(await send()).toMatchObject({
+        success: false,
+        calendarTaskAction: "fail",
+        calendarTaskError:
+          "The start of the Network Snowball run was not confirmed within 12 minutes. The run may still have started. Check it in Signals.",
+      });
+      expect(runTemplateViaRtx).not.toHaveBeenCalled();
+    });
+
+    it("starts a run left pending once, because nothing had been handed over", async () => {
+      runLeftBehind("pending");
+      launchesAs("accepted");
+      expect(await send()).toMatchObject({ duplicate: true, dispatchState: "accepted", calendarTaskAction: "wait" });
+      expect(await send()).toMatchObject({ dispatchState: "accepted", calendarTaskAction: "wait" });
+      expect(runTemplateViaRtx).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("gives the fail command a short message without characters a shell could act on", async () => {
