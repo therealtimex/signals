@@ -52,6 +52,7 @@ import {
   readWorkflowTerminalLifecycle,
   settleWorkflowTerminalDispatch,
   stripWorkflowTerminalLifecycle,
+  UNCERTAIN_DISPATCH_CLEANUP_REASON,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
@@ -1189,7 +1190,7 @@ export async function runTemplateViaRtx(
       if (launch.dispatchState === "uncertain") {
         requestWorkflowTerminalCleanup(
           run.id,
-          "workflow_dispatch_uncertain_resumable",
+          UNCERTAIN_DISPATCH_CLEANUP_REASON,
           env,
           fetchImpl,
         );

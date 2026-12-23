@@ -6,18 +6,20 @@ import { createContentItem } from "@/lib/db/queries/content";
 import { ensureBrowserConnection } from "@/lib/db/queries/platform-targets";
 import { createPublishJob } from "@/lib/db/queries/publish-jobs";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { createWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import * as orchestratorCompletionThread from "@/lib/rtx/orchestrator-completion-thread";
 import * as orchestratorThread from "@/lib/rtx/orchestrator-thread";
 import * as publishCompletionThread from "@/lib/rtx/publish-completion-thread";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
 import {
   beginWorkflowTerminalDispatch,
+  readWorkflowTerminalLifecycle,
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
   settleWorkflowTerminalDispatch,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { releaseTimedOutWorkflowTerminalRun } from "@/lib/rtx/workflow-run-terminal-watchdog";
+import { requestWorkflowOrchestratorTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   runWorkflowTerminalMaintenancePass,
   stopWorkflowTerminalCleanupReconciler,
@@ -139,7 +141,7 @@ function createLostRun(over: Record<string, unknown> = {}) {
 }
 
 /** A finished run whose hand-off to the orchestrator went to `threadSlug`. */
-function createParentWithOrchestrator(threadSlug = OWN_THREAD) {
+function createParentWithOrchestrator(threadSlug = OWN_THREAD, dispatch: "accepted" | "uncertain" = "accepted") {
   const template = createTemplate({
     name: "Contact profile pipeline",
     templateType: "enrichment",
@@ -164,15 +166,35 @@ function createParentWithOrchestrator(threadSlug = OWN_THREAD) {
       Date.now(),
       { key: RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY, cleanupRequested: false },
     ),
-    { state: "accepted", descriptor: { id: `cli-agent:${run.id}` } },
+    dispatch === "accepted"
+      ? { state: dispatch, descriptor: { id: `cli-agent:${run.id}` } }
+      : { state: dispatch, error: "no answer" },
   );
-  return updateWorkflowRun(run.id, {
+  updateWorkflowRun(run.id, {
     config: writeWorkflowTerminalLifecycle(
       run.config,
       lifecycle,
       RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
     ),
-  })!;
+  });
+  if (dispatch === "uncertain") {
+    // As the hand-off itself does when RealTimeX could not confirm it.
+    requestWorkflowOrchestratorTerminalCleanup(run.id, "workflow_dispatch_uncertain_resumable");
+  }
+  return getWorkflowRun(run.id)!;
+}
+
+/** The orchestrator's terminal is gone: its cleanup is recorded as released. */
+function releaseOrchestrator(runId: string) {
+  const config = getWorkflowRun(runId)!.config;
+  const lifecycle = readWorkflowTerminalLifecycle(config, RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY)!;
+  updateWorkflowRun(runId, {
+    config: writeWorkflowTerminalLifecycle(
+      config,
+      { ...lifecycle, cleanup: { ...lifecycle.cleanup, state: "released" } },
+      RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+    ),
+  });
 }
 
 async function completePublishJob() {
@@ -328,6 +350,28 @@ describe("browser sessions a run may stop (#388, #645)", () => {
     sessions = [hostSession("orchestrator-tab", { owner: agentOwner(OWN_THREAD) })];
     await EVENTS["follow-on"]();
     expect(stoppedNames()).toEqual([]);
+  });
+
+  it.each([
+    { name: "its orchestrator reports", close: (id: string) => requestWorkflowOrchestratorTerminalCleanup(id) },
+    { name: "its terminal is released", close: releaseOrchestrator },
+  ])("a hand-off RealTimeX could not confirm keeps the sessions until $name", async ({ close }) => {
+    const uncertain = createParentWithOrchestrator(OWN_THREAD, "uncertain");
+    sessions = [hostSession("orchestrator-tab", { owner: agentOwner(OWN_THREAD) })];
+    await EVENTS["follow-on"]();
+    expect(stoppedNames()).toEqual([]);
+
+    close(uncertain.id);
+    await EVENTS["follow-on"]();
+    expect(stoppedNames()).toEqual(["orchestrator-tab"]);
+  });
+
+  it("a hand-off RealTimeX could not confirm keeps the sessions for 4 hours at most", async () => {
+    createParentWithOrchestrator(OWN_THREAD, "uncertain");
+    sessions = [hostSession("orchestrator-tab", { owner: agentOwner(OWN_THREAD) })];
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 4 * HOUR_MS + MINUTE_MS);
+    await EVENTS["follow-on"]();
+    expect(stoppedNames()).toEqual(["orchestrator-tab"]);
   });
 
   it("a publish job that ends does not even list the sessions", async () => {

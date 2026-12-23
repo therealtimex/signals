@@ -14,6 +14,7 @@ import {
   readWorkflowRunThread,
   readWorkflowTerminalLifecycle,
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+  UNCERTAIN_DISPATCH_CLEANUP_REASON,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
@@ -339,7 +340,11 @@ export function listWorkflowRunsSettledSince(sinceSec: number): SettledWorkflowR
 /** An orchestrator that never dispatches a follow-on leaves its hand-off open; stop waiting then. */
 const OPEN_ORCHESTRATOR_HAND_OFF_MS = 4 * 60 * 60 * 1000;
 
-/** Whether another run's hand-off to the orchestrator on this thread may still be worked on. */
+/**
+ * Whether another run's hand-off to the orchestrator on this thread may still be worked on. One that
+ * RealTimeX could not confirm counts too: Signals asks for its cleanup right away, so it stays open
+ * until its orchestrator reports or its terminal is released.
+ */
 export function hasOpenOrchestratorHandOffOnThread(
   runId: string,
   thread: { workspaceSlug: string; threadSlug: string },
@@ -354,7 +359,10 @@ export function hasOpenOrchestratorHandOffOnThread(
         sql`${workflowRuns.id} <> ${runId}`,
         sql`json_valid(${workflowRuns.config})`,
         sql`json_extract(${workflowRuns.config}, ${`${path}.dispatch.startedAt`}) > ${nowMs - OPEN_ORCHESTRATOR_HAND_OFF_MS}`,
-        sql`json_extract(${workflowRuns.config}, ${`${path}.cleanup.requested`}) = 0`,
+        sql`(json_extract(${workflowRuns.config}, ${`${path}.cleanup.requested`}) = 0
+          OR (json_extract(${workflowRuns.config}, ${`${path}.dispatch.state`}) = 'uncertain'
+            AND json_extract(${workflowRuns.config}, ${`${path}.cleanup.reason`}) = ${UNCERTAIN_DISPATCH_CLEANUP_REASON}
+            AND json_extract(${workflowRuns.config}, ${`${path}.cleanup.state`}) <> 'released'))`,
       ),
     )
     .all()
