@@ -14,6 +14,7 @@ import {
 } from "@/lib/rtx/browser-sessions";
 import { isLoopbackRtxApiBase, type EnvLike } from "@/lib/rtx/env";
 import {
+  browserSessionStops,
   selectThreadOwnedBrowserSessions,
   stopBrowserSessions,
   stopRunningRtxBrowserSessions,
@@ -240,8 +241,9 @@ export function resetLateAgentBrowserCheck(): void {
  *
  * Listing sessions can take RealTimeX many seconds, so it happens only while a run settled in the
  * last 24 hours gives a reason (`mayHaveLeftSessions`): at most every 10 minutes while such a run
- * was settled less than 2 hours ago, then at most every hour. All runs share the one call, and a
- * failed call waits for the next turn.
+ * was settled less than 2 hours ago, then at most every hour. All runs share the one call; only a
+ * check that stops several sessions lists again before each further stop. A failed call waits for
+ * the next turn.
  */
 export async function stopLateAgentBrowserSessions(
   env: EnvLike = process.env,
@@ -261,22 +263,24 @@ export async function stopLateAgentBrowserSessions(
   const boundedFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
     fetchImpl(input, { ...init, signal })) as typeof fetch;
   const sessions = await listRtxBrowserSessions(env, boundedFetch);
-  const result = NOTHING_STOPPED();
-  for (const settled of threads) {
-    const owned = selectThreadOwnedBrowserSessions(
-      sessions,
-      settled.thread,
-      userSessionNames(settled.runs),
+  const checks = threads.map((settled) => {
+    const selectOwned = (current: RtxBrowserSessionEntry[]) =>
+      selectThreadOwnedBrowserSessions(current, settled.thread, userSessionNames(settled.runs));
+    const stops = browserSessionStops(sessions, (current) =>
+      isThreadSettled(settled)
+        ? selectOwned(current).filter((entry) => isLeftBehind(entry, settled.settledAtMs, nowMs))
+        : [],
     );
-    const stopped = await stopBrowserSessions(
-      owned.filter((entry) => isLeftBehind(entry, settled.settledAtMs, nowMs)),
-      () => isThreadSettled(settled),
-      env,
-      boundedFetch,
-    );
-    result.stopped.push(...stopped.stopped);
-    result.failed.push(...stopped.failed);
-    if (stopped.stopped.length < owned.length) continue;
+    return { settled, stops, owned: selectOwned(sessions) };
+  });
+  const result = await stopBrowserSessions(
+    sessions,
+    checks.flatMap(({ stops }) => stops),
+    env,
+    boundedFetch,
+  );
+  for (const { settled, owned } of checks) {
+    if (!owned.every((entry) => result.stopped.includes(entry.sessionName.trim()))) continue;
     // Nothing is left, so a run whose agent did report needs no further check. The others stay
     // until their 24 hours are over: their agent can still arrive.
     for (const run of settled.runs) {

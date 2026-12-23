@@ -23,6 +23,8 @@ let sessions: Array<Record<string, unknown>>;
 let stopped: string[];
 let listCalls: number;
 let failing: "list" | "stop" | null;
+/** What else happens on the host while it stops a session. */
+let whileStopping: (name: string) => void;
 
 const fakeHost = (async (input: RequestInfo | URL) => {
   const path = new URL(String(input)).pathname;
@@ -35,6 +37,7 @@ const fakeHost = (async (input: RequestInfo | URL) => {
   if (failing === "stop") return Response.json({ success: false, error: "busy" }, { status: 503 });
   stopped.push(name);
   sessions = sessions.filter((entry) => entry.sessionName !== name);
+  whileStopping(name);
   return Response.json({ success: true });
 }) as typeof fetch;
 
@@ -85,6 +88,7 @@ describe("late browser session check (#645)", () => {
     stopped = [];
     listCalls = 0;
     failing = null;
+    whileStopping = () => undefined;
   });
   afterEach(() => {
     resetLateAgentBrowserCheck();
@@ -209,6 +213,98 @@ describe("late browser session check (#645)", () => {
     failing = null;
     await runChecks(11);
     expect(stopped).toEqual(["own"]);
+  });
+
+  describe("several sessions to stop", () => {
+    const change = (name: string, over: Record<string, unknown>) => {
+      sessions = sessions.map((entry) => (entry.sessionName === name ? { ...entry, ...over } : entry));
+    };
+    const takeovers = [
+      ["the person takes control", { control: { mode: "person", person: { since: "2026-12-22T00:00:00.000Z" } } }],
+      ["another thread starts it", {
+        control: { mode: "agent", startedBy: { kind: "agent", workspaceSlug: "signals", threadSlug: "other" } },
+      }],
+    ] as const;
+    const ways = [
+      ["the end of a reported run", async () => {
+        const run = createRun();
+        settle(run.id, "completed");
+        await stopReportedRunBrowserSessions(getWorkflowRun(run.id)!, env, fakeHost);
+      }],
+      ["the late check", async () => {
+        settle(createRun().id, "failed", { timedOut: true });
+        nowMs += HOUR_MS;
+        await stopLateAgentBrowserSessions(env, fakeHost);
+      }],
+    ] as const;
+
+    it.each(ways.flatMap(([way, end]) => takeovers.map(([what, over]) => ({ way, end, what, over }))))(
+      "$way keeps the second session when $what during the first stop",
+      async ({ end, over }) => {
+        sessions = ["first", "second", "third"].map((sessionName) => session({ sessionName }));
+        whileStopping = (name) => {
+          if (name === "first") change("second", over);
+        };
+        await end();
+        expect(stopped).toEqual(["first", "third"]);
+      },
+    );
+
+    it.each(ways)("%s lists once for each stop, and once when there is nothing to stop", async (_way, end) => {
+      sessions = ["first", "second", "third"].map((sessionName) => session({ sessionName }));
+      await end();
+      expect(stopped).toHaveLength(3);
+      expect(listCalls).toBe(3);
+      resetLateAgentBrowserCheck();
+      await end();
+      expect(listCalls).toBe(4);
+    });
+
+    it("the late check lists again before it goes on with another thread", async () => {
+      settle(createRun().id, "failed", { timedOut: true });
+      settle(
+        createRun({ config: JSON.stringify({ rtxWorkspaceSlug: "signals", rtxThreadSlug: "second" }) }).id,
+        "failed",
+        { timedOut: true },
+      );
+      nowMs += HOUR_MS;
+      sessions = [
+        session({ sessionName: "first" }),
+        session({ sessionName: "second", owner: { kind: "agent", workspaceSlug: "signals", threadSlug: "second" } }),
+      ];
+      whileStopping = () => change("second", { control: { mode: "agent", agent: { active: true } } });
+      await stopLateAgentBrowserSessions(env, fakeHost);
+      expect(stopped).toEqual(["first"]);
+    });
+
+    it("stops no further session, and lists no more, once a run starts on the thread", async () => {
+      sessions = ["first", "second"].map((sessionName) => session({ sessionName }));
+      whileStopping = () => void createRun();
+      await ways[0][1]();
+      expect(stopped).toEqual(["first"]);
+      expect(listCalls).toBe(1);
+    });
+
+    it("keeps the rest when listing again fails, and the late check makes up for it", async () => {
+      const run = createRun();
+      settle(run.id, "completed");
+      sessions = ["first", "second", "third"].map((sessionName) => session({ sessionName }));
+      whileStopping = () => {
+        failing = "list";
+      };
+      const result = await stopReportedRunBrowserSessions(getWorkflowRun(run.id)!, env, fakeHost);
+      expect(result).toEqual({
+        stopped: ["first"],
+        failed: [
+          { sessionName: "second", error: "offline" },
+          { sessionName: "third", error: "offline" },
+        ],
+      });
+      failing = null;
+      whileStopping = () => undefined;
+      await runChecks(11);
+      expect(stopped).toEqual(["first", "second", "third"]);
+    });
   });
 
   it("stops nothing when a run starts on the thread while the sessions are listed", async () => {

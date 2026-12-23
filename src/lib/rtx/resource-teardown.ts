@@ -113,28 +113,73 @@ function normalizeSessionName(name: string | null | undefined): string {
   return name?.trim().toLowerCase() ?? "";
 }
 
-/** Stop the given sessions one by one. `mayStop` is asked again right before each stop. */
+export type BrowserSessionStop = {
+  sessionName: string;
+  /** Whether this list still allows the stop. Asked right before it. */
+  isAllowed: (sessions: RtxBrowserSessionEntry[]) => boolean;
+};
+
+/**
+ * Stop the given sessions one after the other, on purpose: a person or another thread can take a
+ * session over at any time, and RealTimeX has no stop that depends on who holds it. So each stop
+ * rests on a list made right before it. `sessions` serves the first one, and every stop after an
+ * earlier one lists again, which keeps the gap as short as one list call. When that call fails, the
+ * remaining sessions stay open and are reported as failed.
+ */
 export async function stopBrowserSessions(
-  entries: RtxBrowserSessionEntry[],
-  mayStop: (entry: RtxBrowserSessionEntry) => boolean = () => true,
+  sessions: RtxBrowserSessionEntry[],
+  stops: BrowserSessionStop[],
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<BrowserSessionTeardownResult> {
   const result: BrowserSessionTeardownResult = { stopped: [], failed: [] };
-  for (const entry of entries) {
-    if (!mayStop(entry)) continue;
-    const sessionName = entry.sessionName.trim();
+  let current = sessions;
+  let isFresh = true;
+  for (const [index, stop] of stops.entries()) {
+    if (!stop.isAllowed(current)) continue;
+    if (!isFresh) {
+      try {
+        current = await listRtxBrowserSessions(env, fetchImpl);
+      } catch (error) {
+        const message = errorMessage(error, "Failed to list browser sessions");
+        result.failed.push(
+          ...stops.slice(index).map(({ sessionName }) => ({ sessionName, error: message })),
+        );
+        return result;
+      }
+      isFresh = true;
+      if (!stop.isAllowed(current)) continue;
+    }
+    isFresh = false;
     try {
-      await stopRtxBrowserSession(sessionName, env, fetchImpl);
-      result.stopped.push(sessionName);
+      await stopRtxBrowserSession(stop.sessionName, env, fetchImpl);
+      result.stopped.push(stop.sessionName);
     } catch (error) {
       result.failed.push({
-        sessionName,
-        error: error instanceof Error ? error.message : "Failed to stop browser session",
+        sessionName: stop.sessionName,
+        error: errorMessage(error, "Failed to stop browser session"),
       });
     }
   }
   return result;
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+/** One stop for each session `select` picks, allowed as long as `select` still picks it. */
+export function browserSessionStops(
+  sessions: RtxBrowserSessionEntry[],
+  select: (sessions: RtxBrowserSessionEntry[]) => RtxBrowserSessionEntry[],
+): BrowserSessionStop[] {
+  return select(sessions).map(({ sessionName }) => ({
+    sessionName: sessionName.trim(),
+    isAllowed: (current) =>
+      select(current).some(
+        (entry) => normalizeSessionName(entry.sessionName) === normalizeSessionName(sessionName),
+      ),
+  }));
 }
 
 export async function stopRunningRtxBrowserSessions(
@@ -169,20 +214,23 @@ export async function stopRunningRtxBrowserSessions(
       stopped: [],
       failed: [{
         sessionName: "*",
-        error: error instanceof Error ? error.message : "Failed to list browser sessions",
+        error: errorMessage(error, "Failed to list browser sessions"),
       }],
     };
   }
 
   const requestedNames = new Set((input.sessionNames ?? []).map(normalizeSessionName));
-  const targets = selectStoppableBrowserSessions(
-    sessions,
-    input.keepSessionNames ?? [],
-    (entry, name) =>
-      Boolean(hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) ||
-      requestedNames.has(name),
-  );
-  return stopBrowserSessions(targets, input.mayStop, env, fetchImpl);
+  const select = (current: RtxBrowserSessionEntry[]) =>
+    input.mayStop && !input.mayStop()
+      ? []
+      : selectStoppableBrowserSessions(
+          current,
+          input.keepSessionNames ?? [],
+          (entry, name) =>
+            Boolean(hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) ||
+            requestedNames.has(name),
+        );
+  return stopBrowserSessions(sessions, browserSessionStops(sessions, select), env, fetchImpl);
 }
 
 export async function releaseAgentLaneResources(
