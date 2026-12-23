@@ -18,6 +18,10 @@ import {
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { releaseTimedOutWorkflowTerminalRun } from "@/lib/rtx/workflow-run-terminal-watchdog";
+import {
+  runWorkflowTerminalMaintenancePass,
+  stopWorkflowTerminalCleanupReconciler,
+} from "@/lib/rtx/workflow-terminal-reconciler-runner";
 import * as workflowEvents from "@/lib/webhooks/workflow-events";
 import { resetCoreTables } from "@/test/db";
 
@@ -123,7 +127,16 @@ const EVENTS = {
     expect(result.success).toBe(true);
   },
   "publish end": () => completePublishJob(),
+  "late agent": async () => {
+    createLostRun();
+    await runWorkflowTerminalMaintenancePass();
+  },
 } as const;
+
+/** A run the 4-hour timeout ended two hours ago: its agent never reported. */
+function createLostRun(over: Record<string, unknown> = {}) {
+  return createRun(OWN_THREAD, "failed", { result: JSON.stringify({ timedOut: true }), ...over });
+}
 
 /** A finished run whose hand-off to the orchestrator went to `threadSlug`. */
 function createParentWithOrchestrator(threadSlug = OWN_THREAD) {
@@ -192,6 +205,8 @@ describe("browser sessions a run may stop (#388, #645)", () => {
   beforeEach(() => {
     resetCoreTables();
     vi.restoreAllMocks();
+    // Also forgets when the late-agent check last listed the sessions.
+    stopWorkflowTerminalCleanupReconciler();
     vi.stubEnv("RTX_APP_ID", "synthetic-signals");
     vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
     vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue({} as never);
@@ -218,6 +233,7 @@ describe("browser sessions a run may stop (#388, #645)", () => {
   });
 
   afterEach(() => {
+    stopWorkflowTerminalCleanupReconciler();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -238,8 +254,8 @@ describe("browser sessions a run may stop (#388, #645)", () => {
   }>;
 
   it("covers every owner, status and event", () => {
-    expect(cases).toHaveLength(5 * 3 * 6);
-    expect(cases.filter((entry) => entry.stops)).toHaveLength(8);
+    expect(cases).toHaveLength(6 * 3 * 6);
+    expect(cases.filter((entry) => entry.stops)).toHaveLength(10);
   });
 
   it.each(cases)("$event: a $status session of $owner is stopped: $stops", async ({ event, owner, status, stops }) => {
@@ -273,7 +289,7 @@ describe("browser sessions a run may stop (#388, #645)", () => {
     ["the same thread name in another workspace", () =>
       hostSession("other-workspace", { owner: { ...agentOwner(OWN_THREAD), workspaceSlug: "other" } })],
   ];
-  const endingEvents = ["completed", "failed", "timeout", "follow-on"] as const;
+  const endingEvents = ["completed", "failed", "timeout", "follow-on", "late agent"] as const;
 
   it.each(endingEvents.flatMap((event) => kept.map(([name, build]) => ({ event, name, build }))))(
     "$event keeps $name",
@@ -285,9 +301,9 @@ describe("browser sessions a run may stop (#388, #645)", () => {
   );
 
   it.each(["pending", "running", "paused"] as const)(
-    "keeps the thread's sessions while another %s run uses the thread",
+    "keeps the thread's sessions while another %s run uses the thread, and the late check stops them afterwards",
     async (status) => {
-      createWorkflowRun({
+      const other = createWorkflowRun({
         workflowType: "agent",
         status,
         trigger: "template",
@@ -297,7 +313,13 @@ describe("browser sessions a run may stop (#388, #645)", () => {
       sessions = [hostSession("shared", { owner: agentOwner(OWN_THREAD) })];
       await EVENTS.completed();
       await EVENTS.timeout();
+      await runWorkflowTerminalMaintenancePass();
       expect(stoppedNames()).toEqual([]);
+
+      updateWorkflowRun(other.id, { status: "cancelled", completedAt: secondsAgo(2 * HOUR_MS) });
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + HOUR_MS);
+      await runWorkflowTerminalMaintenancePass();
+      expect(stoppedNames()).toEqual(["shared"]);
     },
   );
 
@@ -313,5 +335,74 @@ describe("browser sessions a run may stop (#388, #645)", () => {
     const result = await completePublishJob();
     expect(requests.filter((path) => path.includes("browser-session"))).toEqual([]);
     expect(result).toMatchObject({ browserSessionTeardown: { stopped: [], failed: [] } });
+  });
+
+  describe("late agent", () => {
+    const quiet = (ms: number, live: string, active = false) => ({
+      owner: { ...agentOwner(OWN_THREAD, live), at: iso(Math.max(ms, 1)) },
+      createdAt: iso(ms),
+      lastUsedAt: iso(ms),
+      control: {
+        mode: "agent",
+        agent: { clients: 1, lastCommandAt: iso(ms), active },
+        person: { since: null },
+        startedBy: null,
+      },
+    });
+
+    it.each([
+      { name: "ended, quiet 11 minutes", over: () => quiet(11 * MINUTE_MS, "ended"), stops: true },
+      { name: "ended, used 5 minutes ago", over: () => quiet(5 * MINUTE_MS, "ended"), stops: false },
+      { name: "active, quiet 51 minutes", over: () => quiet(51 * MINUTE_MS, "active"), stops: true },
+      { name: "active, quiet 45 minutes", over: () => quiet(45 * MINUTE_MS, "active"), stops: false },
+      { name: "liveness unknown, quiet 45 minutes", over: () => quiet(45 * MINUTE_MS, "unknown"), stops: false },
+      { name: "a command running now", over: () => quiet(2 * HOUR_MS, "ended", true), stops: false },
+      {
+        name: "no readable time",
+        over: () => ({ owner: { ...agentOwner(OWN_THREAD), at: null }, createdAt: null, lastUsedAt: null, control: null }),
+        stops: false,
+      },
+    ])("terminal $name is stopped: $stops", async ({ over, stops }) => {
+      sessions = [hostSession("late", over())];
+      await EVENTS["late agent"]();
+      expect(stoppedNames()).toEqual(stops ? ["late"] : []);
+    });
+
+    it("waits after the run was settled, however old the session is", async () => {
+      createLostRun({ completedAt: secondsAgo(5 * MINUTE_MS) });
+      sessions = [hostSession("late", { owner: agentOwner(OWN_THREAD, "ended") })];
+      await runWorkflowTerminalMaintenancePass();
+      expect(stoppedNames()).toEqual([]);
+    });
+
+    it("lists at most every 10 minutes", async () => {
+      createLostRun({ completedAt: secondsAgo(MINUTE_MS) });
+      await runWorkflowTerminalMaintenancePass();
+      await runWorkflowTerminalMaintenancePass();
+      expect(listCalls()).toBe(1);
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * MINUTE_MS);
+      await runWorkflowTerminalMaintenancePass();
+      expect(listCalls()).toBe(2);
+    });
+
+    it.each([
+      ["no run was settled in the last 24 hours", () =>
+        createLostRun({ completedAt: secondsAgo(25 * HOUR_MS) })],
+      ["the settled run has no thread", () => createLostRun({ config: "{}" })],
+      ["RealTimeX is not on this computer", () => {
+        vi.stubEnv("RTX_API_BASE_URL", "https://rtx.example.test");
+        createLostRun();
+      }],
+    ])("does not list when %s", async (_name, arrange) => {
+      arrange();
+      await runWorkflowTerminalMaintenancePass();
+      expect(listCalls()).toBe(0);
+    });
+
+    it("a failing list does not fail the maintenance pass", async () => {
+      createLostRun();
+      vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+      await expect(runWorkflowTerminalMaintenancePass()).resolves.toBeUndefined();
+    });
   });
 });

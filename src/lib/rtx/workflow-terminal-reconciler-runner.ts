@@ -1,3 +1,7 @@
+import {
+  resetLateAgentBrowserCheck,
+  stopLateAgentBrowserSessions,
+} from "@/lib/rtx/run-browser-teardown";
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   releaseLostWorkflowDispatches,
@@ -33,7 +37,9 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  *    from `startedAt`), whatever their terminal reports. This used to run only from the scheduler,
  *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
  *    stayed busy had no upper bound there;
- * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested.
+ * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
+ * 4. stop browser sessions a late agent left open after its run was settled (#645). Last, because
+ *    listing sessions can take RealTimeX many seconds; a failure is logged and tried again later.
  *
  * Steps 1 and 2 run side by side: with RealTimeX down, step 1 can spend 15 s on each thread it
  * inspects, and step 2 needs nothing from RealTimeX to fail a run, so it must not wait for that.
@@ -46,6 +52,7 @@ export async function runWorkflowTerminalMaintenancePass(
     releaseLostDispatches?: () => Promise<unknown>;
     releaseStaleRuns?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
+    stopLateBrowsers?: () => Promise<unknown>;
     reportSweepFailure?: boolean;
   } = {},
 ): Promise<void> {
@@ -60,6 +67,14 @@ export async function runWorkflowTerminalMaintenancePass(
     console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
   }
   await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
+  try {
+    await (deps.stopLateBrowsers ?? (() => stopLateAgentBrowserSessions()))();
+  } catch (error) {
+    console.warn(
+      "[workflow-terminal-cleanup] Late browser session check failed:",
+      error instanceof Error ? error.name : "UnknownError",
+    );
+  }
   if (deps.reportSweepFailure && (lostDispatches.status === "rejected" || staleRuns.status === "rejected")) {
     throw new Error("Startup workflow sweep failed");
   }
@@ -99,4 +114,5 @@ export function stopWorkflowTerminalCleanupReconciler(): void {
   initialized = false;
   startupPass = null;
   activePass = null;
+  resetLateAgentBrowserCheck();
 }

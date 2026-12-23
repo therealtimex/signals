@@ -311,6 +311,31 @@ export function hasOtherNonTerminalWorkflowRunOnThread(
   });
 }
 
+export type SettledWorkflowRun = Pick<WorkflowRun, "id" | "status" | "config" | "result"> & {
+  settledAt: number;
+};
+
+/** Finished runs that ended at or after `sinceSec` (unix seconds), with when they ended. */
+export function listWorkflowRunsSettledSince(sinceSec: number): SettledWorkflowRun[] {
+  const settledAt = sql<number>`coalesce(${workflowRuns.completedAt}, ${workflowRuns.updatedAt})`;
+  return db
+    .select({
+      id: workflowRuns.id,
+      status: workflowRuns.status,
+      config: workflowRuns.config,
+      result: workflowRuns.result,
+      settledAt,
+    })
+    .from(workflowRuns)
+    .where(
+      and(
+        sql`${workflowRuns.status} IN ('completed', 'failed', 'cancelled')`,
+        sql`${settledAt} >= ${sinceSec}`,
+      ),
+    )
+    .all();
+}
+
 /** An orchestrator that never dispatches a follow-on leaves its hand-off open; stop waiting then. */
 const OPEN_ORCHESTRATOR_HAND_OFF_MS = 4 * 60 * 60 * 1000;
 

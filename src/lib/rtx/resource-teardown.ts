@@ -80,9 +80,19 @@ function isOwnedByThread(entry: RtxBrowserSessionEntry, thread: BrowserSessionTh
 }
 
 /**
- * The matching sessions that may be stopped: running or unknown, not controlled by the person, not
- * `signals-publish` and not in `keepSessionNames` (#388).
+ * The sessions of `thread` that may be stopped: running or unknown, created there by an agent,
+ * not controlled by the person, not `signals-publish` and not in `keepSessionNames` (#388, #645).
  */
+export function selectThreadOwnedBrowserSessions(
+  sessions: RtxBrowserSessionEntry[],
+  thread: BrowserSessionThread,
+  keepSessionNames: string[] = [],
+): RtxBrowserSessionEntry[] {
+  return selectStoppableBrowserSessions(sessions, keepSessionNames, (entry) =>
+    isOwnedByThread(entry, thread),
+  );
+}
+
 function selectStoppableBrowserSessions(
   sessions: RtxBrowserSessionEntry[],
   keepSessionNames: string[],
@@ -104,7 +114,7 @@ function normalizeSessionName(name: string | null | undefined): string {
 }
 
 /** Stop the given sessions one by one. `mayStop` is asked again right before each stop. */
-async function stopBrowserSessions(
+export async function stopBrowserSessions(
   entries: RtxBrowserSessionEntry[],
   mayStop: (entry: RtxBrowserSessionEntry) => boolean = () => true,
   env: EnvLike = process.env,

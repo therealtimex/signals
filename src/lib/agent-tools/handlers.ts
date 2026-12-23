@@ -97,7 +97,7 @@ import {
 } from "@/lib/rtx/resource-teardown";
 import {
   stopOrchestratorOwnedBrowserSessions,
-  stopRunOwnedBrowserSessions,
+  stopReportedRunBrowserSessions,
 } from "@/lib/rtx/run-browser-teardown";
 import {
   requestWorkflowOrchestratorTerminalCleanup,
@@ -2462,13 +2462,13 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   let leaseRelease: ReturnType<typeof releaseContactWebResearchTargetFromRunConfig> = null;
   if (isContactResearch) {
     try {
-      browserSessionTeardown = await stopRunOwnedBrowserSessions(run);
+      browserSessionTeardown = await stopReportedRunBrowserSessions(run);
     } finally {
       leaseRelease = releaseContactWebResearchTargetFromRunConfig(run.config);
     }
   } else if (isSnowball) {
     try {
-      browserSessionTeardown = await stopRunOwnedBrowserSessions(run);
+      browserSessionTeardown = await stopReportedRunBrowserSessions(run);
     } finally {
       leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
     }
@@ -2487,7 +2487,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     }),
     isContactResearch || isSnowball
       ? Promise.resolve(null)
-      : stopRunOwnedBrowserSessions(run),
+      : stopReportedRunBrowserSessions(run),
   ]);
   browserSessionTeardown ??= parallelBrowserTeardown;
   browserSessionTeardown ??= { stopped: [], failed: [] };
