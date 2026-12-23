@@ -153,6 +153,8 @@ POST /api/workflows/templates/[id]/run
 
 The detached promise is wrapped in a top-level try/catch that marks the run `failed` with the error — a pipeline run can never be left `running` by a thrown handler. Progress is observable through the existing run-detail polling and the thread itself (that is the point of thread attachment). **Concurrency guard:** a new non-explicit run for a template is refused with 409 `PIPELINE_RUN_ACTIVE` while another run of the same template is `running`; explicit `contactIds` runs are exempt (batch of 1 from contact detail must not be blocked by a background drain).
 
+**Stop (#183).** `POST /api/workflows/[id]/stop` asks a running pipeline run to stop: 202 `{ status: "stopping", workflowRunId }`, 404 `not_found`, 400 `not_a_pipeline_run`, 409 `already_ended`. The wish is stored as `stopRequestedAt` in the run's `config`. The run finishes the contact it is at, starts no other batch, and ends as `cancelled`. When the run has already gone on with another batch, that batch is stopped and its id is returned.
+
 **Restart (#183).** The detached promise dies with the server process. At boot, `failInterruptedPipelineRuns` ends pipeline runs that started before this process and are still `running` as `failed`, together with the persona run that was being written. The error says how many contacts still need work. Nothing is started again: a person runs the workflow again. A persona run with a `persona_jobs` row belongs to a RealTimeX agent and is left alone.
 
 ### 3.3 Thread provisioning (same contract as `runTemplateViaRtx`)
@@ -241,6 +243,7 @@ export type ProfilePipelineRunInput = {
   contactIds?: string[];      // explicit mode, §4.5
   filters?: ProfilePipelineFilters;
   forcePersona?: boolean;     // §7; ignored on trigger:"scheduled" (§9)
+  scheduleDrain?: boolean;    // go on with further batches, §9.2 and §9.4
 };
 
 export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): number;
@@ -292,6 +295,8 @@ export type ProfilePipelineRunPlan = {
   "filters": { "needsAvatar": true, "needsPersona": true, "personaStale": false },
   "explicit": false,
   "forcePersona": false,
+  "chain": { "batch": 1, "batches": 6, "total": 300 },  // only when the run goes on by itself, §9.4
+  "stopRequestedAt": 1760000000,       // only after Stop, §3.2
   "rtxWorkspaceSlug": "signals",       // §3.3 — same keys as runTemplateViaRtx
   "rtxThreadSlug": "…",
   "rtxRuntimeSessionId": null
@@ -320,7 +325,13 @@ export type ProfilePipelineRunPlan = {
   "hydrationOutcomes": { "updated": 12, "notFound": 3 },
   "cleared": 18,                       // selected contacts no longer matching backlog predicates post-run
   "remainingBacklog": 280,             // RE-QUERY after run — never backlogTotal - batchSize
-  "complete": false                    // remainingBacklog === 0
+  "complete": false,                   // remainingBacklog === 0
+  "continuation": {                    // only for a chained or stopped run, §9.4
+    "outcome": "continued",            // "continued" | "finished" | "stopped"
+    "message": "Goes on with batch 2 of 6. 280 contacts are left.",
+    "remaining": 280,                  // contacts of this press that still need work and had no turn
+    "nextRunId": "…"                   // only with "continued"
+  }
 }
 ```
 
@@ -443,11 +454,13 @@ The passive `maintenance:persona-refresh` sweeper still **never** first-generate
 
 ### 8.1 Backlog preview
 
-`GET /api/workflows/templates/[id]/backlog` (pipeline templates only; 404 `NOT_A_PIPELINE` otherwise) → `{ backlogTotal, batchSize, filters }` via `countProfilePipelineBacklog`. The gallery card / run dialog shows:
+`GET /api/workflows/templates/[id]/backlog` (pipeline templates only; 404 `NOT_A_PIPELINE` otherwise) → `{ backlogTotal, batchSize, filters, hasXAccount }` via `countProfilePipelineBacklog`. The optional query values `platform` and `maxEnrichmentScore` narrow the count like the same filters of a run. The gallery card / run dialog shows:
 
 > **300** contacts need profile work · this run will process up to **20** (weakest scores first)
 
 At `backlogTotal === 0`: Run disabled, copy "All contacts are up to date". The pipeline card keeps the standard gallery chrome (`totalRuns`, `lastRunAt`, Duplicate) with a "Pipeline" badge replacing the est-cost line.
+
+When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, or only the first batch. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
 
 ### 8.2 Post-run summary
 
@@ -500,6 +513,16 @@ export async function runProfilePipelineUntilCaughtUp(
 ```
 
 Loops `runPipelineTemplate` until `complete`, errors, `cleared === 0`, or `maxBatches` — the `runContactProfileEmbedSweepUntilCaughtUp` shape. Not exposed over HTTP in v1.
+
+### 9.4 Direct continuation without a scheduler (#183)
+
+Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.1 never runs there. A run goes on with the next batch itself **iff** its own request says `scheduleDrain: true`, its trigger is `template`, it names no contacts, and the scheduler is off. The template's own `scheduleDrain` is not enough, so callers that send no choice keep getting one batch. Such a run never queues the job.
+
+- The first batch notes the ids of the whole backlog in memory. Every batch takes from that list, so a contact is taken at most once, and contacts that arrive later wait for the next press. Contacts that were deleted, archived or merged in the meantime are skipped (`contact_gone`).
+- Batch size, filters and `forcePersona` stay those of the first run. Each batch is a run of its own, and there is no `await` between the end of one and the creation of the next, so no other start comes in between.
+- The chain ends when no contact is left, when a run failed, was aborted or cleared nothing, when a person pressed Stop, when X refuses lookups in general (not connected, login, permission, credits, limit, challenge), or after two batches in a row in which no name was found because public X pages could not be read.
+- A message that RealTimeX does not take is recorded in `errors` and does not end the chain.
+- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread.
 
 ---
 

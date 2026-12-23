@@ -38,6 +38,7 @@ export type ProfilePipelineRunInput = {
   contactIds?: string[];
   filters?: ProfilePipelineFilters;
   forcePersona?: boolean;
+  scheduleDrain?: boolean;
 };
 
 export type ProfilePipelineRunPlan = {
@@ -279,6 +280,16 @@ function isContactInUniverse(metadata: string | null, isSelf: boolean): boolean 
   return parsed.archived !== 1 && parsed.platformActor !== 1;
 }
 
+/** Whether the pipeline may still work on this contact: not deleted, archived or merged away. */
+export function isProfilePipelineContact(contactId: string): boolean {
+  const row = db
+    .select({ metadata: contacts.metadata, isSelf: contacts.isSelf })
+    .from(contacts)
+    .where(eq(contacts.id, contactId))
+    .get();
+  return row !== undefined && isContactInUniverse(row.metadata, row.isSelf);
+}
+
 function validateExplicitContactIds(contactIds: string[]): string[] {
   const invalid: string[] = [];
   const validated: string[] = [];
@@ -343,7 +354,7 @@ export function countProfilePipelineBacklogAmong(
 
 function listBacklogPart(
   resolved: ResolvedProfilePipelineFilters,
-  limit: number,
+  limit: number | undefined,
   now: number,
   part: BacklogPart,
 ): string[] {
@@ -353,14 +364,12 @@ function listBacklogPart(
   // hours and take the places each time.
   const waitedLongest = part === "onlyXRetry"
     ? [sql`json_extract(${contacts.metadata}, '$.avatarEnrich.xProfileDueAt')`] : [];
-  return db
+  const query = db
     .select({ id: contacts.id })
     .from(contacts)
     .where(whereClause)
-    .orderBy(...waitedLongest, asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
-    .limit(limit)
-    .all()
-    .map((row) => row.id);
+    .orderBy(...waitedLongest, asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id));
+  return (limit === undefined ? query.all() : query.limit(limit).all()).map((row) => row.id);
 }
 
 /** One place in this many is for contacts that only wait for X. */
@@ -374,8 +383,8 @@ const X_RETRY_SHARE = 4;
  */
 function selectBacklogContactIds(
   resolved: ResolvedProfilePipelineFilters,
-  limit: number,
   now: number,
+  limit: number,
 ): string[] {
   const others = listBacklogPart(resolved, limit, now, "otherWork");
   const waiting = listBacklogPart(resolved, limit, now, "onlyXRetry");
@@ -383,6 +392,40 @@ function selectBacklogContactIds(
   const share = Math.min(Math.max(1, Math.floor(limit / X_RETRY_SHARE)), limit - 1);
   const taken = waiting.slice(0, Math.max(share, limit - others.length));
   return [...others.slice(0, limit - taken.length), ...taken];
+}
+
+/**
+ * The whole backlog for a run that works through all of it: contacts that only wait for X at the end.
+ * Each contact has its turn anyway, and a refusal by X ends the run, so the others go before.
+ */
+export function listProfilePipelineBacklog(filters?: ProfilePipelineFilters): string[] {
+  const resolved = resolveProfilePipelineFilters(filters);
+  const now = nowUnix();
+  return [...listBacklogPart(resolved, undefined, now, "otherWork"), ...listBacklogPart(resolved, undefined, now, "onlyXRetry")];
+}
+
+/** Below SQLite's limit of values in one statement. */
+const BACKLOG_ID_PAGE = 500;
+
+/** Those of `contactIds` that are still in the backlog, in the given order, up to `limit`. */
+export function keepProfilePipelineBacklog(
+  contactIds: readonly string[],
+  filters?: ProfilePipelineFilters,
+  limit = Number.POSITIVE_INFINITY,
+): string[] {
+  const resolved = resolveProfilePipelineFilters(filters);
+  const now = nowUnix();
+  const kept: string[] = [];
+  for (let start = 0; start < contactIds.length && kept.length < limit; start += BACKLOG_ID_PAGE) {
+    const page = contactIds.slice(start, start + BACKLOG_ID_PAGE);
+    const whereClause = buildWhereClause(resolved, now, [inArray(contacts.id, page)]);
+    if (!whereClause) return [];
+    const open = new Set(
+      db.select({ id: contacts.id }).from(contacts).where(whereClause).all().map((row) => row.id),
+    );
+    kept.push(...page.filter((contactId) => open.has(contactId)));
+  }
+  return kept.slice(0, limit);
 }
 
 export function planProfilePipelineRun(input?: ProfilePipelineRunInput): ProfilePipelineRunPlan {
@@ -412,7 +455,7 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 
   const batchSize = resolveBatchSize(input?.batchSize);
   const backlogTotal = countProfilePipelineBacklog(filters);
-  const selectedContactIds = selectBacklogContactIds(resolved, batchSize, nowUnix());
+  const selectedContactIds = selectBacklogContactIds(resolved, nowUnix(), batchSize);
 
   return {
     backlogTotal,

@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/rtx/cli-provisioning", async (importOriginal) => ({
@@ -47,7 +47,7 @@ import {
 import { getDueJobs, getScheduledJob } from "@/lib/db/queries/scheduled-jobs";
 import { getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
-import { contactIdentities, platformAccounts, scheduledJobs } from "@/lib/db/schema";
+import { contactIdentities, platformAccounts, scheduledJobs, workflowRuns } from "@/lib/db/schema";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { createAnonHandleResolver } from "@/lib/platforms/x/anon-browser-resolver";
 import { resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
@@ -373,6 +373,44 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(report).toMatchObject({ batchesExecuted: 3, complete: true, errors: [] });
     expect(lookups.map((request) => request.length)).toEqual([50, 50, 1]);
     for (const id of ids) expectNamed(contacts[id], id);
+  }, 60_000);
+
+  /** What the button after the import sends for all contacts. */
+  const ALL = { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: 50, scheduleDrain: true };
+  const pipelineRuns = () => db.select().from(workflowRuns).where(eq(workflowRuns.templateId, template().id))
+    .orderBy(sql`rowid`).all();
+
+  it("works through 120 contacts with one press", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    const ids = Array.from({ length: 120 }, (_, index) => String(4000 + index));
+    const contacts = await importFollowers(ids);
+
+    await runPipeline(ALL);
+
+    expect(lookups.map((request) => request.length)).toEqual([50, 50, 20]);
+    expect(new Set(lookups.flat()).size).toBe(120);
+    for (const id of ids) expectNamed(contacts[id], id);
+    expect(pipelineRuns().map((run) => [run.status, run.processedItems])).toEqual([
+      ["completed", 50], ["completed", 50], ["completed", 20],
+    ]);
+    expect(planProfilePipelineRun({ filters: ALL.filters }).backlogTotal).toBe(0);
+  }, 60_000);
+
+  it("stops when X limits the second batch, and says how many contacts are left", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    await importFollowers(Array.from({ length: 120 }, (_, index) => String(5000 + index)));
+    refuse = (request) => request === 2 ? json({ title: "Too Many Requests" }, 429) : undefined;
+
+    await runPipeline(ALL);
+
+    expect(lookups).toHaveLength(2);
+    expect(pipelineRuns()).toHaveLength(2);
+    const { continuation } = JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult;
+    expect(continuation).toMatchObject({ outcome: "stopped", remaining: 20 });
+    expect(continuation!.message).toContain("X limits profile lookups for now.");
+    expect(threadMessages.join("\n")).toContain(continuation!.message);
   }, 60_000);
 
   it("keeps the names of the first page when X limits the second, and asks for the rest later", async () => {

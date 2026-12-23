@@ -79,6 +79,24 @@ export type PipelineStepHandler = (
   ctx: PipelineStepContext,
 ) => Promise<PipelineStepReport>;
 
+/** Where a run stands among the batches of one press (#183). Stored in the run's `config.chain`. */
+export type PipelineChainPosition = {
+  batch: number;
+  batches: number;
+  /** Contacts that were in the backlog when the first batch started. */
+  total: number;
+};
+
+/** Why a run was the last one, or which run goes on after it (#183). */
+export type PipelineRunContinuation = {
+  outcome: "continued" | "finished" | "stopped";
+  /** What a person reads on the run page. */
+  message: string;
+  /** Contacts of this press that need work and that no batch has reached. */
+  remaining: number;
+  nextRunId?: string;
+};
+
 export type PipelineRunResult = {
   backlogTotal: number;
   batchSize: number;
@@ -104,4 +122,6 @@ export type PipelineRunResult = {
   cleared: number;
   remainingBacklog: number;
   complete: boolean;
+  /** Only on runs that work through the whole backlog, and on runs a person stopped. */
+  continuation?: PipelineRunContinuation;
 };

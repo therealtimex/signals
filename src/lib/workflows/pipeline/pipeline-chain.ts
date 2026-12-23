@@ -1,0 +1,159 @@
+/**
+ * One press works through the whole backlog (#183).
+ *
+ * The first batch notes every contact in the backlog, and all batches take from that list. So each
+ * contact is taken at most once, also when its persona failed, and contacts that arrive later wait
+ * for the next press. The list lives in memory only: after a restart nothing goes on by itself.
+ */
+import {
+  keepProfilePipelineBacklog,
+  listProfilePipelineBacklog,
+  type ProfilePipelineFilters,
+  type ProfilePipelineRunPlan,
+} from "@/lib/db/queries/profile-pipeline-backlog";
+import type {
+  PipelineChainPosition,
+  PipelineRunContinuation,
+  PipelineStepReport,
+} from "@/lib/workflows/pipeline/types";
+
+export type PipelineChain = PipelineChainPosition & {
+  contactIds: readonly string[];
+  /** How far into `contactIds` the batches have come, this one included. */
+  taken: number;
+  /** The batch before found no name, because no public X page could be read. */
+  hasUnreadBatchBefore?: boolean;
+};
+
+/** X answers these for the connected account, or for this computer, so the next contact gets the same. */
+const REFUSED_FOR_ALL = new Set([
+  "x_not_connected",
+  "x_reauth_required",
+  "x_access_restricted",
+  "x_credits_depleted",
+  "x_rate_limited",
+  "x_web_deferred",
+  "x_web_login_wall",
+  "x_web_challenged",
+  "x_web_rate_limited",
+  "x_anon_session_contaminated",
+]);
+
+/** The next batch of a chain, or its first one, or null when the backlog is empty. */
+export function takePipelineBatch(
+  plan: ProfilePipelineRunPlan,
+  previous?: PipelineChain,
+): { plan: ProfilePipelineRunPlan; chain: PipelineChain } | null {
+  const contactIds = previous?.contactIds ?? listProfilePipelineBacklog(plan.filters);
+  const waiting = contactIds.slice(previous?.taken ?? 0);
+  const selectedContactIds = keepProfilePipelineBacklog(waiting, plan.filters, plan.batchSize);
+  const last = selectedContactIds.at(-1);
+  if (last === undefined) return null;
+  return {
+    plan: { ...plan, selectedContactIds },
+    chain: {
+      contactIds,
+      taken: contactIds.indexOf(last) + 1,
+      batch: (previous?.batch ?? 0) + 1,
+      batches: previous?.batches ?? Math.ceil(contactIds.length / plan.batchSize),
+      total: contactIds.length,
+      hasUnreadBatchBefore: previous?.hasUnreadBatchBefore,
+    },
+  };
+}
+
+function contactsLeft(remaining: number): string {
+  if (remaining === 0) return "";
+  return remaining === 1
+    ? " 1 contact is left. Run this workflow again to take it."
+    : ` ${remaining} contacts are left. Run this workflow again to take them.`;
+}
+
+/** The contacts of this press that need work and that no batch has reached. */
+export function countContactsLeft(
+  notReached: readonly string[],
+  chain: PipelineChain | undefined,
+  filters: ProfilePipelineFilters,
+): number {
+  const waiting = chain ? chain.contactIds.slice(chain.taken) : [];
+  return keepProfilePipelineBacklog([...notReached, ...waiting], filters).length;
+}
+
+export function stoppedBecause(reason: string, remaining: number): PipelineRunContinuation {
+  // Error texts often come without a full stop.
+  const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+  return { outcome: "stopped", remaining, message: `${sentence}${contactsLeft(remaining)}` };
+}
+
+function isRefusedForAll(hydration: PipelineStepReport | undefined): boolean {
+  return hydration?.outcomes.some(({ reason }) => reason !== undefined && REFUSED_FOR_ALL.has(reason)) ?? false;
+}
+
+/**
+ * Whether a batch found no name because public X pages could not be read, say after a timeout. One
+ * such page says nothing about the others, and one such batch may be bad luck: two in a row stop.
+ */
+export function isUnreadBatch(hydration: PipelineStepReport | undefined): boolean {
+  if (!hydration) return false;
+  return !hydration.outcomes.some((outcome) => outcome.status === "updated")
+    && hydration.outcomes.some(({ reason }) => reason?.startsWith("x_web_"));
+}
+
+/** What follows after a run: the next batch, or the reason why there is none. */
+export function concludePipelineRun(input: {
+  chain: PipelineChain | undefined;
+  filters: ProfilePipelineFilters;
+  selected: number;
+  /** Selected contacts that no step reached. */
+  notReached: readonly string[];
+  isStopRequested: boolean;
+  hasFailed: boolean;
+  /** Errors of the work itself. A message that RealTimeX did not take is none. */
+  workErrors: readonly string[];
+  cleared: number;
+  hydration: PipelineStepReport | undefined;
+  hydrationAdvice: string | null;
+}): PipelineRunContinuation | undefined {
+  const { chain } = input;
+  if (!chain && !input.isStopRequested) return undefined;
+
+  const remaining = countContactsLeft(input.notReached, chain, input.filters);
+  if (input.isStopRequested && (remaining > 0 || input.notReached.length > 0)) {
+    const finished = input.selected - input.notReached.length;
+    const message = `This run was stopped. It finished ${finished} of its ${input.selected} contacts.`;
+    return chain ? stoppedBecause(message, remaining) : { outcome: "stopped", message, remaining };
+  }
+  if (!chain) return undefined;
+
+  if (input.workErrors.length > 0) {
+    return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, remaining);
+  }
+  if (input.hasFailed) {
+    return stoppedBecause("Stopped, because every contact in this batch failed.", remaining);
+  }
+  if (remaining === 0) {
+    const open = keepProfilePipelineBacklog(chain.contactIds, input.filters).length;
+    const still = open === 0 ? ""
+      : open === 1 ? " 1 of them still needs profile work."
+      : ` ${open} of them still need profile work.`;
+    return {
+      outcome: "finished",
+      remaining,
+      message: `${chain.total === 1 ? "The 1 contact" : `All ${chain.total} contacts`} of this run had their turn.${still}`,
+    };
+  }
+  if (isRefusedForAll(input.hydration) || (chain.hasUnreadBatchBefore && isUnreadBatch(input.hydration))) {
+    return stoppedBecause(
+      `Stopped, because Signals can't look up more X profiles now.${input.hydrationAdvice ? ` ${input.hydrationAdvice}` : ""}`,
+      remaining,
+    );
+  }
+  if (input.cleared === 0) {
+    return stoppedBecause("Stopped, because this batch finished no contact.", remaining);
+  }
+  return {
+    outcome: "continued",
+    remaining,
+    message: `Goes on with batch ${chain.batch + 1} of ${chain.batches}. ${remaining} ${remaining === 1 ? "contact is" : "contacts are"} left.`,
+  };
+}
