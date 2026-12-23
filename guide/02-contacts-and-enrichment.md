@@ -112,7 +112,9 @@ enrich properly.
 The **Deduplicate & Merge Contacts** agent in **Automation → Prune** finds those records and
 consolidates them. It matches on three levels:
 
-- **Exact** — the same email address, or the same handle on the same platform.
+- **Exact** — the same handle on the same platform, or the same email address when the names fit too.
+  Two people can share an address, so with names such as Alice Hill and Bob Hill it is only a possible
+  duplicate: it is listed with a confidence of 0.80 and the reason, and you decide about it alone.
 - **Name + company** — the same or a near-identical name at the same organization, which catches
   "Jim Fan" and "Jim Linxi Fan" at NVIDIA.
 - **Graph overlap** — the same employer plus overlapping conversation threads, for cases where the
@@ -134,8 +136,13 @@ records side by side, marks the one it suggests keeping, and merges only when yo
 (or **Merge all**). Nothing is archived until you do.
 
 The panel opens on **Tier 1 only**, where a shared email address or platform handle is the
-evidence and no judgment is needed. Widen it to tier 2 or 3 when you want the fuzzier candidates,
-but read those groups before merging — two people at the same company with similar names are
+evidence. With confidence 1.00 no judgment is needed. Below that, the contacts share an address but
+can be two people: their names differ, or one of them, such as a contact without a name, could also be
+somebody else with that address. **Merge all** leaves these out. Press **Merge** on one only when you
+know that it is one person. When one of its contacts was just merged in another group, scan again first.
+
+Widen the scan to tier 2 or 3 when you want the fuzzier candidates, but read those groups before
+merging — two people at the same company with similar names are
 exactly what tier 2 is designed to surface, and occasionally they really are two people.
 
 Merges are recorded the way agent runs are: they appear in **Runs** as a prune run with one step
@@ -148,10 +155,9 @@ Deduplication works best as two habits rather than one big cleanup:
 1. **Dedupe at the source.** Imports already resolve platform claims before inserting, so a
    contact you have seen before is updated rather than duplicated. For a CSV or JSON file, ask your
    terminal agent to import it with dedupe.
-2. **Sweep once in a while.** Schedule the agent and it runs as an unattended cleanup pass on
-   your cron — **tier 1 only**, whatever the schedule asks for. A shared email or platform handle
-   is the one signal strong enough to act on with nobody watching; tier 2 and 3 stay in the panel
-   where you confirm each group, because merging cannot be undone.
+2. **Sweep once in a while.** Open the panel, scan on **Tier 1 only** and press **Merge all**. It
+   merges only the groups with confidence 1.00; read the others one by one, because merging cannot be
+   undone. An installed Signals doesn't run this cleanup by itself.
 
 ## Events
 
