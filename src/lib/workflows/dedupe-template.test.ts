@@ -44,14 +44,11 @@ describe("dedupe-template", () => {
     expect(needsOwnDecision({ tier: 2, confidence: 0.8 })).toBe(false);
   });
 
-  it("finds the groups whose contact was just merged away, but not those of the one that was kept", () => {
-    const group = (kept: string, merged: string) => ({
-      secondaryContactIds: [merged],
-      members: [{ contactId: kept }, { contactId: merged }],
-    });
-    const [done, withKept, withMerged, other] = [group("alice", "nobody"), group("alice", "bob"), group("bob", "nobody"), group("x", "y")];
+  it("finds the groups with a contact that was just merged away, or that took one over", () => {
+    const group = (...ids: string[]) => ({ members: ids.map((contactId) => ({ contactId })) });
+    const [done, withKept, withMerged, other] = [group("nameless", "alice"), group("nameless", "bob"), group("alice", "ally"), group("x", "y")];
     const all = [done, withKept, withMerged, other];
-    expect(findOutdatedGroups(all, (one) => one === done)).toEqual([withMerged]);
+    expect(findOutdatedGroups(all, (one) => one === done)).toEqual([withKept, withMerged]);
     expect(findOutdatedGroups(all, () => false)).toEqual([]);
   });
 

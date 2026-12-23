@@ -27,15 +27,14 @@ export function needsOwnDecision({ tier, confidence }: { tier: DuplicateTier; co
   return tier === 1 && confidence < 1;
 }
 
-type Mergeable = { secondaryContactIds: string[]; members: { contactId: string }[] };
-
 /**
- * The groups with a contact that the merge of another group just archived. A contact can be in several
- * groups, and merging the rest as shown would join people nobody looked at together.
+ * The groups with a contact of another group that was just merged. A contact can be in several groups,
+ * and merging the rest as shown would join people nobody looked at together. That goes for the contact
+ * that was kept too: a nameless one that took over Alice is still shown as nameless next to Bob.
  */
-export function findOutdatedGroups<Group extends Mergeable>(groups: Group[], isMerged: (group: Group) => boolean): Group[] {
-  const mergedAway = new Set(groups.filter(isMerged).flatMap((group) => group.secondaryContactIds));
-  return groups.filter((group) => !isMerged(group) && group.members.some((member) => mergedAway.has(member.contactId)));
+export function findOutdatedGroups<Group extends { members: { contactId: string }[] }>(groups: Group[], isMerged: (group: Group) => boolean): Group[] {
+  const touched = new Set(groups.filter(isMerged).flatMap((group) => group.members.map((member) => member.contactId)));
+  return groups.filter((group) => !isMerged(group) && group.members.some((member) => touched.has(member.contactId)));
 }
 
 export type DedupeTierPreset = (typeof DEDUPE_TIER_PRESETS)[number]["value"];
