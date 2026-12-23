@@ -1,8 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, sqlite } from "@/lib/db/client";
 import { columnExists } from "@/lib/db/migration-utils";
-import { liftIdentityStatsFromPlatformData } from "@/lib/db/identity-stats";
-import { contactIdentities, contacts } from "@/lib/db/schema";
+import { contactIdentities } from "@/lib/db/schema";
 
 const SOURCE = "backfill:contacts-profile";
 
@@ -43,57 +42,17 @@ function pickPrimaryIdentity(contactId: string) {
   );
 }
 
-/** Lift profile scalars into identities (gap-fill only) before contact profile column drop. */
-export function backfillIdentityProfile(): {
-  identitiesUpdated: number;
-  linkedinHeadlines: number;
-} {
+/**
+ * Lift profile scalars into identities (gap-fill only) before contact profile column drop. It takes
+ * nothing from `platform_data`: every write of that stores its profile values too, so an empty
+ * column beside one was cleared here and stays empty (#754).
+ */
+export function backfillIdentityProfile(): { identitiesUpdated: number } {
   if (!columnExists(sqlite, "contact_identities", "headline")) {
-    return { identitiesUpdated: 0, linkedinHeadlines: 0 };
+    return { identitiesUpdated: 0 };
   }
 
   let identitiesUpdated = 0;
-  let linkedinHeadlines = 0;
-
-  const identityRows = db.select().from(contactIdentities).all();
-  for (const identity of identityRows) {
-    const lifted = liftIdentityStatsFromPlatformData(identity.platformData, {
-      statsUpdatedAt: identity.statsUpdatedAt ?? undefined,
-    });
-    const linkedinHeadline =
-      identity.platform === "linkedin"
-        ? (lifted as { headline?: string }).headline ??
-          (() => {
-            try {
-              const parsed = JSON.parse(identity.platformData ?? "{}") as Record<string, unknown>;
-              const headline = parsed.headline;
-              return typeof headline === "string" && headline.trim() ? headline : undefined;
-            } catch {
-              return undefined;
-            }
-          })()
-        : undefined;
-
-    const patch: Record<string, string> = {};
-    if (!identity.headline && linkedinHeadline) {
-      patch.headline = linkedinHeadline;
-      linkedinHeadlines++;
-    }
-    if (!identity.bio && lifted.bio) patch.bio = lifted.bio;
-    if (!identity.location && lifted.location) patch.location = lifted.location;
-    if (!identity.websiteUrl && lifted.websiteUrl) patch.websiteUrl = lifted.websiteUrl;
-
-    if (Object.keys(patch).length === 0) continue;
-
-    db.update(contactIdentities)
-      .set({
-        ...patch,
-        updatedAt: Math.floor(Date.now() / 1000),
-      })
-      .where(eq(contactIdentities.id, identity.id))
-      .run();
-    identitiesUpdated++;
-  }
 
   for (const row of readProfileScalarRows()) {
     const primary = pickPrimaryIdentity(row.id);
@@ -117,7 +76,7 @@ export function backfillIdentityProfile(): {
     identitiesUpdated++;
   }
 
-  return { identitiesUpdated, linkedinHeadlines };
+  return { identitiesUpdated };
 }
 
 export { SOURCE as IDENTITY_PROFILE_BACKFILL_SOURCE };

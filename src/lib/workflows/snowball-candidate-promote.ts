@@ -154,7 +154,7 @@ export function promoteSnowballCandidate(
         }
         // The contact may show a picture from another account or an upload: that one stays.
         if (avatarUrl && !getContactById(contactId)?.resolvedAvatarUrl?.trim()) {
-          updateIdentity(identityId, { avatarUrl });
+          updateIdentity(identityId, { avatarUrl }, ["avatarUrl"]);
         }
       }
     } else {
@@ -176,7 +176,7 @@ export function promoteSnowballCandidate(
         headline: confirmedTitle,
         avatarUrl,
         platformData: JSON.stringify(humanQuarantinePromotionPlatformData(promotion)),
-      });
+      }, ["avatarUrl"]);
       contactId = contact.id;
       identityId = createdIdentity.id;
     }

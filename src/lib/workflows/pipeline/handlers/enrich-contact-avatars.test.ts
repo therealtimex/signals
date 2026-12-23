@@ -407,6 +407,25 @@ describe("enrichContactAvatars", () => {
     expect(getIdentityById(identity.id)?.avatarUrl).toBe("https://unavatar.io/x/torvalds");
   });
 
+  it("gives both contacts a picture when the first one's stored data is JSON null (#754)", async () => {
+    const contactIds = ["nulldata", "healthy"].map((handle) => {
+      const contact = createContact({ name: handle });
+      createIdentity({
+        contactId: contact.id, platform: "x", platformUserId: handle, platformHandle: handle, isPrimary: 1, isActive: 1,
+        platformData: handle === "nulldata" ? "null" : "{}",
+      });
+      return contact.id;
+    });
+
+    const report = await enrichContactAvatars(
+      contactIds,
+      buildCtx(avatarFetch(["https://unavatar.io/x/nulldata", "https://unavatar.io/x/healthy"])),
+    );
+
+    expect(report.outcomes).toMatchObject(contactIds.map((contactId) => ({ contactId, status: "updated" })));
+    for (const contactId of contactIds) expect(avatarAssetIdFor(contactId)).toBeTruthy();
+  });
+
   it("recovers avatar from LinkedIn platform identity slug via unavatar", async () => {
     const contact = createContact({ name: "Timi Digifa" });
     const identity = createIdentity({

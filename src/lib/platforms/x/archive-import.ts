@@ -273,7 +273,7 @@ function processArchiveUser(
   if (existing) {
     let platformData: Record<string, unknown> = {};
     try {
-      platformData = JSON.parse(existing.platformData ?? "{}");
+      platformData = JSON.parse(existing.platformData ?? "{}") ?? {};
     } catch {
       // Malformed platformData — rebuild with the archive flags only
     }
@@ -361,7 +361,7 @@ export function backfillXArchiveHandles(handleMap: Map<string, string>): SyncRes
 
       let platformData: Record<string, unknown> = {};
       try {
-        platformData = JSON.parse(identity.platformData ?? "{}");
+        platformData = JSON.parse(identity.platformData ?? "{}") ?? {};
       } catch {
         // Rebuild from archiveScreenName only
       }

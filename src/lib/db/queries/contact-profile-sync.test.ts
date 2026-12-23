@@ -1,7 +1,8 @@
 /**
  * What happens to a contact's profile fields after a person typed them (#754): the callers of
- * `updateContact` that send these fields still leave the accounts alone, and each sync does to a
- * typed value what it does to any value on the account it reads.
+ * `updateContact` that send these fields still leave the accounts alone, and no sync, import,
+ * enrichment or start-up step replaces a typed value or fills a cleared one. All combinations are in
+ * `profile-values-survive-sync.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -166,11 +167,11 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(report.outcomes).toMatchObject([{ contactId, status: "updated" }]);
   }
 
-  it("X profile enrichment keeps a typed value and fills a cleared one", async () => {
+  it("X profile enrichment keeps a typed value and leaves a cleared one empty", async () => {
     const { contactId } = seed("x", "42", { location: "Old location" });
     await patch(contactId, { bio: TYPED.bio, location: "" });
     await enrichFromX(contactId);
-    expect(getContactById(contactId)).toMatchObject({ bio: TYPED.bio, location: "X location" });
+    expect(getContactById(contactId)).toMatchObject({ bio: TYPED.bio, location: null });
   });
 
   it("X profile enrichment keeps a typed bio over the one kept in the account's imported data", async () => {
@@ -205,7 +206,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("the start-up profile step keeps a typed headline and refills a cleared one from the account's data", async () => {
+  it("the start-up profile step keeps a typed headline and leaves a cleared one empty", async () => {
     const platformData = JSON.stringify({ headline: "LinkedIn headline" });
     const typed = seed("linkedin", "li-typed", { platformData });
     const cleared = seed("linkedin", "li-cleared", { platformData });
@@ -215,6 +216,6 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
 
     backfillIdentityProfile();
     expect(getContactById(typed.contactId)?.headline).toBe(TYPED.headline);
-    expect(getContactById(cleared.contactId)?.headline).toBe("LinkedIn headline");
+    expect(getContactById(cleared.contactId)?.headline).toBeNull();
   });
 });

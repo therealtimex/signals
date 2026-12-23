@@ -1,4 +1,5 @@
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
+import { PROFILE_VALUE_COLUMNS } from "@/lib/db/identity-profile-values";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getIdentityById, listIdentitiesByContact, updateIdentity } from "@/lib/db/queries/identities";
@@ -210,7 +211,7 @@ function updateIdentityFromUser(
     profileHydratedVia: source,
   });
 
-  const avatarUrl = identity.avatarUrl?.trim() || tryAvatarUrl(user.profile_image_url) || null;
+  // Of bio, location, website and picture, only what was not typed or cleared here changes.
   updateIdentity(identity.id, {
     displayName: identity.displayName?.trim() ? identity.displayName : user.name,
     platformHandle: identity.platformHandle?.trim()
@@ -219,10 +220,10 @@ function updateIdentityFromUser(
     platformUrl: isArchiveProfileUrl(identity.platformUrl, identity.platformUserId)
       ? `https://x.com/${user.username}`
       : identity.platformUrl,
-    bio: identity.bio?.trim() ? identity.bio : user.description || null,
-    avatarUrl,
-    location: identity.location?.trim() ? identity.location : user.location || null,
-    websiteUrl: identity.websiteUrl?.trim() ? identity.websiteUrl : user.url || null,
+    bio: user.description ?? null,
+    avatarUrl: tryAvatarUrl(user.profile_image_url) ?? null,
+    location: user.location ?? null,
+    websiteUrl: user.url ?? null,
     isVerified: user.verified ?? false,
     followersCount: keep(user.public_metrics?.followers_count, identity.followersCount),
     followingCount: keep(user.public_metrics?.following_count, identity.followingCount),
@@ -233,11 +234,7 @@ function updateIdentityFromUser(
     statsUpdatedAt: now,
     lastSyncedAt: now,
     platformData: JSON.stringify(platformData),
-  });
-
-  // The legacy stats projector reads raw profile_image_url from platformData. Restore the
-  // fill-gaps-only value after the projection, including when the API URL is invalid.
-  updateIdentity(identity.id, { avatarUrl });
+  }, PROFILE_VALUE_COLUMNS);
 }
 
 function markIdentityMiss(

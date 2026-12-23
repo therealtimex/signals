@@ -136,7 +136,7 @@ function existingRemoteAvatar(
 function readPlatformDataObject(platformData: string | null | undefined): Record<string, unknown> {
   if (!platformData) return {};
   try {
-    return JSON.parse(platformData) as Record<string, unknown>;
+    return (JSON.parse(platformData) ?? {}) as Record<string, unknown>;
   } catch {
     return {};
   }
@@ -282,7 +282,7 @@ async function commitFirstWorkingCandidate(
     if (result.status === "cached") {
       if (candidate.identity && !candidate.identity.avatarUrl?.trim()) {
         // Keep the source URL on the identity for provenance; rendering uses the cached bytes.
-        updateIdentity(candidate.identity.id, { avatarUrl: candidate.avatarUrl });
+        updateIdentity(candidate.identity.id, { avatarUrl: candidate.avatarUrl }, ["avatarUrl"]);
       }
       return { status: "cached", candidate, mediaAssetId: result.mediaAssetId };
     }
