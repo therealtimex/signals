@@ -57,9 +57,11 @@ export function hasVerifiedGravatar(metadata: string | null | undefined): boolea
   }
 }
 
+/** The supplied address, only trimmed, when it is an http(s) URL with a host; the scheme may be in any case. */
 export function usableFallbackAvatarUrl(value: unknown): string | null {
   const url = typeof value === "string" ? value.trim() : "";
-  return url.startsWith("https://") || url.startsWith("http://") ? url : null;
+  // URL parsing alone would accept "https:///a.png" and take "a.png" for the host.
+  return /^https?:\/\/[^/\\]/i.test(url) && URL.canParse(url) ? url : null;
 }
 
 /** Avatar resolution order: local upload → identity → supplied URL → verified Gravatar → null (initials client-side). */

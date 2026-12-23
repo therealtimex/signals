@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
@@ -125,4 +125,76 @@ it("preserves malformed metadata byte-for-byte when an email match supplies prof
   } finally {
     warning.mockRestore();
   }
+});
+
+/** Creates a contact without an account and returns its id; neither route may refuse the picture. */
+const creators = {
+  "the contacts API": async (input: { name: string; location: string; avatarUrl: string }) => {
+    const response = await createViaContacts(new NextRequest("http://localhost/api/contacts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }));
+    expect(response.status).toBe(201);
+    return (await response.json()).id as string;
+  },
+  "the agent tool": async (input: { name: string; location: string; avatarUrl: string }) => {
+    const response = await POST(new NextRequest("http://localhost/api/agent-tools/invoke", {
+      method: "POST",
+      headers: { host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify({ tool: "create_contact", input }),
+    }));
+    expect(response.status).toBe(200);
+    return (await response.json()).result.id as string;
+  },
+};
+
+describe.each(Object.entries(creators))("a picture address given to %s", (_route, create) => {
+  it.each([
+    "HTTPS://Example.test/Photos/Ada.PNG?Size=Large&sig=AbC",
+    "Http://example.test/Ada.png",
+  ])("is kept and shown as it was given (%s)", async (avatarUrl) => {
+    resetCoreTables();
+    const id = await create({ name: "Synthetic Person", location: "Test City", avatarUrl });
+    expect(JSON.parse(getContactById(id)!.metadata ?? "{}").contactProfile).toEqual({
+      location: "Test City", avatarUrl,
+    });
+    expect(await handleGetContact({ contactId: id })).toMatchObject({
+      identities: [], location: "Test City", resolvedAvatarUrl: avatarUrl,
+    });
+  });
+
+  it.each(["https://", "HTTP://", "https:///a.png", "FILE:///a.png", "ftp://example.test/a.png"])(
+    "is skipped while the contact is saved (%s)",
+    async (avatarUrl) => {
+      resetCoreTables();
+      const id = await create({ name: "Synthetic Person", location: "Test City", avatarUrl });
+      expect(JSON.parse(getContactById(id)!.metadata ?? "{}").contactProfile).toEqual({ location: "Test City" });
+      expect(await handleGetContact({ contactId: id })).toMatchObject({
+        location: "Test City", resolvedAvatarUrl: null,
+      });
+    },
+  );
+});
+
+it.each([
+  ["https://", null, "HTTPS://Example.test/Fixed.PNG?V=Ab", "HTTPS://Example.test/Fixed.PNG?V=Ab"],
+  ["https://", null, "https://example.test/fixed.png", "https://example.test/fixed.png"],
+  ["https://", null, "http://", null],
+  ["HTTPS://example.test/First.png", "HTTPS://example.test/First.png", "https://example.test/other.png", "HTTPS://example.test/First.png"],
+])("on email reuse with %s stored (shown: %s), a supplied %s leaves %s shown", async (stored, initial, supplied, expected) => {
+  resetCoreTables();
+  const person = { name: "Synthetic Person", email: "repair@example.test" };
+  const first = createContact({
+    ...person, metadata: JSON.stringify({ contactProfile: { avatarUrl: stored, bio: "Original bio" } }),
+  });
+  expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: initial });
+
+  const reused = await handleCreateContact({ ...person, avatarUrl: supplied });
+  expect(reused).toMatchObject({ id: first.id, isExisting: true });
+  expect(await handleGetContact({ contactId: first.id })).toMatchObject({
+    bio: "Original bio", resolvedAvatarUrl: expected,
+  });
+  expect(JSON.parse(getContactById(first.id)!.metadata!).contactProfile).toEqual({
+    avatarUrl: expected ?? stored, bio: "Original bio",
+  });
 });
