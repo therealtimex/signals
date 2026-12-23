@@ -57,13 +57,10 @@ describe("publish agent-tool handlers", () => {
     vi.restoreAllMocks();
   });
 
-  it("schedules workflow terminal release and stops browsers when the publish job reaches a terminal state", async () => {
+  it("schedules workflow terminal release and stops no browser session when the publish job reaches a terminal state", async () => {
     const { job } = seedDraftAndJob();
-    const browserSpy = vi.spyOn(resourceTeardown, "finalizeChatLinkedTerminalSession").mockResolvedValue({
-      browserSessionTeardown: {
-        stopped: ["signals-publish"],
-        failed: [],
-      },
+    const finalizeSpy = vi.spyOn(resourceTeardown, "finalizeChatLinkedTerminalSession").mockResolvedValue({
+      browserSessionTeardown: { stopped: [], failed: [] },
       terminalSessionTeardown: { scheduled: true, sessionId: null },
     });
     vi.spyOn(publishCompletionThread, "postPublishCompletionThreadMessage").mockResolvedValue({
@@ -79,13 +76,9 @@ describe("publish agent-tool handlers", () => {
       platformUrl: "https://x.com/user/status/123",
     });
 
-    expect(browserSpy).toHaveBeenCalledWith({
-      terminalSessionId: null,
-      browserSessionNames: ["signals-publish"],
-      stopAllRunningBrowsers: true,
-    });
+    expect(finalizeSpy).toHaveBeenCalledWith({ terminalSessionId: null });
     expect(result).toMatchObject({
-      browserSessionTeardown: { stopped: ["signals-publish"], failed: [] },
+      browserSessionTeardown: { stopped: [], failed: [] },
       terminalSessionTeardown: { scheduled: false },
       completionThreadMessage: { posted: true },
     });

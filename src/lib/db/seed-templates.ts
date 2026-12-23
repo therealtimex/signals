@@ -28,7 +28,7 @@ import { buildWritingTemplateConfig } from "@/lib/workflows/signals-writing";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
 
 /** Bump this when seed template prompts change to trigger updates on existing installs. */
-const SEED_VERSION = 41;
+const SEED_VERSION = 42;
 
 export const CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME = "Contact profile pipeline";
 export const DEDUPE_MERGE_ORGS_TEMPLATE_NAME = "Deduplicate & Merge Companies";
@@ -715,7 +715,7 @@ Follow the numbered "Network Snowball execution contract" below.
 - Focus on real human decision-makers. Apply the 'Engage for visibility, skip for contacts' bot rule.
 - Never guess vanity profile links — verify handles against authentic source links or leave blank.
 - Treat avatarUrl as downstream enrichment. Leave it blank when no real image can be confirmed; never guess a LinkedIn slug to satisfy avatar coverage.
-- Always call complete_workflow_run when finished; Signals stops browser sessions immediately and schedules linked terminal session release after the chat-linked turn finishes.
+- Always call complete_workflow_run when finished; Signals stops the browser sessions as step 10 says and schedules linked terminal session release after the chat-linked turn finishes.
 - Keep within the maxContacts and maxHops limits in the runtime config.`,
     config: buildNetworkSnowballTemplateConfig(),
   },

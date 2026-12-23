@@ -939,7 +939,7 @@ describe("runTemplateViaRtx health preflight", () => {
     );
   });
 
-  it("does not treat unsupported source access as authority to retain the identity session", async () => {
+  it("releases the lease and leaves the connected session open when dispatch is refused (#388)", async () => {
     const templateConfig = buildNetworkSnowballTemplateConfig();
     templateConfig.seedType = "topic_search";
     templateConfig.seedValue = "database infrastructure founders";
@@ -1000,11 +1000,7 @@ describe("runTemplateViaRtx health preflight", () => {
     expect(snowballTargetMocks.releaseNetworkSnowballTargetForRun).toHaveBeenCalledWith(
       result.workflowRunId,
     );
-    expect(stopSpy).toHaveBeenCalledWith(
-      { sessionNames: [preparedSnowballTarget.sessionName] },
-      expect.anything(),
-      fetchImpl,
-    );
+    expect(stopSpy).not.toHaveBeenCalled();
     const rejectedRun = getWorkflowRun(result.workflowRunId);
     expect(JSON.parse(rejectedRun?.config ?? "{}"))
       .not.toHaveProperty(SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY);

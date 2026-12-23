@@ -55,7 +55,6 @@ import {
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
-import { stopRunningRtxBrowserSessions } from "@/lib/rtx/resource-teardown";
 import {
   buildWorkflowRunBriefRoutingMessage,
   workflowRunBriefRelativePath,
@@ -436,9 +435,6 @@ export async function runTemplateViaRtx(
   } else {
     delete mergedConfig[ACCOUNT_OBJECTIVE_CONFIG_KEY];
   }
-  // Set only after the server resolves a source that actually supports signed-in reading. A
-  // caller cannot keep an identity browser alive by merely requesting access on an unsupported URL.
-  let borrowedEventSessionName: string | null = null;
   const workflowType = TEMPLATE_TO_WORKFLOW_TYPE[template.templateType] ?? "agent";
   const now = Math.floor(Date.now() / 1000);
 
@@ -513,7 +509,6 @@ export async function runTemplateViaRtx(
   }
 
   let preparedLeaseId: string | null = null;
-  let preparedSessionName: string | null = null;
   let preparedLeaseOwner: "contact_research" | "network_snowball" | null = null;
   let dispatchAccepted = false;
   let writingScopeMinted = false;
@@ -553,30 +548,16 @@ export async function runTemplateViaRtx(
       return ` Snowball identity scope revocation failed: ${error instanceof Error ? error.message : "unknown error"}`;
     }
   }
-  const releaseLauncherOwnedResources = async () => {
-    const sessionName = preparedSessionName;
-    preparedSessionName = null;
-    let browserError: unknown;
-    try {
-      if (sessionName && sessionName !== borrowedEventSessionName) {
-        await stopRunningRtxBrowserSessions({ sessionNames: [sessionName] }, env, fetchImpl);
-      }
-    } catch (error) {
-      browserError = error;
-    }
-    if (!preparedLeaseId) {
-      if (browserError) throw browserError;
-      return null;
-    }
+  /** The lease is the launcher's. The browser session is the user's connection, so it stays (#388). */
+  const releaseLauncherOwnedResources = () => {
+    if (!preparedLeaseId) return null;
     const leaseId = preparedLeaseId;
     const owner = preparedLeaseOwner;
     preparedLeaseId = null;
     preparedLeaseOwner = null;
-    const released = owner === "network_snowball"
+    return owner === "network_snowball"
       ? releaseNetworkSnowballTargetForRun(run.id)
       : releaseContactWebResearchTarget(leaseId);
-    if (browserError) throw browserError;
-    return released;
   };
 
   try {
@@ -667,9 +648,6 @@ export async function runTemplateViaRtx(
           });
           unreadableSource = sourcePreparation?.unreadable ?? null;
           if (sourcePreparation && !unreadableSource) {
-            borrowedEventSessionName = sourcePreparation.accessPlan.mode === "public_and_signed_in"
-              ? snowball.participantAccess.browserSessionName.trim() || null
-              : null;
             runtimeConfig = {
               ...runtimeConfig,
               [SNOWBALL_RESOLVED_SOURCE_CONFIG_KEY]: sourcePreparation.resolvedSource,
@@ -804,7 +782,6 @@ export async function runTemplateViaRtx(
       } else if (prepared.ok) {
         snowballTarget = prepared.target;
         preparedLeaseId = snowballTarget.leaseId;
-        preparedSessionName = snowballTarget.sessionName;
         preparedLeaseOwner = "network_snowball";
         runtimeConfig = {
           ...runtimeConfig,
@@ -980,7 +957,6 @@ export async function runTemplateViaRtx(
       }
       researchTarget = prepared.target;
       preparedLeaseId = researchTarget.leaseId;
-      preparedSessionName = researchTarget.sessionName;
       preparedLeaseOwner = "contact_research";
       runtimeConfig = { ...runtimeConfig, researchTarget };
       updateWorkflowRun(run.id, {
@@ -1172,7 +1148,7 @@ export async function runTemplateViaRtx(
     if (!launch.success) {
       let errorMessage = launch.error;
       try {
-        await releaseLauncherOwnedResources();
+        releaseLauncherOwnedResources();
       } catch (error) {
         errorMessage += ` Resource cleanup failed: ${error instanceof Error ? error.message : "unknown error"}`;
       }
@@ -1341,7 +1317,7 @@ export async function runTemplateViaRtx(
     let message = error instanceof Error ? error.message : "Launch failed";
     if (!dispatchAccepted) {
       try {
-        await releaseLauncherOwnedResources();
+        releaseLauncherOwnedResources();
       } catch (releaseError) {
         message += ` Resource cleanup failed: ${releaseError instanceof Error ? releaseError.message : "unknown error"}`;
       }

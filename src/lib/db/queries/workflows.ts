@@ -10,7 +10,11 @@ import type {
   WorkflowRunWithSteps,
   PaginatedResult,
 } from "@/lib/db/types";
-import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
+import {
+  readWorkflowRunThread,
+  readWorkflowTerminalLifecycle,
+  RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+} from "@/lib/rtx/workflow-terminal-lifecycle";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -305,6 +309,42 @@ export function hasOtherNonTerminalWorkflowRunOnThread(
     const routing = readWorkflowRunThread(run.config);
     return routing?.workspaceSlug === thread.workspaceSlug && routing.threadSlug === thread.threadSlug;
   });
+}
+
+/** An orchestrator that never dispatches a follow-on leaves its hand-off open; stop waiting then. */
+const OPEN_ORCHESTRATOR_HAND_OFF_MS = 4 * 60 * 60 * 1000;
+
+/** Whether another run's hand-off to the orchestrator on this thread may still be worked on. */
+export function hasOpenOrchestratorHandOffOnThread(
+  runId: string,
+  thread: { workspaceSlug: string; threadSlug: string },
+  nowMs = Date.now(),
+): boolean {
+  const path = "$.rtxOrchestratorTerminalLifecycle";
+  return db
+    .select({ config: workflowRuns.config })
+    .from(workflowRuns)
+    .where(
+      and(
+        sql`${workflowRuns.id} <> ${runId}`,
+        sql`json_valid(${workflowRuns.config})`,
+        sql`json_extract(${workflowRuns.config}, ${`${path}.dispatch.startedAt`}) > ${nowMs - OPEN_ORCHESTRATOR_HAND_OFF_MS}`,
+        sql`json_extract(${workflowRuns.config}, ${`${path}.cleanup.requested`}) = 0`,
+      ),
+    )
+    .all()
+    .some((run) => {
+      const dispatch = readWorkflowTerminalLifecycle(
+        run.config,
+        RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+      )?.dispatch;
+      return (
+        dispatch !== undefined &&
+        dispatch.state !== "failed" &&
+        dispatch.routing.workspaceSlug.trim() === thread.workspaceSlug.trim() &&
+        dispatch.routing.threadSlug.trim() === thread.threadSlug.trim()
+      );
+    });
 }
 
 /**

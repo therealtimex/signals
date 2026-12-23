@@ -124,7 +124,8 @@ research lease and browser session.
 The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLinked`,
 `visitedUrls`, `blockedUrls`, `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`
 (`self_declared`, `agent_verified`, `inferred` or `unknown`), `aliasesAdded`, and `message` under the
-workflow run result. It stops browser sessions, releases the exact research lease, then emits
+workflow run result. It stops the browser sessions created from the run's thread when no other active
+run uses that thread, releases the exact research lease, then emits
 cascades. Only facts from visited, non-blocked pages may be written back.
 
 `GET /api/contacts/:id/web-research` returns the latest run's `identityProvenanceUsed` (or `null`),

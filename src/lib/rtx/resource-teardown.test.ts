@@ -14,24 +14,41 @@ import liveOwnerList from "@/lib/rtx/host-fixtures/list-browser-sessions-owner.l
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 
 describe("stopRunningRtxBrowserSessions", () => {
-  it("stops all running sessions when stopAllRunning is set", async () => {
+  it("stops the named sessions that may be running and nothing else (#388)", async () => {
     vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([
-      { sessionName: "network-snowball", running: true },
-      { sessionName: "signals-publish", running: false },
-      { sessionName: "signals-publish", runtime: { status: "running" } },
+      { sessionName: "named", running: true },
+      { sessionName: "Named", running: true },
+      { sessionName: "named-status-only", runtime: { status: "running" } },
+      { sessionName: "named-unknown", status: "unknown", running: false },
+      { sessionName: "named-stale", status: "stale", running: false },
+      { sessionName: "named-stopped", running: false },
+      { sessionName: "named-person", running: true, control: { mode: "person" } },
+      { sessionName: "someone-else", running: true },
     ]);
     const stopSpy = vi
       .spyOn(browserSessions, "stopRtxBrowserSession")
       .mockResolvedValue({ success: true });
 
     await expect(
-      stopRunningRtxBrowserSessions({ stopAllRunning: true }, { RTX_APP_ID: "app-1" })
+      stopRunningRtxBrowserSessions(
+        {
+          sessionNames: [
+            "named",
+            "named-status-only",
+            "named-unknown",
+            "named-stale",
+            "named-stopped",
+            "named-person",
+          ],
+        },
+        { RTX_APP_ID: "app-1" },
+      )
     ).resolves.toEqual({
-      stopped: ["network-snowball"],
+      stopped: ["named", "named-status-only", "named-unknown"],
       failed: [],
     });
 
-    expect(stopSpy).toHaveBeenCalledOnce();
+    expect(stopSpy).toHaveBeenCalledTimes(3);
   });
 
   it("keeps a borrowed session when every selector matches it", async () => {
@@ -42,7 +59,7 @@ describe("stopRunningRtxBrowserSessions", () => {
     ]);
     const stop = vi.spyOn(browserSessions, "stopRtxBrowserSession").mockResolvedValue({ success: true });
     await expect(stopRunningRtxBrowserSessions({
-      stopAllRunning: true, sessionNames: ["Borrowed-Event"], ownedByThread: thread,
+      sessionNames: ["Borrowed-Event"], ownedByThread: thread,
       keepSessionNames: [" borrowed-event "],
     }, { RTX_APP_ID: "app-1" })).resolves.toEqual({ stopped: ["research"], failed: [] });
     expect(stop).toHaveBeenCalledExactlyOnceWith("research", expect.anything(), expect.anything());
@@ -142,7 +159,7 @@ describe("releaseAgentLaneResources", () => {
 
     const result = await releaseAgentLaneResources({
       terminalSessionId: "cli-agent:session-1",
-      stopAllRunningBrowserSessions: true,
+      browserSessionNames: ["network-snowball"],
     });
 
     expect(terminateSpy).toHaveBeenCalledWith("cli-agent:session-1", process.env, fetch);
@@ -253,9 +270,10 @@ describe("scheduleTerminalSessionRelease", () => {
 });
 
 describe("finalizeChatLinkedTerminalSession", () => {
-  it("stops browsers and schedules workflow terminal release", async () => {
+  it("schedules workflow terminal release and asks nothing about browser sessions", async () => {
     vi.useFakeTimers();
-    vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([]);
+    const listSpy = vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([]);
+    listSpy.mockClear();
     const waitSpy = vi
       .spyOn(runtimeSessions, "waitForTerminalSessionIdle")
       .mockResolvedValue({ idle: true });
@@ -268,9 +286,10 @@ describe("finalizeChatLinkedTerminalSession", () => {
 
     const result = await finalizeChatLinkedTerminalSession({
       terminalSessionId: "cli-agent:session-1",
-      browserSessionNames: ["signals-publish"],
-      stopAllRunningBrowsers: true,
     });
+
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(result.browserSessionTeardown).toEqual({ stopped: [], failed: [] });
 
     expect(result.terminalSessionTeardown).toEqual({
       scheduled: true,
