@@ -10,7 +10,7 @@ import { contactChannels, contacts } from "@/lib/db/schema";
 import { namesFit } from "@/lib/platforms/gmail/same-person";
 import { findOutdatedGroups, needsOwnDecision } from "@/lib/workflows/dedupe-template";
 import { resetCoreTables } from "@/test/db";
-import { mergeContacts, resolveSurvivingContactId } from "./merge";
+import { mergeContacts, ownNames, resolveSurvivingContactId } from "./merge";
 import { buildDedupeReview } from "./review";
 import { runDedupeMerge } from "./run-merge";
 import { runScheduledDedupeMerge } from "./scheduled-merge";
@@ -156,6 +156,48 @@ describe.each([0, 1, 2])("three contacts with one address, number %i has the mos
     }
     while (await runScheduledDedupeMerge({ limit: 100 })) expect(wronglyMerged(families)).toEqual([]);
     expect(wronglyMerged(families)).toEqual([]);
+  });
+});
+
+describe("an entered first name that the shown name leaves out", () => {
+  type Person = [name: string, firstName?: string, lastName?: string];
+  const confidences = (people: [Person, Person]) => {
+    resetCoreTables();
+    for (const [name, firstName, lastName] of people) createContact({ name, firstName, lastName, email: "home@example.com" });
+    return buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence);
+  };
+  const robert: Person = ["Müller", "Robert", "Müller"];
+  const cases: [Person, Person, "one person" | "two people"][] = [
+    [robert, ["Christine Müller"], "two people"],
+    [robert, ["Christine Müller", "Christine", "Müller"], "two people"],
+    [robert, ["Dr. Christine Müller"], "two people"],
+    [["Lee", "Zoë", "Lee"], ["EMIL LEE"], "two people"],
+    [["Hill", "Bob", "Hill"], ["Alice Hill PhD"], "two people"],
+    [["Nguyễn", "Đức", "Nguyễn"], ["Nguyễn Văn Anh"], "two people"],
+    [["Nguyễn", "Đức", "Nguyễn"], ["Anh Nguyễn"], "two people"],
+    [robert, ["Robert Müller"], "one person"],
+    [robert, ["Müller, Robert"], "one person"],
+    [robert, ["R. Müller"], "one person"],
+    [robert, ["Müller"], "one person"],
+    [["Müller", "R.", "Müller"], ["Robert Müller"], "one person"],
+    [["O'Brien", "Jon", "O'Brien"], ["John O'Brien"], "one person"],
+    [["Mary-Ann Lee", "Mary-Ann", "Lee"], ["Mary Ann Lee"], "one person"],
+    [["Nguyễn", "Đức", "Nguyễn"], ["Đức Nguyễn"], "one person"],
+    [["Nguyễn", "Đức", "Nguyễn"], ["Nguyễn Đức"], "one person"],
+    [["Dũng Nguyễn", "Dũng", "Nguyễn"], ["Nguyen Dung"], "one person"],
+  ];
+  it.each(cases)("%j and %j are %s", (a, b, expected) => {
+    expect([confidences([a, b]), confidences([b, a])]).toEqual(expected === "one person" ? [[1], [1]] : [[0.8], [0.8]]);
+  });
+
+  it("isn't one that a merge filled in", () => {
+    const lee = createContact({ name: "Lee", email: "lee@example.com" });
+    db.update(contacts).set({ firstName: null, lastName: null }).where(eq(contacts.id, lee.id)).run();
+    const zoe = createContact({ name: "Z. Lee", firstName: "Zoë", lastName: "Lee", email: "lee@example.com" });
+    mergeContacts({ primaryContactId: lee.id, secondaryContactIds: [zoe.id] });
+    const row = (id: string) => db.select().from(contacts).where(eq(contacts.id, id)).get()!;
+    expect(row(lee.id)).toMatchObject({ name: "Lee", firstName: "Zoë", lastName: "Lee" });
+    expect(ownNames(row(lee.id), [row(zoe.id)])).toEqual([{ name: "Lee", firstName: "", lastName: "" }]);
   });
 });
 

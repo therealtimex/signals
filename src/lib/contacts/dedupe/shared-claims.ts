@@ -1,10 +1,44 @@
-import { isRealName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { isRealName, isSameWord, isSplitAtFirstSpace, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { foldLatinLetters } from "./normalize";
 
 /** Two contacts with the same account or handle, or with the same email address. */
 export interface SharedClaim {
   a: string;
   b: string;
   by: "account" | "address";
+}
+
+/** A name with the words of its entered first name (none when it was only typed as one), and all its words. */
+interface KnownName {
+  person: PersonName;
+  first: string[];
+  words: string[];
+}
+
+const wordsIn = (text: string | null | undefined) =>
+  (text ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{M}\p{N}'’]+/u).filter(Boolean);
+
+function readWords(person: PersonName): KnownName {
+  const isEntered = !!person.firstName && !!person.lastName && !isSplitAtFirstSpace(person);
+  const first = isEntered ? wordsIn(person.firstName) : [];
+  return { person, first, words: [...wordsIn(person.name), ...first] };
+}
+
+const isInitialOf = (letter: string, word: string) => letter.length === 1 && foldLatinLetters(word).startsWith(foldLatinLetters(letter));
+
+/** Whether an entered first name is missing in a name of two words or more. A single word is too short to tell. */
+function lacksFirstName({ words }: KnownName, { first }: KnownName): boolean {
+  if (first.length === 0 || words.length < 2) return false;
+  return !first.some((mine) => words.some((word) => isSameWord(mine, word) || isInitialOf(mine, word) || isInitialOf(word, mine)));
+}
+
+/**
+ * Whether two names can be one person's. The imports take a contact shown as "Müller" for any of the
+ * Müllers. Here its entered first name Robert counts too, so it isn't Christine: a merge is for good.
+ */
+function canBeOne(a: KnownName, b: KnownName): boolean {
+  if (lacksFirstName(a, b) || lacksFirstName(b, a)) return false;
+  return namesFit(a.person, b.person) || namesFit(b.person, a.person);
 }
 
 /**
@@ -14,17 +48,17 @@ export interface SharedClaim {
  * who took over Alice Hill, isn't Anna Hill.
  */
 export function createNameCheck(namesOf: (contactId: string) => PersonName[] | null): (a: string, b: string) => boolean {
-  const known = new Map<string, PersonName[] | null>();
+  const known = new Map<string, KnownName[] | null>();
   const checked = new Map<string, boolean>();
   const realNames = (id: string) => {
-    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap(withRealName) ?? null);
+    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap(withRealName).map(readWords) ?? null);
     return known.get(id)!;
   };
   return (a, b) => {
     const key = a < b ? `${a} ${b}` : `${b} ${a}`;
     if (!checked.has(key)) {
       const [mine, theirs] = [realNames(a), realNames(b)];
-      checked.set(key, !!mine && !!theirs && mine.every((one) => theirs.every((other) => namesFit(one, other) || namesFit(other, one))));
+      checked.set(key, !!mine && !!theirs && mine.every((one) => theirs.every((other) => canBeOne(one, other))));
     }
     return checked.get(key)!;
   };
