@@ -27,8 +27,8 @@ import {
   orgNameKey,
   personNameKey,
 } from "./normalize";
-import { ownName } from "./merge";
-import { createNameCheck, findCertainParts, type SharedClaim } from "./shared-claims";
+import { ownNames } from "./merge";
+import { createNameCheck, findCertainParts, groupLinked, type SharedClaim } from "./shared-claims";
 
 export type DuplicateTier = 1 | 2 | 3;
 
@@ -74,10 +74,19 @@ export interface FindDuplicatesOptions {
   contactIds?: string[];
 }
 
+const NAME_COLUMNS = {
+  id: contacts.id,
+  name: contacts.name,
+  firstName: contacts.firstName,
+  lastName: contacts.lastName,
+  metadata: contacts.metadata,
+};
+type NamedContact = Pick<typeof contacts.$inferSelect, keyof typeof NAME_COLUMNS>;
+
 interface ContactFacts {
   id: string;
   name: string;
-  ownName: PersonName;
+  row: NamedContact;
   enrichmentScore: number;
   createdAt: number;
   isSelf: boolean;
@@ -116,11 +125,7 @@ function loadContactFacts(contactIds?: string[]): Map<string, ContactFacts> {
 
   const rows = db
     .select({
-      id: contacts.id,
-      name: contacts.name,
-      firstName: contacts.firstName,
-      lastName: contacts.lastName,
-      metadata: contacts.metadata,
+      ...NAME_COLUMNS,
       enrichmentScore: contacts.enrichmentScore,
       createdAt: contacts.createdAt,
       isSelf: contacts.isSelf,
@@ -138,7 +143,7 @@ function loadContactFacts(contactIds?: string[]): Map<string, ContactFacts> {
     facts.set(row.id, {
       id: row.id,
       name: row.name,
-      ownName: ownName(row),
+      row,
       enrichmentScore: row.enrichmentScore,
       createdAt: row.createdAt,
       isSelf: row.isSelf,
@@ -244,18 +249,14 @@ function sharedAccount(a: ContactFacts, b: ContactFacts): string | null {
 }
 
 /** Contacts that the scan doesn't read, but that have an address of it. */
-function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: SharedClaim[]; names: Map<string, PersonName> } {
+function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: SharedClaim[]; rows: Map<string, NamedContact> } {
   const owners = new Map<string, string[]>();
   for (const fact of facts.values()) {
     for (const email of fact.emailKeys) owners.set(email, [...(owners.get(email) ?? []), fact.id]);
   }
   const others = db
     .select({
-      id: contacts.id,
-      name: contacts.name,
-      firstName: contacts.firstName,
-      lastName: contacts.lastName,
-      metadata: contacts.metadata,
+      ...NAME_COLUMNS,
       email: contactChannels.valueNormalized,
     })
     .from(contactChannels)
@@ -271,37 +272,34 @@ function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: Shar
     .all();
   return {
     claims: others.flatMap(({ id, email }) => owners.get(email)!.map((owner) => ({ a: owner, b: id, by: "address" as const }))),
-    names: new Map(others.map((other) => [other.id, ownName(other)])),
+    rows: new Map(others.map((other) => [other.id, other])),
   };
 }
 
-/** The names of all contacts that were merged into another one, by the contact that is left. */
-function loadMergedNames(): Map<string, PersonName[]> {
+/** The contacts that were merged into another one, by the contact they were merged into. */
+function loadMerged(): Map<string, NamedContact[]> {
   const into = sql<string | null>`CASE WHEN json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
-  const merged = db
-    .select({
-      id: contacts.id,
-      name: contacts.name,
-      firstName: contacts.firstName,
-      lastName: contacts.lastName,
-      metadata: contacts.metadata,
-      into,
-    })
-    .from(contacts)
-    .where(sql`${into} IS NOT NULL`)
-    .all();
-  const next = new Map(merged.map((contact) => [contact.id, contact.into!]));
-  const names = new Map<string, PersonName[]>();
-  for (const contact of merged) {
-    const passed = new Set<string>();
-    let left = contact.id;
-    while (next.has(left) && !passed.has(left)) {
-      passed.add(left);
-      left = next.get(left)!;
-    }
-    names.set(left, [...(names.get(left) ?? []), ownName(contact)]);
+  const merged = db.select({ ...NAME_COLUMNS, into }).from(contacts).where(sql`${into} IS NOT NULL`).all();
+  const byTarget = new Map<string, NamedContact[]>();
+  for (const { into: target, ...contact } of merged) {
+    const others = byTarget.get(target!);
+    if (others) others.push(contact);
+    else byTarget.set(target!, [contact]);
   }
-  return names;
+  return byTarget;
+}
+
+/**
+ * All names known of a contact: its own, and those of the contacts merged into it, also through others.
+ * Null when it can't be told who one of them is.
+ */
+function knownNames(contact: NamedContact, merged: Map<string, NamedContact[]>): PersonName[] | null {
+  const mergedInto = (id: string) => merged.get(id) ?? [];
+  // The set grows while it is read.
+  const all = new Set([contact]);
+  for (const one of all) for (const other of mergedInto(one.id)) all.add(other);
+  const names = [...all].map((one) => ownNames(one, mergedInto(one.id)));
+  return names.includes(null) ? null : names.flatMap((own) => own!);
 }
 
 /** An address two contacts share without being certainly one person, and the certain part each of them is in. */
@@ -326,8 +324,8 @@ function tier1Evidence(facts: Map<string, ContactFacts>): { certain: PairEvidenc
   if (claims.length === 0) return { certain: [], uncertain: [] };
 
   const others = loadOthersWithAddress(facts);
-  const merged = loadMergedNames();
-  const fits = createNameCheck((id) => [(facts.get(id)?.ownName ?? others.names.get(id))!, ...(merged.get(id) ?? [])]);
+  const merged = loadMerged();
+  const fits = createNameCheck((id) => knownNames((facts.get(id)?.row ?? others.rows.get(id))!, merged));
   const partOf = findCertainParts([...claims, ...others.claims], fits);
 
   const certain = new Map<string, PairEvidence>();
@@ -552,7 +550,16 @@ export function findDuplicateContacts(options: FindDuplicatesOptions = {}): Dupl
     );
     const doubt = joined.get(root);
     const reported = doubt ? { ...doubt, confidence: Math.min(doubt.confidence, weakest.confidence) } : weakest;
-    candidates.push(toCandidate([...ids], reported, facts));
+    if (isWanted(reported)) {
+      candidates.push(toCandidate([...ids], reported, facts));
+      continue;
+    }
+    // Two people make the group weaker than what was asked for. The certain duplicates in it still count.
+    const sure = groupEvidence.filter(({ tier }) => tier === 1);
+    for (const part of groupLinked(ids, sure.map(({ a, b }) => [a, b] as const))) {
+      const proof = sure.find(({ a }) => part.includes(a));
+      if (proof) candidates.push(toCandidate(part, proof, facts));
+    }
   }
 
   return candidates

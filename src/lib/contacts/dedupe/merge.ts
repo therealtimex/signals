@@ -29,6 +29,7 @@ import {
   parseContactMetadata,
   readContactProfile,
 } from "@/lib/db/queries/resolve-contact-profile";
+import { isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
 import {
   contactChannels,
   contactEmailCandidates,
@@ -726,16 +727,25 @@ function absorbedProfileMetadata(
   });
 }
 
-type FilledNames = { firstName?: string; lastName?: string };
+/** The parts of a name that a merge filled in, and the contact each one came from. */
+type FilledNames = { [part in "firstName" | "lastName"]?: { value: string; from: string } };
+
+type Named = Pick<typeof contacts.$inferSelect, "id" | "name" | "firstName" | "lastName" | "metadata">;
 
 /**
- * A contact's name without the parts that a merge filled in from another contact. Those don't say who
- * it is: "Hill" with the last name of A. Hill would suddenly fit Alice.
+ * The names that say who a contact is, or null when that can't be told. The parts that a merge filled
+ * in don't say it: "Hill" with the last name of A. Hill would suddenly fit Alice. They count again when
+ * the contact they came from isn't merged into this one any more (`mergedInto`), because it was
+ * restored. Then they can be all that is left of it, and a last name alone could be anybody's.
  */
-export function ownName(contact: Pick<typeof contacts.$inferSelect, "name" | "firstName" | "lastName" | "metadata">) {
-  const filled = (parseMetadata(contact.metadata).filledByMerge ?? {}) as FilledNames;
-  const own = (part: "firstName" | "lastName") => (contact[part] && contact[part] === filled[part] ? "" : contact[part]);
-  return { name: contact.name, firstName: own("firstName"), lastName: own("lastName") };
+export function ownNames(contact: Named, mergedInto: Named[]): PersonName[] | null {
+  const { name, firstName, lastName } = contact;
+  const noted = (parseMetadata(contact.metadata).filledByMerge ?? {}) as FilledNames;
+  const filled = (["firstName", "lastName"] as const).filter((part) => contact[part] && contact[part] === noted[part]?.value);
+  const own = { name, firstName: filled.includes("firstName") ? "" : firstName, lastName: filled.includes("lastName") ? "" : lastName };
+  if (filled.every((part) => mergedInto.some(({ id }) => id === noted[part]?.from))) return [own];
+  if (!isRealName(name) && !isRealName(firstName)) return null;
+  return [own, { name, firstName, lastName }];
 }
 
 /** The metadata with a note which parts of the name came from another contact. */
@@ -785,8 +795,8 @@ function absorbContactFields(
   const metadata = absorbedProfileMetadata(primary, secondary);
   if (metadata !== undefined) updates.metadata = metadata;
   const filled: FilledNames = {
-    ...(updates.firstName ? { firstName: secondary.firstName! } : {}),
-    ...(updates.lastName ? { lastName: secondary.lastName! } : {}),
+    ...(updates.firstName ? { firstName: { value: secondary.firstName!, from: secondary.id } } : {}),
+    ...(updates.lastName ? { lastName: { value: secondary.lastName!, from: secondary.id } } : {}),
   };
   if (Object.keys(filled).length > 0) {
     updates.metadata = withFilledNames(metadata ?? primary.metadata, filled) ?? primary.metadata;

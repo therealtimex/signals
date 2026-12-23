@@ -9,20 +9,22 @@ export interface SharedClaim {
 
 /**
  * Whether two contacts can be one person by all names known of them: their own, and those of the
- * contacts that were merged into them. A contact without any fits everybody. It takes every name and
- * not just one, because "A. Hill", who took over Alice Hill, isn't Anna Hill.
+ * contacts that were merged into them. A contact without any fits everybody, and one of which `namesOf`
+ * can't tell who it is (null) fits nobody. It takes every name and not just one, because "A. Hill",
+ * who took over Alice Hill, isn't Anna Hill.
  */
-export function createNameCheck(namesOf: (contactId: string) => PersonName[]): (a: string, b: string) => boolean {
-  const known = new Map<string, PersonName[]>();
+export function createNameCheck(namesOf: (contactId: string) => PersonName[] | null): (a: string, b: string) => boolean {
+  const known = new Map<string, PersonName[] | null>();
   const checked = new Map<string, boolean>();
   const realNames = (id: string) => {
-    if (!known.has(id)) known.set(id, namesOf(id).flatMap(withRealName));
+    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap(withRealName) ?? null);
     return known.get(id)!;
   };
   return (a, b) => {
     const key = a < b ? `${a} ${b}` : `${b} ${a}`;
     if (!checked.has(key)) {
-      checked.set(key, realNames(a).every((mine) => realNames(b).every((theirs) => namesFit(mine, theirs) || namesFit(theirs, mine))));
+      const [mine, theirs] = [realNames(a), realNames(b)];
+      checked.set(key, !!mine && !!theirs && mine.every((one) => theirs.every((other) => namesFit(one, other) || namesFit(other, one))));
     }
     return checked.get(key)!;
   };
@@ -31,12 +33,13 @@ export function createNameCheck(namesOf: (contactId: string) => PersonName[]): (
 /** The name as it can be compared, or nothing when it is empty, "Unknown" or an email address. */
 function withRealName({ name, firstName, lastName }: PersonName): PersonName[] {
   if (isRealName(name)) return [{ name, firstName, lastName }];
-  if (!isRealName(firstName)) return [];
-  return [{ name: [firstName, lastName].filter(isRealName).join(" "), firstName, lastName }];
+  const known = { firstName: isRealName(firstName) ? firstName : "", lastName: isRealName(lastName) ? lastName : "" };
+  const full = [known.firstName, known.lastName].filter(Boolean).join(" ");
+  return full ? [{ name: full, ...known }] : [];
 }
 
 /** Puts everything that is linked, also through others, into one group. */
-function groupLinked<T>(all: Iterable<T>, links: Iterable<readonly [T, T]>): T[][] {
+export function groupLinked<T>(all: Iterable<T>, links: Iterable<readonly [T, T]>): T[][] {
   const linked = new Map<T, T[]>([...all].map((one) => [one, []]));
   for (const [a, b] of links) {
     linked.get(a)!.push(b);
