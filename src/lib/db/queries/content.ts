@@ -1,4 +1,4 @@
-import { eq, ne, and, or, desc, count, SQL, like, sql } from "drizzle-orm";
+import { eq, ne, and, or, desc, count, SQL, like, sql, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -8,6 +8,10 @@ import {
   mediaAssets,
   mediaAttachments,
   platformAccounts,
+  contentActivities,
+  interactions,
+  publishJobs,
+  simulationCalibrations,
 } from "@/lib/db/schema";
 import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
 import { variants, graphEdges } from "@/lib/db/schema";
@@ -314,6 +318,73 @@ export function createContentPost(
   const id = nanoid();
   db.insert(contentPosts).values({ ...data, id }).run();
   return db.select().from(contentPosts).where(eq(contentPosts.id, id)).get()!;
+}
+
+/**
+ * Record that a content item is live as this post. A sync can import the post before the publisher
+ * reports it: that post, with its numbers, then moves to the item, and the imported copy goes away.
+ * Returns undefined, and changes nothing, when another content item owns the post.
+ */
+export function recordPublishedPost(
+  data: Omit<NewContentPost, "id" | "platformPostId"> & { platformPostId: string }
+): ContentPost | undefined {
+  return db.transaction(() => {
+    const known = getContentPostByPlatformId(data.platformPostId, data.platformAccountId);
+    if (!known) return createContentPost(data);
+    if (known.contentItemId !== data.contentItemId) {
+      if (!isImportedCopy(known)) return undefined;
+      absorbImportedItem(known.contentItemId, data.contentItemId);
+    }
+    return db
+      .update(contentPosts)
+      .set({ ...data, publishedAt: known.publishedAt ?? data.publishedAt })
+      .where(eq(contentPosts.id, known.id))
+      .returning()
+      .get();
+  });
+}
+
+/** An item that exists only because a sync read this post: nobody drafted or published it here. */
+function isImportedCopy(post: ContentPost): boolean {
+  const itemId = post.contentItemId;
+  const item = db.select().from(contentItems).where(eq(contentItems.id, itemId)).get();
+  return (
+    post.status === "imported" &&
+    item?.status === "imported" &&
+    !db.select().from(publishJobs).where(eq(publishJobs.contentItemId, itemId)).get() &&
+    !db.select().from(variants).where(eq(variants.contentItemId, itemId)).get()
+  );
+}
+
+/** Move everything linked to an imported item to the item it is a copy of, then delete the copy. */
+function absorbImportedItem(importedId: string, itemId: string): void {
+  const imported = db.select().from(contentItems).where(eq(contentItems.id, importedId)).get()!;
+  const moved = { contentItemId: itemId };
+  for (const table of [contentPosts, contentActivities, interactions, simulationCalibrations]) {
+    db.update(table).set(moved).where(eq(table.contentItemId, importedId)).run();
+  }
+  db.update(contentItems)
+    .set({ parentItemId: itemId })
+    .where(eq(contentItems.parentItemId, importedId))
+    .run();
+  if (imported.contactId) {
+    db.update(contentItems)
+      .set({ contactId: imported.contactId })
+      .where(and(eq(contentItems.id, itemId), isNull(contentItems.contactId)))
+      .run();
+  }
+  // Both items can hold the same file or edge: the item's own stays, the copy's goes.
+  db.run(sql`UPDATE OR IGNORE media_attachments SET parent_id = ${itemId}
+    WHERE parent_type = 'content_item' AND parent_id = ${importedId}`);
+  db.run(sql`DELETE FROM media_attachments WHERE parent_type = 'content_item' AND parent_id = ${importedId}`);
+  db.run(sql`UPDATE OR IGNORE graph_edges SET dst_id = ${itemId}
+    WHERE dst_type = 'content' AND dst_id = ${importedId}`);
+  db.run(sql`UPDATE OR IGNORE graph_edges SET src_id = ${itemId}
+    WHERE src_type = 'content' AND src_id = ${importedId}`);
+  db.run(sql`DELETE FROM graph_edges WHERE (dst_type = 'content' AND dst_id = ${importedId})
+    OR (src_type = 'content' AND src_id = ${importedId})`);
+  db.run(sql`DELETE FROM embeddings WHERE node_type = 'content' AND node_id = ${importedId}`);
+  db.delete(contentItems).where(eq(contentItems.id, importedId)).run();
 }
 
 /**

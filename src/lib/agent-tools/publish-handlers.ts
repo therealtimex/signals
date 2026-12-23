@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { getContentItem, createContentPost } from "@/lib/db/queries/content";
+import {
+  getContentItem,
+  getContentPostByPlatformId,
+  recordPublishedPost,
+} from "@/lib/db/queries/content";
+import { db } from "@/lib/db/client";
 import { getMediaAsset } from "@/lib/db/queries/media";
 import { publishVariantForContentItem } from "@/lib/db/queries/variants";
 import {
@@ -287,6 +292,7 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
 
   const now = Math.floor(Date.now() / 1000);
   let targets: PublishJobTarget[];
+  let recordPost: (() => boolean) | undefined;
 
   if (normalized.success) {
     if (!normalized.handle?.trim() || !normalized.platformPostId?.trim()) {
@@ -333,24 +339,31 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
           normalized.handle
         );
 
-      createContentPost({
-        contentItemId: job.contentItemId,
-        platformAccountId: account.id,
-        targetId: actingTarget.id,
-        platformPostId: normalized.platformPostId,
-        platformUrl:
-          normalized.platformUrl?.trim() ||
-          buildPlatformPostUrl(normalized.platform, normalized.platformPostId) ||
-          null,
-        publishedAt: now,
-        status: "published",
-      });
-
-      publishVariantForContentItem(job.contentItemId, {
-        platform: normalized.platform,
-        publishedAt: now,
-        targetId: actingTarget.id,
-      });
+      const { platform, platformPostId } = normalized;
+      const targetId = actingTarget.id;
+      recordPost = () => {
+        // A repost reports the post it repeats, which can already be here under its own item.
+        const repeatsKnownPost =
+          normalizePublishJobKind(job.payloadParsed.kind) === "repost" &&
+          !!getContentPostByPlatformId(platformPostId, account.id);
+        if (
+          !repeatsKnownPost &&
+          !recordPublishedPost({
+            contentItemId: job.contentItemId,
+            platformAccountId: account.id,
+            targetId,
+            platformPostId,
+            platformUrl:
+              normalized.platformUrl?.trim() || buildPlatformPostUrl(platform, platformPostId) || null,
+            publishedAt: now,
+            status: "published",
+          })
+        ) {
+          return false;
+        }
+        publishVariantForContentItem(job.contentItemId, { platform, publishedAt: now, targetId });
+        return true;
+      };
     }
 
     targets = job.targetsParsed.map((target) =>
@@ -383,7 +396,19 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     );
   }
 
-  const updated = persistJobTargets(job.id, targets, recordOnly);
+  // The post, its variant and the job change together, so a callback can always be repeated.
+  const saved = db.transaction(() =>
+    recordPost && !recordPost()
+      ? { conflict: true as const }
+      : { conflict: false as const, job: persistJobTargets(job.id, targets, recordOnly) }
+  );
+  if (saved.conflict) {
+    return {
+      error: `Post ${normalized.platformPostId} already belongs to another content item. Check the reported post ID.`,
+      ...(leaseStale ? { leaseStale: true } : {}),
+    };
+  }
+  const updated = saved.job;
 
   let resourceTeardownNote = "";
   let terminalSessionTeardown:
