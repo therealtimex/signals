@@ -4,10 +4,15 @@ import {
   getContactById,
   getContactsByIds,
   createContact,
-  updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
+import {
+  CONTACT_PROFILE_FIELDS,
+  profileValueOrNull,
+  type ContactProfileField,
+} from "@/lib/db/queries/resolve-contact-profile";
 import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
@@ -508,6 +513,8 @@ export async function handleAttestSnowballLinkedInIdentity(
       reason,
       message,
       details: error instanceof SnowballIdentityEvidenceError ? error.details : undefined,
+      observedPicture:
+        error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
     });
     throw snowballEvidenceToolError(error, candidate ? {
       candidateId: candidate.id,
@@ -776,6 +783,17 @@ export async function handleCreateContact(input: z.infer<typeof createContactSch
   return db.transaction(() => createContactWithResolvedEvidence(input, suppliedIds));
 }
 
+/** For the tools that only fill gaps: a profile field of only spaces has nothing to fill (#754). */
+function withoutBlankProfileFields<T extends Partial<Record<ContactProfileField, string>>>(
+  data: T,
+): T {
+  const kept = { ...data };
+  for (const field of CONTACT_PROFILE_FIELDS) {
+    if (profileValueOrNull(kept[field]) === null) delete kept[field];
+  }
+  return kept;
+}
+
 function createContactWithResolvedEvidence(
   input: z.infer<typeof createContactSchema>,
   suppliedIds: { workflowRunId: string | null; templateId: string | null },
@@ -796,8 +814,9 @@ function createContactWithResolvedEvidence(
     workflowRunId: _workflowRunId,
     templateId: _templateId,
     identityEvidenceToken: _identityEvidenceToken,
-    ...rest
+    ...sent
   } = effectiveInput;
+  const rest = withoutBlankProfileFields(sent);
   const resolvedIds = snowballEvidence
     ? {
         workflowRunId: snowballEvidence.workflowRunId,
@@ -1037,11 +1056,18 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   }
 
   const writesGoal = fields.relationshipGoal !== undefined || fields.relationshipGoalStatus !== undefined;
-  const updated = withGoalWriteRun(writesGoal ? runId : undefined, () =>
-    updateContact(contactId, updates, "agent:update_contact"),
+  const result = withGoalWriteRun(writesGoal ? runId : undefined, () =>
+    updateContactWithProfile(contactId, updates, "agent:update_contact"),
   );
-  if (!updated) {
+  if (!result) {
     return { error: `Failed to update contact: ${contactId}` };
+  }
+  const { contact: updated, notStored } = result;
+  if (notStored.length > 0) {
+    // The same words enrich_contact uses.
+    warnings.push(
+      `${notStored.map(({ field }) => field).join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
+    );
   }
 
   return {
@@ -1061,7 +1087,8 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
 }
 
 export async function handleEnrichContact(input: z.infer<typeof enrichContactSchema>) {
-  const { contactId, linkedinConnection, runId, ...data } = input;
+  const { contactId, linkedinConnection, runId, ...sent } = input;
+  const data = withoutBlankProfileFields(sent);
   const contact = getContactById(contactId);
   if (!contact) {
     throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);

@@ -121,6 +121,7 @@ export function ContactDetailClient({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [notStoredFields, setNotStoredFields] = useState<string[]>([]);
   const [selfSaving, setSelfSaving] = useState(false);
   const formChanges = useRef<Record<string, string>>({});
   const employmentsData = useRef<DraftContactEmployment[] | null>(null);
@@ -141,9 +142,18 @@ export function ContactDetailClient({
     }
   }
 
+  /** The form opens on the stored values, so nothing typed earlier may be left to send. */
+  function handleEditOpenChange(open: boolean) {
+    setEditOpen(open);
+    formChanges.current = {};
+    employmentsData.current = null;
+    setNotStoredFields([]);
+  }
+
   async function handleSave() {
     const data = formChanges.current;
-    const hasEmploymentChanges = employmentsData.current !== null;
+    const employments = employmentsData.current;
+    const hasEmploymentChanges = employments !== null;
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
 
     setSaving(true);
@@ -153,13 +163,24 @@ export function ContactDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...data,
-          ...(hasEmploymentChanges ? { employments: employmentsData.current } : {}),
+          ...(hasEmploymentChanges ? { employments } : {}),
         }),
       });
       if (res.ok) {
-        formChanges.current = {};
-        employmentsData.current = null;
-        setEditOpen(false);
+        const saved = (await res.json()) as { notStored?: { field: string }[] };
+        const notStored = new Set(saved.notStored?.map(({ field }) => field));
+        if (notStored.size > 0) {
+          // The rest is saved. Stay open, holding only what is not, or was typed since.
+          formChanges.current = Object.fromEntries(
+            Object.entries(formChanges.current).filter(
+              ([field, value]) => notStored.has(field) || value !== data[field],
+            ),
+          );
+          if (employmentsData.current === employments) employmentsData.current = null;
+          setNotStoredFields([...notStored]);
+        } else {
+          handleEditOpenChange(false);
+        }
         router.refresh();
       }
     } finally {
@@ -426,7 +447,7 @@ export function ContactDetailClient({
             </TooltipProvider>
           ) : null}
           {!contactArchived ? (
-            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => handleEditOpenChange(true)}>
               <Pencil className="h-3.5 w-3.5" />
               Edit
             </Button>
@@ -479,7 +500,7 @@ export function ContactDetailClient({
           />
           <ContactProfileSection
             contact={contact}
-            onEdit={() => setEditOpen(true)}
+            onEdit={() => handleEditOpenChange(true)}
           />
           {contactEvents ? <ContactEventsSection events={contactEvents.events} total={contactEvents.total} /> : null}
           {agentProfile ? <AgentProfileView profile={agentProfile} /> : null}
@@ -579,7 +600,7 @@ export function ContactDetailClient({
         </TabsContent>
       </Tabs>
 
-      <Sheet open={editOpen} onOpenChange={setEditOpen}>
+      <Sheet open={editOpen} onOpenChange={handleEditOpenChange}>
         <SheetContent className="sm:max-w-xl overflow-y-auto">
           <SheetHeader>
             <SheetTitle>Edit contact</SheetTitle>
@@ -597,8 +618,14 @@ export function ContactDetailClient({
               onEmploymentsChange={(employments) => {
                 employmentsData.current = employments;
               }}
+              notStoredFields={notStoredFields}
             />
           </div>
+          {notStoredFields.length > 0 ? (
+            <p role="alert" className="px-4 text-sm text-destructive">
+              Not saved: {notStoredFields.join(", ")}. See the note under each field.
+            </p>
+          ) : null}
           {deleteError && (
             <p className="px-4 text-sm text-destructive">{deleteError}</p>
           )}

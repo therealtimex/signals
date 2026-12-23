@@ -69,6 +69,30 @@ function sharedExplore(summary: string, stale = false): ContactExploreCard {
   };
 }
 
+function account(platform: string, handle: string, isPrimary = false): ContactExploreCard["identities"][number] {
+  return {
+    id: handle,
+    platform,
+    platformHandle: handle,
+    displayName: null,
+    followersCount: null,
+    followingCount: null,
+    postsCount: null,
+    listedCount: null,
+    engagementRate: null,
+    statsUpdatedAt: null,
+    metricSnapshotAt: null,
+    avatarUrl: null,
+    bio: null,
+    location: null,
+    isVerified: false,
+    platformCreatedAt: null,
+    platformUrl: null,
+    isPrimary,
+    createdAt: 1,
+  };
+}
+
 describe("ContactExploreCardView", () => {
   it("renders shared persona summary and niche chips", () => {
     const explore: ContactExploreCard = {
@@ -447,6 +471,50 @@ describe("ContactExploreCardView interactions", () => {
     }
     return button;
   }
+
+  async function chooseGoal(from: string, to: string) {
+    await act(async () => {
+      buttonByText(from).dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+      );
+    });
+    const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (node) => node.textContent?.includes(to),
+    );
+    if (!item) throw new Error(`Goal not found: ${to}`);
+    await act(async () => item.click());
+  }
+
+  it.each(["pending", "failed"])("shows the account that fits the chosen goal while the save is %s", async (save) => {
+    const saveGoal = vi.fn(() =>
+      save === "pending" ? new Promise<Response>(() => {}) : Promise.reject(new Error("offline")),
+    );
+    vi.stubGlobal("fetch", saveGoal);
+    const explore = {
+      ...sharedExplore("Visible summary"),
+      contact: { ...baseContact, relationshipGoal: "follow_back", relationshipGoalStatus: "not_started" },
+      identities: [account("x", "ada_x", true), account("linkedin", "ada-li")],
+    };
+    const connectStep = "Send a connection request to @ada-li";
+
+    try {
+      await renderCard({ contactId: "contact-1", explore });
+      expect(container.textContent).toContain("Follow @ada_x");
+
+      await chooseGoal("Follow Back", "Connect");
+      expect(saveGoal).toHaveBeenCalledOnce();
+      expect(container.textContent).toContain(connectStep);
+
+      // A reload brings the stored goal again, and the card keeps showing the chosen one.
+      await renderCard({ contactId: "contact-1", explore: { ...explore } });
+      expect(container.textContent).toContain(connectStep);
+
+      await chooseGoal("Connect", "Follow Back");
+      expect(container.textContent).toContain("Follow @ada_x");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("generates persona, swaps projection, and sends force:false", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
