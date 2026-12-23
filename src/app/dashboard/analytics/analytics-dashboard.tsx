@@ -33,6 +33,7 @@ import {
 import { likeIcon } from "@/lib/platforms/platform-icons";
 import {
   getAnalyticsSectionLabel,
+  getEngagementMetrics,
   type AnalyticsMetricKey,
 } from "@/lib/analytics/platform-columns";
 import {
@@ -66,26 +67,33 @@ export function AnalyticsDashboard() {
     content: false,
     "sync-health": false,
   });
+  const [failed, setFailed] = useState(false);
 
   const fetchTab = useCallback(
-    async (tab: TabId, r: TimeRange) => {
+    async (tab: TabId, r: TimeRange, signal: AbortSignal) => {
       setLoading((prev) => ({ ...prev, [tab]: true }));
+      setFailed(false);
+      let json: unknown = null;
       try {
-        const res = await fetch(`/api/analytics/${tab}?range=${r}`);
-        if (res.ok) {
-          const json = await res.json();
-          setData((prev) => ({ ...prev, [tab]: json }));
-        }
-      } finally {
-        setLoading((prev) => ({ ...prev, [tab]: false }));
+        const res = await fetch(`/api/analytics/${tab}?range=${r}`, { signal });
+        if (res.ok) json = await res.json();
+      } catch {
+        // No answer: handled below like a refused one.
       }
+      // Only the newest request may change the page; an older one was aborted.
+      if (signal.aborted) return;
+      setData((prev) => ({ ...prev, [tab]: json }));
+      setFailed(json === null);
+      setLoading((prev) => ({ ...prev, [tab]: false }));
     },
     []
   );
 
   // Fetch active tab when tab or range changes
   useEffect(() => {
-    fetchTab(activeTab, range);
+    const controller = new AbortController();
+    void fetchTab(activeTab, range, controller.signal);
+    return () => controller.abort();
   }, [activeTab, range, fetchTab]);
 
   return (
@@ -113,6 +121,12 @@ export function AnalyticsDashboard() {
             </Select>
           </div>
 
+          {failed && (
+            <p role="alert" className="mt-4 text-sm text-destructive">
+              Could not load analytics for this time range. Reload the page to try again.
+            </p>
+          )}
+
           <TabsContent value="overview" className="mt-4">
             {loading.overview ? <OverviewSkeleton /> : <OverviewTab data={data.overview} />}
           </TabsContent>
@@ -126,7 +140,7 @@ export function AnalyticsDashboard() {
           </TabsContent>
 
           <TabsContent value="content" className="mt-4">
-            {loading.content ? <ContentSkeleton /> : <ContentTab data={data.content} />}
+            {loading.content ? <ContentSkeleton /> : <ContentTab data={data.content} range={range} />}
           </TabsContent>
 
           <TabsContent value="sync-health" className="mt-4">
@@ -365,14 +379,15 @@ function PlatformEngagementSection({ section }: { section: PlatformSection }) {
         data={posts}
         columns={[
           { key: "title", label: "Title", format: (v) => String(v ?? "Untitled") },
-          ...metrics.map((metric) => ({
+          ...getEngagementMetrics(platform).map((metric) => ({
             key: metric.key,
             label: metric.label,
             align: "right" as const,
           })),
-          { key: "total", label: "Total", align: "right" as const },
+          { key: "engagement", label: "Engagement", align: "right" as const },
+          { key: "impressions", label: "Views", align: "right" as const },
         ]}
-        barKey="total"
+        barKey="engagement"
       />
       {averages && (
         <StatCardsRow
@@ -387,7 +402,7 @@ function PlatformEngagementSection({ section }: { section: PlatformSection }) {
   );
 }
 
-function ContentTab({ data }: { data: any }) {
+function ContentTab({ data, range }: { data: any; range: TimeRange }) {
   if (!data) return null;
 
   const topPosts: TopPostRow[] = data.topPosts ?? [];
@@ -413,6 +428,9 @@ function ContentTab({ data }: { data: any }) {
           description="Best performing content"
           data={[]}
           columns={[{ key: "title", label: "Title" }]}
+          emptyMessage={
+            range === "all" ? undefined : "No engagement numbers were collected in this time range."
+          }
         />
       )}
       <DonutChartCard
