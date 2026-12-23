@@ -1,0 +1,137 @@
+import { liftIdentityStatsFromPlatformData } from "@/lib/db/identity-stats";
+import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
+import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
+
+/** The account columns a person or an agent can fill as well as the platform. */
+export const PROFILE_VALUE_COLUMNS = ["headline", "bio", "location", "websiteUrl", "avatarUrl"] as const;
+export type ProfileValueColumn = (typeof PROFILE_VALUE_COLUMNS)[number];
+
+/**
+ * Key in `platform_data` that says where each profile value came from (#754). Internal: it leaves
+ * no API route or tool, and is ignored when a caller sends it.
+ *
+ * - text: the value Signals took from the platform. A column that still equals it was not changed
+ *   here and follows the platform.
+ * - null: a person or an agent decided the field here, typed or cleared. Nothing automatic writes it.
+ * - missing: not known, for accounts stored by an earlier version.
+ */
+const NOTES_KEY = "signalsProfile";
+type Notes = Partial<Record<ProfileValueColumn, string | null>>;
+
+/** Picture addresses that only the platform itself hands out. They expire, so they must follow it. */
+const PICTURE_HOSTS: Partial<Record<ContactIdentity["platform"], string>> = {
+  x: "twimg.com",
+  linkedin: "licdn.com",
+};
+
+function parseObject(json: string | null | undefined): Record<string, unknown> | undefined {
+  try {
+    // JSON null is no data, so it can take the notes.
+    const value: unknown = JSON.parse(json || "{}") ?? {};
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readNotes(platformData: string | null | undefined): Notes {
+  const stored = parseObject(platformData)?.[NOTES_KEY];
+  const notes: Notes = {};
+  if (!stored || typeof stored !== "object") return notes;
+  for (const column of PROFILE_VALUE_COLUMNS) {
+    const note = (stored as Record<string, unknown>)[column];
+    if (note === null || typeof note === "string") notes[column] = note;
+  }
+  return notes;
+}
+
+/** The key as text, or a JSON escape that could spell it. Lists run this on every account. */
+const MAY_HOLD_NOTES = new RegExp(`${NOTES_KEY}|\\\\u`);
+
+/** `platform_data` without the internal key: for everything that leaves the database layer. */
+export function publicPlatformData<T extends string | null | undefined>(platformData: T): T | string {
+  if (!platformData || !MAY_HOLD_NOTES.test(platformData)) return platformData;
+  const data = parseObject(platformData);
+  if (!data || !(NOTES_KEY in data)) return platformData;
+  const { [NOTES_KEY]: _notes, ...rest } = data;
+  return JSON.stringify(rest);
+}
+
+export function publicIdentity(identity: ContactIdentity): ContactIdentity {
+  const platformData = publicPlatformData(identity.platformData);
+  return platformData === identity.platformData ? identity : { ...identity, platformData };
+}
+
+function isPlatformPicture(platform: ContactIdentity["platform"], url: string | null): boolean {
+  const host = PICTURE_HOSTS[platform];
+  if (!host || !url || !URL.canParse(url)) return false;
+  const { hostname } = new URL(url);
+  return hostname === host || hostname.endsWith(`.${host}`);
+}
+
+/**
+ * The one rule for writing a profile value to an account. Every writer of these columns goes
+ * through it, so none can bring a value over one that was typed or cleared here.
+ *
+ * Returns `data` with only the profile columns that may be written, and with the notes in
+ * `platformData`. A column of `data` counts as set here, unless `fromPlatform` names it; a value
+ * inside `data.platformData` always counts as sent by the platform, and as nothing when it is the
+ * one already stored there.
+ */
+export function resolveProfileValues<T extends Partial<NewContactIdentity>>(
+  stored: ContactIdentity | undefined,
+  data: T,
+  fromPlatform: readonly ProfileValueColumn[] = [],
+): T {
+  const notes = readNotes(stored?.platformData);
+  const before = JSON.stringify(notes);
+  const storedData = liftIdentityStatsFromPlatformData(stored?.platformData);
+  const sentData = liftIdentityStatsFromPlatformData(data.platformData);
+  const result: Partial<NewContactIdentity> = { ...data };
+
+  for (const column of PROFILE_VALUE_COLUMNS) {
+    const given = data[column];
+    const current = profileValueOrNull(stored?.[column]);
+    delete result[column];
+
+    if (given !== undefined && !fromPlatform.includes(column)) {
+      const value = profileValueOrNull(given);
+      // Text of only spaces is no value (#754); "" is already empty and stays as sent.
+      result[column] = given && column !== "avatarUrl" ? value : given;
+      if (value !== current) notes[column] = null;
+      continue;
+    }
+
+    // An earlier version stored what the platform sent only in its data. A picture there says
+    // nothing: hydration kept one the account already had.
+    const inData = storedData[column];
+    if (!(column in notes) && inData && column !== "avatarUrl") notes[column] = inData;
+    const note = notes[column];
+    if (note === null) continue;
+    if (note !== undefined && note !== current) {
+      notes[column] = null;
+      continue;
+    }
+
+    // Data that is only written back is no news: the column may hold a newer value by now.
+    const inSent = sentData[column] === storedData[column] ? null : sentData[column];
+    const sent = profileValueOrNull(given === undefined ? inSent : given);
+    if (sent === null) continue;
+    const isKnown =
+      note !== undefined || current === null || current === sent ||
+      (column === "avatarUrl" && stored !== undefined && isPlatformPicture(stored.platform, current));
+    if (!isKnown) continue;
+    result[column] = sent;
+    notes[column] = sent;
+  }
+
+  const isNoted = JSON.stringify(notes) !== before;
+  if (data.platformData === undefined && !isNoted) return result as T;
+  const target = publicPlatformData(data.platformData === undefined ? stored?.platformData : data.platformData);
+  const parsed = parseObject(target);
+  result.platformData = parsed && Object.keys(notes).length > 0
+    ? JSON.stringify({ ...parsed, [NOTES_KEY]: notes })
+    : target;
+  return result as T;
+}
