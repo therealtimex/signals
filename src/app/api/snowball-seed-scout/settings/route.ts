@@ -50,6 +50,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({
       deployment: result.deployment,
       workspaceSlug: result.workspaceSlug,
+      heartbeat: result.heartbeat,
     });
   } catch (error) {
     if (error instanceof z.ZodError) {

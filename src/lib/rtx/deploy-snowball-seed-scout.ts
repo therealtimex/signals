@@ -5,9 +5,12 @@ import { getRtxAppId, type EnvLike } from "@/lib/rtx/env";
 import { ensureRtxWorkspace, getSignalsRtxWorkspaceSlug, resolveSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
 import {
   defaultHeartbeatSkeleton,
+  deployHeartbeatShellTask,
   findUnsupportedTasksRepresentation,
   HEARTBEAT_FILENAME,
+  readHeartbeatSwitch,
   upsertHeartbeatShellTask,
+  type HeartbeatDeployEdit,
   type HeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
 import { resolveRtxWorkspaceWorkingDir } from "@/lib/rtx/storage-path";
@@ -23,6 +26,53 @@ import {
   type SnowballSeedScoutConfig,
 } from "@/lib/workflows/snowball-seed-scout";
 
+/** What an enabled scout needs from the workspace's heartbeat, for the API and the page. */
+export interface ScoutHeartbeatStatus {
+  /** `missing` only when an existing deployment is read: a deploy adds the setting or says why not. */
+  state: HeartbeatDeployEdit["state"] | "missing";
+  /** Other scheduled tasks in the same file that this deploy switched on too. */
+  alsoSwitchedOn: string[];
+  /** Plain sentences for the user. */
+  notes: string[];
+}
+
+const SWITCH_ON_IN_REALTIMEX =
+  "until the heartbeat is switched on in the workspace's settings in RealTimeX.";
+
+function scoutHeartbeatStatus(
+  state: ScoutHeartbeatStatus["state"],
+  alsoSwitchedOn: string[] = [],
+): ScoutHeartbeatStatus {
+  const notes: string[] = [];
+  if (state === "switched_on") {
+    notes.push(
+      "Signals wrote the setting that switches this workspace's heartbeat on into HEARTBEAT.md.",
+    );
+    if (alsoSwitchedOn.length > 0) {
+      notes.push(
+        `That also applies to the other scheduled tasks in this workspace: ${alsoSwitchedOn.join(", ")}.`,
+      );
+    }
+  } else if (state === "off") {
+    notes.push(`The scout won't run by itself ${SWITCH_ON_IN_REALTIMEX}`);
+  } else if (state === "missing") {
+    // RealTimeX then uses a setting saved on its side, if there is one.
+    notes.push(
+      "HEARTBEAT.md has no heartbeat setting, so Signals can't tell whether the scout runs by itself. You can check it in the workspace's settings in RealTimeX.",
+    );
+  } else if (state === "unreadable") {
+    notes.push(
+      `Signals could not switch the heartbeat on, because it can't safely edit HEARTBEAT.md in its current form. The scout may not run by itself ${SWITCH_ON_IN_REALTIMEX}`,
+    );
+  }
+  // RealTimeX starts a shell task only after its owner approved the command.
+  // Signals can't see that approval, so it never says whether there is one.
+  notes.push(
+    "RealTimeX may ask you to approve the scout's command before its first run.",
+  );
+  return { state, alsoSwitchedOn, notes };
+}
+
 export type DeploySnowballSeedScoutResult =
   | {
       success: true;
@@ -30,6 +80,8 @@ export type DeploySnowballSeedScoutResult =
       heartbeatPath: string;
       scoutConfigPath: string;
       deployment: ReturnType<typeof toDeploymentState>;
+      /** Absent while the scout is paused or removed: the switch is not touched then. */
+      heartbeat?: ScoutHeartbeatStatus;
     }
   | {
       success: false;
@@ -206,10 +258,14 @@ export async function deploySnowballSeedScout(
     return { success: false, error: scoutConfigWrite.error };
   }
 
-  const nextHeartbeat = upsertHeartbeatShellTask(
-    existingHeartbeat,
-    buildHeartbeatTask(scoutConfig),
-  );
+  // Only a running scout needs the switch. Pausing or removing it leaves the
+  // heartbeat as it is, because other tasks may depend on it.
+  const heartbeatTask = buildHeartbeatTask(scoutConfig);
+  const edit = scoutConfig.enabled
+    ? deployHeartbeatShellTask(existingHeartbeat, heartbeatTask)
+    : null;
+  const nextHeartbeat =
+    edit?.content ?? upsertHeartbeatShellTask(existingHeartbeat, heartbeatTask);
 
   const heartbeatWrite = await writeRtxWorkspaceBriefFile(
     workspaceSlug,
@@ -227,6 +283,7 @@ export async function deploySnowballSeedScout(
     heartbeatPath: heartbeatWrite.absolutePath,
     scoutConfigPath: scoutConfigWrite.absolutePath,
     deployment,
+    ...(edit ? { heartbeat: scoutHeartbeatStatus(edit.state, edit.alsoSwitchedOn) } : {}),
   };
 }
 
@@ -256,7 +313,12 @@ export async function undeploySnowballSeedScout(
 export async function readSnowballSeedScoutDeployment(
   env: EnvLike = process.env,
 ): Promise<
-  | { success: true; deployment: ReturnType<typeof toDeploymentState> | null }
+  | {
+      success: true;
+      deployment: ReturnType<typeof toDeploymentState> | null;
+      /** Present for a deployed scout that is switched on. */
+      heartbeat?: ScoutHeartbeatStatus;
+    }
   | { success: false; error: string }
 > {
   let workspaceSlug = getSignalsRtxWorkspaceSlug(env);
@@ -282,8 +344,15 @@ export async function readSnowballSeedScoutDeployment(
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const config = readSnowballSeedScoutConfig(parsed);
+    let heartbeat: ScoutHeartbeatStatus | undefined;
+    if (config.enabled && typeof parsed.deployedAt === "string") {
+      heartbeat = scoutHeartbeatStatus(
+        readHeartbeatSwitch((await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? ""),
+      );
+    }
     return {
       success: true,
+      ...(heartbeat ? { heartbeat } : {}),
       deployment: toDeploymentState(config, {
         // `deployedAt` records whether the scout is deployed; `enabled` records
         // whether it is running. A paused scout keeps its deployedAt so settings

@@ -10,5 +10,8 @@ export async function GET() {
     return NextResponse.json({ error: result.error }, { status: 500 });
   }
 
-  return NextResponse.json({ deployment: result.deployment });
+  return NextResponse.json({
+    deployment: result.deployment,
+    heartbeat: result.heartbeat,
+  });
 }
