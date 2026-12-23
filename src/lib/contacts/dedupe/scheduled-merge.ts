@@ -34,6 +34,7 @@ export async function runScheduledDedupeMerge(
   if (candidates.length === 0) return null;
 
   return runDedupeMerge({
+    startedBy: "schedule",
     templateId: typeof payload.templateId === "string" ? payload.templateId : undefined,
     groups: candidates.map((candidate) => ({
       primaryContactId: candidate.primaryContactId,

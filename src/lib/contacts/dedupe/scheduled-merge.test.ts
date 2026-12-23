@@ -44,7 +44,11 @@ describe("runScheduledDedupeMerge", () => {
 
     expect(result.merged).toBe(1);
     expect(getContactById(secondaryId)?.metadata).toContain("mergedIntoContactId");
-    expect(getWorkflowRun(result.workflowRunId!)?.status).toBe("completed");
+    const run = getWorkflowRun(result.workflowRunId!)!;
+    expect(run.status).toBe("completed");
+    // Afterwards it can be told from a merge in the review panel.
+    expect(JSON.parse(run.config!)).toMatchObject({ source: "dedupe-schedule" });
+    expect(JSON.parse(getContactById(secondaryId)!.metadata!)).toMatchObject({ archiveReason: "Scheduled dedupe" });
   });
 
   it("never merges a tier 2 group, whatever the payload asks for", async () => {

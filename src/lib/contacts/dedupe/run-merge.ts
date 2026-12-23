@@ -41,8 +41,16 @@ export interface RunDedupeMergeResult {
   failed: number;
 }
 
+/** Who started the merge, as the run, its message and the archived contacts say it. */
+const STARTED_BY = {
+  panel: { source: "dedupe-review-panel", reason: "Dedupe review panel", label: "reviewed in-app" },
+  schedule: { source: "dedupe-schedule", reason: "Scheduled dedupe", label: "scheduled cleanup" },
+} as const;
+
 export interface RunDedupeMergeInput {
   groups: DedupeMergeGroupInput[];
+  /** Default "panel". */
+  startedBy?: keyof typeof STARTED_BY;
   dryRun?: boolean;
   /** Attaches the run and its thread message to the dedupe template. */
   templateId?: string;
@@ -75,10 +83,11 @@ function summarize(groups: DedupeMergeGroupResult[]): {
 
 function formatThreadMessage(
   groups: DedupeMergeGroupResult[],
-  totals: { merged: number; alreadyMerged: number; failed: number }
+  totals: { merged: number; alreadyMerged: number; failed: number },
+  label: string
 ): string {
   const lines = [
-    `**Deduplicate & Merge Contacts** — reviewed in-app, ${groups.length} group${groups.length === 1 ? "" : "s"} merged.`,
+    `**Deduplicate & Merge Contacts** — ${label}, ${groups.length} group${groups.length === 1 ? "" : "s"} merged.`,
     "",
   ];
 
@@ -98,14 +107,14 @@ function formatThreadMessage(
   return lines.join("\n");
 }
 
-function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean): DedupeMergeGroupResult {
+function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: string): DedupeMergeGroupResult {
   try {
     return {
       ok: true,
       result: mergeContacts({
         primaryContactId: group.primaryContactId,
         secondaryContactIds: group.secondaryContactIds,
-        options: { dryRun, reason: "Dedupe review panel" },
+        options: { dryRun, reason },
       }),
     };
   } catch (error) {
@@ -134,9 +143,10 @@ export async function runDedupeMerge(
   const env = input.env ?? process.env;
   const fetchImpl = input.fetchImpl ?? fetch;
   const dryRun = input.dryRun ?? false;
+  const { source, reason, label } = STARTED_BY[input.startedBy ?? "panel"];
 
   if (dryRun) {
-    const groups = input.groups.map((group) => mergeGroup(group, true));
+    const groups = input.groups.map((group) => mergeGroup(group, true, reason));
     return { workflowRunId: null, threadPath: null, groups, ...summarize(groups) };
   }
 
@@ -149,7 +159,7 @@ export async function runDedupeMerge(
     trigger: "template",
     startedAt,
     totalItems: input.groups.length,
-    config: JSON.stringify({ source: "dedupe-review-panel", groups: input.groups }),
+    config: JSON.stringify({ source, groups: input.groups }),
   });
 
   let threadPath: string | null = null;
@@ -173,7 +183,7 @@ export async function runDedupeMerge(
       threadPath = `/workspace/${workspaceSlug}/t/${threadSlug}`;
       updateWorkflowRun(run.id, {
         config: JSON.stringify({
-          source: "dedupe-review-panel",
+          source,
           groups: input.groups,
           rtxWorkspaceSlug: workspaceSlug,
           rtxThreadSlug: threadSlug,
@@ -185,7 +195,7 @@ export async function runDedupeMerge(
       const runNumber = template.totalRuns + 1;
       updateTemplate(template.id, { totalRuns: runNumber, lastRunAt: startedAt });
 
-      const groups = input.groups.map((group) => mergeGroup(group, false));
+      const groups = input.groups.map((group) => mergeGroup(group, false, reason));
       const totals = summarize(groups);
       recordSteps(run.id, groups);
 
@@ -193,7 +203,7 @@ export async function runDedupeMerge(
         {
           workspaceSlug,
           threadSlug,
-          message: `${formatRunLabelPrefix(runNumber)}${formatThreadMessage(groups, totals)}`,
+          message: `${formatRunLabelPrefix(runNumber)}${formatThreadMessage(groups, totals, label)}`,
           reason: `Dedupe review merge ${run.id}`,
         },
         env,
@@ -212,7 +222,7 @@ export async function runDedupeMerge(
     }
   }
 
-  const groups = input.groups.map((group) => mergeGroup(group, false));
+  const groups = input.groups.map((group) => mergeGroup(group, false, reason));
   const totals = summarize(groups);
   recordSteps(run.id, groups);
   completeRun(run.id, groups, totals, startedAt);
