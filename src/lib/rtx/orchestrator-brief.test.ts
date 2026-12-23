@@ -47,6 +47,7 @@ describe("orchestrator-brief", () => {
     expect(markdown).toContain("TEARDOWN & RESOURCE RELEASE PROTOCOL");
     expect(markdown).toContain("dispatch_follow_on_workflow");
     expect(markdown).toContain("schedules release of this orchestrator terminal session");
+    expect(markdown).toContain("When RealTimeX runs on another computer than Signals, Signals stops no browser session.");
   });
 
   it("formats relative brief path correctly", () => {
