@@ -132,7 +132,8 @@ export function ContactDetailClient({
   const [tab, setTab] = useState("details");
   const [editOpen, setEditOpen] = useState(false);
   const [snowballOpen, setSnowballOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  /** The opening of the form (see `formNumber`) whose save is running. */
+  const [savingForm, setSavingForm] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -140,6 +141,8 @@ export function ContactDetailClient({
   const [selfSaving, setSelfSaving] = useState(false);
   const formChanges = useRef<Record<string, string>>({});
   const employmentsData = useRef<DraftContactEmployment[] | null>(null);
+  /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
+  const formNumber = useRef(0);
 
   async function handleToggleSelf(nextValue: boolean) {
     setSelfSaving(true);
@@ -159,7 +162,9 @@ export function ContactDetailClient({
 
   /** The form opens on the stored values, so nothing typed earlier may be left to send. */
   function handleEditOpenChange(open: boolean) {
+    formNumber.current += 1;
     setEditOpen(open);
+    setSavingForm(null);
     formChanges.current = {};
     employmentsData.current = null;
     setNotStoredFields([]);
@@ -172,7 +177,10 @@ export function ContactDetailClient({
     const hasEmploymentChanges = employments !== null;
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
 
-    setSaving(true);
+    // Once the form was closed, the answer to this save must leave the next one alone.
+    const savedForm = formNumber.current;
+    const isStillOpen = () => formNumber.current === savedForm;
+    setSavingForm(savedForm);
     setSaveError(null);
     try {
       const res = await fetch(`/api/contacts/${contact.id}`, {
@@ -186,7 +194,9 @@ export function ContactDetailClient({
       if (res.ok) {
         const saved = (await res.json()) as { notStored?: { field: string }[] };
         const notStored = new Set(saved.notStored?.map(({ field }) => field));
-        if (notStored.size > 0) {
+        if (!isStillOpen()) {
+          // Saved; only the page behind the form has to follow.
+        } else if (notStored.size > 0) {
           // The rest is saved. Stay open, holding only what is not, or was typed since.
           formChanges.current = Object.fromEntries(
             Object.entries(formChanges.current).filter(
@@ -200,12 +210,15 @@ export function ContactDetailClient({
         }
         router.refresh();
       } else {
-        setSaveError(saveErrorMessage(await res.json().catch(() => null)));
+        const message = saveErrorMessage(await res.json().catch(() => null));
+        if (isStillOpen()) setSaveError(message);
       }
     } catch {
-      setSaveError("Could not reach Signals. Check that it is running and try again.");
+      if (isStillOpen()) {
+        setSaveError("Could not reach Signals. Check that it is running and try again.");
+      }
     } finally {
-      setSaving(false);
+      setSavingForm((current) => (current === savedForm ? null : current));
     }
   }
 
@@ -682,9 +695,9 @@ export function ContactDetailClient({
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
-            <Button onClick={handleSave} disabled={saving}>
+            <Button onClick={handleSave} disabled={savingForm !== null}>
               <Save className="mr-2 h-4 w-4" />
-              {saving ? "Saving..." : "Save changes"}
+              {savingForm !== null ? "Saving..." : "Save changes"}
             </Button>
           </SheetFooter>
         </SheetContent>

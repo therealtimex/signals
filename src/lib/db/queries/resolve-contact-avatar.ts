@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import type { ContactIdentity } from "@/lib/db/types";
 
 export type ResolveContactAvatarInput = {
@@ -28,17 +28,17 @@ function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | u
 }
 
 function pickIdentityAvatar(identities: ContactIdentity[]): string | null {
-  const primary = pickPrimaryIdentity(identities);
-  if (primary?.avatarUrl?.trim()) return primary.avatarUrl;
+  const primaryAvatar = shownAvatarUrl(pickPrimaryIdentity(identities)?.avatarUrl);
+  if (primaryAvatar) return primaryAvatar;
 
   const withAvatar = identities
-    .filter((identity) => identity.avatarUrl?.trim())
+    .filter((identity) => shownAvatarUrl(identity.avatarUrl))
     .sort((a, b) => {
       const syncA = a.lastSyncedAt ?? a.createdAt;
       const syncB = b.lastSyncedAt ?? b.createdAt;
       return syncB - syncA;
     });
-  return withAvatar[0]?.avatarUrl ?? null;
+  return shownAvatarUrl(withAvatar[0]?.avatarUrl);
 }
 
 function gravatarUrlForEmail(email: string): string {

@@ -23,8 +23,8 @@ export function contactDisplayInitials(input: {
 
 /**
  * The picture address to store on an account. Undefined when there is none, or when it starts with
- * http(s):// but has no usable host: callers save the rest. Anything else, such as a local path, is
- * refused.
+ * http(s):// in any letter case but has no usable host: callers save the rest. Anything else, such
+ * as a local path, is refused.
  */
 export function validateIdentityAvatarUrl(avatarUrl: string | undefined): string | undefined {
   if (avatarUrl === undefined) return undefined;
@@ -34,7 +34,7 @@ export function validateIdentityAvatarUrl(avatarUrl: string | undefined): string
 
   const usable = usableAvatarUrl(trimmed);
   if (usable) return usable;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) return undefined;
 
   throw new Error(
     "avatarUrl must be an http(s) URL from a synced platform. For generated or local images, upload via upload-avatar.sh (POST /api/media + role=avatar attachment) instead of setting avatarUrl.",

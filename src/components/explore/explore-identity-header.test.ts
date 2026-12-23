@@ -147,6 +147,23 @@ describe("ExploreIdentityHeader with a primary account that holds only spaces", 
     expect(container.querySelector("p")).toBeNull();
   });
 
+  it.each([
+    ["file:///private/jane.png", "https://example.test/jane.png"],
+    ["https://", "https://example.test/jane.png"],
+    ["//?", "https://example.test/jane.png"],
+    ["// bad host/a", "https://example.test/jane.png"],
+    ["//host/a.png", "//host/a.png"],
+    ["/api/media/asset-1", "/api/media/asset-1"],
+  ])("with %s stored on the primary account shows the picture %s", async (avatarUrl, shown) => {
+    const { id } = createContact({ name: "Jane Doe" });
+    insertPrimary(id, { avatarUrl });
+    createIdentity({
+      contactId: id, platform: "linkedin", platformUserId: "jane-doe", avatarUrl: "https://example.test/jane.png",
+    });
+    await renderStored(id);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(shown);
+  });
+
   it("keeps the primary account's own values when it has them", async () => {
     const { id } = createContact({ name: "Jane Doe" });
     insertPrimary(id, {

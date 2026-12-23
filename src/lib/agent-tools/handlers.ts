@@ -148,7 +148,7 @@ import type {
 import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
 import { assertPlatform } from "@/lib/db/platforms";
-import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
@@ -910,7 +910,7 @@ function createContactWithResolvedEvidence(
     // A verified Gravatar ranks below a supplied URL. Only an upload or linked
     // avatar takes priority here; fillContactProfileMetadata preserves a usable fallback.
     const higherPriorityAvatar = rest.avatarUrl && existing.resolvedAvatarUrl
-      ? existing.identities.find((identity) => identity.avatarUrl?.trim())?.avatarUrl ??
+      ? existing.identities.find((identity) => shownAvatarUrl(identity.avatarUrl))?.avatarUrl ??
         loadContactAvatarUploadAssetId(existing.id)
       : null;
     const existingMetadata = parseContactMetadata(existing.metadata, true);

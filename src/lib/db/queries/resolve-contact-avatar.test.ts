@@ -110,6 +110,42 @@ describe("resolveContactAvatar", () => {
     expect(resolveContactAvatar({ identities, fallbackAvatarUrl })).toBe("https://example.com/second.jpg");
   });
 
+  /** Two accounts with these addresses; the first is the primary one. */
+  function accounts(primary: string, other: string | null) {
+    const contact = createContact({ name: "Ada" });
+    db.insert(contactIdentities).values([
+      { id: nanoid(), contactId: contact.id, platform: "x", platformUserId: "ada", isPrimary: 1, avatarUrl: primary },
+      { id: nanoid(), contactId: contact.id, platform: "gmail", platformUserId: "ada", avatarUrl: other },
+    ]).run();
+    return db.select().from(contactIdentities).all();
+  }
+
+  it.each([
+    "file:///private/ada.png", "/private/ada.png", "https://", "HTTPS:///ada.png", "ada.png",
+    "//", "//?", "// bad host/a", "///ada.png",
+  ])(
+    "doesn't let %s on an account hide another stored picture",
+    (unusable) => {
+      const good = "https://example.com/good.jpg";
+      expect(resolveContactAvatar({ identities: accounts(unusable, good) })).toBe(good);
+      resetCoreTables();
+      const identities = accounts(unusable, unusable);
+      expect(resolveContactAvatar({ identities, fallbackAvatarUrl: good })).toBe(good);
+      expect(resolveContactAvatar({ identities })).toBeNull();
+    },
+  );
+
+  // Not accepted for storing, but an import or an older version can have left them, and they count.
+  it.each(["/api/media/asset-1", "//example.com/ada.jpg", "//host/a.png", "data:image/png;base64,AAAA", "HTTP://Example.com/Ada.JPG"])(
+    "still shows %s stored on an account",
+    (stored) => {
+      const other = "https://example.com/other.jpg";
+      expect(resolveContactAvatar({ identities: accounts(stored, other) })).toBe(stored);
+      resetCoreTables();
+      expect(resolveContactAvatar({ identities: accounts("  ", stored), fallbackAvatarUrl: other })).toBe(stored);
+    },
+  );
+
   it("returns null rather than an unverified gravatar URL", () => {
     // `?d=404` means an address with no Gravatar yields a broken image, and every caller reads a
     // non-null result as "this contact has an avatar".

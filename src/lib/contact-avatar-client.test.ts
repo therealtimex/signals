@@ -32,15 +32,18 @@ describe("validateIdentityAvatarUrl", () => {
     },
   );
 
-  // Accepted before, though no picture can load from them, so they are skipped and not refused.
-  it.each(["https://", "http://", "https:///a.png", "https://?a=1", "https://exa mple.test/a.png", "", "  "])(
+  // Accepted before, though they have no usable host, so they are skipped and not refused.
+  it.each([
+    "https://", "http://", "https:///a.png", "https://?a=1", "https://exa mple.test/a.png", "", "  ",
+    "HTTPS://", "HTTPS:///a.png", "Http://?a=1",
+  ])(
     "skips %j, which has no usable host",
     (url) => {
       expect(validateIdentityAvatarUrl(url)).toBeUndefined();
     },
   );
 
-  it.each(["FILE:///a.png", "ftp://example.test/a.png", "example.test/a.png", "https:example.test/a.png", "HTTPS://"])(
+  it.each(["FILE:///a.png", "ftp://example.test/a.png", "example.test/a.png", "https:example.test/a.png"])(
     "still refuses %s",
     (url) => {
       expect(() => validateIdentityAvatarUrl(url)).toThrow(/must be an http\(s\) URL/);

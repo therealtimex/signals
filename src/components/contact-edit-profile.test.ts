@@ -254,4 +254,99 @@ describe("editing a contact's profile fields (#754)", () => {
     await click("Edit");
     expect(alerts()).toEqual([]);
   });
+
+  describe("closed and opened again while a save is still running", () => {
+    /** Saves are held until released, each on its own. */
+    function holdSave() {
+      let release!: () => void;
+      hold = new Promise((resolve) => { release = resolve; });
+      return release;
+    }
+
+    /** Lets the held save get its answer, and the page deal with it. */
+    async function finish(release: () => void) {
+      await act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    const saveButton = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="sheet-footer"] button')).at(-1)!;
+
+    async function reopenDuringSave(id: string) {
+      await load(id);
+      await click("Edit");
+      await type("bio", "First bio");
+      const release = holdSave();
+      await click("Save changes");
+      expect(saveButton().disabled).toBe(true);
+      await click("Close");
+      await click("Edit");
+      return release;
+    }
+
+    function contactWithAccount() {
+      const { id } = createContact({ name: "Test Person" });
+      createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1, bio: "Old bio" });
+      return id;
+    }
+
+    it.each([
+      ["refused", json(400, { error: "Employment not found: e1" })],
+      ["lost", async () => { throw new TypeError("Failed to fetch"); }],
+    ])("shows nothing about the old save when it is %s", async (_case, failure) => {
+      const release = await reopenDuringSave(contactWithAccount());
+      await type("headline", "Typed headline");
+      answer = failure;
+      await finish(release);
+      expect(alerts()).toEqual([]);
+      expect(field("headline")?.value).toBe("Typed headline");
+
+      answer = undefined;
+      hold = undefined;
+      await click("Save changes");
+      expect(sent[1]).toEqual({ headline: "Typed headline" });
+      expect(field("headline")).toBeNull();
+    });
+
+    it("keeps its own Saving state when the old save fails", async () => {
+      const id = contactWithAccount();
+      const releaseOld = await reopenDuringSave(id);
+      expect(saveButton()).toMatchObject({ disabled: false, textContent: "Save changes" });
+      await type("bio", "Second bio");
+      const releaseNew = holdSave();
+      await click("Save changes");
+
+      answer = json(500, { error: "Internal server error" });
+      await finish(releaseOld);
+      expect(saveButton()).toMatchObject({ disabled: true, textContent: "Saving..." });
+      expect(alerts()).toEqual([]);
+
+      answer = undefined;
+      await finish(releaseNew);
+      expect(getContactById(id)?.bio).toBe("Second bio");
+      expect(field("bio")).toBeNull();
+    });
+
+    it.each([
+      ["saved everything", contactWithAccount, "First bio"],
+      ["could not store a field", () => createContact({ name: "Test Person" }).id, null],
+    ])("stays open with what was typed when the old save %s", async (_case, create, bio) => {
+      const id = create();
+      const release = await reopenDuringSave(id);
+      await type("lastName", "Changed");
+      await finish(release);
+      expect(getContactById(id)?.bio).toBe(bio);
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+      expect(alerts()).toEqual([]);
+      expect(field("lastName")?.value).toBe("Changed");
+
+      hold = undefined;
+      await click("Save changes");
+      expect(sent[1]).toEqual({ lastName: "Changed", name: "Test Changed" });
+      expect(getContactById(id)?.name).toBe("Test Changed");
+      expect(field("lastName")).toBeNull();
+    });
+  });
 });

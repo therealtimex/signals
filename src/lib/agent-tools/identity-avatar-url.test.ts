@@ -13,6 +13,7 @@ const CASES: Array<[string, string | null]> = [
   ["  https://example.test/ada.png  ", "https://example.test/ada.png"],
   ["https://", null],
   ["https:///ada.png", null],
+  ["HTTPS:///ada.png", null],
 ];
 
 const person = { name: "Synthetic Person", email: "person@example.test" };
@@ -95,6 +96,16 @@ describe("create_contact that reuses a contact whose account has no picture", ()
     expect(getContactById(id)?.resolvedAvatarUrl).toContain("www.gravatar.com/avatar/");
     await handleCreateContact({ ...person, avatarUrl });
     expect(getContactById(id)?.resolvedAvatarUrl).toBe(avatarUrl);
+  });
+
+  it.each(["file:///private/ada.png", "//?", "// bad host/a"])("shows the address given when the account holds %s, which stays", async (unusable) => {
+    const avatarUrl = "https://example.test/ada.png";
+    const { id } = createContact(person);
+    createIdentity({ contactId: id, ...account, isPrimary: 1, avatarUrl: unusable });
+    updateContact(id, { metadata: JSON.stringify({ avatarEnrich: { gravatarVerifiedAt: 123 } }) }, "test");
+    await handleCreateContact({ ...person, avatarUrl });
+    expect(getContactById(id)?.resolvedAvatarUrl).toBe(avatarUrl);
+    expect(accountOf(id).avatarUrl).toBe(unusable);
   });
 
   it("keeps the picture the account has", async () => {

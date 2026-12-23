@@ -4,6 +4,7 @@ import type {
   ContactExploreOrg,
   ContactExploreRelationship,
 } from "@/lib/db/queries/contact-explore";
+import { shownAvatarUrl } from "@/lib/avatars/avatar-url";
 import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
 import { formatAccountAge, platformLabels } from "@/components/explore/explore-format";
 import { ExplorePlatformHandle } from "@/components/explore/explore-platform-handle";
@@ -23,8 +24,9 @@ export function ExploreIdentityHeader({
   relationship,
   org,
 }: ExploreIdentityHeaderProps) {
-  // Text of only spaces on the account is no value, as on the contact's page (#754).
-  const avatarUrl = profileValueOrNull(primaryIdentity?.avatarUrl) ?? contact.avatarUrl;
+  // Text of only spaces, and a picture address whose form rules it out, are no value on the account,
+  // as on the contact's page (#754).
+  const avatarUrl = shownAvatarUrl(primaryIdentity?.avatarUrl) ?? contact.avatarUrl;
   const displayName = profileValueOrNull(primaryIdentity?.displayName) ?? contact.name;
   const handle = profileValueOrNull(primaryIdentity?.platformHandle);
   const location = profileValueOrNull(primaryIdentity?.location) ?? contact.location;
