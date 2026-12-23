@@ -30,6 +30,8 @@ interface RankedTableCardProps {
   columns: RankedColumn[];
   /** Key used to size the bar indicator (optional). */
   barKey?: string;
+  /** Shown instead of the table when there are no rows. */
+  emptyMessage?: string;
   className?: string;
 }
 
@@ -39,6 +41,7 @@ export function RankedTableCard({
   data,
   columns,
   barKey,
+  emptyMessage = "No data available",
   className,
 }: RankedTableCardProps) {
   const maxBarValue = barKey
@@ -53,8 +56,8 @@ export function RankedTableCard({
           {description && <CardDescription>{description}</CardDescription>}
         </CardHeader>
         <CardContent>
-          <div className="flex items-center justify-center h-[120px] text-muted-foreground text-sm">
-            No data available
+          <div className="flex items-center justify-center h-[120px] text-center text-muted-foreground text-sm">
+            {emptyMessage}
           </div>
         </CardContent>
       </Card>

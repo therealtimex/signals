@@ -5,6 +5,11 @@ import { assertPlatformAccountUnclaimed, PlatformAccountConflictError } from "@/
 import { contactIdentities } from "@/lib/db/schema";
 import { liftIdentityStatsFromPlatformData } from "@/lib/db/identity-stats";
 import { normalizePlatformHandle } from "@/lib/contact-identity-handle";
+import {
+  CONTACT_PROFILE_COLUMNS,
+  CONTACT_PROFILE_FIELDS,
+  profileValueOrNull,
+} from "@/lib/db/queries/resolve-contact-profile";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
 
 /**
@@ -27,6 +32,16 @@ function normalizeHandleForWrite(
 ): string | null | undefined {
   if (handle === undefined || handle === null) return handle;
   return normalizePlatformHandle(platform, handle) || null;
+}
+
+/** The profile columns sent with only spaces, as null. `""` is already empty and stays as sent. */
+function blankProfileColumns(data: Partial<NewContactIdentity>): Partial<NewContactIdentity> {
+  const blank: Partial<NewContactIdentity> = {};
+  for (const field of CONTACT_PROFILE_FIELDS) {
+    const column = CONTACT_PROFILE_COLUMNS[field];
+    if (data[column] && profileValueOrNull(data[column]) === null) blank[column] = null;
+  }
+  return blank;
 }
 
 function guardContactIdentityClaim(
@@ -57,6 +72,7 @@ export function createIdentity(data: Omit<NewContactIdentity, "id">): ContactIde
   db.insert(contactIdentities)
     .values({
       ...data,
+      ...blankProfileColumns(data),
       platformHandle: normalizeHandleForWrite(data.platform, data.platformHandle),
       ...lifted,
       id,
@@ -86,6 +102,7 @@ export function updateIdentity(
   db.update(contactIdentities)
     .set({
       ...data,
+      ...blankProfileColumns(data),
       ...(data.platformHandle === undefined
         ? {}
         : { platformHandle: normalizeHandleForWrite(nextPlatform, data.platformHandle) }),

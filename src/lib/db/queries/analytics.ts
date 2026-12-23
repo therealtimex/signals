@@ -6,7 +6,11 @@
 
 import { db } from "@/lib/db/client";
 import { PLATFORMS } from "@/lib/db/platforms";
-import { getAnalyticsMetrics } from "@/lib/analytics/platform-columns";
+import {
+  getAnalyticsMetrics,
+  getEngagementMetrics,
+  type AnalyticsMetric,
+} from "@/lib/analytics/platform-columns";
 
 // Access the underlying better-sqlite3 Database instance
 const raw = db.$client;
@@ -304,22 +308,20 @@ export function getContentPublishedOverTime(since: number): { date: string; coun
 }
 
 /**
- * `total` per platform, built from the same registry the UI renders columns from.
+ * Sum of a platform's counters, built from the same registry the UI renders columns from.
  *
- * Hardcoding one expression made X's Total exclude Quotes (a column X displays) while including
+ * Hardcoding one expression made X's sum exclude Quotes (a column X displays) while including
  * shares (always 0 on X), so the row did not add up to what the user could see.
  */
-function totalExpression(): string {
-  const branches = PLATFORMS.map((platform) => {
-    const columns = getAnalyticsMetrics(platform)
+function sumExpression(
+  metricsFor: (platform: string | null) => readonly AnalyticsMetric[]
+): string {
+  const sum = (platform: string | null) =>
+    metricsFor(platform)
       .map((metric) => `em.${metric.key}`)
-      .join(" + ");
-    return `WHEN '${platform}' THEN ${columns || "0"}`;
-  });
-  const fallback = getAnalyticsMetrics(null)
-    .map((metric) => `em.${metric.key}`)
-    .join(" + ");
-  return `CASE pa.platform ${branches.join(" ")} ELSE ${fallback} END`;
+      .join(" + ") || "0";
+  const branches = PLATFORMS.map((platform) => `WHEN '${platform}' THEN ${sum(platform)}`);
+  return `CASE pa.platform ${branches.join(" ")} ELSE ${sum(null)} END`;
 }
 
 export type TopPostRow = {
@@ -333,20 +335,27 @@ export type TopPostRow = {
   retweets: number;
   quotes: number;
   impressions: number;
+  /** Sum of the engagement counters the platform displays; views are not engagement. */
+  engagement: number;
+  /** Every counter the platform displays: `engagement` + `impressions`. */
   total: number;
 };
 
 /**
- * Top posts by total engagement, ranked within each platform.
+ * Top posts by engagement, ranked within each platform; equal posts are ordered by views.
+ *
+ * Counts each post's newest snapshot taken since `since`, the same rule as
+ * `getAverageEngagementMetrics`, so the table and the averages beside it cover the same snapshots.
  *
  * Platforms report different counters, so callers render one section per platform rather than a
  * single mixed table — `limit` is per platform, not overall.
  */
-export function getTopPostsByEngagement(limit = 10): TopPostRow[] {
+export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[] {
   return raw
     .prepare(
       `WITH latest AS (
          SELECT
+           cp.id AS postId,
            ci.title AS title,
            pa.platform AS platform,
            cp.platform_url AS platformUrl,
@@ -356,29 +365,33 @@ export function getTopPostsByEngagement(limit = 10): TopPostRow[] {
            em.retweets AS retweets,
            em.quotes AS quotes,
            em.impressions AS impressions,
-           ${totalExpression()} AS total,
+           ${sumExpression(getEngagementMetrics)} AS engagement,
+           ${sumExpression(getAnalyticsMetrics)} AS total,
            ROW_NUMBER() OVER (
-             PARTITION BY em.content_post_id ORDER BY em.snapshot_at DESC
+             PARTITION BY em.content_post_id ORDER BY em.snapshot_at DESC, em.id DESC
            ) AS snapshotRank
          FROM engagement_metrics em
          JOIN content_posts cp ON cp.id = em.content_post_id
          JOIN content_items ci ON ci.id = cp.content_item_id
          LEFT JOIN platform_accounts pa ON pa.id = cp.platform_account_id
+         WHERE em.snapshot_at >= ?
        ),
        ranked AS (
          SELECT
            latest.*,
-           ROW_NUMBER() OVER (PARTITION BY platform ORDER BY total DESC) AS platformRank
+           ROW_NUMBER() OVER (
+             PARTITION BY platform ORDER BY engagement DESC, impressions DESC, postId ASC
+           ) AS platformRank
          FROM latest
          WHERE snapshotRank = 1
        )
        SELECT title, platform, platformUrl, likes, comments, shares, retweets, quotes,
-              impressions, total
+              impressions, engagement, total
        FROM ranked
        WHERE platformRank <= ?
-       ORDER BY platform IS NULL, platform ASC, total DESC`
+       ORDER BY platform IS NULL, platform ASC, platformRank ASC`
     )
-    .all(limit) as TopPostRow[];
+    .all(since, limit) as TopPostRow[];
 }
 
 /** Content type distribution. */

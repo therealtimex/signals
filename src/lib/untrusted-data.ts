@@ -6,9 +6,10 @@
  */
 // Angle brackets and their look-alikes, `&`, and the line separators JSON leaves as they are.
 const MARKUP = /[<>&\u2028\u2029\u2039\u203a\u2329\u232a\u3008\u3009\ufe64\ufe65\uff1c\uff1e]/gu;
-// Invisible format characters (zero-width, direction and tag characters), except the two joiners
-// that emoji and several scripts need.
-const INVISIBLE = /(?![\u200c\u200d])\p{Cf}/gu;
+// Control characters, except tab and line breaks, and invisible format characters (zero-width,
+// direction and tag characters), except the two joiners that emoji and several scripts need. JSON
+// escapes only the control characters below U+0020.
+const INVISIBLE = /(?![\t\n\r\u200c\u200d])[\p{Cc}\p{Cf}]/gu;
 
 function escapeUnits(text: string): string {
   return Array.from({ length: text.length }, (_, index) =>

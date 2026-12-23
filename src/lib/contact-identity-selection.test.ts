@@ -57,6 +57,16 @@ describe("selectGoalTacticIdentity", () => {
     expect(selectGoalTacticIdentity(rows)?.id).toBe("first-imported");
   });
 
+  it("uses input order when an identity has no importOrder", () => {
+    const [a, b, c] = [identity("a", { importOrder: 2 }), identity("b"), identity("c", { importOrder: 1 })];
+
+    expect(selectGoalTacticIdentity([a, b])?.id).toBe("a");
+    expect(selectGoalTacticIdentity([b, a])?.id).toBe("b");
+    // Pair by pair, a comes before b, b before c, and c before a.
+    expect(selectGoalTacticIdentity([a, b, c])?.id).toBe("a");
+    expect(selectGoalTacticIdentity([c, a, b])?.id).toBe("c");
+  });
+
   it("uses input order when tied rows are both primary", () => {
     const chosen = selectGoalTacticIdentity([
       identity("first-imported", { isPrimary: true, createdAt: 200 }),

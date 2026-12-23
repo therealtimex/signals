@@ -1,0 +1,172 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { NextRequest } from "next/server";
+import { PUT } from "@/app/api/contacts/[id]/route";
+import { ContactDetailClient } from "@/app/dashboard/contacts/[id]/contact-detail-client";
+import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { resetCoreTables } from "@/test/db";
+
+const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/dashboard/contacts/c1",
+}));
+
+const SENTENCE =
+  "Not saved. This contact has no account to keep it on. Add one under Identities & Channels.";
+
+function field(id: string) {
+  return document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+}
+
+async function type(id: string, value: string) {
+  const input = field(id)!;
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function click(label: string) {
+  const scope = document.querySelector('[role="dialog"]') ?? document;
+  const button = Array.from(scope.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent?.trim() === label,
+  );
+  expect(button, label).toBeTruthy();
+  await act(async () => button!.click());
+}
+
+describe("editing a contact's profile fields (#754)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const sent: Array<Record<string, unknown>> = [];
+  /** While set, a save waits for it before it reaches the route. */
+  let hold: Promise<void> | undefined;
+
+  /** Render the page the way a load does: from what is stored now. */
+  async function load(id: string) {
+    await act(async () => {
+      root.render(createElement(ContactDetailClient, {
+        key: Math.random(),
+        contact: getContactById(id)!,
+        tasks: [],
+        explore: getContactExploreCard(id)!,
+      }));
+    });
+  }
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    resetCoreTables();
+    sent.length = 0;
+    hold = undefined;
+    router.refresh.mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    // The form's save goes to the real route; every other request of the page stays empty.
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const id = /^\/api\/contacts\/([^/]+)$/.exec(url)?.[1];
+      if (!id || init?.method !== "PUT") return { ok: false, status: 404, json: async () => ({}) };
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      sent.push(body);
+      await hold;
+      return PUT({ json: async () => body } as unknown as NextRequest, { params: Promise.resolve({ id }) });
+    }));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("shows the saved values after a reload", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1, bio: "Old bio" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    await type("headline", "Typed headline");
+    await click("Save changes");
+
+    expect(field("bio")).toBeNull();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+
+    await load(id);
+    expect(container.textContent).toContain("Typed bio");
+    expect(container.textContent).toContain("Typed headline");
+    expect(container.textContent).not.toContain("Old bio");
+  });
+
+  it("stays open and says which fields were not saved when the contact has no account", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    await type("firstName", "Renamed");
+    await click("Save changes");
+
+    expect(getContactById(id)).toMatchObject({ firstName: "Renamed", bio: null });
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    expect(field("bio")?.value).toBe("Typed bio");
+    const note = document.getElementById(field("bio")!.getAttribute("aria-describedby")!);
+    expect(note?.textContent).toBe(SENTENCE);
+    expect(field("headline")?.getAttribute("aria-describedby")).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Not saved: bio. See the note under each field.",
+    );
+
+    // Saving again sends only what is still unsaved.
+    await click("Save changes");
+    expect(sent[1]).toEqual({ bio: "Typed bio" });
+    expect(document.querySelector('[role="alert"]')).toBeTruthy();
+  });
+
+  it("keeps what was typed during a save that leaves the form open", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    await type("firstName", "Renamed");
+    let release!: () => void;
+    hold = new Promise((resolve) => { release = resolve; });
+    await click("Save changes");
+    await type("bio", "Longer bio");
+    await type("tags", "vip");
+    await act(async () => {
+      release();
+      await vi.waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    });
+    expect(sent[0]).toEqual({ bio: "Typed bio", firstName: "Renamed", name: "Renamed Person" });
+    expect(field("tags")?.value).toBe("vip");
+
+    // The page still shows both, so the next save must send both, and not the saved name.
+    await click("Save changes");
+    expect(sent[1]).toEqual({ bio: "Longer bio", tags: '["vip"]' });
+  });
+
+  it("drops an unsaved value when the form is closed", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    await click("Save changes");
+    await click("Close");
+    await click("Edit");
+    expect(field("bio")?.value).toBe("");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+
+    await type("lastName", "Changed");
+    await click("Save changes");
+    expect(sent[1]).toEqual({ lastName: "Changed", name: "Test Changed" });
+    expect(field("bio")).toBeNull();
+  });
+});
