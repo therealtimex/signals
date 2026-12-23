@@ -34,6 +34,7 @@ Signals takes a different approach. It's an AI-native CRM built for founders and
 | 3 | [Content and Publishing](03-content-and-publishing.md) | Content library, AI-assisted writing, and browser-based publishing |
 | 4 | [AI Agents and Automation](04-ai-agents-and-automation.md) | Agent gallery, workflow execution, scheduling, and observability |
 | 5 | [Analytics and Goals](05-analytics-and-goals.md) | Dashboard analytics, goal tracking, and demand generation |
+| 6 | [AI Personas](07-ai-personas.md) | What a persona is, how to generate and refresh one, and what stays private |
 
 ## Quick Start
 

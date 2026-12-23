@@ -57,6 +57,16 @@ export function getAnalyticsMetrics(
   return [...keys.map(toAnalyticsMetric), VIEWS];
 }
 
+/**
+ * The counters that make up "Engagement": every counter shown for the platform except Views, which
+ * measures reach and is large enough to decide any ranking it is part of.
+ */
+export function getEngagementMetrics(
+  platform: string | null | undefined
+): readonly AnalyticsMetric[] {
+  return getAnalyticsMetrics(platform).filter((metric) => metric.key !== VIEWS.key);
+}
+
 /** Section heading for a platform; posts with no resolvable account group under "Unattributed". */
 export function getAnalyticsSectionLabel(platform: string | null | undefined): string {
   return platform ? getPlatformLabel(platform) : "Unattributed";

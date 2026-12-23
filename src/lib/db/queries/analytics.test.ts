@@ -58,7 +58,7 @@ describe("analytics engagement queries", () => {
       seedPost("x-1", "acct-x", "X post", { likes: 10, retweets: 5, quotes: 2 });
       seedPost("fb-1", "acct-fb", "Facebook post", { likes: 20, comments: 4, shares: 8 });
 
-      const rows = getTopPostsByEngagement();
+      const rows = getTopPostsByEngagement(0);
 
       expect(rows.map((row) => [row.platform, row.title])).toEqual(
         expect.arrayContaining([
@@ -88,12 +88,42 @@ describe("analytics engagement queries", () => {
         impressions: 5120,
       });
 
-      const rows = getTopPostsByEngagement();
+      const rows = getTopPostsByEngagement(0);
       const x = rows.find((row) => row.platform === "x")!;
       const facebook = rows.find((row) => row.platform === "facebook")!;
 
       expect(x.total).toBe(92 + 14 + 27 + 5 + 4210);
       expect(facebook.total).toBe(148 + 23 + 31 + 5120);
+      expect(x.engagement).toBe(92 + 14 + 27 + 5);
+      expect(facebook.engagement).toBe(148 + 23 + 31);
+      for (const row of rows) expect(row.engagement + row.impressions).toBe(row.total);
+    });
+
+    it("ranks by engagement, not by views", () => {
+      seedPost("x-1", "acct-x", "Widely seen", { likes: 10, impressions: 9000 });
+      seedPost("x-2", "acct-x", "Well liked", { likes: 20, impressions: 5 });
+
+      expect(getTopPostsByEngagement(0).map((row) => row.title)).toEqual(["Well liked", "Widely seen"]);
+      expect(getTopPostsByEngagement(0, 1).map((row) => row.title)).toEqual(["Well liked"]);
+    });
+
+    it("orders equal engagement by views, then by a stable key", () => {
+      seedPost("x-c", "acct-x", "C", { likes: 5, impressions: 10 });
+      seedPost("x-a", "acct-x", "A", { comments: 5, impressions: 10 });
+      seedPost("x-d", "acct-x", "D", { retweets: 5, impressions: 99 });
+      seedPost("x-b", "acct-x", "B", { quotes: 5, impressions: 10 });
+
+      expect(getTopPostsByEngagement(0).map((row) => row.title)).toEqual(["D", "A", "B", "C"]);
+      expect(getTopPostsByEngagement(0, 2).map((row) => row.title)).toEqual(["D", "A"]);
+    });
+
+    it("counts the same snapshots as the averages beside it", () => {
+      seedPost("x-1", "acct-x", "On the edge", { likes: 1 }, NOW);
+      seedPost("x-2", "acct-x", "Just before", { likes: 2 }, NOW - 1);
+      seedPost("fb-1", "acct-fb", "FB before", { likes: 3 }, NOW - 1);
+
+      expect(getTopPostsByEngagement(NOW).map((row) => row.title)).toEqual(["On the edge"]);
+      expect(getAverageEngagementMetrics(NOW)).toMatchObject([{ platform: "x", snapshots: 1, avgLikes: 1 }]);
     });
 
     it("applies the limit per platform, not across the whole result", () => {
@@ -102,7 +132,7 @@ describe("analytics engagement queries", () => {
       seedPost("x-3", "acct-x", "X low", { likes: 1 });
       seedPost("fb-1", "acct-fb", "FB only", { likes: 2 });
 
-      const rows = getTopPostsByEngagement(2);
+      const rows = getTopPostsByEngagement(0, 2);
 
       expect(rows.filter((row) => row.platform === "x").map((row) => row.title)).toEqual([
         "X high",
@@ -119,8 +149,8 @@ describe("analytics engagement queries", () => {
         .values({ id: "x-1-latest", contentPostId: "x-1-post", snapshotAt: NOW, likes: 99 })
         .run();
 
-      expect(getTopPostsByEngagement()).toHaveLength(1);
-      expect(getTopPostsByEngagement()[0]).toMatchObject({ likes: 99 });
+      expect(getTopPostsByEngagement(0)).toHaveLength(1);
+      expect(getTopPostsByEngagement(0)[0]).toMatchObject({ likes: 99 });
     });
   });
 

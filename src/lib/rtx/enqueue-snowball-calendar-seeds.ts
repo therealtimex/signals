@@ -11,6 +11,7 @@ import {
   SNOWBALL_SEED_CLAIM_TTL_MS,
   claimSeedWithSchedule,
   confirmSeed,
+  findRecentlyQueuedSeedHashes,
   pruneSnowballSeedLedger,
   releaseSeedClaim,
 } from "@/lib/db/queries/snowball-seed-ledger";
@@ -23,6 +24,18 @@ import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
   sanitizeNetworkSnowballConfigRecord,
 } from "@/lib/workflows/network-snowball";
+import {
+  fetchPublicSnowballSource,
+  PUBLIC_SOURCE_READ_TIMEOUT_MS,
+  type PublicSourceTransport,
+} from "@/lib/workflows/snowball-sources/public-fetch";
+import type { UnreadableSnowballSource } from "@/lib/workflows/snowball-sources/types";
+import { resolveSnowballSourceUrl } from "@/lib/workflows/snowball-sources/url";
+import {
+  checkXPostReadable,
+  isXPostSource,
+  X_POST_UNREADABLE_CODE,
+} from "@/lib/workflows/snowball-sources/x-post";
 import type { SnowballSeedScoutConfig, SnowballSeedScoutDeploymentState } from "@/lib/workflows/snowball-seed-scout";
 
 export interface EnqueueSnowballSeedInput {
@@ -43,8 +56,10 @@ export type EnqueueSnowballSeedsResult =
         admissionState: string;
         submissionRequestKey: string;
       }>;
-      /** Seeds intentionally not queued (blank URL) — not an error. */
+      /** Seeds intentionally not queued (blank URL, X post that can't be read) — not an error. */
       skipped: string[];
+      /** Why a skipped seed was skipped. Every URL here is also in `skipped`; blank URLs have no entry. */
+      skippedReasons: Array<{ url: string; code: string; reason: string }>;
       /** Seeds already queued inside the dedupe window — not an error. */
       deduped: string[];
       /** Seeds the calendar API rejected; the caller must surface these as failures. */
@@ -69,6 +84,12 @@ const ENQUEUE_BATCH_BUDGET_MS = 90_000;
 
 /** Below this there is not enough budget left to be worth starting a POST. */
 const MIN_POST_BUDGET_MS = 5_000;
+
+/**
+ * How long one call may spend reading X posts before it proposes them (#756). Reads run one after
+ * the other, so without this limit a slow X would use up the batch budget that the POSTs need.
+ */
+export const X_POST_READ_BUDGET_MS = 45_000;
 
 /**
  * How many calendar POSTs may be in flight at once.
@@ -100,12 +121,22 @@ export function formatSnowballCalendarTitle(url: string): string {
   }
 }
 
+/**
+ * The dispatcher's whole job (#679): send one request, repeat it until the run has a result, report
+ * that result. The endpoint decides what to report; the numbers here only bound the turn.
+ */
 export function snowballDispatchPrompt(signalsBaseUrl: string): string {
   return [
     "This is a dispatcher-only task. Do not inspect files, source code, package metadata, skills, or implementation details.",
-    `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch.`,
-    "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow using the bounded post link in queueMeta.seedValue.",
-    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution. Report through the assigned realtimex-task reporter: for dispatchState=accepted run the complete command exactly as webhook_auth gives it. For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message. Do not add --run: this context has no RealTimeX run ID, and the workflowRunId Signals returns is not one. For dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
+    `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch. Allow 180 seconds for the answer.`,
+    "The Signals endpoint resolves the template and starts the workflow using the bounded post link in queueMeta.seedValue. Sending the same request again never starts a second run; it only asks how the run is doing.",
+    "Then do what calendarTaskAction in the answer says, whatever the HTTP status is:",
+    "- complete: run the complete command exactly as webhook_auth gives it.",
+    "- fail: run the fail command exactly as webhook_auth gives it, with calendarTaskError as its message.",
+    "- wait: the run has no result yet. Wait 60 seconds, then send the same request again.",
+    "Also wait 60 seconds and send the same request again when there is no answer or the answer has no calendarTaskAction. Stop after 15 requests or 15 minutes, whichever comes first. If there is still no complete or fail by then, run the complete command if the last answer has dispatchState=accepted, otherwise the fail command with the message 'Signals gave no result for the run in time. The run may still have started.'",
+    "The commands use the assigned realtimex-task reporter. Do not add --run: this context has no RealTimeX run ID, and the workflowRunId Signals returns is not one. If the reporter answers with outcome not_sent, run the same command once more. If it refuses the report or the outcome is unknown, do not try another way: end the turn and state the error code.",
+    "Report once, before you end this turn. Do not continue into the Snowball research workflow in this thread.",
   ].join("\n");
 }
 
@@ -114,6 +145,7 @@ export async function enqueueSnowballCalendarSeeds(
   scoutConfig: SnowballSeedScoutConfig & Partial<Pick<SnowballSeedScoutDeploymentState, "templateId">>,
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = calendarFetch,
+  sourceTransport: PublicSourceTransport = fetchPublicSnowballSource,
 ): Promise<EnqueueSnowballSeedsResult> {
   const apiBase = trustedCalendarOrigin(env.REALTIMEX_CALENDAR_SUBMISSION_BASE_URL);
   const credential = env.REALTIMEX_CALENDAR_SUBMISSION_TOKEN;
@@ -130,6 +162,7 @@ export async function enqueueSnowballCalendarSeeds(
     submissionRequestKey: string;
   }> = [];
   const skipped: string[] = [];
+  const skippedReasons: Array<{ url: string; code: string; reason: string }> = [];
   const deduped: string[] = [];
   const failed: Array<{ url: string; reason: string; status?: number; code?: string; rejection?: unknown }> = [];
   const deferred: string[] = [];
@@ -199,6 +232,43 @@ export async function enqueueSnowballCalendarSeeds(
   // the ledger bounded without needing a separate sweeper.
   pruneSnowballSeedLedger();
 
+  // #756: an X post is proposed only when Signals can read it, because a run can't work without its
+  // text. Reads are serialized, share one time budget, and happen at most once per link and call.
+  type XPostRead = UnreadableSnowballSource | "readable" | "already_claimed" | "out_of_time";
+  const isAlreadyClaimed = (urlHash: string) => findRecentlyQueuedSeedHashes([urlHash]).has(urlHash);
+  const xPostReads = new Map<string, Promise<XPostRead>>();
+  let previousXPostRead: Promise<unknown> = Promise.resolve();
+  let xPostReadBudgetMs = X_POST_READ_BUDGET_MS;
+  const readXPost = async (urlHash: string, url: string): Promise<XPostRead> => {
+    // An overlapping call may have claimed the link while this one waited for its turn.
+    if (isAlreadyClaimed(urlHash)) return "already_claimed";
+    const timeoutMs = Math.min(
+      PUBLIC_SOURCE_READ_TIMEOUT_MS,
+      xPostReadBudgetMs,
+      batchDeadline - MIN_POST_BUDGET_MS - Date.now(),
+    );
+    if (timeoutMs <= 0) return "out_of_time";
+    const startedAt = Date.now();
+    const unreadable = await checkXPostReadable({ url, transport: sourceTransport, timeoutMs });
+    const elapsedMs = Date.now() - startedAt;
+    xPostReadBudgetMs -= elapsedMs;
+    // Cut short by this call's budget rather than by the reader's own limit: that says nothing
+    // about the post, so leave it for the next tick.
+    const usedWholeTimeout = elapsedMs >= timeoutMs - 50; // Timers can fire a moment early.
+    if (unreadable && timeoutMs < PUBLIC_SOURCE_READ_TIMEOUT_MS && usedWholeTimeout) {
+      return "out_of_time";
+    }
+    return unreadable ?? "readable";
+  };
+  const readXPostOnce = (urlHash: string, url: string): Promise<XPostRead> => {
+    const known = xPostReads.get(urlHash);
+    if (known) return known;
+    const read = previousXPostRead.then(() => readXPost(urlHash, url));
+    previousXPostRead = read;
+    xPostReads.set(urlHash, read);
+    return read;
+  };
+
   const processSeed = async (seed: EnqueueSnowballSeedInput): Promise<void> => {
     const url = String(
       sanitizeNetworkSnowballConfigRecord({
@@ -249,6 +319,25 @@ export async function enqueueSnowballCalendarSeeds(
           code: "CALENDAR_SUBMISSION_REJECTED",
           rejection: { code: rejected.rejectionCode, requestKey: rejected.requestKey },
         });
+        return;
+      }
+    }
+
+    // Read before the claim, so a skipped link stays free for a later offer. A retained proposal is
+    // settled as before, and a link that is already queued or in flight is answered as deduped below.
+    if (
+      !retained
+      && isXPostSource(resolveSnowballSourceUrl(url))
+      && !isAlreadyClaimed(dedupeKey)
+    ) {
+      const read = await readXPostOnce(dedupeKey, url);
+      if (read === "out_of_time") {
+        deferred.push(url);
+        return;
+      }
+      if (typeof read === "object") {
+        skipped.push(url);
+        skippedReasons.push({ url, code: X_POST_UNREADABLE_CODE, reason: `${read.message} The link was not proposed.` });
         return;
       }
     }
@@ -416,5 +505,5 @@ export async function enqueueSnowballCalendarSeeds(
     ),
   );
 
-  return { success: true, queued, skipped, deduped, failed, deferred };
+  return { success: true, queued, skipped, skippedReasons, deduped, failed, deferred };
 }

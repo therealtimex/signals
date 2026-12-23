@@ -44,6 +44,7 @@ The dashboard is organized into five tabs, each answering a different question:
 **"How is my content performing?"**
 
 - **Publishing volume** — Posts created and published over time
+- **Top posts** — For each platform, the posts with the most engagement (likes, replies, retweets and so on). Views have their own column and only decide the order of posts with equal engagement. A post counts when Signals read its numbers within the selected range, whenever it was published
 - **Platform distribution** — Content split across X vs LinkedIn
 - **Draft-to-publish ratio** — How many drafts actually ship
 
@@ -147,5 +148,7 @@ The goal becomes the organizing principle. Instead of randomly running agents, e
 ## What's Next
 
 You've set up analytics to understand your CRM and goals to direct it. Use RealTimeX terminal agents with `/api/agent-tools` for conversational CRM queries and workflow triggers.
+
+**Next: [AI Personas](07-ai-personas.md)** — A short portrait of a contact, written from what Signals knows about them.
 
 **See also:** [AI Agents and Automation](04-ai-agents-and-automation.md) — RTX orchestration and agent-tools integration.

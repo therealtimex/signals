@@ -19,6 +19,12 @@ vi.mock("@/lib/rtx/cli-provisioning", () => ({
   ),
 }));
 
+// #756: the Scout reads an X post before it proposes it. In these tests every X post is readable.
+vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflows/snowball-sources/public-fetch")>()),
+  fetchPublicSnowballSource: (await import("@/test/x-post-pages")).readableXPostTransport,
+}));
+
 describe("enqueueSnowballCalendarSeeds", () => {
   beforeEach(async () => {
     resetCoreTables();
@@ -128,18 +134,27 @@ describe("enqueueSnowballCalendarSeeds", () => {
     });
   });
 
-  // #679: "report completed ... with the workflowRunId" made the dispatcher pass
-  // Signals' run id as `--run`, which realtimex-task rejects locally
-  // (RUN_ID_INVALID, not_sent). A Calendar context has no RealTimeX run id, and
-  // RealTimeX binds the run itself when `--run` is omitted.
-  it("tells the dispatcher to report with the webhook_auth commands and no --run", () => {
+  // #679: the prompt is the dispatcher's whole contract. `--run` with Signals' own run id is refused
+  // by realtimex-task before it sends anything, and "keep the task unresolved" left tasks pending.
+  it("tells the dispatcher what to report, how long to ask, and what to do when a report is refused", () => {
     const prompt = snowballDispatchPrompt("http://127.0.0.1:3010");
-    expect(prompt).not.toContain("with the workflowRunId");
-    expect(prompt).toContain("dispatchState=accepted");
-    expect(prompt).toContain("run the complete command exactly as webhook_auth gives it");
-    expect(prompt).toContain("For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message.");
+    const lines = prompt.split("\n");
+    expect(lines).toContain("Then do what calendarTaskAction in the answer says, whatever the HTTP status is:");
+    expect(lines).toContain("- complete: run the complete command exactly as webhook_auth gives it.");
+    expect(lines).toContain("- fail: run the fail command exactly as webhook_auth gives it, with calendarTaskError as its message.");
+    expect(lines).toContain("- wait: the run has no result yet. Wait 60 seconds, then send the same request again.");
+    expect(lines).toContain(
+      "Also wait 60 seconds and send the same request again when there is no answer or the answer has no calendarTaskAction. " +
+      "Stop after 15 requests or 15 minutes, whichever comes first. " +
+      "If there is still no complete or fail by then, run the complete command if the last answer has dispatchState=accepted, " +
+      "otherwise the fail command with the message 'Signals gave no result for the run in time. The run may still have started.'",
+    );
     expect(prompt).toContain("Do not add --run");
-    expect(prompt).toContain("For dispatchState=uncertain keep the task unresolved and reconcile the same request.");
+    expect(prompt).toContain("If the reporter answers with outcome not_sent, run the same command once more.");
+    expect(prompt).toContain("If it refuses the report or the outcome is unknown, do not try another way");
+    expect(prompt).toContain("Do not inspect files, source code");
+    expect(prompt).not.toContain("with the workflowRunId");
+    expect(prompt).not.toContain("keep the task unresolved");
   });
 
   it("canonicalizes source URLs before they enter queue metadata or descriptions", async () => {
