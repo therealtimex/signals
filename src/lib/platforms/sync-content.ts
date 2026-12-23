@@ -96,7 +96,7 @@ async function syncXPosts(
     const errorMessage = err instanceof Error ? err.message : String(err);
     result.errors.push(`${feed.noun === "tweet" ? "Tweet" : "Mention"} sync failed: ${errorMessage}`);
     updateSyncCursor(cursor.id, {
-      syncStatus: result.added > 0 ? "completed" : "failed",
+      syncStatus: result.added > 0 || result.updated > 0 ? "completed" : "failed",
       lastSyncCompletedAt: Math.floor(Date.now() / 1000),
       totalItemsSynced: cursor.totalItemsSynced + result.added,
       lastError: errorMessage,

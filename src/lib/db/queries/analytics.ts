@@ -308,15 +308,22 @@ export function getContentPublishedOverTime(since: number): { date: string; coun
 }
 
 /**
- * Each post's newest snapshot taken since the first parameter, in the rows with `snapshotRank` 1.
+ * Each post's newest snapshot, for the posts whose newest one was taken since the first parameter.
  * Snapshots taken in the same second are told apart by the order they were written in.
+ *
+ * It is looked up per post, so the time doesn't depend on how many snapshots the range holds, and
+ * only the chosen ones are read whole.
  */
-const RANKED_SNAPSHOTS = `
-  SELECT em.*,
-    ROW_NUMBER() OVER (
-      PARTITION BY em.content_post_id ORDER BY em.snapshot_at DESC, em.rowid DESC
-    ) AS snapshotRank
-  FROM engagement_metrics em
+const NEWEST_SNAPSHOTS = `
+  SELECT em.*
+  FROM content_posts post
+  JOIN engagement_metrics em ON em.rowid = (
+    SELECT newest.rowid
+    FROM engagement_metrics newest
+    WHERE newest.content_post_id = post.id
+    ORDER BY newest.snapshot_at DESC, newest.rowid DESC
+    LIMIT 1
+  )
   WHERE em.snapshot_at >= ?`;
 
 /**
@@ -365,7 +372,7 @@ export type TopPostRow = {
 export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[] {
   return raw
     .prepare(
-      `WITH snapshots AS (${RANKED_SNAPSHOTS}),
+      `WITH snapshots AS (${NEWEST_SNAPSHOTS}),
        latest AS (
          SELECT
            cp.id AS postId,
@@ -384,7 +391,6 @@ export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[]
          JOIN content_posts cp ON cp.id = em.content_post_id
          JOIN content_items ci ON ci.id = cp.content_item_id
          LEFT JOIN platform_accounts pa ON pa.id = cp.platform_account_id
-         WHERE em.snapshotRank = 1
        ),
        ranked AS (
          SELECT
@@ -441,7 +447,7 @@ export type PlatformEngagementAverages = {
 export function getAverageEngagementMetrics(since: number): PlatformEngagementAverages[] {
   return raw
     .prepare(
-      `WITH snapshots AS (${RANKED_SNAPSHOTS})
+      `WITH snapshots AS (${NEWEST_SNAPSHOTS})
        SELECT
          pa.platform AS platform,
          COUNT(*) AS snapshots,
@@ -455,7 +461,6 @@ export function getAverageEngagementMetrics(since: number): PlatformEngagementAv
        FROM snapshots em
        JOIN content_posts cp ON cp.id = em.content_post_id
        LEFT JOIN platform_accounts pa ON pa.id = cp.platform_account_id
-       WHERE em.snapshotRank = 1
        GROUP BY pa.platform
        ORDER BY platform IS NULL, platform ASC`
     )

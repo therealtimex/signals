@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db/client";
 import {
   contentItems,
@@ -195,5 +195,21 @@ describe("analytics engagement queries", () => {
 
       expect(getAverageEngagementMetrics(NOW)).toEqual([]);
     });
+  });
+
+  it.each([
+    ["averages", getAverageEngagementMetrics],
+    ["top posts", getTopPostsByEngagement],
+  ])("finds the snapshots for %s post by post instead of sorting all in the range", (_name, read) => {
+    const prepare = vi.spyOn(db.$client, "prepare");
+    read(NOW);
+    const [query] = prepare.mock.calls[0];
+    prepare.mockRestore();
+
+    const parameters = query.split("?").slice(1).map(() => NOW);
+    const plan = (db.$client.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...parameters) as { detail: string }[])
+      .map((step) => step.detail).join("\n");
+    expect(plan).toContain("USING INDEX idx_engagement_metrics_post (content_post_id=?)");
+    expect(plan).not.toContain("idx_engagement_metrics_snapshot");
   });
 });

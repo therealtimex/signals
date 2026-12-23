@@ -130,17 +130,19 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+/** A post published through Signals, with X ID 456. */
+function publish(postData: { engagementSnapshot?: string }) {
+  const item = createContentItem({
+    body: "Published here", contentType: "post", status: "published", origin: "authored",
+    direction: "outbound", platformAccountId: account,
+  });
+  createContentPost({
+    contentItemId: item.id, platformAccountId: account, platformPostId: "456",
+    status: "published", publishedAt: 1_768_046_400, ...postData,
+  });
+}
+
 describe("numbers of a post Signals already knows", () => {
-  function publish(postData: { engagementSnapshot?: string }) {
-    const item = createContentItem({
-      body: "Published here", contentType: "post", status: "published", origin: "authored",
-      direction: "outbound", platformAccountId: account,
-    });
-    createContentPost({
-      contentItemId: item.id, platformAccountId: account, platformPostId: "456",
-      status: "published", publishedAt: 1_768_046_400, ...postData,
-    });
-  }
   const known: [string, () => unknown, typeof syncTweetsFromX][] = [
     ["an own post", async () => { answer(post("456", numbers(5))); await syncTweetsFromX(account); }, syncTweetsFromX],
     ["a mention", async () => { answer(post("456", numbers(5), { author_id: "200" })); await syncMentionsFromX(account); }, syncMentionsFromX],
@@ -257,6 +259,31 @@ describe("numbers of a post Signals already knows", () => {
   });
 });
 
+describe("the content list", () => {
+  it("reads the newest numbers of all its posts with one query", async () => {
+    answer(post("1", numbers(1)), post("2", numbers(2)), post("3", numbers(3)), post("4"));
+    await syncTweetsFromX(account);
+    answer(post("1", numbers(10)), post("2", numbers(20)));
+    await syncTweetsFromX(account);
+    // Post 1: both in the same second, the later one wins. Post 2: the older row was read later.
+    const rows = { one: snapshots("1"), two: snapshots("2") };
+    const readAt = (id: string, snapshotAt: number) =>
+      db.update(engagementMetrics).set({ snapshotAt }).where(eq(engagementMetrics.id, id)).run();
+    rows.one.forEach((row) => readAt(row.id, 1_768_100_000));
+    readAt(rows.two[0].id, 1_768_100_001);
+    readAt(rows.two[1].id, 1_768_100_000);
+
+    const prepare = vi.spyOn(db.$client, "prepare");
+    const { data } = listContentItems();
+    const queries = prepare.mock.calls.filter(([query]) => query.includes("engagement_metrics"));
+    prepare.mockRestore();
+
+    expect(Object.fromEntries(data.map((item) => [item.post?.platformPostId, item.metrics?.likes])))
+      .toEqual({ 1: 10, 2: 2, 3: 3, 4: undefined });
+    expect(queries).toHaveLength(1);
+  });
+});
+
 describe("numbers X does not send", () => {
   it.each([["no public_metrics", undefined], ["an empty public_metrics", {}], ["only nulls", { like_count: null }]])(
     "writes no snapshot for %s",
@@ -294,6 +321,29 @@ describe("numbers X does not send", () => {
     expect(snapshots("456")).toMatchObject([
       { likes: 5, comments: 0, retweets: 0, shares: 0, quotes: 0, impressions: 0, bookmarks: 0, clicks: 0 },
     ]);
+  });
+
+  it.each([
+    ["an X post", { likes: 12, replies: 3, retweets: 4, quotes: 2 },
+      { comments: 3, retweets: 4, shares: 4, quotes: 2, impressions: 0 }],
+    ["a post with the names of other platforms", { likes: 12, comments: 7, shares: 5, impressions: 900 },
+      { comments: 7, retweets: 0, shares: 5, quotes: 0, impressions: 900 }],
+    ["zeros written when the post was published", { likes: 0, replies: 0, retweets: 0, quotes: 0 },
+      { comments: 0, retweets: 0, shares: 0, quotes: 0, impressions: 0 }],
+    ["values that are no numbers", { replies: "3", retweets: null },
+      { comments: 0, retweets: 0, shares: 0, quotes: 0, impressions: 0 }],
+  ])("takes a missing counter of the first snapshot from the numbers stored with %s", async (_name, stored, kept) => {
+    publish({ engagementSnapshot: JSON.stringify(stored) });
+    answer(post("456", { like_count: 20 }));
+    expect(await syncTweetsFromX(account)).toMatchObject({ updated: 1, errors: [] });
+    expect(snapshots("456")).toMatchObject([{ likes: 20, bookmarks: 0, clicks: 0, ...kept }]);
+
+    // From then on the last snapshot counts, not the older numbers.
+    answer(post("456", { like_count: 21, reply_count: 9 }));
+    await syncTweetsFromX(account);
+    answer(post("456", { like_count: 22 }));
+    await syncTweetsFromX(account);
+    expect(snapshots("456").at(-1)).toMatchObject({ likes: 22, ...kept, comments: 9 });
   });
 
   it("stores the views and bookmarks X sends", async () => {
@@ -365,10 +415,26 @@ describe("an account with more posts than one sync reads", () => {
     const { result } = await x.sync();
     expect(result.errors).toHaveLength(1);
     expect(snapshots("175").at(-1)?.likes).toBe(2);
-    expect(getSyncCursor(account, "tweets").cursor).toBe("146");
+    // It refreshed posts, so it is not a failed sync, whether or not it added one.
+    expect(result).toMatchObject({ added: 0, updated: 10 });
+    expect(getSyncCursor(account, "tweets")).toMatchObject({
+      cursor: "146", syncStatus: "completed", lastError: expect.stringContaining("Down"),
+    });
     x.state.fail = null;
     for (let round = 0; round < 3; round++) await x.sync();
     expect(storedIds()).toEqual(range(175, 101));
+  });
+
+  it("says failed when a sync did nothing before the failure", async () => {
+    const x = timeline(range(175, 101));
+    updateSyncCursor(getSyncCursor(account, "tweets").id, { cursor: "146" });
+    x.state.fail = "146";
+    const { result, tokens } = await x.sync(syncTweetsFromX, 1);
+    expect(tokens).toEqual(["146"]);
+    expect(result).toMatchObject({ added: 0, updated: 0, skipped: 0, total: 0 });
+    expect(getSyncCursor(account, "tweets")).toMatchObject({
+      cursor: "146", syncStatus: "failed", lastError: expect.stringContaining("Down"),
+    });
   });
 
   it("still reaches the older posts with one page per sync", async () => {

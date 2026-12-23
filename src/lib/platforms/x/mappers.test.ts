@@ -126,6 +126,13 @@ describe("mapXTweetToContentPost", () => {
       quotes: 0,
     });
   });
+
+  it("leaves out a counter X did not send", () => {
+    const stored = (public_metrics: XTweet["public_metrics"]) =>
+      JSON.parse(mapXTweetToContentPost({ id: "1", text: "hello", public_metrics }, "acct-1").engagementSnapshot!);
+    expect(stored({ like_count: 0, retweet_count: 3 })).toEqual({ likes: 0, retweets: 3 });
+    expect(stored({ impression_count: 90 })).toEqual({});
+  });
 });
 
 describe("extractTweetMetrics", () => {

@@ -13,6 +13,7 @@ import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentI
 import { variants, graphEdges } from "@/lib/db/schema";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
+import { parseEngagementSnapshot } from "@/lib/platforms/content-platform";
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 
 export class ContentItemLinkedError extends Error {
@@ -51,9 +52,13 @@ function attachPostsAndMetrics(items: ContentItem[]): ContentItemWithPost[] {
     postMap.set(post.contentItemId, post);
   }
 
+  const metricsMap = latestEngagementMetricsByPost(
+    items.flatMap((item) => postMap.get(item.id)?.id ?? [])
+  );
+
   return items.map((item) => {
     const post = postMap.get(item.id) ?? null;
-    const metrics = post ? getLatestEngagementMetrics(post.id) : null;
+    const metrics = post ? (metricsMap.get(post.id) ?? null) : null;
     return { ...item, post, metrics };
   });
 }
@@ -332,16 +337,60 @@ export function getLatestEngagementMetrics(contentPostId: string): EngagementMet
   );
 }
 
+/** The newest engagement snapshot of each of these content posts, read with one query. */
+function latestEngagementMetricsByPost(contentPostIds: string[]): Map<string, EngagementMetric> {
+  const newest = db
+    .select({ rowid: sql`${engagementMetrics}.rowid` })
+    .from(engagementMetrics)
+    .where(sql`${engagementMetrics.contentPostId} = posts.value`)
+    .orderBy(...newestSnapshotFirst)
+    .limit(1);
+  const rows = db
+    .select()
+    .from(engagementMetrics)
+    .where(
+      sql`${engagementMetrics}.rowid IN (SELECT ${newest} FROM json_each(${JSON.stringify(contentPostIds)}) AS posts)`
+    )
+    .all();
+  return new Map(rows.map((row) => [row.contentPostId, row]));
+}
+
+/**
+ * The numbers stored with a content post itself, from before it had a snapshot. For X they hold
+ * replies, which snapshots keep in `comments`, and retweets, which X snapshots also keep in `shares`.
+ */
+function countersStoredWithPost(contentPostId: string): Partial<EngagementMetricsRecord> {
+  const post = db
+    .select({ engagementSnapshot: contentPosts.engagementSnapshot })
+    .from(contentPosts)
+    .where(eq(contentPosts.id, contentPostId))
+    .get();
+  const stored = parseEngagementSnapshot(post?.engagementSnapshot) ?? {};
+  const counter = (...names: string[]) =>
+    names.map((name) => stored[name]).find((value): value is number => typeof value === "number");
+  return {
+    likes: counter("likes"),
+    comments: counter("comments", "replies"),
+    shares: counter("shares", "retweets"),
+    impressions: counter("impressions"),
+    clicks: counter("clicks"),
+    bookmarks: counter("bookmarks"),
+    quotes: counter("quotes"),
+    retweets: counter("retweets"),
+  };
+}
+
 /**
  * Add an engagement snapshot to a content post. A counter that wasn't reported is unknown, not
- * zero: it keeps the value of the post's last snapshot.
+ * zero: it keeps the value of the post's last snapshot or, for its first one, the value stored with
+ * the post.
  */
 export function upsertEngagementMetrics(
   contentPostId: string,
   reported: Partial<EngagementMetricsRecord>
 ): void {
-  const last = getLatestEngagementMetrics(contentPostId);
+  const last = getLatestEngagementMetrics(contentPostId) ?? countersStoredWithPost(contentPostId);
   const counters: Partial<EngagementMetricsRecord> = {};
-  for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last?.[key];
+  for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last[key];
   db.insert(engagementMetrics).values({ id: nanoid(), contentPostId, ...counters }).run();
 }

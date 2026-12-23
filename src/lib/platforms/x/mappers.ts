@@ -140,11 +140,12 @@ export function mapXTweetToContentPost(
     platformUrl: `https://x.com/i/status/${tweet.id}`,
     publishedAt: isoToUnix(tweet.created_at),
     status: "imported" as const,
+    // JSON leaves out undefined: a counter X didn't send stays unknown.
     engagementSnapshot: metrics && JSON.stringify({
-      likes: metrics.likes ?? 0,
-      retweets: metrics.retweets ?? 0,
-      replies: metrics.comments ?? 0,
-      quotes: metrics.quotes ?? 0,
+      likes: metrics.likes,
+      retweets: metrics.retweets,
+      replies: metrics.comments,
+      quotes: metrics.quotes,
     }),
   };
 }

@@ -30,6 +30,7 @@ import {
   Share2,
   type LucideIcon,
 } from "lucide-react";
+import { formatLaunchDate } from "@/lib/launches-display";
 import { likeIcon } from "@/lib/platforms/platform-icons";
 import {
   getAnalyticsSectionLabel,
@@ -422,7 +423,7 @@ function ContentTab({ data, range }: { data: any; range: TimeRange }) {
       {lastRead > 0 && (
         <p className="text-sm text-muted-foreground">
           Each post counts once, with the newest numbers Signals read in this time range. Last read{" "}
-          {formatDateTime(lastRead)}.
+          {formatLaunchDate(lastRead)}.
         </p>
       )}
       {sections.length > 0 ? (
@@ -645,16 +646,6 @@ function SyncHealthSkeleton() {
 }
 
 // ── Helpers ─────────────────────────────────────
-
-function formatDateTime(unix: number): string {
-  return new Date(unix * 1000).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
 
 function StatusDot({ status }: { status: string }) {
   const color =
