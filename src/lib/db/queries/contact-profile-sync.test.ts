@@ -114,16 +114,14 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     description: "X bio", location: "X location", url: "https://x-site.example",
   };
 
-  it("X contact sync replaces bio, location and website, and keeps headline", async () => {
+  it("X contact sync keeps all four, whatever X sends", async () => {
     const { contactId } = seed("x", "42");
     await patch(contactId, TYPED);
     vi.mocked(getAuthenticatedUser).mockResolvedValue({ id: "1", name: "Owner", username: "owner" });
     vi.mocked(getFollowing).mockResolvedValue({ data: [xUser] });
 
     expect(await syncContactsFromPlatform(account("x"))).toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({
-      headline: TYPED.headline, bio: "X bio", location: "X location", website: "https://x-site.example",
-    });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
   it("Google contacts sync keeps all four, whatever the Google contact holds", async () => {
@@ -143,7 +141,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("LinkedIn connections sync replaces headline and keeps the other three", async () => {
+  it("LinkedIn connections sync keeps all four, whatever LinkedIn sends", async () => {
     const { contactId } = seed("linkedin", "li1");
     await patch(contactId, TYPED);
     vi.mocked(getConnections).mockResolvedValue({
@@ -152,7 +150,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     });
 
     expect(await syncContactsFromLinkedIn(account("linkedin"))).toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, headline: "LinkedIn headline" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
   async function enrichFromX(contactId: string) {
