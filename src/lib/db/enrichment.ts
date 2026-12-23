@@ -1,4 +1,5 @@
 import type { Contact, ContactChannel, ContactIdentity } from "./types";
+import { publicPlatformData } from "@/lib/db/identity-profile-values";
 import type { ContactEmploymentWithOrg } from "@/lib/db/queries/contact-employments";
 import type { ContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 
@@ -80,7 +81,8 @@ export function calculateEnrichmentScore(
   // Rich platformData (>3 fields in any identity): 10 points
   const hasRichData = identities.some((i) => {
     try {
-      const data = typeof i.platformData === "string" ? JSON.parse(i.platformData) : i.platformData;
+      const stored = publicPlatformData(i.platformData);
+      const data = typeof stored === "string" ? JSON.parse(stored) : stored;
       return data && typeof data === "object" && Object.keys(data).length > 3;
     } catch {
       return false;

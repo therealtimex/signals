@@ -4,6 +4,8 @@ import {
   updateContact,
 } from "@/lib/db/queries/contacts";
 import { db } from "@/lib/db/client";
+import { resolveProfileValues } from "@/lib/db/identity-profile-values";
+import { getIdentityById } from "@/lib/db/queries/identities";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
@@ -338,7 +340,7 @@ export function enrichContactSync(
   if (primaryIdentity && Object.keys(identityPatch).length > 0) {
     db.update(contactIdentities)
       .set({
-        ...identityPatch,
+        ...resolveProfileValues(getIdentityById(primaryIdentity.id), identityPatch),
         updatedAt: Math.floor(Date.now() / 1000),
       })
       .where(eq(contactIdentities.id, primaryIdentity.id))

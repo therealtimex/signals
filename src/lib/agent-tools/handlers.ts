@@ -149,6 +149,7 @@ import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
 import { assertPlatform } from "@/lib/db/platforms";
 import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import type { ProfileValueColumn } from "@/lib/db/identity-profile-values";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
@@ -1421,6 +1422,11 @@ function upsertContactIdentityWithEvidence(
     lastSyncedAt: input.lastSyncedAt,
   };
 
+  // What the attestation read on the LinkedIn page is the platform's; the rest the agent decided.
+  const fromPlatform: ProfileValueColumn[] = snowballEvidence
+    ? [...(snowballEvidence.headline ? ["headline" as const] : []), "avatarUrl"]
+    : [];
+
   let identity: ContactIdentity | undefined;
   if (input.id) {
     const existing = existingIdentity!;
@@ -1437,7 +1443,7 @@ function upsertContactIdentityWithEvidence(
       ...sharedFields,
       ...(input.platform || snowballEvidence ? { platform } : {}),
       ...(suppliedPlatformUserId ? { platformUserId } : {}),
-    });
+    }, fromPlatform);
   } else {
     const platform = assertPlatform(identityPlatform!);
     const platformUserId = suppliedPlatformUserId!;
@@ -1456,14 +1462,14 @@ function upsertContactIdentityWithEvidence(
         ...sharedFields,
         platform,
         platformUserId,
-      });
+      }, fromPlatform);
     } else {
       identity = createIdentity({
         contactId: input.contactId,
         platform,
         platformUserId,
         ...sharedFields,
-      });
+      }, fromPlatform);
     }
   }
 

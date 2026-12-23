@@ -1,5 +1,6 @@
 import { eq, inArray, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { publicIdentity } from "@/lib/db/identity-profile-values";
 import { contactChannels, contactEmployments, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
 import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
 import type { Contact } from "@/lib/db/types";
@@ -16,7 +17,8 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
     .from(contactIdentities)
     .where(inArray(contactIdentities.contactId, ids))
     .orderBy(sql`rowid`)
-    .all();
+    .all()
+    .map(publicIdentity);
 
   const allChannels = db
     .select()

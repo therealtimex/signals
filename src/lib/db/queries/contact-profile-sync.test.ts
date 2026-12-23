@@ -175,24 +175,24 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(getContactById(contactId)).toMatchObject({ bio: TYPED.bio, location: "X location" });
   });
 
-  it("X profile enrichment brings back a bio kept in the account's imported data", async () => {
+  it("X profile enrichment keeps a typed bio over the one kept in the account's imported data", async () => {
     const { contactId } = seed("x", "42", { platformData: JSON.stringify({ bio: "Imported bio" }) });
     await patch(contactId, { bio: TYPED.bio });
     expect(getContactById(contactId)?.bio).toBe(TYPED.bio);
     await enrichFromX(contactId);
-    expect(getContactById(contactId)?.bio).toBe("Imported bio");
+    expect(getContactById(contactId)?.bio).toBe(TYPED.bio);
   });
 
-  it("an X archive import brings back a bio kept in the account's imported data, and keeps the rest", async () => {
+  it("an X archive import keeps all four over the bio kept in the account's imported data", async () => {
     const { contactId } = seed("x", "42", { platformData: JSON.stringify({ bio: "Imported bio" }) });
     await patch(contactId, TYPED);
     expect(getContactById(contactId)).toMatchObject(TYPED);
     expect(importXArchiveContacts([{ accountId: "42", userLink: null, follower: true, following: false }]))
       .toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, bio: "Imported bio" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("promoting a Snowball candidate to a known contact brings back a headline kept in the account's imported data", async () => {
+  it("promoting a Snowball candidate to a known contact keeps all four over the headline kept in the account's imported data", async () => {
     const { contactId } = seed("linkedin", "test-person", { platformData: JSON.stringify({ headline: "Imported headline" }) });
     await patch(contactId, TYPED);
     expect(getContactById(contactId)).toMatchObject(TYPED);
@@ -204,7 +204,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
       message: "No visible profile name",
     })!;
     expect(promoteSnowballCandidate(candidate.id, { confirmed: true }).promotedContactId).toBe(contactId);
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, headline: "Imported headline" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
   it("the start-up profile step keeps a typed headline and refills a cleared one from the account's data", async () => {

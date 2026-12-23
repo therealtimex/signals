@@ -9,7 +9,7 @@ import { createMediaAsset } from "@/lib/db/queries/media";
 import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { db } from "@/lib/db/client";
-import { contacts } from "@/lib/db/schema";
+import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { PipelineStepContext } from "@/lib/workflows/pipeline/types";
 import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { resetCoreTables } from "@/test/db";
@@ -146,7 +146,11 @@ describe("enrichContactAvatars", () => {
       isPrimary: 1,
       isActive: 1,
     });
-    updateIdentity(identity.id, { avatarUrl: null });
+    // As an earlier version left it: the picture only in the data, and no note where it came from.
+    db.update(contactIdentities)
+      .set({ avatarUrl: null, platformData: JSON.stringify({ profile_image_url: "https://pbs.twimg.com/profile_normal.jpg" }) })
+      .where(eq(contactIdentities.id, identity.id))
+      .run();
 
     const recalcSpy = vi.spyOn(enrichmentRecalc, "recalcContactEnrichment");
     const report = await enrichContactAvatars([contact.id], buildCtx(avatarFetch(["https://pbs.twimg.com/profile_400x400.jpg"])));
