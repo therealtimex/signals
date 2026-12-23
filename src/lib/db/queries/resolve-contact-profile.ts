@@ -76,6 +76,21 @@ export function fillContactProfileMetadata(
   return JSON.stringify({ ...root, contactProfile: { ...stored, ...patch } });
 }
 
+/** The metadata without the creation-time copy of `fields`; undefined when it holds none of them. */
+export function dropContactProfileMetadata(
+  metadata: string | null,
+  fields: ContactProfileField[],
+): string | undefined {
+  const root = parseContactMetadata(metadata);
+  const stored = object(root?.contactProfile);
+  if (!root || !fields.some((field) => field in stored)) return undefined;
+  const kept = Object.entries(stored).filter(([key]) => !fields.some((field) => field === key));
+  const { contactProfile: _contactProfile, ...rest } = root;
+  return JSON.stringify(
+    kept.length > 0 ? { ...rest, contactProfile: Object.fromEntries(kept) } : rest,
+  );
+}
+
 export type ResolveContactProfileInput = {
   identities: ContactIdentity[];
   legacy?: Partial<ContactProfile>;

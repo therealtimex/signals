@@ -11,6 +11,7 @@ import {
 import {
   CONTACT_PROFILE_COLUMNS,
   CONTACT_PROFILE_FIELDS,
+  dropContactProfileMetadata,
   pickProfileFieldIdentity,
   profileValueOrNull,
   type ContactProfileField,
@@ -60,7 +61,7 @@ export function updateContactWithProfile(
       if (!contact) return undefined;
 
       const notStored: NotStoredField[] = [];
-      let stored = false;
+      const stored: ContactProfileField[] = [];
       for (const field of CONTACT_PROFILE_FIELDS) {
         if (data[field] === undefined) continue;
         const value = profileValueOrNull(data[field]);
@@ -78,14 +79,17 @@ export function updateContactWithProfile(
           })
           .where(eq(contactIdentities.id, identity.id))
           .run();
-        stored = true;
+        stored.push(field);
       }
       for (const field of DERIVED_FIELDS) {
         if (data[field] === undefined || (data[field] || null) === before[field]) continue;
         notStored.push({ field, reason: "derived_field" });
       }
 
-      if (!stored) return { contact, notStored };
+      if (stored.length === 0) return { contact, notStored };
+      // The value given when the contact was created ends here, or a clear would show it again (#561).
+      const metadata = dropContactProfileMetadata(contact.metadata, stored);
+      if (metadata !== undefined) updateContact(id, { metadata }, source);
       recalcEnrichment(id);
       return { contact: getContactById(id)!, notStored };
     },

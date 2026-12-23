@@ -910,10 +910,14 @@ function createContactWithResolvedEvidence(
       : null;
     const existingMetadata = parseContactMetadata(existing.metadata, true);
     if (existingMetadata) {
-      const metadata = fillContactProfileMetadata(existingMetadata, rest, {
-        ...existing.profile,
-        avatarUrl: higherPriorityAvatar,
-      });
+      // An account keeps the four text fields itself (below); a second copy would come back when
+      // the account's value is cleared.
+      const hasAccount = existing.identities.length > 0 || identityResult !== undefined;
+      const metadata = fillContactProfileMetadata(
+        existingMetadata,
+        hasAccount ? { avatarUrl: rest.avatarUrl } : rest,
+        { ...existing.profile, avatarUrl: higherPriorityAvatar },
+      );
       if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
     }
 
