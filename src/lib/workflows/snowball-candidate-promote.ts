@@ -15,6 +15,7 @@ import {
   markUnverifiedSnowballCandidatesPromotedByProfile,
   normalizeSnowballCandidateProfile,
   normalizeSnowballCandidateText,
+  savedPictureForPromotion,
   SnowballCandidateTransitionError,
   type SnowballCandidateView,
 } from "@/lib/workflows/snowball-candidates";
@@ -104,6 +105,8 @@ export function promoteSnowballCandidate(
   }
 
   const now = input.now ?? Math.floor(Date.now() / 1_000);
+  // An address only, as for the contacts a run creates itself: promotion never fetches the image.
+  const avatarUrl = savedPictureForPromotion(candidate, profile.profileKey, now);
   const provenance = {
     tag: "manual:snowball_quarantine" as const,
     workflowRunId: candidate.workflowRunId,
@@ -149,6 +152,10 @@ export function promoteSnowballCandidate(
             platformData: JSON.stringify(humanQuarantinePromotionPlatformData(promotion, platformData)),
           });
         }
+        // The contact may show a picture from another account or an upload: that one stays.
+        if (avatarUrl && !getContactById(contactId)?.resolvedAvatarUrl?.trim()) {
+          updateIdentity(identityId, { avatarUrl });
+        }
       }
     } else {
       const contact = createContact(
@@ -167,6 +174,7 @@ export function promoteSnowballCandidate(
         platformUrl: identity.platformUrl,
         displayName: confirmedName,
         headline: confirmedTitle,
+        avatarUrl,
         platformData: JSON.stringify(humanQuarantinePromotionPlatformData(promotion)),
       });
       contactId = contact.id;

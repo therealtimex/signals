@@ -4,6 +4,7 @@ import { db, sqlite } from "@/lib/db/client";
 import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
+  nextThrottledAvatarRetries,
   planProfilePipelineRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { scheduledJobs } from "@/lib/db/schema";
@@ -163,10 +164,31 @@ export async function runAvatarCacheSweep(opts?: {
   };
 }
 
-/** Enqueue the next sweep when work remains and one is not already pending. */
-export function ensureAvatarCacheSweepJob(now = nowUnix(), runAt = now): boolean {
+/**
+ * Enqueue the next sweep when work remains and one is not already pending. When all that remains is
+ * cooling down after a refusal, the sweep is armed for the end of the first cooldown, whatever
+ * `runAt` says: nothing else would start one (#739).
+ *
+ * `gaveUpSince` is the start of a sweep that gave up on a refusing source. Its pause until `runAt`
+ * then stays if enough contacts to make another sweep give up come due before the ones it was just
+ * refused: asking them one group after the other would defeat the pause.
+ */
+export function ensureAvatarCacheSweepJob(
+  now = nowUnix(),
+  runAt = now,
+  gaveUpSince?: number,
+): boolean {
   const { backlogTotal } = planAvatarCacheSweep(1);
-  if (backlogTotal === 0) return false;
+  if (backlogTotal === 0) {
+    const retries = nextThrottledAvatarRetries(now, AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT);
+    if (retries.length === 0) return false;
+    const lastOfGroup = retries[AVATAR_CACHE_SWEEP_TRANSIENT_LIMIT - 1];
+    const keepPause =
+      gaveUpSince !== undefined &&
+      lastOfGroup !== undefined &&
+      lastOfGroup <= gaveUpSince + AVATAR_THROTTLE_COOLDOWN_SECONDS;
+    if (!keepPause) runAt = retries[0]!;
+  }
 
   const existing = db
     .select({ id: scheduledJobs.id })

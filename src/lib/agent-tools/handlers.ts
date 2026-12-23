@@ -512,6 +512,8 @@ export async function handleAttestSnowballLinkedInIdentity(
       reason,
       message,
       details: error instanceof SnowballIdentityEvidenceError ? error.details : undefined,
+      observedPicture:
+        error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
     });
     throw snowballEvidenceToolError(error, candidate ? {
       candidateId: candidate.id,
