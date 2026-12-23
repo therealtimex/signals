@@ -1,4 +1,3 @@
-import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   listContacts,
   listContactIdsByNameAndCompanyKey,
@@ -38,7 +37,7 @@ import {
 } from "@/lib/identity-handle-validation";
 import { resolvePlatformClaim } from "@/lib/db/identity-claims";
 import { getDashboardMetrics } from "@/lib/db/queries/dashboard";
-import { getWorkflowRun, hasOtherNonTerminalWorkflowRunOnThread, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { getWorkflowRun, listWorkflowRuns, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { getTemplate, listTemplates } from "@/lib/db/queries/workflow-templates";
 import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
@@ -88,7 +87,7 @@ import {
   DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
   resolveTemplateRunRoute,
 } from "@/lib/workflows/template-run-route";
-import { isLoopbackRtxApiBase, isRtxEmbedded } from "@/lib/rtx/env";
+import { isRtxEmbedded } from "@/lib/rtx/env";
 import { getOrCreateOrchestratorThread } from "@/lib/rtx/orchestrator-thread";
 import { postOrchestratorDispatchThreadMessage } from "@/lib/rtx/orchestrator-completion-thread";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
@@ -99,8 +98,12 @@ import {
 } from "@/lib/rtx/workflow-run-watchdog-markers";
 import {
   formatDeferredTerminalTeardownNote,
-  stopRunningRtxBrowserSessions,
+  type BrowserSessionTeardownResult,
 } from "@/lib/rtx/resource-teardown";
+import {
+  stopOrchestratorOwnedBrowserSessions,
+  stopReportedRunBrowserSessions,
+} from "@/lib/rtx/run-browser-teardown";
 import {
   requestWorkflowOrchestratorTerminalCleanup,
   requestWorkflowTerminalCleanup,
@@ -205,12 +208,10 @@ import {
 } from "@/lib/workflows/snowball-candidates";
 import {
   isNetworkSnowballTemplateConfig,
-  readNetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
 import { removeServerOwnedEventResult } from "@/lib/workflows/event-sources/service";
 import { removeServerOwnedSnowballSourceResult } from "@/lib/workflows/snowball-sources/service";
 import {
-  getNetworkSnowballTargetFromRunConfig,
   releaseNetworkSnowballTargetForRun,
 } from "@/lib/workflows/network-snowball-target";
 import { readTagsString } from "@/lib/agent-tools/update-contact-tags";
@@ -1953,9 +1954,7 @@ export async function handleDispatchFollowOnWorkflow(
     followOnAction: typeof result.followOnAction;
     reason: string | undefined;
     terminalSessionTeardown?: { scheduled: true; sessionId: string } | { scheduled: false };
-    browserSessionTeardown?: Awaited<
-      ReturnType<typeof stopRunningRtxBrowserSessions>
-    >;
+    browserSessionTeardown?: BrowserSessionTeardownResult;
     completionThreadMessage?: { posted: boolean; error?: string };
     message?: string;
   } = {
@@ -1991,7 +1990,7 @@ export async function handleDispatchFollowOnWorkflow(
         input.parentWorkflowRunId,
       );
       const [browserSessionTeardown, completionThreadMessage] = await Promise.all([
-        stopRunningRtxBrowserSessions({ stopAllRunning: true }),
+        stopOrchestratorOwnedBrowserSessions(input.parentWorkflowRunId, orchestratorThread),
         postOrchestratorDispatchThreadMessage({
           workspaceSlug: orchestratorThread.workspaceSlug,
           threadSlug: orchestratorThread.threadSlug,
@@ -2364,14 +2363,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const runConfig = parseJsonObject(run.config);
   const isContactResearch = isContactWebResearchTemplateConfig(runConfig);
   const isSnowball = isNetworkSnowballTemplateConfig(runConfig);
-  const snowballParticipantAccess = isSnowball
-    ? readNetworkSnowballConfig(runConfig).participantAccess
-    : null;
-  const borrowedEventSessionName = snowballParticipantAccess?.enabled
-    ? snowballParticipantAccess.browserSessionName.trim() || null
-    : null;
   const preparedTarget = getContactWebResearchTargetFromRunConfig(run.config);
-  const snowballBrowserTarget = getNetworkSnowballTargetFromRunConfig(run.config);
   const callbackResult: Record<string, unknown> = { ...(input.result ?? {}) };
   delete callbackResult[SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY];
   removeServerOwnedEventResult(callbackResult);
@@ -2493,30 +2485,17 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   // Settle a failed goal-tactic run or an explicitly reported refusal with no draft (#623).
   settleFailedGoalTacticDispatch(updatedRun);
 
-  let browserSessionTeardown: Awaited<ReturnType<typeof stopRunningRtxBrowserSessions>> | null =
-    null;
+  let browserSessionTeardown: BrowserSessionTeardownResult | null = null;
   let leaseRelease: ReturnType<typeof releaseContactWebResearchTargetFromRunConfig> = null;
   if (isContactResearch) {
     try {
-      browserSessionTeardown = await stopRunningRtxBrowserSessions({ stopAllRunning: true });
+      browserSessionTeardown = await stopReportedRunBrowserSessions(run);
     } finally {
       leaseRelease = releaseContactWebResearchTargetFromRunConfig(run.config);
     }
   } else if (isSnowball) {
     try {
-      const thread = isLoopbackRtxApiBase() ? readWorkflowRunThread(run.config) : null;
-      // Template threads can be reused. Keep their sessions while another run is active.
-      const sharedThread = thread && hasOtherNonTerminalWorkflowRunOnThread(run.id, thread);
-      const ownedByThread = thread && !sharedThread ? thread : null;
-      const sessionNames = snowballBrowserTarget && snowballBrowserTarget.sessionName !== borrowedEventSessionName
-        ? [snowballBrowserTarget.sessionName] : [];
-      browserSessionTeardown = ownedByThread || sessionNames.length > 0
-        ? await stopRunningRtxBrowserSessions({
-            sessionNames,
-            ...(ownedByThread ? { ownedByThread } : {}),
-            ...(borrowedEventSessionName ? { keepSessionNames: [borrowedEventSessionName] } : {}),
-          })
-        : { stopped: [], failed: [] };
+      browserSessionTeardown = await stopReportedRunBrowserSessions(run);
     } finally {
       leaseRelease = releaseNetworkSnowballTargetForRun(run.id);
     }
@@ -2535,7 +2514,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     }),
     isContactResearch || isSnowball
       ? Promise.resolve(null)
-      : stopRunningRtxBrowserSessions({ stopAllRunning: true }),
+      : stopReportedRunBrowserSessions(run),
   ]);
   browserSessionTeardown ??= parallelBrowserTeardown;
   browserSessionTeardown ??= { stopped: [], failed: [] };

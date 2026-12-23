@@ -13,12 +13,12 @@ import {
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
-import { isLoopbackRtxApiBase, type EnvLike } from "@/lib/rtx/env";
+import type { EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
-  stopRunningRtxBrowserSessions,
   type BrowserSessionTeardownResult,
 } from "@/lib/rtx/resource-teardown";
+import { stopRunOwnedBrowserSessions } from "@/lib/rtx/run-browser-teardown";
 import {
   inspectTerminalRuntimeSessions,
   isTerminalRuntimeSessionBusy,
@@ -28,7 +28,6 @@ import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reco
 import {
   parseWorkflowRunConfig,
   readWorkflowTerminalLifecycle,
-  readWorkflowRunThread,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
@@ -169,7 +168,7 @@ export async function releaseTimedOutWorkflowTerminalRun(
   // Each call has its own deadline, so one that hangs never reports the other as failed.
   const [browserSessionTeardown, completionThreadMessage] = await Promise.all([
     withRtxDeadline(
-      (boundedFetch) => stopRunningRtxBrowserSessions({ stopAllRunning: true }, env, boundedFetch),
+      (boundedFetch) => stopRunOwnedBrowserSessions(run, env, boundedFetch),
       (deadlineMs): BrowserSessionTeardownResult => ({
         stopped: [],
         failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],
@@ -437,8 +436,9 @@ export type LostWorkflowDispatchOutcome = {
 /**
  * #645: stop the browser sessions an agent created from a lost nurture run's thread, once, bounded
  * like the other RealTimeX calls in this pass. Nurture runs share their template's thread, so this
- * can include a session another nurture run's agent made there. Resolves to null for any other run, or when the run has no
- * recorded workspace and thread. Never rejects: the run is already failed.
+ * can include a session an earlier nurture run's agent made there, but stops nothing while another
+ * run still uses the thread. Resolves to null for any other run. Never rejects: the run is already
+ * failed.
  */
 function ownedBrowserTeardownForLostNurtureRun(
   run: WorkflowRun,
@@ -447,13 +447,9 @@ function ownedBrowserTeardownForLostNurtureRun(
 ): Promise<BrowserSessionTeardownResult | null> {
   const config = parseWorkflowRunConfig(run.config);
   if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
-  const thread = readWorkflowRunThread(run.config);
-  if (!thread) return Promise.resolve(null);
-  // Rule 8 (decision-rule8-645): these list and stop calls go to a loopback RealTimeX only.
-  if (!isLoopbackRtxApiBase(env)) return Promise.resolve(null);
   return withRtxDeadline(
     (boundedFetch) =>
-      stopRunningRtxBrowserSessions({ ownedByThread: thread }, env, boundedFetch),
+      stopRunOwnedBrowserSessions(run, env, boundedFetch),
     (deadlineMs): BrowserSessionTeardownResult => ({
       stopped: [],
       failed: [{ sessionName: "*", error: `RTX did not answer within ${deadlineMs} ms` }],

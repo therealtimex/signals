@@ -124,8 +124,16 @@ research lease and browser session.
 The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLinked`,
 `visitedUrls`, `blockedUrls`, `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`
 (`self_declared`, `agent_verified`, `inferred` or `unknown`), `aliasesAdded`, and `message` under the
-workflow run result. It stops browser sessions, releases the exact research lease, then emits
-cascades. Only facts from visited, non-blocked pages may be written back.
+workflow run result. It stops browser sessions as described below, releases the exact research lease,
+then emits cascades. Only facts from visited, non-blocked pages may be written back.
+
+Browser sessions at the end of a run:
+
+- Signals stops the sessions that an agent created from the run's thread, and only when no other active
+  run uses that thread.
+- These stay open: `signals-publish`, every browser connection set up in Signals, a session that a
+  person controls, and one that somebody else has started again since.
+- When RealTimeX runs on another computer than Signals, no session is stopped.
 
 `GET /api/contacts/:id/web-research` returns the latest run's `identityProvenanceUsed` (or `null`),
 `aliasesAdded`, `profileSectionsInspected` and `experiencesUpserted` (or `null`) beside the other

@@ -28,6 +28,7 @@ import {
   readWorkflowTerminalLifecycle,
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
   settleWorkflowTerminalDispatch,
+  UNCERTAIN_DISPATCH_CLEANUP_REASON,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { requestWorkflowOrchestratorTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
@@ -474,7 +475,7 @@ export async function emitWorkflowCompletedEvent(
       if (!launch.success && launch.dispatchState === "uncertain") {
         requestWorkflowOrchestratorTerminalCleanup(
           runId,
-          "workflow_dispatch_uncertain_resumable",
+          UNCERTAIN_DISPATCH_CLEANUP_REASON,
           process.env,
           options?.fetchImpl ?? fetch,
         );

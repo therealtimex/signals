@@ -212,6 +212,7 @@ describe("complete_workflow_run terminal teardown", () => {
       posted: true,
     });
 
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
     const browserSpy = vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({
       stopped: ["network-snowball"],
       failed: [],
@@ -224,7 +225,13 @@ describe("complete_workflow_run terminal teardown", () => {
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error(result.error);
-    expect(browserSpy).toHaveBeenCalledWith({ stopAllRunning: true });
+    expect(browserSpy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ownedByThread: { workspaceSlug: "signals", threadSlug: "snowball-thread" },
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
     expect(result.terminalSessionTeardown).toEqual({
       scheduled: true,
       sessionId: "cli-agent:session-abc",
@@ -243,7 +250,7 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(result.message).toContain("Browser sessions stopped: network-snowball.");
   });
 
-  it("stops only the Snowball-bound browser session and releases its lease", async () => {
+  it("releases the Snowball lease and leaves the connected browser session open (#388)", async () => {
     const { run, leaseId } = createSnowballRunWithTarget();
     vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
       mockWorkflowCompletedEvent,
@@ -254,10 +261,7 @@ describe("complete_workflow_run terminal teardown", () => {
     const browserSpy = vi.spyOn(
       resourceTeardown,
       "stopRunningRtxBrowserSessions",
-    ).mockResolvedValue({
-      stopped: ["snowball-bound-session"],
-      failed: [],
-    });
+    ).mockResolvedValue({ stopped: [], failed: [] });
     vi.spyOn(resourceTeardown, "scheduleWorkflowTerminalSessionRelease").mockReturnValue({
       scheduled: true,
       sessionId: null,
@@ -270,10 +274,8 @@ describe("complete_workflow_run terminal teardown", () => {
     });
     if (!result.success) throw new Error(result.error);
 
-    expect(browserSpy).toHaveBeenCalledOnce();
-    expect(browserSpy).toHaveBeenCalledWith({
-      sessionNames: ["snowball-bound-session"],
-    });
+    expect(browserSpy).not.toHaveBeenCalled();
+    expect(result.browserSessionTeardown).toEqual({ stopped: [], failed: [] });
     expect(result.leaseRelease).toEqual({
       leaseId,
       released: true,
@@ -986,6 +988,14 @@ describe("complete_workflow_run terminal teardown", () => {
 
   it("releases the research lease even when browser teardown throws", async () => {
     const { run, leaseId } = createResearchRun("linkedin");
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
+    updateWorkflowRun(run.id, {
+      config: JSON.stringify({
+        ...JSON.parse(run.config!),
+        rtxWorkspaceSlug: "signals",
+        rtxThreadSlug: "research-thread",
+      }),
+    });
     vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockRejectedValue(
       new Error("teardown exploded"),
     );
@@ -993,6 +1003,7 @@ describe("complete_workflow_run terminal teardown", () => {
     await expect(
       handleCompleteWorkflowRun({ runId: run.id, status: "failed" }),
     ).rejects.toThrow("teardown exploded");
+    vi.unstubAllEnvs();
     expect(getSessionLeaseById(leaseId)).toBeUndefined();
   });
 });
@@ -1085,26 +1096,26 @@ describe("Snowball browser ownership boundaries (#714)", () => {
     expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
   });
 
-  it.each([true, false])("makes no owner-scope requests off loopback (no target: %s)", async (noTarget) => {
+  it.each([true, false])("makes no browser session requests off loopback (no target: %s)", async (noTarget) => {
     vi.stubEnv("RTX_API_BASE_URL", "https://rtx.example.test");
     const run = setupRun({ noTarget, target: "named-target" });
     sessions.push({ sessionName: "named-target", running: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
     if (!result.success) throw new Error(result.error);
-    expect(result.browserSessionTeardown).toEqual({ stopped: noTarget ? [] : ["named-target"], failed: [] });
-    expect(requests).toHaveLength(noTarget ? 0 : 2);
+    expect(result.browserSessionTeardown).toEqual({ stopped: [], failed: [] });
+    expect(requests).toHaveLength(0);
     expect(sessions[0].running).toBe(true);
   });
 
-  it.each(["pending", "running", "paused"] as const)("skips the owner scope when another %s run shares the thread", async (status) => {
+  it.each(["pending", "running", "paused"] as const)("stops nothing while another %s run shares the thread", async (status) => {
     const run = setupRun({ target: "named-target" });
     createWorkflowRun({ workflowType: "search", status, trigger: "template",
       config: JSON.stringify({ rtxWorkspaceSlug: `\t${thread.workspaceSlug}\n`, rtxThreadSlug: `\u00a0${thread.threadSlug}\u2003` }) });
     sessions.push({ sessionName: "named-target", running: true });
     const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
     if (!result.success) throw new Error(result.error);
-    expect(result.browserSessionTeardown).toEqual({ stopped: ["named-target"], failed: [] });
-    expect(sessions[0].running).toBe(true);
-    expect(requests.filter((url) => url.includes("list-browser-sessions"))).toHaveLength(1);
+    expect(result.browserSessionTeardown).toEqual({ stopped: [], failed: [] });
+    expect(sessions.every((session) => session.running)).toBe(true);
+    expect(requests).toHaveLength(0);
   });
 });

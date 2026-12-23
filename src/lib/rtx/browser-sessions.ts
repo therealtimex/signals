@@ -36,8 +36,27 @@ export function assertPublishSessionEffectAllowed(
 
 export type RtxBrowserSessionEntry = {
   sessionName: string;
+  /** `running`, `stopped`, `stale`, `not-running` or `port-conflict` (host 1.2.392-dev). */
+  status?: string;
   running?: boolean;
   remoteDebugPort?: number;
+  createdAt?: string | null;
+  startedAt?: string | null;
+  lastUsedAt?: string | null;
+  /** Who drives the browser now. Null when it is not running, absent on older hosts. */
+  control?: {
+    /** `person` from "Take over" until "Hand back". */
+    mode?: string;
+    agent?: { lastCommandAt?: string | null; active?: boolean } | null;
+    person?: { since?: string | null } | null;
+    /** Who last created or started it, which can differ from the owner. */
+    startedBy?: {
+      kind?: string;
+      workspaceSlug?: string | null;
+      threadSlug?: string | null;
+      at?: string | null;
+    } | null;
+  } | null;
   /** What RTX holds for the session: the stored record when stopped, the runtime when running. */
   guardrails?: {
     mode?: string;
@@ -59,6 +78,8 @@ export type RtxBrowserSessionEntry = {
     kind?: string;
     workspaceSlug?: string | null;
     threadSlug?: string | null;
+    at?: string | null;
+    /** Whether the creating terminal still runs. `ended` does not mean the browser is unused. */
     live?: string;
   } | null;
 };

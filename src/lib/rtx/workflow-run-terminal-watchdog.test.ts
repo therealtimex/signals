@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createWorkflowRun,
   getWorkflowRun,
@@ -34,7 +34,10 @@ import {
 import { buildNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
 
 describe("workflow-run terminal watchdog", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
     resetCoreTables();
     vi.restoreAllMocks();
   });
@@ -90,8 +93,10 @@ describe("workflow-run terminal watchdog", () => {
       status: "failed",
       completedAt: expect.any(Number),
     });
-    expect(browserSpy).toHaveBeenCalledWith(
-      { stopAllRunning: true },
+    expect(browserSpy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ownedByThread: { workspaceSlug: "signals", threadSlug: "enrichment-thread" },
+      }),
       expect.anything(),
       expect.anything(),
     );
@@ -388,10 +393,6 @@ describe("workflow-run terminal watchdog", () => {
       released: true,
     });
     expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
-    expect(stopSpy).toHaveBeenCalledWith(
-      { stopAllRunning: true },
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(stopSpy).not.toHaveBeenCalled();
   });
 });

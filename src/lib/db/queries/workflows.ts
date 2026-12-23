@@ -10,7 +10,12 @@ import type {
   WorkflowRunWithSteps,
   PaginatedResult,
 } from "@/lib/db/types";
-import { readWorkflowRunThread } from "@/lib/rtx/workflow-terminal-lifecycle";
+import {
+  readWorkflowRunThread,
+  readWorkflowTerminalLifecycle,
+  RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+  UNCERTAIN_DISPATCH_CLEANUP_REASON,
+} from "@/lib/rtx/workflow-terminal-lifecycle";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -305,6 +310,74 @@ export function hasOtherNonTerminalWorkflowRunOnThread(
     const routing = readWorkflowRunThread(run.config);
     return routing?.workspaceSlug === thread.workspaceSlug && routing.threadSlug === thread.threadSlug;
   });
+}
+
+export type SettledWorkflowRun = Pick<WorkflowRun, "id" | "status" | "config" | "result"> & {
+  settledAt: number;
+};
+
+/** Finished runs that ended at or after `sinceSec` (unix seconds), with when they ended. */
+export function listWorkflowRunsSettledSince(sinceSec: number): SettledWorkflowRun[] {
+  const settledAt = sql<number>`coalesce(${workflowRuns.completedAt}, ${workflowRuns.updatedAt})`;
+  return db
+    .select({
+      id: workflowRuns.id,
+      status: workflowRuns.status,
+      config: workflowRuns.config,
+      result: workflowRuns.result,
+      settledAt,
+    })
+    .from(workflowRuns)
+    .where(
+      and(
+        sql`${workflowRuns.status} IN ('completed', 'failed', 'cancelled')`,
+        sql`${settledAt} >= ${sinceSec}`,
+      ),
+    )
+    .all();
+}
+
+/** An orchestrator that never dispatches a follow-on leaves its hand-off open; stop waiting then. */
+const OPEN_ORCHESTRATOR_HAND_OFF_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Whether another run's hand-off to the orchestrator on this thread may still be worked on. One that
+ * RealTimeX could not confirm counts too: Signals asks for its cleanup right away, so it stays open
+ * until its orchestrator reports or its terminal is released.
+ */
+export function hasOpenOrchestratorHandOffOnThread(
+  runId: string,
+  thread: { workspaceSlug: string; threadSlug: string },
+  nowMs = Date.now(),
+): boolean {
+  const path = "$.rtxOrchestratorTerminalLifecycle";
+  return db
+    .select({ config: workflowRuns.config })
+    .from(workflowRuns)
+    .where(
+      and(
+        sql`${workflowRuns.id} <> ${runId}`,
+        sql`json_valid(${workflowRuns.config})`,
+        sql`json_extract(${workflowRuns.config}, ${`${path}.dispatch.startedAt`}) > ${nowMs - OPEN_ORCHESTRATOR_HAND_OFF_MS}`,
+        sql`(json_extract(${workflowRuns.config}, ${`${path}.cleanup.requested`}) = 0
+          OR (json_extract(${workflowRuns.config}, ${`${path}.dispatch.state`}) = 'uncertain'
+            AND json_extract(${workflowRuns.config}, ${`${path}.cleanup.reason`}) = ${UNCERTAIN_DISPATCH_CLEANUP_REASON}
+            AND json_extract(${workflowRuns.config}, ${`${path}.cleanup.state`}) <> 'released'))`,
+      ),
+    )
+    .all()
+    .some((run) => {
+      const dispatch = readWorkflowTerminalLifecycle(
+        run.config,
+        RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+      )?.dispatch;
+      return (
+        dispatch !== undefined &&
+        dispatch.state !== "failed" &&
+        dispatch.routing.workspaceSlug.trim() === thread.workspaceSlug.trim() &&
+        dispatch.routing.threadSlug.trim() === thread.threadSlug.trim()
+      );
+    });
 }
 
 /**

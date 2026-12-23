@@ -216,6 +216,34 @@ describe("template-brief", () => {
     ]));
   });
 
+  it("tells every agent which browser sessions the end of its run stops (#388)", () => {
+    const teardownStep = (config: Record<string, unknown>) =>
+      buildAgentWorkflowBrief({
+        template: {
+          id: "tpl",
+          name: "Template",
+          description: null,
+          templateType: "prospecting",
+          platform: null,
+          systemPrompt: null,
+          targetPersona: null,
+        },
+        workflowRunId: "run",
+        config,
+        signalsBaseUrl: "http://localhost:3000",
+      }).split("\n").find((line) => line.startsWith("11. TEARDOWN & RESOURCE RELEASE:"));
+
+    const snowball = teardownStep({ networkSnowball: { version: 1 }, seedType: "event_url", seedValue: "https://x.com/a/status/1" });
+    expect(snowball).toContain(
+      "Signals releases this run's browser lease, stops the browser sessions created from this thread when no other active run uses it, leaves the shared `signals-publish` session and the sessions the user set up running, and schedules release of the linked terminal session after the chat-linked turn finishes — do not continue working in this thread after completion.",
+    );
+    for (const step of [snowball, teardownStep({})]) {
+      expect(step).toContain("stops the browser sessions created from this thread when no other active run uses it");
+      expect(step).toContain("When RealTimeX runs on another computer than Signals, Signals stops no browser session.");
+      expect(step).not.toContain("launcher-owned");
+    }
+  });
+
   it("appends the contact web research contract and focused tool hints", () => {
     const config = { ...buildContactWebResearchTemplateConfig(), contactId: "contact-1" };
     const brief = buildAgentWorkflowBrief({
