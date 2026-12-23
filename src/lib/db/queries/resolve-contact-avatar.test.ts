@@ -135,7 +135,8 @@ describe("resolveContactAvatar", () => {
     },
   );
 
-  // Not accepted for storing, but an import or an older version can have left them, and they count.
+  // Only the last one is accepted for storing today. An import or an older version can have left the
+  // others, and they count too.
   it.each(["/api/media/asset-1", "//example.com/ada.jpg", "//host/a.png", "data:image/png;base64,AAAA", "HTTP://Example.com/Ada.JPG"])(
     "still shows %s stored on an account",
     (stored) => {

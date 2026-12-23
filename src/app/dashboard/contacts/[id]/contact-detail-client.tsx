@@ -132,8 +132,11 @@ export function ContactDetailClient({
   const [tab, setTab] = useState("details");
   const [editOpen, setEditOpen] = useState(false);
   const [snowballOpen, setSnowballOpen] = useState(false);
-  /** The opening of the form (see `formNumber`) whose save is running. */
-  const [savingForm, setSavingForm] = useState<number | null>(null);
+  /**
+   * Whether a save of this contact is running. Opening or closing the form must not reset it: a second
+   * save sent before the first has ended can be overwritten by it.
+   */
+  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -164,7 +167,6 @@ export function ContactDetailClient({
   function handleEditOpenChange(open: boolean) {
     formNumber.current += 1;
     setEditOpen(open);
-    setSavingForm(null);
     formChanges.current = {};
     employmentsData.current = null;
     setNotStoredFields([]);
@@ -180,7 +182,7 @@ export function ContactDetailClient({
     // Once the form was closed, the answer to this save must leave the next one alone.
     const savedForm = formNumber.current;
     const isStillOpen = () => formNumber.current === savedForm;
-    setSavingForm(savedForm);
+    setSaving(true);
     setSaveError(null);
     try {
       const res = await fetch(`/api/contacts/${contact.id}`, {
@@ -218,7 +220,7 @@ export function ContactDetailClient({
         setSaveError("Could not reach Signals. Check that it is running and try again.");
       }
     } finally {
-      setSavingForm((current) => (current === savedForm ? null : current));
+      setSaving(false);
     }
   }
 
@@ -695,9 +697,9 @@ export function ContactDetailClient({
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
-            <Button onClick={handleSave} disabled={savingForm !== null}>
+            <Button onClick={handleSave} disabled={saving}>
               <Save className="mr-2 h-4 w-4" />
-              {savingForm !== null ? "Saving..." : "Save changes"}
+              {saving ? "Saving..." : "Save changes"}
             </Button>
           </SheetFooter>
         </SheetContent>

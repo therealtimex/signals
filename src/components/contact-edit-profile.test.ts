@@ -263,16 +263,18 @@ describe("editing a contact's profile fields (#754)", () => {
       return release;
     }
 
-    /** Lets the held save get its answer, and the page deal with it. */
-    async function finish(release: () => void) {
-      await act(async () => {
-        release();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-    }
-
     const saveButton = () =>
       Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="sheet-footer"] button')).at(-1)!;
+
+    /** Lets the held save get its answer, and waits until the form opened again can save. */
+    async function finish(release: () => void) {
+      expect(saveButton()).toMatchObject({ disabled: true, textContent: "Saving..." });
+      release();
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(saveButton()).toMatchObject({ disabled: false, textContent: "Save changes" });
+      });
+    }
 
     async function reopenDuringSave(id: string) {
       await load(id);
@@ -310,23 +312,31 @@ describe("editing a contact's profile fields (#754)", () => {
       expect(field("headline")).toBeNull();
     });
 
-    it("keeps its own Saving state when the old save fails", async () => {
+    it.each([
+      ["worked", undefined, "First bio", 1],
+      ["failed", json(500, { error: "Internal server error" }), "Old bio", 0],
+    ])("sends a newer value only after the old save has %s, and keeps it", async (_case, old, bio, refreshes) => {
       const id = contactWithAccount();
-      const releaseOld = await reopenDuringSave(id);
-      expect(saveButton()).toMatchObject({ disabled: false, textContent: "Save changes" });
+      const release = await reopenDuringSave(id);
       await type("bio", "Second bio");
-      const releaseNew = holdSave();
-      await click("Save changes");
+      await act(async () => saveButton().click());
+      expect(sent).toEqual([{ bio: "First bio" }]);
 
-      answer = json(500, { error: "Internal server error" });
-      await finish(releaseOld);
-      expect(saveButton()).toMatchObject({ disabled: true, textContent: "Saving..." });
+      answer = old;
+      await finish(release);
+      expect(sent).toHaveLength(1);
+      expect(getContactById(id)?.bio).toBe(bio);
+      expect(router.refresh).toHaveBeenCalledTimes(refreshes);
       expect(alerts()).toEqual([]);
+      expect(field("bio")?.value).toBe("Second bio");
 
       answer = undefined;
-      await finish(releaseNew);
+      hold = undefined;
+      await click("Save changes");
+      expect(sent).toEqual([{ bio: "First bio" }, { bio: "Second bio" }]);
       expect(getContactById(id)?.bio).toBe("Second bio");
       expect(field("bio")).toBeNull();
+      expect(router.refresh).toHaveBeenCalledTimes(refreshes + 1);
     });
 
     it.each([
