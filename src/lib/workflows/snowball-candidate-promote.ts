@@ -152,7 +152,8 @@ export function promoteSnowballCandidate(
             platformData: JSON.stringify(humanQuarantinePromotionPlatformData(promotion, platformData)),
           });
         }
-        if (avatarUrl && !existingIdentity.avatarUrl?.trim()) {
+        // The contact may show a picture from another account or an upload: that one stays.
+        if (avatarUrl && !getContactById(contactId)?.resolvedAvatarUrl?.trim()) {
           updateIdentity(identityId, { avatarUrl });
         }
       }

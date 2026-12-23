@@ -8,6 +8,8 @@ import { db } from "@/lib/db/client";
 import { scheduledJobs, snowballCandidates } from "@/lib/db/schema";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
+import { createMediaAsset } from "@/lib/db/queries/media";
+import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
@@ -40,9 +42,7 @@ const PAGE: LinkedInProfileObservation = {
 };
 
 let run: ReturnType<typeof createSnowballIdentityEvidenceRun>;
-const fetchSpy = vi.fn(async (_url: string | URL | Request): Promise<Response> => {
-  throw new Error("no network call is expected here");
-});
+const fetchSpy = vi.fn<(url: string | URL | Request) => Promise<Response>>();
 
 /** Runs the identity check the way the agent tool does. It fails; returns what the agent got. */
 async function failCheck(page: Partial<LinkedInProfileObservation> = {}): Promise<AgentToolError> {
@@ -87,7 +87,8 @@ describe("picture of a person promoted from quarantine", () => {
     // As in an installed app: nothing fetches a picture later on its own.
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
     vi.stubGlobal("fetch", fetchSpy);
-    fetchSpy.mockClear();
+    fetchSpy.mockReset();
+    fetchSpy.mockRejectedValue(new Error("no network call is expected here"));
     run = createSnowballIdentityEvidenceRun();
   });
 
@@ -186,7 +187,7 @@ describe("picture of a person promoted from quarantine", () => {
     }
   });
 
-  it("fills an existing contact's LinkedIn account only when that has no picture", async () => {
+  it("is used for an existing contact only when that shows no picture", async () => {
     const existing = createContact({ name: "Jane Existing" });
     const account = { contactId: existing.id, platform: "linkedin" as const, isActive: 1 };
     createIdentity({ ...account, platformUserId: "jane-doe" });
@@ -198,6 +199,31 @@ describe("picture of a person promoted from quarantine", () => {
     run = createSnowballIdentityEvidenceRun();
     await failCheck({ avatarUrl: photo("D4E03AQNewerAsset1") });
     expect((await promote()).resolvedAvatarUrl).toBe(JANE);
+  });
+
+  it("doesn't replace the picture an existing contact shows from another account", async () => {
+    const shown = "https://pbs.twimg.com/profile_images/1/jane.jpg";
+    const existing = createContact({ name: "Jane Existing" });
+    createIdentity({ contactId: existing.id, platform: "linkedin", platformUserId: "jane-doe", isActive: 1, isPrimary: 1 });
+    createIdentity({ contactId: existing.id, platform: "x", platformUserId: "x-jane", avatarUrl: shown, isActive: 1 });
+    expect(getContactById(existing.id)!.resolvedAvatarUrl).toBe(shown);
+
+    await failCheck();
+    const contact = await promote();
+    expect(contact.id).toBe(existing.id);
+    expect(contact.resolvedAvatarUrl).toBe(shown);
+  });
+
+  it("isn't added to an existing contact that shows an uploaded picture", async () => {
+    const existing = createContact({ name: "Jane Existing" });
+    createIdentity({ contactId: existing.id, platform: "linkedin", platformUserId: "jane-doe", isActive: 1 });
+    const upload = createMediaAsset({ filename: "jane.png", storagePath: "jane.png", mimeType: "image/png", fileSize: 5 });
+    createMediaAttachment({ mediaAssetId: upload.id, parentType: "contact", parentId: existing.id, role: "avatar" });
+
+    await failCheck();
+    const contact = await promote();
+    expect(contact.resolvedAvatarUrl).toBe(`/api/media/${upload.id}`);
+    expect(contact.identities).toMatchObject([{ platformUserId: "jane-doe", avatarUrl: null }]);
   });
 
   it("isn't handed to the agent, whose check failed", async () => {
