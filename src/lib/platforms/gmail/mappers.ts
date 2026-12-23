@@ -14,7 +14,15 @@ function extractResourceId(resourceName: string): string {
   return resourceName.replace(/^people\//, "");
 }
 
-/** Map a Google People API person to Signals contact fields. */
+/** A blank value from Google is a missing one. */
+function given(value: string | undefined): string | undefined {
+  return value?.trim() ? value : undefined;
+}
+
+/**
+ * Map a Google People API person to Signals contact fields. A value that Google doesn't have is
+ * undefined, never null: on a known contact, null would clear what Signals has.
+ */
 export function mapGooglePersonToContact(
   person: GooglePerson,
 ): Omit<NewContact, "id"> & ContactWriteExtras {
@@ -31,21 +39,21 @@ export function mapGooglePersonToContact(
 
   const firstName = primaryName?.givenName ?? "";
   const lastName = primaryName?.familyName ?? "";
-  const name = primaryName?.displayName ?? `${firstName} ${lastName}`.trim();
+  const name = given(primaryName?.displayName) ?? `${firstName} ${lastName}`.trim();
 
   return {
     name: name || "Unknown",
-    firstName: firstName || null,
-    lastName: lastName || null,
-    email: primaryEmail?.value ?? null,
-    phone: primaryPhone?.value ?? null,
-    company: firstOrg?.name ?? null,
-    title: firstOrg?.title ?? null,
-    location: firstAddress?.formattedValue ?? null,
-    bio: firstBio?.value ?? null,
-    photoUrl: photo?.url ?? null,
-    avatarUrl: photo?.url ?? null,
-    website: firstUrl?.value ?? null,
+    firstName: given(firstName),
+    lastName: given(lastName),
+    email: given(primaryEmail?.value),
+    phone: given(primaryPhone?.value),
+    company: given(firstOrg?.name),
+    title: given(firstOrg?.title),
+    location: given(firstAddress?.formattedValue),
+    bio: given(firstBio?.value),
+    photoUrl: given(photo?.url),
+    avatarUrl: given(photo?.url),
+    website: given(firstUrl?.value),
   };
 }
 

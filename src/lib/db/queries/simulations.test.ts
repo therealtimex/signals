@@ -33,16 +33,19 @@ import {
   assembleAgentGrounding,
 } from "@/lib/db/queries/simulations";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import {
   SimulationAgentOwnershipError,
   SimulationRunStateError,
   SimulationScopeError,
 } from "@/lib/db/queries/simulation-errors";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { SimulationValidationError } from "@/lib/db/simulation-validation";
 import { pruneSimulationTranscripts } from "@/lib/db/simulation-transcript-retention";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
 import { resetCoreTables } from "@/test/db";
+import { assertNoAddress, importTakeoutContact } from "@/test/takeout-contact";
 
 /** Matches SQLite `TEXT` default BINARY collation for ASCII nanoid IDs. */
 function compareBinaryDesc(a: string, b: string): number {
@@ -270,6 +273,44 @@ describe("simulation runs (slice 3.1)", () => {
       includeAgents: true,
     });
     assertNoPrivacySentinels(listed);
+  });
+
+  it("never passes an imported contact's email address to a run, from its handle or its name", async () => {
+    const named = importTakeoutContact("robin@example.com", "Robin Sample");
+    const unnamed = importTakeoutContact("kim@example.com");
+    expect(unnamed.name).toBe("kim@example.com");
+    db.update(contactIdentities).set({ displayName: "kim@example.com" }).where(eq(contactIdentities.contactId, unnamed.id)).run();
+    const { variant } = seedSharedLaunchWithVariant();
+
+    const created = await invokeAgentTool("create_simulation_run", {
+      variantId: variant.id,
+      populationSpec: { contactIds: [named.id, unnamed.id] },
+    });
+    const listed = await invokeAgentTool("query_simulations", { variantId: variant.id, includeAgents: true });
+
+    const google = { platform: "gmail", platformHandle: null, displayName: null };
+    expect(assembleAgentGrounding(named.id)).toMatchObject({ contact: { name: "Robin Sample" }, identities: [google] });
+    expect(assembleAgentGrounding(unnamed.id)).toMatchObject({ contact: { name: NAME_NOT_KNOWN }, identities: [google] });
+    for (const payload of [created, listed, db.select().from(simulationAgents).all()]) {
+      assertNoAddress(payload, "robin@example.com");
+      assertNoAddress(payload, "kim@example.com");
+    }
+  });
+
+  it("leaves a phone number out of the grounding when it is the name or a WhatsApp handle", () => {
+    const { id } = createContact({ name: "+1 555 0100 222" });
+    const account = { contactId: id, platformHandle: "15550100222", displayName: "+1 555 0100 222", isActive: 1 };
+    createIdentity({ ...account, platform: "whatsapp", platformUserId: "wa1" });
+    createIdentity({ ...account, platform: "facebook", platformUserId: "f1" });
+
+    const grounding = assembleAgentGrounding(id);
+    expect(grounding.contact).toMatchObject({ name: NAME_NOT_KNOWN });
+    expect(grounding.identities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ platform: "whatsapp", platformHandle: null, displayName: null }),
+        expect.objectContaining({ platform: "facebook", platformHandle: "15550100222", displayName: null }),
+      ]),
+    );
   });
 
   it("rolls back workflow-path run creation when agent materialization fails", () => {
