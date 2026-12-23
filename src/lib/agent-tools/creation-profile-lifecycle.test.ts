@@ -1,13 +1,18 @@
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PATCH, PUT } from "@/app/api/contacts/[id]/route";
 import { POST } from "@/app/api/contacts/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { planAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { db } from "@/lib/db/client";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
+import { assembleAgentGrounding } from "@/lib/db/queries/simulations";
 import { contactIdentities } from "@/lib/db/schema";
+import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
+import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { resetCoreTables } from "@/test/db";
 
 /**
@@ -191,5 +196,95 @@ describe("a contact created with profile values, later given an account (#561 wi
       { field: "avatarUrl", reason: "derived_field" },
     ]);
     expect(shown(id).avatarUrl).toBe(AVATAR);
+  });
+});
+
+describe("a contact created with profile values meets the background picture job (#561 with #768)", () => {
+  const ACCOUNT_PICTURE = "https://unavatar.io/x/test_person";
+  const GRAVATAR = "https://www.gravatar.com/";
+  const requests: string[] = [];
+
+  /** Runs the job for one contact. `answer` is the HTTP status for a URL; 200 serves an image. */
+  async function runJob(id: string, answer: (url: string) => number) {
+    const report = await enrichContactAvatars([id], {
+      workflowRunId: "run-test",
+      stepId: "avatar",
+      trigger: "template",
+      forcePersona: false,
+      personaStale: false,
+      env: {},
+      appendThreadMessage: async () => undefined,
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        requests.push(String(input));
+        const status = answer(String(input));
+        return new Response(status === 200 ? "image" : null, { status, headers: { "content-type": "image/png" } });
+      }) as unknown as typeof fetch,
+    });
+    return report.outcomes[0];
+  }
+
+  beforeEach(() => {
+    resetCoreTables();
+    requests.length = 0;
+  });
+
+  it("leaves it out without an account, and takes it up once it has one", async () => {
+    const id = await create({ ...CREATED, avatarUrl: AVATAR });
+    expect(planAvatarCacheSweep().contactIds).toEqual([]);
+    await addAccount(id, { platformHandle: "test_person" });
+    expect(planAvatarCacheSweep().contactIds).toEqual([id]);
+  });
+
+  it.each([
+    ["finds no picture", () => 404, { status: "skipped", reason: "no_source" }],
+    ["is refused", () => 429, { status: "failed" }],
+    ["finds only a Gravatar", (url: string) => (url.startsWith(GRAVATAR) ? 200 : 404), { status: "verified" }],
+  ])("keeps showing the created picture when the job %s", async (_case, answer, outcome) => {
+    const id = await create({ ...CREATED, avatarUrl: AVATAR });
+    await addAccount(id, { platformHandle: "test_person" });
+    expect(await runJob(id, answer)).toMatchObject(outcome);
+    expect(shown(id)).toMatchObject({ ...CREATED, resolvedAvatarUrl: AVATAR });
+    expect(kept(id)).toEqual({ ...CREATED, avatarUrl: AVATAR });
+    expect(requests).toContain(ACCOUNT_PICTURE);
+    expect(requests).not.toContain(AVATAR);
+  });
+
+  it("shows the account's picture once the job has stored it, and never asks for the created one", async () => {
+    const id = await create({ ...CREATED, avatarUrl: AVATAR });
+    await addAccount(id, { platformHandle: "test_person" });
+    expect(await runJob(id, (url) => (url === ACCOUNT_PICTURE ? 200 : 404))).toMatchObject({ status: "updated" });
+    expect(shown(id).resolvedAvatarUrl).toMatch(/^\/api\/media\//);
+    expect(kept(id)).toEqual({ ...CREATED, avatarUrl: AVATAR });
+    expect(requests).toEqual([ACCOUNT_PICTURE]);
+  });
+});
+
+describe("a contact created with profile values elsewhere in Signals", () => {
+  beforeEach(() => resetCoreTables());
+
+  it("keeps them when a Google Takeout import finds the contact (#561 with #762)", async () => {
+    const id = await create({ ...CREATED, avatarUrl: AVATAR });
+    const result = importTakeoutContacts([{
+      resourceId: "people/c1", firstName: "Test", lastName: "Person", displayName: "Test Person",
+      email: "t@example.test", phone: null, company: null, title: null,
+      location: "Import City", notes: "Import note",
+    }]);
+    expect(result).toMatchObject({ updated: 1, errors: [] });
+    expect(shown(id).identities).toMatchObject([{ platform: "gmail" }]);
+    expect(shown(id)).toMatchObject({ ...CREATED, resolvedAvatarUrl: AVATAR });
+    expect(kept(id)).toEqual({ ...CREATED, avatarUrl: AVATAR });
+  });
+
+  it("sends only an account's values to a persona or a Wind Tunnel run (#561 with #763)", async () => {
+    const id = await create(CREATED);
+    await addAccount(id, { location: "Account City" });
+    expect(shown(id)).toMatchObject({ ...CREATED, location: "Account City" });
+
+    const evidence = assemblePersonaEvidence(id).evidence;
+    expect(evidence.contact).toMatchObject({ location: "Account City", bio: null });
+    for (const sent of [evidence, assembleAgentGrounding(id)]) {
+      expect(JSON.stringify(sent)).toContain("Account City");
+      expect(JSON.stringify(sent)).not.toMatch(/Created (headline|City|bio)|created\.example/);
+    }
   });
 });
