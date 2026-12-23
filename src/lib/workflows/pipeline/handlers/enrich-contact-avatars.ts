@@ -12,6 +12,7 @@ import { updateIdentity } from "@/lib/db/queries/identities";
 import type { ContactIdentity } from "@/lib/db/types";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
 import { cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
+import { isAwaitingXProfile } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import type {
   PipelineContactOutcome,
   PipelineStepContext,
@@ -390,7 +391,15 @@ async function enrichOneContact(
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
   }
 
-  patchAvatarEnrichMetadata(contactId, { exhaustedAt: nowUnix() });
+  // X has not said yet who this is, so nobody knows whether there is a picture (#183). The contact
+  // waits out the same cooldown as after a refusing picture source, then a run asks X again.
+  const now = nowUnix();
+  if (identities.some((identity) => isAwaitingXProfile(identity, now))) {
+    patchAvatarEnrichMetadata(contactId, { throttledAt: now, exhaustedAt: undefined });
+    return { contactId, status: "skipped", reason: "x_profile_pending" };
+  }
+
+  patchAvatarEnrichMetadata(contactId, { exhaustedAt: now });
   return { contactId, status: "skipped", reason: "no_source" };
 }
 
