@@ -1,3 +1,6 @@
+import type { SyncResult } from "@/lib/platforms/adapter";
+import { sharedAddressNotes } from "@/lib/platforms/gmail/shared-address-notes";
+
 /** X enrich cards show RTX migration steps even when Signals X OAuth is disconnected. */
 export const ENRICH_ACTION_IDS = new Set(["x-enrich", "x-enrich-low"]);
 
@@ -20,16 +23,18 @@ export function importFailedEntirely(result: ImportCounts): boolean {
 }
 
 /** "Imported contacts.csv: 3 added, 0 updated, 0 skipped", with the failed rows when there are any. */
-export function importResultMessage(result: ImportCounts & { fileName: string }): string {
+export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unclear" | "addedWithKnownAddress"> & { fileName: string }): string {
   const counts = [
     `${result.added} added`,
     `${result.updated} updated`,
     `${result.skipped} skipped`,
     ...(result.failed > 0 ? [`${result.failed} failed`] : []),
   ].join(", ");
-  return importFailedEntirely(result)
+  const message = importFailedEntirely(result)
     ? `Import failed. ${result.fileName}: ${counts}`
     : `Imported ${result.fileName}: ${counts}`;
+  const notes = sharedAddressNotes(result);
+  return notes ? `${message}. ${notes}` : message;
 }
 
 /**

@@ -2,6 +2,7 @@ import type { NewContact, NewContactIdentity } from "@/lib/db/types";
 import type { ContactWriteExtras } from "@/lib/db/queries/contacts";
 import type { GooglePerson, GoogleUserInfo } from "@/lib/platforms/gmail/client";
 import type { PlatformUserProfile } from "@/lib/platforms/adapter";
+import type { CardOwner } from "@/lib/platforms/gmail/find-known-contact";
 
 /** Find the primary entry or the first entry from an array of Google person fields. */
 function findPrimary<T extends { metadata?: { primary?: boolean } }>(items?: T[]): T | undefined {
@@ -54,6 +55,19 @@ export function mapGooglePersonToContact(
     photoUrl: given(photo?.url),
     avatarUrl: given(photo?.url),
     website: given(firstUrl?.value),
+  };
+}
+
+/** What says who a Google People API person is, to find the contact it belongs to. */
+export function mapGooglePersonToOwner(person: GooglePerson): CardOwner {
+  const { name, firstName, lastName } = mapGooglePersonToContact(person);
+  const values = (items?: { value?: string }[]) => (items ?? []).flatMap((item) => given(item.value) ?? []);
+  return {
+    id: extractResourceId(person.resourceName),
+    idIsAddress: false,
+    name: { name, firstName, lastName },
+    emails: values(person.emailAddresses),
+    phones: values(person.phoneNumbers),
   };
 }
 

@@ -9,6 +9,8 @@ export interface TakeoutContactRow {
   lastName: string;
   displayName: string;
   email: string | null;
+  /** Every email address of the card, to find its contact by. Only `email` is stored. */
+  emails?: string[];
   phone: string | null;
   company: string | null;
   title: string | null;
@@ -128,6 +130,11 @@ function phoneNumbers(values: string[]): Map<string, string> {
   return numbers;
 }
 
+/** Email addresses without blanks and repetitions. */
+function addresses(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean))];
+}
+
 /**
  * What a card is recognized by when it is imported again: its own id, else its email address, else
  * its content, which is the full name and the phone numbers, or everything on the card when it has
@@ -184,6 +191,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       props.get("EMAIL")?.find(Boolean)?.toLowerCase() ??
       props.get("ITEM1.EMAIL")?.find(Boolean)?.toLowerCase() ??
       null;
+    const emails = [...props].flatMap(([key, values]) => (/^(ITEM\d+\.)?EMAIL$/.test(key) ? values : []));
     // A number with a label of its own is written as "item1.TEL". The plain ones come first.
     const phones = phoneNumbers([
       ...(props.get("TEL") ?? []),
@@ -216,6 +224,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
+      emails: email ? addresses([email, ...emails]) : [],
       phone: [...phones.values()][0] ?? null,
       company: company || null,
       title: title || null,
@@ -244,10 +253,12 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
   const headerFields = records[0]!;
   const colMap = new Map<string, number>();
   const phoneColumns: number[] = [];
+  const emailColumns: number[] = [];
   for (let i = 0; i < headerFields.length; i++) {
     const name = headerFields[i].trim().toLowerCase();
     colMap.set(name, i);
     if (/^phone( \d+ - value)?$/.test(name)) phoneColumns.push(i);
+    if (/^e-mail \d+ - value$/.test(name)) emailColumns.push(i);
   }
 
   const pick = (...names: string[]) => {
@@ -307,6 +318,7 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
+      emails: email ? addresses([email, ...emailColumns.map((idx) => fields[idx] ?? "")]) : [],
       phone: [...phones.values()][0] ?? null,
       company: getOrg(fields) || null,
       title: getTitle(fields) || null,

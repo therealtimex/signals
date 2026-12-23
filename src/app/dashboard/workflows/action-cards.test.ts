@@ -19,6 +19,7 @@ import { POST as xImport } from "@/app/api/platforms/x/import/route";
 import { POST as xPreview } from "@/app/api/platforms/x/import/preview/route";
 import WorkflowsPage from "@/app/dashboard/workflows/page";
 import { sqlite } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
 import { getPlatformImportStats } from "@/lib/workflows/import-stats";
 import { resetCoreTables } from "@/test/db";
 
@@ -430,6 +431,18 @@ describe("file imports on the Automation page", () => {
       return new File([new Uint8Array(bytes)], "archive.zip");
     };
     const profileHint = () => container.textContent?.match(/(\d+) X archive contacts need profile work/)?.[1];
+
+    it("gmail: names a card that fits more than one contact, and says why a contact was added", async () => {
+      const csv = (...names: string[]) =>
+        new File([["First Name,Last Name,E-mail 1 - Value", ...names.map((name) => `${name},Sample,home@example.com`)].join("\n")], "contacts.csv");
+      for (let i = 0; i < 2; i++) createContact({ name: "Ann Sample", email: "home@example.com" });
+      await chooseFile("Import Google Contacts (Takeout)", csv("Ann", "Ben"));
+      await runImport();
+      expect(toast()?.textContent).toContain(
+        "Imported contacts.csv: 1 added, 0 updated, 1 skipped. Skipped because more than one contact fits: Ann Sample. " +
+          "Added although another contact has the same email address: 1."
+      );
+    });
 
     it("x: asks for profile work only for contacts that were saved", async () => {
       // All contacts fail, the tweet is saved.

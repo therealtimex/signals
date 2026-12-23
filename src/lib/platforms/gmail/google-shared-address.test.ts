@@ -1,0 +1,520 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { listContactChannels } from "@/lib/db/queries/contact-channels";
+import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
+import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
+import { contactChannels } from "@/lib/db/schema";
+import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
+import { contactState, googleWays, namesAndCompanies, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
+
+const google = vi.hoisted(() => ({ people: [] as unknown[] }));
+vi.mock("@/lib/platforms/gmail/client", () => ({
+  getGoogleContacts: vi.fn(async () => ({ connections: google.people })),
+}));
+
+const HOME = "home@example.com";
+const card = (given: string, extra: Partial<GoogleCard> = {}): GoogleCard => ({
+  shown: `${given} Hill`,
+  given,
+  family: "Hill",
+  emails: [HOME],
+  company: "Newco",
+  id: given.toLowerCase(),
+  ...extra,
+});
+const ALICE = card("Alice");
+const BOB = card("Bob");
+const CARL = card("Carl");
+
+function contact(name: string, company: string, email = HOME): string {
+  const [firstName, ...rest] = name.split(" ");
+  return createContact({ name, firstName, lastName: rest.join(" "), email, company }).id;
+}
+
+/** Alice and Bob; the one added first has the older address, so that the other one is found first. */
+function couple(first: "Alice" | "Bob"): { alice: string; bob: string } {
+  const added: Record<string, string> = {};
+  for (const name of first === "Alice" ? ["Alice", "Bob"] : ["Bob", "Alice"]) {
+    added[name] = contact(`${name} Hill`, name === "Alice" ? "Acme" : "Globex");
+  }
+  db.update(contactChannels).set({ createdAt: 1000 }).where(eq(contactChannels.contactId, added[first]!)).run();
+  return { alice: added.Alice!, bob: added.Bob! };
+}
+
+const count = () => listContacts({ pageSize: 200 }).total;
+
+beforeEach(resetGoogleTables);
+
+describe.each(googleWays(google))("$way: people who share an email address", ({ way, bring, hasOwnId }) => {
+  describe.each(["Alice", "Bob"] as const)("%s was added first", (first) => {
+    it.each([
+      ["Bob", BOB],
+      ["Alice", ALICE],
+    ] as const)("%s's card changes only that contact, also when it comes again", async (who, theCard) => {
+      const { alice, bob } = couple(first);
+      const [own, other] = who === "Alice" ? [alice, bob] : [bob, alice];
+      const before = contactState(other);
+      for (let round = 1; round <= 3; round++) {
+        expect(await bring(theCard)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+        expect(contactState(other), `round ${round}`).toEqual(before);
+        expect(contactState(own)).toMatchObject({ name: `${who} Hill`, company: "Newco" });
+        expect(count()).toBe(2);
+      }
+    });
+
+    it("a third person's card changes neither and is added once", async () => {
+      const { alice, bob } = couple(first);
+      const before = [alice, bob].map(contactState);
+      expect(await bring(CARL)).toEqual({ added: 1, updated: 0, skipped: 0, errors: [], addedWithKnownAddress: 1 });
+      expect(await bring(CARL)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect([alice, bob].map(contactState)).toEqual(before);
+      expect(namesAndCompanies()).toEqual(["Alice Hill, Acme", "Bob Hill, Globex", "Carl Hill, Newco"]);
+    });
+
+    it("a card without a name is skipped, and the result names it", async () => {
+      const { alice, bob } = couple(first);
+      const before = [alice, bob].map(contactState);
+      const nameless: GoogleCard = { emails: [HOME], company: "Newco", id: "x" };
+      for (let round = 1; round <= 2; round++) {
+        expect(await bring(nameless)).toEqual({ added: 0, updated: 0, skipped: 1, errors: [], unclear: [HOME] });
+        expect([alice, bob].map(contactState)).toEqual(before);
+      }
+      expect(count()).toBe(2);
+    });
+  });
+
+  it.each([
+    ["Alice first", [ALICE, BOB]],
+    ["Bob first", [BOB, ALICE]],
+  ] as const)("the cards of both in one file make two contacts: %s", async (_order, cards) => {
+    const both = [...cards.map((c) => ({ ...c, company: `${c.given} Ltd` }))];
+    expect(await bring(...both)).toEqual({ added: 2, updated: 0, skipped: 0, errors: [], addedWithKnownAddress: 1 });
+    const people = ["Alice Hill, Alice Ltd", "Bob Hill, Bob Ltd"];
+    expect(namesAndCompanies()).toEqual(people);
+    const identities = () => listContacts({}).data.map((c) => [c.name, listIdentitiesByContact(c.id).map((i) => [i.id, i.platformUserId])]).sort();
+    const remembered = identities();
+    // Again, turned round, and each card alone.
+    for (const again of [both, [...both].reverse(), [both[0]!], [both[1]!]]) {
+      expect(await bring(...again)).toEqual({ added: 0, updated: again.length, skipped: 0, errors: [] });
+      expect(namesAndCompanies()).toEqual(people);
+      expect(identities()).toEqual(remembered);
+    }
+  });
+
+  it("only Alice is in Signals: Bob's card adds Bob", async () => {
+    const alice = contact("Alice Hill", "Acme");
+    const before = contactState(alice);
+    expect(await bring(BOB)).toEqual({ added: 1, updated: 0, skipped: 0, errors: [], addedWithKnownAddress: 1 });
+    expect(await bring(BOB)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(contactState(alice)).toEqual(before);
+    expect(namesAndCompanies()).toEqual(["Alice Hill, Acme", "Bob Hill, Newco"]);
+  });
+
+  it("both cards still find their contacts when the address was taken off them in Signals", async () => {
+    await bring(ALICE, BOB);
+    for (const { id } of listContacts({}).data) updateContact(id, { email: null });
+    expect(await bring(BOB)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(await bring(ALICE)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(count()).toBe(2);
+  });
+
+  it("a card that an earlier version put on the wrong contact leaves it after the name was corrected", async () => {
+    const { alice, bob } = couple("Alice");
+    // What 0.2.43 stored for Bob's card: Alice's contact with Bob's account, name and company.
+    const platformUserId = way === "contact sync" ? "bob" : way === "vCard with ids" ? "takeout:bob" : `takeout:${HOME}`;
+    createIdentity({ contactId: alice, platform: "gmail", platformUserId, platformHandle: HOME, platformData: "{}" });
+    updateContact(alice, { firstName: "Alice", lastName: "Hill", company: "Acme" });
+    const before = contactState(alice);
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(BOB)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(contactState(alice)).toEqual(before);
+      expect(contactState(bob)).toMatchObject({ name: "Bob Hill", company: "Newco" });
+    }
+    if (hasOwnId) expect(listIdentitiesByContact(bob).map((i) => i.platformUserId)).toEqual([platformUserId]);
+    expect(await bring({ ...ALICE, company: "Initech" })).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(alice)).toMatchObject({ name: "Alice Hill", company: "Initech" });
+    expect(count()).toBe(2);
+  });
+
+  it("the same when the correction changed only the full name", async () => {
+    const { id: alice } = createContact({ name: "Bob Hill", firstName: "Bob", lastName: "Hill", email: HOME, company: "Acme" });
+    await bring({ ...BOB, company: "Acme" });
+    updateContact(alice, { name: "Alice Hill" });
+    const before = contactState(alice);
+    expect(await bring(BOB)).toMatchObject({ added: 1, updated: 0 });
+    expect(contactState(alice)).toEqual(before);
+  });
+
+  it("a card with an address of each: only the contact with the card's name is updated", async () => {
+    const alice = contact("Alice Hill", "Acme", "alice@example.com");
+    const bob = contact("Bob Hill", "Globex", "bob@example.com");
+    const before = [alice, bob].map(contactState);
+    for (const emails of [["alice@example.com", "bob@example.com"], ["bob@example.com", "alice@example.com"]]) {
+      expect(await bring({ ...CARL, emails })).toMatchObject({ skipped: 0, errors: [] });
+      expect([alice, bob].map(contactState)).toEqual(before);
+    }
+    expect(count()).toBe(3);
+
+    expect(await bring({ ...BOB, emails: ["alice@example.com", "bob@example.com"] })).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(alice)).toEqual(before[0]);
+    expect(contactState(bob)).toMatchObject({ name: "Bob Hill", company: "Newco" });
+    expect(listContactChannels(bob).map((c) => c.value)).toContain("bob@example.com");
+  });
+
+  it("a card without a name and with an address of each changes nobody", async () => {
+    const ids = [contact("Alice Hill", "Acme", "alice@example.com"), contact("Bob Hill", "Globex", "bob@example.com")];
+    const before = ids.map(contactState);
+    const emails = ["alice@example.com", "bob@example.com"];
+    expect(await bring({ emails, company: "Newco", id: "x" })).toMatchObject({ added: 0, updated: 0, skipped: 1 });
+    expect(ids.map(contactState)).toEqual(before);
+  });
+
+  it("one contact with the address and the name is updated as before", async () => {
+    const alice = contact("Alice Hill", "Acme");
+    expect(await bring(ALICE)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(contactState(alice)).toMatchObject({ name: "Alice Hill", company: "Newco" });
+  });
+
+  it("an extra contact that was merged stays merged", async () => {
+    const robert = contact("Robert Hill", "Globex");
+    expect(await bring(BOB)).toMatchObject({ added: 1 });
+    const extra = listContacts({}).data.find((c) => c.id !== robert)!.id;
+    mergeContacts({ primaryContactId: robert, secondaryContactIds: [extra] });
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(BOB)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(count()).toBe(1);
+    }
+  });
+
+  it.each([
+    ["Bob Hill", "Robert Hill"],
+    ["Robert Hill", "Bob Hill"],
+    ["Alice Hill", "Alice King"],
+    ["Bob Hill Jr.", "Bob Hill"],
+  ])("two cards of one person, %s and %s, stay one contact after the merge", async (...names) => {
+    const cards = names.map((shown) => {
+      const [given, family] = shown.split(" ");
+      return card(given!, { shown, family, id: shown });
+    });
+    for (const survivor of [0, 1]) {
+      resetGoogleTables();
+      await bring(...cards);
+      // Alice King fits Alice Hill, but Google has a card for each.
+      expect(count()).toBe(2);
+      const ids = names.map((name) => listContacts({}).data.find((c) => c.name === name)!.id);
+      mergeContacts({ primaryContactId: ids[survivor]!, secondaryContactIds: [ids[1 - survivor]!] });
+      for (const again of [cards, [...cards].reverse(), [cards[0]!], [cards[1]!], cards, cards]) {
+        expect(await bring(...again)).toEqual({ added: 0, updated: again.length, skipped: 0, errors: [] });
+        expect(count()).toBe(1);
+      }
+    }
+  });
+
+  it("father and son in one file are two contacts, and stay two", async () => {
+    const father = card("Bob", { company: "Acme", id: "father" });
+    const son = card("Bob", { shown: "Bob Hill Jr.", company: "Globex", id: "son" });
+    expect(await bring(father, son)).toMatchObject({ added: 2, updated: 0 });
+    for (const cards of [[father, son], [son, father], [son], [father]]) {
+      expect(await bring(...cards)).toMatchObject({ added: 0, updated: cards.length, skipped: 0 });
+      expect(namesAndCompanies()).toEqual(["Bob Hill Jr., Globex", "Bob Hill, Acme"]);
+    }
+  });
+
+  it.each([
+    ["Phùng Văn Đức", { shown: "Phùng Văn Dũng", given: "Phùng Văn", family: "Dũng" }],
+    ["Vương Đức", { shown: "Vương Dũng", given: "Vương", family: "Dũng" }],
+  ])("%s stays when Google took the family name of a brother for the first name", async (name, names) => {
+    const { id } = createContact({ name, email: HOME, company: "Acme" });
+    const before = contactState(id);
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring({ ...names, emails: [HOME], company: "Newco", id: "brother" })).toMatchObject(result);
+      expect(contactState(id)).toEqual(before);
+      expect(namesAndCompanies()).toHaveLength(2);
+    }
+  });
+
+  it("the only contact with exactly the card's name wins", async () => {
+    const ids = [contact("Bob Hill", "Globex"), contact("Bob Hill Jr.", "Acme"), contact("Bob J. Hill", "Initech")];
+    const before = ids.map(contactState);
+    expect(await bring(BOB)).toMatchObject({ added: 0, updated: 1, skipped: 0 });
+    expect(contactState(ids[0]!)).toMatchObject({ name: "Bob Hill", company: "Newco" });
+    expect(ids.slice(1).map(contactState)).toEqual(before.slice(1));
+  });
+
+  it("two contacts with the card's name: neither changes, and the result names the card", async () => {
+    const ids = [contact("Bob Hill", "Globex"), contact("Bob Hill", "Acme")];
+    const before = ids.map(contactState);
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(BOB)).toEqual({ added: 0, updated: 0, skipped: 1, errors: [], unclear: ["Bob Hill"] });
+      expect(ids.map(contactState)).toEqual(before);
+    }
+  });
+
+  it.each([
+    ["in the first name", { given: "Bob A", family: "Hill" }],
+    ["only in the shown name", { given: "Bob", family: "Hill" }],
+    ["without a first and last name", { given: undefined, family: undefined }],
+    ["in the last name", { given: "Bob", family: "A Hill" }],
+  ])("Bob A Hill never goes to Alice Hill, with the initial %s", async (_where, names) => {
+    const alice = contact("Alice Hill", "Acme");
+    const before = contactState(alice);
+    const bob = card("Bob", { shown: "Bob A Hill", ...names });
+    expect(await bring(bob)).toEqual({ added: 1, updated: 0, skipped: 0, errors: [], addedWithKnownAddress: 1 });
+    expect(await bring(bob)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(contactState(alice)).toEqual(before);
+    expect(namesAndCompanies()).toEqual(["Alice Hill, Acme", "Bob A Hill, Newco"]);
+
+    // The other way round: Bob A Hill is there, and Alice's card comes.
+    resetGoogleTables();
+    const { id } = createContact({ name: "Bob A Hill", firstName: names.given, lastName: names.family, email: HOME, company: "Acme" });
+    const bobBefore = contactState(id);
+    expect(await bring(ALICE)).toMatchObject({ added: 1, updated: 0 });
+    expect(await bring(ALICE)).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(id)).toEqual(bobBefore);
+  });
+
+  it.each([
+    ["an initial", "J Hill", ["Jane Hill", "John Paul Hill"]],
+    ["an initial that is nearer to one of them", "J Hill", ["Jane Hill", "John Hill"]],
+    ["a middle initial", "Mary A. Lee", ["Mary Ann Lee", "Mary Alice Lee"]],
+    ["another spelling", "Jon Hill", ["John Hill", "Jon Paul Hill"]],
+    ["accents that both lack", "Nguyễn Đức", ["Nguyen Duc", "NGUYEN DUC"]],
+    ["no suffix", "Bob Hill", ["Bob Hill Jr.", "Bob Hill Sr."]],
+  ])("several fit, and %s doesn't decide between them", async (_what, shown, names) => {
+    for (const order of [names, [...names].reverse()]) {
+      resetGoogleTables();
+      const ids = order.map((name, i) => contact(name, `Company ${i}`));
+      const before = ids.map(contactState);
+      const [given, ...family] = shown.split(" ");
+      for (let round = 1; round <= 2; round++) {
+        expect(await bring(card(given!, { shown, family: family.join(" ") }))).toEqual({ added: 0, updated: 0, skipped: 1, errors: [], unclear: [shown] });
+        expect(ids.map(contactState)).toEqual(before);
+        expect(count()).toBe(2);
+      }
+    }
+  });
+
+  it.each([
+    ["the accents", "Nguyễn Đức", "Nguyễn Đức", "Nguyen Duc"],
+    ["missing accents, next to a middle name", "Nguyen Duc", "Nguyễn Đức", "Nguyễn Văn Đức"],
+    ["the letter case", "Bob Hill", "Bob Hill", "BOB HILL"],
+    ["the order", "Hill Bob", "Bob Hill", "Bob J. Hill"],
+    ["the suffix", "Bob Hill Jr.", "Bob Hill Jr.", "Bob Hill"],
+    ["the initial itself", "J. Hill", "J. Hill", "Jane Hill"],
+  ])("several fit, and only one has the card's name: %s", async (_what, shown, mine, other) => {
+    for (const order of [[mine, other], [other, mine]]) {
+      resetGoogleTables();
+      const ids = order.map((name) => contact(name, "Acme"));
+      const mineId = ids[order.indexOf(mine)]!;
+      const otherId = ids[order.indexOf(other)]!;
+      const before = contactState(otherId);
+      for (let round = 1; round <= 2; round++) {
+        expect(await bring({ shown, emails: [HOME], company: "Newco", id: "x" })).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+        expect(contactState(otherId)).toEqual(before);
+        expect(contactState(mineId)).toMatchObject({ company: "Newco" });
+      }
+    }
+  });
+
+  it("several fit, and one of them belongs to another card: the one that is left over isn't taken for it", async () => {
+    const jane = contact("Jane Hill", "Acme");
+    const john = contact("John Paul Hill", "Globex");
+    const before = contactState(john);
+    const cards = [card("Jane"), card("J")];
+    for (const again of [cards, [...cards].reverse(), cards]) {
+      expect(await bring(...again)).toEqual({ added: 0, updated: 1, skipped: 1, errors: [], unclear: ["J Hill"] });
+      expect(contactState(jane)).toMatchObject({ name: "Jane Hill", company: "Newco" });
+      expect(contactState(john)).toEqual(before);
+    }
+  });
+
+  it.each([
+    ["Bob Hill Jr.", "Bob Hill Sr."],
+    ["Bob Hill Sr.", "Bob Hill Jr."],
+    ["Bob Hill Jr.", "Bob Hill"],
+    ["Bob Hill", "Bob Hill Jr."],
+  ])("the cards of %s and %s never go to one contact, also when Bob Hill was there before", async (...names) => {
+    const bob = contact("Bob Hill", "Acme");
+    const before = contactState(bob);
+    const cards = names.map((shown) => card("Bob", { shown, company: `${shown} Ltd`, id: shown }));
+    // Without a card of its own name the contact can be either of them, so it stays as it is.
+    const isTaken = names.includes("Bob Hill");
+    const added = isTaken ? 1 : 2;
+    expect(await bring(...cards)).toMatchObject({ added, updated: 2 - added, skipped: 0, errors: [], addedWithKnownAddress: added });
+    if (!isTaken) expect(contactState(bob)).toEqual(before);
+    const companies = () => listContacts({}).data.map((c) => c.company).sort();
+    const expected = [...names.map((name) => `${name} Ltd`), ...(isTaken ? [] : ["Acme"])].sort();
+    for (const again of [cards, [...cards].reverse(), [cards[1]!], [cards[0]!]]) {
+      expect(companies()).toEqual(expected);
+      expect(await bring(...again)).toEqual({ added: 0, updated: again.length, skipped: 0, errors: [] });
+    }
+    expect(companies()).toEqual(expected);
+  });
+
+  it("a contact without a real name takes the first person's card, and the second person is added", async () => {
+    const { id } = createContact({ name: HOME, email: HOME });
+    expect(await bring({ shown: "Alice Hill", emails: [HOME], id: "alice" })).toMatchObject({ added: 0, updated: 1 });
+    expect(getContactById(id)).toMatchObject({ name: "Alice Hill" });
+    expect(await bring({ shown: "Bob Hill", emails: [HOME], id: "bob" })).toMatchObject({ added: 1, updated: 0 });
+    expect(namesAndCompanies()).toEqual(["Alice Hill, null", "Bob Hill, null"]);
+  });
+
+  it.runIf(hasOwnId)("a person renamed in Google stays one contact", async () => {
+    await bring(ALICE);
+    const renamed = { ...ALICE, shown: "Augusta King", given: "Augusta", family: "King" };
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(renamed)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(namesAndCompanies()).toEqual(["Augusta King, Newco"]);
+    }
+  });
+});
+
+/** Two people with one address, in every way to write the two contacts and the card. */
+describe.each(googleWays(google))("$way: generated pairs", ({ bring }) => {
+  const PAIRS = [
+    { mine: ["Alice", "", "Hill"], other: ["Bob", "", "Hill"], familyFirst: false },
+    { mine: ["Đức", "Văn", "Nguyễn"], other: ["Dũng", "Văn", "Nguyễn"], familyFirst: true },
+    { mine: ["伟", "", "王"], other: ["芳", "", "王"], familyFirst: true },
+  ];
+  const full = ([given, middle, family]: string[], familyFirst: boolean) =>
+    (familyFirst ? [family, middle, given] : [given, middle, family]).filter(Boolean).join(" ");
+  const STORED = {
+    "typed as one name": (name: string[], familyFirst: boolean) => ({ name: full(name, familyFirst) }),
+    "entered separately": (name: string[], familyFirst: boolean) => ({ name: full(name, familyFirst), firstName: name[0], lastName: name[2] }),
+    "without a middle name": (name: string[]) => ({ name: `${name[0]} ${name[2]}`, firstName: name[0], lastName: name[2] }),
+  };
+  const CARDS: Record<string, (name: string[], familyFirst: boolean) => GoogleCard> = {
+    "full name": (name, familyFirst) => ({ shown: full(name, familyFirst), given: name[0], family: name[2] }),
+    "no shown name": (name) => ({ given: name[0], family: name[2] }),
+    "only a first name": (name) => ({ shown: name[0], given: name[0] }),
+    "split at the last space": (name, familyFirst) => {
+      const words = full(name, familyFirst).split(" ");
+      return { shown: words.join(" "), given: words.slice(0, -1).join(" "), family: words.at(-1) };
+    },
+  };
+
+  it.each(Object.keys(STORED).flatMap((stored) => Object.keys(CARDS).map((form) => [stored, form] as const)))(
+    "contacts %s, card with %s",
+    async (stored, form) => {
+      const store = STORED[stored as keyof typeof STORED];
+      for (const { mine, other, familyFirst } of PAIRS) for (const mineFirst of [true, false]) {
+        resetGoogleTables();
+        const label = `${mine[0]}, added ${mineFirst ? "first" : "last"}`;
+        const add = (name: string[], company: string) => createContact({ ...store(name, familyFirst), email: HOME, company }).id;
+        const ids = mineFirst ? [add(mine, "Acme"), add(other, "Globex")] : [add(other, "Globex"), add(mine, "Acme")];
+        const [mineId, otherId] = mineFirst ? ids : [...ids].reverse();
+        const before = contactState(otherId!);
+        for (let round = 1; round <= 2; round++) {
+          const result = await bring({ ...CARDS[form]!(mine, familyFirst), emails: [HOME], company: "Newco", id: "mine" });
+          expect(result, label).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+          expect(contactState(otherId!), label).toEqual(before);
+          expect(getContactById(mineId!)!.company, label).toBe("Newco");
+        }
+        expect(count(), label).toBe(2);
+      }
+    },
+  );
+});
+
+describe.each(googleWays(google))("$way: cards of several people that fit one contact", ({ bring, hasOwnId }) => {
+  it.each([
+    ["J. Hill", ["Jane Hill", "John Hill"]],
+    ["Bob Hill", ["Bob A. Hill", "Bob C. Hill"]],
+    ["Mary Lee", ["Mary Ann Lee", "Mary Beth Lee", "Mary Lee Jr."]],
+    ["Nguyen Duc", ["Nguyễn Đức", "Nguyễn Văn Đức"]],
+  ])("%s stays as it is, and %j get contacts of their own, in any order", async (name, people) => {
+    for (const order of [people, [...people].reverse()]) {
+      resetGoogleTables();
+      const id = contact(name, "Acme");
+      const before = contactState(id);
+      const cards = order.map((shown) => ({ shown, emails: [HOME], company: `${shown} Ltd`, id: shown }));
+      expect(await bring(...cards)).toMatchObject({ added: people.length, updated: 0, skipped: 0, errors: [] });
+      for (const again of [cards, [...cards].reverse()]) {
+        expect(await bring(...again)).toEqual({ added: 0, updated: people.length, skipped: 0, errors: [] });
+        expect(contactState(id)).toEqual(before);
+        expect(namesAndCompanies()).toEqual([`${name}, Acme`, ...people.map((shown) => `${shown}, ${shown} Ltd`)].sort());
+      }
+    }
+  });
+
+  it("two cards with the same name still go to one contact", async () => {
+    contact("J. Hill", "Acme");
+    const cards = ["one", "two"].map((id) => ({ shown: "Jane Hill", emails: [HOME], company: "Newco", id }));
+    expect(await bring(...cards)).toMatchObject({ added: 0, updated: 2, errors: [] });
+    expect(namesAndCompanies()).toEqual(["J. Hill, Newco"]);
+  });
+
+  it.runIf(hasOwnId)("a contact that one of the cards was put on before stays with that card", async () => {
+    const [jane, john] = ["Jane Hill", "John Hill"].map((shown) => ({ shown, emails: [HOME], company: `${shown} Ltd`, id: shown }));
+    for (const order of [[jane!, john!], [john!, jane!]]) {
+      resetGoogleTables();
+      const id = contact("J. Hill", "Acme");
+      await bring(jane!);
+      updateContact(id, { name: "J. Hill" });
+      expect(await bring(...order)).toMatchObject({ added: 1, updated: 1, errors: [] });
+      expect(getContactById(id)!.company).toBe("Jane Hill Ltd");
+      expect(count()).toBe(2);
+    }
+  });
+});
+
+type Name = [shown: string, given?: string, family?: string];
+
+describe.each(googleWays(google))("$way: names of which it isn't clear what is the first name", ({ bring }) => {
+  const send = ([shown, given, family]: Name): GoogleCard => ({ shown, given, family, emails: [HOME], company: "Newco", id: shown });
+
+  it.each<[Name]>([
+    [["Nguyễn Văn A."]],
+    [["Nguyễn Văn A.", "Nguyễn Văn", "A."]],
+    [["Trần Thị B"]],
+    [["Trần Thị B", "Trần Thị", "B"]],
+    [["Trần Thị B", "Trần", "Thị B"]],
+    [["Nguyễn Hà T."]],
+    [["Nguyễn H. T."]],
+    [["Le Minh T."]],
+    [["Le Minh T.", "Le Minh", "T."]],
+    [["John Brian Nguyen", "John Brian", "Nguyen"]],
+  ])("the card %j finds the contact it made itself", async (name) => {
+    expect(await bring(send(name))).toMatchObject({ added: 1 });
+    for (let round = 1; round <= 4; round++) expect(await bring(send(name))).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(namesAndCompanies()).toEqual([`${name[0]}, Newco`]);
+  });
+
+  it.each<[Name, Name]>([
+    [["Kim Lee Hill", "Kim", "Hill"], ["Lee Hill", "Lee", "Hill"]],
+    [["Lee Kim Hill", "Lee Kim", "Hill"], ["Kim Hill", "Kim", "Hill"]],
+    [["Hill, Lee Kim", "Lee Kim", "Hill"], ["Kim Hill", "Kim", "Hill"]],
+    [["Lee Robert Hill", "Lee Robert", "Hill"], ["Robert Hill", "Robert", "Hill"]],
+    [["Kim Alice Hill", "Kim Alice", "Hill"], ["Alice Hill", "Alice", "Hill"]],
+    [["Mai Kim van Berg", "Mai Kim", "van Berg"], ["Kim van Berg", "Kim", "van Berg"]],
+    [["Nguyễn Anh", "Anh", "Nguyễn"], ["Nguyễn Anh Thu", "Anh Thu", "Nguyễn"]],
+    [["John Nguyen", "John", "Nguyen"], ["John Brian Nguyen", "John Brian", "Nguyen"]],
+  ])("%j and %j are two people, whoever was there first", async (one, other) => {
+    for (const [stored, sent] of [[one, other], [other, one]] as const) {
+      resetGoogleTables();
+      const { id } = createContact({ name: stored[0], firstName: stored[1], lastName: stored[2], email: HOME, company: "Acme" });
+      const before = contactState(id);
+      for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+        expect(await bring(send(sent))).toMatchObject(result);
+        expect(contactState(id)).toEqual(before);
+      }
+      expect(namesAndCompanies()).toEqual([`${stored[0]}, Acme`, `${sent[0]}, Newco`].sort());
+    }
+  });
+});
+
+// A sync that stops at its page limit doesn't know the rest.
+it("a card that the matcher hears of too late still never goes to the contact of another card", () => {
+  const known = contact("Bob Hill", "Acme");
+  const matcher = createCardMatcher();
+  const owner = (name: string) => ({ id: name, idIsAddress: false, name: { name }, emails: [HOME], phones: [] });
+  const son = owner("Bob Hill Jr.");
+  const father = owner("Bob Hill");
+  matcher.expect([son]);
+  expect(matcher.find(son)).toMatchObject({ kind: "known", contact: { id: known } });
+  matcher.remember(son, known, { platform: "gmail", platformData: "{}" });
+  matcher.expect([father]);
+  expect(matcher.find(father)).toEqual({ kind: "new", knownAddress: true });
+});

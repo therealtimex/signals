@@ -1,14 +1,10 @@
-import { eq, and } from "drizzle-orm";
-import { db } from "@/lib/db/client";
-import { contactIdentities } from "@/lib/db/schema";
 import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
-import { findContactByChannel } from "@/lib/db/queries/contact-channels";
 import { ensureContactChannel } from "@/lib/db/queries/contact-channel-writes";
-import { createIdentity } from "@/lib/db/queries/identities";
 import { applyLegacyCompanyTitle } from "@/lib/db/queries/contact-employment-writes";
-import { findContactByNameAndPhone } from "@/lib/platforms/gmail/find-known-contact";
+import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import type { SyncResult } from "@/lib/platforms/adapter";
+import type { CardAccount, CardMatcher, CardOwner } from "@/lib/platforms/gmail/find-known-contact";
 import type { TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
 
 function mapTakeoutRowToContact(row: TakeoutContactRow) {
@@ -27,11 +23,20 @@ function mapTakeoutRowToContact(row: TakeoutContactRow) {
   };
 }
 
-function mapTakeoutRowToIdentity(row: TakeoutContactRow, contactId: string) {
+function mapTakeoutRowToOwner(row: TakeoutContactRow): CardOwner {
   return {
-    contactId,
+    id: row.resourceId,
+    idIsAddress: !!row.email && row.resourceId === `takeout:${row.email.toLowerCase()}`,
+    name: { name: row.displayName, firstName: row.firstName, lastName: row.lastName },
+    emails: row.emails ?? (row.email ? [row.email] : []),
+    phones: row.phone ? [row.phone] : [],
+    match: row.match,
+  };
+}
+
+function mapTakeoutRowToAccount(row: TakeoutContactRow): CardAccount {
+  return {
     platform: "gmail" as const,
-    platformUserId: row.resourceId,
     platformHandle: row.email ?? row.displayName,
     platformUrl: null,
     platformData: JSON.stringify({
@@ -55,71 +60,45 @@ function keepPhoneNumbers(contactId: string, row: TakeoutContactRow): void {
 
 function processTakeoutRow(
   row: TakeoutContactRow,
+  matcher: CardMatcher,
   result: SyncResult,
   workflowRunId?: string,
 ): void {
-  const existingIdentity = db
-    .select()
-    .from(contactIdentities)
-    .where(
-      and(
-        eq(contactIdentities.platform, "gmail"),
-        eq(contactIdentities.platformUserId, row.resourceId)
-      )
-    )
-    .get();
-
+  const card = mapTakeoutRowToOwner(row);
   const contactData = mapTakeoutRowToContact(row);
-
-  if (existingIdentity) {
-    updateKnownContact(existingIdentity.contactId, contactData);
-    keepPhoneNumbers(existingIdentity.contactId, row);
-    if (row.company) {
-      applyLegacyCompanyTitle(
-        existingIdentity.contactId,
-        { company: row.company, title: row.title ?? undefined },
-        "import:gmail_takeout"
-      );
-    }
-    recalcEnrichment(existingIdentity.contactId);
-    result.updated++;
+  const found = matcher.find(card);
+  if (found.kind === "unclear") {
+    result.skipped++;
+    (result.unclear ??= []).push(row.displayName);
     return;
   }
 
-  const existingContact = row.email
-    ? findContactByChannel("email", row.email)
-    : row.match && findContactByNameAndPhone(row.match);
-  if (existingContact) {
-    updateKnownContact(existingContact.id, contactData);
-    keepPhoneNumbers(existingContact.id, row);
-    createIdentity(mapTakeoutRowToIdentity(row, existingContact.id));
-    if (row.company) {
-      applyLegacyCompanyTitle(
-        existingContact.id,
-        { company: row.company, title: row.title ?? undefined },
-        "import:gmail_takeout"
-      );
-    }
-    recalcEnrichment(existingContact.id);
-    result.updated++;
-    return;
+  let contactId: string;
+  if (found.kind === "known") {
+    contactId = found.contact.id;
+    updateKnownContact(contactId, contactData);
+  } else {
+    contactId = createContact(contactData, {
+      tag: "import:gmail_takeout",
+      workflowRunId: workflowRunId ?? null,
+    }).id;
   }
-
-  const contact = createContact(contactData, {
-    tag: "import:gmail_takeout",
-    workflowRunId: workflowRunId ?? null,
-  });
-  keepPhoneNumbers(contact.id, row);
-  createIdentity(mapTakeoutRowToIdentity(row, contact.id));
+  keepPhoneNumbers(contactId, row);
+  matcher.remember(card, contactId, mapTakeoutRowToAccount(row));
   if (row.company) {
     applyLegacyCompanyTitle(
-      contact.id,
+      contactId,
       { company: row.company, title: row.title ?? undefined },
       "import:gmail_takeout"
     );
   }
-  recalcEnrichment(contact.id);
+  recalcEnrichment(contactId);
+  if (found.kind === "known") {
+    result.updated++;
+    return;
+  }
   result.added++;
+  if (found.knownAddress) result.addedWithKnownAddress = (result.addedWithKnownAddress ?? 0) + 1;
 }
 
 /** Import parsed Takeout rows into Signals contacts with golden-record dedup. */
@@ -128,6 +107,8 @@ export function importTakeoutContacts(
   workflowRunId?: string,
 ): SyncResult {
   const result: SyncResult = { added: 0, updated: 0, skipped: 0, errors: [] };
+  const matcher = createCardMatcher();
+  matcher.expect(rows.map(mapTakeoutRowToOwner));
 
   for (const row of rows) {
     try {
@@ -135,7 +116,7 @@ export function importTakeoutContacts(
         result.skipped++;
         continue;
       }
-      processTakeoutRow(row, result, workflowRunId);
+      processTakeoutRow(row, matcher, result, workflowRunId);
     } catch (err) {
       const label = row.displayName || row.email || row.resourceId;
       result.errors.push(

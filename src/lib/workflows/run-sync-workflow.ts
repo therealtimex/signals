@@ -4,6 +4,7 @@ import {
   createWorkflowStep,
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
+import { sharedAddressNotes } from "@/lib/platforms/gmail/shared-address-notes";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import type { WorkflowRun } from "@/lib/db/types";
 import type { WorkflowType, WorkflowConfig, SyncSubType } from "@/lib/workflows/types";
@@ -94,6 +95,7 @@ export async function runSyncWorkflow(
         updated: syncResult.updated,
         skipped: syncResult.skipped,
         errorCount: syncResult.errors.length,
+        note: sharedAddressNotes(syncResult),
       }),
       tool: label,
       durationMs,

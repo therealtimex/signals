@@ -88,7 +88,9 @@ describe("imports that send profile fields leave the accounts as before (#754)",
     const { contactId, identityId } = seed("gmail", takeoutRow.resourceId, { bio: "Account bio", location: "Account location" });
     const before = getIdentityById(identityId);
     expect(importTakeoutContacts([takeoutRow])).toMatchObject({ updated: 1, errors: [] });
-    expect(getIdentityById(identityId)).toEqual(before);
+    // The account remembers the card's name (#766), and nothing else of it changes.
+    const cardName = { name: "Test Person", firstName: "Test", lastName: "Person" };
+    expect(getIdentityById(identityId)).toEqual({ ...before, platformData: JSON.stringify({ cardName }) });
     expect(getContactById(contactId)).toMatchObject({ bio: "Account bio", location: "Account location" });
   });
 

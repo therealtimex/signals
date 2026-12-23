@@ -91,6 +91,24 @@ it.each([
   ["Smith", null, "Smith", "Johnny", "John", "Smyth", "John Smyth"],
   ["Maria Rossi Bianchi", "Maria", "Bianchi", "Mia", "Maria", "Rossi", "Maria Rossi Bianchi"],
   ["John - Smith", "John", "Smith", "Johnny", "Jack", "Smith", "Jack - Smith"],
+  // One word never counts for both parts: "Lin" has the letters of "Li", but not Li's name.
+  ["Li Wu Jr.", "Li", "Wu", "Lin", "Li", "Lin", "Li Lin Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Chen", "Li", "Chen", "Li Chen Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Li", "Li", "Li", "Li Li Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Lin, Li", "Li", "Lin", "Lin, Li"],
+  ["Jo Hill Jr.", "Jo", "Hill", "Joan", "Joan", "Jo", "Joan Jo Jr."],
+  ["Đỗ Hà Jr.", "Đỗ", "Hà", "Đỗ", "Đỗ", "Đ", "Đỗ Đ Jr."],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mia R.", "Mary", "Rossi", "Mary Anna Rossi"],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mia", "Mary", "Bianchi", "Mary Anna Bianchi"],
+  ["伟 李", "伟", "李", "王伟", "伟", "王", "王伟"],
+  ["伟 李", "伟", "李", "王小伟", "伟", "王", "王小伟"],
+  // Only a first name on the card.
+  ["John Smith Jr.", "John", "Smith", "Johnny", "Johnny", undefined, "Johnny Smith Jr."],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mary", "Mary", undefined, "Mary Anna Rossi"],
+  // The old part isn't a word of the full name.
+  ["Johnny Smith Jr.", "John", "Smith", "Jack", "Jack", undefined, "Johnny Smith Jr."],
+  ["王伟", "伟", "王", "偉", "偉", undefined, "王伟"],
+  ["Dr. Strange", null, null, "Stephen", "Stephen", undefined, "Dr. Strange"],
 ])("%s (%s, %s) and a card %s (%s, %s) give %s", (name, firstName, lastName, shown, first, last, expected) => {
   expect(nameAfter({ name, firstName, lastName }, { name: shown, firstName: first, lastName: last })).toBe(expected);
 });
