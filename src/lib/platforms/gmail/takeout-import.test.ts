@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { findContactByChannel } from "@/lib/db/queries/contact-channels";
+import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { listContactEmployments, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
 import type { TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
@@ -68,4 +69,14 @@ describe("a Takeout re-import keeps the current employment when the row has no t
       expect(resolveContactCareerSummary(contact!.id)).toEqual({ company: "Acme", title: "CTO" });
     });
   }
+});
+
+it("does not store Takeout notes or location as a contact profile", () => {
+  resetCoreTables();
+  const result = importTakeoutContacts([row({ location: "Test City", notes: "Synthetic note" })]);
+  expect(result.errors).toEqual([]);
+  const contact = findContactByChannel("email", EMAIL)!;
+  const dto = getContactDtoById(contact.id)!;
+  expect(JSON.parse(dto.metadata ?? "{}")).not.toHaveProperty("contactProfile");
+  expect(dto).toMatchObject({ location: null, bio: null });
 });

@@ -290,6 +290,8 @@ either word order:
 
 Both fields are left out when there is nothing to report.
 
+During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields and without the Snowball run’s `workflowRunId`. Without fresh identity evidence, `create_contact` refuses a running LinkedIn Snowball’s `workflowRunId` regardless of the platform fields. For the unrelated manual request, ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
+
 Outside a Network Snowball run, `create_contact` commits the contact, its identity and its fields in
 one transaction, so a failure after the insert leaves nothing behind.
 
@@ -462,7 +464,7 @@ was added. There's no agent-tool for removing aliases yet.
   own, except that an email candidate the secondary verified or found invalid replaces the
   survivor's unverified guess for that address; its own embedding of the same kind and model.
   A merged-away contact's stored avatar moves only when the contact kept shows no picture, from
-  any source: an uploaded or cached avatar, a linked profile's picture or a verified Gravatar.
+  any source: an uploaded or cached avatar, a linked profile's picture, a supplied web avatar or a verified Gravatar.
   Otherwise it is dropped, so a merged-away contact's stored avatar never replaces the picture
   the contact kept shows (its linked profiles move, and one of them can). A merged-away contact's
   persona jobs stay with it, since `mergePersonas` moves the personas themselves: those that

@@ -149,6 +149,19 @@ describe("getContactExploreCard", () => {
     resetCoreTables();
   });
 
+  it("shows the supplied profile when the contact has no linked identities", () => {
+    const contactProfile = {
+      headline: "Local headline",
+      location: "Test City",
+      avatarUrl: "https://example.test/supplied.png",
+    };
+    const contact = createContact({
+      name: "Synthetic Person",
+      metadata: JSON.stringify({ contactProfile }),
+    });
+    expect(getContactExploreCard(contact.id)).toMatchObject({ identities: [], contact: contactProfile });
+  });
+
   it("keeps identities in display order and gives each its import order", () => {
     const contact = createContact({ name: "Import Order" });
     const add = (platform: "linkedin" | "x" | "facebook", followersCount: number, isPrimary = 0) => createIdentity({

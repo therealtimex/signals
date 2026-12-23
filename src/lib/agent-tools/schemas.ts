@@ -245,7 +245,7 @@ export const createContactSchema = z.object({
   title: z.string().optional(),
   headline: z.string().optional(),
   bio: z.string().optional(),
-  location: z.string().optional(),
+  location: z.string().optional().describe("Contact location, retained when no platform profile provides one."),
   website: z.string().optional(),
   platform: platform.optional(),
   platformUserId: z.string().min(1).optional(),

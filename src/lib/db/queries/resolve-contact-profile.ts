@@ -1,5 +1,7 @@
 import type { ContactIdentity } from "@/lib/db/types";
 
+import { usableFallbackAvatarUrl } from "./resolve-contact-avatar";
+
 export type ContactProfile = {
   headline: string | null;
   bio: string | null;
@@ -21,6 +23,57 @@ export const CONTACT_PROFILE_COLUMNS = {
 /** Text of only spaces is no value: it would show as blank and hide another account's (#754). */
 export function profileValueOrNull(value: string | null | undefined): string | null {
   return value?.trim() ? value : null;
+}
+
+/** What a creation call can supply; kept in `metadata.contactProfile` (#561). */
+const profileKeys = [...CONTACT_PROFILE_FIELDS, "avatarUrl"] as const;
+type ProfileValues = Partial<Record<typeof profileKeys[number], string | null>>;
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+export function parseContactMetadata(metadata?: string | null, forUpdate = false): Record<string, unknown> | undefined {
+  try {
+    const root: unknown = JSON.parse(metadata ?? "{}");
+    if (root === null || typeof root !== "object" || Array.isArray(root)) {
+      throw new TypeError("Expected a contact metadata object");
+    }
+    return root as Record<string, unknown>;
+  } catch (error) {
+    if (forUpdate) console.warn("Skipping contact metadata update", error instanceof Error ? error.name : "UnknownError");
+    return undefined;
+  }
+}
+
+function storedValue(value: unknown): string | null {
+  return typeof value === "string" ? profileValueOrNull(value) : null;
+}
+
+export function readContactProfile(metadata?: string | null): ProfileValues {
+  const stored = object(parseContactMetadata(metadata)?.contactProfile);
+  const profile: ProfileValues = {};
+  for (const key of profileKeys) {
+    profile[key] = storedValue(stored[key]);
+  }
+  return profile;
+}
+
+export function fillContactProfileMetadata(
+  root: Record<string, unknown>,
+  incoming: ProfileValues,
+  current: ProfileValues = {},
+): string | undefined {
+  const stored = object(root.contactProfile);
+  const patch: ProfileValues = {};
+  for (const key of profileKeys) {
+    const value = key === "avatarUrl" ? usableFallbackAvatarUrl(incoming[key]) : profileValueOrNull(incoming[key]);
+    const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : storedValue(stored[key]);
+    if (value && !current[key] && !established) patch[key] = value;
+  }
+  if (Object.keys(patch).length === 0) return undefined;
+  return JSON.stringify({ ...root, contactProfile: { ...stored, ...patch } });
 }
 
 export type ResolveContactProfileInput = {

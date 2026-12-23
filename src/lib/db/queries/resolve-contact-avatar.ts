@@ -4,6 +4,7 @@ import type { ContactIdentity } from "@/lib/db/types";
 export type ResolveContactAvatarInput = {
   avatarUploadAssetId?: string | null;
   identities: ContactIdentity[];
+  fallbackAvatarUrl?: string | null;
   primaryEmail?: string | null;
   /**
    * Whether `enrich_contact_avatars` has seen this address answer a Gravatar HEAD probe with 200.
@@ -56,7 +57,12 @@ export function hasVerifiedGravatar(metadata: string | null | undefined): boolea
   }
 }
 
-/** Avatar resolution order: local upload → identity → verified Gravatar → null (initials client-side). */
+export function usableFallbackAvatarUrl(value: unknown): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  return url.startsWith("https://") || url.startsWith("http://") ? url : null;
+}
+
+/** Avatar resolution order: local upload → identity → supplied URL → verified Gravatar → null (initials client-side). */
 export function resolveContactAvatar(input: ResolveContactAvatarInput): string | null {
   if (input.avatarUploadAssetId) {
     return `/api/media/${input.avatarUploadAssetId}`;
@@ -64,6 +70,9 @@ export function resolveContactAvatar(input: ResolveContactAvatarInput): string |
 
   const identityAvatar = pickIdentityAvatar(input.identities);
   if (identityAvatar) return identityAvatar;
+
+  const fallback = usableFallbackAvatarUrl(input.fallbackAvatarUrl);
+  if (fallback) return fallback;
 
   if (input.gravatarVerified && input.primaryEmail?.trim()) {
     return gravatarUrlForEmail(input.primaryEmail);
