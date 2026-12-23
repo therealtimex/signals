@@ -19,7 +19,7 @@ import {
   hasVerifiedGravatar,
   resolveContactAvatar,
 } from "@/lib/db/queries/resolve-contact-avatar";
-import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
+import { readContactProfile, resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isPersonaAgeStale } from "@/lib/persona/staleness";
 import type { ContactIdentity, IdentityMetric } from "@/lib/db/types";
 import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
@@ -526,8 +526,10 @@ export function getContactExploreCard(contactId: string): ContactExploreCard | u
   }));
 
   const ownerId = getOwnerContactId();
-  const profile = resolveContactProfile({ identities: identityRows });
+  const fallback = readContactProfile(contactRow.metadata);
+  const profile = resolveContactProfile({ identities: identityRows, legacy: fallback });
   const avatarUrl = resolveContactAvatar({
+    fallbackAvatarUrl: fallback.avatarUrl,
     avatarUploadAssetId: loadContactAvatarUploadAssetId(contactId),
     identities: identityRows,
     primaryEmail: resolveContactPrimaryEmail(contactId),

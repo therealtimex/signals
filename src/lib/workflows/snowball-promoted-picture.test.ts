@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { PATCH as updateCandidateRoute } from "@/app/api/snowball-candidates/[id]/route";
-import { handleAttestSnowballLinkedInIdentity } from "@/lib/agent-tools/handlers";
+import { handleAttestSnowballLinkedInIdentity, handleCreateContact } from "@/lib/agent-tools/handlers";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { db } from "@/lib/db/client";
@@ -224,6 +224,23 @@ describe("picture of a person promoted from quarantine", () => {
     const contact = await promote();
     expect(contact.resolvedAvatarUrl).toBe(`/api/media/${upload.id}`);
     expect(contact.identities).toMatchObject([{ platformUserId: "jane-doe", avatarUrl: null }]);
+  });
+
+  it.each([
+    ["keeps the picture given at creation", "https://example.test/jane.png", "https://example.test/jane.png", null],
+    ["gets the saved one when creation gave no picture", undefined, JANE, JANE],
+    ["gets the saved one when the picture given at creation can't be shown", "file:///jane.png", JANE, JANE],
+  ])("a contact added by hand during the run %s (#561)", async (_case, given, shown, onAccount) => {
+    // The manual path of #561: no platform fields while the run is active, the account comes later.
+    const created = await handleCreateContact({ name: "Jane Existing", avatarUrl: given });
+    createIdentity({ contactId: created.id, platform: "linkedin", platformUserId: "jane-doe", isActive: 1 });
+
+    await failCheck();
+    const contact = await promote();
+    expect(contact.id).toBe(created.id);
+    expect(contact.resolvedAvatarUrl).toBe(shown);
+    expect(contact.identities).toMatchObject([{ platformUserId: "jane-doe", avatarUrl: onAccount }]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("isn't handed to the agent, whose check failed", async () => {
