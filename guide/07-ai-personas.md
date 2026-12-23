@@ -62,7 +62,7 @@ Both modes need Signals to run as a RealTimeX Local App. If the mode is set by `
 
 Signals sends a fixed selection, not the whole contact:
 
-- **Name, job and profile** — The contact's name, current title and company, location and bio
+- **Name, job and profile** — The contact's name, current title and company, and the location and bio from its platform accounts. A location or bio that was only given when the contact was created is shown on the contact but not sent.
 - **Platform accounts** — Handles, bios, follower counts and similar figures of active accounts
 - **Published posts** — Up to 20 of the latest posts linked to the contact, the first 500 characters of each. Emails and direct messages are left out.
 - **Shared interactions** — Up to 20 of the latest interactions marked as shared, with their summaries

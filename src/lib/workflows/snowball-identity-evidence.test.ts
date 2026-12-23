@@ -211,6 +211,7 @@ describe("Snowball LinkedIn identity evidence", () => {
       platform: "linkedin",
       platformUserId: "unattributed-bypass",
     })).rejects.toMatchObject({
+      message: expect.stringContaining("Contacts → Add contact or Edit"),
       code: "VALIDATION_ERROR",
       details: { reason: "linkedin_identity_evidence_required" },
     });
@@ -227,6 +228,14 @@ describe("Snowball LinkedIn identity evidence", () => {
       templateId: template.id,
     })).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
+      details: { reason: "linkedin_identity_evidence_required" },
+    });
+    await expect(invokeAgentTool("upsert_contact_identity", {
+      contactId: contact.id,
+      platform: "linkedin",
+      platformUserId: "unattributed-bypass",
+    })).rejects.toMatchObject({
+      message: expect.stringContaining("Contacts → Add contact or Edit"),
       details: { reason: "linkedin_identity_evidence_required" },
     });
     expect(getContactById(contact.id)?.identities).toHaveLength(0);

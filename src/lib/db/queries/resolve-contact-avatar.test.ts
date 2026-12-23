@@ -7,6 +7,7 @@ import { createMediaAsset } from "@/lib/db/queries/media";
 import {
   hasVerifiedGravatar,
   resolveContactAvatar,
+  usableFallbackAvatarUrl,
 } from "@/lib/db/queries/resolve-contact-avatar";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
@@ -48,6 +49,7 @@ describe("resolveContactAvatar", () => {
     expect(
       resolveContactAvatar({
         avatarUploadAssetId: asset.id,
+        fallbackAvatarUrl: "https://example.com/fallback.jpg",
         identities: db.select().from(contactIdentities).all(),
         primaryEmail: "ada@example.com",
       }),
@@ -69,10 +71,18 @@ describe("resolveContactAvatar", () => {
 
     expect(
       resolveContactAvatar({
+        fallbackAvatarUrl: "https://example.com/fallback.jpg",
         identities: db.select().from(contactIdentities).all(),
         primaryEmail: "ada@example.com",
       }),
     ).toBe("https://example.com/identity.jpg");
+
+    expect(resolveContactAvatar({
+      identities: [],
+      fallbackAvatarUrl: "https://example.com/fallback.jpg",
+      primaryEmail: "ada@example.com",
+      gravatarVerified: true,
+    })).toBe("https://example.com/fallback.jpg");
 
     expect(
       resolveContactAvatar({
@@ -96,6 +106,34 @@ describe("resolveContactAvatar", () => {
         gravatarVerified: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe("usableFallbackAvatarUrl", () => {
+  it.each([
+    "https://example.test/a.png",
+    "http://example.test/a.png",
+    "HTTPS://Example.test/Photos/Ada.PNG?Size=Large&sig=AbC",
+    "Http://127.0.0.1:8080/A.png",
+    "hTTps://[::1]/A.png",
+  ])("returns %s as it was given", (url) => {
+    expect(usableFallbackAvatarUrl(url)).toBe(url);
+    expect(resolveContactAvatar({ identities: [], fallbackAvatarUrl: url })).toBe(url);
+  });
+
+  it.each([
+    "https://", "HTTP://", "https:///a.png", "https://?a=1", "https://#a", "https:example.test/a.png",
+    "https://exa mple.test/a.png", "https://example.test:port/a.png",
+    "file:///a.png", "FILE:///a.png", "ftp://example.test/a.png", "data:image/png;base64,AAAA",
+    "javascript:alert(1)", "//example.test/a.png", "/a.png", "example.test/a.png", "", "  ", null, undefined, 7,
+  ])("skips %s, so a verified Gravatar is shown instead", (value) => {
+    expect(usableFallbackAvatarUrl(value)).toBeNull();
+    expect(resolveContactAvatar({
+      identities: [],
+      fallbackAvatarUrl: value as string,
+      primaryEmail: "ada@example.com",
+      gravatarVerified: true,
+    })).toContain("https://www.gravatar.com/avatar/");
   });
 });
 

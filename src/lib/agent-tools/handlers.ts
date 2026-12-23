@@ -4,12 +4,15 @@ import {
   getContactById,
   getContactsByIds,
   createContact,
+  updateContact,
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
-import type { ContactDTO } from "@/lib/db/queries/contact-dto";
+import { loadContactAvatarUploadAssetId, type ContactDTO } from "@/lib/db/queries/contact-dto";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import {
   CONTACT_PROFILE_FIELDS,
+  fillContactProfileMetadata,
+  parseContactMetadata,
   profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
@@ -240,7 +243,7 @@ function snowballEvidenceToolError(
 function snowballEvidenceRequiredError(): AgentToolError {
   return new AgentToolError(
     "VALIDATION_ERROR",
-    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity.",
+    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity. A running Network Snowball also blocks unattributed LinkedIn writes. For an unrelated manual request, query contacts first and reuse or create a contact without platform fields. Ask the operator to attach the supplied identity in Contacts → Add contact or Edit, or wait until the run finishes. Snowball candidates must remain in quarantine until attested.",
     { reason: "linkedin_identity_evidence_required" },
   );
 }
@@ -900,6 +903,25 @@ function createContactWithResolvedEvidence(
       };
     }
 
+    // A verified Gravatar ranks below a supplied URL. Only an upload or linked
+    // avatar takes priority here; fillContactProfileMetadata preserves a usable fallback.
+    const higherPriorityAvatar = rest.avatarUrl && existing.resolvedAvatarUrl
+      ? existing.identities.find((identity) => identity.avatarUrl)?.avatarUrl ??
+        loadContactAvatarUploadAssetId(existing.id)
+      : null;
+    const existingMetadata = parseContactMetadata(existing.metadata, true);
+    if (existingMetadata) {
+      // An account keeps the four text fields itself (below); a second copy would come back when
+      // the account's value is cleared.
+      const hasAccount = existing.identities.length > 0 || identityResult !== undefined;
+      const metadata = fillContactProfileMetadata(
+        existingMetadata,
+        hasAccount ? { avatarUrl: rest.avatarUrl } : rest,
+        { ...existing.profile, avatarUrl: higherPriorityAvatar },
+      );
+      if (metadata !== undefined) updateContact(existing.id, { metadata }, "agent:create_contact");
+    }
+
     const enrichData: Record<string, unknown> = {};
     if (rest.company && !existing.company) enrichData.company = rest.company;
     if (rest.title && !existing.title) enrichData.title = rest.title;
@@ -907,7 +929,7 @@ function createContactWithResolvedEvidence(
     if (rest.bio && !existing.bio) enrichData.bio = rest.bio;
     if (rest.location && !existing.location) enrichData.location = rest.location;
     if (rest.website && !existing.website) enrichData.website = rest.website;
-    if (rest.notes) enrichData.metadata = { notes: rest.notes };
+    if (rest.notes && existingMetadata) enrichData.metadata = { notes: rest.notes };
     if (Object.keys(enrichData).length > 0) {
       enrichContactSync(existing.id, enrichData);
     }
@@ -916,11 +938,11 @@ function createContactWithResolvedEvidence(
       const primaryIdent = existing.identities.find((i) => i.isPrimary) ?? existing.identities[0];
       if (primaryIdent) {
         const patch: Record<string, unknown> = {};
-        if (rest.headline && !primaryIdent.headline) patch.headline = rest.headline;
-        if (rest.bio && !primaryIdent.bio) patch.bio = rest.bio;
-        if (rest.location && !primaryIdent.location) patch.location = rest.location;
-        if (rest.website && !primaryIdent.websiteUrl) patch.websiteUrl = rest.website;
-        if (rest.avatarUrl && !primaryIdent.avatarUrl) patch.avatarUrl = rest.avatarUrl;
+        if (rest.headline && !existing.headline && !primaryIdent.headline) patch.headline = rest.headline;
+        if (rest.bio && !existing.bio && !primaryIdent.bio) patch.bio = rest.bio;
+        if (rest.location && !existing.location && !primaryIdent.location) patch.location = rest.location;
+        if (rest.website && !existing.website && !primaryIdent.websiteUrl) patch.websiteUrl = rest.website;
+        if (rest.avatarUrl && !existing.avatarUrl && !primaryIdent.avatarUrl) patch.avatarUrl = rest.avatarUrl;
         if (Object.keys(patch).length > 0) {
           updateIdentity(primaryIdent.id, patch);
         }
@@ -952,6 +974,7 @@ function createContactWithResolvedEvidence(
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,
+    metadata: fillContactProfileMetadata({}, rest),
     firstName: rest.firstName,
     lastName: rest.lastName,
     funnelStage: rest.funnelStage ?? "prospect",
