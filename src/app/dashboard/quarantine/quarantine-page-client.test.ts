@@ -1,14 +1,23 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+
+import { act, createElement, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-import { CandidateCard } from "./quarantine-page-client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CandidateCard, QuarantinePageClient } from "./quarantine-page-client";
 import {
   failureReasonFilterParam,
+  failureReasonLabel,
   formatCandidateTimestamp,
+  groupReasonCounts,
   statusFilterParam,
   updateQuarantineFilterUrl,
 } from "./quarantine-utils";
 import type { QuarantineCandidateItem } from "./types";
+
+const router = { refresh: vi.fn(), push: vi.fn() };
+
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 const candidate: QuarantineCandidateItem = {
   id: "candidate-1",
@@ -36,6 +45,8 @@ const candidate: QuarantineCandidateItem = {
   promotedAt: null,
   createdAt: 100,
   updatedAt: 200,
+  version: "identity_unverified:200:2",
+  promotionBlocker: null,
   runStatus: "completed",
   agentThread: { state: "none", threadPath: null },
 };
@@ -50,7 +61,7 @@ describe("CandidateCard", () => {
     expect(html).toContain("Jane Doe");
     expect(html).toContain("Founder · Acme");
     expect(html).toContain("Needs verification");
-    expect(html).toContain("profile corroboration missing");
+    expect(html).toContain("Company or role not on the profile");
     expect(html).toContain("Review candidate");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
   });
@@ -69,5 +80,213 @@ describe("quarantine filter parameters", () => {
       .toBe("profile_corroboration_missing");
     expect(failureReasonFilterParam("all")).toBeUndefined();
     expect(formatCandidateTimestamp(0)).toBe("1970-01-01 00:00 UTC");
+  });
+});
+
+describe("quarantine reasons", () => {
+  it("groups the reasons in plain words and keeps the current one after its last row", () => {
+    expect(groupReasonCounts([
+      { reason: "attestation_execution_error", count: 12 },
+      { reason: "profile_name_mismatch", count: 73 },
+      { reason: "some_new_reason", count: 1 },
+    ], "profile_url_invalid")).toEqual([
+      {
+        label: "About the profile",
+        options: [
+          { reason: "profile_name_mismatch", label: "Different name on the profile", count: 73 },
+          { reason: "profile_url_invalid", label: "Not a LinkedIn profile address", count: 0 },
+        ],
+      },
+      {
+        label: "The check could not finish",
+        options: [{
+          reason: "attestation_execution_error",
+          label: "The check stopped with an error",
+          count: 12,
+        }],
+      },
+      { label: "Other", options: [{ reason: "some_new_reason", label: "Some new reason", count: 1 }] },
+    ]);
+    expect(failureReasonLabel("constructor")).toBe("Constructor");
+  });
+});
+
+describe("selecting candidates", () => {
+  type PageProps = ComponentProps<typeof QuarantinePageClient>;
+  let container: HTMLDivElement;
+  let root: Root;
+  let requests: Array<{ url: string; body: Record<string, unknown> | null }>;
+  let respond: (url: string, body: Record<string, unknown> | null) => unknown;
+
+  const row = (id: string, overrides: Partial<QuarantineCandidateItem> = {}) => ({
+    ...candidate,
+    id,
+    proposedName: `Person ${id}`,
+    proposedNameKey: `person ${id}`,
+    profileUrl: `https://www.linkedin.com/in/${id}/`,
+    profileKey: `linkedin.com/in/${id}`,
+    ...overrides,
+  });
+
+  const render = (overrides: Partial<PageProps> = {}) => act(async () => {
+    root.render(createElement(QuarantinePageClient, {
+      candidates: [row("a"), row("b"), row("c")],
+      total: 60,
+      page: 1,
+      pageSize: 25,
+      stats: { identity_unverified: 60, promoted: 0, dismissed: 0 },
+      selectableTotal: 60,
+      reasonCounts: [{ reason: "profile_corroboration_missing", count: 60 }],
+      currentStatus: "identity_unverified",
+      ...overrides,
+    }));
+  });
+
+  const byName = (role: string, name: string | RegExp) => {
+    const found = [...document.querySelectorAll<HTMLElement>(
+      role === "button" ? "button:not([role])" : `[role="${role}"]`,
+    )].find((element) => {
+      const text = element.getAttribute("aria-label") ?? element.textContent ?? "";
+      return typeof name === "string" ? text.trim() === name : name.test(text);
+    });
+    if (!found) throw new Error(`No ${role} named ${name}`);
+    return found;
+  };
+  const click = (role: string, name: string | RegExp) =>
+    act(async () => byName(role, name).click());
+  const region = (name: string) => byName("region", name);
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    router.refresh.mockClear();
+    requests = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ url, body });
+      const answer = respond(url, body);
+      return answer instanceof Response ? answer : Response.json(answer);
+    }));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("gives each row a focusable checkbox with the person's name and says how many are selected", async () => {
+    await render({ candidates: [row("a"), row("p", { status: "promoted" })] });
+    const box = byName("checkbox", "Select Person a, Acme");
+    expect(box.tagName).toBe("BUTTON");
+    expect(box.tabIndex).toBe(0);
+    expect(document.querySelectorAll('[role="checkbox"]')).toHaveLength(1);
+    const status = region("Selected candidates").querySelector('[aria-live="polite"]')!;
+    expect(status.textContent).toBe("No candidates selected");
+    await click("checkbox", "Select Person a, Acme");
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(status.textContent).toBe("1 candidate selected");
+  });
+
+  it("dismisses exactly the rows it counted, in requests of at most 1,000", async () => {
+    const matching = Array.from({ length: 2_500 }, (_, index) => ({
+      id: `m${index}`,
+      status: "identity_unverified",
+      version: `v${index}`,
+    }));
+    respond = (_url, body) => body
+      ? { results: (body.candidates as Array<{ id: string }>).map(({ id }) => id === "m7"
+          ? { id, name: "Moved On", status: "identity_unverified", outcome: "changed" }
+          : { id, name: id, status: "dismissed", outcome: "dismissed" }) }
+      : { candidates: matching };
+    await render({ selectableTotal: 2_499, currentFailureReason: "profile_corroboration_missing" });
+    await click("button", "Select all 2,499 that match");
+    expect(requests[0].url).toBe("/api/snowball-candidates?reason=profile_corroboration_missing");
+    // One row arrived since the page was drawn: the exact number is the one that was read.
+    await click("button", "Dismiss 2,500");
+    expect(byName("alertdialog", /Dismiss 2,500 candidates\?/)).toBeTruthy();
+    expect(requests).toHaveLength(1);
+
+    await click("button", "Dismiss 2,500 candidates");
+    const sent = requests.slice(1).map(({ body }) => body!.candidates as Array<{ id: string }>);
+    expect(sent.map(({ length }) => length)).toEqual([1_000, 1_000, 500]);
+    expect(sent.flat()).toEqual(matching.map(({ id, version }) => ({ id, version })));
+    const report = region("Result of the last bulk action");
+    expect(report.textContent).toContain("2,499 candidates dismissed, 1 left as it was");
+    expect(report.textContent).toContain("Moved On: not changed; the row changed after you selected it");
+    expect(router.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer promotion after select all, even when rows are unticked again", async () => {
+    respond = () => ({ candidates: ["a", "b", "c"].map((id) => ({
+      id, status: "identity_unverified", version: "v",
+    })) });
+    await render();
+    await click("checkbox", "Select Person a, Acme");
+    expect((byName("button", "Promote 1") as HTMLButtonElement).disabled).toBe(false);
+    await click("button", "Select all 60 that match");
+    await click("checkbox", "Select Person b, Acme");
+    const promote = byName("button", "Promote") as HTMLButtonElement;
+    expect(promote.disabled).toBe(true);
+    expect(document.getElementById(promote.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("tick each person yourself");
+  });
+
+  it("lists every person before a promotion, names the ones left out, and needs the tick", async () => {
+    respond = (_url, body) => ({ results: (body!.candidates as Array<{ id: string }>)
+      .map(({ id }) => ({ id, name: `Person ${id}`, status: "promoted", outcome: "promoted", contactId: `c-${id}` })) });
+    await render({ candidates: [
+      row("a"),
+      row("b", { profileKey: "linkedin.com/in/a", profileUrl: "https://www.linkedin.com/in/a/" }),
+      row("c", { promotionBlocker: "profile_address", proposedCompany: null }),
+    ] });
+    await click("checkbox", "Select Person a, Acme");
+    await click("checkbox", "Select Person b, Acme");
+    await click("checkbox", "Select Person c");
+    await click("button", "Promote 3");
+
+    const dialog = byName("alertdialog", /Promote 2 candidates\?/);
+    expect(dialog.textContent).toContain("Person aAcmehttps://www.linkedin.com/in/a/");
+    expect(dialog.textContent).toContain("Same LinkedIn profile as Person a above");
+    expect(dialog.textContent).toContain("Person c: its address is not a LinkedIn profile");
+    const submit = byName("button", "Promote 2 candidates") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+
+    expect(requests).toEqual([{ url: "/api/snowball-candidates", body: {
+      action: "promote",
+      confirmed: true,
+      candidates: ["a", "b"].map((id) => ({ id, version: candidate.version })),
+    } }]);
+    const report = region("Result of the last bulk action");
+    expect(report.textContent).toContain("2 candidates promoted, 1 left as it was");
+    expect(report.textContent).toContain("Person c: left out; its address is not a LinkedIn profile");
+    expect(report.querySelector("a")?.getAttribute("href")).toBe("/dashboard/contacts/c-a");
+  });
+
+  it("keeps the selection across pages and drops it with the filter", async () => {
+    await render();
+    await click("checkbox", "Select Person a, Acme");
+    await render({ page: 2, candidates: [row("d")] });
+    await click("checkbox", "Select Person d, Acme");
+    expect(region("Selected candidates").textContent).toContain("2 candidates selected");
+    await render({ currentStatus: "dismissed", candidates: [row("e", { status: "dismissed" })] });
+    expect(region("Selected candidates").textContent).toContain("No candidates selected");
+    await click("checkbox", "Select Person e, Acme");
+    expect(byName("button", "Reopen 1")).toBeTruthy();
+  });
+
+  it("keeps the selection when nothing was confirmed, and says how far it came otherwise", async () => {
+    respond = () => Response.json({ error: "Signals is busy" }, { status: 500 });
+    await render();
+    await click("checkbox", "Select Person a, Acme");
+    await click("button", "Dismiss 1");
+    await click("button", "Dismiss 1 candidate");
+    expect(byName("alert", /1 candidate not confirmed \(Signals is busy\)/)).toBeTruthy();
+    expect(region("Selected candidates").textContent).toContain("1 candidate selected");
   });
 });

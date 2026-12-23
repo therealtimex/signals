@@ -63,6 +63,8 @@ function buildQuarantineCandidate(
     promotedAt: null,
     createdAt: 1_800_000_200,
     updatedAt: 1_800_000_200,
+    version: "identity_unverified:1800000200:1",
+    promotionBlocker: null,
     runStatus: "running",
     agentThread: { state: "none", threadPath: null },
   };

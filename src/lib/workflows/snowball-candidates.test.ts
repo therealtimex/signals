@@ -33,8 +33,8 @@ import {
   readNetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
 import {
+  countSnowballCandidateFailureReasons,
   getSnowballCandidateStats,
-  listSnowballCandidateFailureReasons,
   listSnowballCandidates,
   markMatchingSnowballCandidatesPromoted,
   recordSnowballCandidateFailure,
@@ -193,9 +193,9 @@ describe("Snowball candidate quarantine", () => {
     expect(listSnowballCandidates({ failureReason: "profile_name_mismatch" }).data).toMatchObject([
       { proposedName: "John Smith" },
     ]);
-    expect(listSnowballCandidateFailureReasons()).toEqual([
-      "profile_corroboration_missing",
-      "profile_name_mismatch",
+    expect(countSnowballCandidateFailureReasons()).toEqual([
+      { reason: "profile_corroboration_missing", count: 1 },
+      { reason: "profile_name_mismatch", count: 1 },
     ]);
   });
 

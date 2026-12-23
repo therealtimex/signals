@@ -1,25 +1,20 @@
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { parsePaginationParams } from "@/lib/pagination";
+import { snowballCandidatePromotionBlocker } from "@/lib/workflows/snowball-candidate-bulk";
 import {
+  readCandidateFilterParams,
+  readCandidateStatusParam,
+} from "@/lib/workflows/snowball-candidate-filter";
+import {
+  countSelectableSnowballCandidates,
+  countSnowballCandidateFailureReasons,
   getSnowballCandidateStats,
-  listSnowballCandidateFailureReasons,
   listSnowballCandidates,
-  type SnowballCandidateStatus,
+  snowballCandidateVersion,
 } from "@/lib/workflows/snowball-candidates";
 import { resolveWorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
 import { QuarantinePageClient } from "./quarantine-page-client";
-import type { QuarantineCandidateItem, QuarantineStatusFilter } from "./types";
-
-const CANDIDATE_STATUSES: SnowballCandidateStatus[] = [
-  "identity_unverified",
-  "promoted",
-  "dismissed",
-];
-
-function parseStatus(value: string | undefined): QuarantineStatusFilter {
-  if (value === "all") return "all";
-  return CANDIDATE_STATUSES.find((status) => status === value) ?? "identity_unverified";
-}
+import type { QuarantineCandidateItem } from "./types";
 
 export default async function QuarantinePage({
   searchParams,
@@ -27,23 +22,21 @@ export default async function QuarantinePage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const params = await searchParams;
-  const { page, pageSize } = parsePaginationParams(params);
-  const status = parseStatus(params.status);
-  const workflowRunId = params.workflowRunId?.trim() || undefined;
-  const search = params.search?.trim() || undefined;
-  const failureReason = params.reason?.trim() || undefined;
-  const result = listSnowballCandidates({
-    ...(status === "all" ? {} : { status }),
-    workflowRunId,
-    search,
-    failureReason,
-    page,
-    pageSize,
-  });
+  const { page: requestedPage, pageSize } = parsePaginationParams(params);
+  const filter = readCandidateFilterParams(params);
+  let page = requestedPage;
+  let result = listSnowballCandidates({ ...filter, page, pageSize });
+  if (result.data.length === 0 && result.total > 0) {
+    // A bulk action can empty the last page while someone is on it.
+    page = Math.ceil(result.total / pageSize);
+    result = listSnowballCandidates({ ...filter, page, pageSize });
+  }
   const candidates: QuarantineCandidateItem[] = result.data.map((candidate) => {
     const run = getWorkflowRun(candidate.workflowRunId);
     return {
       ...candidate,
+      version: snowballCandidateVersion(candidate),
+      promotionBlocker: snowballCandidatePromotionBlocker(candidate),
       runStatus: run?.status ?? null,
       agentThread: run
         ? resolveWorkflowRunAgentThread(run)
@@ -58,11 +51,12 @@ export default async function QuarantinePage({
       page={page}
       pageSize={pageSize}
       stats={getSnowballCandidateStats()}
-      failureReasons={listSnowballCandidateFailureReasons()}
-      currentStatus={status}
-      currentSearch={search}
-      currentFailureReason={failureReason}
-      currentWorkflowRunId={workflowRunId}
+      selectableTotal={countSelectableSnowballCandidates(filter)}
+      reasonCounts={countSnowballCandidateFailureReasons(filter)}
+      currentStatus={readCandidateStatusParam(params)}
+      currentSearch={filter.search}
+      currentFailureReason={filter.failureReason}
+      currentWorkflowRunId={filter.workflowRunId}
     />
   );
 }

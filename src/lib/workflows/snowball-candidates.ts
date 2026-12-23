@@ -1,10 +1,11 @@
-import { and, count, desc, eq, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
 import type { SnowballCandidate } from "@/lib/db/types";
 import { isExpiredLinkedInPhotoUrl } from "@/lib/platforms/linkedin/profile-photo-url";
 import { readNetworkSnowballConfig } from "@/lib/workflows/network-snowball";
+import type { SnowballCandidateFilter } from "@/lib/workflows/snowball-candidate-filter";
 import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
@@ -230,22 +231,15 @@ export function recordSnowballCandidateFailure(input: {
   );
 }
 
-export function listSnowballCandidates(options: {
-  workflowRunId?: string;
-  status?: SnowballCandidateStatus;
-  failureReason?: string;
-  search?: string;
-  page?: number;
-  pageSize?: number;
-} = {}): { data: SnowballCandidateView[]; total: number } {
-  const search = options.search?.trim();
-  const conditions = [
-    options.workflowRunId
-      ? eq(snowballCandidates.workflowRunId, options.workflowRunId)
+function snowballCandidateConditions(filter: SnowballCandidateFilter) {
+  const search = filter.search?.trim();
+  return and(
+    filter.workflowRunId
+      ? eq(snowballCandidates.workflowRunId, filter.workflowRunId)
       : undefined,
-    options.status ? eq(snowballCandidates.status, options.status) : undefined,
-    options.failureReason
-      ? eq(snowballCandidates.failureReason, options.failureReason)
+    filter.status ? eq(snowballCandidates.status, filter.status) : undefined,
+    filter.failureReason
+      ? eq(snowballCandidates.failureReason, filter.failureReason)
       : undefined,
     search
       ? or(
@@ -255,19 +249,63 @@ export function listSnowballCandidates(options: {
           sql`instr(lower(coalesce(${snowballCandidates.seedValue}, '')), lower(${search})) > 0`,
         )
       : undefined,
-  ].filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  );
+}
+
+// A bulk action gives all its rows the same updated_at, so pages need a second, fixed order.
+const NEWEST_FIRST = [desc(snowballCandidates.updatedAt), sql`${snowballCandidates}.rowid desc`];
+
+export function listSnowballCandidates(options: SnowballCandidateFilter & {
+  page?: number;
+  pageSize?: number;
+} = {}): { data: SnowballCandidateView[]; total: number } {
+  const where = snowballCandidateConditions(options);
   const page = options.page ?? 1;
   const pageSize = options.pageSize ?? 50;
   const total = db.select({ value: count() }).from(snowballCandidates).where(where).get()?.value ?? 0;
   const data = db.select().from(snowballCandidates)
     .where(where)
-    .orderBy(desc(snowballCandidates.updatedAt))
+    .orderBy(...NEWEST_FIRST)
     .limit(pageSize)
     .offset((page - 1) * pageSize)
     .all()
     .map(serializeSnowballCandidate);
   return { data, total };
+}
+
+/** Changes whenever a check, a person or an agent changes the row. */
+export function snowballCandidateVersion(
+  candidate: Pick<SnowballCandidate, "status" | "updatedAt" | "attemptCount">,
+): string {
+  return `${candidate.status}:${candidate.updatedAt}:${candidate.attemptCount}`;
+}
+
+export type SnowballCandidateRef = {
+  id: string;
+  status: SnowballCandidateStatus;
+  version: string;
+};
+
+/** Every row the filter matches, except promoted ones: those can't be changed from quarantine. */
+export function listSelectableSnowballCandidates(
+  filter: SnowballCandidateFilter,
+): SnowballCandidateRef[] {
+  return db.select({
+    id: snowballCandidates.id,
+    status: snowballCandidates.status,
+    updatedAt: snowballCandidates.updatedAt,
+    attemptCount: snowballCandidates.attemptCount,
+  }).from(snowballCandidates)
+    .where(and(snowballCandidateConditions(filter), ne(snowballCandidates.status, "promoted")))
+    .orderBy(...NEWEST_FIRST)
+    .all()
+    .map((row) => ({ id: row.id, status: row.status, version: snowballCandidateVersion(row) }));
+}
+
+export function countSelectableSnowballCandidates(filter: SnowballCandidateFilter): number {
+  return db.select({ value: count() }).from(snowballCandidates)
+    .where(and(snowballCandidateConditions(filter), ne(snowballCandidates.status, "promoted")))
+    .get()?.value ?? 0;
 }
 
 export function getSnowballCandidate(id: string): SnowballCandidateView | undefined {
@@ -292,12 +330,18 @@ export function getSnowballCandidateStats(): SnowballCandidateStats {
   return stats;
 }
 
-export function listSnowballCandidateFailureReasons(): string[] {
-  return db.selectDistinct({ reason: snowballCandidates.failureReason })
+export type SnowballCandidateReasonCount = { reason: string; count: number };
+
+/** Rows per failure reason under the other filters: the number you get when you pick that reason. */
+export function countSnowballCandidateFailureReasons(
+  filter: Omit<SnowballCandidateFilter, "failureReason"> = {},
+): SnowballCandidateReasonCount[] {
+  return db.select({ reason: snowballCandidates.failureReason, count: count() })
     .from(snowballCandidates)
+    .where(snowballCandidateConditions({ ...filter, failureReason: undefined }))
+    .groupBy(snowballCandidates.failureReason)
     .orderBy(snowballCandidates.failureReason)
-    .all()
-    .map(({ reason }) => reason);
+    .all();
 }
 
 export class SnowballCandidateTransitionError extends Error {
