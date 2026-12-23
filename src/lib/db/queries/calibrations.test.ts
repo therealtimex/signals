@@ -307,6 +307,14 @@ describe("simulation calibration (slice 3.4)", () => {
     expect(calibration.actualMetrics).toContain('"likes":0');
   });
 
+  it("uses the later of two snapshots taken in the same second", () => {
+    const { variant, run } = seedCompletedPublishedRun();
+    const postId = insertContentPost(variant.contentItemId!, PUBLISHED_AT);
+    for (const likes of [40, 8]) insertSnapshot(postId, { likes }, PUBLISHED_AT + 20);
+
+    expect(calibrateSimulationRun(run.id, { observedUntil: OBSERVED_UNTIL }).actualMetrics).toContain('"likes":8');
+  });
+
   it("§8.5(3.4): local_only content activities do not change derived calibration values", () => {
     const { variant, run } = seedCompletedPublishedRun();
     const postId = insertContentPost(variant.contentItemId!, PUBLISHED_AT);

@@ -1,10 +1,10 @@
 import { eq, and } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { contactIdentities, contacts, contentItems, contentPosts, engagementMetrics } from "@/lib/db/schema";
+import { contactIdentities, contacts, contentItems, contentPosts } from "@/lib/db/schema";
 import { createContact, recalcEnrichment, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
-import { getContentPostByPlatformId } from "@/lib/db/queries/content";
+import { getContentPostByPlatformId, upsertEngagementMetrics } from "@/lib/db/queries/content";
 import {
   createPlatformAccount,
   getPlatformAccountByPlatform,
@@ -434,13 +434,8 @@ export function importXArchiveTweets(
         .values({ ...postData, id: postId, contentItemId: itemId })
         .run();
 
-      db.insert(engagementMetrics)
-        .values({
-          id: nanoid(),
-          contentPostId: postId,
-          ...extractTweetMetrics(tweet),
-        })
-        .run();
+      const metrics = extractTweetMetrics(tweet);
+      if (metrics) upsertEngagementMetrics(postId, metrics);
 
       result.added++;
     } catch (err) {

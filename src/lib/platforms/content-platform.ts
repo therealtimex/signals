@@ -269,6 +269,18 @@ export function parseEngagementSnapshot(
 }
 
 /**
+ * The counters to show for a content item: its newest snapshot or, for a post without one, the
+ * numbers stored with the post. Replies are stored in the `comments` column.
+ */
+export function resolveEngagementSnapshot(item: {
+  post?: { engagementSnapshot?: string | null } | null;
+  metrics?: { comments: number } | null;
+}): Record<string, unknown> | null {
+  if (item.metrics) return { ...item.metrics, replies: item.metrics.comments };
+  return parseEngagementSnapshot(item.post?.engagementSnapshot);
+}
+
+/**
  * Engagement counters worth rendering for a platform.
  *
  * Known platforms get their own counters (zero-filled, so a fresh post still shows the

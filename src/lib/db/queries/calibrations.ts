@@ -8,6 +8,7 @@ import {
   simulationRuns,
   variants,
 } from "@/lib/db/schema";
+import { newestSnapshotFirst } from "@/lib/db/queries/content";
 import { listSharedEngagementEventsByContentPost } from "@/lib/db/queries/engagement-events";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { CalibrationSourceError } from "@/lib/db/queries/simulation-errors";
@@ -108,7 +109,7 @@ function actualMetricsForPost(
         gte(engagementMetrics.snapshotAt, windowStart),
       ),
     )
-    .orderBy(desc(engagementMetrics.snapshotAt))
+    .orderBy(...newestSnapshotFirst)
     .get();
 
   const metrics = emptyEngagementMetrics();

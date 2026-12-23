@@ -11,6 +11,8 @@ import {
 } from "@/lib/db/schema";
 import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
 import { variants, graphEdges } from "@/lib/db/schema";
+import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
+import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 
 export class ContentItemLinkedError extends Error {
@@ -49,27 +51,9 @@ function attachPostsAndMetrics(items: ContentItem[]): ContentItemWithPost[] {
     postMap.set(post.contentItemId, post);
   }
 
-  // Fetch latest metrics for each post
-  const postIds = allPosts.map((p) => p.id);
-  let metricsMap = new Map<string, EngagementMetric>();
-  if (postIds.length > 0) {
-    const allMetrics = db
-      .select()
-      .from(engagementMetrics)
-      .orderBy(desc(engagementMetrics.snapshotAt))
-      .all();
-
-    // Keep only the latest metric per post
-    for (const metric of allMetrics) {
-      if (!metricsMap.has(metric.contentPostId)) {
-        metricsMap.set(metric.contentPostId, metric);
-      }
-    }
-  }
-
   return items.map((item) => {
     const post = postMap.get(item.id) ?? null;
-    const metrics = post ? (metricsMap.get(post.id) ?? null) : null;
+    const metrics = post ? getLatestEngagementMetrics(post.id) : null;
     return { ...item, post, metrics };
   });
 }
@@ -193,14 +177,7 @@ export function getContentItemDetail(id: string): ContentItemDetail | undefined 
       .where(eq(contentPosts.contentItemId, id))
       .orderBy(desc(contentPosts.publishedAt), desc(contentPosts.id))
       .get() ?? null;
-  const latestMetrics = post
-    ? (db
-        .select()
-        .from(engagementMetrics)
-        .where(eq(engagementMetrics.contentPostId, post.id))
-        .orderBy(desc(engagementMetrics.snapshotAt), desc(engagementMetrics.id))
-        .get() ?? null)
-    : null;
+  const latestMetrics = post ? getLatestEngagementMetrics(post.id) : null;
   const media = db
     .select({
       id: mediaAttachments.id,
@@ -334,31 +311,37 @@ export function createContentPost(
   return db.select().from(contentPosts).where(eq(contentPosts.id, id)).get()!;
 }
 
-/** Upsert an engagement metrics snapshot for a content post. */
+/**
+ * Newest engagement snapshot first. Ids are random, so snapshots taken in the same second are told
+ * apart by the order they were written in.
+ */
+export const newestSnapshotFirst = [
+  desc(engagementMetrics.snapshotAt),
+  sql`${engagementMetrics}.rowid DESC`,
+];
+
+/** The newest engagement snapshot of a content post. */
+export function getLatestEngagementMetrics(contentPostId: string): EngagementMetric | null {
+  return (
+    db
+      .select()
+      .from(engagementMetrics)
+      .where(eq(engagementMetrics.contentPostId, contentPostId))
+      .orderBy(...newestSnapshotFirst)
+      .get() ?? null
+  );
+}
+
+/**
+ * Add an engagement snapshot to a content post. A counter that wasn't reported is unknown, not
+ * zero: it keeps the value of the post's last snapshot.
+ */
 export function upsertEngagementMetrics(
   contentPostId: string,
-  metrics: Omit<NewContentPost, "id" | "contentItemId" | "platformAccountId"> & {
-    likes: number;
-    comments: number;
-    shares: number;
-    retweets: number;
-    quotes: number;
-    bookmarks: number;
-    impressions: number;
-  }
+  reported: Partial<EngagementMetricsRecord>
 ): void {
-  const id = nanoid();
-  db.insert(engagementMetrics)
-    .values({
-      id,
-      contentPostId,
-      likes: metrics.likes,
-      comments: metrics.comments,
-      shares: metrics.shares,
-      retweets: metrics.retweets,
-      quotes: metrics.quotes,
-      bookmarks: metrics.bookmarks,
-      impressions: metrics.impressions,
-    })
-    .run();
+  const last = getLatestEngagementMetrics(contentPostId);
+  const counters: Partial<EngagementMetricsRecord> = {};
+  for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last?.[key];
+  db.insert(engagementMetrics).values({ id: nanoid(), contentPostId, ...counters }).run();
 }

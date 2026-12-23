@@ -50,9 +50,9 @@ import type { ContentItemWithPost } from "@/lib/db/types";
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
-  parseEngagementSnapshot,
   resolveContentPlatform,
   resolveContentPostUrl,
+  resolveEngagementSnapshot,
 } from "@/lib/platforms/content-platform";
 import type { PublishJobTarget } from "@/lib/publish/types";
 import { cn } from "@/lib/utils";
@@ -132,7 +132,7 @@ function truncate(text: string | null | undefined, length: number): string {
 }
 
 function renderEngagement(item: ContentItemWithPost) {
-  const snapshot = parseEngagementSnapshot(item.post?.engagementSnapshot);
+  const snapshot = resolveEngagementSnapshot(item);
   const platform = resolveContentPlatform(item);
   if (getEngagementMetrics(platform, snapshot).length === 0) {
     return <span className="text-xs text-muted-foreground">—</span>;

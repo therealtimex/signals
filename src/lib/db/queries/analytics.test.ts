@@ -174,6 +174,22 @@ describe("analytics engagement queries", () => {
       });
     });
 
+    it("counts a post synced five times once, with its newest numbers in the range", () => {
+      seedPost("x-1", "acct-x", "Synced often", { likes: 1, retweets: 1 }, NOW - 400);
+      for (const [index, likes] of [2, 3, 4, 50].entries()) {
+        db.insert(engagementMetrics)
+          .values({ id: `x-1-again-${index}`, contentPostId: "x-1-post", snapshotAt: NOW - 300 + index * 100, likes, retweets: 8 })
+          .run();
+      }
+      seedPost("x-2", "acct-x", "Synced once", { likes: 10, retweets: 2 });
+
+      expect(getAverageEngagementMetrics(0)).toMatchObject([
+        { platform: "x", snapshots: 2, avgLikes: 30, avgRetweets: 5, lastSnapshotAt: NOW },
+      ]);
+      const top = getTopPostsByEngagement(0);
+      expect(top.reduce((sum, row) => sum + row.likes, 0) / top.length).toBe(30);
+    });
+
     it("ignores snapshots older than the range", () => {
       seedPost("x-1", "acct-x", "X old", { likes: 10 }, NOW - 86_400);
 

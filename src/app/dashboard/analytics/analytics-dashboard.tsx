@@ -408,6 +408,7 @@ function ContentTab({ data, range }: { data: any; range: TimeRange }) {
   const topPosts: TopPostRow[] = data.topPosts ?? [];
   const averages: PlatformEngagementAverages[] = data.avgMetrics ?? [];
   const sections = buildPlatformSections(topPosts, averages);
+  const lastRead = Math.max(0, ...sections.map((section) => section.averages?.lastSnapshotAt ?? 0));
 
   return (
     <div className="space-y-4">
@@ -418,6 +419,12 @@ function ContentTab({ data, range }: { data: any; range: TimeRange }) {
         dataKeys={[{ key: "count", label: "Posts", color: "var(--chart-1)" }]}
         xAxisKey="date"
       />
+      {lastRead > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Each post counts once, with the newest numbers Signals read in this time range. Last read{" "}
+          {formatDateTime(lastRead)}.
+        </p>
+      )}
       {sections.length > 0 ? (
         sections.map((section) => (
           <PlatformEngagementSection key={section.platform ?? "unattributed"} section={section} />
@@ -638,6 +645,16 @@ function SyncHealthSkeleton() {
 }
 
 // ── Helpers ─────────────────────────────────────
+
+function formatDateTime(unix: number): string {
+  return new Date(unix * 1000).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
 
 function StatusDot({ status }: { status: string }) {
   const color =

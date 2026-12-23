@@ -38,6 +38,7 @@ beforeEach(() => {
     if (url.includes("/users/me?")) return Response.json({ data: owner });
     if (url.includes("/mentions?")) return Response.json({ data: [{
       id: "789", text: "Hello", author_id: "200", created_at: archive[0].createdAt,
+      public_metrics: { like_count: 1 },
     }] });
     if (url.endsWith("/revoke")) throw new Error("Offline");
     throw new Error("Unexpected call");

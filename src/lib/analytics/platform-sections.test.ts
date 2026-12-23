@@ -22,6 +22,7 @@ function averages(platform: string | null): PlatformEngagementAverages {
   return {
     platform,
     snapshots: 1,
+    lastSnapshotAt: 1,
     avgLikes: 1,
     avgComments: 1,
     avgShares: 1,
