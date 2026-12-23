@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { nanoid } from "nanoid";
+import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
 import { createMediaAsset } from "@/lib/db/queries/media";
 import {
   hasVerifiedGravatar,
   resolveContactAvatar,
-  usableFallbackAvatarUrl,
 } from "@/lib/db/queries/resolve-contact-avatar";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
@@ -95,6 +95,21 @@ describe("resolveContactAvatar", () => {
     );
   });
 
+  it("reads a picture address of only spaces on an account as none", () => {
+    const contact = createContact({ name: "Ada" });
+    const account = { contactId: contact.id, avatarUrl: "  " };
+    db.insert(contactIdentities).values([
+      { ...account, id: nanoid(), platform: "x", platformUserId: "ada", isPrimary: 1 },
+      { ...account, id: nanoid(), platform: "gmail", platformUserId: "ada" },
+    ]).run();
+    const identities = db.select().from(contactIdentities).all();
+    const fallbackAvatarUrl = "https://example.com/fallback.jpg";
+    expect(resolveContactAvatar({ identities, fallbackAvatarUrl })).toBe(fallbackAvatarUrl);
+
+    identities[1].avatarUrl = "https://example.com/second.jpg";
+    expect(resolveContactAvatar({ identities, fallbackAvatarUrl })).toBe("https://example.com/second.jpg");
+  });
+
   it("returns null rather than an unverified gravatar URL", () => {
     // `?d=404` means an address with no Gravatar yields a broken image, and every caller reads a
     // non-null result as "this contact has an avatar".
@@ -109,7 +124,7 @@ describe("resolveContactAvatar", () => {
   });
 });
 
-describe("usableFallbackAvatarUrl", () => {
+describe("usableAvatarUrl", () => {
   it.each([
     "https://example.test/a.png",
     "http://example.test/a.png",
@@ -117,7 +132,7 @@ describe("usableFallbackAvatarUrl", () => {
     "Http://127.0.0.1:8080/A.png",
     "hTTps://[::1]/A.png",
   ])("returns %s as it was given", (url) => {
-    expect(usableFallbackAvatarUrl(url)).toBe(url);
+    expect(usableAvatarUrl(url)).toBe(url);
     expect(resolveContactAvatar({ identities: [], fallbackAvatarUrl: url })).toBe(url);
   });
 
@@ -127,7 +142,7 @@ describe("usableFallbackAvatarUrl", () => {
     "file:///a.png", "FILE:///a.png", "ftp://example.test/a.png", "data:image/png;base64,AAAA",
     "javascript:alert(1)", "//example.test/a.png", "/a.png", "example.test/a.png", "", "  ", null, undefined, 7,
   ])("skips %s, so a verified Gravatar is shown instead", (value) => {
-    expect(usableFallbackAvatarUrl(value)).toBeNull();
+    expect(usableAvatarUrl(value)).toBeNull();
     expect(resolveContactAvatar({
       identities: [],
       fallbackAvatarUrl: value as string,

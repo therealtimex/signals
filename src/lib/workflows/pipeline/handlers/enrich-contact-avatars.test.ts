@@ -245,6 +245,29 @@ describe("enrichContactAvatars", () => {
     expect(recalcSpy).toHaveBeenCalledWith(contact.id);
   });
 
+  it.each([
+    ["platform data", (url: string) => ({ platformData: JSON.stringify({ picture: url }) }), () => ({})],
+    ["legacy metadata", () => ({}), (url: string) => ({ metadata: JSON.stringify({ legacyAvatarUrl: url }) })],
+  ])("reads an address from %s by the shared rule: any letter case, and a host", async (_from, onAccount, onContact) => {
+    const seed = (name: string, url: string) => {
+      const contact = createContact({ name, ...onContact(url) });
+      const identity = createIdentity({
+        contactId: contact.id, platform: "gmail", platformUserId: name, isPrimary: 1, isActive: 1, ...onAccount(url),
+      });
+      return { contact, identity };
+    };
+    const capitals = seed("capitals", "HTTPS://cdn.example/Photo.PNG");
+    const noHost = seed("no-host", "https://");
+    const fetchImpl = avatarFetch(["HTTPS://cdn.example/Photo.PNG", "https://cdn.example/Photo.PNG"]);
+
+    const report = await enrichContactAvatars([capitals.contact.id, noHost.contact.id], buildCtx(fetchImpl));
+
+    expect(report.outcomes).toMatchObject([{ status: "updated" }, { status: "skipped", reason: "no_source" }]);
+    expect(getIdentityById(capitals.identity.id)?.avatarUrl).toBe("HTTPS://cdn.example/Photo.PNG");
+    expect(getIdentityById(noHost.identity.id)?.avatarUrl).toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("verifies gravatar on 200 and records gravatarVerifiedAt", async () => {
     const contact = createContact({ name: "Gravatar Hit", platform: "x", platformUserId: "gravatar-hit" });
     createIdentity({

@@ -24,4 +24,26 @@ describe("validateIdentityAvatarUrl", () => {
     expect(() => validateIdentityAvatarUrl("file:///tmp/avatar.jpg")).toThrow(/upload-avatar/);
     expect(() => validateIdentityAvatarUrl("/Users/me/avatar.jpg")).toThrow(/upload-avatar/);
   });
+
+  it.each(["HTTPS://Example.test/A.PNG?Sig=AbC", "Http://example.test/a.png", "  https://example.test/a.png "])(
+    "accepts %s with the scheme in any letter case",
+    (url) => {
+      expect(validateIdentityAvatarUrl(url)).toBe(url.trim());
+    },
+  );
+
+  // Accepted before, though no picture can load from them, so they are skipped and not refused.
+  it.each(["https://", "http://", "https:///a.png", "https://?a=1", "https://exa mple.test/a.png", "", "  "])(
+    "skips %j, which has no usable host",
+    (url) => {
+      expect(validateIdentityAvatarUrl(url)).toBeUndefined();
+    },
+  );
+
+  it.each(["FILE:///a.png", "ftp://example.test/a.png", "example.test/a.png", "https:example.test/a.png", "HTTPS://"])(
+    "still refuses %s",
+    (url) => {
+      expect(() => validateIdentityAvatarUrl(url)).toThrow(/must be an http\(s\) URL/);
+    },
+  );
 });

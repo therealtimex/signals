@@ -1,6 +1,5 @@
+import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import type { ContactIdentity } from "@/lib/db/types";
-
-import { usableFallbackAvatarUrl } from "./resolve-contact-avatar";
 
 export type ContactProfile = {
   headline: string | null;
@@ -68,8 +67,8 @@ export function fillContactProfileMetadata(
   const stored = object(root.contactProfile);
   const patch: ProfileValues = {};
   for (const key of profileKeys) {
-    const value = key === "avatarUrl" ? usableFallbackAvatarUrl(incoming[key]) : profileValueOrNull(incoming[key]);
-    const established = key === "avatarUrl" ? usableFallbackAvatarUrl(stored[key]) : storedValue(stored[key]);
+    const value = key === "avatarUrl" ? usableAvatarUrl(incoming[key]) : profileValueOrNull(incoming[key]);
+    const established = key === "avatarUrl" ? usableAvatarUrl(stored[key]) : storedValue(stored[key]);
     if (value && !current[key] && !established) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return undefined;

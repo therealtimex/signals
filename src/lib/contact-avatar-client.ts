@@ -1,3 +1,5 @@
+import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
+
 export function contactDisplayInitials(input: {
   name?: string;
   firstName?: string;
@@ -19,16 +21,20 @@ export function contactDisplayInitials(input: {
   return parts[0].slice(0, 2).toUpperCase();
 }
 
-/** Identity avatarUrl must be an external https URL from a synced platform — not local paths. */
+/**
+ * The picture address to store on an account. Undefined when there is none, or when it starts with
+ * http(s):// but has no usable host: callers save the rest. Anything else, such as a local path, is
+ * refused.
+ */
 export function validateIdentityAvatarUrl(avatarUrl: string | undefined): string | undefined {
   if (avatarUrl === undefined) return undefined;
 
   const trimmed = avatarUrl.trim();
   if (!trimmed) return undefined;
 
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-    return trimmed;
-  }
+  const usable = usableAvatarUrl(trimmed);
+  if (usable) return usable;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return undefined;
 
   throw new Error(
     "avatarUrl must be an http(s) URL from a synced platform. For generated or local images, upload via upload-avatar.sh (POST /api/media + role=avatar attachment) instead of setting avatarUrl.",
