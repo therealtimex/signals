@@ -390,7 +390,7 @@ function applyLookupFailure(
     for (const state of states.values()) {
       if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) continue;
       state.skipReason = reason;
-      if (error instanceof RateLimitError) {
+      if (error instanceof RateLimitError && error.isRetryAfterKnown) {
         state.skipDetail = { retryAfter: Math.max(0, error.retryAfter) };
       }
     }

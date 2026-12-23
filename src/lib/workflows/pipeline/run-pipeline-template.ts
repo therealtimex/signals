@@ -179,7 +179,9 @@ function stepAdvice(handler: string, report: PipelineStepReport): string | null 
 
   if (withReason("x_not_connected")) return "Connect X to enable profile hydration.";
   if (withReason("x_reauth_required")) return "Reconnect X to resume profile hydration.";
-  if (withReason("x_access_restricted")) return "The connected X API tier does not allow user lookup.";
+  if (withReason("x_access_restricted")) {
+    return "X does not allow the connected account to look up profiles. Check the account and its API access at X.";
+  }
   if (withReason("x_credits_depleted")) {
     return "The API credits of the connected X account are used up. Add credits at X to look up more profiles.";
   }

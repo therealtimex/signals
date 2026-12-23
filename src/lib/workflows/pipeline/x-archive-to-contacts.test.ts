@@ -360,9 +360,9 @@ describe("from an X archive to contacts with names (#183)", () => {
 
   const refusals: Array<[string, () => Response, string, string]> = [
     ["the limit is reached", () => json({ title: "Too Many Requests" }, 429), "x_rate_limited",
-      "X limits profile lookups. The limit ends in about 1m."],
+      "X limits profile lookups for now."],
     ["the account may not look up users", () => json({ detail: "Not in your tier" }, 403), "x_access_restricted",
-      "The connected X API tier does not allow user lookup."],
+      "X does not allow the connected account to look up profiles. Check the account and its API access at X."],
     ["the credits are used up", () => json({ title: "CreditsDepleted", detail: "No credits" }, 402), "x_credits_depleted",
       "The API credits of the connected X account are used up. Add credits at X to look up more profiles."],
     ["the login has expired", () => json({ title: "Unauthorized" }, 401), "x_reauth_required",
