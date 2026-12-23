@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { ContactGoalStatusError, getContactById, updateContact, deleteContact } from "@/lib/db/queries/contacts";
+import { ContactGoalStatusError, getContactById, deleteContact } from "@/lib/db/queries/contacts";
+import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import { channelInputSchema, employmentInputSchema } from "@/lib/agent-tools/schemas";
 import { ChannelWriteError } from "@/lib/db/queries/contact-channel-writes";
 import { EmploymentWriteError } from "@/lib/db/queries/contact-employment-writes";
@@ -20,7 +21,7 @@ const updateContactSchema = z.object({
   name: z.string().min(1).optional(),
   firstName: z.string().optional(),
   lastName: z.string().optional(),
-  headline: z.string().optional(),
+  headline: z.string().optional().nullable(),
   orgId: z.string().optional().nullable(),
   company: z.string().optional().nullable(),
   title: z.string().optional(),
@@ -28,9 +29,9 @@ const updateContactSchema = z.object({
   avatarUrl: z.string().optional(),
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
-  bio: z.string().optional(),
-  location: z.string().optional(),
-  website: z.string().optional(),
+  bio: z.string().optional().nullable(),
+  location: z.string().optional().nullable(),
+  website: z.string().optional().nullable(),
   photoUrl: z.string().optional(),
   tags: z.string().optional(),
   funnelStage: z
@@ -93,12 +94,13 @@ async function updateContactHandler(
       updates.orgId = resolvedCompany.orgId;
     }
 
-    const contact = updateContact(id, updates, "api:update_contact");
+    const result = updateContactWithProfile(id, updates, "api:update_contact");
 
-    if (!contact) {
+    if (!result) {
       return NextResponse.json({ error: "Contact not found" }, { status: 404 });
     }
-    return NextResponse.json(contact);
+    const { contact, notStored } = result;
+    return NextResponse.json(notStored.length > 0 ? { ...contact, notStored } : contact);
   } catch (error) {
     if (error instanceof ChannelWriteError || error instanceof ContactGoalStatusError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

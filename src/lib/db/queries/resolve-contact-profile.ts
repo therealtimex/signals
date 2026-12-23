@@ -7,15 +7,28 @@ export type ContactProfile = {
   website: string | null;
 };
 
+export const CONTACT_PROFILE_FIELDS = ["headline", "location", "website", "bio"] as const;
+export type ContactProfileField = (typeof CONTACT_PROFILE_FIELDS)[number];
+
+/** The `contact_identities` column behind each profile field. */
+export const CONTACT_PROFILE_COLUMNS = {
+  headline: "headline",
+  location: "location",
+  website: "websiteUrl",
+  bio: "bio",
+} as const satisfies Record<ContactProfileField, keyof ContactIdentity>;
+
+/** Text of only spaces is no value: it would show as blank and hide another account's (#754). */
+export function profileValueOrNull(value: string | null | undefined): string | null {
+  return value?.trim() ? value : null;
+}
+
 export type ResolveContactProfileInput = {
   identities: ContactIdentity[];
   legacy?: Partial<ContactProfile>;
 };
 
-function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
-  if (identities.length === 0) return undefined;
-  const explicit = identities.find((identity) => identity.isPrimary);
-  if (explicit) return explicit;
+function pickMostRecentlySynced(identities: ContactIdentity[]): ContactIdentity | undefined {
   return [...identities].sort((a, b) => {
     const syncA = a.lastSyncedAt ?? a.createdAt;
     const syncB = b.lastSyncedAt ?? b.createdAt;
@@ -23,42 +36,42 @@ function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | u
   })[0];
 }
 
-function pickIdentityField(
+function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
+  return identities.find((identity) => identity.isPrimary) ?? pickMostRecentlySynced(identities);
+}
+
+/**
+ * The identity a profile field is read from: the primary identity when it has a value, else the
+ * most recently synced one that has. When none has, the primary, which is where a new value goes.
+ * Reads and edits share this, so an edit lands where the value is shown from (#754).
+ */
+export function pickProfileFieldIdentity(
   identities: ContactIdentity[],
-  read: (identity: ContactIdentity) => string | null | undefined,
-): string | null {
+  field: ContactProfileField,
+): ContactIdentity | undefined {
+  const column = CONTACT_PROFILE_COLUMNS[field];
   const primary = pickPrimaryIdentity(identities);
-  const primaryValue = primary ? read(primary) : null;
-  if (primaryValue) return primaryValue;
+  const hasValue = (identity: ContactIdentity) => profileValueOrNull(identity[column]) !== null;
+  if (primary && hasValue(primary)) return primary;
+  return pickMostRecentlySynced(identities.filter(hasValue)) ?? primary;
+}
 
-  const withValue = identities
-    .map((identity) => ({ identity, value: read(identity) }))
-    .filter((row): row is { identity: ContactIdentity; value: string } => Boolean(row.value))
-    .sort((a, b) => {
-      const syncA = a.identity.lastSyncedAt ?? a.identity.createdAt;
-      const syncB = b.identity.lastSyncedAt ?? b.identity.createdAt;
-      return syncB - syncA;
-    });
-
-  return withValue[0]?.value ?? null;
+function readProfileField(
+  identities: ContactIdentity[],
+  field: ContactProfileField,
+): string | null {
+  return profileValueOrNull(
+    pickProfileFieldIdentity(identities, field)?.[CONTACT_PROFILE_COLUMNS[field]],
+  );
 }
 
 /** Profile resolution: primary identity → newest identity → legacy scalar shim. */
 export function resolveContactProfile(input: ResolveContactProfileInput): ContactProfile {
   const legacy = input.legacy ?? {};
   return {
-    headline:
-      pickIdentityField(input.identities, (identity) => identity.headline) ??
-      legacy.headline ??
-      null,
-    bio: pickIdentityField(input.identities, (identity) => identity.bio) ?? legacy.bio ?? null,
-    location:
-      pickIdentityField(input.identities, (identity) => identity.location) ??
-      legacy.location ??
-      null,
-    website:
-      pickIdentityField(input.identities, (identity) => identity.websiteUrl) ??
-      legacy.website ??
-      null,
+    headline: readProfileField(input.identities, "headline") ?? legacy.headline ?? null,
+    bio: readProfileField(input.identities, "bio") ?? legacy.bio ?? null,
+    location: readProfileField(input.identities, "location") ?? legacy.location ?? null,
+    website: readProfileField(input.identities, "website") ?? legacy.website ?? null,
   };
 }
