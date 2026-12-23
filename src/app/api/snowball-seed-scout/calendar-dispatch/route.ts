@@ -17,6 +17,9 @@ const calendarDispatchSchema = z.object({
  * Stable, idempotent target for the otherwise free-form Calendar dispatcher.
  * The Calendar agent forwards its injected context; Signals owns launch; the assigned terminal reports through realtimex-task.
  *
+ * `calendarTaskAction` tells the agent what to do with its Calendar task (#679): `complete`, `fail`
+ * (with `calendarTaskError` as the reason) or `wait` (send the same request again later).
+ *
  * Deprecated response fields (#648), kept only so the response shape does not change:
  * `calendarTaskAcknowledged` is always `false`, `dispatcherTerminalSessionId` is always `null`
  * and `dispatcherReleaseScheduled` is always `false`. Signals does not report the Calendar task

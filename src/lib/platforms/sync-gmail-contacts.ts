@@ -1,7 +1,7 @@
 import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, contactIdentities } from "@/lib/db/schema";
-import { createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { findContactByChannel } from "@/lib/db/queries/contact-channels";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
@@ -11,6 +11,7 @@ import {
   mapGooglePersonToIdentity,
 } from "@/lib/platforms/gmail/mappers";
 import { getGoogleContacts } from "@/lib/platforms/gmail/client";
+import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import type { GooglePerson } from "@/lib/platforms/gmail/client";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
@@ -118,15 +119,7 @@ function processGooglePerson(
 
   if (existingIdentity) {
     // Update existing contact with latest Google data
-    const contactData = mapGooglePersonToContact(person);
-    updateContact(existingIdentity.contactId, {
-      firstName: contactData.firstName,
-      lastName: contactData.lastName,
-      email: contactData.email,
-      phone: contactData.phone,
-      company: contactData.company,
-      title: contactData.title,
-    });
+    updateKnownContact(existingIdentity.contactId, mapGooglePersonToContact(person));
 
     // Update identity with latest platform data
     const identityData = mapGooglePersonToIdentity(person, existingIdentity.contactId);
@@ -159,14 +152,7 @@ function processGooglePerson(
     const emailMatch = findContactByChannel("email", email);
 
     if (emailMatch) {
-      updateContact(emailMatch.id, {
-        firstName: contactData.firstName ?? emailMatch.firstName,
-        lastName: contactData.lastName ?? emailMatch.lastName,
-        phone: contactData.phone ?? emailMatch.phone,
-        company: contactData.company ?? emailMatch.company,
-        title: contactData.title ?? emailMatch.title,
-        email: contactData.email,
-      }, "sync:gmail_contacts");
+      updateKnownContact(emailMatch.id, contactData, "sync:gmail_contacts");
 
       const identityData = mapGooglePersonToIdentity(person, emailMatch.id);
       createIdentity(identityData);

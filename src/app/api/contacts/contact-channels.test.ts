@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { POST, GET as listContactsRoute } from "@/app/api/contacts/route";
 import { PUT, GET as getContactRoute } from "@/app/api/contacts/[id]/route";
-import { createContact } from "@/lib/db/queries/contacts";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { DEPRECATED_PLATFORM_FIELDS_MESSAGE, INVALID_JSON_BODY_MESSAGE, UNSUPPORTED_IDENTITY_UPDATE_MESSAGE } from "@/lib/api/contact-route-validation";
 import { resetCoreTables } from "@/test/db";
@@ -262,5 +263,31 @@ describe("contact channels API", () => {
     expect(refreshed.channels.map((c: { id: string }) => c.id).sort()).toEqual(
       [work.id, personal.id].sort(),
     );
+  });
+
+  // Importers leave a missing value out (google-keeps-details.test.ts); an explicit empty one clears.
+  describe("an explicit empty value clears the phone number and the email address", () => {
+    function contactWithBoth(): string {
+      return createContact({ name: "Clear Me", email: "clear.me@example.com", phone: "+1 202-555-0104" }).id;
+    }
+
+    it.each([
+      ["empty fields", { email: "", phone: "" }],
+      ["an empty channel list", { channels: [] }],
+    ])("contact update route, %s", async (_name, body) => {
+      const id = contactWithBoth();
+      const res = await PUT(
+        new NextRequest(`http://localhost/api/contacts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+        { params: Promise.resolve({ id }) },
+      );
+      expect(res.status).toBe(200);
+      expect(getContactById(id)).toMatchObject({ email: null, phone: null, channels: [] });
+    });
+
+    it("update_contact tool", async () => {
+      const contactId = contactWithBoth();
+      await invokeAgentTool("update_contact", { contactId, email: "", phone: "" });
+      expect(getContactById(contactId)).toMatchObject({ email: null, phone: null, channels: [] });
+    });
   });
 });

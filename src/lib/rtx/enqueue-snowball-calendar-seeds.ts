@@ -121,12 +121,22 @@ export function formatSnowballCalendarTitle(url: string): string {
   }
 }
 
+/**
+ * The dispatcher's whole job (#679): send one request, repeat it until the run has a result, report
+ * that result. The endpoint decides what to report; the numbers here only bound the turn.
+ */
 export function snowballDispatchPrompt(signalsBaseUrl: string): string {
   return [
     "This is a dispatcher-only task. Do not inspect files, source code, package metadata, skills, or implementation details.",
-    `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch.`,
-    "Make exactly that one launch request. The Signals endpoint resolves the template, starts the workflow using the bounded post link in queueMeta.seedValue.",
-    "A reservation or uncertain launch is not success. Only dispatchState=accepted confirms execution. Report through the assigned realtimex-task reporter: for dispatchState=accepted run the complete command exactly as webhook_auth gives it. For dispatchState=failed run the fail command exactly as webhook_auth gives it, with the failure reason as its message. Do not add --run: this context has no RealTimeX run ID, and the workflowRunId Signals returns is not one. For dispatchState=uncertain keep the task unresolved and reconcile the same request. Finish reporting before ending this turn. Do not continue into the Snowball research workflow in this thread.",
+    `Copy the JSON object inside <calendar_dispatch_context> below unchanged and POST it as application/json to ${signalsBaseUrl}/api/snowball-seed-scout/calendar-dispatch. Allow 180 seconds for the answer.`,
+    "The Signals endpoint resolves the template and starts the workflow using the bounded post link in queueMeta.seedValue. Sending the same request again never starts a second run; it only asks how the run is doing.",
+    "Then do what calendarTaskAction in the answer says, whatever the HTTP status is:",
+    "- complete: run the complete command exactly as webhook_auth gives it.",
+    "- fail: run the fail command exactly as webhook_auth gives it, with calendarTaskError as its message.",
+    "- wait: the run has no result yet. Wait 60 seconds, then send the same request again.",
+    "Also wait 60 seconds and send the same request again when there is no answer or the answer has no calendarTaskAction. Stop after 15 requests or 15 minutes, whichever comes first. If there is still no complete or fail by then, run the complete command if the last answer has dispatchState=accepted, otherwise the fail command with the message 'Signals gave no result for the run in time. The run may still have started.'",
+    "The commands use the assigned realtimex-task reporter. Do not add --run: this context has no RealTimeX run ID, and the workflowRunId Signals returns is not one. If the reporter answers with outcome not_sent, run the same command once more. If it refuses the report or the outcome is unknown, do not try another way: end the turn and state the error code.",
+    "Report once, before you end this turn. Do not continue into the Snowball research workflow in this thread.",
   ].join("\n");
 }
 
