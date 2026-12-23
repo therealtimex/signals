@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCompleteWorkflowRun, handleDispatchFollowOnWorkflow } from "@/lib/agent-tools/handlers";
 import { handleCompletePublish } from "@/lib/agent-tools/publish-handlers";
 import * as runTemplateViaRtxModule from "@/lib/agents/run-template-via-rtx";
+import { db } from "@/lib/db/client";
+import { browserConnections } from "@/lib/db/schema";
 import { createContentItem } from "@/lib/db/queries/content";
 import { ensureBrowserConnection } from "@/lib/db/queries/platform-targets";
 import { createPublishJob } from "@/lib/db/queries/publish-jobs";
@@ -295,6 +298,11 @@ describe("browser sessions a run may stop (#388, #645)", () => {
     ["a browser connection the user set up", () => {
       ensureBrowserConnection({ sessionName: "User-LinkedIn" });
       return hostSession("user-linkedin", { owner: agentOwner(OWN_THREAD) });
+    }],
+    ["a browser connection that is no longer active", () => {
+      const { id } = ensureBrowserConnection({ sessionName: "user-old" });
+      db.update(browserConnections).set({ status: "archived" }).where(eq(browserConnections.id, id)).run();
+      return hostSession("user-old", { owner: agentOwner(OWN_THREAD) });
     }],
     ["a session the app created", () =>
       hostSession("app-made", { owner: { ...agentOwner(OWN_THREAD), kind: "app" } })],

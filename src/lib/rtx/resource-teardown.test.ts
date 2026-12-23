@@ -270,10 +270,14 @@ describe("scheduleTerminalSessionRelease", () => {
 });
 
 describe("finalizeChatLinkedTerminalSession", () => {
-  it("schedules workflow terminal release and asks nothing about browser sessions", async () => {
+  it("schedules workflow terminal release, and neither lists nor stops a browser session", async () => {
     vi.useFakeTimers();
     const listSpy = vi.spyOn(browserSessions, "listRtxBrowserSessions").mockResolvedValue([]);
     listSpy.mockClear();
+    const stopSpy = vi
+      .spyOn(browserSessions, "stopRtxBrowserSession")
+      .mockResolvedValue({ success: true });
+    stopSpy.mockClear();
     const waitSpy = vi
       .spyOn(runtimeSessions, "waitForTerminalSessionIdle")
       .mockResolvedValue({ idle: true });
@@ -288,7 +292,6 @@ describe("finalizeChatLinkedTerminalSession", () => {
       terminalSessionId: "cli-agent:session-1",
     });
 
-    expect(listSpy).not.toHaveBeenCalled();
     expect(result.browserSessionTeardown).toEqual({ stopped: [], failed: [] });
 
     expect(result.terminalSessionTeardown).toEqual({
@@ -310,6 +313,9 @@ describe("finalizeChatLinkedTerminalSession", () => {
       fetch,
       { reason: WORKFLOW_COMPLETED_TERMINAL_RELEASE_REASON }
     );
+    // Also not later, from the scheduled release.
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(stopSpy).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 });

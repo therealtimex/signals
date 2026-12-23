@@ -174,6 +174,28 @@ describe("late browser session check (#645)", () => {
     expect(await runChecks(120)).toBe(0);
   });
 
+  it("keeps what others write to the run's config while its sessions are listed and stopped", async () => {
+    const run = createRun();
+    settle(run.id, "completed");
+    sessions = [session()];
+    const write = (key: string) =>
+      updateWorkflowRun(run.id, {
+        config: JSON.stringify({ ...JSON.parse(getWorkflowRun(run.id)!.config!), [key]: true }),
+      });
+    whileStopping = () => void write("duringStop");
+    const host = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await fakeHost(input, init);
+      if (String(input).includes("list-browser-sessions")) write("duringList");
+      return response;
+    }) as typeof fetch;
+    await stopReportedRunBrowserSessions(getWorkflowRun(run.id)!, env, host);
+    expect(JSON.parse(getWorkflowRun(run.id)!.config!)).toMatchObject({
+      duringList: true,
+      duringStop: true,
+      _browserSessionStop: { runId: run.id, state: "done" },
+    });
+  });
+
   it("does not trust a stop record copied from another run's config", async () => {
     const first = createRun();
     settle(first.id, "completed");

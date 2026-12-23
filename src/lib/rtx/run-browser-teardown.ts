@@ -63,7 +63,10 @@ function sessionNamesInConfig(value: unknown): string[] {
   );
 }
 
-/** Sessions the user set up: every stored browser connection, and those the runs were given. */
+/**
+ * Sessions the user set up: every stored browser connection, and those the runs were given. An
+ * archived connection counts too: its browser may still hold the user's sign-in.
+ */
 function userSessionNames(runs: Array<Pick<WorkflowRun, "config">>): string[] {
   return [
     ...listBrowserConnections(true).map((connection) => connection.sessionName),
