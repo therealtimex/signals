@@ -1,0 +1,62 @@
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import {
+  countProfilePipelineBacklog,
+  type ProfilePipelineFilters,
+} from "@/lib/db/queries/profile-pipeline-backlog";
+import { personaJobs, workflowRuns } from "@/lib/db/schema";
+
+/** A run of a pipeline template, as opposed to a run of an agent. */
+export const isPipelineRun = sql<number>`(json_valid(${workflowRuns.config}) AND json_extract(${workflowRuns.config}, '$.pipeline') IS NOT NULL)`;
+
+function storedErrors(raw: string | null): string[] {
+  try {
+    const parsed = JSON.parse(raw ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * End the pipeline runs that a former server process left running (#183). They work inside the
+ * server, so nobody goes on with them, and one of them would refuse every later start.
+ */
+export function failInterruptedPipelineRuns(
+  processStartedAt = Math.floor(Date.now() / 1000 - process.uptime()),
+): number {
+  // Whole seconds: a run of the second in which this process started may be its own.
+  const interrupted = db.select().from(workflowRuns)
+    .where(and(eq(workflowRuns.status, "running"), lt(workflowRuns.startedAt, processStartedAt), isPipelineRun))
+    .all();
+  if (interrupted.length === 0) return 0;
+
+  const now = Math.floor(Date.now() / 1000);
+  // Only while it is still running: a run that ended in the meantime keeps its outcome.
+  const end = (id: string, errors: string[]) => db.update(workflowRuns)
+    .set({ status: "failed", completedAt: now, updatedAt: now, errors: JSON.stringify(errors) })
+    .where(and(eq(workflowRuns.id, id), eq(workflowRuns.status, "running")))
+    .run();
+  for (const run of interrupted) {
+    const config = JSON.parse(run.config!) as { explicit?: boolean; filters?: ProfilePipelineFilters };
+    const left = config.explicit ? 0 : countProfilePipelineBacklog(config.filters);
+    const advice = left === 0 ? ""
+      : left === 1 ? " 1 contact still needs profile work. Run this workflow again to take it."
+      : ` ${left} contacts still need profile work. Run this workflow again to take them.`;
+    end(run.id, [...storedErrors(run.errors), `Signals was closed or restarted during this run.${advice}`]);
+  }
+
+  // The persona that was being written. One with a job belongs to a RealTimeX agent that may still answer.
+  const personaRuns = db.select({ id: workflowRuns.id }).from(workflowRuns)
+    .leftJoin(personaJobs, eq(personaJobs.workflowRunId, workflowRuns.id))
+    .where(and(
+      eq(workflowRuns.status, "running"),
+      eq(workflowRuns.workflowType, "persona"),
+      inArray(workflowRuns.parentWorkflowId, interrupted.map((run) => run.id)),
+      isNull(personaJobs.id),
+    )).all();
+  for (const run of personaRuns) {
+    end(run.id, ["Signals was closed or restarted while this persona was written."]);
+  }
+  return interrupted.length;
+}

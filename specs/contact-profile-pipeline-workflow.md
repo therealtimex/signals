@@ -153,6 +153,8 @@ POST /api/workflows/templates/[id]/run
 
 The detached promise is wrapped in a top-level try/catch that marks the run `failed` with the error — a pipeline run can never be left `running` by a thrown handler. Progress is observable through the existing run-detail polling and the thread itself (that is the point of thread attachment). **Concurrency guard:** a new non-explicit run for a template is refused with 409 `PIPELINE_RUN_ACTIVE` while another run of the same template is `running`; explicit `contactIds` runs are exempt (batch of 1 from contact detail must not be blocked by a background drain).
 
+**Restart (#183).** The detached promise dies with the server process. At boot, `failInterruptedPipelineRuns` ends pipeline runs that started before this process and are still `running` as `failed`, together with the persona run that was being written. The error says how many contacts still need work. Nothing is started again: a person runs the workflow again. A persona run with a `persona_jobs` row belongs to a RealTimeX agent and is left alone.
+
 ### 3.3 Thread provisioning (same contract as `runTemplateViaRtx`)
 
 ```

@@ -3,6 +3,12 @@ import { getBootMaintenanceState, updateBootMaintenanceState } from "./boot-main
 type Step = { name: string; run: () => void | Promise<void> };
 
 const steps: Step[] = [
+  // First, because such a run refuses every new start of its template until it is ended.
+  { name: "interrupted pipeline runs", run: async () => {
+    const { failInterruptedPipelineRuns } = await import("@/lib/workflows/pipeline/interrupted-pipeline-runs");
+    const ended = failInterruptedPipelineRuns();
+    if (ended) console.log(`[instrumentation] Ended ${ended} pipeline run(s) that a restart cut off`);
+  } },
   { name: "calendar connection", run: async () => {
     const { connectCalendarTasks } = await import("@/lib/rtx/calendar-connection");
     await connectCalendarTasks();

@@ -1,0 +1,127 @@
+/** A restart of Signals cuts off a pipeline run (#183): it ends as failed and blocks nothing. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createTemplate } from "@/lib/db/queries/workflow-templates";
+import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
+import { personaJobs, workflowRuns } from "@/lib/db/schema";
+import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
+import { failInterruptedPipelineRuns } from "@/lib/workflows/pipeline/interrupted-pipeline-runs";
+import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
+import { resetCoreTables } from "@/test/db";
+import { seedActiveIdentity, seedCachedAvatar } from "@/test/profile-pipeline-fixture";
+
+const STARTED = 1_900_000_000;
+const pipeline = {
+  version: 2, planner: "contact_profile", batchSize: 20,
+  steps: [{ id: "persona", executor: "llm", handler: "generate_persona" }],
+};
+let templateId = "";
+
+function seedContact(): string {
+  const contact = createContact({ name: "Contact" });
+  seedActiveIdentity(contact.id);
+  seedCachedAvatar(contact.id);
+  return contact.id;
+}
+
+function startedRun(startedAt: number, config: Record<string, unknown> = { pipeline: {}, explicit: false }) {
+  return createWorkflowRun({
+    templateId, workflowType: "enrich", status: "running", trigger: "template",
+    config: JSON.stringify(config), startedAt, errors: JSON.stringify(["thread is busy"]),
+  }).id;
+}
+
+const status = (id: string) => getWorkflowRun(id)!.status;
+
+beforeEach(() => {
+  resetCoreTables();
+  vi.restoreAllMocks();
+  templateId = createTemplate({
+    name: "Contact profile pipeline", description: "", templateType: "enrichment", status: "active",
+    systemPrompt: "", config: JSON.stringify({ pipeline }),
+  }).id;
+});
+
+describe("pipeline runs that a restart cut off (#183)", () => {
+  it("ends them, says how many contacts are left, and lets the next one start", async () => {
+    seedContact();
+    seedContact();
+    vi.spyOn(PIPELINE_STEP_HANDLERS, "generate_persona").mockImplementation(async (ids, ctx) => ({
+      stepId: ctx.stepId, aborted: false, outcomes: ids.map((contactId) => ({ contactId, status: "skipped" as const })),
+    }));
+    const interrupted = startedRun(STARTED - 60);
+    const press = () => runPipelineTemplate({ templateId, env: {}, waitForCompletion: true });
+    expect(await press()).toMatchObject({ success: false, errorCode: "PIPELINE_RUN_ACTIVE" });
+
+    expect(failInterruptedPipelineRuns(STARTED)).toBe(1);
+
+    const run = getWorkflowRun(interrupted)!;
+    expect(run.status).toBe("failed");
+    expect(run.completedAt).toBeTypeOf("number");
+    expect(JSON.parse(run.errors!)).toEqual([
+      "thread is busy",
+      "Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to take them.",
+    ]);
+    expect(await press()).toMatchObject({ success: true });
+  });
+
+  it("starts nothing itself", () => {
+    seedContact();
+    startedRun(STARTED - 60);
+    failInterruptedPipelineRuns(STARTED);
+    expect(db.select().from(workflowRuns).where(eq(workflowRuns.templateId, templateId)).all()).toHaveLength(1);
+  });
+
+  it("names no number for a run over named contacts, and none when nothing is left", () => {
+    const text = "Signals was closed or restarted during this run.";
+    const all = startedRun(STARTED - 60);
+    failInterruptedPipelineRuns(STARTED);
+    seedContact();
+    const named = startedRun(STARTED - 60, { pipeline: {}, explicit: true });
+    failInterruptedPipelineRuns(STARTED);
+    for (const id of [all, named]) expect(JSON.parse(getWorkflowRun(id)!.errors!).at(-1)).toBe(text);
+  });
+
+  it("leaves runs of this process, ended runs and runs of agents alone", () => {
+    const own = startedRun(STARTED);
+    const agent = startedRun(STARTED - 60, { rtxRuntimeSessionId: "session" });
+    const broken = createWorkflowRun({
+      templateId, workflowType: "enrich", status: "running", trigger: "template", config: "{", startedAt: STARTED - 60,
+    }).id;
+    const ended = startedRun(STARTED - 60);
+    db.update(workflowRuns).set({ status: "completed" }).where(eq(workflowRuns.id, ended)).run();
+
+    expect(failInterruptedPipelineRuns(STARTED)).toBe(0);
+
+    expect([own, agent, broken].map(status)).toEqual(["running", "running", "running"]);
+    expect(status(ended)).toBe("completed");
+  });
+
+  it("touches no run of this process by default", () => {
+    const own = startedRun(Math.floor(Date.now() / 1000));
+    const old = startedRun(Math.floor(Date.now() / 1000 - process.uptime()) - 60);
+    expect(failInterruptedPipelineRuns()).toBe(1);
+    expect([own, old].map(status)).toEqual(["running", "failed"]);
+  });
+
+  it("ends the persona that was being written, but not one that an agent writes", () => {
+    const contactId = seedContact();
+    const parentWorkflowId = startedRun(STARTED - 60);
+    const persona = () => createWorkflowRun({
+      workflowType: "persona", status: "running", trigger: "user", config: JSON.stringify({ contactId }),
+      startedAt: STARTED - 60, parentWorkflowId,
+    }).id;
+    const written = persona();
+    const byAgent = persona();
+    db.insert(personaJobs).values({
+      id: "job", contactId, status: "running", trigger: "user", promptVersion: 1, agentPromptVersion: 1,
+      evidenceHash: "hash", provenance: "{}", workflowRunId: byAgent,
+    }).run();
+
+    failInterruptedPipelineRuns(STARTED);
+
+    expect([written, byAgent].map(status)).toEqual(["failed", "running"]);
+  });
+});
