@@ -59,6 +59,7 @@ tools included, with `403` and a `code`:
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below) |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
+| `update_snowball_candidates` | contacts | Dismiss or reopen quarantined candidates by id, 1 to 100 per call, with one result per id. Never promotes |
 | `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null), and `events[]` (at most 50, newest first: `eventId`, `name`, `startsAt`, `endsAt`, `timezone`, `phase`, `status`, `roles`) with `eventsTotal`; local_only events and roles only with `includeLocalOnly: true`; see "Events" below |
 | `get_contact_arpp` | contacts | Project a contact as ARPP with internal or public visibility |
 | `create_contact` | contacts | Create a contact (`channels[]`, `employments[]` supported); optional `provenance` for its platform identity. Reuses an existing contact (`isExisting: true`) matched by its platform identity or email, as before, or by its name and a current company when exactly one contact matches both; otherwise a new contact may carry `possibleDuplicates` (see below). A supplied `headline`, `bio`, `location`, `website` and HTTP(S) `avatarUrl` are kept with the new contact, with or without a platform identity, and shown while no identity has a value for the field. On reuse, empty fields are filled: the four text fields on the contact's identity when it has one, otherwise with the contact. On reuse, a supplied `avatarUrl` goes on the identity the call names and replaces the picture there. When the contact had no uploaded picture, no identity picture address in a usable form (blank text, a local file URL or a web address without a host doesn't count; whether a picture loads isn't checked) and no web address kept with it before the call, the address is also kept with the contact and, unless a verified Gravatar was shown or the primary identity it already had holds an address, put on that identity. An `avatarUrl` is http or https in any letter case, with a host. One that starts with `https://` or `http://`, also in any letter case, but has no usable host is skipped and the rest is saved. Any other address, such as `file://`, is a `VALIDATION_ERROR` when the call names an identity (`platform` with `platformUserId` or `platformHandle`) and is skipped when it doesn't |
@@ -617,10 +618,27 @@ normal evidence-token Auto-commit path marks the matching candidate promoted. Op
 promote an unverified candidate from `/dashboard/quarantine` after confirming the LinkedIn profile;
 that dashboard path does not mint an `identityEvidenceToken` and is not available as an agent tool.
 
+`update_snowball_candidates` takes `{ "action": "dismiss" | "reopen", "candidateIds": [...] }` with 1
+to 100 ids; 0 or more than 100 is a `VALIDATION_ERROR` and changes nothing. It returns `counts` per
+outcome and `results[]`, one per distinct id in the order given, each with `candidateId`, `name`,
+`status` (after the call) and `outcome`:
+
+| `outcome` | Meaning |
+|---|---|
+| `dismissed` / `reopened` | The row was changed |
+| `unchanged` | It was already dismissed, or already open; nothing was written |
+| `already_promoted` | Promoted rows can't be dismissed or reopened; left alone |
+| `not_found` | No candidate has this id |
+
+A dismissed candidate returns to the queue by itself when a later attestation of the same profile in
+the same run fails again.
+
 The dashboard exposes this queue at `/dashboard/quarantine`. The sidebar badge counts only
 `identity_unverified` rows. Reviewers can filter the queue, inspect attempt history and source-run
 provenance, open the associated agent thread, dismiss an unverified candidate, reopen a dismissed
-one, or promote a confirmed identity into Contacts and Companies. Promoted candidates are immutable
+one, or promote a confirmed identity into Contacts and Companies. They can also select many rows:
+dismissing and reopening work for every row that matches the filter, promoting only for up to 100 rows
+ticked one by one. Promoted candidates are immutable
 from quarantine because their canonical contact and organization lifecycle is managed by the CRM
 surfaces.
 
