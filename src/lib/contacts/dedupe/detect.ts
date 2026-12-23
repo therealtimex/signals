@@ -9,7 +9,7 @@
  * Detection is read-only and returns *candidates*. Nothing merges until
  * `mergeContacts` is called with an explicit primary.
  */
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   contactChannels,
@@ -254,6 +254,8 @@ function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: Shar
   for (const fact of facts.values()) {
     for (const email of fact.emailKeys) owners.set(email, [...(owners.get(email) ?? []), fact.id]);
   }
+  // As one value each, because SQLite takes at most 32,766 of them in a statement.
+  const listed = (values: Iterable<string>) => sql`(SELECT value FROM json_each(${JSON.stringify([...values])}))`;
   const others = db
     .select({
       ...NAME_COLUMNS,
@@ -264,8 +266,8 @@ function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: Shar
     .where(
       and(
         eq(contactChannels.channelType, "email"),
-        inArray(contactChannels.valueNormalized, [...owners.keys()]),
-        notInArray(contactChannels.contactId, [...facts.keys()]),
+        sql`${contactChannels.valueNormalized} IN ${listed(owners.keys())}`,
+        sql`${contactChannels.contactId} NOT IN ${listed(facts.keys())}`,
         ...LIVE_FILTERS,
       ),
     )

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
 import { createContact, getContactById, restoreContact } from "@/lib/db/queries/contacts";
@@ -338,6 +338,17 @@ describe("chains and accounts", () => {
     ]);
     db.delete(contactChannels).where(eq(contactChannels.contactId, bob.id)).run();
     expect(buildDedupeReview({ contactIds: compared }).map(({ confidence }) => confidence)).toEqual([1]);
+  });
+
+  it("compares contacts with more addresses than SQLite takes values", () => {
+    const [alice, bob] = family(["same", "other person"]) as [Added, Added];
+    db.run(sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 33000)
+      INSERT INTO contact_channels (id, contact_id, channel_type, value, value_normalized, is_primary, source, created_at, updated_at)
+      SELECT 'many-' || i, ${alice.id}, 'email', 'many' || i || '@example.com', 'many' || i || '@example.com', 0, 'test', 1, 1 FROM n`);
+    const outside = createContact({ name: "Unknown", email: "many33000@example.com" });
+    expect(buildDedupeReview({ tiers: [1], contactIds: [alice.id, bob.id] }).map(({ confidence }) => confidence)).toEqual([0.8]);
+    expect(buildDedupeReview({ tiers: [1], contactIds: [alice.id, outside.id] }).map(({ confidence }) => confidence)).toEqual([1]);
   });
 
   it("still merges any two contacts that somebody chose", () => {
