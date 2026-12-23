@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createWorkflowRun,
   getWorkflowRun,
@@ -23,9 +23,12 @@ import { resetCoreTables } from "@/test/db";
 describe("dispatch_follow_on_workflow orchestrator teardown", () => {
   const orchestratorWorkspaceSlug = "f3a8c2e1-4d5b-4a7c-8e9f-0a1b2c3d4e5f";
 
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
     resetCoreTables();
     vi.restoreAllMocks();
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
     vi.spyOn(rtxEnv, "isRtxEmbedded").mockReturnValue(true);
     vi.spyOn(orchestratorThread, "getOrCreateOrchestratorThread").mockResolvedValue({
       workspaceSlug: orchestratorWorkspaceSlug,
@@ -51,7 +54,7 @@ describe("dispatch_follow_on_workflow orchestrator teardown", () => {
     });
   });
 
-  it("stops browsers, posts a Done summary, and persists orchestrator terminal cleanup", async () => {
+  it("stops the browsers of its own thread, posts a Done summary, and persists orchestrator terminal cleanup", async () => {
     const template = createTemplate({
       name: "Contact profile pipeline",
       templateType: "enrichment",
@@ -105,9 +108,16 @@ describe("dispatch_follow_on_workflow orchestrator teardown", () => {
       sessionId: "cli-agent:orchestrator-1",
     });
     expect(result.completionThreadMessage).toEqual({ posted: true });
-    expect(resourceTeardown.stopRunningRtxBrowserSessions).toHaveBeenCalledWith({
-      stopAllRunning: true,
-    });
+    expect(resourceTeardown.stopRunningRtxBrowserSessions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ownedByThread: {
+          workspaceSlug: orchestratorWorkspaceSlug,
+          threadSlug: "signals-orchestrator",
+        },
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
     expect(
       readWorkflowTerminalLifecycle(
         getWorkflowRun(parentRun.id)?.config,

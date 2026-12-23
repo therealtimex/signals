@@ -80,15 +80,6 @@ function isTerminalPublishJob(status: PublishJobStatus): boolean {
   return status === "completed" || status === "partial" || status === "failed";
 }
 
-function collectPublishBrowserSessionNames(targets: PublishJobTarget[]): string[] {
-  const names = new Set<string>([RTX_PUBLISH_SESSION_NAME]);
-  for (const target of targets) {
-    const sessionName = target.sessionName?.trim();
-    if (sessionName) names.add(sessionName);
-  }
-  return [...names];
-}
-
 type CompletePublishInput = z.infer<typeof completePublishSchema>;
 
 function normalizeCompletePublishInput(input: CompletePublishInput): CompletePublishInput {
@@ -410,8 +401,6 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     const [resourceTeardown, postedCompletion] = await Promise.all([
       finalizeChatLinkedTerminalSession({
         terminalSessionId: updated.rtxRuntimeSessionId,
-        browserSessionNames: collectPublishBrowserSessionNames(updated.targetsParsed),
-        stopAllRunningBrowsers: true,
       }),
       postPublishCompletionThreadMessage(updated),
     ]);

@@ -5,6 +5,12 @@ export const RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY =
   "rtxOrchestratorTerminalLifecycle";
 export const RTX_TERMINAL_LIFECYCLE_VERSION = 1;
 
+/**
+ * Cleanup reason Signals sets by itself when RealTimeX could not confirm a hand-off. The agent may
+ * still be working; its own report replaces the reason.
+ */
+export const UNCERTAIN_DISPATCH_CLEANUP_REASON = "workflow_dispatch_uncertain_resumable";
+
 export type WorkflowTerminalLifecycleConfigKey =
   | typeof RTX_TERMINAL_LIFECYCLE_CONFIG_KEY
   | typeof RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY;

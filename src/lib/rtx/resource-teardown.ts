@@ -37,27 +37,149 @@ export type AgentLaneResourceTeardownResult = {
   browser: BrowserSessionTeardownResult;
 };
 
-function isBrowserSessionRunning(entry: RtxBrowserSessionEntry): boolean {
+export type BrowserSessionThread = { workspaceSlug: string; threadSlug: string };
+
+/** Statuses that say no browser process of this session is left to stop. */
+const NOT_RUNNING_STATUSES = new Set(["stopped", "stale", "not-running", "port-conflict"]);
+
+/**
+ * True unless RealTimeX says the session is not running. A session it cannot place (`unknown`, or
+ * a status this version does not know) counts: stopping one that is already gone changes nothing.
+ */
+function mayBeRunning(entry: RtxBrowserSessionEntry): boolean {
   if (entry.running === true) return true;
-  const status = entry.runtime?.status?.trim().toLowerCase();
-  return status === "running" || status === "active";
+  const status = (entry.status ?? entry.runtime?.status)?.trim().toLowerCase();
+  if (status) return !NOT_RUNNING_STATUSES.has(status);
+  return entry.running !== false;
+}
+
+function isPersonInControl(entry: RtxBrowserSessionEntry): boolean {
+  return entry.control?.mode === "person" || Boolean(entry.control?.person?.since);
+}
+
+function isAgentInThread(
+  actor: { kind?: string; workspaceSlug?: string | null; threadSlug?: string | null },
+  thread: BrowserSessionThread,
+): boolean {
+  return (
+    actor.kind === "agent" &&
+    actor.workspaceSlug?.trim() === thread.workspaceSlug &&
+    actor.threadSlug?.trim() === thread.threadSlug
+  );
 }
 
 /**
  * True when RealTimeX recorded that a terminal agent in exactly this workspace and thread created
- * the session. A missing, `app` or `unknown` owner is never a match: when ownership is not known,
- * the session is kept (#645).
+ * the session, and nobody else has started it since. A missing, `app` or `unknown` owner is never
+ * a match: when ownership is not known, the session is kept (#645).
  */
-function isOwnedByThread(
-  entry: RtxBrowserSessionEntry,
-  thread: { workspaceSlug: string; threadSlug: string },
-): boolean {
-  const owner = entry.owner;
-  if (!owner || owner.kind !== "agent") return false;
-  return (
-    owner.workspaceSlug?.trim() === thread.workspaceSlug &&
-    owner.threadSlug?.trim() === thread.threadSlug
+function isOwnedByThread(entry: RtxBrowserSessionEntry, thread: BrowserSessionThread): boolean {
+  if (!entry.owner || !isAgentInThread(entry.owner, thread)) return false;
+  const startedBy = entry.control?.startedBy;
+  return !startedBy || isAgentInThread(startedBy, thread);
+}
+
+/**
+ * The sessions of `thread` that may be stopped: running or unknown, created there by an agent,
+ * not controlled by the person, not `signals-publish` and not in `keepSessionNames` (#388, #645).
+ */
+export function selectThreadOwnedBrowserSessions(
+  sessions: RtxBrowserSessionEntry[],
+  thread: BrowserSessionThread,
+  keepSessionNames: string[] = [],
+): RtxBrowserSessionEntry[] {
+  return selectStoppableBrowserSessions(sessions, keepSessionNames, (entry) =>
+    isOwnedByThread(entry, thread),
   );
+}
+
+function selectStoppableBrowserSessions(
+  sessions: RtxBrowserSessionEntry[],
+  keepSessionNames: string[],
+  matches: (entry: RtxBrowserSessionEntry, normalizedName: string) => boolean,
+): RtxBrowserSessionEntry[] {
+  const kept = new Set([RTX_PUBLISH_SESSION_NAME, ...keepSessionNames].map(normalizeSessionName));
+  const selected = new Map<string, RtxBrowserSessionEntry>();
+  for (const entry of sessions) {
+    const name = normalizeSessionName(entry.sessionName);
+    if (!name || kept.has(name) || selected.has(name)) continue;
+    if (!mayBeRunning(entry) || isPersonInControl(entry) || !matches(entry, name)) continue;
+    selected.set(name, entry);
+  }
+  return [...selected.values()];
+}
+
+function normalizeSessionName(name: string | null | undefined): string {
+  return name?.trim().toLowerCase() ?? "";
+}
+
+export type BrowserSessionStop = {
+  sessionName: string;
+  /** Whether this list still allows the stop. Asked right before it. */
+  isAllowed: (sessions: RtxBrowserSessionEntry[]) => boolean;
+};
+
+/**
+ * Stop the given sessions one after the other, on purpose: a person or another thread can take a
+ * session over at any time, and RealTimeX has no stop that depends on who holds it. So each stop
+ * rests on a list made right before it. `sessions` serves the first one, and every stop after an
+ * earlier one lists again, which keeps the gap as short as one list call. When that call fails, the
+ * remaining sessions stay open and are reported as failed.
+ */
+export async function stopBrowserSessions(
+  sessions: RtxBrowserSessionEntry[],
+  stops: BrowserSessionStop[],
+  env: EnvLike = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<BrowserSessionTeardownResult> {
+  const result: BrowserSessionTeardownResult = { stopped: [], failed: [] };
+  let current = sessions;
+  let isFresh = true;
+  for (const [index, stop] of stops.entries()) {
+    if (!stop.isAllowed(current)) continue;
+    if (!isFresh) {
+      try {
+        current = await listRtxBrowserSessions(env, fetchImpl);
+      } catch (error) {
+        const message = errorMessage(error, "Failed to list browser sessions");
+        result.failed.push(
+          ...stops.slice(index).map(({ sessionName }) => ({ sessionName, error: message })),
+        );
+        return result;
+      }
+      isFresh = true;
+      if (!stop.isAllowed(current)) continue;
+    }
+    isFresh = false;
+    try {
+      await stopRtxBrowserSession(stop.sessionName, env, fetchImpl);
+      result.stopped.push(stop.sessionName);
+    } catch (error) {
+      result.failed.push({
+        sessionName: stop.sessionName,
+        error: errorMessage(error, "Failed to stop browser session"),
+      });
+    }
+  }
+  return result;
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+/** One stop for each session `select` picks, allowed as long as `select` still picks it. */
+export function browserSessionStops(
+  sessions: RtxBrowserSessionEntry[],
+  select: (sessions: RtxBrowserSessionEntry[]) => RtxBrowserSessionEntry[],
+): BrowserSessionStop[] {
+  return select(sessions).map(({ sessionName }) => ({
+    sessionName: sessionName.trim(),
+    isAllowed: (current) =>
+      select(current).some(
+        (entry) => normalizeSessionName(entry.sessionName) === normalizeSessionName(sessionName),
+      ),
+  }));
 }
 
 export async function stopRunningRtxBrowserSessions(
@@ -65,15 +187,14 @@ export async function stopRunningRtxBrowserSessions(
     sessionNames?: string[];
     /** Keep shared borrowed sessions, even when another selector matches them. */
     keepSessionNames?: string[];
-    stopAllRunning?: boolean;
-    /** Stop the running sessions a terminal agent created from this workspace and thread (#645). */
-    ownedByThread?: { workspaceSlug: string; threadSlug: string };
+    /** Stop the sessions a terminal agent created from this workspace and thread (#645). */
+    ownedByThread?: BrowserSessionThread;
+    /** Asked again right before each stop: listing takes seconds, and a run can start meanwhile. */
+    mayStop?: () => boolean;
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch
 ): Promise<BrowserSessionTeardownResult> {
-  const result: BrowserSessionTeardownResult = { stopped: [], failed: [] };
-
   const ownedByThread = input.ownedByThread
     ? {
         workspaceSlug: input.ownedByThread.workspaceSlug.trim(),
@@ -81,81 +202,48 @@ export async function stopRunningRtxBrowserSessions(
       }
     : null;
   const hasOwnerScope = Boolean(ownedByThread?.workspaceSlug && ownedByThread.threadSlug);
-  if (
-    !input.stopAllRunning &&
-    !hasOwnerScope &&
-    (!input.sessionNames || input.sessionNames.length === 0)
-  ) {
-    return result;
+  if (!hasOwnerScope && (!input.sessionNames || input.sessionNames.length === 0)) {
+    return { stopped: [], failed: [] };
   }
 
   let sessions: RtxBrowserSessionEntry[];
   try {
     sessions = await listRtxBrowserSessions(env, fetchImpl);
   } catch (error) {
-    result.failed.push({
-      sessionName: "*",
-      error: error instanceof Error ? error.message : "Failed to list browser sessions",
-    });
-    return result;
+    return {
+      stopped: [],
+      failed: [{
+        sessionName: "*",
+        error: errorMessage(error, "Failed to list browser sessions"),
+      }],
+    };
   }
 
-  const requestedNames = new Set<string>();
-  for (const name of input.sessionNames ?? []) {
-    const trimmed = name.trim().toLowerCase();
-    if (trimmed) requestedNames.add(trimmed);
-  }
-
-  const keptNames = new Set((input.keepSessionNames ?? []).map((name) => name.trim().toLowerCase()));
-
-  const targets = sessions.filter((entry) => {
-    if (!entry.sessionName?.trim() || !isBrowserSessionRunning(entry)) return false;
-    if (entry.sessionName.trim().toLowerCase() === RTX_PUBLISH_SESSION_NAME) return false;
-    if (keptNames.has(entry.sessionName.trim().toLowerCase())) return false;
-    if (input.stopAllRunning) return true;
-    if (hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) return true;
-    return requestedNames.has(entry.sessionName.trim().toLowerCase());
-  });
-
-  const seen = new Set<string>();
-  for (const entry of targets) {
-    const sessionName = entry.sessionName.trim();
-    const key = sessionName.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    try {
-      await stopRtxBrowserSession(sessionName, env, fetchImpl);
-      result.stopped.push(sessionName);
-    } catch (error) {
-      result.failed.push({
-        sessionName,
-        error: error instanceof Error ? error.message : "Failed to stop browser session",
-      });
-    }
-  }
-
-  return result;
+  const requestedNames = new Set((input.sessionNames ?? []).map(normalizeSessionName));
+  const select = (current: RtxBrowserSessionEntry[]) =>
+    input.mayStop && !input.mayStop()
+      ? []
+      : selectStoppableBrowserSessions(
+          current,
+          input.keepSessionNames ?? [],
+          (entry, name) =>
+            Boolean(hasOwnerScope && ownedByThread && isOwnedByThread(entry, ownedByThread)) ||
+            requestedNames.has(name),
+        );
+  return stopBrowserSessions(sessions, browserSessionStops(sessions, select), env, fetchImpl);
 }
 
 export async function releaseAgentLaneResources(
   input: {
     terminalSessionId?: string | null;
     browserSessionNames?: string[];
-    stopAllRunningBrowserSessions?: boolean;
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch
 ): Promise<AgentLaneResourceTeardownResult> {
   const [terminal, browser] = await Promise.all([
     terminateTerminalRuntimeSession(input.terminalSessionId, env, fetchImpl),
-    stopRunningRtxBrowserSessions(
-      {
-        sessionNames: input.browserSessionNames,
-        stopAllRunning: input.stopAllRunningBrowserSessions,
-      },
-      env,
-      fetchImpl
-    ),
+    stopRunningRtxBrowserSessions({ sessionNames: input.browserSessionNames }, env, fetchImpl),
   ]);
 
   return { terminal, browser };
@@ -242,12 +330,13 @@ export function scheduleWorkflowTerminalSessionRelease(
   );
 }
 
-/** Stop browsers (optional) and schedule v3 workflow-style terminal release. */
+/**
+ * Schedule the v3 workflow-style terminal release after a publish or persona job. Such a job ends
+ * without stopping a browser session: its lease and tabs are its own, the sessions are not (#388).
+ */
 export async function finalizeChatLinkedTerminalSession(
   input: {
     terminalSessionId: string | null | undefined;
-    browserSessionNames?: string[];
-    stopAllRunningBrowsers?: boolean;
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch
@@ -255,20 +344,12 @@ export async function finalizeChatLinkedTerminalSession(
   browserSessionTeardown: BrowserSessionTeardownResult;
   terminalSessionTeardown: ScheduledTerminalSessionRelease;
 }> {
-  const browserSessionTeardown = await stopRunningRtxBrowserSessions(
-    {
-      sessionNames: input.browserSessionNames,
-      stopAllRunning: input.stopAllRunningBrowsers,
-    },
-    env,
-    fetchImpl
-  );
   const terminalSessionTeardown = scheduleWorkflowTerminalSessionRelease(
     input.terminalSessionId,
     env,
     fetchImpl
   );
-  return { browserSessionTeardown, terminalSessionTeardown };
+  return { browserSessionTeardown: { stopped: [], failed: [] }, terminalSessionTeardown };
 }
 
 export function formatDeferredTerminalTeardownNote(input: {
