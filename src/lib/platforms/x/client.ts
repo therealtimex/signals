@@ -32,11 +32,14 @@ export interface XTweet {
   id: string;
   text: string;
   created_at?: string;
+  /** X leaves out counters it doesn't report for a post. */
   public_metrics?: {
-    retweet_count: number;
-    reply_count: number;
-    like_count: number;
-    quote_count: number;
+    retweet_count?: number;
+    reply_count?: number;
+    like_count?: number;
+    quote_count?: number;
+    bookmark_count?: number;
+    impression_count?: number;
   };
   author_id?: string;
   entities?: { mentions?: { id?: string | null; username?: string | null }[] | null };

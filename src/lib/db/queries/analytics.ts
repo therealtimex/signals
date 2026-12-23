@@ -308,6 +308,25 @@ export function getContentPublishedOverTime(since: number): { date: string; coun
 }
 
 /**
+ * Each post's newest snapshot, for the posts whose newest one was taken since the first parameter.
+ * Snapshots taken in the same second are told apart by the order they were written in.
+ *
+ * It is looked up per post, so the time doesn't depend on how many snapshots the range holds, and
+ * only the chosen ones are read whole.
+ */
+const NEWEST_SNAPSHOTS = `
+  SELECT em.*
+  FROM content_posts post
+  JOIN engagement_metrics em ON em.rowid = (
+    SELECT newest.rowid
+    FROM engagement_metrics newest
+    WHERE newest.content_post_id = post.id
+    ORDER BY newest.snapshot_at DESC, newest.rowid DESC
+    LIMIT 1
+  )
+  WHERE em.snapshot_at >= ?`;
+
+/**
  * Sum of a platform's counters, built from the same registry the UI renders columns from.
  *
  * Hardcoding one expression made X's sum exclude Quotes (a column X displays) while including
@@ -353,7 +372,8 @@ export type TopPostRow = {
 export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[] {
   return raw
     .prepare(
-      `WITH latest AS (
+      `WITH snapshots AS (${NEWEST_SNAPSHOTS}),
+       latest AS (
          SELECT
            cp.id AS postId,
            ci.title AS title,
@@ -366,15 +386,11 @@ export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[]
            em.quotes AS quotes,
            em.impressions AS impressions,
            ${sumExpression(getEngagementMetrics)} AS engagement,
-           ${sumExpression(getAnalyticsMetrics)} AS total,
-           ROW_NUMBER() OVER (
-             PARTITION BY em.content_post_id ORDER BY em.snapshot_at DESC, em.id DESC
-           ) AS snapshotRank
-         FROM engagement_metrics em
+           ${sumExpression(getAnalyticsMetrics)} AS total
+         FROM snapshots em
          JOIN content_posts cp ON cp.id = em.content_post_id
          JOIN content_items ci ON ci.id = cp.content_item_id
          LEFT JOIN platform_accounts pa ON pa.id = cp.platform_account_id
-         WHERE em.snapshot_at >= ?
        ),
        ranked AS (
          SELECT
@@ -383,7 +399,6 @@ export function getTopPostsByEngagement(since: number, limit = 10): TopPostRow[]
              PARTITION BY platform ORDER BY engagement DESC, impressions DESC, postId ASC
            ) AS platformRank
          FROM latest
-         WHERE snapshotRank = 1
        )
        SELECT title, platform, platformUrl, likes, comments, shares, retweets, quotes,
               impressions, engagement, total
@@ -409,8 +424,10 @@ export function getContentTypeDistribution(): { contentType: string; count: numb
 export type PlatformEngagementAverages = {
   /** Platform the snapshots belong to, or null when the account is unknown. */
   platform: string | null;
-  /** Engagement snapshots in range, not distinct posts — a post re-snapshotted counts twice. */
+  /** Snapshots averaged: one per post, so this is the number of posts. */
   snapshots: number;
+  /** When the newest of them was taken, in unix seconds. */
+  lastSnapshotAt: number;
   avgLikes: number;
   avgComments: number;
   avgShares: number;
@@ -422,25 +439,28 @@ export type PlatformEngagementAverages = {
 /**
  * Average engagement per platform.
  *
+ * Counts each post once, with its newest snapshot taken since `since`, however often it was synced.
+ *
  * Averaging across platforms would mix counters that do not exist on every network (an all-zero
  * "Avg Retweets" for a Facebook-only account reads as a data bug), so the grouping is the point.
  */
 export function getAverageEngagementMetrics(since: number): PlatformEngagementAverages[] {
   return raw
     .prepare(
-      `SELECT
+      `WITH snapshots AS (${NEWEST_SNAPSHOTS})
+       SELECT
          pa.platform AS platform,
          COUNT(*) AS snapshots,
+         MAX(em.snapshot_at) AS lastSnapshotAt,
          COALESCE(AVG(em.likes), 0) AS avgLikes,
          COALESCE(AVG(em.comments), 0) AS avgComments,
          COALESCE(AVG(em.shares), 0) AS avgShares,
          COALESCE(AVG(em.retweets), 0) AS avgRetweets,
          COALESCE(AVG(em.quotes), 0) AS avgQuotes,
          COALESCE(AVG(em.impressions), 0) AS avgImpressions
-       FROM engagement_metrics em
+       FROM snapshots em
        JOIN content_posts cp ON cp.id = em.content_post_id
        LEFT JOIN platform_accounts pa ON pa.id = cp.platform_account_id
-       WHERE em.snapshot_at >= ?
        GROUP BY pa.platform
        ORDER BY platform IS NULL, platform ASC`
     )

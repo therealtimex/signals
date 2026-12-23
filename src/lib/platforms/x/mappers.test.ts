@@ -126,19 +126,34 @@ describe("mapXTweetToContentPost", () => {
       quotes: 0,
     });
   });
+
+  it("leaves out a counter X did not send", () => {
+    const stored = (public_metrics: XTweet["public_metrics"]) =>
+      JSON.parse(mapXTweetToContentPost({ id: "1", text: "hello", public_metrics }, "acct-1").engagementSnapshot!);
+    expect(stored({ like_count: 0, retweet_count: 3 })).toEqual({ likes: 0, retweets: 3 });
+    expect(stored({ impression_count: 90 })).toEqual({});
+  });
 });
 
 describe("extractTweetMetrics", () => {
-  it("returns zeroes when metrics are missing", () => {
-    const metrics = extractTweetMetrics({ id: "1", text: "hello", author_id: "a" });
+  it("tells a counter X left out from a zero", () => {
+    const metrics = extractTweetMetrics({
+      id: "1", text: "hello", public_metrics: { like_count: 0, retweet_count: 3, impression_count: 90, bookmark_count: 2 },
+    });
     expect(metrics).toEqual({
       likes: 0,
-      comments: 0,
-      shares: 0,
-      retweets: 0,
-      quotes: 0,
-      bookmarks: 0,
-      impressions: 0,
+      comments: undefined,
+      shares: 3,
+      retweets: 3,
+      quotes: undefined,
+      bookmarks: 2,
+      impressions: 90,
     });
+  });
+
+  it("returns null when X sent no counter", () => {
+    expect(extractTweetMetrics({ id: "1", text: "hello", author_id: "a" })).toBeNull();
+    expect(extractTweetMetrics({ id: "1", text: "hello", public_metrics: {} })).toBeNull();
+    expect(mapXTweetToContentPost({ id: "1", text: "hello" }, "acct-1").engagementSnapshot).toBeNull();
   });
 });

@@ -30,6 +30,7 @@ import {
   Share2,
   type LucideIcon,
 } from "lucide-react";
+import { formatLaunchDate } from "@/lib/launches-display";
 import { likeIcon } from "@/lib/platforms/platform-icons";
 import {
   getAnalyticsSectionLabel,
@@ -408,6 +409,7 @@ function ContentTab({ data, range }: { data: any; range: TimeRange }) {
   const topPosts: TopPostRow[] = data.topPosts ?? [];
   const averages: PlatformEngagementAverages[] = data.avgMetrics ?? [];
   const sections = buildPlatformSections(topPosts, averages);
+  const lastRead = Math.max(0, ...sections.map((section) => section.averages?.lastSnapshotAt ?? 0));
 
   return (
     <div className="space-y-4">
@@ -418,6 +420,12 @@ function ContentTab({ data, range }: { data: any; range: TimeRange }) {
         dataKeys={[{ key: "count", label: "Posts", color: "var(--chart-1)" }]}
         xAxisKey="date"
       />
+      {lastRead > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Each post counts once, with the newest numbers Signals read in this time range. Last read{" "}
+          {formatLaunchDate(lastRead)}.
+        </p>
+      )}
       {sections.length > 0 ? (
         sections.map((section) => (
           <PlatformEngagementSection key={section.platform ?? "unattributed"} section={section} />

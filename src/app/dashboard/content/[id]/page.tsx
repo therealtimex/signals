@@ -16,10 +16,11 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { EngagementMetrics } from "@/components/engagement-metrics";
 import {
   extractPlatformPostId,
+  getEngagementMetrics,
   getPlatformLabel,
-  parseEngagementSnapshot,
   resolveContentPlatform,
   resolveContentPostUrl,
+  resolveEngagementSnapshot,
 } from "@/lib/platforms/content-platform";
 import { EngagementActions } from "./engagement-actions";
 import { ContentStatusBadge } from "@/components/content-status-badge";
@@ -60,7 +61,7 @@ export default async function ContentDetailPage({
     notFound();
   }
 
-  const snapshot = parseEngagementSnapshot(item.post?.engagementSnapshot);
+  const snapshot = resolveEngagementSnapshot(item);
 
   // Which platform this content actually lives on — drives labels, metrics and actions
   const postAccount = item.post ? getPlatformAccountById(item.post.platformAccountId) : undefined;
@@ -161,6 +162,11 @@ export default async function ContentDetailPage({
             size="md"
             className="pt-2 border-t"
           />
+          {item.metrics && getEngagementMetrics(platform, snapshot).length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Numbers read {formatDate(item.metrics.snapshotAt)}
+            </p>
+          )}
         </CardContent>
       </Card>
 

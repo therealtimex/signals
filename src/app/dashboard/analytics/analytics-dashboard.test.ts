@@ -2,6 +2,7 @@
 
 import { act, createElement, Fragment, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/analytics/content/route";
@@ -137,6 +138,26 @@ describe("AnalyticsDashboard Content tab", () => {
     ]);
     const bars = [...container.querySelectorAll<HTMLElement>("tbody [style]")];
     expect(bars.map((bar) => Math.round(parseFloat(bar.style.width)))).toEqual([100, 35]);
+  });
+
+  it("says once when the numbers were read, for the selected range", async () => {
+    const RULE = "Each post counts once, with the newest numbers Signals read in this time range.";
+    const lastRead = (at: number) => `Last read ${new Date(at * 1000).toLocaleDateString("en-US", {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    })}.`;
+    const [recent, older] = [daysAgo(2), daysAgo(20)];
+    seedPost("x", "acct-x", "On X", older, { likes: 1 });
+    seedPost("fb", "acct-facebook", "On Facebook", recent, { likes: 2 });
+
+    await openContentTab("30d");
+    expect(container.textContent!.split(RULE)).toHaveLength(2);
+    expect(container.textContent).toContain(`${RULE} ${lastRead(recent)}`);
+
+    db.delete(contentItems).where(eq(contentItems.id, "fb")).run();
+    await selectRange("90d");
+    expect(container.textContent).toContain(`${RULE} ${lastRead(older)}`);
+    await selectRange("7d");
+    expect(container.textContent).not.toContain("Last read");
   });
 
   it("follows the range picker", async () => {

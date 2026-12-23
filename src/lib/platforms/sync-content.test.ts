@@ -86,7 +86,7 @@ describe("X content attribution", () => {
     expect(db.select().from(contentItems).all().every(item => item.contactId === null)).toBe(true);
   });
 
-  it("repairs a missing link on repeat sync without overwriting a link or duplicating metrics", async () => {
+  it("repairs a missing link on repeat sync without overwriting a link or duplicating the post", async () => {
     page([{ ...post, author_id: "200" }]);
     expect(await syncMentionsFromX(account)).toMatchObject({ added: 1 });
     const id = contact("200");
@@ -97,6 +97,6 @@ describe("X content attribution", () => {
     expect(await syncMentionsFromX(account)).toMatchObject({ added: 0, updated: 0, skipped: 1 });
     expect(db.select().from(contentItems).get()?.contactId).toBe(manual);
     expect(db.select().from(contentPosts).all()).toHaveLength(1);
-    expect(db.select().from(engagementMetrics).all()).toHaveLength(1);
+    expect(db.select().from(engagementMetrics).all()).toEqual([]); // X sent no numbers
   });
 });

@@ -1,6 +1,7 @@
 import type { NewContact, NewContactIdentity, NewContentItem, NewContentPost } from "@/lib/db/types";
 import type { ContactWriteExtras } from "@/lib/db/queries/contacts";
 import { liftIdentityStatsFromPlatformData } from "@/lib/db/identity-stats";
+import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
 import type { XUser, XTweet } from "@/lib/platforms/x/client";
 
 /** Split a display name into firstName/lastName. */
@@ -132,18 +133,19 @@ export function mapXTweetToContentPost(
   tweet: XTweet,
   accountId: string
 ): Omit<NewContentPost, "id" | "contentItemId"> {
-  const metrics = tweet.public_metrics;
+  const metrics = extractTweetMetrics(tweet);
   return {
     platformAccountId: accountId,
     platformPostId: tweet.id,
     platformUrl: `https://x.com/i/status/${tweet.id}`,
     publishedAt: isoToUnix(tweet.created_at),
     status: "imported" as const,
-    engagementSnapshot: JSON.stringify({
-      likes: metrics?.like_count ?? 0,
-      retweets: metrics?.retweet_count ?? 0,
-      replies: metrics?.reply_count ?? 0,
-      quotes: metrics?.quote_count ?? 0,
+    // JSON leaves out undefined: a counter X didn't send stays unknown.
+    engagementSnapshot: metrics && JSON.stringify({
+      likes: metrics.likes,
+      retweets: metrics.retweets,
+      replies: metrics.comments,
+      quotes: metrics.quotes,
     }),
   };
 }
@@ -235,24 +237,23 @@ export function archiveTweetToXTweet(
   };
 }
 
-/** Extract structured engagement metrics from a tweet. */
-export function extractTweetMetrics(tweet: XTweet): {
-  likes: number;
-  comments: number;
-  shares: number;
-  retweets: number;
-  quotes: number;
-  bookmarks: number;
-  impressions: number;
-} {
-  const m = tweet.public_metrics;
-  return {
-    likes: m?.like_count ?? 0,
-    comments: m?.reply_count ?? 0,
-    shares: m?.retweet_count ?? 0,
-    retweets: m?.retweet_count ?? 0,
-    quotes: m?.quote_count ?? 0,
-    bookmarks: 0, // not available in basic tweet fields
-    impressions: 0, // requires tweet.fields=non_public_metrics (oauth user context)
+/**
+ * The counters X sent with a tweet, or null when it sent none. A counter that X left out is
+ * undefined: unknown, not zero.
+ */
+export function extractTweetMetrics(tweet: XTweet): Partial<EngagementMetricsRecord> | null {
+  const sent = (key: keyof NonNullable<XTweet["public_metrics"]>) => {
+    const value = tweet.public_metrics?.[key];
+    return typeof value === "number" ? value : undefined;
   };
+  const metrics = {
+    likes: sent("like_count"),
+    comments: sent("reply_count"),
+    shares: sent("retweet_count"),
+    retweets: sent("retweet_count"),
+    quotes: sent("quote_count"),
+    bookmarks: sent("bookmark_count"),
+    impressions: sent("impression_count"),
+  };
+  return Object.values(metrics).some((value) => value !== undefined) ? metrics : null;
 }
