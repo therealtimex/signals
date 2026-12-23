@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+
+/** What a person reads and presses to have all contacts worked through (#183). */
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ActivateDialogPipelineBacklog } from "./activate-dialog";
+import { ArchivePipelineFollowUp } from "./archive-pipeline-follow-up";
+import { PipelineRunCard } from "./[id]/pipeline-run-card";
+import { parsePipelineRunContext } from "./[id]/pipeline-run-context";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh: vi.fn() }) }));
+
+let container: HTMLDivElement;
+let root: Root;
+const text = () => container.textContent ?? "";
+const button = (name: string) =>
+  [...container.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === name);
+const render = (element: ReactElement) => act(async () => root.render(element));
+const click = (element: Element | undefined | null) => act(async () => (element as HTMLElement).click());
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  push.mockReset();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+describe("after an X archive import", () => {
+  function stubServer(backlogTotal: number, hasXAccount = true) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return json({ workflowRunId: "run-1" });
+      if (url.includes("/backlog")) return json({ backlogTotal, batchSize: 20, hasXAccount });
+      return json({ data: [{ id: "tpl", name: "Contact profile pipeline" }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+  const sent = (fetchMock: ReturnType<typeof stubServer>) =>
+    JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === "POST")![1]!.body));
+
+  it("names the number before the press and has all contacts worked through", async () => {
+    const fetchMock = stubServer(120);
+    await render(createElement(ArchivePipelineFollowUp, { importCount: 1, onError: vi.fn() }));
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/workflows/templates/tpl/backlog?platform=x&maxEnrichmentScore=40");
+    expect(text()).toContain("120 X contacts need profile work");
+    expect(text()).toContain("writes a persona for each contact that has none");
+    expect(text()).not.toContain("many hours");
+    expect(text()).not.toContain("No X account");
+
+    await click(button("Work through all 120"));
+    expect(sent(fetchMock)).toEqual({
+      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: 50, scheduleDrain: true },
+    });
+    expect(push).toHaveBeenCalledWith("/dashboard/workflows/run-1");
+  });
+
+  it("still does only the first batch when asked to", async () => {
+    const fetchMock = stubServer(120);
+    await render(createElement(ArchivePipelineFollowUp, { importCount: 1, onError: vi.fn() }));
+    await click(button("Only the first 20"));
+    expect(sent(fetchMock)).toEqual({
+      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, scheduleDrain: false },
+    });
+  });
+
+  it("warns about many contacts and about the missing X account", async () => {
+    stubServer(401, false);
+    await render(createElement(ArchivePipelineFollowUp, { importCount: 1, onError: vi.fn() }));
+    expect(text()).toContain("All 401 contacts can take many hours.");
+    expect(text()).toContain("No X account is connected, so Signals reads the public X pages one by one.");
+  });
+
+  it("offers nothing when no contact needs work", async () => {
+    stubServer(0);
+    await render(createElement(ArchivePipelineFollowUp, { importCount: 1, onError: vi.fn() }));
+    expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("the gallery dialog", () => {
+  const dialog = (backlogTotal: number, isWholeBacklog = false, onWholeBacklogChange = vi.fn()) =>
+    createElement(ActivateDialogPipelineBacklog, {
+      backlog: { backlogTotal, batchSize: 20, hasXAccount: false },
+      backlogLoading: false, pipelineRunDisabled: false, pipelineBatchSize: 20, pipelineBatchMax: 50,
+      isWholeBacklog, onBatchSizeChange: vi.fn(), onWholeBacklogChange,
+    });
+
+  it("offers all contacts with their number, off by default", async () => {
+    const onChange = vi.fn();
+    await render(dialog(450, false, onChange));
+    const control = container.querySelector("#pipeline-whole-backlog");
+    expect(control?.getAttribute("aria-checked")).toBe("false");
+    expect(text()).toContain("Go on until all 450 are done");
+    expect(text()).toContain("All 450 contacts can take many hours.");
+    expect(text()).toContain("No X account is connected");
+    await click(control);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it("offers it only when one batch is not enough", async () => {
+    await render(dialog(20));
+    expect(container.querySelector("#pipeline-whole-backlog")).toBeNull();
+  });
+});
+
+describe("the page of a run", () => {
+  const card = (status: string, config: Record<string, unknown>, result: unknown = {}) =>
+    createElement(PipelineRunCard, {
+      runId: "run-1", status,
+      context: parsePipelineRunContext({
+        config: JSON.stringify({
+          pipeline: {}, backlogTotal: 120, batchSize: 50, chain: { batch: 1, batches: 3, total: 120 }, ...config,
+        }),
+        result: JSON.stringify(result),
+      })!,
+    });
+  const result = (continuation: unknown) => ({
+    processed: 50, profilesHydrated: 40, avatarsUpdated: 30, personasGenerated: 20, remainingBacklog: 70, continuation,
+  });
+
+  it("stops once, and says that it is stopping", async () => {
+    const fetchMock = vi.fn(async () => json({ status: "stopping", workflowRunId: "run-1" }, 202));
+    vi.stubGlobal("fetch", fetchMock);
+    await render(card("running", {}));
+    expect(text()).toContain("Batch 1 of 3 · Processing 50 of 120");
+
+    await click(button("Stop"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/workflows/run-1/stop", { method: "POST" });
+    expect(button("Stopping…")?.disabled).toBe(true);
+    await click(button("Stopping…"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("still says so after the page is loaded again", async () => {
+    await render(card("running", { stopRequestedAt: 1 }));
+    expect(button("Stopping…")?.disabled).toBe(true);
+  });
+
+  it("opens the next batch when that one was stopped", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ status: "stopping", workflowRunId: "run-2" }, 202)));
+    await render(card("running", {}));
+    await click(button("Stop"));
+    expect(push).toHaveBeenCalledWith("/dashboard/workflows/run-2");
+
+    // The page of that batch shows its own state.
+    await render(createElement(PipelineRunCard, {
+      runId: "run-2", status: "running",
+      context: parsePipelineRunContext({ config: JSON.stringify({ pipeline: {} }), result: "{}" })!,
+    }));
+    expect(button("Stop")?.disabled).toBe(false);
+  });
+
+  it("shows a refusal and can be pressed again", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "This run has already ended" }, 409)));
+    await render(card("running", {}));
+    await click(button("Stop"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("This run has already ended");
+    expect(button("Stop")?.disabled).toBe(false);
+  });
+
+  it("links the next batch, or says why there is none", async () => {
+    await render(card("completed", {}, result({
+      outcome: "continued", remaining: 70, nextRunId: "run-2", message: "Goes on with batch 2 of 3. 70 contacts are left.",
+    })));
+    expect(text()).toContain("Goes on with batch 2 of 3.");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workflows/run-2");
+    expect(button("Stop")).toBeUndefined();
+
+    await render(card("completed", {}, result({ outcome: "stopped", remaining: 70, message: "Stopped, because X said no." })));
+    expect(text()).toContain("Stopped, because X said no.");
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("shows older runs and broken-off runs without a promise", async () => {
+    await render(card("completed", { chain: undefined }, result(undefined)));
+    expect(text()).toContain("Processed 50");
+    expect(text()).not.toContain("Batch");
+    await render(card("failed", {}));
+    expect(text()).toContain("This run was to process 50 of 120.");
+  });
+
+  it("is not shown for runs of agents", () => {
+    expect(parsePipelineRunContext({ config: "{}", result: "{}" })).toBeNull();
+  });
+});

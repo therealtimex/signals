@@ -35,6 +35,7 @@ import {
   isOrgDedupeTemplateConfig,
   readOrgDedupeControls,
 } from "@/lib/orgs/dedupe/template";
+import { PipelineRunNotes } from "@/app/dashboard/workflows/pipeline-run-notes";
 import { SocialPatrolFields } from "@/app/dashboard/workflows/social-patrol-fields";
 import { ProfilePublishFields } from "@/app/dashboard/workflows/profile-publish-fields";
 import { ContactNurtureFields } from "@/app/dashboard/workflows/contact-nurture-fields";
@@ -111,6 +112,7 @@ interface ActivateDialogProps {
 type PipelineBacklogPreview = {
   backlogTotal: number;
   batchSize: number;
+  hasXAccount: boolean;
 };
 
 function parseTemplateConfig(config: string): Record<string, unknown> {
@@ -136,6 +138,8 @@ interface DialogState {
   backlog: PipelineBacklogPreview | null;
   backlogLoading: boolean;
   pipelineBatchSize: number;
+  /** Go on with the next batch until the backlog is done (#183). */
+  isWholeBacklog: boolean;
   freshThread: boolean;
   systemPrompt: string;
   patrol: ReturnType<typeof readSocialPatrolConfig>;
@@ -173,6 +177,7 @@ type DialogAction =
   | { type: "SET_BACKLOG_LOADING"; loading: boolean }
   | { type: "SET_BACKLOG"; backlog: PipelineBacklogPreview | null; batchSize?: number }
   | { type: "SET_PIPELINE_BATCH_SIZE"; batchSize: number }
+  | { type: "SET_WHOLE_BACKLOG"; isWholeBacklog: boolean }
   | { type: "SET_FRESH_THREAD"; freshThread: boolean }
   | { type: "SET_SYSTEM_PROMPT"; systemPrompt: string }
   | { type: "SET_PATROL"; patrol: ReturnType<typeof readSocialPatrolConfig> }
@@ -208,6 +213,7 @@ function initDialogState(template: Template): DialogState {
     backlog: null,
     backlogLoading: false,
     pipelineBatchSize: PROFILE_PIPELINE_DEFAULT_BATCH,
+    isWholeBacklog: false,
     freshThread: false,
     systemPrompt: template.systemPrompt ?? "",
     patrol: readSocialPatrolConfig(config),
@@ -269,6 +275,8 @@ function dialogReducer(state: DialogState, action: DialogAction): DialogState {
       };
     case "SET_PIPELINE_BATCH_SIZE":
       return { ...state, pipelineBatchSize: action.batchSize };
+    case "SET_WHOLE_BACKLOG":
+      return { ...state, isWholeBacklog: action.isWholeBacklog };
     case "SET_FRESH_THREAD":
       return { ...state, freshThread: action.freshThread };
     case "SET_SYSTEM_PROMPT":
@@ -314,21 +322,26 @@ export function ActivateDialog({ template, open, onClose }: ActivateDialogProps)
   );
 }
 
-function ActivateDialogPipelineBacklog({
+export function ActivateDialogPipelineBacklog({
   backlog,
   backlogLoading,
   pipelineRunDisabled,
   pipelineBatchSize,
   pipelineBatchMax,
+  isWholeBacklog,
   onBatchSizeChange,
+  onWholeBacklogChange,
 }: {
   backlog: PipelineBacklogPreview | null;
   backlogLoading: boolean;
   pipelineRunDisabled: boolean;
   pipelineBatchSize: number;
   pipelineBatchMax: number;
+  isWholeBacklog: boolean;
   onBatchSizeChange: (value: number) => void;
+  onWholeBacklogChange: (isWholeBacklog: boolean) => void;
 }) {
+  const isMoreThanOneBatch = backlog !== null && backlog.backlogTotal > pipelineBatchSize;
   return (
     <div className="rounded-lg bg-muted/50 p-3 text-sm">
       {backlogLoading ? (
@@ -345,7 +358,7 @@ function ActivateDialogPipelineBacklog({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="pipeline-batch-size" className="text-xs">
-                  Contacts this run
+                  {isWholeBacklog && isMoreThanOneBatch ? "Contacts in each batch" : "Contacts this run"}
                 </Label>
                 <span className="text-xs font-medium tabular-nums">
                   {pipelineBatchSize}
@@ -365,6 +378,24 @@ function ActivateDialogPipelineBacklog({
                 Up to {pipelineBatchMax} per run
               </p>
             </div>
+            {isMoreThanOneBatch && (
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="pipeline-whole-backlog"
+                  size="sm"
+                  checked={isWholeBacklog}
+                  onCheckedChange={onWholeBacklogChange}
+                />
+                <Label htmlFor="pipeline-whole-backlog" className="text-xs">
+                  Go on until all {backlog.backlogTotal} are done
+                </Label>
+              </div>
+            )}
+            <PipelineRunNotes
+              contactCount={backlog.backlogTotal}
+              hasXAccount={backlog.hasXAccount}
+              isWholeBacklog={isMoreThanOneBatch}
+            />
           </div>
         )
       ) : (
@@ -765,6 +796,7 @@ function ActivateDialogContent({
     backlog,
     backlogLoading,
     pipelineBatchSize,
+    isWholeBacklog,
     freshThread,
     systemPrompt,
     patrol,
@@ -830,7 +862,11 @@ function ActivateDialogContent({
         if (typeof data.backlogTotal === "number" && typeof data.batchSize === "number") {
           dispatch({
             type: "SET_BACKLOG",
-            backlog: { backlogTotal: data.backlogTotal, batchSize: data.batchSize },
+            backlog: {
+              backlogTotal: data.backlogTotal,
+              batchSize: data.batchSize,
+              hasXAccount: data.hasXAccount,
+            },
             batchSize: pipelineBatchSizeTouched.current
               ? undefined
               : clampPipelineBatchSize(data.batchSize, data.backlogTotal),
@@ -926,6 +962,8 @@ function ActivateDialogContent({
       if (isPipeline) {
         const backlogTotal = backlog?.backlogTotal ?? PROFILE_PIPELINE_MAX_BATCH;
         config.batchSize = clampPipelineBatchSize(pipelineBatchSize, backlogTotal);
+        // Left out otherwise: then the template decides, as before.
+        if (isWholeBacklog && backlogTotal > pipelineBatchSize) config.scheduleDrain = true;
       } else if (isPatrol) {
         Object.assign(config, buildSocialPatrolRunConfig(patrol));
       } else if (isProfilePublish) {
@@ -1156,7 +1194,9 @@ function ActivateDialogContent({
             pipelineRunDisabled={pipelineRunDisabled}
             pipelineBatchSize={pipelineBatchSize}
             pipelineBatchMax={pipelineBatchMax}
+            isWholeBacklog={isWholeBacklog}
             onBatchSizeChange={handlePipelineBatchSizeChange}
+            onWholeBacklogChange={(value) => dispatch({ type: "SET_WHOLE_BACKLOG", isWholeBacklog: value })}
           />
         )}
 

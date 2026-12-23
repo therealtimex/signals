@@ -3,6 +3,7 @@ import {
   countProfilePipelineBacklog,
   resolveProfilePipelineFilters,
 } from "@/lib/db/queries/profile-pipeline-backlog";
+import { getPlatformAccountByPlatform } from "@/lib/db/queries/platform-accounts";
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import { getValidatedPipelineFromTemplate } from "@/lib/workflows/pipeline/validate-pipeline-config";
 import {
@@ -12,10 +13,11 @@ import {
 
 /**
  * GET /api/workflows/templates/[id]/backlog
- * Backlog preview for pipeline templates (§8.1).
+ * Backlog preview for pipeline templates (§8.1). `platform` and `maxEnrichmentScore` in the query
+ * narrow it like the same filters of a run.
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
@@ -36,12 +38,22 @@ export async function GET(
   }
 
   const pipeline = pipelineValidation.pipeline;
-  const filters = resolveProfilePipelineFilters(pipeline.filters);
+  const query = new URL(req.url).searchParams;
+  const platform = query.get("platform");
+  const maxScore = query.get("maxEnrichmentScore");
+  const hasMaxScore = !!maxScore?.trim() && Number.isFinite(Number(maxScore));
+  const filters = resolveProfilePipelineFilters({
+    ...pipeline.filters,
+    ...(platform ? { platform } : {}),
+    ...(hasMaxScore ? { maxEnrichmentScore: Number(maxScore) } : {}),
+  });
 
   return NextResponse.json({
     backlogTotal: countProfilePipelineBacklog(filters),
     batchSize: pipeline.batchSize ?? PROFILE_PIPELINE_DEFAULT_BATCH,
     maxBatchSize: PROFILE_PIPELINE_MAX_BATCH,
     filters,
+    // Without one, a run reads the public X pages one by one.
+    hasXAccount: !!getPlatformAccountByPlatform("x")?.credentialsEncrypted,
   });
 }

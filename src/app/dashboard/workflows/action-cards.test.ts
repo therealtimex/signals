@@ -6,7 +6,7 @@
  * compared with what a reload of the same page shows. Test files are made up.
  */
 import { strToU8, zipSync } from "fflate";
-import { act, createElement } from "react";
+import { act, createElement, startTransition } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,8 @@ import { POST as xImport } from "@/app/api/platforms/x/import/route";
 import { POST as xPreview } from "@/app/api/platforms/x/import/preview/route";
 import WorkflowsPage from "@/app/dashboard/workflows/page";
 import { sqlite } from "@/lib/db/client";
+import { GET as pipelineBacklog } from "@/app/api/workflows/templates/[id]/backlog/route";
+import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createContact } from "@/lib/db/queries/contacts";
 import { getPlatformImportStats } from "@/lib/workflows/import-stats";
 import { resetCoreTables } from "@/test/db";
@@ -125,12 +127,20 @@ describe("file imports on the Automation page", () => {
   let container: HTMLDivElement;
   let root: Root;
   let requests: string[];
+  let pipelineTemplateId: string;
   /** Replaces an answer of the server, or runs a step just before the import route. */
   let overrides: Record<string, (init?: RequestInit) => Promise<Response>>;
 
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     resetCoreTables();
+    pipelineTemplateId = createTemplate({
+      name: "Contact profile pipeline", description: "", templateType: "enrichment", status: "active", systemPrompt: "",
+      config: JSON.stringify({ pipeline: {
+        version: 2, planner: "contact_profile", batchSize: 20,
+        steps: [{ id: "persona", executor: "llm", handler: "generate_persona" }],
+      } }),
+    }).id;
     requests = [];
     overrides = {};
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -144,6 +154,14 @@ describe("file imports on the Automation page", () => {
       // The real status routes also ask RealTimeX for its browser sessions.
       if (url === "/api/platforms/x" || url === "/api/platforms/linkedin") {
         return Response.json({ importStats: getPlatformImportStats(url.split("/").pop()!) });
+      }
+      if (url.startsWith("/api/workflows/templates?")) {
+        return Response.json({ data: [{ id: pipelineTemplateId, name: "Contact profile pipeline" }] });
+      }
+      if (url.startsWith(`/api/workflows/templates/${pipelineTemplateId}/backlog?`)) {
+        return pipelineBacklog(new Request(`http://localhost${url}`), {
+          params: Promise.resolve({ id: pipelineTemplateId }),
+        });
       }
       return Response.json({});
     });
@@ -430,7 +448,7 @@ describe("file imports on the Automation page", () => {
       });
       return new File([new Uint8Array(bytes)], "archive.zip");
     };
-    const profileHint = () => container.textContent?.match(/(\d+) X archive contacts need profile work/)?.[1];
+    const profileHint = () => container.textContent?.match(/(\d+) X contacts? needs? profile work/)?.[1];
 
     it("gmail: names a card that fits more than one contact, and says why a contact was added", async () => {
       const csv = (...names: string[]) =>
@@ -459,6 +477,22 @@ describe("file imports on the Automation page", () => {
       await runImport();
       expect(toast()?.textContent).toContain("1 contacts added · 0 tweets imported · 1 failed");
       expect(profileHint()).toBe("1");
+    });
+
+    it("x: shows the request for profile work once, also when the page is refreshed after it came", async () => {
+      // As in the browser: the answer of the server comes in a transition, after the count is there.
+      let refresh = () => {};
+      router.refresh.mockImplementation(() => {
+        refresh = () => startTransition(() => root.render(WorkflowsPage()));
+      });
+      const panels = () => container.querySelectorAll('[data-testid="archive-pipeline-follow-up"]').length;
+      await chooseFile("Import X archive", followers(["130130", "130131"]));
+      await runImport();
+      expect(panels()).toBe(1);
+
+      await act(async () => refresh());
+      await settle();
+      expect(panels()).toBe(1);
     });
 
     it("x: asks for profile work when contacts were saved and all tweets failed", async () => {
@@ -493,7 +527,7 @@ describe("file imports on the Automation page", () => {
       expect(profileHint()).toBeUndefined();
     });
 
-    it("x: counts updated contacts in the request for profile work, and no skipped ones", async () => {
+    it("x: counts all X contacts that need profile work, also those of an earlier import", async () => {
       await chooseFile("Import X archive", followers(["130130", "130131"]));
       await runImport();
       expect(profileHint()).toBe("2");
@@ -503,7 +537,7 @@ describe("file imports on the Automation page", () => {
       await chooseFile("Import X archive", followers(["130130", "130131", "130132"], { following: ["130130"] }));
       await runImport();
       expect(toast()?.textContent).toContain("1 contacts added");
-      expect(profileHint()).toBe("2");
+      expect(profileHint()).toBe("3");
     });
 
     it("doesn't claim that only the history is missing when rows failed too", async () => {
