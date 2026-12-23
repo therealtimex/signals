@@ -39,6 +39,8 @@ import {
   formatDeferredTerminalTeardownNote,
 } from "@/lib/rtx/resource-teardown";
 import { postPublishCompletionThreadMessage } from "@/lib/rtx/publish-completion-thread";
+import { checkPublishedPost, PostCheckError } from "@/lib/publish/check-published-post";
+import { AgentToolError } from "@/lib/agent-tools/types";
 
 export const getPublishJobSchema = z.object({
   jobId: z.string().min(1),
@@ -76,6 +78,26 @@ export const completePublishSchema = z.object({
     ])
     .optional(),
 });
+
+export const checkPublishedPostSchema = z.object({
+  contentItemId: z.string().min(1),
+  platformPostId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("The X post ID. Needed only when the content item was published more than once on X."),
+});
+
+export async function handleCheckPublishedPost(input: z.infer<typeof checkPublishedPostSchema>) {
+  try {
+    return await checkPublishedPost(input, "agent");
+  } catch (error) {
+    if (error instanceof PostCheckError) {
+      throw new AgentToolError(error.code, error.message, error.details);
+    }
+    throw error;
+  }
+}
 
 function isTerminalTarget(status: PublishJobTarget["status"]): boolean {
   return status === "published" || status === "failed" || status === "skipped";

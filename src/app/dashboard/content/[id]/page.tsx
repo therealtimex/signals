@@ -22,7 +22,9 @@ import {
   resolveContentPostUrl,
   resolveEngagementSnapshot,
 } from "@/lib/platforms/content-platform";
+import { listCheckablePosts, listPostChecks } from "@/lib/publish/check-published-post";
 import { EngagementActions } from "./engagement-actions";
+import { PostCheckPanel } from "./post-check-panel";
 import { ContentStatusBadge } from "@/components/content-status-badge";
 
 const contentTypeLabels: Record<string, string> = {
@@ -83,6 +85,7 @@ export default async function ContentDetailPage({
   const threadItems = item.threadId ? getThreadItems(item.threadId) : [];
   const isThread = threadItems.length > 1;
   const gtm = getContentGtmContext(id)!;
+  const checkablePosts = listCheckablePosts(id);
   const publishJob = getLatestPublishJobForContentItem(id);
   const publishedTarget = publishJob?.targetsParsed.find((target) => target.status === "published");
   const platformUrl =
@@ -169,6 +172,17 @@ export default async function ContentDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {checkablePosts.map(({ platformPostId: postId, handle }) => (
+        <PostCheckPanel
+          key={postId}
+          contentItemId={id}
+          platformPostId={postId}
+          title={checkablePosts.length > 1 ? `Post check: @${handle ?? postId}` : "Post check"}
+          checks={listPostChecks(id, postId)}
+          formatDate={formatDate}
+        />
+      ))}
 
       {/* Thread context */}
       {isThread && (

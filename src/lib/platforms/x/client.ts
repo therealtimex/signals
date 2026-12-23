@@ -42,12 +42,34 @@ export interface XTweet {
     impression_count?: number;
   };
   author_id?: string;
-  entities?: { mentions?: { id?: string | null; username?: string | null }[] | null };
+  entities?: {
+    mentions?: { id?: string | null; username?: string | null }[] | null;
+    urls?: XLinkEntity[] | null;
+  };
+  attachments?: { media_keys?: string[] | null } | null;
+  /** The full text of a post that is too long for `text`. */
+  note_tweet?: { text?: string; entities?: { urls?: XLinkEntity[] | null } | null } | null;
+}
+
+/** A link X shortened in a post's text. */
+export interface XLinkEntity {
+  /** The t.co address in the text. */
+  url: string;
+  expanded_url?: string;
+  /** Where the link ends after redirects, when X followed it. */
+  unwound_url?: string;
+  /** Set for the link X adds for an attached picture or video. */
+  media_key?: string;
+}
+
+export interface XMedia {
+  media_key: string;
+  type?: string;
 }
 
 export interface XApiResponse<T> {
   data: T;
-  includes?: { users?: Pick<XUser, "id" | "username">[] };
+  includes?: { users?: Pick<XUser, "id" | "username">[]; media?: XMedia[] };
   errors?: XLookupError[];
   meta?: {
     result_count: number;
@@ -75,6 +97,8 @@ export interface XApiError {
 
 const X_API_BASE = "https://api.x.com/2";
 
+/** How long a read of one post waits for X. */
+export const X_POST_READ_TIMEOUT_MS = 30_000;
 export const X_USER_LOOKUP_MAX_IDS = 100;
 export const X_USER_LOOKUP_MAX_USERNAMES = 100;
 
@@ -108,7 +132,9 @@ function getCredentials(accountId: string): PlatformCredentials {
 export async function xApiFetch<T>(
   accountId: string,
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  /** `retryUnauthorized: false` sends one request only, also when X refuses the sign-in. */
+  { retryUnauthorized = true }: { retryUnauthorized?: boolean } = {}
 ): Promise<XApiResponse<T>> {
   // Derive endpoint pattern for rate limiting (e.g., "/2/users/:id/following")
   const endpointPath = endpoint.startsWith("http")
@@ -142,7 +168,7 @@ export async function xApiFetch<T>(
   // Update rate limit state from response headers
   updateRateLimitFromHeaders(accountId, endpointPattern, res.headers);
 
-  if (res.status === 401) {
+  if (res.status === 401 && retryUnauthorized) {
     // Try one token refresh
     creds = await refreshXTokenAsync(accountId);
     const retryRes = await fetch(url, {
@@ -208,7 +234,8 @@ export class XApiRequestError extends Error {
 export class TierRestrictedError extends Error {
   constructor(
     public readonly endpoint: string,
-    detail: string
+    /** X's own words. */
+    public readonly detail: string
   ) {
     super(`Endpoint ${endpoint} requires a higher X API tier. ${detail}`);
     this.name = "TierRestrictedError";
@@ -345,6 +372,27 @@ export async function getUserMentions(
   if (opts?.paginationToken) params.set("pagination_token", opts.paginationToken);
 
   return xApiFetch<XTweet[]>(accountId, `/users/${userId}/mentions?${params.toString()}`);
+}
+
+/**
+ * Fetch one post by its ID, with its links, attached media and full text. Sends one request. X
+ * answers a post it won't show with `errors` and no `data`.
+ */
+export async function getTweetById(
+  accountId: string,
+  tweetId: string
+): Promise<Partial<XApiResponse<XTweet>>> {
+  const params = new URLSearchParams({
+    "tweet.fields": "created_at,public_metrics,author_id,entities,attachments,note_tweet",
+    expansions: "attachments.media_keys",
+    "media.fields": "type",
+  });
+  return xApiFetch<XTweet>(
+    accountId,
+    `/tweets/${encodeURIComponent(tweetId)}?${params.toString()}`,
+    { signal: AbortSignal.timeout(X_POST_READ_TIMEOUT_MS) },
+    { retryUnauthorized: false }
+  );
 }
 
 // --- Engagement Actions ---

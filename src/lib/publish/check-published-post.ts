@@ -1,0 +1,373 @@
+import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { db } from "@/lib/db/client";
+import { listPostCheckActivities, POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
+import {
+  getContentItem,
+  getLatestEngagementMetrics,
+  upsertEngagementMetrics,
+} from "@/lib/db/queries/content";
+import { getMediaAsset } from "@/lib/db/queries/media";
+import { getPlatformAccountById, listPlatformAccounts } from "@/lib/db/queries/platform-accounts";
+import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
+import { contentActivities, contentPosts, platformTargets } from "@/lib/db/schema";
+import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
+import type { ContentPost, PlatformAccount } from "@/lib/db/types";
+import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
+import { RateLimitError } from "@/lib/platforms/rate-limiter";
+import {
+  getTweetById,
+  TierRestrictedError,
+  X_POST_READ_TIMEOUT_MS,
+  XApiRequestError,
+  type XLookupError,
+  type XTweet,
+} from "@/lib/platforms/x/client";
+import { extractTweetMetrics } from "@/lib/platforms/x/mappers";
+import {
+  comparePost,
+  type CheckFinding,
+  type PostLink,
+  type SentPost,
+} from "@/lib/platforms/x/post-compare";
+import { normalizePublishJobKind } from "@/lib/publish/payload";
+
+/** The numbers a check reports, by the name X's own page uses, and X's counter for each. */
+const NUMBERS = {
+  likes: "like_count",
+  replies: "reply_count",
+  reposts: "retweet_count",
+  quotes: "quote_count",
+  bookmarks: "bookmark_count",
+  views: "impression_count",
+} as const;
+
+export type PostNumber = keyof typeof NUMBERS;
+
+export interface PostCheck {
+  contentItemId: string;
+  platformPostId: string;
+  platformUrl: string | null;
+  checkedAt: number;
+  /** The connected account that asked X; null when X was not asked. */
+  askedAs: string | null;
+  /** Whether X returned the post. */
+  read: boolean;
+  live: CheckFinding;
+  text: CheckFinding;
+  media: CheckFinding;
+  links: CheckFinding;
+  linkTargets: PostLink[];
+  /** null for a counter X didn't report. The whole field is null when X didn't return the post. */
+  numbers: Record<PostNumber, number | null> | null;
+  /** The counters X left out of its answer. They are unknown, not zero. */
+  notReportedByX: PostNumber[];
+  /** What this check leaves out, when that isn't obvious. */
+  note?: string;
+}
+
+export interface CheckablePost {
+  post: ContentPost;
+  platformPostId: string;
+  /** The profile that published, without "@"; null when Signals doesn't know it. */
+  handle: string | null;
+  sent: SentPost | null;
+  isThread: boolean;
+}
+
+export class PostCheckError extends Error {
+  constructor(
+    readonly code: "NOT_FOUND" | "VALIDATION_ERROR",
+    message: string,
+    readonly details?: unknown
+  ) {
+    super(message);
+    this.name = "PostCheckError";
+  }
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+const plainHandle = (handle: string | null | undefined) =>
+  handle?.trim().replace(/^@/, "").toLowerCase() || null;
+
+/**
+ * The X posts Signals published for a content item. A repost isn't one: the post it reports is
+ * someone else's or an earlier one.
+ */
+export function listCheckablePosts(contentItemId: string): CheckablePost[] {
+  const jobs = listPublishJobsForContentItem(contentItemId);
+  return db
+    .select()
+    .from(contentPosts)
+    .where(eq(contentPosts.contentItemId, contentItemId))
+    .all()
+    .flatMap((post) => {
+      const { platformPostId } = post;
+      if (post.status !== "published" || !platformPostId) return [];
+      if (getPlatformAccountById(post.platformAccountId)?.platform !== "x") return [];
+      const reported = jobs.flatMap((job) =>
+        job.targetsParsed.flatMap((target) =>
+          target.platform === "x" && target.status === "published" && target.platformPostId === platformPostId
+            ? [{ payload: job.payloadParsed, target }]
+            : []
+        )
+      )[0];
+      const kind = normalizePublishJobKind(reported?.payload.kind);
+      if (kind === "repost") return [];
+      const target = post.targetId
+        ? db.select().from(platformTargets).where(eq(platformTargets.id, post.targetId)).get()
+        : undefined;
+      return [
+        {
+          post,
+          platformPostId,
+          handle: plainHandle(reported?.target.handle) ?? plainHandle(target?.handle),
+          sent: reported
+            ? {
+                text: reported.payload.text,
+                mediaTypes: reported.payload.mediaAssetIds.map((id) => getMediaAsset(id)?.mimeType ?? null),
+                quotedPostId:
+                  kind === "quote"
+                    ? reported.payload.sourcePostId ??
+                      /\/status\/(\d+)/.exec(reported.payload.sourcePostUrl ?? "")?.[1]
+                    : null,
+              }
+            : null,
+          isThread: !!reported?.payload.threadTexts?.length,
+        },
+      ];
+    });
+}
+
+/** The connected account that published the post, or why it can't be asked. */
+function accountThatPublished({ post, handle }: CheckablePost): PlatformAccount | string {
+  const connected = listPlatformAccounts().filter((a) => a.platform === "x" && a.credentialsEncrypted);
+  if (connected.length === 0) return "X isn't connected, so Signals can't read the post.";
+  // A post sent through the X API has no browser profile: its own account sent it.
+  const account = handle
+    ? connected.find((candidate) => plainHandle(candidate.displayName) === handle)
+    : post.targetId
+      ? undefined
+      : connected.find((candidate) => candidate.id === post.platformAccountId);
+  if (!account) {
+    const others = connected.map((candidate) => candidate.displayName).join(", ");
+    return handle
+      ? `The post was published by @${handle}, but the connected X account is ${others}.`
+      : `Signals doesn't know which X account published the post. The connected one is ${others}.`;
+  }
+  if (account.status === "needs_reauth") return `${account.displayName} has to be connected to X again.`;
+  return account;
+}
+
+/** X's answer for a post it won't show, or null when the errors are about something else. */
+function refusedToShow(errors: XLookupError[]): XLookupError | null {
+  return (
+    errors.find((error) =>
+      /resource-not-found|not-authorized-for-resource/.test(error.type ?? "") ||
+      /^(not found|authorization) error$/i.test(error.title ?? "")
+    ) ?? null
+  );
+}
+
+function explainFailure(error: unknown): string {
+  if (error instanceof RateLimitError) {
+    if (!error.isRetryAfterKnown) return "X's limit for reading posts is reached. Try again later.";
+    const minutes = Math.max(1, Math.ceil(error.retryAfter / 60));
+    return `X's limit for reading posts is reached. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+  }
+  if (error instanceof TierRestrictedError) return `X refused to read the post: ${error.detail}`;
+  if (error instanceof XApiRequestError) {
+    return error.status === 401
+      ? "X refused the sign-in of the connected account. Connect X again in Settings if this stays."
+      : `X answered with an error (${error.status}): ${error.message}`;
+  }
+  if (error instanceof Error && error.message.startsWith("Token refresh failed")) {
+    return "X refused the sign-in of the connected account. Connect X again in Settings if this stays.";
+  }
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return `X didn't answer within ${X_POST_READ_TIMEOUT_MS / 1000} seconds.`;
+  }
+  return "Signals couldn't read the post from X.";
+}
+
+const notChecked = (detail: string): CheckFinding => ({ state: "not_checked", detail });
+
+function readNumbers(tweet: XTweet): Record<PostNumber, number | null> {
+  return Object.fromEntries(
+    Object.entries(NUMBERS).map(([name, counter]) => {
+      const value = tweet.public_metrics?.[counter];
+      return [name, typeof value === "number" ? value : null];
+    })
+  ) as Record<PostNumber, number | null>;
+}
+
+async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; tweet: XTweet | null }> {
+  const { post, platformPostId, sent, isThread } = checkable;
+  const base = {
+    contentItemId: post.contentItemId,
+    platformPostId,
+    platformUrl: post.platformUrl ?? buildPlatformPostUrl("x", platformPostId),
+    ...(isThread ? { note: "Only the first post of the thread was checked." } : {}),
+  };
+  const unread = (live: CheckFinding, askedAs: string | null) => {
+    const rest = notChecked("X didn't return the post.");
+    const why = askedAs ? rest : notChecked("Signals didn't ask X.");
+    return {
+      tweet: null,
+      check: {
+        ...base, checkedAt: now(), askedAs, read: false, live, text: why, media: why, links: why,
+        linkTargets: [], numbers: null, notReportedByX: [],
+      },
+    };
+  };
+
+  const account = accountThatPublished(checkable);
+  if (typeof account === "string") return unread(notChecked(account), null);
+
+  const askedAs = account.displayName;
+  let answer: Awaited<ReturnType<typeof getTweetById>>;
+  try {
+    answer = await getTweetById(account.id, platformPostId);
+  } catch (error) {
+    return unread(notChecked(explainFailure(error)), askedAs);
+  }
+  const tweet = answer?.data;
+  if (tweet?.id !== platformPostId || typeof tweet.text !== "string") {
+    const refusal = refusedToShow(answer?.errors ?? []);
+    if (!refusal) return unread(notChecked("X answered without the post and without saying why."), askedAs);
+    return unread(
+      {
+        state: "not_right",
+        detail:
+          `X didn't show post ${platformPostId} to ${askedAs}. Its answer: ${refusal.title ?? refusal.detail}. ` +
+          "X answers like this for a deleted post, for a protected account and for a post this account can't see.",
+      },
+      askedAs
+    );
+  }
+  const numbers = readNumbers(tweet);
+  return {
+    tweet,
+    check: {
+      ...base,
+      checkedAt: now(),
+      askedAs,
+      read: true,
+      live: { state: "right", detail: `X shows the post to ${askedAs}.` },
+      ...comparePost(tweet, answer.includes?.media ?? [], sent),
+      numbers,
+      notReportedByX: (Object.keys(numbers) as PostNumber[]).filter((name) => numbers[name] === null),
+    },
+  };
+}
+
+/** Add the numbers X sent, unless a sync stored the same ones in this very second. */
+function saveNumbers(contentPostId: string, tweet: XTweet): void {
+  const metrics = extractTweetMetrics(tweet);
+  if (!metrics) return;
+  const last = getLatestEngagementMetrics(contentPostId);
+  if (
+    last && last.snapshotAt >= now() &&
+    ENGAGEMENT_METRIC_KEYS.every((key) => metrics[key] === undefined || metrics[key] === last[key])
+  ) {
+    return;
+  }
+  upsertEngagementMetrics(contentPostId, metrics);
+}
+
+function summarize(check: PostCheck): string {
+  const parts = (["text", "media", "links"] as const).map(
+    (part) => `${part} ${check[part].state.replace("_", " ")}`
+  );
+  return check.read ? `Post is on X; ${parts.join(", ")}` : check.live.detail;
+}
+
+/**
+ * Keep every attempt, also a failed one. The row names the content item and not the post:
+ * content_activities would otherwise keep the post from being deleted.
+ */
+function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null, source: string): void {
+  db.transaction(() => {
+    if (!db.select().from(contentPosts).where(eq(contentPosts.id, contentPostId)).get()) {
+      throw new PostCheckError("NOT_FOUND", "The content item was deleted during the check.");
+    }
+    if (tweet) saveNumbers(contentPostId, tweet);
+    db.insert(contentActivities)
+      .values({
+        id: nanoid(),
+        activityType: POST_CHECK_ACTIVITY,
+        summary: summarize(check),
+        occurredAt: check.checkedAt,
+        source,
+        contentItemId: check.contentItemId,
+        platform: "x",
+        metadata: JSON.stringify(check),
+      })
+      .run();
+  });
+}
+
+/** Routes are bundled apart from each other, so running checks are shared through the process. */
+const shared = globalThis as typeof globalThis & {
+  __signalsPostChecks?: Map<string, Promise<PostCheck>>;
+};
+
+/**
+ * Read one published X post once and compare it with what Signals sent. Changes nothing on X. A
+ * second call while a check of the same post is running gets that check's result.
+ */
+export async function checkPublishedPost(
+  input: { contentItemId: string; platformPostId?: string },
+  source: "manual" | "agent"
+): Promise<PostCheck> {
+  if (!getContentItem(input.contentItemId)) {
+    throw new PostCheckError("NOT_FOUND", `Content item not found: ${input.contentItemId}`);
+  }
+  const posts = listCheckablePosts(input.contentItemId);
+  const platformPostIds = posts.map((post) => post.platformPostId);
+  const matching = input.platformPostId
+    ? posts.filter((post) => post.platformPostId === input.platformPostId)
+    : posts;
+  if (matching.length === 0) {
+    throw new PostCheckError(
+      "VALIDATION_ERROR",
+      input.platformPostId && posts.length
+        ? `This content item has no published X post ${input.platformPostId}.`
+        : "Only an X post that was published from Signals can be checked, and not a repost.",
+      { platformPostIds }
+    );
+  }
+  if (matching.length > 1) {
+    throw new PostCheckError(
+      "VALIDATION_ERROR",
+      "This content item was published more than once on X. Pass platformPostId.",
+      { platformPostIds }
+    );
+  }
+
+  const [checkable] = matching;
+  const running = (shared.__signalsPostChecks ??= new Map());
+  const started = running.get(checkable.post.id);
+  if (started) return started;
+  const check = readPost(checkable)
+    .then((result) => {
+      saveCheck(checkable.post.id, result.check, result.tweet, source);
+      return result.check;
+    })
+    .finally(() => running.delete(checkable.post.id));
+  running.set(checkable.post.id, check);
+  return check;
+}
+
+/** The checks of a content item's post, newest first. */
+export function listPostChecks(contentItemId: string, platformPostId: string): PostCheck[] {
+  return listPostCheckActivities(contentItemId).flatMap((row) => {
+    try {
+      const check = JSON.parse(row.metadata ?? "") as PostCheck;
+      return check.platformPostId === platformPostId ? [check] : [];
+    } catch {
+      return [];
+    }
+  });
+}

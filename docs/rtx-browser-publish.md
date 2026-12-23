@@ -113,6 +113,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 - `prepare_platform_target` — acquire the session lease, switch when supported, and verify the live identity
 - `update_publish_job` — mark target in-flight and renew its lease
 - `complete_publish` — record success/failure and acting `targetId`; creates `content_posts`
+- `check_published_post` — after a successful X publish, read the post once and compare it with what was sent
 - `release_platform_target` — release the lease in a finally/cleanup step
 
 X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. Facebook profile/Page targets support original-post publish on the agent lane; repost/quote jobs remain X-only in v1. When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.

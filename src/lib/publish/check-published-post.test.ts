@@ -1,0 +1,381 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/content/[id]/check/route";
+import ContentDetailPage from "@/app/dashboard/content/[id]/page";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { handleCompletePublish } from "@/lib/agent-tools/publish-handlers";
+import { encrypt } from "@/lib/auth/crypto";
+import { db } from "@/lib/db/client";
+import {
+  getEngagementDirectionSummary,
+  getEngagementTypeBreakdown,
+  getEngagementVolume,
+} from "@/lib/db/queries/analytics";
+import { listContactTimeline } from "@/lib/db/queries/contact-timeline";
+import { createContact } from "@/lib/db/queries/contacts";
+import {
+  createContentItem,
+  createContentPost,
+  deleteContentItem,
+  updateContentItem,
+  upsertEngagementMetrics,
+} from "@/lib/db/queries/content";
+import { createMediaAsset } from "@/lib/db/queries/media";
+import { createPublishJob, getPublishJobById } from "@/lib/db/queries/publish-jobs";
+import { contentActivities, contentPosts, engagementMetrics, platformAccounts } from "@/lib/db/schema";
+import type { PublishJobPayload } from "@/lib/publish/types";
+import { resetCoreTables } from "@/test/db";
+import { checkPublishedPost, listPostChecks, type PostCheck } from "./check-published-post";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  notFound: () => { throw new Error("not found"); },
+}));
+
+const ID = "1900000000000000001";
+const text = "Launch day! https://example.com/launch";
+const now = () => Math.floor(Date.now() / 1000);
+
+function connect(displayName = "@brand", more: Partial<typeof platformAccounts.$inferInsert> = {}) {
+  db.insert(platformAccounts).values({
+    id: `account-${displayName}`, platform: "x", displayName, authType: "oauth",
+    credentialsEncrypted: encrypt(JSON.stringify({
+      accessToken: "token", refreshToken: "refresh", expiresAt: now() + 7200,
+    })),
+    ...more,
+  }).run();
+}
+
+async function publish(opts: { handle?: string; id?: string; payload?: Partial<PublishJobPayload>; contactId?: string } = {}) {
+  const item = createContentItem({
+    body: text, contentType: "post", platformTarget: "x", status: "draft", origin: "authored",
+    direction: "outbound", platformAccountId: null, contactId: opts.contactId ?? null,
+  });
+  const job = createPublishJob({
+    contentItemId: item.id,
+    payload: { text, mediaAssetIds: [], platforms: ["x"], composedAt: 1, ...opts.payload },
+    platforms: ["x"],
+  });
+  await handleCompletePublish({
+    jobId: job.id, platform: "x", success: true, handle: opts.handle ?? "@Brand", platformPostId: opts.id ?? ID,
+  });
+  return { item, job };
+}
+
+const picture = () => createMediaAsset({
+  filename: "launch.png", storagePath: "launch.png", mimeType: "image/png", fileSize: 10,
+}).id;
+
+const tweet = (more: Record<string, unknown> = {}) => ({
+  id: ID, text: "Launch day! https://t.co/1", author_id: "100",
+  entities: { urls: [{ url: "https://t.co/1", expanded_url: "https://example.com/launch" }] },
+  public_metrics: {
+    like_count: 7, reply_count: 2, retweet_count: 1, quote_count: 0, bookmark_count: 3, impression_count: 250,
+  },
+  ...more,
+});
+
+/** Stands in for X. Nothing in these tests may send a second request on its own. */
+function x(body: unknown, init?: ResponseInit) {
+  const mock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(body, init));
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+const snapshots = () => db.select().from(engagementMetrics).all();
+const attempts = () => db.select().from(contentActivities).all();
+const check = (contentItemId: string) => checkPublishedPost({ contentItemId }, "manual");
+
+describe("checkPublishedPost", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    db.delete(platformAccounts).run();
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it("reads one post once and finds the text, picture, link and numbers", async () => {
+    connect();
+    const { item } = await publish({ payload: { mediaAssetIds: [picture()] } });
+    const fetchMock = x({
+      data: tweet({ attachments: { media_keys: ["3_1"] } }),
+      includes: { media: [{ media_key: "3_1", type: "photo" }] },
+    });
+
+    const result = await check(item.id);
+
+    expect(result).toMatchObject({
+      read: true, askedAs: "@brand", platformPostId: ID,
+      live: { state: "right" }, text: { state: "right" }, media: { state: "right" }, links: { state: "right" },
+      linkTargets: [{ url: "https://example.com/launch" }],
+      numbers: { likes: 7, replies: 2, reposts: 1, quotes: 0, bookmarks: 3, views: 250 },
+      notReportedByX: [],
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(new URL(url).origin + new URL(url).pathname).toBe(`https://api.x.com/2/tweets/${ID}`);
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(snapshots()).toEqual([expect.objectContaining({ likes: 7, comments: 2, impressions: 250 })]);
+    expect(listPostChecks(item.id, ID)).toEqual([result]);
+  });
+
+  it("keeps a counter X left out as not reported, whatever the stored row holds", async () => {
+    connect();
+    const { item } = await publish();
+    upsertEngagementMetrics(db.select().from(contentPosts).get()!.id, { likes: 5, bookmarks: 4 });
+    x({ data: tweet({ public_metrics: { like_count: 6 } }) });
+
+    const result = await check(item.id);
+
+    expect(result.numbers).toEqual({
+      likes: 6, replies: null, reposts: null, quotes: null, bookmarks: null, views: null,
+    });
+    expect(result.notReportedByX).toEqual(["replies", "reposts", "quotes", "bookmarks", "views"]);
+    expect(snapshots().at(-1)).toMatchObject({ likes: 6, bookmarks: 4 });
+    const html = await page(item.id);
+    expect(html.match(/Not reported by X/g)).toHaveLength(5);
+  });
+
+  it("stores no numbers when X sent none", async () => {
+    connect();
+    const { item } = await publish();
+    x({ data: tweet({ public_metrics: undefined }) });
+    expect(await check(item.id)).toMatchObject({ read: true, numbers: { likes: null } });
+    expect(snapshots()).toEqual([]);
+  });
+
+  it("compares with the text that was published, not with a later edit", async () => {
+    connect();
+    const { item } = await publish();
+    updateContentItem(item.id, { body: "Edited afterwards" });
+    x({ data: tweet() });
+    expect((await check(item.id)).text.state).toBe("right");
+  });
+
+  it("doesn't call a post it can't see deleted", async () => {
+    connect();
+    const { item } = await publish();
+    x({ errors: [{
+      title: "Not Found Error", detail: `Could not find tweet with id: [${ID}].`,
+      type: "https://api.twitter.com/2/problems/resource-not-found",
+    }] });
+
+    const result = await check(item.id);
+
+    expect(result).toMatchObject({
+      read: false, live: { state: "not_right" }, text: { state: "not_checked" }, numbers: null,
+    });
+    expect(result.live.detail).toContain(`X didn't show post ${ID} to @brand. Its answer: Not Found Error.`);
+    expect(result.live.detail).toContain("for a protected account");
+    expect(snapshots()).toEqual([]);
+    expect(attempts()).toHaveLength(1);
+  });
+
+  it.each([
+    ["the sign-in is refused", { title: "Unauthorized" }, { status: 401 }, "refused the sign-in"],
+    ["the plan is too small", { detail: "Your plan has no access" }, { status: 403 }, "X refused to read the post: Your plan has no access"],
+    ["credits are used up", { detail: "No credits left" }, { status: 402 }, "(402): No credits left"],
+    ["the limit is reached", {}, { status: 429, headers: { "x-rate-limit-reset": String(now() + 590) } }, "Try again in 10 minutes"],
+    ["X is down", { title: "Down" }, { status: 503 }, "(503): Down"],
+    ["the answer holds no post", {}, {}, "without saying why"],
+    ["the answer holds another post", { data: tweet({ id: "5" }) }, {}, "without saying why"],
+  ])("sends one request and reports the reason when %s", async (_name, body, init, reason) => {
+    connect();
+    const { item } = await publish();
+    const fetchMock = x(body, init);
+
+    const result = await check(item.id);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ read: false, live: { state: "not_checked" }, numbers: null });
+    expect(result.live.detail).toContain(reason);
+    expect(snapshots()).toEqual([]);
+    expect(listPostChecks(item.id, ID)).toEqual([result]);
+  });
+
+  it("asks nobody when X isn't connected or another account is", async () => {
+    const fetchMock = x({ data: tweet() });
+    const { item } = await publish();
+    expect(await check(item.id)).toMatchObject({
+      askedAs: null, live: { state: "not_checked", detail: "X isn't connected, so Signals can't read the post." },
+      text: { detail: "Signals didn't ask X." },
+    });
+
+    db.update(platformAccounts).set({
+      displayName: "@other", credentialsEncrypted: encrypt(JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: now() + 7200 })),
+    }).run();
+    expect((await check(item.id)).live.detail).toBe(
+      "The post was published by @brand, but the connected X account is @other."
+    );
+
+    db.update(platformAccounts).set({ displayName: "@brand", status: "needs_reauth" }).run();
+    expect((await check(item.id)).live.detail).toBe("@brand has to be connected to X again.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(attempts()).toHaveLength(3);
+  });
+
+  it("gives two checks at once one read, one record and one row of numbers", async () => {
+    connect();
+    const { item } = await publish();
+    const fetchMock = x({ data: tweet() });
+
+    const [person, agent] = await Promise.all([
+      check(item.id),
+      invokeAgentTool("check_published_post", { contentItemId: item.id }),
+    ]);
+
+    expect(agent).toEqual(person);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(attempts()).toHaveLength(1);
+    expect(snapshots()).toHaveLength(1);
+  });
+
+  it("adds no second row of the same numbers in the same second, and a new one later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    connect();
+    const { item } = await publish();
+    const fetchMock = x({ data: tweet() });
+    await check(item.id);
+    vi.setSystemTime(snapshots()[0].snapshotAt * 1000);
+    await check(item.id);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(snapshots()).toHaveLength(1);
+    vi.setSystemTime((snapshots()[0].snapshotAt + 60) * 1000);
+    await check(item.id);
+    expect(snapshots()).toHaveLength(2);
+  });
+
+  it("checks the first post of a thread and says so", async () => {
+    connect();
+    const { item } = await publish({ payload: { threadTexts: ["Second"] } });
+    x({ data: tweet() });
+    expect(await check(item.id)).toMatchObject({
+      text: { state: "right" }, note: "Only the first post of the thread was checked.",
+    });
+  });
+
+  it("has nothing to compare for a post sent without a publish job", async () => {
+    connect();
+    const item = createContentItem({ body: text, contentType: "post", status: "published" });
+    createContentPost({
+      contentItemId: item.id, platformAccountId: "account-@brand", platformPostId: ID, status: "published",
+    });
+    x({ data: tweet() });
+    expect(await check(item.id)).toMatchObject({
+      live: { state: "right" }, text: { state: "not_checked" }, media: { state: "not_checked" }, numbers: { likes: 7 },
+    });
+  });
+
+  it("refuses what isn't a post published here, without asking X", async () => {
+    connect();
+    const fetchMock = x({ data: tweet() });
+    const draft = createContentItem({ body: text, contentType: "post", status: "draft" });
+    const imported = createContentItem({ body: text, contentType: "post", status: "imported" });
+    createContentPost({ contentItemId: imported.id, platformAccountId: "account-@brand", platformPostId: "5", status: "imported" });
+    const repost = await publish({ payload: { kind: "repost", text: "", sourcePostId: ID } });
+    for (const item of [draft, imported, repost.item]) {
+      await expect(invokeAgentTool("check_published_post", { contentItemId: item.id })).rejects
+        .toMatchObject({ code: "VALIDATION_ERROR" });
+      expect(await page(item.id)).not.toContain("Post check");
+    }
+    await expect(invokeAgentTool("check_published_post", { contentItemId: "missing" })).rejects
+      .toMatchObject({ code: "NOT_FOUND" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(attempts()).toEqual([]);
+  });
+
+  it("gives up on a silent X, so the next check can run", async () => {
+    connect();
+    const { item } = await publish();
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise((_, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+    })));
+    const silent = check(item.id);
+    limit.abort(new DOMException("timed out", "TimeoutError"));
+    expect((await silent).live).toEqual({ state: "not_checked", detail: "X didn't answer within 30 seconds." });
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    timeout.mockRestore();
+    x({ data: tweet() });
+    expect((await check(item.id)).read).toBe(true);
+  });
+
+  it("is not counted as engagement in Analytics", async () => {
+    connect();
+    const { item } = await publish();
+    db.insert(contentActivities).values({
+      id: "like", activityType: "like", direction: "inbound", occurredAt: now(), source: "test", contentItemId: item.id,
+    }).run();
+    const charts = () => [getEngagementVolume(0), getEngagementDirectionSummary(0), getEngagementTypeBreakdown(0)];
+    const before = charts();
+    expect(before[2]).toEqual([{ type: "like", count: 1 }]);
+    x({ data: tweet() });
+    await check(item.id);
+    expect(attempts()).toHaveLength(2);
+    expect(charts()).toEqual(before);
+  });
+
+  it("never changes the publish job", async () => {
+    connect();
+    const { item, job } = await publish();
+    const before = getPublishJobById(job.id);
+    x({}, { status: 503 });
+    await check(item.id);
+    expect(getPublishJobById(job.id)).toEqual(before);
+  });
+
+  it("stays off a contact's timeline and goes when the post is deleted", async () => {
+    connect();
+    const contact = createContact({ name: "Ada Lovelace" });
+    const { item } = await publish({ contactId: contact.id });
+    x({ data: tweet() });
+    await check(item.id);
+    expect(listContactTimeline(contact.id).data).toEqual([]);
+    expect(deleteContentItem(item.id)).toBe(true);
+    expect(attempts()).toEqual([]);
+  });
+});
+
+async function page(id: string) {
+  return renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id }) }));
+}
+
+describe("the content page and its button", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    db.delete(platformAccounts).run();
+    connect();
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const press = (id: string, body: unknown = {}) =>
+    POST(new NextRequest(`http://localhost/api/content/${id}/check`, { method: "POST", body: JSON.stringify(body) }), {
+      params: Promise.resolve({ id }),
+    });
+
+  it("shows the last result and the earlier ones", async () => {
+    const { item } = await publish();
+    expect(await page(item.id)).toContain("Not checked yet.");
+    expect(await page(item.id)).toContain("Each check reads one post");
+
+    x({}, { status: 503 });
+    expect((await press(item.id)).status).toBe(200);
+    x({ data: tweet({ text: "Launch night! https://t.co/1" }) });
+    const response = await press(item.id, { platformPostId: ID });
+    const { check } = (await response.json()) as { check: PostCheck };
+    expect(check.text.state).toBe("not_right");
+
+    const html = await page(item.id);
+    expect(html).toContain("first at character 8");
+    expect(html).toContain("Not right");
+    expect(html).toContain("Earlier checks (1)");
+    expect(html).toContain("(503)");
+  });
+
+  it("answers a wrong request with the reason", async () => {
+    expect((await press("missing")).status).toBe(404);
+    const { item } = await publish();
+    expect((await press(item.id, { platformPostId: "5" })).status).toBe(400);
+    expect((await press(item.id, { platformPostId: 5 })).status).toBe(400);
+  });
+});

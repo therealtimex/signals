@@ -150,7 +150,8 @@ tools included, with `403` and a `code`:
 | `complete_simulation_run` | graph | Complete/fail/cancel a run and project variant predictions. Default `status` is `completed`, which requires `predictedScore`, `predictionConfidence`, and `predictedMetrics` (engagement_metrics keyspace). `failed` requires `error`. |
 | `get_publish_job` | content | Load a publish job payload + targets for the agent lane |
 | `update_publish_job` | content | Mark job/target in-flight (`publishing`) |
-| `complete_publish` | content | Record per-platform publish result; creates `content_posts` on success |
+| `complete_publish` | content | Record per-platform publish result; creates `content_posts` on success, or takes over the post when a sync imported it first |
+| `check_published_post` | content | Read one X post that Signals published, once, and compare it with what was sent |
 | `list_platform_targets` | platforms | List named acting targets and browser connections |
 | `get_platform_target` | platforms | Get target identity, capabilities, connection, and lease state |
 | `set_default_platform_target` | platforms | Make an active target the default acting profile for its platform, clearing the previous default (`POST /api/platform-targets/{id}/default`); `NOT_FOUND` for an unknown or inactive target |
@@ -672,6 +673,18 @@ A failed embedding is not an error: the persona is saved, and the run completes 
 its `errors`.
 
 **Publish lane** (`get_publish_job`, `update_publish_job`, `complete_publish`) coordinates CRM publish jobs with RTX terminal agents. Each job target may snapshot `targetId`, `expectedHandle`, and `sessionName`; callbacks should return `targetId` and the preparation `leaseId`. Browser content manipulation runs in the `signals-publish` skill. Signals owns target activation and live identity verification through `prepare_platform_target`.
+
+**Checking a published post** (`check_published_post`, X only; also `POST /api/content/{id}/check`, which returns `{ check }`). Input: `contentItemId`, plus `platformPostId` when the item was published more than once on X. One call sends at most one `GET /2/tweets/{id}` with the connected X account that published the post. It changes nothing on X, opens no link and never asks again by itself. A call made while a check of the same post is running gets that check's result.
+
+| Field | Meaning |
+|---|---|
+| `live`, `text`, `media`, `links` | `{ state, detail }`; `state` is `right`, `not_right` or `not_checked`, and `detail` says what was seen or why nothing was |
+| `read` | `false` when X didn't return the post; everything but `live` is then `not_checked`. `live` is `not_right` when X was asked and didn't show the post: deleted, protected and not visible to this account look the same |
+| `askedAs` | The account that asked, or `null` when X wasn't asked because X isn't connected or another account is |
+| `linkTargets` | `{ url, endsAt? }` for each link; `endsAt` is X's own record of where redirects end |
+| `numbers` | `likes`, `replies`, `reposts`, `quotes`, `bookmarks`, `views`. `null` means X didn't report the counter, never 0; those are also listed in `notReportedByX`. The whole field is `null` when the post wasn't read |
+
+The text is compared with the publish job's own copy, so later edits of the content item don't matter. A post sent without a publish job has no such copy: its text, media and links are `not_checked`. Playback of a video and the contents of a picture are never checked, and neither are the other posts of a thread. Every attempt is stored with the content item, and the numbers X reports become a new metrics snapshot. A draft, an imported post, a repost or a post on another platform is `VALIDATION_ERROR`.
 
 ## Writing content tools
 

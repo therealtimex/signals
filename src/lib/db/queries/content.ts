@@ -15,6 +15,7 @@ import {
 } from "@/lib/db/schema";
 import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
 import { variants, graphEdges } from "@/lib/db/schema";
+import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
 import { parseEngagementSnapshot } from "@/lib/platforms/content-platform";
@@ -274,12 +275,22 @@ export function deleteContentItem(id: string): boolean {
         : undefined;
       db.update(variants).set({ contentItemId: null, ...(linked.status === "selected" ? { status: "draft" as const } : {}), ...(writing ? { metadata: JSON.stringify({ ...root, writing }) } : {}), updatedAt: now }).where(eq(variants.id, linked.id)).run();
       db.delete(graphEdges).where(and(eq(graphEdges.srcType, "variant"), eq(graphEdges.srcId, linked.id), eq(graphEdges.dstType, "content"), eq(graphEdges.dstId, id), eq(graphEdges.edgeType, "materialized_as"))).run();
-      db.delete(contentItems).where(eq(contentItems.id, id)).run();
+      deleteItemWithChecks(id);
     });
     return true;
   }
-  db.delete(contentItems).where(eq(contentItems.id, id)).run();
+  db.transaction(() => deleteItemWithChecks(id));
   return true;
+}
+
+/** The checks of a post quote its text, so they go with it. */
+function deleteItemWithChecks(id: string): void {
+  db.delete(contentActivities)
+    .where(
+      and(eq(contentActivities.contentItemId, id), eq(contentActivities.activityType, POST_CHECK_ACTIVITY))
+    )
+    .run();
+  db.delete(contentItems).where(eq(contentItems.id, id)).run();
 }
 
 /** Check if a content post already exists by platformPostId + platformAccountId. */

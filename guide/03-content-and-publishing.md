@@ -116,6 +116,13 @@ The detail view shows:
 - **Full text** — The complete content without truncation
 - **Timestamp** — When it was created or published
 - **Edit** — Modify the content, change status, or re-publish
+- **Post check** — For X posts published from Signals
+
+### Checking a published X post
+
+Press **Check post now** on the page of an X post you published from Signals. Signals reads that one post with the X account you connected and tells you whether X shows it, whether the text, the kind and number of attached files and the links are what you sent, where the links go, and the numbers X reports today. When you publish through an agent, it can run the same check right after publishing.
+
+Each line says **Right**, **Not right** or **Not checked** with the reason. The check doesn't play videos, doesn't compare what a picture shows and doesn't open links. It doesn't read the other posts of a thread. It needs X to be connected with the account that published the post, and it never changes anything on X.
 
 ## The Content Workflow in Practice
 
