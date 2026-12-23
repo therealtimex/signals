@@ -10,7 +10,10 @@ import {
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
-import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
+import {
+  AVATAR_ENRICH_RETRY_SECONDS,
+  AVATAR_THROTTLE_COOLDOWN_SECONDS,
+} from "@/lib/db/queries/profile-pipeline-backlog";
 import { getDueJobs, getScheduledJob } from "@/lib/db/queries/scheduled-jobs";
 import { executeScheduledJob, initScheduler, stopScheduler } from "@/lib/scheduler/runner";
 import { resetCoreTables } from "@/test/db";
@@ -49,6 +52,14 @@ const pendingSweeps = () =>
 function refusedContact(name: string, throttledAt: number): void {
   db.update(contacts)
     .set({ metadata: JSON.stringify({ avatarEnrich: { throttledAt } }) })
+    .where(eq(contacts.id, contactWithPicture(name)))
+    .run();
+}
+
+/** No picture was found at `exhaustedAt`; a run for this contact by name was then refused at `throttledAt`. */
+function refusedAfterNoPicture(name: string, throttledAt: number, exhaustedAt: number): void {
+  db.update(contacts)
+    .set({ metadata: JSON.stringify({ avatarEnrich: { throttledAt, exhaustedAt } }) })
     .where(eq(contacts.id, contactWithPicture(name)))
     .run();
 }
@@ -252,6 +263,32 @@ describe("avatar sweep after a temporary refusal", () => {
     now += 60;
     initScheduler();
     expect(pendingSweeps()).toMatchObject([{ runAt: pauseEnd }]);
+  });
+
+  it("waits for the later of a contact's two waits, also when another sweep runs in between", async () => {
+    // Ada's 30 days without a picture end two hours after her refusal cooldown; Bea's cooldown
+    // ends between the two.
+    const adaDue = COOLDOWN_END + 7_200;
+    refusedAfterNoPicture("ada", START, adaDue - 1 - AVATAR_ENRICH_RETRY_SECONDS);
+    now = START + 7_200;
+    ensureAvatarCacheSweepJob();
+    expect(pendingSweeps()).toMatchObject([{ runAt: adaDue }]);
+
+    db.delete(scheduledJobs).run();
+    refusedContact("bea", START + 3_600);
+    ensureAvatarCacheSweepJob();
+    expect(pendingSweeps()).toMatchObject([{ runAt: COOLDOWN_END + 3_600 }]);
+
+    now = COOLDOWN_END + 3_600;
+    respond = image;
+    await tick();
+    expect(requests).toEqual(["https://pbs.twimg.com/bea.png"]);
+    expect(pendingSweeps()).toMatchObject([{ runAt: adaDue }]);
+
+    now = adaDue;
+    await tick();
+    expect(requests.slice(1)).toEqual(["https://pbs.twimg.com/ada.png"]);
+    expect(pendingSweeps()).toHaveLength(0);
   });
 
   it("arms nothing when no contact is left to retry", async () => {

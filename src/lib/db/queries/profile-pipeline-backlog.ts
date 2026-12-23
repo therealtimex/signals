@@ -361,21 +361,25 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
  * `now`: a contact whose cooldown has ended is in the backlog already, not in this list.
  */
 export function nextThrottledAvatarRetries(now: number, limit: number): number[] {
-  const throttledAt = sql<number>`json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt')`;
+  // A contact without a findable picture can be refused too, when it was asked for by name. It is
+  // due when both waits are over. The planner's cutoffs are strict, hence one second later.
+  const retryAt = sql<number>`max(
+    json_extract(${contacts.metadata}, '$.avatarEnrich.throttledAt') + ${AVATAR_THROTTLE_COOLDOWN_SECONDS},
+    coalesce(json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') + ${AVATAR_ENRICH_RETRY_SECONDS}, 0)
+  ) + 1`;
   const whereClause = buildWhereClause(
     { needsAvatar: true, needsPersona: false, personaStale: false },
     now + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1,
-    [sql`${throttledAt} >= ${now - AVATAR_THROTTLE_COOLDOWN_SECONDS}`],
+    [sql`${retryAt} > ${now}`],
   );
-  // The planner's cutoff is strict, so a contact is due one second after the cooldown.
   return db
-    .select({ at: throttledAt })
+    .select({ at: retryAt })
     .from(contacts)
     .where(whereClause)
-    .orderBy(throttledAt)
+    .orderBy(retryAt)
     .limit(limit)
     .all()
-    .map((row) => row.at + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1);
+    .map((row) => row.at);
 }
 
 export const PIPELINE_PLANNERS = {
