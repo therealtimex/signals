@@ -47,7 +47,8 @@ const LATE_CHECK_WINDOW_MS = 24 * 60 * MINUTE_MS;
 const ENDED_TERMINAL_QUIET_MS = 10 * MINUTE_MS;
 /** Quiet time otherwise. With checks every 10 minutes, a session is stopped within an hour. */
 const LIVE_TERMINAL_QUIET_MS = 50 * MINUTE_MS;
-const LATE_CHECK_DEADLINE_MS = MINUTE_MS;
+/** For each request of the late check, so a slow list leaves the stops after it their full time. */
+const LATE_CHECK_REQUEST_DEADLINE_MS = MINUTE_MS;
 
 const NOTHING_STOPPED = (): BrowserSessionTeardownResult => ({ stopped: [], failed: [] });
 
@@ -259,9 +260,11 @@ export async function stopLateAgentBrowserSessions(
   if (!recent && sinceLastMs < LATE_CHECK_SLOW_INTERVAL_MS) return NOTHING_STOPPED();
   lastLateCheckAtMs = nowMs;
 
-  const signal = AbortSignal.timeout(LATE_CHECK_DEADLINE_MS);
   const boundedFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-    fetchImpl(input, { ...init, signal })) as typeof fetch;
+    fetchImpl(input, {
+      ...init,
+      signal: AbortSignal.timeout(LATE_CHECK_REQUEST_DEADLINE_MS),
+    })) as typeof fetch;
   const sessions = await listRtxBrowserSessions(env, boundedFetch);
   const checks = threads.map((settled) => {
     const selectOwned = (current: RtxBrowserSessionEntry[]) =>

@@ -443,6 +443,32 @@ describe("browser sessions a run may stop (#388, #645)", () => {
       expect(listCalls()).toBe(0);
     });
 
+    it("logs the names of the sessions it could not stop, and nothing else about them", async () => {
+      createLostRun();
+      sessions = [hostSession("late", { owner: agentOwner(OWN_THREAD) })];
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const host = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) =>
+        String(url).includes("/cli/stop-browser-session/")
+          ? Response.json({ success: false, error: "host detail" }, { status: 503 })
+          : host(url)));
+      await runWorkflowTerminalMaintenancePass();
+      const lines = warn.mock.calls.map((call) => call.join(" "));
+      expect(lines.filter((line) => line.includes("could not stop 1 session(s): late"))).toHaveLength(1);
+      expect(lines.join("\n")).not.toContain("host detail");
+    });
+
+    it("runs even when the terminal cleanup before it fails, and the pass still reports that", async () => {
+      createLostRun();
+      sessions = [hostSession("late", { owner: agentOwner(OWN_THREAD) })];
+      await expect(
+        runWorkflowTerminalMaintenancePass({
+          reconcileCleanups: async () => { throw new Error("cleanup broke"); },
+        }),
+      ).rejects.toThrow("cleanup broke");
+      expect(stoppedNames()).toEqual(["late"]);
+    });
+
     it("a failing list does not fail the maintenance pass", async () => {
       createLostRun();
       vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));

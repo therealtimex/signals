@@ -215,6 +215,28 @@ describe("late browser session check (#645)", () => {
     expect(stopped).toEqual(["own"]);
   });
 
+  it("gives every request of the late check its own minute", async () => {
+    settle(createRun().id, "failed", { timedOut: true });
+    nowMs += HOUR_MS;
+    sessions = ["first", "second"].map((sessionName) => session({ sessionName }));
+    const deadlines: AbortController[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      deadlines.push(controller);
+      return controller.signal;
+    });
+    // Every request takes so long that the time it was given is over once it has answered.
+    const slowHost = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new Error("aborted");
+      const response = await fakeHost(input, init);
+      for (const deadline of deadlines) deadline.abort();
+      return response;
+    }) as typeof fetch;
+    const result = await stopLateAgentBrowserSessions(env, slowHost);
+    expect(result).toEqual({ stopped: ["first", "second"], failed: [] });
+    expect(timeout.mock.calls).toEqual(Array.from({ length: 4 }, () => [MINUTE_MS]));
+  });
+
   describe("several sessions to stop", () => {
     const change = (name: string, over: Record<string, unknown>) => {
       sessions = sessions.map((entry) => (entry.sessionName === name ? { ...entry, ...over } : entry));
