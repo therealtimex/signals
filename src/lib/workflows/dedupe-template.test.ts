@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEDUPE_DEFAULT_TIERS,
   buildDedupeRunConfig,
+  findOutdatedGroups,
   isDedupeTemplateConfig,
   needsOwnDecision,
   readDedupeRunControls,
@@ -41,6 +42,17 @@ describe("dedupe-template", () => {
     expect(needsOwnDecision({ tier: 1, confidence: 1 })).toBe(false);
     expect(needsOwnDecision({ tier: 1, confidence: 0.8 })).toBe(true);
     expect(needsOwnDecision({ tier: 2, confidence: 0.8 })).toBe(false);
+  });
+
+  it("finds the groups whose contact was just merged away, but not those of the one that was kept", () => {
+    const group = (kept: string, merged: string) => ({
+      secondaryContactIds: [merged],
+      members: [{ contactId: kept }, { contactId: merged }],
+    });
+    const [done, withKept, withMerged, other] = [group("alice", "nobody"), group("alice", "bob"), group("bob", "nobody"), group("x", "y")];
+    const all = [done, withKept, withMerged, other];
+    expect(findOutdatedGroups(all, (one) => one === done)).toEqual([withMerged]);
+    expect(findOutdatedGroups(all, () => false)).toEqual([]);
   });
 
   it("round-trips tier presets", () => {

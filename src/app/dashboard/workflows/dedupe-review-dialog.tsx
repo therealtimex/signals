@@ -23,6 +23,8 @@ import Link from "next/link";
 import { AlertTriangle, ArrowRight, Check, Loader2, Search, Users } from "lucide-react";
 import {
   DEDUPE_TIER_PRESETS,
+  findOutdatedGroups,
+  needsOwnDecision,
   tiersFromPreset,
   type DedupeTierPreset,
 } from "@/lib/workflows/dedupe-template";
@@ -177,8 +179,10 @@ export function DedupeReviewDialog({
   );
 
   const pendingKeySet = new Set(pendingKeys);
-  const pendingGroups = (groups ?? []).filter(
-    (group) => outcomes[groupKey(group)]?.status !== "merged"
+  const isMerged = (group: DedupeReviewGroup) => outcomes[groupKey(group)]?.status === "merged";
+  const outdatedGroups = new Set(findOutdatedGroups(groups ?? [], isMerged));
+  const mergeableTogether = (groups ?? []).filter(
+    (group) => !isMerged(group) && !outdatedGroups.has(group) && !needsOwnDecision(group)
   );
   const busy = scanning || pendingKeys.length > 0;
   const needsReview = preset !== "1";
@@ -238,6 +242,14 @@ export function DedupeReviewDialog({
             </p>
           )}
 
+          {groups?.some(needsOwnDecision) && (
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              Contacts that share an email address can be two people. Groups at tier 1 with a
+              confidence below 1 are merged one at a time, never by Merge all.
+            </p>
+          )}
+
           {error && (
             <p className="rounded-md bg-destructive/10 p-2 text-xs text-destructive">{error}</p>
           )}
@@ -264,18 +276,18 @@ export function DedupeReviewDialog({
                     ? "No duplicate groups found."
                     : `${groups.length} group${groups.length === 1 ? "" : "s"} found`}
                 </span>
-                {pendingGroups.length > 1 && (
+                {mergeableTogether.length > 1 && (
                   <Button
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
-                    onClick={() => mergeGroups(pendingGroups)}
+                    onClick={() => mergeGroups(mergeableTogether)}
                     disabled={busy}
                   >
                     {pendingKeys.length > 1 && (
                       <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
                     )}
-                    Merge all {pendingGroups.length}
+                    Merge all {mergeableTogether.length}
                   </Button>
                 )}
               </div>
@@ -284,7 +296,8 @@ export function DedupeReviewDialog({
                 {groups.map((group) => {
                   const key = groupKey(group);
                   const outcome = outcomes[key];
-                  const merged = outcome?.status === "merged";
+                  const merged = isMerged(group);
+                  const outdated = outdatedGroups.has(group);
 
                   return (
                     <div
@@ -311,7 +324,7 @@ export function DedupeReviewDialog({
                             variant="outline"
                             className="h-7 text-xs"
                             onClick={() => mergeGroups([group])}
-                            disabled={busy}
+                            disabled={busy || outdated}
                           >
                             {pendingKeySet.has(key) ? (
                               <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
@@ -329,9 +342,15 @@ export function DedupeReviewDialog({
                         ))}
                       </div>
 
-                      <p className="mt-2 truncate text-[11px] text-muted-foreground">
+                      <p className="mt-2 text-[11px] text-muted-foreground">
                         {group.reason}
                       </p>
+
+                      {outdated && (
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          One of these contacts was just merged. Scan again to decide about the rest.
+                        </p>
+                      )}
 
                       {outcome?.status === "failed" && (
                         <p className="mt-1 text-[11px] text-destructive">{outcome.detail}</p>
