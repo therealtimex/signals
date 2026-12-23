@@ -62,13 +62,19 @@ export function selectGoalTacticIdentity<T extends GoalTacticIdentityEvidence>(
     Number(Boolean(identity.isPrimary)),
     goalTacticIdentityActivityAt(identity),
   ];
-  // Ties go to the first imported: importOrder where the list has it, else input order (the sort is
-  // stable). createdAt can't tell, since batch imports share one second.
-  return [...(identities ?? [])]
-    .map((identity) => ({ identity, rank: rank(identity) }))
+  // Ties go to the first imported: by importOrder if every identity has one, else by input order.
+  // Mixing the two could go in a circle. createdAt can't tell, since batch imports share one second.
+  const list = identities ?? [];
+  const hasImportOrder = list.every((identity) => identity.importOrder !== undefined);
+  return list
+    .map((identity, index) => ({
+      identity,
+      rank: rank(identity),
+      order: hasImportOrder ? identity.importOrder! : index,
+    }))
     .sort((a, b) => {
       const at = a.rank.findIndex((value, index) => value !== b.rank[index]);
-      if (at === -1) return (a.identity.importOrder ?? 0) - (b.identity.importOrder ?? 0);
+      if (at === -1) return a.order - b.order;
       return b.rank[at]! - a.rank[at]!;
     })[0]?.identity;
 }

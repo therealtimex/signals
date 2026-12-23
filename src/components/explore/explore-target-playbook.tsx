@@ -15,6 +15,7 @@ import {
   type ContactGoalContext,
   type PersonaGoalContext,
 } from "@/lib/personas/goal-tactics";
+import { selectGoalTacticIdentity } from "@/lib/contact-identity-selection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PrerequisiteState } from "@/components/explore/explore-target-playbook-prerequisite";
 import { ExploreTargetPlaybookTactic } from "@/components/explore/explore-target-playbook-tactic";
@@ -58,7 +59,7 @@ interface ExploreTargetPlaybookProps {
 }
 
 export function ExploreTargetPlaybook({
-  contact,
+  contact: storedContact,
   persona,
   onGoalChange,
   onDispatched,
@@ -71,9 +72,15 @@ export function ExploreTargetPlaybook({
   const [dispatchedSuccess, setDispatchedSuccess] = useState(false);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
 
-  const storedGoal = validRelationshipGoal(contact.relationshipGoal);
+  const storedGoal = validRelationshipGoal(storedContact.relationshipGoal);
   const selectedGoal = selectedGoalOverride ?? storedGoal;
   const activeGoal = selectedGoal ?? "follow_back";
+  // Chosen for the goal shown here, which can differ from the stored one: while a change is being
+  // saved, after a failed save, and after a reload.
+  const identity = selectGoalTacticIdentity(storedContact.identities, { goal: activeGoal });
+  const contact = identity
+    ? { ...storedContact, platform: identity.platform, platformHandle: identity.platformHandle }
+    : storedContact;
   const readiness = resolveGoalTacticReadiness(contact, persona, selectedGoal);
   const effectiveStatus = ((dispatchedSuccess ? "in_progress" : contact.relationshipGoalStatus) || "not_started") as RelationshipGoalStatus;
   const tactic = readiness === "ready" ? generateGoalTactic(contact, persona, activeGoal) : null;
