@@ -80,6 +80,20 @@ const platformLabels: Record<string, string> = {
   substack: "Substack",
 };
 
+/** The reason a contact route gives: a sentence, or the list of values its schema refused. */
+function saveErrorMessage(payload: unknown): string {
+  const error =
+    typeof payload === "object" && payload !== null && "error" in payload ? payload.error : null;
+  const reason = Array.isArray(error)
+    ? (error as { message: string; path: (string | number)[] }[])
+        .map(({ message, path }) => (path.length > 0 ? `${message} (${path.join(".")})` : message))
+        .join("; ")
+    : error;
+  return typeof reason === "string" && reason
+    ? `Could not save the contact: ${reason}`
+    : "Could not save the contact. Try again.";
+}
+
 interface ContactDetailClientProps {
   contact: ContactWithIdentities;
   tasks: Task[];
@@ -119,6 +133,7 @@ export function ContactDetailClient({
   const [editOpen, setEditOpen] = useState(false);
   const [snowballOpen, setSnowballOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notStoredFields, setNotStoredFields] = useState<string[]>([]);
@@ -148,6 +163,7 @@ export function ContactDetailClient({
     formChanges.current = {};
     employmentsData.current = null;
     setNotStoredFields([]);
+    setSaveError(null);
   }
 
   async function handleSave() {
@@ -157,6 +173,7 @@ export function ContactDetailClient({
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
 
     setSaving(true);
+    setSaveError(null);
     try {
       const res = await fetch(`/api/contacts/${contact.id}`, {
         method: "PUT",
@@ -182,7 +199,11 @@ export function ContactDetailClient({
           handleEditOpenChange(false);
         }
         router.refresh();
+      } else {
+        setSaveError(saveErrorMessage(await res.json().catch(() => null)));
       }
+    } catch {
+      setSaveError("Could not reach Signals. Check that it is running and try again.");
     } finally {
       setSaving(false);
     }
@@ -629,7 +650,15 @@ export function ContactDetailClient({
           {deleteError && (
             <p className="px-4 text-sm text-destructive">{deleteError}</p>
           )}
-          <SheetFooter className="flex-row justify-between sm:justify-between">
+          {saveError ? (
+            <p role="alert" className="mt-auto px-4 text-sm text-destructive">
+              {saveError}
+            </p>
+          ) : null}
+          <SheetFooter
+            // The footer sits at the bottom of a tall window; the message above it goes there too.
+            className={`flex-row justify-between sm:justify-between ${saveError ? "mt-0" : ""}`}
+          >
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button variant="destructive" disabled={deleting}>

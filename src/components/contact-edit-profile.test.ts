@@ -48,6 +48,8 @@ describe("editing a contact's profile fields (#754)", () => {
   const sent: Array<Record<string, unknown>> = [];
   /** While set, a save waits for it before it reaches the route. */
   let hold: Promise<void> | undefined;
+  /** While set, it answers a save in place of the route. */
+  let answer: (() => Promise<unknown>) | undefined;
 
   /** Render the page the way a load does: from what is stored now. */
   async function load(id: string) {
@@ -66,6 +68,7 @@ describe("editing a contact's profile fields (#754)", () => {
     resetCoreTables();
     sent.length = 0;
     hold = undefined;
+    answer = undefined;
     router.refresh.mockReset();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -77,6 +80,7 @@ describe("editing a contact's profile fields (#754)", () => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       sent.push(body);
       await hold;
+      if (answer) return answer();
       return PUT({ json: async () => body } as unknown as NextRequest, { params: Promise.resolve({ id }) });
     }));
   });
@@ -168,5 +172,86 @@ describe("editing a contact's profile fields (#754)", () => {
     await click("Save changes");
     expect(sent[1]).toEqual({ lastName: "Changed", name: "Test Changed" });
     expect(field("bio")).toBeNull();
+  });
+
+  const alerts = () =>
+    Array.from(document.querySelectorAll('[role="alert"]')).map((alert) => alert.textContent);
+  const json = (status: number, body: unknown) => async () => Response.json(body, { status });
+
+  it.each([
+    ["a refused value (400)", json(400, { error: "Employment not found: e1" }),
+      "Could not save the contact: Employment not found: e1"],
+    ["a server fault (500)", json(500, { error: "Internal server error" }),
+      "Could not save the contact: Internal server error"],
+    ["an answer without a message (502)", async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      "Could not save the contact. Try again."],
+    ["a lost connection", async () => { throw new TypeError("Failed to fetch"); },
+      "Could not reach Signals. Check that it is running and try again."],
+  ])("after %s shows why, keeps the text and can save again", async (_case, failure, message) => {
+    const { id } = createContact({ name: "Test Person" });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1, bio: "Old bio" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    answer = failure;
+    await click("Save changes");
+
+    expect(alerts()).toEqual([message]);
+    // Next to the button, not at the top of a long form.
+    const footer = document.querySelector('[data-slot="sheet-footer"]');
+    expect(footer?.previousElementSibling?.getAttribute("role")).toBe("alert");
+    expect(field("bio")?.value).toBe("Typed bio");
+    expect(router.refresh).not.toHaveBeenCalled();
+    expect(getContactById(id)?.bio).toBe("Old bio");
+
+    // Text typed after the failure is sent together with what the failed save held.
+    await type("headline", "Typed headline");
+    answer = undefined;
+    await click("Save changes");
+    expect(sent[1]).toEqual({ bio: "Typed bio", headline: "Typed headline" });
+    expect(getContactById(id)).toMatchObject({ bio: "Typed bio", headline: "Typed headline" });
+    expect(alerts()).toEqual([]);
+    expect(field("bio")).toBeNull();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the field the route refuses, and saves once it is filled", async () => {
+    const { id } = createContact({ name: "Solo" });
+    await load(id);
+    await click("Edit");
+    await type("firstName", "");
+    await click("Save changes");
+    expect(alerts()).toEqual([
+      "Could not save the contact: String must contain at least 1 character(s) (name)",
+    ]);
+
+    await type("firstName", "Sole");
+    await click("Save changes");
+    expect(alerts()).toEqual([]);
+    expect(getContactById(id)?.name).toBe("Sole");
+  });
+
+  it("drops the message while it saves again and when the form is closed", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    await load(id);
+    await click("Edit");
+    await type("lastName", "Changed");
+    answer = json(500, { error: "Internal server error" });
+    await click("Save changes");
+    expect(alerts()).toHaveLength(1);
+
+    let release!: () => void;
+    hold = new Promise((resolve) => { release = resolve; });
+    await click("Save changes");
+    expect(alerts()).toEqual([]);
+    release();
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(alerts()).toHaveLength(1);
+    });
+
+    await click("Close");
+    await click("Edit");
+    expect(alerts()).toEqual([]);
   });
 });
