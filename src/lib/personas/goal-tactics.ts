@@ -17,6 +17,7 @@ export type GoalIdentityEvidence = {
   lastSyncedAt?: number | null;
   isPrimary?: boolean | number | null;
   createdAt?: number | null;
+  importOrder?: number;
 };
 
 export type GoalSeenPostEvidence = {
