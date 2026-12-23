@@ -3,6 +3,7 @@ import {
   DEDUPE_DEFAULT_TIERS,
   buildDedupeRunConfig,
   isDedupeTemplateConfig,
+  needsOwnDecision,
   readDedupeRunControls,
   tierPresetFromTiers,
   tiersFromPreset,
@@ -34,6 +35,12 @@ describe("dedupe-template", () => {
     expect(config).toEqual({ tiers: [1], minConfidence: 0.9, limit: 10 });
     expect(config).not.toHaveProperty("maxContacts");
     expect(config).not.toHaveProperty("inactivityDays");
+  });
+
+  it("leaves only tier 1 groups below full confidence to a decision of their own", () => {
+    expect(needsOwnDecision({ tier: 1, confidence: 1 })).toBe(false);
+    expect(needsOwnDecision({ tier: 1, confidence: 0.8 })).toBe(true);
+    expect(needsOwnDecision({ tier: 2, confidence: 0.8 })).toBe(false);
   });
 
   it("round-trips tier presets", () => {

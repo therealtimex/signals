@@ -48,7 +48,7 @@ describe("findDuplicateContacts", () => {
 
   it("Tier 1: matches on a shared normalized email", () => {
     const a = createContact({ name: "Sam Altman" });
-    const b = createContact({ name: "Samuel A." });
+    const b = createContact({ name: "S. Altman" });
     createContactChannel({
       contactId: a.id,
       channelType: "email",
@@ -71,6 +71,13 @@ describe("findDuplicateContacts", () => {
     expect([candidate.primaryContactId, ...candidate.secondaryContactIds].sort()).toEqual(
       [a.id, b.id].sort(),
     );
+  });
+
+  it("Tier 1: is not certain when the names of a shared email differ", () => {
+    for (const name of ["Sam Altman", "Samuel A."]) createContact({ name, email: "sam@openai.com" });
+    expect(findDuplicateContacts()).toEqual([
+      expect.objectContaining({ tier: 1, confidence: 0.8, reason: "Same email address, but the names differ" }),
+    ]);
   });
 
   it("Tier 1: matches on the same handle claimed under different platform user ids", () => {

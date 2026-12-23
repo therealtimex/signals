@@ -726,6 +726,25 @@ function absorbedProfileMetadata(
   });
 }
 
+type FilledNames = { firstName?: string; lastName?: string };
+
+/**
+ * A contact's name without the parts that a merge filled in from another contact. Those don't say who
+ * it is: "Hill" with the last name of A. Hill would suddenly fit Alice.
+ */
+export function ownName(contact: Pick<typeof contacts.$inferSelect, "name" | "firstName" | "lastName" | "metadata">) {
+  const filled = (parseMetadata(contact.metadata).filledByMerge ?? {}) as FilledNames;
+  const own = (part: "firstName" | "lastName") => (contact[part] && contact[part] === filled[part] ? "" : contact[part]);
+  return { name: contact.name, firstName: own("firstName"), lastName: own("lastName") };
+}
+
+/** The metadata with a note which parts of the name came from another contact. */
+function withFilledNames(metadata: string | null, filled: FilledNames): string | undefined {
+  const root = parseContactMetadata(metadata, true);
+  if (!root) return undefined;
+  return JSON.stringify({ ...root, filledByMerge: { ...(root.filledByMerge as FilledNames | undefined), ...filled } });
+}
+
 /**
  * Carry scalar detail the primary is missing. Only fills blanks and unions
  * tags — a merge must never overwrite data the survivor already had.
@@ -765,6 +784,13 @@ function absorbContactFields(
 
   const metadata = absorbedProfileMetadata(primary, secondary);
   if (metadata !== undefined) updates.metadata = metadata;
+  const filled: FilledNames = {
+    ...(updates.firstName ? { firstName: secondary.firstName! } : {}),
+    ...(updates.lastName ? { lastName: secondary.lastName! } : {}),
+  };
+  if (Object.keys(filled).length > 0) {
+    updates.metadata = withFilledNames(metadata ?? primary.metadata, filled) ?? primary.metadata;
+  }
 
   if (Object.keys(updates).length === 0) return;
   updates.updatedAt = nowUnix();

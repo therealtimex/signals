@@ -19,6 +19,14 @@ export const DEDUPE_TIER_PRESETS = [
   { value: "1-3", label: "All tiers — adds graph overlap", tiers: [1, 2, 3] as DuplicateTier[] },
 ] as const;
 
+/**
+ * Whether a person or an agent has to decide about this group alone, so that it is never merged
+ * together with others: its contacts share an email address, but can be two people.
+ */
+export function needsOwnDecision({ tier, confidence }: { tier: DuplicateTier; confidence: number }): boolean {
+  return tier === 1 && confidence < 1;
+}
+
 export type DedupeTierPreset = (typeof DEDUPE_TIER_PRESETS)[number]["value"];
 
 /**

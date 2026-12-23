@@ -1,0 +1,285 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { db } from "@/lib/db/client";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { createOrg } from "@/lib/db/queries/orgs";
+import { contactChannels, contacts } from "@/lib/db/schema";
+import { namesFit } from "@/lib/platforms/gmail/same-person";
+import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
+import { resetCoreTables } from "@/test/db";
+import { mergeContacts, resolveSurvivingContactId } from "./merge";
+import { buildDedupeReview } from "./review";
+import { runDedupeMerge } from "./run-merge";
+import { runScheduledDedupeMerge } from "./scheduled-merge";
+
+/** What a contact can be called next to Alice Hill. Null is a contact that is named by its address. */
+const NAMES = {
+  same: "Alice Hill",
+  reordered: "Hill, Alice",
+  "with an accent": "Alicé Hill",
+  initial: "A. Hill",
+  "middle name": "Alice Mary Hill",
+  nickname: "Ally Hill",
+  "first name only": "Alice",
+  "other person": "Bob Hill",
+  "other person with the initial": "Anna Hill",
+  nameless: "Unknown",
+  "named by the address": null,
+} as const;
+type Kind = keyof typeof NAMES;
+const KINDS = Object.keys(NAMES) as Kind[];
+const HAVE_NO_NAME: Kind[] = ["nameless", "named by the address"];
+
+type Added = { id: string; kind: Kind };
+type Family = Added[];
+let addresses = 0;
+
+function add(kind: Kind, email: string, score = 0): Added {
+  const { id } = createContact({ name: NAMES[kind] ?? email, email });
+  db.update(contacts).set({ enrichmentScore: score }).where(eq(contacts.id, id)).run();
+  return { id, kind };
+}
+
+const newAddress = () => `home${++addresses}@example.com`;
+
+/** Contacts with one address of their own. The one at `richest` is the one a merge would keep. */
+function family(kinds: Kind[], richest = 0): Family {
+  const email = newAddress();
+  return kinds.map((kind, at) => add(kind, email, at === richest ? 90 : 10));
+}
+
+const personName = (kind: Kind) => {
+  const name = NAMES[kind] ?? "home@example.com";
+  const [firstName, ...rest] = name.split(" ");
+  return { name, firstName, lastName: rest.join(" ") };
+};
+const fit = (a: Kind, b: Kind) =>
+  HAVE_NO_NAME.includes(a) || HAVE_NO_NAME.includes(b) || namesFit(personName(a), personName(b)) || namesFit(personName(b), personName(a));
+
+const isOne = (a: Added, b: Added) => resolveSurvivingContactId(a.id) === resolveSurvivingContactId(b.id);
+const pairsOf = <T>(all: T[]) => all.flatMap((a, i) => all.slice(i + 1).map((b) => [a, b] as const));
+
+/** The pairs of contacts that are one now although their names don't fit. */
+const wronglyMerged = (families: Family[]) =>
+  families.flatMap(pairsOf).filter(([a, b]) => isOne(a, b) && !fit(a.kind, b.kind)).map(([a, b]) => `${a.kind} = ${b.kind}`);
+
+const state = (families: Family[]) => families.flat().map(({ id }) => getContactById(id)!.metadata);
+
+/** Whether the groups reach from every contact of a family to every other one. */
+function areConnected(members: Family, groups: { primaryContactId: string; secondaryContactIds: string[] }[]): boolean {
+  const reached = new Set([members[0]!.id]);
+  for (let round = 0; round < members.length; round++) {
+    for (const group of groups) {
+      const ids = [group.primaryContactId, ...group.secondaryContactIds];
+      if (ids.some((id) => reached.has(id))) ids.forEach((id) => reached.add(id));
+    }
+  }
+  return members.every(({ id }) => reached.has(id));
+}
+
+const triplesWith = (first: Kind) =>
+  KINDS.slice(KINDS.indexOf(first)).flatMap((b) => KINDS.slice(KINDS.indexOf(b)).map((c) => [first, b, c]));
+
+beforeEach(resetCoreTables);
+
+describe("two contacts with one address", () => {
+  const pairs = KINDS.flatMap((a, i) => KINDS.slice(i).map((b) => [a, b]));
+
+  it("the schedule merges those whose names fit, and no others", async () => {
+    const families = pairs.map((kinds) => family(kinds));
+    await runScheduledDedupeMerge({ limit: 100 });
+    const kept = families.filter(([a, b]) => !isOne(a!, b!)).map(([a, b]) => `${a!.kind} / ${b!.kind}`);
+    expect(kept).toEqual(pairs.filter(([a, b]) => !fit(a!, b!)).map(([a, b]) => `${a} / ${b}`));
+    expect(kept.length).toBeGreaterThan(15);
+  });
+
+  it("the panel and the agent tool show the others too, with the reason", async () => {
+    const families = pairs.map((kinds) => family(kinds));
+    const shown = buildDedupeReview({ tiers: [1], limit: 200 });
+    const { candidates } = (await invokeAgentTool("find_duplicate_contacts", { tiers: [1], minConfidence: 0.8, limit: 200 })) as {
+      candidates: { primaryContactId: string; tier: number; confidence: number; reason: string }[];
+    };
+    expect(shown).toHaveLength(pairs.length);
+    expect(candidates.map(({ primaryContactId, tier, confidence, reason }) => ({ primaryContactId, tier, confidence, reason }))).toEqual(
+      shown.map(({ primaryContactId, tier, confidence, reason }) => ({ primaryContactId, tier, confidence, reason })),
+    );
+    for (const [a, b] of families) {
+      const group = shown.find(({ members }) => members.some(({ contactId }) => contactId === a!.id))!;
+      expect(group.members.map(({ contactId }) => contactId).sort()).toEqual([a!.id, b!.id].sort());
+      expect([a!.kind, b!.kind, group.tier, group.confidence, group.reason]).toEqual(
+        fit(a!.kind, b!.kind)
+          ? [a!.kind, b!.kind, 1, 1, "Shared normalized email address"]
+          : [a!.kind, b!.kind, 1, 0.8, "Same email address, but the names differ"],
+      );
+      expect(needsOwnDecision(group)).toBe(!fit(a!.kind, b!.kind));
+    }
+  });
+});
+
+describe.each([0, 1, 2])("three contacts with one address, number %i has the most data", (richest) => {
+  it.each(KINDS)("%s and any two others", async (first) => {
+    const families = triplesWith(first).map((kinds) => family(kinds, richest));
+    const shown = buildDedupeReview({ tiers: [1], limit: 1000 });
+    for (const members of families) {
+      expect([members.map(({ kind }) => kind), areConnected(members, shown)]).toEqual([members.map(({ kind }) => kind), true]);
+      // Contacts of one kind are found together, whoever else has the address.
+      for (const [a, b] of pairsOf(members)) {
+        if (a.kind !== b.kind || HAVE_NO_NAME.includes(a.kind)) continue;
+        const both = shown.filter((group) => [a.id, b.id].every((id) => group.members.some(({ contactId }) => contactId === id)));
+        expect([a.kind, both.map(({ confidence }) => confidence)]).toEqual([a.kind, [1]]);
+      }
+    }
+
+    await runScheduledDedupeMerge({ limit: 100 });
+    expect(wronglyMerged(families)).toEqual([]);
+    const before = state(families);
+    expect(await runScheduledDedupeMerge({ limit: 100 })).toBeNull();
+    expect(state(families)).toEqual(before);
+  });
+
+  it.each(KINDS)("%s and any other, and the third one comes after the first night", async (first) => {
+    const families: Family[] = [];
+    for (const [a, b, c] of triplesWith(first)) {
+      for (const [early, late] of [[[a, b], c], [[a, c], b], [[b, c], a]] as [Kind[], Kind][]) {
+        const members = family(early, richest);
+        families.push([...members, { id: "", kind: late }]);
+      }
+    }
+    // At most 100 groups a night.
+    while (await runScheduledDedupeMerge({ limit: 100 })) expect(wronglyMerged(families.map((all) => all.slice(0, 2)))).toEqual([]);
+    for (const members of families) {
+      const survivor = getContactById(members[0]!.id)!;
+      members[2] = add(members[2]!.kind, survivor.email!, richest === 2 ? 95 : 5);
+    }
+    while (await runScheduledDedupeMerge({ limit: 100 })) expect(wronglyMerged(families)).toEqual([]);
+    expect(wronglyMerged(families)).toEqual([]);
+  });
+});
+
+describe("Merge all", () => {
+  it("merges nobody whose names don't fit", async () => {
+    const families = KINDS.map((kind) => family(["same", "other person", kind]));
+    const all = buildDedupeReview({ tiers: [1, 2, 3], limit: 200 }).filter((group) => !needsOwnDecision(group));
+    await runDedupeMerge({ groups: all });
+    expect(wronglyMerged(families)).toEqual([]);
+  });
+});
+
+describe("chains and accounts", () => {
+  const account = (contact: Added, handle: string, id: string) =>
+    createIdentity({ contactId: contact.id, platform: "x", platformUserId: id, platformHandle: handle });
+  const groups = () =>
+    buildDedupeReview({ tiers: [1] }).map(({ members, confidence, reason }) => [members.map(({ name }) => name).sort(), confidence, reason]);
+
+  it("keeps the two Alices together and asks about Bob and the nameless contact one by one", () => {
+    family(["same", "same", "other person", "nameless"]);
+    expect(groups()).toEqual(
+      expect.arrayContaining([
+        [["Alice Hill", "Alice Hill"], 1, "Shared normalized email address"],
+        [["Alice Hill", "Bob Hill"], 0.8, "Same email address, but the names differ"],
+        [["Alice Hill", "Unknown"], 0.8, "Same email address, but one of them could also be another person"],
+        [["Bob Hill", "Unknown"], 0.8, "Same email address, but one of them could also be another person"],
+      ]),
+    );
+    expect(groups()).toHaveLength(4);
+  });
+
+  it("finds the same groups whatever confidence is asked for", () => {
+    family(["same", "other person", "nameless"]);
+    expect(buildDedupeReview({ tiers: [1], minConfidence: 1 })).toEqual([]);
+  });
+
+  it("doesn't join two people through a contact that has an address of each", async () => {
+    const [one, two] = [newAddress(), newAddress()];
+    const alice = add("same", one);
+    const bob = add("other person", two);
+    const between = createContact({ name: "Unknown", channels: [{ channelType: "email", value: one }, { channelType: "email", value: two }] });
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(groups()).toHaveLength(2);
+    expect(isOne(alice, bob) || isOne(alice, { id: between.id, kind: "nameless" })).toBe(false);
+  });
+
+  it("merges contacts with the same account whatever they are called, and nobody else with them", async () => {
+    const [alice, bob, other] = family(["same", "other person", "same"]) as [Added, Added, Added];
+    account(alice, "hill", "1");
+    account(bob, "@Hill", "2");
+    await runScheduledDedupeMerge();
+    expect(isOne(alice, bob)).toBe(true);
+    expect(isOne(alice, other)).toBe(false);
+    expect(await runScheduledDedupeMerge()).toBeNull();
+  });
+
+  it("doesn't give Bob to a nameless contact that took over Alice the night before", async () => {
+    const [nameless, alice] = family(["named by the address", "same"]) as [Added, Added];
+    await runScheduledDedupeMerge();
+    expect(isOne(nameless, alice)).toBe(true);
+    expect(getContactById(nameless.id)!.name).toContain("@");
+
+    const bob = add("other person", getContactById(nameless.id)!.name);
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(isOne(nameless, bob)).toBe(false);
+    expect(groups()).toEqual([[["Bob Hill", getContactById(nameless.id)!.name].sort(), 0.8, "Same email address, but the names differ"]]);
+  });
+
+  it("doesn't take a last name that came from a merge for the contact's own", async () => {
+    const [hill, initial] = ["Hill", "A. Hill"].map((name) => createContact({ name, email: "hill@example.com" }).id) as [string, string];
+    mergeContacts({ primaryContactId: hill, secondaryContactIds: [initial] });
+    expect(getContactById(hill)).toMatchObject({ name: "Hill", firstName: "Hill", lastName: "Hill" });
+
+    const alice = createContact({ name: "Alice", email: "hill@example.com" });
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(resolveSurvivingContactId(alice.id)).toBe(alice.id);
+  });
+
+  it("remembers the first name behind an initial of a merged contact", async () => {
+    const nameless = createContact({ name: "Unknown", email: "a@example.com" });
+    const alice = createContact({ name: "A. Hill", firstName: "Alice", lastName: "Hill", email: "a@example.com" });
+    mergeContacts({ primaryContactId: nameless.id, secondaryContactIds: [alice.id] });
+    const anna = createContact({ name: "Anna Hill", email: "a@example.com" });
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(resolveSurvivingContactId(anna.id)).toBe(anna.id);
+  });
+
+  it("keeps a Bob who was merged into Robert by hand, and asks about the next Bob", async () => {
+    const email = newAddress();
+    const robert = createContact({ name: "Robert Hill", email });
+    const bob = add("other person", email);
+    mergeContacts({ primaryContactId: robert.id, secondaryContactIds: [bob.id] });
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(resolveSurvivingContactId(bob.id)).toBe(robert.id);
+    expect(getContactById(robert.id)!.metadata).not.toContain("archived");
+
+    add("other person", email);
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(groups()).toEqual([[["Bob Hill", "Robert Hill"], 0.8, "Same email address, but the names differ"]]);
+  });
+
+  it("asks about a tier 2 group too when it joins two people with one address", () => {
+    const org = createOrg({ name: "Acme", source: "test" });
+    const [alice, bob] = family(["same", "other person"]) as [Added, Added];
+    const both = createContact({ name: "Alice Bob Hill" });
+    for (const { id } of [alice, bob, both]) createContactEmployment({ contactId: id, orgId: org.id, source: "test" });
+    const joined = buildDedupeReview({ tiers: [1, 2] });
+    expect(joined.map(({ members }) => members.length).sort()).toEqual([2, 3]);
+    expect(joined.map(needsOwnDecision)).toEqual([true, true]);
+  });
+
+  it("knows of a Bob outside of the contacts it compares", () => {
+    const [alice, nameless, bob] = family(["same", "nameless", "other person"]) as [Added, Added, Added];
+    const compared = [alice.id, nameless.id];
+    expect(buildDedupeReview({ contactIds: compared }).map(({ confidence, members }) => [confidence, members.map(({ contactId }) => contactId).sort()])).toEqual([
+      [0.8, [...compared].sort()],
+    ]);
+    db.delete(contactChannels).where(eq(contactChannels.contactId, bob.id)).run();
+    expect(buildDedupeReview({ contactIds: compared }).map(({ confidence }) => confidence)).toEqual([1]);
+  });
+
+  it("still merges any two contacts that somebody chose", () => {
+    const [alice, bob] = family(["same", "other person"]) as [Added, Added];
+    mergeContacts({ primaryContactId: alice.id, secondaryContactIds: [bob.id] });
+    expect(isOne(alice, bob)).toBe(true);
+  });
+});
