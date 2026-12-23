@@ -32,8 +32,11 @@ export interface CardOwner {
 export type CardAccount = Omit<NewContactIdentity, "id" | "contactId" | "platformUserId">;
 
 export type FoundContact =
-  /** `seen` is the name the card had when Signals last put it on this contact. */
-  | { kind: "known"; contact: KnownContact; seen?: PersonName }
+  /**
+   * `seen` is the name the card had when Signals last put it on this contact, and `isFromCard` says
+   * that the contact's full name is the one the card had then.
+   */
+  | { kind: "known"; contact: KnownContact; seen?: PersonName; isFromCard?: boolean }
   /** `knownAddress`: another contact already has an email address of the card. */
   | { kind: "new"; knownAddress: boolean }
   | { kind: "unclear" };
@@ -115,7 +118,7 @@ function sharesChannel(card: CardOwner, contactId: string): boolean {
   );
 }
 
-/** What Signals keeps with a remembered card: its last name, or every name that came with an address. */
+/** What Signals keeps with a remembered card: the name it had last, or every name that came with an address, the last one at the end. */
 type CardNames = { cardName?: PersonName; cardNames?: string[] };
 
 function savedNames(identity: ContactIdentity): CardNames {
@@ -226,16 +229,18 @@ export function createCardMatcher() {
       const contact = own && getContactById(own.contactId);
       if (contact && !isOfAnotherCard(card, contact)) {
         const seen = savedNames(own).cardName;
-        if (fits(card.name, contact)) return { kind: "known", contact, seen };
+        const isFromCard = seen?.name === contact.name;
+        if (fits(card.name, contact)) return { kind: "known", contact, seen, isFromCard };
         // Renamed in Google: the contact still has the card's old name, and an address or a number of it.
-        if (seen && fits(seen, contact) && sharesChannel(card, contact.id)) return { kind: "known", contact, seen };
+        if (seen && fits(seen, contact) && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
       }
       if (card.match) {
         const known = findContactByNameAndPhone(card.match);
         return known ? { kind: "known", contact: known } : { kind: "new", knownAddress: false };
       }
 
-      const holders = card.idIsAddress ? rememberedByAddress(card.id).map((identity) => identity.contactId) : [];
+      const remembered = card.idIsAddress ? rememberedByAddress(card.id) : [];
+      const holders = remembered.map((identity) => identity.contactId);
       const withAddress = contactsWithChannel("email", card.emails);
       const candidates = new Map([...withAddress, ...getContactsByIds(holders)].map((one) => [one.id, one]));
       const isInUse = (one: KnownContact) => !isContactArchived(one.metadata);
@@ -250,7 +255,9 @@ export function createCardMatcher() {
         theOnly(possible.filter((one) => isSameName(card.name, one, "as written"))) ??
         theOnly(possible.filter((one) => isSameName(card.name, one, "letters")));
       const found = named && free.includes(named) ? named : undefined;
-      return found ? { kind: "known", contact: found } : { kind: "unclear" };
+      if (!found) return { kind: "unclear" };
+      const here = remembered.find((identity) => identity.contactId === found.id);
+      return { kind: "known", contact: found, isFromCard: !!here && savedNames(here).cardNames?.at(-1) === found.name };
     },
 
     /**
@@ -269,9 +276,10 @@ export function createCardMatcher() {
         const here = remembered.find((identity) => identity.contactId === contactId);
         if (here) {
           const { cardNames = [] } = savedNames(here);
-          if (!name || cardNames.includes(name)) return;
+          if (!name || cardNames.at(-1) === name) return;
+          const others = cardNames.filter((other) => other !== name);
           db.update(contactIdentities)
-            .set({ platformData: withNames(here.platformData, { cardNames: [...cardNames, name] }) })
+            .set({ platformData: withNames(here.platformData, { cardNames: [...others, name] }) })
             .where(eq(contactIdentities.id, here.id))
             .run();
           return;

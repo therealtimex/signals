@@ -32,7 +32,8 @@ export const VIETNAMESE_FAMILY_NAMES = new Set(
     "phung vuong luu quach trieu nghiem").split(" "),
 );
 
-const isAddition = (word: string) => GENERATIONS.has(word) || TITLES_BEHIND.has(word);
+/** "Jr." or "PhD": behind a name, and no part of it. */
+export const isAddition = (word: string) => GENERATIONS.has(word) || TITLES_BEHIND.has(word);
 
 const CHARACTER = /^[\p{Script=Han}\p{Script=Hangul}]$/u;
 

@@ -155,3 +155,23 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
     });
   });
 });
+
+describe.each(googleWays(google))("$way: a full name that Signals split (#767), with created values", ({ bring }) => {
+  it("a new first name in Google changes that part of the name and none of the values", async () => {
+    const id = await create({ name: "John Smith", ...CREATED, avatarUrl: AVATAR });
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring({ given: "Jon", emails: [HOME], address: "Card City", id: "x" })).toMatchObject({ added: 0, updated: 1, errors: [] });
+      expect(getContactById(id)).toMatchObject({ name: "Jon Smith", firstName: "Jon", lastName: "Smith" });
+      expect(shown(id)).toEqual({ ...CREATED, resolvedAvatarUrl: AVATAR });
+    }
+    await edit(id, { bio: "Typed" });
+    await bring({ given: "Jon", family: "Smythe", emails: [HOME], id: "x" });
+    expect(getContactById(id)).toMatchObject({ name: "Jon Smythe", bio: "Typed", headline: CREATED.headline });
+  });
+
+  it("a guessed name that stays as it is leaves the values too", async () => {
+    const id = await create({ name: "Nguyễn Văn Đức", ...CREATED });
+    expect((await bring({ family: "Trần", emails: [HOME], id: "x" })).errors).toEqual([]);
+    expect(getContactById(id)).toMatchObject({ name: "Nguyễn Văn Đức", ...CREATED });
+  });
+});

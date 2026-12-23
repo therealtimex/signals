@@ -126,7 +126,11 @@ function processGooglePerson(
   let contactId: string;
   if (found.kind === "known") {
     contactId = found.contact.id;
-    updateKnownContact(contactId, contactData, "sync:gmail_contacts");
+    updateKnownContact(contactId, contactData, {
+      source: "sync:gmail_contacts",
+      seen: found.seen,
+      isFromCard: found.isFromCard,
+    });
   } else {
     contactId = createContact(contactData, {
       tag: "sync:gmail_contacts",
