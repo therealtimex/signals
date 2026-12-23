@@ -17,12 +17,12 @@ import {
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
 
-/** Read from the contact's uploaded photo or accounts; there is no one place to store an edit. */
+/** Read from the uploaded photo, the accounts or the avatar given at creation; no one place to store an edit. */
 const DERIVED_FIELDS = ["avatarUrl", "photoUrl", "profileUrl"] as const;
 
 /**
  * - `no_account`: the field is kept on one of the contact's accounts, and the contact has none.
- * - `derived_field`: the field is worked out from the contact's photo and accounts. Set it there.
+ * - `derived_field`: the field is worked out from the sources above. Set it there.
  */
 export type NotStoredField =
   | { field: ContactProfileField; reason: "no_account" }
