@@ -14,7 +14,7 @@ import { contentActivities, contentPosts, platformTargets } from "@/lib/db/schem
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { ContentPost, PlatformAccount } from "@/lib/db/types";
 import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
-import { RateLimitError } from "@/lib/platforms/rate-limiter";
+import { checkRateLimit, RateLimitError } from "@/lib/platforms/rate-limiter";
 import {
   getTweetById,
   TierRestrictedError,
@@ -202,6 +202,24 @@ function readNumbers(tweet: XTweet): Record<PostNumber, number | null> {
   ) as Record<PostNumber, number | null>;
 }
 
+/**
+ * Ends the wait for X, the sign-in renewal before the read included. The renewal itself goes on: X
+ * hands out a renewed sign-in only once, so a late one still has to be saved, and until then no
+ * other check may start a second renewal.
+ */
+function withinLimit<T>(accountId: string, answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const settled = () => unanswered.delete(accountId);
+      unanswered.add(accountId);
+      answer.then(settled, settled);
+      reject(new DOMException("X didn't answer", "TimeoutError"));
+    }, X_POST_READ_TIMEOUT_MS);
+  });
+  return Promise.race([answer, limit]).finally(() => clearTimeout(timer));
+}
+
 async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; tweet: XTweet | null }> {
   const { post, platformPostId, sent, isThread } = checkable;
   const base = {
@@ -225,10 +243,19 @@ async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; t
   const account = accountThatPublished(checkable);
   if (typeof account === "string") return unread(notChecked(account), null);
 
+  const known = checkRateLimit(account.id, "/tweets/:id");
+  if (!known.allowed) {
+    return unread(notChecked(explainFailure(new RateLimitError("/tweets/:id", known.retryAfter!))), null);
+  }
+
+  if (unanswered.has(account.id)) {
+    return unread(notChecked("X still hasn't answered an earlier check. Try again in a few minutes."), null);
+  }
+
   const askedAs = account.displayName;
   let answer: Awaited<ReturnType<typeof getTweetById>>;
   try {
-    answer = await getTweetById(account.id, platformPostId);
+    answer = await withinLimit(account.id, getTweetById(account.id, platformPostId));
   } catch (error) {
     return unread(notChecked(explainFailure(error)), askedAs);
   }
@@ -311,7 +338,10 @@ function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null
 /** Routes are bundled apart from each other, so running checks are shared through the process. */
 const shared = globalThis as typeof globalThis & {
   __signalsPostChecks?: Map<string, Promise<PostCheck>>;
+  __signalsUnansweredX?: Set<string>;
 };
+/** Accounts with a read that X hasn't answered although its check has given up. */
+const unanswered = (shared.__signalsUnansweredX ??= new Set());
 
 /**
  * Read one published X post once and compare it with what Signals sent. Changes nothing on X. A

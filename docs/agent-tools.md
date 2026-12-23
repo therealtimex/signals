@@ -680,7 +680,7 @@ its `errors`.
 |---|---|
 | `live`, `text`, `media`, `links` | `{ state, detail }`; `state` is `right`, `not_right` or `not_checked`, and `detail` says what was seen or why nothing was |
 | `read` | `false` when X didn't return the post; everything but `live` is then `not_checked`. `live` is `not_right` when X was asked and didn't show the post: deleted, protected and not visible to this account look the same |
-| `askedAs` | The account that asked, or `null` when X wasn't asked because X isn't connected or another account is |
+| `askedAs` | The account that asked, or `null` when X wasn't asked: X isn't connected, another account is, the account has to be connected again, X's limit is known to be reached, or X still hasn't answered an earlier check |
 | `linkTargets` | `{ url, endsAt? }` for each link; `endsAt` is X's own record of where redirects end |
 | `numbers` | `likes`, `replies`, `reposts`, `quotes`, `bookmarks`, `views`. `null` means X didn't report the counter, never 0; those are also listed in `notReportedByX`. The whole field is `null` when the post wasn't read |
 

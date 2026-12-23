@@ -25,6 +25,7 @@ import { createMediaAsset } from "@/lib/db/queries/media";
 import { createPublishJob, getPublishJobById } from "@/lib/db/queries/publish-jobs";
 import { contentActivities, contentPosts, engagementMetrics, platformAccounts } from "@/lib/db/schema";
 import type { PublishJobPayload } from "@/lib/publish/types";
+import { getXCredentials } from "@/lib/platforms/x/auth";
 import { resetCoreTables } from "@/test/db";
 import { checkPublishedPost, listPostChecks, type PostCheck } from "./check-published-post";
 
@@ -37,12 +38,14 @@ const ID = "1900000000000000001";
 const text = "Launch day! https://example.com/launch";
 const now = () => Math.floor(Date.now() / 1000);
 
+const signIn = (expiresIn: number) => encrypt(JSON.stringify({
+  accessToken: "token", refreshToken: "refresh", expiresAt: now() + expiresIn,
+}));
+
 function connect(displayName = "@brand", more: Partial<typeof platformAccounts.$inferInsert> = {}) {
   db.insert(platformAccounts).values({
     id: `account-${displayName}`, platform: "x", displayName, authType: "oauth",
-    credentialsEncrypted: encrypt(JSON.stringify({
-      accessToken: "token", refreshToken: "refresh", expiresAt: now() + 7200,
-    })),
+    credentialsEncrypted: signIn(7200),
     ...more,
   }).run();
 }
@@ -298,6 +301,106 @@ describe("checkPublishedPost", () => {
     timeout.mockRestore();
     x({ data: tweet() });
     expect((await check(item.id)).read).toBe(true);
+  });
+
+  it("says nobody asked while X's read limit is known to be used up", async () => {
+    connect("@brand", {
+      rateLimitState: JSON.stringify({ "/tweets/:id": { limit: 1, remaining: 0, resetsAt: now() + 590 } }),
+    });
+    const { item } = await publish();
+    const fetchMock = x({ data: tweet() });
+    const nobody = { state: "not_checked", detail: "Signals didn't ask X." };
+    expect(await check(item.id)).toMatchObject({
+      read: false, askedAs: null, text: nobody, media: nobody, links: nobody,
+      live: { state: "not_checked", detail: "X's limit for reading posts is reached. Try again in 10 minutes." },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("while X doesn't answer the renewal of the sign-in", () => {
+    const requests: string[] = [];
+    let answerRenewal: (response: Response) => void;
+
+    beforeEach(() => {
+      vi.stubEnv("X_CLIENT_ID", "client");
+      vi.stubEnv("X_CLIENT_SECRET", "secret");
+      vi.useFakeTimers();
+      // Node's own timeout signal doesn't follow the test's clock.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const limit = new AbortController();
+        setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), ms);
+        return limit.signal;
+      });
+      requests.length = 0;
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        if (init?.signal?.aborted) return Promise.reject(init.signal.reason);
+        const { pathname } = new URL(url);
+        requests.push(pathname);
+        if (pathname === "/2/oauth2/token") return new Promise((resolve) => { answerRenewal = resolve; });
+        return Promise.resolve(Response.json({ data: tweet() }));
+      }));
+      connect("@brand", { credentialsEncrypted: signIn(60) });
+    });
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+    /** Start a check and let the 30 seconds pass. */
+    async function giveUp(contentItemId: string) {
+      const silent = check(contentItemId);
+      await vi.advanceTimersByTimeAsync(30_000);
+      return silent;
+    }
+    async function renew() {
+      answerRenewal(Response.json({ access_token: "new", refresh_token: "next", expires_in: 7200 }));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    it("ends the check after 30 seconds and keeps the attempt", async () => {
+      const { item } = await publish();
+      const result = await giveUp(item.id);
+      expect(result).toMatchObject({
+        read: false, live: { state: "not_checked", detail: "X didn't answer within 30 seconds." },
+      });
+      expect(listPostChecks(item.id, ID)).toEqual([result]);
+      await renew();
+    });
+
+    it("sends no second renewal for the same or another post", async () => {
+      const { item } = await publish();
+      const { item: other } = await publish({ id: "77" });
+      await giveUp(item.id);
+      for (const contentItemId of [item.id, other.id]) {
+        expect(await check(contentItemId)).toMatchObject({
+          askedAs: null,
+          live: {
+            state: "not_checked",
+            detail: "X still hasn't answered an earlier check. Try again in a few minutes.",
+          },
+          text: { detail: "Signals didn't ask X." },
+        });
+      }
+      expect(requests).toEqual(["/2/oauth2/token"]);
+      await renew();
+    });
+
+    it("saves a late sign-in, sends no late read, and reads the post in the next check", async () => {
+      const { item } = await publish();
+      await giveUp(item.id);
+      await renew();
+      expect(getXCredentials("account-@brand")).toMatchObject({ accessToken: "new", refreshToken: "next" });
+      expect(requests).toEqual(["/2/oauth2/token"]);
+      expect(await check(item.id)).toMatchObject({ read: true, askedAs: "@brand" });
+      expect(requests).toEqual(["/2/oauth2/token", `/2/tweets/${ID}`]);
+    });
+
+    it("asks again after X refused the late renewal and the account was connected again", async () => {
+      const { item } = await publish();
+      await giveUp(item.id);
+      answerRenewal(Response.json({ error: "invalid_request" }, { status: 400 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await check(item.id)).live.detail).toBe("@brand has to be connected to X again.");
+      db.update(platformAccounts).set({ status: "active", credentialsEncrypted: signIn(7200) }).run();
+      expect((await check(item.id)).read).toBe(true);
+    });
   });
 
   it("is not counted as engagement in Analytics", async () => {
