@@ -25,6 +25,11 @@ import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-r
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import {
+  fillContactProfileMetadata,
+  parseContactMetadata,
+  readContactProfile,
+} from "@/lib/db/queries/resolve-contact-profile";
+import {
   contactChannels,
   contactEmailCandidates,
   contactEmployments,
@@ -699,6 +704,29 @@ function hasParsableTags(raw: string | null | undefined): boolean {
 }
 
 /**
+ * The primary's metadata with the profile values the secondary was created with (#561), for the
+ * fields the primary shows nothing in; undefined when there is nothing to fill. Called after the
+ * accounts and pictures moved, so a value on any account of the survivor wins, as everywhere.
+ *
+ * They stay values from creation instead of going to an account, where the next sync could empty
+ * them. A field somebody cleared is stored like one that never had a value, so it is filled too.
+ */
+function absorbedProfileMetadata(
+  primary: typeof contacts.$inferSelect,
+  secondary: typeof contacts.$inferSelect,
+): string | undefined {
+  const created = readContactProfile(secondary.metadata);
+  if (!Object.values(created).some(Boolean)) return undefined;
+  const shown = getContactDtoById(primary.id);
+  const root = parseContactMetadata(primary.metadata, true);
+  if (!shown || !root) return undefined;
+  return fillContactProfileMetadata(root, created, {
+    ...shown.profile,
+    avatarUrl: shown.resolvedAvatarUrl,
+  });
+}
+
+/**
  * Carry scalar detail the primary is missing. Only fills blanks and unions
  * tags — a merge must never overwrite data the survivor already had.
  *
@@ -734,6 +762,9 @@ function absorbContactFields(
       updates.tags = JSON.stringify(mergedTags);
     }
   }
+
+  const metadata = absorbedProfileMetadata(primary, secondary);
+  if (metadata !== undefined) updates.metadata = metadata;
 
   if (Object.keys(updates).length === 0) return;
   updates.updatedAt = nowUnix();

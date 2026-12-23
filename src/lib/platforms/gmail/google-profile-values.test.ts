@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
@@ -79,6 +80,22 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
     expect(await bring(ALICE)).toMatchObject({ updated: 1, errors: [] });
     expect(getContactById(id)!.bio).toBe("From X");
     expect(listIdentitiesByContact(id)).toEqual(before);
+  });
+
+  it.each(["Bob", "Robert"])("merged into %s, an extra contact gives its created values, and they stay at the next import", async (survivor) => {
+    const robert = await create({ name: "Robert Hill", ...(survivor === "Bob" ? { ...CREATED, avatarUrl: AVATAR } : {}) });
+    expect(await bring(BOB)).toMatchObject({ added: 1, errors: [] });
+    const bob = bobsId();
+    if (survivor === "Robert") {
+      const metadata = JSON.parse(getContactById(bob)!.metadata ?? "{}");
+      updateContact(bob, { metadata: JSON.stringify({ ...metadata, contactProfile: { ...CREATED, avatarUrl: AVATAR } }) });
+    }
+    const [stays, goes] = survivor === "Bob" ? [bob, robert] : [robert, bob];
+    mergeContacts({ primaryContactId: stays, secondaryContactIds: [goes] });
+    for (let round = 1; round <= 3; round++) {
+      expect(shown(stays)).toEqual({ ...CREATED, resolvedAvatarUrl: AVATAR });
+      expect(await bring(BOB)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    }
   });
 
   describe.runIf(hasOwnId)("Bob's card, which an earlier version put on Alice, goes to Bob", () => {
