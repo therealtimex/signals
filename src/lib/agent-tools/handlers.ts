@@ -148,6 +148,7 @@ import type {
 import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
 import { assertPlatform } from "@/lib/db/platforms";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
@@ -844,7 +845,7 @@ function createContactWithResolvedEvidence(
       });
     }
     try {
-      validateIdentityAvatarUrl(rest.avatarUrl);
+      rest.avatarUrl = validateIdentityAvatarUrl(rest.avatarUrl);
       if (snowballEvidence) {
         assertSnowballAvatarMatchesEvidence(snowballEvidence, rest.avatarUrl);
         rest.avatarUrl = resolveSnowballLinkedInAvatarUrl(snowballEvidence, rest.avatarUrl);
@@ -862,6 +863,9 @@ function createContactWithResolvedEvidence(
     ) {
       throw platformClaimConflict(platform, platformUserId, claim.claimant);
     }
+  } else {
+    // No account was named, so an unusable picture address is skipped, not refused.
+    rest.avatarUrl = usableAvatarUrl(rest.avatarUrl) ?? undefined;
   }
 
   // Auto-deduplication check: enrich existing contact if found
@@ -906,7 +910,7 @@ function createContactWithResolvedEvidence(
     // A verified Gravatar ranks below a supplied URL. Only an upload or linked
     // avatar takes priority here; fillContactProfileMetadata preserves a usable fallback.
     const higherPriorityAvatar = rest.avatarUrl && existing.resolvedAvatarUrl
-      ? existing.identities.find((identity) => identity.avatarUrl)?.avatarUrl ??
+      ? existing.identities.find((identity) => shownAvatarUrl(identity.avatarUrl))?.avatarUrl ??
         loadContactAvatarUploadAssetId(existing.id)
       : null;
     const existingMetadata = parseContactMetadata(existing.metadata, true);
@@ -942,7 +946,7 @@ function createContactWithResolvedEvidence(
         if (rest.bio && !existing.bio && !primaryIdent.bio) patch.bio = rest.bio;
         if (rest.location && !existing.location && !primaryIdent.location) patch.location = rest.location;
         if (rest.website && !existing.website && !primaryIdent.websiteUrl) patch.websiteUrl = rest.website;
-        if (rest.avatarUrl && !existing.avatarUrl && !primaryIdent.avatarUrl) patch.avatarUrl = rest.avatarUrl;
+        if (rest.avatarUrl && !existing.avatarUrl && !primaryIdent.avatarUrl?.trim()) patch.avatarUrl = rest.avatarUrl;
         if (Object.keys(patch).length > 0) {
           updateIdentity(primaryIdent.id, patch);
         }
@@ -1349,7 +1353,7 @@ function upsertContactIdentityWithEvidence(
   let platformUrl = snowballEvidence?.platformUrl ?? (input.platformUrl?.trim() || undefined);
   if (platformUrl && /pbs\.twimg\.com|media\.licdn\.com|avatars\.githubusercontent\.com|\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(platformUrl)) {
     if (!avatarUrl) {
-      avatarUrl = platformUrl;
+      avatarUrl = usableAvatarUrl(platformUrl) ?? undefined;
     }
     platformUrl = undefined;
   }

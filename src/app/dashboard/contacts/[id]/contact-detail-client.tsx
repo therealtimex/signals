@@ -80,6 +80,20 @@ const platformLabels: Record<string, string> = {
   substack: "Substack",
 };
 
+/** The reason a contact route gives: a sentence, or the list of values its schema refused. */
+function saveErrorMessage(payload: unknown): string {
+  const error =
+    typeof payload === "object" && payload !== null && "error" in payload ? payload.error : null;
+  const reason = Array.isArray(error)
+    ? (error as { message: string; path: (string | number)[] }[])
+        .map(({ message, path }) => (path.length > 0 ? `${message} (${path.join(".")})` : message))
+        .join("; ")
+    : error;
+  return typeof reason === "string" && reason
+    ? `Could not save the contact: ${reason}`
+    : "Could not save the contact. Try again.";
+}
+
 interface ContactDetailClientProps {
   contact: ContactWithIdentities;
   tasks: Task[];
@@ -118,13 +132,20 @@ export function ContactDetailClient({
   const [tab, setTab] = useState("details");
   const [editOpen, setEditOpen] = useState(false);
   const [snowballOpen, setSnowballOpen] = useState(false);
+  /**
+   * Whether a save of this contact is running. Opening or closing the form must not reset it: a second
+   * save sent before the first has ended can be overwritten by it.
+   */
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notStoredFields, setNotStoredFields] = useState<string[]>([]);
   const [selfSaving, setSelfSaving] = useState(false);
   const formChanges = useRef<Record<string, string>>({});
   const employmentsData = useRef<DraftContactEmployment[] | null>(null);
+  /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
+  const formNumber = useRef(0);
 
   async function handleToggleSelf(nextValue: boolean) {
     setSelfSaving(true);
@@ -144,10 +165,12 @@ export function ContactDetailClient({
 
   /** The form opens on the stored values, so nothing typed earlier may be left to send. */
   function handleEditOpenChange(open: boolean) {
+    formNumber.current += 1;
     setEditOpen(open);
     formChanges.current = {};
     employmentsData.current = null;
     setNotStoredFields([]);
+    setSaveError(null);
   }
 
   async function handleSave() {
@@ -156,7 +179,11 @@ export function ContactDetailClient({
     const hasEmploymentChanges = employments !== null;
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
 
+    // Once the form was closed, the answer to this save must leave the next one alone.
+    const savedForm = formNumber.current;
+    const isStillOpen = () => formNumber.current === savedForm;
     setSaving(true);
+    setSaveError(null);
     try {
       const res = await fetch(`/api/contacts/${contact.id}`, {
         method: "PUT",
@@ -169,7 +196,9 @@ export function ContactDetailClient({
       if (res.ok) {
         const saved = (await res.json()) as { notStored?: { field: string }[] };
         const notStored = new Set(saved.notStored?.map(({ field }) => field));
-        if (notStored.size > 0) {
+        if (!isStillOpen()) {
+          // Saved; only the page behind the form has to follow.
+        } else if (notStored.size > 0) {
           // The rest is saved. Stay open, holding only what is not, or was typed since.
           formChanges.current = Object.fromEntries(
             Object.entries(formChanges.current).filter(
@@ -182,6 +211,13 @@ export function ContactDetailClient({
           handleEditOpenChange(false);
         }
         router.refresh();
+      } else {
+        const message = saveErrorMessage(await res.json().catch(() => null));
+        if (isStillOpen()) setSaveError(message);
+      }
+    } catch {
+      if (isStillOpen()) {
+        setSaveError("Could not reach Signals. Check that it is running and try again.");
       }
     } finally {
       setSaving(false);
@@ -629,7 +665,15 @@ export function ContactDetailClient({
           {deleteError && (
             <p className="px-4 text-sm text-destructive">{deleteError}</p>
           )}
-          <SheetFooter className="flex-row justify-between sm:justify-between">
+          {saveError ? (
+            <p role="alert" className="mt-auto px-4 text-sm text-destructive">
+              {saveError}
+            </p>
+          ) : null}
+          <SheetFooter
+            // The footer sits at the bottom of a tall window; the message above it goes there too.
+            className={`flex-row justify-between sm:justify-between ${saveError ? "mt-0" : ""}`}
+          >
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button variant="destructive" disabled={deleting}>

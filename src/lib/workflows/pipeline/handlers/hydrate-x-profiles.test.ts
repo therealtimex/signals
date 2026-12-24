@@ -231,6 +231,18 @@ describe("hydrateXProfiles", () => {
     });
   });
 
+  it.each([
+    ["HTTPS://img.example.com/8.JPG", "HTTPS://img.example.com/8.JPG"],
+    ["https://", null],
+  ])("stores a profile picture %s as %s", async (profileImageUrl, stored) => {
+    seedAccount();
+    const { contact, identity } = seedArchiveContact("8");
+    await hydrateXProfiles([contact.id], ctx, async () => ({
+      users: [{ ...xUser("8"), profile_image_url: profileImageUrl }], errors: [],
+    }));
+    expect(getIdentityById(identity.id)).toMatchObject({ avatarUrl: stored, displayName: "Person 8" });
+  });
+
   it("chunks 120 unique numeric identities into 100 and 20 ID lookups", async () => {
     seedAccount();
     const contacts = Array.from({ length: 120 }, (_, index) => seedArchiveContact(String(1000 + index)));

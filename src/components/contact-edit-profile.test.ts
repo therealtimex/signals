@@ -48,6 +48,8 @@ describe("editing a contact's profile fields (#754)", () => {
   const sent: Array<Record<string, unknown>> = [];
   /** While set, a save waits for it before it reaches the route. */
   let hold: Promise<void> | undefined;
+  /** While set, it answers a save in place of the route. */
+  let answer: (() => Promise<unknown>) | undefined;
 
   /** Render the page the way a load does: from what is stored now. */
   async function load(id: string) {
@@ -66,6 +68,7 @@ describe("editing a contact's profile fields (#754)", () => {
     resetCoreTables();
     sent.length = 0;
     hold = undefined;
+    answer = undefined;
     router.refresh.mockReset();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -77,6 +80,7 @@ describe("editing a contact's profile fields (#754)", () => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       sent.push(body);
       await hold;
+      if (answer) return answer();
       return PUT({ json: async () => body } as unknown as NextRequest, { params: Promise.resolve({ id }) });
     }));
   });
@@ -168,5 +172,191 @@ describe("editing a contact's profile fields (#754)", () => {
     await click("Save changes");
     expect(sent[1]).toEqual({ lastName: "Changed", name: "Test Changed" });
     expect(field("bio")).toBeNull();
+  });
+
+  const alerts = () =>
+    Array.from(document.querySelectorAll('[role="alert"]')).map((alert) => alert.textContent);
+  const json = (status: number, body: unknown) => async () => Response.json(body, { status });
+
+  it.each([
+    ["a refused value (400)", json(400, { error: "Employment not found: e1" }),
+      "Could not save the contact: Employment not found: e1"],
+    ["a server fault (500)", json(500, { error: "Internal server error" }),
+      "Could not save the contact: Internal server error"],
+    ["an answer without a message (502)", async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      "Could not save the contact. Try again."],
+    ["a lost connection", async () => { throw new TypeError("Failed to fetch"); },
+      "Could not reach Signals. Check that it is running and try again."],
+  ])("after %s shows why, keeps the text and can save again", async (_case, failure, message) => {
+    const { id } = createContact({ name: "Test Person" });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1, bio: "Old bio" });
+    await load(id);
+    await click("Edit");
+    await type("bio", "Typed bio");
+    answer = failure;
+    await click("Save changes");
+
+    expect(alerts()).toEqual([message]);
+    // Next to the button, not at the top of a long form.
+    const footer = document.querySelector('[data-slot="sheet-footer"]');
+    expect(footer?.previousElementSibling?.getAttribute("role")).toBe("alert");
+    expect(field("bio")?.value).toBe("Typed bio");
+    expect(router.refresh).not.toHaveBeenCalled();
+    expect(getContactById(id)?.bio).toBe("Old bio");
+
+    // Text typed after the failure is sent together with what the failed save held.
+    await type("headline", "Typed headline");
+    answer = undefined;
+    await click("Save changes");
+    expect(sent[1]).toEqual({ bio: "Typed bio", headline: "Typed headline" });
+    expect(getContactById(id)).toMatchObject({ bio: "Typed bio", headline: "Typed headline" });
+    expect(alerts()).toEqual([]);
+    expect(field("bio")).toBeNull();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the field the route refuses, and saves once it is filled", async () => {
+    const { id } = createContact({ name: "Solo" });
+    await load(id);
+    await click("Edit");
+    await type("firstName", "");
+    await click("Save changes");
+    expect(alerts()).toEqual([
+      "Could not save the contact: String must contain at least 1 character(s) (name)",
+    ]);
+
+    await type("firstName", "Sole");
+    await click("Save changes");
+    expect(alerts()).toEqual([]);
+    expect(getContactById(id)?.name).toBe("Sole");
+  });
+
+  it("drops the message while it saves again and when the form is closed", async () => {
+    const { id } = createContact({ name: "Test Person" });
+    await load(id);
+    await click("Edit");
+    await type("lastName", "Changed");
+    answer = json(500, { error: "Internal server error" });
+    await click("Save changes");
+    expect(alerts()).toHaveLength(1);
+
+    let release!: () => void;
+    hold = new Promise((resolve) => { release = resolve; });
+    await click("Save changes");
+    expect(alerts()).toEqual([]);
+    release();
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(alerts()).toHaveLength(1);
+    });
+
+    await click("Close");
+    await click("Edit");
+    expect(alerts()).toEqual([]);
+  });
+
+  describe("closed and opened again while a save is still running", () => {
+    /** Saves are held until released, each on its own. */
+    function holdSave() {
+      let release!: () => void;
+      hold = new Promise((resolve) => { release = resolve; });
+      return release;
+    }
+
+    const saveButton = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="sheet-footer"] button')).at(-1)!;
+
+    /** Lets the held save get its answer, and waits until the form opened again can save. */
+    async function finish(release: () => void) {
+      expect(saveButton()).toMatchObject({ disabled: true, textContent: "Saving..." });
+      release();
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(saveButton()).toMatchObject({ disabled: false, textContent: "Save changes" });
+      });
+    }
+
+    async function reopenDuringSave(id: string) {
+      await load(id);
+      await click("Edit");
+      await type("bio", "First bio");
+      const release = holdSave();
+      await click("Save changes");
+      expect(saveButton().disabled).toBe(true);
+      await click("Close");
+      await click("Edit");
+      return release;
+    }
+
+    function contactWithAccount() {
+      const { id } = createContact({ name: "Test Person" });
+      createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1, bio: "Old bio" });
+      return id;
+    }
+
+    it.each([
+      ["refused", json(400, { error: "Employment not found: e1" })],
+      ["lost", async () => { throw new TypeError("Failed to fetch"); }],
+    ])("shows nothing about the old save when it is %s", async (_case, failure) => {
+      const release = await reopenDuringSave(contactWithAccount());
+      await type("headline", "Typed headline");
+      answer = failure;
+      await finish(release);
+      expect(alerts()).toEqual([]);
+      expect(field("headline")?.value).toBe("Typed headline");
+
+      answer = undefined;
+      hold = undefined;
+      await click("Save changes");
+      expect(sent[1]).toEqual({ headline: "Typed headline" });
+      expect(field("headline")).toBeNull();
+    });
+
+    it.each([
+      ["worked", undefined, "First bio", 1],
+      ["failed", json(500, { error: "Internal server error" }), "Old bio", 0],
+    ])("sends a newer value only after the old save has %s, and keeps it", async (_case, old, bio, refreshes) => {
+      const id = contactWithAccount();
+      const release = await reopenDuringSave(id);
+      await type("bio", "Second bio");
+      await act(async () => saveButton().click());
+      expect(sent).toEqual([{ bio: "First bio" }]);
+
+      answer = old;
+      await finish(release);
+      expect(sent).toHaveLength(1);
+      expect(getContactById(id)?.bio).toBe(bio);
+      expect(router.refresh).toHaveBeenCalledTimes(refreshes);
+      expect(alerts()).toEqual([]);
+      expect(field("bio")?.value).toBe("Second bio");
+
+      answer = undefined;
+      hold = undefined;
+      await click("Save changes");
+      expect(sent).toEqual([{ bio: "First bio" }, { bio: "Second bio" }]);
+      expect(getContactById(id)?.bio).toBe("Second bio");
+      expect(field("bio")).toBeNull();
+      expect(router.refresh).toHaveBeenCalledTimes(refreshes + 1);
+    });
+
+    it.each([
+      ["saved everything", contactWithAccount, "First bio"],
+      ["could not store a field", () => createContact({ name: "Test Person" }).id, null],
+    ])("stays open with what was typed when the old save %s", async (_case, create, bio) => {
+      const id = create();
+      const release = await reopenDuringSave(id);
+      await type("lastName", "Changed");
+      await finish(release);
+      expect(getContactById(id)?.bio).toBe(bio);
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+      expect(alerts()).toEqual([]);
+      expect(field("lastName")?.value).toBe("Changed");
+
+      hold = undefined;
+      await click("Save changes");
+      expect(sent[1]).toEqual({ lastName: "Changed", name: "Test Changed" });
+      expect(getContactById(id)?.name).toBe("Test Changed");
+      expect(field("lastName")).toBeNull();
+    });
   });
 });

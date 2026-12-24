@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import type { ContactIdentity } from "@/lib/db/types";
 
 export type ResolveContactAvatarInput = {
@@ -27,17 +28,17 @@ function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | u
 }
 
 function pickIdentityAvatar(identities: ContactIdentity[]): string | null {
-  const primary = pickPrimaryIdentity(identities);
-  if (primary?.avatarUrl) return primary.avatarUrl;
+  const primaryAvatar = shownAvatarUrl(pickPrimaryIdentity(identities)?.avatarUrl);
+  if (primaryAvatar) return primaryAvatar;
 
   const withAvatar = identities
-    .filter((identity) => identity.avatarUrl)
+    .filter((identity) => shownAvatarUrl(identity.avatarUrl))
     .sort((a, b) => {
       const syncA = a.lastSyncedAt ?? a.createdAt;
       const syncB = b.lastSyncedAt ?? b.createdAt;
       return syncB - syncA;
     });
-  return withAvatar[0]?.avatarUrl ?? null;
+  return shownAvatarUrl(withAvatar[0]?.avatarUrl);
 }
 
 function gravatarUrlForEmail(email: string): string {
@@ -57,13 +58,6 @@ export function hasVerifiedGravatar(metadata: string | null | undefined): boolea
   }
 }
 
-/** The supplied address, only trimmed, when it is an http(s) URL with a host; the scheme may be in any case. */
-export function usableFallbackAvatarUrl(value: unknown): string | null {
-  const url = typeof value === "string" ? value.trim() : "";
-  // URL parsing alone would accept "https:///a.png" and take "a.png" for the host.
-  return /^https?:\/\/[^/\\]/i.test(url) && URL.canParse(url) ? url : null;
-}
-
 /** Avatar resolution order: local upload → identity → supplied URL → verified Gravatar → null (initials client-side). */
 export function resolveContactAvatar(input: ResolveContactAvatarInput): string | null {
   if (input.avatarUploadAssetId) {
@@ -73,7 +67,7 @@ export function resolveContactAvatar(input: ResolveContactAvatarInput): string |
   const identityAvatar = pickIdentityAvatar(input.identities);
   if (identityAvatar) return identityAvatar;
 
-  const fallback = usableFallbackAvatarUrl(input.fallbackAvatarUrl);
+  const fallback = usableAvatarUrl(input.fallbackAvatarUrl);
   if (fallback) return fallback;
 
   if (input.gravatarVerified && input.primaryEmail?.trim()) {

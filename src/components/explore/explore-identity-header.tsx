@@ -4,6 +4,8 @@ import type {
   ContactExploreOrg,
   ContactExploreRelationship,
 } from "@/lib/db/queries/contact-explore";
+import { shownAvatarUrl } from "@/lib/avatars/avatar-url";
+import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
 import { formatAccountAge, platformLabels } from "@/components/explore/explore-format";
 import { ExplorePlatformHandle } from "@/components/explore/explore-platform-handle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -22,11 +24,13 @@ export function ExploreIdentityHeader({
   relationship,
   org,
 }: ExploreIdentityHeaderProps) {
-  const avatarUrl = primaryIdentity?.avatarUrl ?? contact.avatarUrl;
-  const displayName = primaryIdentity?.displayName ?? contact.name;
-  const handle = primaryIdentity?.platformHandle;
-  const location = primaryIdentity?.location ?? contact.location;
-  const bio = primaryIdentity?.bio;
+  // Text of only spaces, and a picture address whose form rules it out, are no value on the account,
+  // as on the contact's page (#754).
+  const avatarUrl = shownAvatarUrl(primaryIdentity?.avatarUrl) ?? contact.avatarUrl;
+  const displayName = profileValueOrNull(primaryIdentity?.displayName) ?? contact.name;
+  const handle = profileValueOrNull(primaryIdentity?.platformHandle);
+  const location = profileValueOrNull(primaryIdentity?.location) ?? contact.location;
+  const bio = profileValueOrNull(primaryIdentity?.bio);
   const platformLabel = primaryIdentity
     ? (platformLabels[primaryIdentity.platform] ?? primaryIdentity.platform)
     : null;
@@ -64,11 +68,11 @@ export function ExploreIdentityHeader({
             )}
           </div>
           <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            {handle && (
+            {primaryIdentity && handle && (
               <ExplorePlatformHandle
                 platform={primaryIdentity.platform}
                 handle={handle}
-                platformUrl={primaryIdentity?.platformUrl ?? null}
+                platformUrl={primaryIdentity.platformUrl}
               />
             )}
             {location && <span>{location}</span>}
