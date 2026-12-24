@@ -31,7 +31,10 @@ import {
 
 type Outcome = Omit<PipelineContactOutcome, "contactId">;
 
-const GO_ON = 'Run this workflow again to go on, and switch on "Go on until all are done" to take them all.';
+/** After a press for some of the contacts only: a run from the gallery takes all of them. */
+const TAKES_ALL = "A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.";
+const GO_ON_FROM_OFFER = `To go on, run this workflow again from the agent gallery, with "Go on until all are done" switched on. ${TAKES_ALL}`;
+const ONE_FROM_OFFER = `To go on, run this workflow again from the agent gallery. ${TAKES_ALL}`;
 const FILTERS = { platform: "x", maxEnrichmentScore: 40 };
 let templateId = "";
 let nextXId = 9_000_000;
@@ -356,7 +359,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 3,
-      message: `Stopped, because Signals can't look up more X profiles now. ${advice} 3 contacts are left. ${GO_ON}`,
+      message: `Stopped, because Signals can't look up more X profiles now. ${advice} 3 contacts are left. ${GO_ON_FROM_OFFER}`,
     }]);
   });
 
@@ -368,7 +371,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 4,
-      message: `Stopped because of an error: No model is set. 1 contact had its turn and still needs profile work. 4 contacts are left. ${GO_ON}`,
+      message: `Stopped because of an error: No model is set. 1 contact had its turn and still needs profile work. 4 contacts are left. ${GO_ON_FROM_OFFER}`,
     }]);
   });
 
@@ -391,8 +394,8 @@ describe("what the page of a run says at its end (#183)", () => {
     await press();
 
     expect(endings().map((ending) => ending!.message)).toEqual([
-      "Stopped, because this batch finished no contact. The last error: bad answer. 2 contacts had their turn and still need profile work. 1 contact is left. Run this workflow again to take it.",
-      "Stopped, because this batch finished no contact. 2 contacts had their turn and still need profile work. 1 contact is left. Run this workflow again to take it.",
+      "Stopped, because this batch finished no contact. The last error: bad answer. 2 contacts had their turn and still need profile work. 1 contact is left. " + ONE_FROM_OFFER,
+      "Stopped, because this batch finished no contact. 2 contacts had their turn and still need profile work. 1 contact is left. " + ONE_FROM_OFFER,
     ]);
   });
 
@@ -432,7 +435,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 3,
-      message: `Stopped, because the next batch could not start: Template has no pipeline configuration. 3 contacts are left. ${GO_ON}`,
+      message: `Stopped, because the next batch could not start: Template has no pipeline configuration. 3 contacts are left. ${GO_ON_FROM_OFFER}`,
     }]);
   });
 
@@ -448,7 +451,7 @@ describe("what the page of a run says at its end (#183)", () => {
     expect(runs().map((run) => run.status)).toEqual(["completed", "failed"]);
     expect(JSON.parse(runs()[1].errors!)).toEqual([
       "Pipeline execution failed: disk full",
-      `No further batch was started. 3 contacts are left. ${GO_ON}`,
+      `No further batch was started. 3 contacts are left. ${GO_ON_FROM_OFFER}`,
     ]);
   });
 });
@@ -526,7 +529,7 @@ describe("a connected X that does not answer (#183)", () => {
     expect(personas).toEqual(contacts.slice(0, 4));
     expect(endings().at(-1)).toEqual({
       outcome: "stopped", remaining: 4,
-      message: `Stopped, because Signals can't look up more X profiles now. 4 contacts are left. ${GO_ON}`,
+      message: `Stopped, because Signals can't look up more X profiles now. 4 contacts are left. ${GO_ON_FROM_OFFER}`,
     });
   });
 

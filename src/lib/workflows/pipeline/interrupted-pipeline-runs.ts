@@ -7,6 +7,7 @@ import {
   withoutScoreLimit,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { personaJobs, workflowRuns } from "@/lib/db/schema";
+import { runAgainAdvice } from "@/lib/workflows/pipeline/pipeline-chain";
 
 /** A run of a pipeline template, as opposed to a run of an agent. */
 export const isPipelineRun = sql<number>`(json_valid(${workflowRuns.config}) AND json_extract(${workflowRuns.config}, '$.pipeline') IS NOT NULL)`;
@@ -72,8 +73,7 @@ export function failInterruptedPipelineRuns(
     const config = JSON.parse(run.config!) as StoredConfig;
     const left = config.explicit ? 0 : countLeft(run, config.filters);
     const advice = left === 0 ? ""
-      : left === 1 ? " 1 contact still needs profile work. Run this workflow again to take it."
-      : ` ${left} contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.`;
+      : ` ${left === 1 ? "1 contact still needs" : `${left} contacts still need`} profile work. ${runAgainAdvice(left, config.filters)}`;
     end(run.id, [...storedErrors(run.errors), `Signals was closed or restarted during this run.${advice}`]);
   }
 

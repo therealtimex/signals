@@ -523,7 +523,7 @@ Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.
 - The chain ends when no contact is left, when a run was aborted or cleared nothing (the message then gives the last error of a step), when a person pressed Stop, when X refuses lookups in general (not connected, login, permission, credits, limit, challenge), or after two batches in a row in which no name was found because X did not answer or its public pages could not be read. A refusal counts only on a contact whose X profile is still to be looked up: an expired login does not end a run over contacts without an X account.
 - A batch in which every contact failed in one step, but was cleared by another, does not end the chain. When a picture host answers 429, unavatar.io or Gravatar for example, no batch of this press asks it again: contacts that depend on it are skipped as `picture_host_limited` and wait 6 hours like one that was refused.
 - A message that RealTimeX does not take is recorded in `errors` and does not end the chain.
-- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread.
+- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread. After a run with a platform or score filter, such as the offer after an X archive import, the text also says that a run from the agent gallery takes every contact that is due.
 
 ---
 

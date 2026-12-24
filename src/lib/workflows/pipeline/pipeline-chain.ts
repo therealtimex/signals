@@ -66,39 +66,49 @@ export function takePipelineBatch(
   };
 }
 
-function contactsLeft(remaining: number): string {
-  if (remaining === 0) return "";
-  return remaining === 1
-    ? " 1 contact is left. Run this workflow again to take it."
-    : ` ${remaining} contacts are left. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.`;
+/**
+ * How to take the contacts that are left. A run from the gallery has no filter, so after the offer
+ * for an X archive it takes more contacts than those, and may write a persona for each (#183).
+ */
+export function runAgainAdvice(left: number, filters: ProfilePipelineFilters | undefined): string {
+  if (filters?.platform || filters?.maxEnrichmentScore != null) {
+    return "To go on, run this workflow again from the agent gallery" +
+      (left === 1 ? "." : ', with "Go on until all are done" switched on.') +
+      " A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.";
+  }
+  return left === 1
+    ? "Run this workflow again to take it."
+    : 'Run this workflow again to go on, and switch on "Go on until all are done" to take them all.';
 }
 
-/** The contacts of this press that need work and that no batch has reached. */
-export function countContactsLeft(
+export type ContactsOfPress = {
+  /** They need work, and no batch has reached them. */
+  remaining: number;
+  /** They had their turn and still need work, because their persona failed for example. */
+  stillOpen: number;
+  filters: ProfilePipelineFilters;
+};
+
+export function countContactsOfPress(
   notReached: readonly string[],
   chain: PipelineChain | undefined,
   filters: ProfilePipelineFilters,
-): number {
+): ContactsOfPress {
   const waiting = chain ? chain.contactIds.slice(chain.taken) : [];
-  return keepProfilePipelineBacklog([...notReached, ...waiting], withoutScoreLimit(filters)).length;
+  const count = (ids: readonly string[]) => keepProfilePipelineBacklog(ids, withoutScoreLimit(filters)).length;
+  const remaining = count([...notReached, ...waiting]);
+  return { remaining, stillOpen: chain ? count(chain.contactIds) - remaining : 0, filters };
 }
 
-/** The contacts of this press that had their turn and still need work, because their persona failed for example. */
-export function countContactsStillOpen(
-  remaining: number,
-  chain: PipelineChain | undefined,
-  filters: ProfilePipelineFilters,
-): number {
-  return chain ? keepProfilePipelineBacklog(chain.contactIds, withoutScoreLimit(filters)).length - remaining : 0;
-}
-
-export function stoppedBecause(reason: string, remaining: number, stillOpen = 0): PipelineRunContinuation {
+export function stoppedBecause(reason: string, { remaining, stillOpen, filters }: ContactsOfPress): PipelineRunContinuation {
   // Error texts often come without a full stop.
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
   const open = stillOpen === 0 ? ""
     : stillOpen === 1 ? " 1 contact had its turn and still needs profile work."
     : ` ${stillOpen} contacts had their turn and still need profile work.`;
-  return { outcome: "stopped", remaining, message: `${sentence}${open}${contactsLeft(remaining)}` };
+  const left = remaining === 0 ? ""
+    : ` ${remaining === 1 ? "1 contact is" : `${remaining} contacts are`} left. ${runAgainAdvice(remaining, filters)}`;
+  return { outcome: "stopped", remaining, message: `${sentence}${open}${left}` };
 }
 
 /** An expired login is noted on every contact. It counts only on one whose X profile was due. */
@@ -144,17 +154,17 @@ export function concludePipelineRun(input: {
   const { chain } = input;
   if (!chain && !input.isStopRequested) return undefined;
 
-  const remaining = countContactsLeft(input.notReached, chain, input.filters);
-  const stillOpen = countContactsStillOpen(remaining, chain, input.filters);
+  const contacts = countContactsOfPress(input.notReached, chain, input.filters);
+  const { remaining, stillOpen } = contacts;
   if (input.isStopRequested && (remaining > 0 || input.notReached.length > 0)) {
     const finished = input.selected - input.notReached.length;
     const message = `This run was stopped. It finished ${finished} of its ${input.selected} contacts.`;
-    return chain ? stoppedBecause(message, remaining, stillOpen) : { outcome: "stopped", message, remaining };
+    return chain ? stoppedBecause(message, contacts) : { outcome: "stopped", message, remaining };
   }
   if (!chain) return undefined;
 
   if (input.workErrors.length > 0) {
-    return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, remaining, stillOpen);
+    return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, contacts);
   }
   if (remaining === 0) {
     const still = stillOpen === 0 ? ""
@@ -169,12 +179,11 @@ export function concludePipelineRun(input: {
   if (isRefusedForAll(input.hydration, input.needsXLookup) || (chain.hasUnreadBatchBefore && isUnreadBatch(input.hydration))) {
     return stoppedBecause(
       `Stopped, because Signals can't look up more X profiles now.${input.hydrationAdvice ? ` ${input.hydrationAdvice}` : ""}`,
-      remaining,
-      stillOpen,
+      contacts,
     );
   }
   if (input.cleared === 0) {
-    return stoppedBecause(finishedNobody(input.stepReports), remaining, stillOpen);
+    return stoppedBecause(finishedNobody(input.stepReports), contacts);
   }
   return {
     outcome: "continued",

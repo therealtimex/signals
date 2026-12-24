@@ -43,8 +43,7 @@ import { PICTURE_HOST_LIMITED_REASON } from "@/lib/workflows/pipeline/handlers/e
 import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import {
   concludePipelineRun,
-  countContactsLeft,
-  countContactsStillOpen,
+  countContactsOfPress,
   isUnreadBatch,
   stoppedBecause,
   takePipelineBatch,
@@ -719,9 +718,8 @@ export async function runPipelineTemplate(
     const message = error instanceof Error ? error.message : "Pipeline execution failed";
     const errors = [...parseRunErrors(run.errors), `Pipeline execution failed: ${message}`];
     if (chain) {
-      const left = countContactsLeft(plan.selectedContactIds, chain, plan.filters);
-      const stillOpen = countContactsStillOpen(left, chain, plan.filters);
-      errors.push(stoppedBecause("No further batch was started.", left, stillOpen).message);
+      const contacts = countContactsOfPress(plan.selectedContactIds, chain, plan.filters);
+      errors.push(stoppedBecause("No further batch was started.", contacts).message);
     }
     updateWorkflowRun(run.id, {
       status: "failed",
@@ -1113,9 +1111,10 @@ async function startNextBatch(
     refusal = error instanceof Error ? error.message : String(error);
   }
   if (refusal !== undefined && !getWorkflowRun(nextRunId)) {
-    saveContinuation(
-      stoppedBecause(`Stopped, because the next batch could not start: ${refusal}`, continuation.remaining),
-    );
+    saveContinuation(stoppedBecause(
+      `Stopped, because the next batch could not start: ${refusal}`,
+      countContactsOfPress([], chain, input.plan.filters),
+    ));
   }
 }
 

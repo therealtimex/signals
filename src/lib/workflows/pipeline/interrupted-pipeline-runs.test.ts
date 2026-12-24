@@ -86,7 +86,11 @@ describe("pipeline runs that a restart cut off (#183)", () => {
 
     failInterruptedPipelineRuns(STARTED);
 
-    expect(JSON.parse(getWorkflowRun(second)!.errors!).at(-1)).toContain("3 contacts still need profile work.");
+    expect(JSON.parse(getWorkflowRun(second)!.errors!).at(-1)).toBe(
+      "Signals was closed or restarted during this run. 3 contacts still need profile work. " +
+      'To go on, run this workflow again from the agent gallery, with "Go on until all are done" switched on. ' +
+      "A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.",
+    );
   });
 
   it("starts nothing itself", () => {
