@@ -200,6 +200,21 @@ describe("something speaks against one person", () => {
     [["Mary Ann Lee"], ["MaryAnn Lee"], "certain"],
     [["Bob A. Hill"], ["Bob Andrew Hill"], "certain"],
     [["Nguyễn Văn Đức"], ["Duc Nguyen"], "certain"],
+    // The shown and the entered name of one contact differ, but both contacts are the same.
+    ...([
+      ["Bob Hill Jr.", "Bob", "Hill"],
+      ["Bob Hill", "Bob", "Hill Jr."],
+      ["Bob", "Robert", "Hill"],
+      ["Bobby Hill", "Robert", "Hill"],
+      ["Acme / Alice Hill", "Alice", "Hill"],
+      ["home@example.com", "Alice", "Hill"],
+    ] satisfies Person[]).map((same): [Person, Person, "certain"] => [same, same, "certain"]),
+    [["home@example.com", "Alice", "Hill"], ["Alice Hill"], "certain"],
+    [["Bob Hill Jr.", "Bob", "Hill"], ["Bob Hill"], "possible"],
+    [["Bob Hill Jr.", "Bob", "Hill"], ["Bob Hill Sr.", "Bob", "Hill"], "possible"],
+    [["Bob", "Bob", "Hill Jr."], ["Bob", "Bob", "Hill"], "possible"],
+    [["Maria", "Maria", "Garcia"], ["Maria", "Maria", "Lopez"], "possible"],
+    [["Maria", "Maria", "Garcia"], ["Maria Lopez", "Maria", "Lopez"], "possible"],
   ];
   it.each(cases)("%j and %j are a %s duplicate", async (a, b, expected) => {
     const confidence = expected === "certain" ? 1 : 0.8;

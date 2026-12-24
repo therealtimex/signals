@@ -19,13 +19,14 @@ export interface SharedClaim {
 
 /**
  * A name with the words of its entered first name (none when it was only typed as one), and all its words.
- * `texts` has the shown name, and the entered first and last name when there are both.
+ * `entered` is the first and last name when there are both, and they aren't only the shown name split in two.
  */
 interface KnownName {
   person: PersonName;
   first: string[];
   words: string[];
-  texts: string[];
+  shown: string;
+  entered: string | null;
 }
 
 const wordsIn = (text: string | null | undefined) =>
@@ -34,8 +35,8 @@ const wordsIn = (text: string | null | undefined) =>
 function readWords(person: PersonName): KnownName {
   const isEntered = !!person.firstName && !!person.lastName && !isSplitAtFirstSpace(person);
   const first = isEntered ? wordsIn(person.firstName) : [];
-  const texts = [person.name ?? "", ...(isEntered ? [`${person.firstName} ${person.lastName}`] : [])];
-  return { person, first, words: [...wordsIn(person.name), ...first], texts };
+  const entered = isEntered ? `${person.firstName} ${person.lastName}` : null;
+  return { person, first, words: [...wordsIn(person.name), ...first], shown: person.name ?? "", entered };
 }
 
 const isInitialOf = (letter: string, word: string) => letter.length === 1 && foldLatinLetters(word).startsWith(foldLatinLetters(letter));
@@ -78,7 +79,10 @@ function hasDoubt(a: string, b: string): boolean {
  */
 function canBeOne(a: KnownName, b: KnownName): boolean {
   if (lacksFirstName(a, b) || lacksFirstName(b, a)) return false;
-  if (a.texts.some((mine) => b.texts.some((theirs) => hasDoubt(mine, theirs)))) return false;
+  if (hasDoubt(a.shown, b.shown)) return false;
+  // Shown and entered can differ on one contact, as in "Bob Hill Jr." entered as Bob and Hill. So an entered name is
+  // only compared with a shown one when the other contact has nothing else.
+  if (hasDoubt(a.entered ?? a.shown, b.entered ?? b.shown)) return false;
   return namesFit(a.person, b.person) || namesFit(b.person, a.person);
 }
 
