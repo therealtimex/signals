@@ -196,7 +196,10 @@ function formatKickoffMessage(plan: ProfilePipelineRunPlan, chain?: PipelineChai
 
 /** What a person can do about contacts this step could not finish, or null when there is nothing. */
 function stepAdvice(handler: string, report: PipelineStepReport): string | null {
-  const skipped = report.outcomes.filter((outcome) => outcome.status === "skipped");
+  const skipped = report.outcomes.flatMap(({ status, reason, detail, alsoSkipped }) => [
+    ...(status === "skipped" ? [{ reason, detail }] : []),
+    ...(alsoSkipped ? [alsoSkipped] : []),
+  ]);
   const withReason = (reason: string) => skipped.find((outcome) => outcome.reason === reason);
 
   if (handler === "enrich_contact_avatars") {

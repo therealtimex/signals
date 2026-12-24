@@ -623,6 +623,33 @@ describe("hydrateXProfiles", () => {
     );
   });
 
+  it("keeps a limit that X gives for one account after it answered for another one", async () => {
+    seedAccount();
+    const both = seedHandleContact("somebody").contact;
+    createIdentity({ contactId: both.id, platform: "x", platformUserId: "100", isActive: 1 });
+    const missing = seedHandleContact("nobody").contact;
+    createIdentity({ contactId: missing.id, platform: "x", platformUserId: "404", isActive: 1 });
+    const { contact: found } = seedArchiveContact("200");
+
+    const report = await hydrateXProfiles(
+      [both.id, missing.id, found.id],
+      ctx,
+      async () => ({
+        users: [xUser("100"), xUser("200")],
+        errors: [{ value: "404", resource_id: "404", parameter: "ids", title: "Not Found Error" }],
+      }),
+      undefined,
+      async () => { throw new RateLimitError("/users/by", 120); },
+    );
+
+    const alsoSkipped = { reason: "x_rate_limited", detail: { retryAfter: 120 } };
+    expect(report.outcomes).toEqual([
+      expect.objectContaining({ contactId: both.id, status: "updated", alsoSkipped }),
+      expect.objectContaining({ contactId: missing.id, status: "skipped", reason: "not_found", alsoSkipped }),
+      expect.not.objectContaining({ alsoSkipped: expect.anything() }),
+    ]);
+  });
+
   it.each([
     [new RateLimitError("/users", 120), "x_rate_limited", { retryAfter: 120 }],
     [new TierRestrictedError("/users", "Upgrade"), "x_access_restricted", undefined],

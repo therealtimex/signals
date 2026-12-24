@@ -118,10 +118,14 @@ export function stoppedBecause(reason: string, { remaining, stillOpen, filters }
   return { outcome: "stopped", remaining, message: `${sentence}${open}${left}` };
 }
 
-/** An expired login is noted on every contact. It counts only on one whose X profile was due. */
+/**
+ * An expired login is noted on every contact. It counts only on one whose X profile was due. A refusal
+ * counts as well when X had already answered for another account of the contact.
+ */
 function isRefusedForAll(hydration: PipelineStepReport | undefined, needsXLookup: ReadonlySet<string>): boolean {
-  return hydration?.outcomes.some(({ contactId, reason }) =>
-    reason !== undefined && REFUSED_FOR_ALL.has(reason) && needsXLookup.has(contactId)) ?? false;
+  return hydration?.outcomes.some(({ contactId, reason, alsoSkipped }) =>
+    needsXLookup.has(contactId)
+    && [reason, alsoSkipped?.reason].some((given) => given !== undefined && REFUSED_FOR_ALL.has(given))) ?? false;
 }
 
 /**

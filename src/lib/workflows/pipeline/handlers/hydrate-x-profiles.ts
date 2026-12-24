@@ -62,6 +62,8 @@ type ContactState = {
   failure?: string;
   skipReason?: string;
   skipDetail?: Record<string, unknown>;
+  /** X refused the lookup of one account, after another one of this contact had its answer. */
+  refusal?: { reason: string; detail?: Record<string, unknown> };
 };
 
 function isNumericUserId(value: string): boolean {
@@ -384,6 +386,23 @@ function applyWebOutcome(
   }
 }
 
+/** X refuses for the account, so nobody after this gets an answer. */
+function skipUnanswered(
+  states: Map<string, ContactState>,
+  chunkContactIds: ReadonlySet<string>,
+  reason: string,
+  detail?: Record<string, unknown>,
+): void {
+  for (const state of states.values()) {
+    if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) {
+      if (chunkContactIds.has(state.contactId)) state.refusal = { reason, detail };
+      continue;
+    }
+    state.skipReason = reason;
+    state.skipDetail = detail ?? state.skipDetail;
+  }
+}
+
 /** Shared X API failure mapping for one lookup chunk. Returns true when hydration must stop. */
 function applyLookupFailure(
   error: unknown,
@@ -401,23 +420,15 @@ function applyLookupFailure(
         : isOutOfCredits
           ? "x_credits_depleted"
           : "x_access_restricted";
-    for (const state of states.values()) {
-      if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) continue;
-      state.skipReason = reason;
-      if (error instanceof RateLimitError && error.isRetryAfterKnown) {
-        state.skipDetail = { retryAfter: Math.max(0, error.retryAfter) };
-      }
-    }
+    const detail = error instanceof RateLimitError && error.isRetryAfterKnown
+      ? { retryAfter: Math.max(0, error.retryAfter) } : undefined;
+    skipUnanswered(states, chunkContactIds, reason, detail);
     return true;
   }
 
   const currentAccount = getPlatformAccountByPlatform("x");
   if (currentAccount?.status === "needs_reauth") {
-    for (const state of states.values()) {
-      if (state.updatedIdentityIds.length === 0 && state.notFound === 0 && !state.failure) {
-        state.skipReason = "x_reauth_required";
-      }
-    }
+    skipUnanswered(states, chunkContactIds, "x_reauth_required");
     return true;
   }
 
@@ -663,11 +674,15 @@ async function hydrateXProfilesBatch(
     if (state.updatedIdentityIds.length > 0 && !state.contactUpdated) {
       recalcContactEnrichment(state.contactId);
     }
+    const refusal = state.refusal
+      ?? (state.skipReason ? { reason: state.skipReason, detail: state.skipDetail } : undefined);
+    const alsoSkipped = refusal ? { alsoSkipped: refusal } : {};
     if (state.failure) {
       outcomes.set(state.contactId, {
         contactId: state.contactId,
         status: "failed",
         reason: state.failure,
+        ...alsoSkipped,
       });
     } else if (state.updatedIdentityIds.length > 0) {
       outcomes.set(state.contactId, {
@@ -679,6 +694,7 @@ async function hydrateXProfilesBatch(
           handle: state.handles[0],
           ...(state.idConflicts.length > 0 ? { userIdConflicts: state.idConflicts } : {}),
         },
+        ...alsoSkipped,
       });
     } else if (state.skipReason) {
       outcomes.set(state.contactId, {
@@ -695,6 +711,7 @@ async function hydrateXProfilesBatch(
         status: "skipped",
         reason: "not_found",
         ...(state.source === "x_web_anon" ? { detail: { source: "x_web_anon" } } : {}),
+        ...alsoSkipped,
       });
     } else {
       outcomes.set(state.contactId, {

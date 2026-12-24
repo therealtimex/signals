@@ -11,9 +11,9 @@ vi.mock("playwright", () => ({ chromium: playwright }));
 
 import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
-import { updateIdentity } from "@/lib/db/queries/identities";
+import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { platformAccounts, workflowRuns } from "@/lib/db/schema";
+import { contacts, platformAccounts, workflowRuns } from "@/lib/db/schema";
 import { hydrateXProfilesViaAnonWeb, resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
@@ -213,6 +213,7 @@ describe("public X pages, read one by one (#183)", () => {
 
 describe("one press over 200 contacts from an archive (#183)", () => {
   let templateId = "";
+  let onPersona: (contactId: string) => void;
   const press = () => timed(runPipelineTemplate({
     templateId, env: {}, waitForCompletion: true,
     input: { batchSize: 50, filters: { platform: "x", maxEnrichmentScore: 40 }, scheduleDrain: true, maxContacts: 200 },
@@ -223,9 +224,10 @@ describe("one press over 200 contacts from an archive (#183)", () => {
   beforeEach(() => {
     resetCoreTables();
     db.delete(platformAccounts).run();
+    onPersona = () => undefined;
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
     vi.spyOn(PIPELINE_STEP_HANDLERS, "generate_persona").mockImplementation(async (ids, ctx) => {
-      ids.forEach((id) => seedSharedPersona(id));
+      ids.forEach((id) => { onPersona(id); seedSharedPersona(id); });
       return { stepId: ctx.stepId, aborted: false, outcomes: ids.map((contactId) => ({ contactId, status: "generated" })) };
     });
     templateId = createTemplate({
@@ -257,5 +259,24 @@ describe("one press over 200 contacts from an archive (#183)", () => {
 
     await press();
     expect(pages).toHaveLength(1);
+  }, 60_000);
+
+  it("reads no further page after a login wall for the second account of a contact whose first one was found", async () => {
+    // The last contact of the first batch, so nobody after it in that batch meets the wall.
+    const last = db.select().from(contacts).orderBy(contacts.updatedAt).all()[49].id;
+    createIdentity({ contactId: last, platform: "x", platformUserId: "777", isActive: 1 });
+    load = () => pages.at(-1)!.endsWith("/777")
+      ? [{ status: 200, html: SHELL }, { status: 200, url: "https://x.com/i/flow/login", html: SHELL }] : undefined;
+    // The wait after a refusal ends while this contact's persona is written.
+    onPersona = (contactId) => {
+      if (contactId === last) vi.setSystemTime(Date.now() + 20 * 60_000);
+    };
+
+    await press();
+
+    expect(pages).toHaveLength(51);
+    expect(pages.at(-1)).toBe("https://x.com/i/user/777");
+    expect(endings()).toMatchObject([{ outcome: "stopped", remaining: 150 }]);
+    expect(endings()[0]!.message).toContain("X is not connected, and some profiles could not be read without an account.");
   }, 60_000);
 });

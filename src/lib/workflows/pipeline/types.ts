@@ -29,6 +29,8 @@ export type PipelineContactOutcome = {
   status: "updated" | "generated" | "verified" | "skipped" | "failed";
   reason?: string;
   detail?: Record<string, unknown>;
+  /** The contact has several accounts, and the lookup of another one was skipped for this reason. */
+  alsoSkipped?: { reason: string; detail?: Record<string, unknown> };
 };
 
 export type PipelineStepReport = {
