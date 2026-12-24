@@ -591,6 +591,18 @@ const TASK_LINES = [
   "prompt: p\n  skills:\n   - alpha\n   - beta",
   "prompt: p\n  skills:\n   - alpha\n    - beta",
 ];
+/** Values that go on at the start of a line, where text usually ends the task. */
+const LONG_VALUES = [
+  'prompt: "one\ntwo"',
+  'prompt: "one\nkey: two"',
+  'prompt: "one\n\n- name: two"',
+  "prompt: 'one\nit''s two' # c",
+  'prompt: &p "one\ntwo"',
+  "prompt: p\n  owner: {\npluginId: x\n}",
+  'prompt: p\n  owner: { pluginId: "}",\ntags: [a,\nb] }',
+  "prompt: p\n  skills: [\nalpha, it's,\n]",
+  "prompt: p\n  skills:\n    - 'alpha\nbeta'",
+];
 const SETTING_LINES = [
   "every: 30m",
   "every: daily",
@@ -637,6 +649,18 @@ function generateTaskFiles(): Array<{ label: string; content: string }> {
   }
   for (const line of TASK_LINES) {
     lists.push([JSON.stringify(line), `- name: a\n  agent: claude\n  ${line}\n`]);
+  }
+  for (const text of LONG_VALUES) {
+    for (const model of ["m", "&m x", "2026-12-23"]) {
+      const first = `- name: a\n  agent: claude\n  model: ${model}\n  prompt: p\n`;
+      const last = `- name: b\n  agent: claude\n  ${text}\n  interval: 1h\n`;
+      const label = `${JSON.stringify(text)}, model ${model}`;
+      lists.push([label, first + last], [`${label}, scout below`, first + last + OLD_SCOUT], [`${label}, first`, last + first]);
+    }
+  }
+  for (const model of ["m", "&m x"]) {
+    const braces = `- { name: a, agent: claude, model: ${model}, # c\nprompt: "}", interval: 1h }\n`;
+    lists.push([`braces, model ${model}`, braces], [`braces, model ${model}, scout below`, braces + OLD_SCOUT]);
   }
   const files = lists.flatMap(([label, list]) =>
     Object.entries(PLACES).map(([place, build]) => ({ label: `${place} | ${label}`, content: build(list) })),
@@ -728,7 +752,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       expect(seen.accepted).toBeGreaterThan(0);
       expect(seen.rejected).toBeGreaterThan(0);
       // Forms Signals does not read although RealTimeX does. It then says so and adds no switch.
-      const unsure = new Set(seen.unsure.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")));
+      const unread = seen.unsure.filter((label) => !/^[^|]*\| (?:.*, model (?:&m x|2026-12-23)|"prompt: &p \\"one)/.test(label));
+      const unsure = new Set(unread.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")));
       expect([...unsure].sort()).toEqual([
         '"prompt: &p text"',
         '"prompt: \\"caf\\\\xe9\\""',
@@ -742,6 +767,9 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         '"prompt: p\\n  model: 1e3"',
         '"prompt: p\\n  model: 2026-12-23"',
         '"prompt: p\\n  thread-id: 0x10"',
+        // A comment inside the braces.
+        "braces, model m",
+        "braces, model m, scout below",
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

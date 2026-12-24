@@ -578,6 +578,55 @@ describe("the follow-up on whole files (#330)", () => {
     }
   });
 
+  it.each([
+    ["quotes", 'prompt: "one\ntwo"'],
+    ["quotes, a line like a key", 'prompt: "one\nkey: two"'],
+    ["quotes, a line like a task", "prompt: 'one\n- name: it''s two'"],
+    ["braces", "prompt: p\n  owner: {\npluginId: x\n}"],
+    ["brackets behind an anchor", "prompt: p\n  skills: &s [ alpha,\nbeta ] # both"],
+  ])("goes below a task whose text goes on at the start of a line: %s", async (_name, lines) => {
+    const last = `- name: b\n  agent: claude\n  ${lines}\n  interval: 1h\n`;
+    // An anchor makes the file one that Signals can't read, though RealTimeX can.
+    for (const model of ["m", "&m x"]) {
+      const list = `- name: a\n  agent: claude\n  model: ${model}\n  prompt: p\n${last}`;
+      for (const text of [`tasks:\n${list}`, `---\ntasks:\n${list}---\n`]) {
+        const ws = await workspace(text);
+        await ws.deploy();
+        const once = await ws.read();
+        expect(once).toContain(`tasks:\n${list}\n- name: snowball-seed-scout\n`);
+        await ws.deploy();
+        expect(await ws.read()).toBe(once);
+      }
+    }
+  });
+
+  it("goes below a task in braces that goes on at the start of a line", async () => {
+    const list = "- { name: a, agent: claude, model: &m x, # why\nprompt: 'it''s }', interval: 1h }\n";
+    for (const text of [`tasks:\n${list}`, `---\ntasks:\n${list}---\n`]) {
+      const ws = await workspace(text);
+      await ws.deploy();
+      expect(await ws.read()).toContain(`tasks:\n${list}\n- name: snowball-seed-scout\n`);
+    }
+  });
+
+  it("does not take quotes in a text, or ones that never close, for a longer task", async () => {
+    for (const [lines, below] of [
+      ['prompt: |\n    "Dear team', 'prompt: 5"'],
+      ['prompt: one\n    "two', 'prompt: 5"'],
+      ['prompt: "one', "prompt: p"],
+      ['prompt: "one', 'prompt: "p"'],
+    ]) {
+      const list = `- name: a\n  agent: claude\n  ${lines}\n`;
+      const old = "- name: snowball-seed-scout\n  executor: shell\n  command: old\n  interval: 1h\n";
+      const ws = await workspace(`tasks:\n${list}${old}- name: b\n  agent: claude\n  ${below}\n`);
+      await ws.deploy();
+      const next = await ws.read();
+      expect(count(next, "snowball-seed-scout\n")).toBe(1);
+      expect(next).not.toContain("command: old");
+      expect(next).toContain(`tasks:\n${list}`);
+    }
+  });
+
   it("goes below a cut task when that is the only one, and above it otherwise", async () => {
     const cut = "- name: cut\n  agent: claude\n# why\n  prompt: p\n  interval: 1h\n";
     const alone = await workspace(`tasks:\n${cut}`);
@@ -675,6 +724,7 @@ describe("the follow-up on whole files (#330)", () => {
     ["comments", (n: number) => task(`  prompt: p\n${"# note\n".repeat(n)}  model: m\n`)],
     ["comments in a list", (n: number) => task(`  prompt: p\n  skills:\n${"    - alpha\n# note\n".repeat(n)}`)],
     ["headings", (n: number) => `${task("  prompt: p\n")}${"## Heading\n".repeat(n)}`],
+    ["brackets that never close", (n: number) => task(`  prompt: p\n${"# [\n".repeat(n)}  model: m\n`)],
     ["a list in brackets", (n: number) => task(`  prompt: p\n  skills: [\n${"    alpha,\n".repeat(n)}  ]\n`)],
   ])("goes over every line a fixed number of times: %s", (_name, build) => {
     const cost = (lines: number) => {

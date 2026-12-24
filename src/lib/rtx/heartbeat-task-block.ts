@@ -275,6 +275,69 @@ const KEY_LINE = /^\s+[\w-]+\s*:(\s|$)/;
 const isDash = (line: string) => /^\s*-(\s|$)/.test(line);
 const isBlankOrComment = (line: string) => /^\s*(#|$)/.test(line);
 
+/** Where the quotes or brackets that open at `at` close, and whether anything stands behind them. */
+function findClosing(
+  texts: string[],
+  start: number,
+  at: number,
+  to: number,
+): { line: number; clean: boolean } | null {
+  let quote = "";
+  let depth = 0;
+  for (let index = start; index < to; index += 1, at = 0) {
+    const text = texts[index];
+    for (; at < text.length; at += 1) {
+      const char = text[at];
+      if (quote) {
+        if (quote === '"' && char === "\\") at += 1;
+        else if (char === quote && quote === "'" && text[at + 1] === "'") at += 1;
+        else if (char === quote) quote = "";
+      } else if (/["']/.test(char)) {
+        if (depth === 0 || at === 0 || /[\s,:[{]/.test(text[at - 1])) quote = char;
+      } else if (char === "[" || char === "{") depth += 1;
+      else if (char === "]" || char === "}") depth -= 1;
+      else if (char === "#" && (at === 0 || /\s/.test(text[at - 1]))) break;
+      if (!quote && depth === 0) return { line: index, clean: /^\s*(#|$)/.test(text.slice(at + 1)) };
+    }
+  }
+  return null;
+}
+
+/** The indentation and dashes, the key, and the anchors or tags before a value. */
+const VALUE_START =
+  /^(\s*)((?:-\s+)*)((?:"[^"]*"|'[^']*'|[^\s"'#:{[][^"'#:]*):(?:\s+|$))?(?:[&!]\S*(?:\s+|$))*/;
+
+/**
+ * The lines on which a value in quotes or brackets begins, with the line on which it
+ * ends. Such a value may go on at the start of a line, where text looks like the end
+ * of the task. Where one does not end properly the rest can't be told, so stop there.
+ */
+function findLongValues(texts: string[], from: number, to: number): Map<number, number> {
+  const ends = new Map<number, number>();
+  /** Lines deeper than this one are plain or block text, in which quotes mean nothing. */
+  let textIndent: number | null = null;
+  for (let index = from; index < to; index += 1) {
+    const line = texts[index];
+    if (isBlankOrComment(line)) continue;
+    if (textIndent !== null && indentOf(line) > textIndent) continue;
+    textIndent = null;
+    const [before, indent, dashes, key] = line.match(VALUE_START) ?? ["", "", ""];
+    const value = line.slice(before.length);
+    if (/^(#|$)/.test(value)) continue;
+    if (!/^["'[{]/.test(value)) {
+      const column = key ? dashes.length : dashes.lastIndexOf("-");
+      textIndent = indent.length + Math.max(column, 0);
+      continue;
+    }
+    const closing = findClosing(texts, index, before.length, to);
+    if (closing?.line === index) continue;
+    if (!closing?.clean) break;
+    ends.set(index, closing.line);
+    index = closing.line;
+  }
+  return ends;
+}
+
 /** A line of an item that lines below can belong to. */
 interface OwnerLine {
   indent: number;
@@ -345,6 +408,7 @@ function locateTaskSection(texts: string[]): HeartbeatTaskSection {
   let owners: OwnerLine[] = [];
   /** Text at the list's own indentation or less ends the item, but may be a slip inside it. */
   let ended = false;
+  const longValues = findLongValues(texts, header + 1, inFrontMatter ? close : barrier);
   // For every line the first one from there on that is neither blank nor a comment.
   const content = new Array<string | undefined>(last);
   for (let index = last - 1; index >= 0; index -= 1) {
@@ -379,6 +443,12 @@ function locateTaskSection(texts: string[]): HeartbeatTaskSection {
       addOwner(owners, line);
       if (open.start < barrier && index > barrier) continue;
       if (open.end === index || KEY_LINE.test(line)) open.end = index + 1;
+    }
+    const valueEnd = open && longValues.get(index);
+    if (open && valueEnd) {
+      index = valueEnd;
+      open.tail = index + 1;
+      open.end = index + 1;
     }
   }
   return {
@@ -443,7 +513,7 @@ function isSafeEdit(
   // counts as a task only as long as there is no real list.
   if (!before || before.fromExample) return true;
   const others = (reading: HeartbeatReading) =>
-    JSON.stringify(reading.tasks.filter((one) => one.name !== task.name).map((one) => one.source));
+    JSON.stringify(reading.tasks.flatMap((one) => (one.name === task.name ? [] : [one.source])));
   return after !== null && others(after) === others(before);
 }
 
@@ -821,9 +891,9 @@ export function deployHeartbeatShellTask(
   return {
     content: switched,
     state: "switched_on",
-    alsoSwitchedOn: after.tasks
-      .filter((one) => one.scheduled && one.name !== task.name)
-      .map((one) => one.name),
+    alsoSwitchedOn: after.tasks.flatMap((one) =>
+      one.scheduled && one.name !== task.name ? [one.name] : [],
+    ),
   };
 }
 
