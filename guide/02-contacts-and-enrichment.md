@@ -138,8 +138,8 @@ records side by side, marks the one it suggests keeping, and merges only when yo
 
 The panel opens on **Tier 1 only**, where a shared email address or platform handle is the
 evidence. With confidence 1.00 no judgment is needed. Below that, the contacts share an address but
-can be two people: their names differ, or one of them, such as a contact without a name, could also be
-somebody else with that address. **Merge all** leaves these out. Press **Merge** on one only when you
+can be two people: their names differ, or one of them fits several people there, such as a contact
+without a name next to Alice Hill and Bob Hill. **Merge all** leaves these out. Press **Merge** on one only when you
 know that it is one person. When one of its contacts was just merged in another group, scan again first.
 
 Widen the scan to tier 2 or 3 when you want the fuzzier candidates, but read those groups before
