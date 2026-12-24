@@ -18,6 +18,7 @@ vi.mock("@/lib/platforms/linkedin/client", async (importOriginal) => ({
   getConnections: vi.fn(),
 }));
 
+import { GET as getIdentities, POST as postIdentity } from "@/app/api/contacts/[id]/identities/route";
 import { PATCH } from "@/app/api/contacts/[id]/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { backfillIdentityAvatars } from "@/lib/db/backfills/identity-avatars";
@@ -25,7 +26,7 @@ import { backfillIdentityProfile } from "@/lib/db/backfills/identity-profile";
 import { db } from "@/lib/db/client";
 import { migrateIdentityStats } from "@/lib/db/migrate-identity-stats";
 import { createContact } from "@/lib/db/queries/contacts";
-import { createIdentity } from "@/lib/db/queries/identities";
+import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createPlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { contactIdentities } from "@/lib/db/schema";
@@ -240,13 +241,14 @@ const EDITORS: Editor[] = [
   },
 ];
 
+function restart() {
+  backfillIdentityAvatars();
+  backfillIdentityProfile();
+  migrateIdentityStats();
+}
+
 /** What must bring nothing back: the steps at start, an archive import, a promotion. */
 function restartAndImport(writer: Writer) {
-  const restart = () => {
-    backfillIdentityAvatars();
-    backfillIdentityProfile();
-    migrateIdentityStats();
-  };
   restart();
   if (writer.platform === "x") {
     const flags = { follower: true, following: true };
@@ -442,6 +444,107 @@ describe("a profile value inside the account's data (#754)", () => {
   });
 });
 
+describe("an account created with raw data that is no JSON object (#754)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    vi.clearAllMocks();
+  });
+
+  const RAW = {
+    "a list": ' [1, {"bio":"In a list"}] ',
+    "a number": "12345678901234567890",
+    "a text": '"text"',
+    "JSON null": "null",
+    "malformed text": '{"bio":"cut',
+    "no text at all": "",
+  };
+  const edits = ["typed", "cleared"] as const;
+  const cases = WRITERS.flatMap((writer) => Object.entries(RAW).flatMap(([kind, raw]) =>
+    edits.map((edit) => ({ writer, name: writer.name, kind, raw, edit }))));
+
+  async function post(writer: Writer, raw: string) {
+    const contact = createContact({ name: "Test Person" });
+    const res = await postIdentity(
+      new NextRequest(`http://localhost/api/contacts/${contact.id}/identities`, {
+        method: "POST",
+        body: JSON.stringify({
+          platform: writer.platform, platformUserId: writer.platform === "x" ? X_ID : LINKEDIN_ID,
+          isPrimary: true, platformData: raw,
+        }),
+      }),
+      { params: Promise.resolve({ id: contact.id }) },
+    );
+    expect(res.status).toBe(201);
+    expect((await res.json()).platformData).toBe(raw);
+    expect(stored().platformData).toBe(raw);
+  }
+
+  async function publicData(): Promise<string> {
+    const { contactId } = stored();
+    const res = await getIdentities(
+      new NextRequest(`http://localhost/api/contacts/${contactId}/identities`),
+      { params: Promise.resolve({ id: contactId }) },
+    );
+    return (await res.json())[0].platformData;
+  }
+
+  it.each(cases)("$name keeps a $edit value beside $kind", async ({ writer, raw, edit }) => {
+    const field = writer.platform === "x" ? "bio" : "headline";
+    await post(writer, raw);
+    await patchContact({ [field]: value(writer.platform, field, "T") });
+    if (edit === "cleared") await patchContact({ [field]: "" });
+    const expected = edit === "typed" ? value(writer.platform, field, "T") : null;
+    const check = () => expect(stored()[field] || null).toBe(expected);
+
+    check();
+    expect(await publicData()).toBe(raw);
+    restart();
+    check();
+    expect(await publicData()).toBe(raw);
+
+    await writer.sync("A");
+    check();
+    // What nobody set here still comes from the platform, and its data replaces the old text.
+    const other = writer.platform === "x" ? "location" : "avatarUrl";
+    expect(stored()[other]).toBe(value(writer.platform, other, "A"));
+    expect(JSON.parse(await publicData())).toBeTypeOf("object");
+    expect(await publicData()).not.toContain("signalsProfile");
+    const first = withoutTimes();
+    await writer.sync("A");
+    expect(withoutTimes()).toEqual(first);
+    restartAndImport(writer);
+    check();
+    if (writer === xSync) {
+      // An account with its name and picture is complete and isn't read again.
+      db.update(contactIdentities).set({ displayName: null }).run();
+      await xHydration.sync("B");
+      check();
+    }
+    await writer.sync("B");
+    check();
+    expect(stored()[other]).toBe(value(writer.platform, other, "B"));
+  });
+
+  it.each(Object.entries(RAW))("%s as new data over a note leaves the note", async (_kind, raw) => {
+    await xSync.sync("A");
+    await patchContact({ bio: "" });
+    updateIdentity(stored().id, { platformData: raw });
+    expect(await publicData()).toBe(raw);
+    await xSync.sync("B");
+    await xSync.sync("B");
+    restart();
+    expect(shown(["bio", "location"])).toEqual({ bio: null, location: value("x", "location", "B") });
+  });
+
+  it("an archive import leaves a list as it is", async () => {
+    await post(xSync, RAW["a list"]);
+    await patchContact({ bio: "bio T" });
+    restartAndImport(xSync);
+    expect(JSON.parse(await publicData())).toEqual(JSON.parse(RAW["a list"]));
+    expect(stored().bio).toBe("bio T");
+  });
+});
+
 describe("a restart after an earlier version (#754)", () => {
   beforeEach(() => {
     resetCoreTables();
@@ -470,18 +573,16 @@ describe("a restart after an earlier version (#754)", () => {
       platformData: JSON.stringify(row.platformData), statsUpdatedAt: index < 3 ? 5 : null, updatedAt: 5,
     }))).run();
     const all = () => db.select().from(contactIdentities).orderBy(contactIdentities.id).all();
-    const restart = () => {
-      backfillIdentityAvatars();
-      backfillIdentityProfile();
-      migrateIdentityStats();
+    const restarted = () => {
+      restart();
       return all();
     };
 
     const before = all();
-    const first = restart();
+    const first = restarted();
     expect(first.slice(0, 3)).toEqual(before.slice(0, 3));
     expect(first[3]).toMatchObject({ bio: null, followersCount: 9, postsCount: 3 });
-    expect(restart()).toEqual(first);
+    expect(restarted()).toEqual(first);
   });
 });
 

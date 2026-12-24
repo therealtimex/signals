@@ -86,26 +86,42 @@ describe("the note about where a profile value came from", () => {
     expect(getIdentityById(identity.id)!.platformData).toBe('{"extra":1}');
   });
 
-  it("keeps an edit of an account whose stored data is JSON null", async () => {
+  it.each(["null", "[1]", "42", '"text"', "not json"])("is stored beside data that is no JSON object, and stays inside: %s", async (data) => {
     const { contactId, identityId } = contactWithAccount();
-    const setNull = () => db.update(contactIdentities).set({ platformData: "null", bio: null })
+    const setData = () => db.update(contactIdentities).set({ platformData: data, bio: null })
       .where(eq(contactIdentities.id, identityId)).run();
+    const params = { params: Promise.resolve({ id: contactId }) };
+    const path = `/api/contacts/${contactId}`;
     const edits = {
-      edit: () => PATCH(request(`/api/contacts/${contactId}`, "PATCH", { bio: "Typed" }), { params: Promise.resolve({ id: contactId }) }),
+      edit: async () => (await PATCH(request(path, "PATCH", { bio: "Typed" }), params)).json(),
       upsert_contact_identity: () => invokeAgentTool("upsert_contact_identity", { id: identityId, contactId, bio: "Typed" }),
       enrich_contact: () => invokeAgentTool("enrich_contact", { contactId, bio: "Typed" }),
     };
     for (const [name, edit] of Object.entries(edits)) {
-      setNull();
-      await edit();
+      setData();
+      const answers = [
+        await edit(),
+        await (await getContact(request(path), params)).json(),
+        await (await listContacts(request("/api/contacts"))).json(),
+        await invokeAgentTool("get_contact", { contactId }),
+        await invokeAgentTool("query_contacts", { contactId }),
+        getContactExploreCard(contactId),
+        assemblePersonaEvidence(contactId),
+      ];
+      expect(JSON.stringify(answers), name).not.toContain(KEY);
       const { bio, platformData } = getIdentityById(identityId)!;
-      expect({ bio, data: JSON.parse(platformData!) }, name).toEqual({ bio: "Typed", data: { [KEY]: { bio: null } } });
+      expect({ bio, data: JSON.parse(platformData!) }, name)
+        .toEqual({ bio: "Typed", data: { [`${KEY}Data`]: data, [KEY]: { bio: null } } });
+      const [identity] = await (await getIdentities(request(`${path}/identities`), params)).json();
+      expect(identity.platformData, name).toBe(data);
     }
+    const removed = await invokeAgentTool("remove_contact_identity", { contactId, identityId });
+    expect(JSON.stringify(removed)).not.toContain(KEY);
   });
 
   it("does not count as account data in the enrichment score", () => {
     // More than three keys earn points. The note must not be the fourth.
-    const score = (data: Record<string, number>) => {
+    const score = (data: Record<string, number> | number[]) => {
       resetCoreTables();
       const contact = createContact({ name: "Test Person" });
       createIdentity({
@@ -116,5 +132,7 @@ describe("the note about where a profile value came from", () => {
     };
     expect(score({ a: 1, b: 2, c: 3 })).toBe(score({ a: 1 }));
     expect(score({ a: 1, b: 2, c: 3, d: 4 })).toBe(score({ a: 1 }) + 10);
+    expect(score([1])).toBe(score({ a: 1 }));
+    expect(score([1, 2, 3, 4])).toBe(score({ a: 1 }) + 10);
   });
 });

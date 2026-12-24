@@ -16,6 +16,11 @@ export type ProfileValueColumn = (typeof PROFILE_VALUE_COLUMNS)[number];
  * - missing: not known, for accounts stored by an earlier version.
  */
 const NOTES_KEY = "signalsProfile";
+/**
+ * Beside the notes, the data itself as it was sent, when it is no JSON object and so can't take a
+ * key: a list, a single value or text that is not JSON. Internal like the notes.
+ */
+const TEXT_KEY = "signalsProfileData";
 type Notes = Partial<Record<ProfileValueColumn, string | null>>;
 
 /** Picture addresses that only the platform itself hands out. They expire, so they must follow it. */
@@ -26,8 +31,7 @@ const PICTURE_HOSTS: Partial<Record<ContactIdentity["platform"], string>> = {
 
 function parseObject(json: string | null | undefined): Record<string, unknown> | undefined {
   try {
-    // JSON null is no data, so it can take the notes.
-    const value: unknown = JSON.parse(json || "{}") ?? {};
+    const value: unknown = JSON.parse(json ?? "{}");
     return value && typeof value === "object" && !Array.isArray(value)
       ? value as Record<string, unknown> : undefined;
   } catch {
@@ -46,16 +50,27 @@ function readNotes(platformData: string | null | undefined): Notes {
   return notes;
 }
 
-/** The key as text, or a JSON escape that could spell it. Lists run this on every account. */
+/** Either key as text, or a JSON escape that could spell it. Lists run this on every account. */
 const MAY_HOLD_NOTES = new RegExp(`${NOTES_KEY}|\\\\u`);
 
-/** `platform_data` without the internal key: for everything that leaves the database layer. */
+/** Data that a caller sends, without the internal keys. */
+function withoutInternalKeys<T extends string | null | undefined>(platformData: T): T | string {
+  if (!platformData || !MAY_HOLD_NOTES.test(platformData)) return platformData;
+  const data = parseObject(platformData);
+  if (!data || !(NOTES_KEY in data || TEXT_KEY in data)) return platformData;
+  const { [NOTES_KEY]: _notes, [TEXT_KEY]: _text, ...rest } = data;
+  return JSON.stringify(rest);
+}
+
+/**
+ * Stored `platform_data` without what Signals keeps in it: for everything that leaves the database
+ * layer. Data that is no JSON object comes back as the text that was sent.
+ */
 export function publicPlatformData<T extends string | null | undefined>(platformData: T): T | string {
   if (!platformData || !MAY_HOLD_NOTES.test(platformData)) return platformData;
   const data = parseObject(platformData);
-  if (!data || !(NOTES_KEY in data)) return platformData;
-  const { [NOTES_KEY]: _notes, ...rest } = data;
-  return JSON.stringify(rest);
+  const text = data && NOTES_KEY in data ? data[TEXT_KEY] : undefined;
+  return typeof text === "string" ? text : withoutInternalKeys(platformData);
 }
 
 export function publicIdentity(identity: ContactIdentity): ContactIdentity {
@@ -128,10 +143,11 @@ export function resolveProfileValues<T extends Partial<NewContactIdentity>>(
 
   const isNoted = JSON.stringify(notes) !== before;
   if (data.platformData === undefined && !isNoted) return result as T;
-  const target = publicPlatformData(data.platformData === undefined ? stored?.platformData : data.platformData);
-  const parsed = parseObject(target);
-  result.platformData = parsed && Object.keys(notes).length > 0
-    ? JSON.stringify({ ...parsed, [NOTES_KEY]: notes })
+  const target = data.platformData === undefined
+    ? publicPlatformData(stored?.platformData)
+    : withoutInternalKeys(data.platformData);
+  result.platformData = Object.keys(notes).length > 0
+    ? JSON.stringify({ ...(parseObject(target) ?? { [TEXT_KEY]: target }), [NOTES_KEY]: notes })
     : target;
   return result as T;
 }

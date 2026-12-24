@@ -4,6 +4,9 @@ import { publicPlatformData, resolveProfileValues } from "@/lib/db/identity-prof
 import type { ContactIdentity } from "@/lib/db/types";
 
 const KEY = "signalsProfile";
+const TEXT_KEY = "signalsProfileData";
+/** Raw data that can't take a key: it is accepted, so an edit must be noted beside it. */
+const NO_OBJECT = ["[1]", ' [ {"bio":"In a list"} ] ', "42", '"text"', "true", "null", "", "not json", '{"bio":"cut', `[{"${KEY}":{"bio":"x"}}]`, `not json ${KEY}`];
 const row = (columns: Partial<ContactIdentity>, data: Record<string, unknown> | string = {}) => ({
   platform: "x", headline: null, bio: null, location: null, websiteUrl: null, avatarUrl: null,
   platformData: typeof data === "string" ? data : JSON.stringify(data), ...columns,
@@ -95,15 +98,47 @@ describe("the note in platform_data", () => {
       .toEqual({ fresh: 1, [KEY]: { bio: null } });
   });
 
-  it("leaves data it cannot read as it is", () => {
-    for (const data of ["not json", "[1]"]) {
-      expect(resolveProfileValues(row({}, data), { bio: "New" })).toEqual({ bio: "New", platformData: data });
+  it.each(NO_OBJECT)("is kept beside data that is no JSON object: %j", (data) => {
+    // Nothing to note: the data stays as it was sent.
+    expect(resolveProfileValues(undefined, { platformData: data })).toEqual({ platformData: data });
+    expect(publicPlatformData(data)).toBe(data);
+
+    const edit = (columns: Partial<ContactIdentity>, stored: string, change: Partial<ContactIdentity>) =>
+      resolveProfileValues(row(columns, stored), change).platformData!;
+    const edited = edit({ bio: "A" }, data, { bio: "" });
+    expect(JSON.parse(edited)).toEqual({ [TEXT_KEY]: data, [KEY]: { bio: null } });
+    expect(publicPlatformData(edited)).toBe(data);
+
+    // A second edit keeps the first text, and the cleared field stays empty.
+    const again = edit({}, edited, { location: "Hue" });
+    expect(JSON.parse(again)).toEqual({ [TEXT_KEY]: data, [KEY]: { bio: null, location: null } });
+    expect(write(row({}, again), { bio: "B" }, ["bio"])).toEqual({ bio: null, note: null });
+  });
+
+  it.each(NO_OBJECT)("outlives new data that is no JSON object: %j", (data) => {
+    for (const old of [{ old: 1, [KEY]: { bio: null } }, { [TEXT_KEY]: "[0]", [KEY]: { bio: null } }]) {
+      const { platformData } = resolveProfileValues(row({}, old), { platformData: data });
+      expect(JSON.parse(platformData!)).toEqual({ [TEXT_KEY]: data, [KEY]: { bio: null } });
+      expect(publicPlatformData(platformData)).toBe(data);
     }
   });
 
-  it("is kept where the data was JSON null", () => {
-    expect(write(row({ bio: "A" }, "null"), { bio: "" })).toEqual({ bio: null, note: null });
-    expect(resolveProfileValues(undefined, { platformData: "null" })).toEqual({ platformData: "null" });
+  it("drops the old text when new data is an object", () => {
+    const stored = row({}, { [TEXT_KEY]: "[0]", [KEY]: { bio: null } });
+    const { platformData } = resolveProfileValues(stored, { platformData: '{"bio":"B"}' });
+    expect(JSON.parse(platformData!)).toEqual({ bio: "B", [KEY]: { bio: null } });
+  });
+
+  it("ignores the second internal key too when a caller sends it", () => {
+    const stored = row({}, { old: 1, [KEY]: { bio: null } });
+    for (const sent of [{ [TEXT_KEY]: "[9]", extra: 1 }, { [TEXT_KEY]: "[9]", [KEY]: { bio: "B" }, extra: 1 }]) {
+      const text = JSON.stringify(sent);
+      expect(resolveProfileValues(undefined, { platformData: text })).toEqual({ platformData: '{"extra":1}' });
+      expect(JSON.parse(resolveProfileValues(stored, { platformData: text }).platformData!))
+        .toEqual({ extra: 1, [KEY]: { bio: null } });
+    }
+    // Stored by an earlier version, which didn't know the key: the rest of the data is kept.
+    expect(publicPlatformData(JSON.stringify({ a: 1, [TEXT_KEY]: "[9]" }))).toBe('{"a":1}');
   });
 
   it("writes no data when nothing changed", () => {

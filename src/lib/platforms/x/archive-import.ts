@@ -2,6 +2,7 @@ import { eq, and } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { contactIdentities, contacts, contentItems, contentPosts } from "@/lib/db/schema";
+import { publicPlatformData } from "@/lib/db/identity-profile-values";
 import { createContact, recalcEnrichment, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { getContentPostByPlatformId, upsertEngagementMetrics } from "@/lib/db/queries/content";
@@ -273,7 +274,7 @@ function processArchiveUser(
   if (existing) {
     let platformData: Record<string, unknown> = {};
     try {
-      platformData = JSON.parse(existing.platformData ?? "{}") ?? {};
+      platformData = JSON.parse(publicPlatformData(existing.platformData) ?? "{}") ?? {};
     } catch {
       // Malformed platformData — rebuild with the archive flags only
     }
@@ -361,7 +362,7 @@ export function backfillXArchiveHandles(handleMap: Map<string, string>): SyncRes
 
       let platformData: Record<string, unknown> = {};
       try {
-        platformData = JSON.parse(identity.platformData ?? "{}") ?? {};
+        platformData = JSON.parse(publicPlatformData(identity.platformData) ?? "{}") ?? {};
       } catch {
         // Rebuild from archiveScreenName only
       }
