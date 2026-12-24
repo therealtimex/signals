@@ -13,6 +13,7 @@ import {
 import { upsertLaunch } from "@/lib/db/queries/launches";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createMediaAsset, getMediaForContentItem, linkMediaToContent } from "@/lib/db/queries/media";
+import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createPublishJob, getPublishJobById } from "@/lib/db/queries/publish-jobs";
 import {
   contentActivities,
@@ -287,6 +288,60 @@ describe("complete_publish after a sync already imported the post", () => {
 
     expect(await report(job.id)).toMatchObject({ status: "completed" });
     expect(posts()).toEqual([expect.objectContaining({ contentItemId: item.id, targetId: expect.any(String) })]);
+  });
+
+  describe("with two profiles in one job", () => {
+    function jobForTwoProfiles(kind?: PublishJobKind) {
+      const connection = ensureBrowserConnection({ sessionName: "signals-publish" });
+      const [first, second] = ["@brand", "@second"].map((handle) => registerPlatformTarget({
+        connectionId: connection.id, platform: "x", kind: "profile", name: handle, handle,
+        platformAccountId: ACCOUNT, source: "test",
+      }).id);
+      const { item } = draftWithJob();
+      const job = createPublishJob({
+        contentItemId: item.id,
+        payload: { kind, text, mediaAssetIds: [], platforms: ["x"], composedAt: 1, sourcePostId: POST_ID },
+        platforms: ["x"],
+        targets: [first, second].map((targetId) => ({ platform: "x", targetId, status: "pending" })),
+      });
+      const reportFor = (targetId: string, handle: string, platformPostId = POST_ID) =>
+        handleCompletePublish({ jobId: job.id, platform: "x", targetId, success: true, handle, platformPostId });
+      const states = () => getPublishJobById(job.id)?.targetsParsed.map((target) => target.status);
+      return { first, second, reportFor, states };
+    }
+
+    it("refuses the post of the first one for the second, and then takes the right one", async () => {
+      const { first, second, reportFor, states } = jobForTwoProfiles();
+      await reportFor(first, "@brand");
+      const before = posts();
+
+      expect(await reportFor(second, "@second")).toEqual({
+        error: expect.stringContaining("already reported for another profile"),
+      });
+      expect(posts()).toEqual(before);
+      expect(states()).toEqual(["published", "pending"]);
+
+      expect(await reportFor(second, "@second", "1900000000000000002")).toMatchObject({ status: "completed" });
+      expect(posts().map((post) => post.targetId)).toEqual([first, second]);
+    });
+
+    it("takes the same post for both when they reposted it", async () => {
+      const { first, second, reportFor, states } = jobForTwoProfiles("repost");
+      await reportFor(first, "@brand");
+      await reportFor(second, "@second");
+      expect(states()).toEqual(["published", "published"]);
+    });
+
+    it("takes a repeated report for the same profile", async () => {
+      const { first, reportFor, states } = jobForTwoProfiles();
+      const [{ id: contentItemId }] = items();
+      createContentPost({
+        contentItemId, platformAccountId: ACCOUNT, targetId: first, platformPostId: POST_ID, status: "published",
+      });
+      await reportFor(first, "@brand");
+      expect(states()).toEqual(["published", "pending"]);
+      expect(posts()).toHaveLength(1);
+    });
   });
 
   it("leaves the original alone when the job was a repost of it", async () => {

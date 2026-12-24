@@ -354,6 +354,8 @@ export function recordPublishedPost(
         : "It already belongs to another content item that was drafted or published in Signals.";
       if (reason) throw new PublishedPostRefusedError(reason);
       absorbImportedItem(known.contentItemId, data.contentItemId);
+    } else if (known.targetId && known.targetId !== data.targetId) {
+      throw new PublishedPostRefusedError("It was already reported for another profile this content went to.");
     }
     return db
       .update(contentPosts)
