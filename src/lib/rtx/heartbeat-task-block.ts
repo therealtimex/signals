@@ -242,6 +242,8 @@ interface HeartbeatTaskItem {
    * anything below the `barrier`.
    */
   end: number;
+  /** It has a doubtful long value, so it is never replaced. */
+  doubtful: boolean;
   /** Index after the indented comments below the item, which most likely belong to it. */
   tail: number;
 }
@@ -305,37 +307,84 @@ function findClosing(
 
 /** The indentation and dashes, the key, and the anchors or tags before a value. */
 const VALUE_START =
-  /^(\s*)((?:-\s+)*)((?:"[^"]*"|'[^']*'|[^\s"'#:{[][^"'#:]*):(?:\s+|$))?(?:[&!]\S*(?:\s+|$))*/;
+  /^(\s*)((?:[-?]\s+)*)((?:"[^"]*"|'[^']*'|[^\s"'#:{[][^"'#:]*)?:(?:\s+|$))?(?:[&!]\S*(?:\s+|$))*/;
+
+/** Where a value in quotes or brackets ends that goes on below the line it begins on. */
+interface LongValue {
+  /** Index of its last line. */
+  line: number;
+  /**
+   * Whether a line in it looks like something of its own: a list item, a top-level key,
+   * a comment or a new paragraph. The quote may just have been left open then.
+   */
+  doubtful: boolean;
+}
 
 /**
- * The lines on which a value in quotes or brackets begins, with the line on which it
- * ends. Such a value may go on at the start of a line, where text looks like the end
- * of the task. Where one does not end properly the rest can't be told, so stop there.
+ * The long values of the items, by the line on which they begin. Such a value may go on
+ * at the start of a line, where text looks like the end of the task. Where one does not
+ * end properly the rest can't be told, so stop there.
+ *
+ * The items called `name` get replaced. A doubtful value in one is passed over, because
+ * it could take the user's next task along.
  */
-function findLongValues(texts: string[], from: number, to: number): Map<number, number> {
-  const ends = new Map<number, number>();
+function findLongValues(
+  texts: string[],
+  { header, barrier, end, indent, inFrontMatter }: HeartbeatTaskSection,
+  name: string,
+): Map<number, LongValue> {
+  const to = inFrontMatter ? end : barrier;
+  const values = new Map<number, LongValue>();
+  const isOutside = (line: string) => line.trim() !== "" && indentOf(line) <= indent.length;
+  const isItem = (line: string) => isDash(line) && indentOf(line) === indent.length;
+  /** Index after the lines of the item at `start`, as far as they are indented. */
+  const endOfLines = (start: number) => {
+    let next = start + 1;
+    while (next < to && (isBlankOrComment(texts[next]) || !isOutside(texts[next]))) next += 1;
+    return next;
+  };
+  const isNamed = (start: number) =>
+    taskItemName(texts.slice(start, endOfLines(start))) === name;
+  /** Index after the lines of the last item called `name`. */
+  let ownEnd = 0;
   /** Lines deeper than this one are plain or block text, in which quotes mean nothing. */
   let textIndent: number | null = null;
-  for (let index = from; index < to; index += 1) {
+  for (let index = header + 1; index < to; index += 1) {
     const line = texts[index];
     if (isBlankOrComment(line)) continue;
+    if (isItem(line) && isNamed(index)) ownEnd = endOfLines(index);
     if (textIndent !== null && indentOf(line) > textIndent) continue;
     textIndent = null;
-    const [before, indent, dashes, key] = line.match(VALUE_START) ?? ["", "", ""];
+    const [before, blanks, dashes, key] = line.match(VALUE_START) ?? ["", "", ""];
     const value = line.slice(before.length);
     if (/^(#|$)/.test(value)) continue;
     if (!/^["'[{]/.test(value)) {
-      const column = key ? dashes.length : dashes.lastIndexOf("-");
-      textIndent = indent.length + Math.max(column, 0);
+      const column = key ? dashes.length : dashes.trimEnd().length - 1;
+      textIndent = blanks.length + Math.max(column, 0);
       continue;
     }
     const closing = findClosing(texts, index, before.length, to);
     if (closing?.line === index) continue;
+    const doubtful = texts.slice(index + 1, (closing?.line ?? index) + 1).some(
+      (one, at) =>
+        isOutside(one) &&
+        (isDash(one) || /^(#|(heartbeat|tasks)\s*:)/.test(one) || texts[index + at].trim() === ""),
+    );
+    if (index < ownEnd && (!closing?.clean || doubtful)) {
+      index = ownEnd - 1;
+      continue;
+    }
     if (!closing?.clean) break;
-    ends.set(index, closing.line);
+    if (doubtful) {
+      // A copy of the scout in it is more likely an item behind a quote left open.
+      let copy = index + 1;
+      while (copy <= closing.line && !(isItem(texts[copy]) && isNamed(copy))) copy += 1;
+      if (copy <= closing.line) break;
+    }
+    values.set(index, { line: closing.line, doubtful });
     index = closing.line;
   }
-  return ends;
+  return values;
 }
 
 /** A line of an item that lines below can belong to. */
@@ -385,7 +434,10 @@ function itemContinuesBelow(
  * below it nor another one follows. Ending it early would strand later tasks and
  * let the upsert append a duplicate, or write into the middle of an item.
  */
-function locateTaskSection(texts: string[]): HeartbeatTaskSection {
+function locateTaskSection(
+  texts: string[],
+  longValues: Map<number, LongValue> = new Map(),
+): HeartbeatTaskSection {
   const header = texts.findIndex((line) => {
     const match = line.match(TASKS_KEY_PATTERN);
     return match ? isExpandableTasksValue(match[1]) : false;
@@ -408,7 +460,6 @@ function locateTaskSection(texts: string[]): HeartbeatTaskSection {
   let owners: OwnerLine[] = [];
   /** Text at the list's own indentation or less ends the item, but may be a slip inside it. */
   let ended = false;
-  const longValues = findLongValues(texts, header + 1, inFrontMatter ? close : barrier);
   // For every line the first one from there on that is neither blank nor a comment.
   const content = new Array<string | undefined>(last);
   for (let index = last - 1; index >= 0; index -= 1) {
@@ -424,7 +475,7 @@ function locateTaskSection(texts: string[]): HeartbeatTaskSection {
       open = null;
     } else if (isDash(line) && indentOf(line) === (indent ?? indentOf(line))) {
       indent = indentOf(line);
-      open = { start: index, end: index + 1, tail: index + 1 };
+      open = { start: index, end: index + 1, tail: index + 1, doubtful: false };
       items.push(open);
       owners = [];
       ended = false;
@@ -444,11 +495,12 @@ function locateTaskSection(texts: string[]): HeartbeatTaskSection {
       if (open.start < barrier && index > barrier) continue;
       if (open.end === index || KEY_LINE.test(line)) open.end = index + 1;
     }
-    const valueEnd = open && longValues.get(index);
-    if (open && valueEnd) {
-      index = valueEnd;
+    const value = longValues.get(index);
+    if (open && value) {
+      index = value.line;
       open.tail = index + 1;
       open.end = index + 1;
+      open.doubtful ||= value.doubtful;
     }
   }
   return {
@@ -602,7 +654,8 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
     lines.splice(below, 1, ...comment.map((line) => line + eol));
     texts.splice(below, 1, ...comment);
   }
-  const section = locateTaskSection(texts);
+  const longValues = findLongValues(texts, locateTaskSection(texts), task.name);
+  const section = locateTaskSection(texts, longValues);
   const { header, items, indent, barrier, end } = section;
   const serialized = serializeTask(task, indent).split("\n");
 
@@ -622,7 +675,7 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
   // them), and leaving the extras behind keeps them scheduled. RealTimeX does
   // not read a copy behind a heading or an unindented comment, so it moves above.
   const own = items.filter(
-    (item) => taskItemName(texts.slice(item.start, item.end)) === task.name,
+    (item) => !item.doubtful && taskItemName(texts.slice(item.start, item.end)) === task.name,
   );
   const last = items.filter((item) => item.start < barrier).at(-1);
   const cutEnd =

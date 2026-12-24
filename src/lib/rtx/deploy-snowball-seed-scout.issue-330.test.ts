@@ -609,6 +609,51 @@ describe("the follow-up on whole files (#330)", () => {
     }
   });
 
+  it.each([
+    ["double quotes", 'command: "bash x.sh', 'prompt: "\n    text"'],
+    ["single quotes", "command: 'bash x.sh", "prompt: '\n    text'"],
+    ["brackets", "command: x\n  skills: [a", "prompt: see b ]"],
+    ["braces", "command: x\n  owner: { pluginId: x", "prompt: see b }"],
+  ])("deletes no task when the scout's own entry has %s that never close", async (_name, open, closes) => {
+    const scoutItem = `- name: snowball-seed-scout\n  executor: shell\n  ${open}\n  interval: 1h\n`;
+    const nameLast = `- executor: shell\n  ${open}\n  name: snowball-seed-scout\n`;
+    const list = `- name: b\n  agent: claude\n  ${closes}\n  interval: 1h\n`;
+    for (const item of [scoutItem, nameLast]) {
+      for (const [text, state, also] of [
+        [`tasks:\n${item}${list}`, "switched_on", ["b"]],
+        [`---\ntasks:\n${item}${list}---\n`, "switched_on", ["b"]],
+        [`tasks:\n${list}${item}`, "switched_on", ["b"]],
+        [`tasks:\n${item}${ON}${list}`, undefined, undefined],
+      ] as const) {
+        const ws = await workspace(text);
+        const result = await ws.deploy();
+        const next = await ws.read();
+        expect(next).toContain(list);
+        expect(count(next, "snowball-seed-scout\n")).toBe(1);
+        if (state) expect(result).toMatchObject({ heartbeat: { state, alsoSwitchedOn: also } });
+        else expect(next).toContain(ON);
+      }
+    }
+  });
+
+  it("replaces the scout's own entry whole when its text goes on at the start of a line", async () => {
+    const list = "- name: b\n  agent: claude\n  prompt: p\n  interval: 1h\n";
+    const ws = await workspace(
+      `tasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: "bash\nx.sh"\n  interval: 1h\n${list}`,
+    );
+    expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["b"] } });
+    const next = await ws.read();
+    expect(next).toContain(list);
+    expect(next).not.toContain('x.sh"');
+  });
+
+  it("goes below a task with a long text behind a key written with a question mark", async () => {
+    const list = '- ? prompt\n  : "one\ntwo"\n  name: b\n  agent: claude\n';
+    const ws = await workspace(`tasks:\n${list}`);
+    await ws.deploy();
+    expect(await ws.read()).toContain(list);
+  });
+
   it("does not take quotes in a text, or ones that never close, for a longer task", async () => {
     for (const [lines, below] of [
       ['prompt: |\n    "Dear team', 'prompt: 5"'],

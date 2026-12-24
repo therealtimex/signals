@@ -603,6 +603,13 @@ const LONG_VALUES = [
   "prompt: p\n  skills: [\nalpha, it's,\n]",
   "prompt: p\n  skills:\n    - 'alpha\nbeta'",
 ];
+/** A quote or bracket left open in the scout's entry, and a task in which it would close. */
+const UNCLOSED = [
+  ['model: "m', 'prompt: "\n    text"'],
+  ["model: 'm", "prompt: '\n    text'"],
+  ["skills: [a", "prompt: see b ]"],
+  ["owner: { pluginId: x", "prompt: see b }"],
+];
 const SETTING_LINES = [
   "every: 30m",
   "every: daily",
@@ -661,6 +668,12 @@ function generateTaskFiles(): Array<{ label: string; content: string }> {
   for (const model of ["m", "&m x"]) {
     const braces = `- { name: a, agent: claude, model: ${model}, # c\nprompt: "}", interval: 1h }\n`;
     lists.push([`braces, model ${model}`, braces], [`braces, model ${model}, scout below`, braces + OLD_SCOUT]);
+  }
+  for (const [open, closes] of UNCLOSED) {
+    const scout = `${OLD_SCOUT}  ${open}\n`;
+    const user = `- name: b\n  agent: claude\n  ${closes}\n  interval: 1h\n`;
+    const label = `scout with ${JSON.stringify(open)}`;
+    lists.push([label, scout + user], [`${label}, below`, user + scout], [`${label}, between`, user.replace("name: b", "name: a") + scout + user]);
   }
   const files = lists.flatMap(([label, list]) =>
     Object.entries(PLACES).map(([place, build]) => ({ label: `${place} | ${label}`, content: build(list) })),
@@ -724,7 +737,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         // Outside front matter a `#` line ends the list, and only above it RealTimeX finds the scout.
         const cut = /\ntasks:(?:\r?\n(?!## Notes).*)*\n#/.test(`\n${content.replace(/[\uFEFF\r]/g, "")}`);
         const inFrontMatter = /^\uFEFF?---\r?\n(?:heartbeat:\r?\n {2}enabled: true\r?\n)?tasks:/.test(content);
-        if (first && first !== is.defaultTask && (inFrontMatter || !cut || !readHeartbeatDocument(edit.content))) {
+        if (first && first !== SCOUT.name && first !== is.defaultTask && (inFrontMatter || !cut || !readHeartbeatDocument(edit.content))) {
           fail(`the default task was ${first} and is ${is.defaultTask}`);
         }
         if (["on", "switched_on"].includes(edit.state) !== runs) {
