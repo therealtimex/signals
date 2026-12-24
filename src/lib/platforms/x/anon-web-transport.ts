@@ -241,6 +241,12 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     }
   };
 
+  const closeBrowser = async () => {
+    const active = browser;
+    browser = null;
+    await active?.dispose().catch(() => undefined);
+  };
+
   const hydrate = async (requests: XAnonWebRequest[]) => {
     const outcomes = new Map<string, XAnonWebOutcome>();
     if (disposed) throw new Error("Anonymous X hydration session is disposed");
@@ -338,6 +344,8 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
       recordOutcome(fetched);
     }
 
+    // This session asks X nothing more, and another one may be waiting for the only browser.
+    if (breakerReason) await closeBrowser();
     return outcomes;
   };
 
@@ -346,9 +354,7 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     dispose: async () => {
       if (disposed) return;
       disposed = true;
-      const active = browser;
-      browser = null;
-      await active?.dispose().catch(() => undefined);
+      await closeBrowser();
     },
   };
 }

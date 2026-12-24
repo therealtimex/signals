@@ -289,15 +289,18 @@ describe("hydrateXProfilesViaAnonWeb", () => {
     expect(outcomes.get("568879807")).toEqual({ status: "skip", reason: "x_web_rate_limited" });
   });
 
-  it("carries a breaker reason across contact-major calls without more traffic", async () => {
-    const { browser, factory } = browserFactory({
+  it("carries a breaker reason across contact-major calls without more traffic, and gives the browser back at once", async () => {
+    const { browser, factory, dispose } = browserFactory({
       fetchProfile: async () => ({ status: "rate_limited", retryAfterSeconds: 90 }),
     });
     const session = createXAnonWebSession(deps(factory));
 
     const first = await session.hydrate([{ userId: "568879807", knownHandle: "tri_dao" }]);
+    expect(dispose).toHaveBeenCalledOnce();
     const second = await session.hydrate([{ userId: "2", knownHandle: "person2" }]);
     await session.dispose();
+    expect(factory).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
 
     expect(first.get("568879807")).toMatchObject({
       status: "skip",

@@ -794,13 +794,21 @@ export async function hydrateXProfiles(
       scope.resources.set(resourceKey, session);
       scope.deferCleanup(() => session?.dispose());
     }
-    return hydrateXProfilesBatch(
+    const report = await hydrateXProfilesBatch(
       contactIds,
       { ...ctx, runScope: undefined },
       lookup,
       (requests) => session!.hydrate(requests),
       handleLookup,
     );
+    // There is only one such browser. A lookup for another run waits for it, so give it back before
+    // the pictures and personas that are left, not at the end of the batch.
+    const later = scope.contactIds.slice(scope.contactIds.indexOf(contactIds.at(-1)!) + 1);
+    if (!later.some(needsXProfileLookup)) {
+      scope.resources.delete(resourceKey);
+      await session.dispose();
+    }
+    return report;
   }
 
   return hydrateXProfilesBatch(

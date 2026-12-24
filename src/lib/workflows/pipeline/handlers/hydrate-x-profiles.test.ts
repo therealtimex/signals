@@ -484,18 +484,20 @@ describe("hydrateXProfiles", () => {
     expect(loadContactAvatarUploadAssetId(disconnected.contact.id)).toBeTruthy();
   });
 
-  it("reuses and disposes one anonymous web session across contact-major calls", async () => {
+  it("reuses one anonymous web session across contact-major calls, and gives it back after the last lookup", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     const contacts = [seedArchiveContact("201"), seedArchiveContact("202")];
     for (const { identity } of contacts) {
       updateIdentity(identity.id, { platformHandle: `@person${identity.platformUserId}` });
     }
-    const contactIds = contacts.map(({ contact }) => contact.id);
+    // The third one has no X account, so nobody needs the browser any more by then.
+    const contactIds = [...contacts.map(({ contact }) => contact.id), createContact({ name: "Colleague" }).id];
     const profiles = new Map(contacts.map(({ identity }) => [
       `person${identity.platformUserId}`,
       xProfileHtml(identity.platformUserId, `person${identity.platformUserId}`),
     ]));
     const fetched: string[] = [];
+    const dispose = vi.fn(async () => undefined);
     const anonBrowser: XAnonBrowser = {
       resolve: async () => ({ status: "unavailable", message: "handles are already known" }),
       fetchProfile: async (handle) => {
@@ -506,7 +508,7 @@ describe("hydrateXProfiles", () => {
           : { status: "ok", html: "", finalUrl: `https://x.com/${handle}`, httpStatus: 404 };
       },
       capturePage: async () => ({ status: "unavailable", message: "never resolved" }),
-      dispose: async () => undefined,
+      dispose,
     };
     const runScope = {
       contactIds,
@@ -520,6 +522,7 @@ describe("hydrateXProfiles", () => {
     const first = await hydrateXProfiles(
       [contactIds[0]!], scopedCtx, undefined, undefined, undefined, anonSession);
     const session = [...runScope.resources.values()][0] as XAnonWebSession;
+    expect(dispose).not.toHaveBeenCalled();
     const second = await hydrateXProfiles(
       [contactIds[1]!], scopedCtx, undefined, undefined, undefined, anonSession);
 
@@ -527,14 +530,15 @@ describe("hydrateXProfiles", () => {
     expect(second.outcomes[0]).toMatchObject({ status: "updated" });
     expect(anonSession).toHaveBeenCalledOnce();
     expect(fetched).toEqual(["person201", "person202"]);
-    expect(runScope.resources.size).toBe(1);
-    expect([...runScope.resources.values()][0]).toBe(session);
-    expect(runScope.deferCleanup).toHaveBeenCalledOnce();
-
-    const cleanup = runScope.deferCleanup.mock.calls[0]![0] as () => Promise<void>;
-    await cleanup();
+    expect(dispose).toHaveBeenCalledOnce();
     await expect(session.hydrate([{ userId: "203", knownHandle: "person203" }]))
       .rejects.toThrow("Anonymous X hydration session is disposed");
+
+    // The end of the run, which also gives it back when the run breaks off before that.
+    expect(runScope.deferCleanup).toHaveBeenCalledOnce();
+    const cleanup = runScope.deferCleanup.mock.calls[0]![0] as () => Promise<void>;
+    await cleanup();
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it("prefers the official API when credentials exist and allows the web fallback to be disabled", async () => {

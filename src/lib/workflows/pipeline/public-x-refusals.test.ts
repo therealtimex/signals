@@ -4,7 +4,7 @@
  * behaves as Chromium does: a refusal without a text makes the load fail, and nothing can be read then.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 
 const playwright = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ chromium: playwright }));
@@ -213,7 +213,7 @@ describe("public X pages, read one by one (#183)", () => {
 
 describe("one press over 200 contacts from an archive (#183)", () => {
   let templateId = "";
-  let onPersona: (contactId: string) => void;
+  let onPersona: (contactId: string) => void | Promise<void>;
   const press = () => timed(runPipelineTemplate({
     templateId, env: {}, waitForCompletion: true,
     input: { batchSize: 50, filters: { platform: "x", maxEnrichmentScore: 40 }, scheduleDrain: true, maxContacts: 200 },
@@ -227,7 +227,10 @@ describe("one press over 200 contacts from an archive (#183)", () => {
     onPersona = () => undefined;
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
     vi.spyOn(PIPELINE_STEP_HANDLERS, "generate_persona").mockImplementation(async (ids, ctx) => {
-      ids.forEach((id) => { onPersona(id); seedSharedPersona(id); });
+      for (const id of ids) {
+        await onPersona(id);
+        seedSharedPersona(id);
+      }
       return { stepId: ctx.stepId, aborted: false, outcomes: ids.map((contactId) => ({ contactId, status: "generated" })) };
     });
     templateId = createTemplate({
@@ -259,6 +262,28 @@ describe("one press over 200 contacts from an archive (#183)", () => {
 
     await press();
     expect(pages).toHaveLength(1);
+  }, 60_000);
+
+  it("lets a lookup for a named contact go before the personas of a batch that has no more lookups", async () => {
+    const [first, named, ...rest] = db.select().from(contacts).orderBy(contacts.updatedAt).all().map(({ id }) => id);
+    db.delete(contacts).where(inArray(contacts.id, rest)).run();
+    // Not due in the press itself: only X does not know this one yet.
+    setContactOrdering(named, 90, 2000);
+    seedSharedPersona(named);
+    const order: string[] = [];
+    let enrich: Promise<unknown> | undefined;
+    onPersona = async (contactId) => {
+      if (contactId !== first || enrich) return;
+      enrich = runPipelineTemplate({ templateId, env: {}, waitForCompletion: true, input: { contactIds: [named] } });
+      await vi.waitFor(() => expect(pages).toHaveLength(2), { timeout: 60_000 });
+      order.push("persona");
+    };
+
+    await press();
+    await timed(enrich!);
+
+    expect(pages).toEqual(["https://x.com/i/user/9000000", "https://x.com/i/user/9000001"]);
+    expect(order).toEqual(["persona"]);
   }, 60_000);
 
   it("reads no further page after a login wall for the second account of a contact whose first one was found", async () => {
