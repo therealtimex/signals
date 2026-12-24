@@ -42,7 +42,7 @@ export function mapGooglePersonToContact(
   const firstName = primaryName?.givenName ?? "";
   const lastName = primaryName?.familyName ?? "";
   const shown = given(primaryName?.displayName);
-  const name = fullNameOf({ name: shown, firstName: firstName.trim(), lastName: lastName.trim() }) || shown;
+  const name = fullNameOf({ name: shown, firstName: firstName.trim(), lastName: lastName.trim() }) || shown || `${firstName} ${lastName}`.trim();
 
   return {
     name: name || "Unknown",

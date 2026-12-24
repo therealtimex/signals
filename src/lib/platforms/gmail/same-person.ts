@@ -148,13 +148,13 @@ export function isRealName(name: string | null | undefined): boolean {
   return /[\p{L}\p{N}]/u.test(text) && text !== "Unknown" && !/^\S+@\S+$/.test(text);
 }
 
-/** The full name of a card: the shown one, or its first and last name when it shows none, such as only its address. */
+/** The full name of a card or a contact: the shown one, or its first and last name when it shows none, such as only its address. Empty when none of them is a name. */
 export const fullNameOf = ({ name, firstName, lastName }: PersonName): string =>
-  isRealName(name) ? name! : [firstName, lastName].filter(Boolean).join(" ");
+  isRealName(name) ? name! : [firstName, lastName].filter(isRealName).join(" ");
 
 /** Whether a card has any name, shown or in its fields. */
 export function hasRealName(card: PersonName): boolean {
-  return isRealName(card.name) || isRealName([card.firstName, card.lastName].filter(Boolean).join(" "));
+  return isRealName(fullNameOf(card));
 }
 
 /** The first and the last name Signals makes of a full name, split at its first space. */
@@ -375,7 +375,9 @@ function isSameWithInitials(left: string[], mine: Given, right: string[], theirs
  * given names do, also when one is the other person's middle name or a short form such as Bob for
  * Robert. With a Vietnamese family name the last word of the first name counts: Anh isn't Anh Thu. When in doubt the names don't fit: an extra contact can be merged, an overwritten one is gone.
  */
-export function namesFit({ name, firstName, lastName }: PersonName, contact: PersonName): boolean {
+export function namesFit({ name, firstName, lastName }: PersonName, stored: PersonName): boolean {
+  // A contact that is called like its address can still have a first and a last name.
+  const contact = { ...stored, name: fullNameOf(stored) };
   // "Hill, Bob" that was split at its space has the first name "Hill,": then only the full name counts.
   const isWrongSplit = !!name?.includes(",") && isSplitAtFirstSpace({ name, firstName, lastName });
   const card = isWrongSplit ? { name } : { name, firstName, lastName };
@@ -434,7 +436,7 @@ const inAnyOrder = (words: string[]) => [...words].sort().join(" ");
  * - "letters": "NGUYEN DUC" is "Nguyễn Đức" too.
  */
 export function isSameName(card: PersonName, contact: PersonName, how: "as written" | "accents count" | "letters"): boolean {
-  const known = readName(contact.name);
+  const known = readName(fullNameOf(contact));
   const key = (words: string[]) => inAnyOrder(how === "letters" ? words.map(foldLatinLetters) : words);
   // "J. Hill" with the first name Jane has two names, the shown one and Jane Hill.
   const shown = readName(card.name);

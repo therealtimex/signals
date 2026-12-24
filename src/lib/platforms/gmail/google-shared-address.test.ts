@@ -411,6 +411,61 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     }
   });
 
+  describe("a contact that is called like its address, but has a first and a last name", () => {
+    const alice = () => createContact({ name: HOME, firstName: "Alice", lastName: "Hill", email: HOME, company: "Acme" }).id;
+
+    it("isn't anybody: somebody else's card leaves it alone", async () => {
+      const id = alice();
+      const before = contactState(id);
+      for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+        expect(await bring(BOB)).toMatchObject({ ...result, skipped: 0, errors: [] });
+        expect(contactState(id)).toEqual(before);
+        expect(namesAndCompanies()).toEqual(["Bob Hill, Newco", `${HOME}, Acme`]);
+      }
+    });
+
+    it.each([
+      ["Alice Hill", ALICE],
+      ["Alice Ann Hill", { ...ALICE, shown: "Alice Ann Hill" }],
+      ["Alice Hill", { ...ALICE, shown: HOME }],
+      ["Alice Hill", { ...ALICE, shown: "Alice", family: undefined }],
+    ])("gets the name %s from its own card %j", async (name, own) => {
+      const id = alice();
+      for (let round = 1; round <= 2; round++) {
+        expect(await bring(own)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+        expect(contactState(id)).toMatchObject({ name, firstName: "Alice", lastName: "Hill", company: "Newco" });
+      }
+    });
+
+    it("is still known by that name after it was merged into another one", async () => {
+      const augusta = contact("Augusta King", "Globex");
+      mergeContacts({ primaryContactId: augusta, secondaryContactIds: [alice()] });
+      expect(await bring({ ...ALICE, shown: undefined })).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(count()).toBe(1);
+    });
+  });
+
+  it.each([
+    ["three words", { name: HOME }, { shown: HOME, given: "Mary Ann", family: "Lee" }, { name: "Mary Ann Lee", firstName: "Mary Ann", lastName: "Lee" }],
+    ["a family name in front", { name: HOME }, { shown: HOME, given: "Văn Đức", family: "Nguyễn" }, { firstName: "Văn Đức", lastName: "Nguyễn" }],
+    ["only a first name", { name: "Unknown" }, { shown: "Unknown", given: "Bob" }, { name: "Bob" }],
+    ["an address as the last name", { name: HOME }, { shown: HOME, family: HOME }, { name: HOME }],
+    ["Unknown as the last name", { name: "Unknown" }, { shown: "Unknown", family: "Unknown" }, { name: "Unknown" }],
+    ["an address as the first name", { name: HOME, lastName: "Hill" }, { shown: "Bob Hill", given: "Bob", family: "Hill" }, { name: "Bob Hill" }],
+  ])("a contact without a name and its own card with %s stay one contact", async (_what, stored, fields, names) => {
+    const { id } = createContact({ ...stored, email: HOME });
+    for (let round = 1; round <= 3; round++) {
+      expect(await bring({ ...fields, emails: [HOME], id: "own" })).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(getContactById(id)).toMatchObject(names);
+      expect(count()).toBe(1);
+    }
+  });
+
+  it("a card with nothing but its address is called like it, also when the address stands in a name field", async () => {
+    await bring({ given: HOME, emails: [HOME], id: "own" });
+    expect(listContacts({}).data).toMatchObject([{ name: HOME, email: HOME }]);
+  });
+
   it("a name with quotation marks arrives as it is", async () => {
     await bring({ shown: 'Bob "Bo" Hill', given: 'Bob "Bo"', family: "Hill", emails: [HOME], id: "bob" });
     expect(listContacts({}).data).toMatchObject([{ name: 'Bob "Bo" Hill', firstName: 'Bob "Bo"', lastName: "Hill", email: HOME }]);

@@ -85,18 +85,20 @@ function rememberedByAddress(id: string): ContactIdentity[] {
 /** The names of all contacts that were merged into another one, by the contact that is left. */
 function namesByMerge(): Map<string, string[]> {
   const into = sql<string | null>`CASE WHEN json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
-  const merged = db.select({ id: contacts.id, name: contacts.name, into }).from(contacts).where(sql`${into} IS NOT NULL`).all();
+  const { id, name, firstName, lastName } = contacts;
+  const merged = db.select({ id, name, firstName, lastName, into }).from(contacts).where(sql`${into} IS NOT NULL`).all();
   const next = new Map(merged.map((contact) => [contact.id, contact.into!]));
   const names = new Map<string, string[]>();
-  for (const { id, name } of merged) {
-    if (!isRealName(name)) continue;
+  for (const contact of merged) {
+    const fullName = fullNameOf(contact);
+    if (!isRealName(fullName)) continue;
     const passed = new Set<string>();
-    let left = id;
+    let left = contact.id;
     while (next.has(left) && !passed.has(left)) {
       passed.add(left);
       left = next.get(left)!;
     }
-    names.set(left, [...(names.get(left) ?? []), name]);
+    names.set(left, [...(names.get(left) ?? []), fullName]);
   }
   return names;
 }
