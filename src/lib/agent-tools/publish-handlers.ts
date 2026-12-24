@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   getContentItem,
   getContentPostByPlatformId,
+  PublishedPostRefusedError,
   recordPublishedPost,
 } from "@/lib/db/queries/content";
 import { db } from "@/lib/db/client";
@@ -40,6 +41,7 @@ import {
 } from "@/lib/rtx/resource-teardown";
 import { postPublishCompletionThreadMessage } from "@/lib/rtx/publish-completion-thread";
 import { checkPublishedPost, PostCheckError } from "@/lib/publish/check-published-post";
+import { whyNotPublishedByJob } from "@/lib/publish/imported-copy";
 import { AgentToolError } from "@/lib/agent-tools/types";
 
 export const getPublishJobSchema = z.object({
@@ -314,7 +316,7 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
 
   const now = Math.floor(Date.now() / 1000);
   let targets: PublishJobTarget[];
-  let recordPost: (() => boolean) | undefined;
+  let recordPost: (() => void) | undefined;
 
   if (normalized.success) {
     if (!normalized.handle?.trim() || !normalized.platformPostId?.trim()) {
@@ -322,69 +324,72 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     }
 
     if (!recordOnly) {
-      let actingTarget = resolveTargetById(
-        normalized.targetId ?? existingTarget.targetId ?? ""
-      );
-      if (!actingTarget) actingTarget = resolveDefaultTarget(normalized.platform);
-      if (!actingTarget) {
-        const account = ensureSessionPlatformAccount(
-          normalized.platform as PublishPlatformTarget,
-          normalized.handle
-        );
-        const connection = ensureBrowserConnection({
-          sessionName: existingTarget.sessionName ?? RTX_PUBLISH_SESSION_NAME,
-          kind: "shared",
-          source: "complete-publish-fallback",
-        });
-        const identity = normalizePlatformTargetIdentity(
-          normalized.platform,
-          normalized.handle
-        );
-        actingTarget = registerPlatformTarget({
-          connectionId: connection.id,
-          platform: normalized.platform,
-          kind: defaultTargetKind(normalized.platform),
-          externalId: identity.externalId,
-          name: normalized.handle,
-          handle: identity.handle,
-          platformAccountId: account.id,
-          capabilities: defaultTargetCapabilities(normalized.platform),
-          source: "complete-publish-fallback",
-        });
-      }
-      const account =
-        (actingTarget.platformAccountId
-          ? getPlatformAccountById(actingTarget.platformAccountId)
-          : undefined) ??
-        ensureSessionPlatformAccount(
-          normalized.platform as PublishPlatformTarget,
-          normalized.handle
-        );
-
-      const { platform, platformPostId } = normalized;
-      const targetId = actingTarget.id;
+      const { platform, platformPostId, handle } = normalized;
       recordPost = () => {
+        let actingTarget = resolveTargetById(
+          normalized.targetId ?? existingTarget.targetId ?? ""
+        );
+        if (!actingTarget) actingTarget = resolveDefaultTarget(normalized.platform);
+        if (!actingTarget) {
+          const account = ensureSessionPlatformAccount(
+            normalized.platform as PublishPlatformTarget,
+            handle
+          );
+          const connection = ensureBrowserConnection({
+            sessionName: existingTarget.sessionName ?? RTX_PUBLISH_SESSION_NAME,
+            kind: "shared",
+            source: "complete-publish-fallback",
+          });
+          const identity = normalizePlatformTargetIdentity(
+            normalized.platform,
+            handle
+          );
+          actingTarget = registerPlatformTarget({
+            connectionId: connection.id,
+            platform: normalized.platform,
+            kind: defaultTargetKind(normalized.platform),
+            externalId: identity.externalId,
+            name: handle,
+            handle: identity.handle,
+            platformAccountId: account.id,
+            capabilities: defaultTargetCapabilities(normalized.platform),
+            source: "complete-publish-fallback",
+          });
+        }
+        const account =
+          (actingTarget.platformAccountId
+            ? getPlatformAccountById(actingTarget.platformAccountId)
+            : undefined) ??
+          ensureSessionPlatformAccount(
+            normalized.platform as PublishPlatformTarget,
+            handle
+          );
+        const { id: targetId, handle: targetHandle } = actingTarget;
+
         // A repost reports the post it repeats, which can already be here under its own item.
         const repeatsKnownPost =
           normalizePublishJobKind(job.payloadParsed.kind) === "repost" &&
           !!getContentPostByPlatformId(platformPostId, account.id);
-        if (
-          !repeatsKnownPost &&
-          !recordPublishedPost({
-            contentItemId: job.contentItemId,
-            platformAccountId: account.id,
-            targetId,
-            platformPostId,
-            platformUrl:
-              normalized.platformUrl?.trim() || buildPlatformPostUrl(platform, platformPostId) || null,
-            publishedAt: now,
-            status: "published",
-          })
-        ) {
-          return false;
+        if (!repeatsKnownPost) {
+          recordPublishedPost(
+            {
+              contentItemId: job.contentItemId,
+              platformAccountId: account.id,
+              targetId,
+              platformPostId,
+              platformUrl:
+                normalized.platformUrl?.trim() || buildPlatformPostUrl(platform, platformPostId) || null,
+              publishedAt: now,
+              status: "published",
+            },
+            (post, item) =>
+              whyNotPublishedByJob(
+                post, item, { createdAt: job.createdAt, payload: job.payloadParsed }, account,
+                [handle, targetHandle, existingTarget.expectedHandle]
+              )
+          );
         }
         publishVariantForContentItem(job.contentItemId, { platform, publishedAt: now, targetId });
-        return true;
       };
     }
 
@@ -419,18 +424,21 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
   }
 
   // The post, its variant and the job change together, so a callback can always be repeated.
-  const saved = db.transaction(() =>
-    recordPost && !recordPost()
-      ? { conflict: true as const }
-      : { conflict: false as const, job: persistJobTargets(job.id, targets, recordOnly) }
-  );
-  if (saved.conflict) {
+  let updated: ReturnType<typeof persistJobTargets>;
+  try {
+    updated = db.transaction(() => {
+      recordPost?.();
+      return persistJobTargets(job.id, targets, recordOnly);
+    });
+  } catch (error) {
+    if (!(error instanceof PublishedPostRefusedError)) throw error;
     return {
-      error: `Post ${normalized.platformPostId} already belongs to another content item. Check the reported post ID.`,
+      error:
+        `Post ${normalized.platformPostId} can't be recorded for this publish job. ${error.message} ` +
+        "Nothing was changed. Check the reported post ID.",
       ...(leaseStale ? { leaseStale: true } : {}),
     };
   }
-  const updated = saved.job;
 
   let resourceTeardownNote = "";
   let terminalSessionTeardown:

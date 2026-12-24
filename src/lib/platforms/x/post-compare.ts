@@ -259,6 +259,20 @@ function compareLinks(links: PostLink[], sent: SentPost): CheckFinding {
     : { state: "right", detail: "X has the links that were sent. Signals didn't open them." };
 }
 
+/**
+ * Whether a post has the text that was sent. In a list of posts X cuts a long one short: then the
+ * part X did send has to be the beginning of the sent text.
+ */
+export function hasSentText(tweet: XTweet, original: SentPost): boolean {
+  const sent = { ...original, text: evenLines(original.text).trim() };
+  const post = readPostText(tweet, sent);
+  const more = post.links.find((link) => statusIdInUrl(link.expanded_url) === tweet.id);
+  if (!more) return comparePost(tweet, [], original).text.state === "right";
+  const raw = post.raw.slice(0, post.raw.lastIndexOf(more.url)).replace(/[\s…]+$/, "");
+  const beginning = writeOutLinks({ ...post, raw }, sent.text, decodeHtml);
+  return beginning !== "" && sent.text.startsWith(beginning);
+}
+
 /** Compare a post as X returned it with what Signals sent. */
 export function comparePost(tweet: XTweet, media: XMedia[], original: SentPost | null): PostComparison {
   const sent = original && { ...original, text: evenLines(original.text).trim() };

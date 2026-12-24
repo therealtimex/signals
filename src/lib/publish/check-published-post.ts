@@ -31,6 +31,7 @@ import {
   type SentPost,
 } from "@/lib/platforms/x/post-compare";
 import { normalizePublishJobKind } from "@/lib/publish/payload";
+import type { PublishJobPayload } from "@/lib/publish/types";
 
 /** The numbers a check reports, by the name X's own page uses, and X's counter for each. */
 const NUMBERS = {
@@ -88,8 +89,20 @@ export class PostCheckError extends Error {
 
 const now = () => Math.floor(Date.now() / 1000);
 
-const plainHandle = (handle: string | null | undefined) =>
+export const plainHandle = (handle: string | null | undefined) =>
   handle?.trim().replace(/^@/, "").toLowerCase() || null;
+
+/** What a publish job told the publisher to send. */
+export function sentByJob(payload: PublishJobPayload): SentPost {
+  return {
+    text: payload.text,
+    mediaTypes: payload.mediaAssetIds.map((id) => getMediaAsset(id)?.mimeType ?? null),
+    quotedPostId:
+      normalizePublishJobKind(payload.kind) === "quote"
+        ? payload.sourcePostId ?? /\/status\/(\d+)/.exec(payload.sourcePostUrl ?? "")?.[1]
+        : null,
+  };
+}
 
 /**
  * The X posts Signals published for a content item. A repost isn't one: the post it reports is
@@ -123,17 +136,7 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
           post,
           platformPostId,
           handle: plainHandle(reported?.target.handle) ?? plainHandle(target?.handle),
-          sent: reported
-            ? {
-                text: reported.payload.text,
-                mediaTypes: reported.payload.mediaAssetIds.map((id) => getMediaAsset(id)?.mimeType ?? null),
-                quotedPostId:
-                  kind === "quote"
-                    ? reported.payload.sourcePostId ??
-                      /\/status\/(\d+)/.exec(reported.payload.sourcePostUrl ?? "")?.[1]
-                    : null,
-              }
-            : null,
+          sent: reported ? sentByJob(reported.payload) : null,
           isThread: !!reported?.payload.threadTexts?.length,
         },
       ];

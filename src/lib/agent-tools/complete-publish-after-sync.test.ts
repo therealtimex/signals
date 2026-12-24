@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCompletePublish } from "@/lib/agent-tools/publish-handlers";
 import { encrypt } from "@/lib/auth/crypto";
@@ -9,6 +10,7 @@ import {
   getContentItem,
   getContentItemDetail,
 } from "@/lib/db/queries/content";
+import { upsertLaunch } from "@/lib/db/queries/launches";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createMediaAsset, getMediaForContentItem, linkMediaToContent } from "@/lib/db/queries/media";
 import { createPublishJob, getPublishJobById } from "@/lib/db/queries/publish-jobs";
@@ -18,33 +20,43 @@ import {
   contentPosts,
   engagementMetrics,
   graphEdges,
+  launches,
   platformAccounts,
+  platformTargets,
+  variants,
 } from "@/lib/db/schema";
-import { syncTweetsFromX } from "@/lib/platforms/sync-content";
+import { syncMentionsFromX, syncTweetsFromX } from "@/lib/platforms/sync-content";
 import type { PublishJobKind } from "@/lib/publish/types";
 import { resetCoreTables } from "@/test/db";
 
 const ACCOUNT = "x-account";
 const POST_ID = "1900000000000000001";
-const POSTED_AT = "2026-01-10T12:00:00Z";
+const now = Math.floor(Date.now() / 1000);
 const text = "We shipped the new importer today";
+const at = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 /** Runs the ordinary X sync on a timeline that holds exactly the published post. */
-async function syncPublishedPost(likes = 4, mentions: string[] = []) {
+async function syncPublishedPost(
+  likes = 4,
+  mentions: string[] = [],
+  post: Record<string, unknown> = {},
+  sync: typeof syncTweetsFromX = syncTweetsFromX
+) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     Response.json(url.includes("/users/me?")
       ? { data: { id: "100", username: "brand", name: "Brand" } }
       : {
           data: [{
-            id: POST_ID, text, created_at: POSTED_AT, author_id: "100",
+            id: POST_ID, text, created_at: at(now), author_id: "100",
             public_metrics: { like_count: likes, reply_count: 2, retweet_count: 1, quote_count: 0 },
             entities: { mentions: mentions.map((id) => ({ id })) },
+            ...post,
           }],
         })));
-  return syncTweetsFromX(ACCOUNT, { maxPages: 1 });
+  return sync(ACCOUNT, { maxPages: 1 });
 }
 
-function draftWithJob(opts: { kind?: PublishJobKind } = {}) {
+function draftWithJob(opts: { kind?: PublishJobKind; text?: string } = {}) {
   const item = createContentItem({
     body: text, title: "Importer launch", contentType: "post", platformTarget: "x",
     status: "draft", origin: "authored", direction: "outbound", platformAccountId: null,
@@ -52,7 +64,7 @@ function draftWithJob(opts: { kind?: PublishJobKind } = {}) {
   const job = createPublishJob({
     contentItemId: item.id,
     payload: {
-      kind: opts.kind, text, mediaAssetIds: [], platforms: ["x"], composedAt: 1,
+      kind: opts.kind, text: opts.text ?? text, mediaAssetIds: [], platforms: ["x"], composedAt: 1,
       ...(opts.kind === "repost" ? { sourcePostId: POST_ID } : {}),
     },
     platforms: ["x"],
@@ -60,8 +72,8 @@ function draftWithJob(opts: { kind?: PublishJobKind } = {}) {
   return { item, job };
 }
 
-const report = (jobId: string) => handleCompletePublish({
-  jobId, platform: "x", success: true, handle: "@brand", platformPostId: POST_ID,
+const report = (jobId: string, handle = "@brand") => handleCompletePublish({
+  jobId, platform: "x", success: true, handle, platformPostId: POST_ID,
   platformUrl: `https://x.com/brand/status/${POST_ID}`,
 });
 const items = () => db.select().from(contentItems).all();
@@ -95,7 +107,7 @@ describe("complete_publish after a sync already imported the post", () => {
     expect(posts()).toEqual([expect.objectContaining({
       contentItemId: item.id, platformAccountId: ACCOUNT, platformPostId: POST_ID,
       platformUrl: `https://x.com/brand/status/${POST_ID}`, status: "published",
-      targetId: expect.any(String), publishedAt: Date.parse(POSTED_AT) / 1000,
+      targetId: expect.any(String), publishedAt: now,
     })]);
     expect(getContentItem(item.id)).toMatchObject({ status: "published", title: "Importer launch" });
     expect(getMediaForContentItem(item.id).map((row) => row.id)).toEqual([asset.id]);
@@ -148,6 +160,123 @@ describe("complete_publish after a sync already imported the post", () => {
     expect(db.select().from(contentActivities).get()).toMatchObject({ contentItemId: item.id });
     expect(db.select().from(graphEdges).all()).toEqual([expect.objectContaining({ dstId: item.id })]);
     expect(getContentItem("answer")?.parentItemId).toBe(item.id);
+  });
+
+  it.each([
+    ["a link and a picture", "Read https://example.com/a?b=1.", {
+      text: "Read https://t.co/1. https://t.co/2",
+      entities: { urls: [
+        { url: "https://t.co/1", expanded_url: "https://example.com/a?b=1" },
+        { url: "https://t.co/2", expanded_url: `https://x.com/brand/status/${POST_ID}/photo/1` },
+      ] },
+    }],
+    ["a long text that X cuts short in a timeline", "Our news & more. ".repeat(40), {
+      text: `${"Our news &amp; more. ".repeat(12)}Our… https://t.co/3`,
+      entities: { urls: [{ url: "https://t.co/3", expanded_url: `https://twitter.com/i/web/status/${POST_ID}` }] },
+    }],
+    ["a clock that differs a little", text, { created_at: at(now - 120) }],
+  ])("joins the copy of a post with %s", async (_name, sent, post) => {
+    const { item, job } = draftWithJob({ text: sent });
+    await syncPublishedPost(4, [], post);
+
+    expect(await report(job.id)).toMatchObject({ status: "completed" });
+    expect(items().map((row) => row.id)).toEqual([item.id]);
+  });
+
+  it("moves writing that draws on the imported copy", async () => {
+    const { item, job } = draftWithJob();
+    await syncPublishedPost(4);
+    const imported = items().find((row) => row.id !== item.id)!;
+    const source = {
+      id: "src_launch1", kind: "content_item", contentItemId: imported.id,
+      sensitivity: { level: "public", reason: "public_default" },
+    };
+    const launch = upsertLaunch({
+      name: "Follow-up", metadata: { writing: { schemaVersion: 1, sources: [source] } },
+    });
+    db.insert(variants).values({
+      id: "variant", launchId: launch.id,
+      metadata: JSON.stringify({ writing: { lineage: { adaptedFromContentItemId: imported.id, sourceIds: [] } } }),
+    }).run();
+
+    expect(await report(job.id)).toMatchObject({ status: "completed" });
+
+    expect(JSON.stringify([db.select().from(launches).all(), db.select().from(variants).all()])).not.toContain(imported.id);
+    expect(JSON.parse(db.select().from(variants).get()!.metadata!).writing.lineage.adaptedFromContentItemId).toBe(item.id);
+    // Saving the launch reads its sources again and fails when one is gone.
+    expect(() => upsertLaunch({
+      id: launch.id, name: launch.name, metadata: { writing: { runs: [] } },
+    })).not.toThrow();
+  });
+
+  describe("refuses to join a post that isn't the job's, and changes nothing", () => {
+    const everything = () => ({
+      items: items(), posts: posts(), metrics: db.select().from(engagementMetrics).all(),
+      targets: db.select().from(platformTargets).all(),
+    });
+
+    async function refused(jobId: string, reason: string, handle?: string) {
+      const before = everything();
+      expect(before.items).toHaveLength(2);
+      expect(await report(jobId, handle)).toEqual({ error: expect.stringContaining(reason) });
+      expect(everything()).toEqual(before);
+      expect(getPublishJobById(jobId)).toMatchObject({ status: "queued", targetsParsed: [{ status: "pending" }] });
+    }
+
+    it("a mention by someone else", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost(4, [], { author_id: "200" }, syncMentionsFromX);
+      await refused(job.id, "own posts");
+    });
+
+    it("a post without a known origin", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost();
+      db.update(contentItems).set({ origin: null }).where(eq(contentItems.status, "imported")).run();
+      await refused(job.id, "own posts");
+    });
+
+    it("an older post with the same text", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost(4, [], { created_at: at(now - 3600) });
+      await refused(job.id, "published before this publish job was created");
+    });
+
+    it("a post without a date", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost(4, [], { created_at: undefined });
+      await refused(job.id, "doesn't know when it was published");
+    });
+
+    it("a post of another account than the one that published", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost();
+      await refused(job.id, "It is a post of @brand, and this job publishes as @second.", "@second");
+    });
+
+    it("a post with another text", async () => {
+      const { job } = draftWithJob();
+      await syncPublishedPost(4, [], { text: "Something else we wrote today" });
+      await refused(job.id, "text isn't the text");
+    });
+
+    it("a post with another link", async () => {
+      const { job } = draftWithJob({ text: "Read https://example.com/a" });
+      await syncPublishedPost(4, [], {
+        text: "Read https://t.co/1",
+        entities: { urls: [{ url: "https://t.co/1", expanded_url: "https://example.com/b" }] },
+      });
+      await refused(job.id, "text isn't the text");
+    });
+
+    it("a long post with another beginning", async () => {
+      const { job } = draftWithJob({ text: "Our news and more. ".repeat(40) });
+      await syncPublishedPost(4, [], {
+        text: `${"Your news and more. ".repeat(12)}Your… https://t.co/3`,
+        entities: { urls: [{ url: "https://t.co/3", expanded_url: `https://x.com/i/web/status/${POST_ID}` }] },
+      });
+      await refused(job.id, "text isn't the text");
+    });
   });
 
   it("finishes a callback that stopped after the post was saved", async () => {

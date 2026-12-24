@@ -14,7 +14,7 @@ import {
   simulationCalibrations,
 } from "@/lib/db/schema";
 import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
-import { variants, graphEdges } from "@/lib/db/schema";
+import { launches, variants, graphEdges } from "@/lib/db/schema";
 import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
@@ -24,6 +24,9 @@ import { readVariantWritingProjection } from "@/lib/writing/variant-writing-proj
 export class ContentItemLinkedError extends Error {
   readonly code = "content_item_linked";
 }
+
+/** A reported post that can't be recorded for its content item. The message says why. */
+export class PublishedPostRefusedError extends Error {}
 
 export type ContentItemMediaDetail = {
   id: string;
@@ -334,16 +337,22 @@ export function createContentPost(
 /**
  * Record that a content item is live as this post. A sync can import the post before the publisher
  * reports it: that post, with its numbers, then moves to the item, and the imported copy goes away.
- * Returns undefined, and changes nothing, when another content item owns the post.
+ * That can't be undone, so `whyNotCopy` has to find no reason against it. Throws
+ * PublishedPostRefusedError, and changes nothing, when the post can't be the item's.
  */
 export function recordPublishedPost(
-  data: Omit<NewContentPost, "id" | "platformPostId"> & { platformPostId: string }
-): ContentPost | undefined {
+  data: Omit<NewContentPost, "id" | "platformPostId"> & { platformPostId: string },
+  whyNotCopy: (post: ContentPost, item: ContentItem) => string | null
+): ContentPost {
   return db.transaction(() => {
     const known = getContentPostByPlatformId(data.platformPostId, data.platformAccountId);
     if (!known) return createContentPost(data);
     if (known.contentItemId !== data.contentItemId) {
-      if (!isImportedCopy(known)) return undefined;
+      const copy = importedItemOf(known);
+      const reason = copy
+        ? whyNotCopy(known, copy)
+        : "It already belongs to another content item that was drafted or published in Signals.";
+      if (reason) throw new PublishedPostRefusedError(reason);
       absorbImportedItem(known.contentItemId, data.contentItemId);
     }
     return db
@@ -355,16 +364,16 @@ export function recordPublishedPost(
   });
 }
 
-/** An item that exists only because a sync read this post: nobody drafted or published it here. */
-function isImportedCopy(post: ContentPost): boolean {
+/** The post's item, if it exists only because an import read it: nobody drafted or published it here. */
+function importedItemOf(post: ContentPost): ContentItem | undefined {
   const itemId = post.contentItemId;
   const item = db.select().from(contentItems).where(eq(contentItems.id, itemId)).get();
-  return (
+  const isCopy =
     post.status === "imported" &&
     item?.status === "imported" &&
     !db.select().from(publishJobs).where(eq(publishJobs.contentItemId, itemId)).get() &&
-    !db.select().from(variants).where(eq(variants.contentItemId, itemId)).get()
-  );
+    !db.select().from(variants).where(eq(variants.contentItemId, itemId)).get();
+  return isCopy ? item : undefined;
 }
 
 /** Move everything linked to an imported item to the item it is a copy of, then delete the copy. */
@@ -382,6 +391,15 @@ function absorbImportedItem(importedId: string, itemId: string): void {
     db.update(contentItems)
       .set({ contactId: imported.contactId })
       .where(and(eq(contentItems.id, itemId), isNull(contentItems.contactId)))
+      .run();
+  }
+  // Writing keeps the items it draws on inside JSON. A launch can't be saved while one is missing.
+  // The stored hashes stay: approvals are bound to them, and they are renewed with the next save.
+  for (const [table, key] of [[launches, "contentItemId"], [variants, "adaptedFromContentItemId"]] as const) {
+    const reference = (id: string) => `${JSON.stringify(key)}:${JSON.stringify(id)}`;
+    db.update(table)
+      .set({ metadata: sql`replace(${table.metadata}, ${reference(importedId)}, ${reference(itemId)})` })
+      .where(sql`instr(${table.metadata}, ${reference(importedId)}) > 0`)
       .run();
   }
   // Both items can hold the same file or edge: the item's own stays, the copy's goes.

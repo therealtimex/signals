@@ -122,6 +122,8 @@ export function mapXTweetToContentItem(
     platformData: JSON.stringify({
       authorId: tweet.author_id,
       publicMetrics: tweet.public_metrics,
+      // The text holds X's short links; this says where they go.
+      urls: tweet.entities?.urls ?? undefined,
     }),
     createdAt: isoToUnix(tweet.created_at) ?? Math.floor(Date.now() / 1000),
     updatedAt: Math.floor(Date.now() / 1000),
