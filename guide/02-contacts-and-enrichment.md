@@ -113,6 +113,7 @@ The **Deduplicate & Merge Contacts** agent in **Automation → Prune** finds tho
 consolidates them. It matches on three levels:
 
 - **Exact** — the same handle on the same platform, or the same email address when the names fit too.
+  A Google contact has no handle of its own, only its address or name, so there the address decides.
   Two people can share an address, so with names such as Alice Hill and Bob Hill it is only a possible
   duplicate: it is listed with a confidence of 0.80 and the reason, and you decide about it alone.
 - **Name + company** — the same or a near-identical name at the same organization, which catches
