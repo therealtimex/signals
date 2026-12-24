@@ -116,6 +116,7 @@ consolidates them. It matches on three levels:
   A Google contact has no handle of its own, only its address or name, so there the address decides.
   Two people can share an address, so with names such as Alice Hill and Bob Hill it is only a possible
   duplicate: it is listed with a confidence of 0.80 and the reason, and you decide about it alone.
+  An address with more than 200 different names, such as a placeholder, is no sign of a duplicate.
 - **Name + company** — the same or a near-identical name at the same organization, which catches
   "Jim Fan" and "Jim Linxi Fan" at NVIDIA.
 - **Graph overlap** — the same employer plus overlapping conversation threads, for cases where the
@@ -134,7 +135,8 @@ is the more recent job — the duplicate's employment is kept as history instead
 deterministic, so there is nothing for a model to decide — the panel runs the same engine
 directly, with no model cost and no terminal session to wait on. It lists each group with both
 records side by side, marks the one it suggests keeping, and merges only when you press **Merge**
-(or **Merge all**). Nothing is archived until you do.
+(or **Merge all**). Nothing is archived until you do. The search compares all contacts that
+aren't archived. The panel says how many it compared and how many groups it found, and shows the first 50. Close it to stop a search.
 
 The panel opens on **Tier 1 only**, where a shared email address or platform handle is the
 evidence. With confidence 1.00 no judgment is needed. Below that, the contacts share an address but
