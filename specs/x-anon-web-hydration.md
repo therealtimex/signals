@@ -401,8 +401,10 @@ before giving up for the run.
   v1 (`X_ANON_CONCURRENCY = 1`). Contact-major execution places downstream avatar/persona work
   between contacts without permitting concurrent X traffic; the batch is ≤ 50 contacts.
 - **Pacing:** `X_ANON_MIN_REQUEST_GAP_MS = 1_000` plus 0–500 ms jitter between successive
-  anonymous requests (browser navigations and HTTP fetches share the pacer). Injectable clock/
-  sleep so tests run instantly.
+  anonymous requests (browser navigations and HTTP fetches share the pacer). The time of the last
+  request is module-level like the cooldown, so the pause also holds between two batches of one
+  press and between two runs, each with a session of its own (#183). Injectable clock/sleep so
+  tests run instantly.
 - **Run volume bound:** the profile pipeline's existing `PROFILE_PIPELINE_MAX_BATCH = 50` cap is
   the only per-run contact limit. Anonymous resolutions are not truncated below that visible cap.
 - **Circuit breaker (per run, in the transport):**

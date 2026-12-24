@@ -70,9 +70,12 @@ type FetchOutcome =
   | SkipOutcome;
 
 let cooldown: { until: number; reason: string } | null = null;
+/** Kept across sessions like the cooldown: every batch of a press has a session of its own (#183). */
+let lastRequestAt = 0;
 
 export function resetXAnonWebCooldownForTests(): void {
   cooldown = null;
+  lastRequestAt = 0;
 }
 
 export function webProfileToXUser(profile: XWebProfile): XUser {
@@ -179,12 +182,12 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const random = deps.random ?? Math.random;
   const minGap = Math.max(0, deps.minRequestGapMs ?? X_ANON_MIN_REQUEST_GAP_MS);
-  let lastRequestAt = 0;
   const pace = async () => {
     if (lastRequestAt > 0) {
       const target = minGap + Math.floor(random() * 501);
       const wait = target - (now() - lastRequestAt);
-      if (wait > 0) await sleep(wait);
+      // A clock that was set back must not make the pause longer.
+      if (wait > 0) await sleep(Math.min(wait, target));
     }
     lastRequestAt = now();
   };

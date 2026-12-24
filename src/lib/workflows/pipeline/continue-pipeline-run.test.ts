@@ -14,8 +14,11 @@ import { archiveContact, createContact, deleteContact, updateContact } from "@/l
 import { updateIdentity } from "@/lib/db/queries/identities";
 import { createTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
 import { platformAccounts, scheduledJobs, workflowRuns, workflowSteps } from "@/lib/db/schema";
+import type { XAnonPageResult, XAnonResolveResult } from "@/lib/platforms/x/anon-browser-resolver";
+import { createXAnonWebSession, resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
+import { hydrateXProfiles } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import type {
   PipelineContactOutcome,
@@ -570,6 +573,95 @@ describe("public X pages that can't be read (#183)", () => {
 
     expect(personas).toEqual(contacts.slice(0, 4));
     expect(endings().at(-1)).toMatchObject({ outcome: "stopped", remaining: 4 });
+  });
+});
+
+describe("the pause between two requests to the public X pages (#183)", () => {
+  const GAP = 1_000;
+  /** Moves only while Signals waits, so X answers at once. */
+  let clock = 0;
+  /** When each page was asked for. */
+  let requests: number[] = [];
+  let browsers = 0;
+  let answer: (request: number) => XAnonResolveResult | XAnonPageResult | undefined;
+
+  /** The real step with the real session. Only the browser and the clock are simulated. */
+  beforeEach(() => {
+    resetXAnonWebCooldownForTests();
+    clock = 1_000_000;
+    requests = [];
+    browsers = 0;
+    answer = () => undefined;
+    const openBrowser = async () => {
+      browsers++;
+      return {
+        // Opens the page of this number. X leads it to the handle, and the page is then read in place.
+        resolve: async (id: string): Promise<XAnonResolveResult> => {
+          requests.push(clock);
+          const refusal = answer(requests.length);
+          return refusal?.status === "login_wall" ? refusal : { status: "resolved", handle: `person${id}` };
+        },
+        fetchProfile: async (): Promise<XAnonPageResult> => ({ status: "unavailable", message: "no handle is known" }),
+        capturePage: async (handle: string): Promise<XAnonPageResult> =>
+          (answer(requests.length) as XAnonPageResult | undefined) ?? {
+            status: "ok", finalUrl: `https://x.com/${handle}`, httpStatus: 200,
+            html: `<title>Person (@${handle}) / X</title><link rel="canonical" href="https://x.com/${handle}">
+              <script type="application/ld+json">${JSON.stringify({
+                "@type": "ProfilePage",
+                mainEntity: {
+                  "@type": "Person", identifier: handle.replace("person", ""), additionalName: handle, name: "Person",
+                },
+              })}</script>`,
+          },
+        dispose: async () => undefined,
+      };
+    };
+    vi.mocked(PIPELINE_STEP_HANDLERS.hydrate_x_profiles).mockImplementation((ids, ctx) =>
+      hydrateXProfiles(ids, ctx, undefined, undefined, undefined, (deps) => createXAnonWebSession({
+        ...deps, resolver: openBrowser, minRequestGapMs: GAP,
+        now: () => clock, sleep: async (ms) => { clock += ms; }, random: () => 0,
+      })));
+  });
+  const gaps = () => requests.slice(1).map((at, index) => at - requests[index]);
+  const profiles = () => runs().map((run) => run.result?.profilesHydrated);
+
+  it("holds from one batch to the next, although each has a browser of its own", async () => {
+    seedContacts(2);
+
+    await press({ batchSize: 1 });
+
+    expect(profiles()).toEqual([1, 1]);
+    expect(browsers).toBe(2);
+    expect(gaps()).toEqual([GAP]);
+  });
+
+  it("holds for another press right after this one", async () => {
+    seedContacts(1);
+    await press({ batchSize: 1 });
+    seedContacts(1);
+    await press({ batchSize: 1 });
+
+    expect(profiles()).toEqual([1, 1]);
+    expect(gaps()).toEqual([GAP]);
+  });
+
+  it.each([
+    ["a login wall", { status: "login_wall" }],
+    ["a challenge", { status: "challenged" }],
+    ["a limit", { status: "rate_limited" }],
+  ] as const)("reads no further page after %s, in this press or the next", async (_case, refusal) => {
+    seedContacts(3);
+    answer = (request) => request === 2 ? refusal : undefined;
+
+    await press({ batchSize: 1 });
+
+    expect(requests).toHaveLength(2);
+    expect(gaps()).toEqual([GAP]);
+    expect(runs()).toHaveLength(2);
+    expect(endings().at(-1)).toMatchObject({ outcome: "stopped", remaining: 1 });
+
+    await press({ batchSize: 1 });
+    expect(requests).toHaveLength(2);
   });
 });
 

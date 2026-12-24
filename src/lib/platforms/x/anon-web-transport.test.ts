@@ -330,6 +330,27 @@ describe("hydrateXProfilesViaAnonWeb", () => {
     expect(second.factory).not.toHaveBeenCalled();
   });
 
+  it("keeps the pause between requests across sessions, and no longer than that when the clock is set back", async () => {
+    let clock = 1_000_000;
+    const sleep = vi.fn(async (ms: number) => { clock += ms; });
+    const hydrateOne = () => hydrateXProfilesViaAnonWeb(
+      [{ userId: "568879807", knownHandle: "tri_dao" }],
+      {
+        ...deps(browserFactory({ fetchProfile: async () => okPage() }).factory),
+        minRequestGapMs: 1_000, now: () => clock, sleep,
+      },
+    );
+
+    await hydrateOne();
+    expect(sleep).not.toHaveBeenCalled();
+    clock += 300;
+    await hydrateOne();
+    expect(sleep.mock.calls).toEqual([[700]]);
+    clock -= 60 * 60 * 1000;
+    await hydrateOne();
+    expect(sleep.mock.calls).toEqual([[700], [1_000]]);
+  });
+
   it("skips the batch when the anonymous browser cannot start", async () => {
     const factory: XAnonHandleResolverFactory = vi.fn(async () => {
       throw new Error("RTX browser session unavailable");
