@@ -92,10 +92,18 @@ export function buildPromotePreview(candidates: QuarantineCandidateItem[]): Prom
   const selected = new Set(candidates.map(({ id }) => id));
   const firstByProfile = new Map<string, { name: string; hasContact: boolean }>();
   const names = new Set<string>();
+  // Rows ticked at different times can disagree, and promoting one closes the others of its profile.
+  const companyProfiles = new Set(candidates.flatMap(({ promotion }) =>
+    promotion.blocker === "company_profile" ? [promotion.profileKey] : []
+  ));
   for (const candidate of candidates) {
     const { promotion } = candidate;
     if (promotion.blocker !== null) {
       leftOut.push({ candidate, blocker: promotion.blocker });
+      continue;
+    }
+    if (companyProfiles.has(promotion.profileKey)) {
+      leftOut.push({ candidate, blocker: "company_profile" });
       continue;
     }
     const { profileKey, contact } = promotion;
@@ -123,11 +131,13 @@ export function buildPromotePreview(candidates: QuarantineCandidateItem[]): Prom
     ready.push({ candidate, notes });
   }
   const profiles = [...firstByProfile.values()];
-  const summary = !profiles.some(({ hasContact }) => hasContact)
-    ? "Each person is added to Contacts, with their company."
-    : profiles.every(({ hasContact }) => hasContact)
-      ? "Nobody is added to Contacts, because these LinkedIn profiles are already on contacts."
-      : "Each person who is not in Contacts yet is added, with their company.";
+  const summary = ready.length === 0
+    ? "None of these candidates can be promoted."
+    : !profiles.some(({ hasContact }) => hasContact)
+      ? "Each person is added to Contacts, with their company."
+      : profiles.every(({ hasContact }) => hasContact)
+        ? "Nobody is added to Contacts, because these LinkedIn profiles are already on contacts."
+        : "Each person who is not in Contacts yet is added, with their company.";
   return { ready, leftOut, summary };
 }
 

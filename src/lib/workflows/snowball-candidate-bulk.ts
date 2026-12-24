@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { resolvePlatformClaim, type ContactPlatformClaimant } from "@/lib/db/identity-claims";
+import { findLinkedInProfileClaims, type ContactPlatformClaimant } from "@/lib/db/identity-claims";
 import { contacts, snowballCandidates } from "@/lib/db/schema";
 import type { SnowballCandidate } from "@/lib/db/types";
 import { canonicalLinkedInProfile } from "@/lib/workflows/snowball-identity-evidence";
@@ -31,7 +31,8 @@ type NamedCandidate = { id: string; name: string };
 
 /** What promoting an open row would do. `profileKey` is the same for every address of a profile. */
 export type SnowballCandidatePromotionPreview =
-  | { blocker: SnowballCandidatePromotionBlocker }
+  | { blocker: Exclude<SnowballCandidatePromotionBlocker, "company_profile"> }
+  | { blocker: "company_profile"; profileKey: string }
   | {
       blocker: null;
       profileKey: string;
@@ -137,34 +138,53 @@ function promotionProfile(candidate: Pick<SnowballCandidate, "profileUrl">) {
 }
 
 type PromotionCheck =
-  | { blocker: SnowballCandidatePromotionBlocker }
-  | { blocker: null; profileKey: string; claimant: ContactPlatformClaimant | null };
+  | { blocker: Exclude<SnowballCandidatePromotionBlocker, "company_profile"> }
+  | { blocker: "company_profile"; profileKey: string }
+  | {
+      blocker: null;
+      profileKey: string;
+      claimant: ContactPlatformClaimant | null;
+      /** The address to promote with: the one on the contact that has the profile, if any. */
+      profileUrl: string;
+    };
 
-function checkPromotion(
-  candidate: Pick<SnowballCandidate, "status" | "proposedName" | "profileUrl">,
-): PromotionCheck {
-  if (candidate.status === "dismissed") return { blocker: "dismissed" };
-  if (!candidate.proposedName.trim()) return { blocker: "name_missing" };
-  const profile = promotionProfile(candidate);
-  if (!profile) return { blocker: "profile_address" };
-  const claim = resolvePlatformClaim("linkedin", profile.platformUserId);
-  if (!claim.claimed) return { blocker: null, profileKey: profile.profileKey, claimant: null };
-  if (claim.claimant.kind === "org") return { blocker: "company_profile" };
-  return { blocker: null, profileKey: profile.profileKey, claimant: claim.claimant };
-}
+type PromotionRow = Pick<SnowballCandidate, "status" | "proposedName" | "profileUrl">;
 
-/** What `promoteSnowballCandidate` would refuse about this row as it is, or null. */
-export function snowballCandidatePromotionBlocker(
-  candidate: Pick<SnowballCandidate, "status" | "proposedName" | "profileUrl">,
-): SnowballCandidatePromotionBlocker | null {
-  return checkPromotion(candidate).blocker;
+/**
+ * Whether each row can be promoted, in the order given. Who holds a profile is looked up without
+ * regard to the case of the handle, because promoting one spelling closes the rows of all of them.
+ */
+function checkPromotions(candidates: PromotionRow[]): PromotionCheck[] {
+  const profiles = candidates.map(promotionProfile);
+  const claims = findLinkedInProfileClaims(
+    profiles.flatMap((profile) => profile ? [profile.platformUserId] : []),
+  );
+  return candidates.map((candidate, index): PromotionCheck => {
+    if (candidate.status === "dismissed") return { blocker: "dismissed" };
+    if (!candidate.proposedName.trim()) return { blocker: "name_missing" };
+    const profile = profiles[index];
+    if (!profile) return { blocker: "profile_address" };
+    const { platformUserId, profileKey, profileUrl } = profile;
+    const claim = claims.get(platformUserId.toLowerCase());
+    if (claim?.heldByOrg) return { blocker: "company_profile", profileKey };
+    const claimant = claim?.contacts.find((contact) => contact.platformUserId === platformUserId) ??
+      claim?.contacts[0];
+    return {
+      blocker: null,
+      profileKey,
+      claimant: claimant ?? null,
+      profileUrl: claimant
+        ? `https://www.linkedin.com/in/${claimant.platformUserId}/`
+        : profileUrl,
+    };
+  });
 }
 
 /** What promoting each row on its own would do, for the confirmation. In the order given. */
 export function previewSnowballCandidatePromotions(
   candidates: Array<Pick<SnowballCandidate, "id" | "status" | "proposedName" | "profileUrl">>,
 ): SnowballCandidatePromotionPreview[] {
-  const checks = candidates.map(checkPromotion);
+  const checks = checkPromotions(candidates);
   const ready = checks.flatMap((check) => check.blocker === null ? [check] : []);
   const open = listOpenSnowballCandidatesByProfile(ready.map(({ profileKey }) => profileKey));
   const nameById = new Map(
@@ -202,8 +222,8 @@ function promoteOne(
   options: {
     now: number | undefined;
     selected: ReadonlyMap<string, unknown>;
-    /** The address an earlier row of the same profile was promoted with. */
-    profileUrl?: string;
+    /** Per profile, the first row that was promoted and the address it was promoted with. */
+    firstByProfile: Map<string, { name: string; profileUrl: string }>;
   },
 ): SnowballCandidatePromoteResult {
   if (!row) return { id: target.id, name: null, status: null, outcome: "not_found" };
@@ -212,17 +232,22 @@ function promoteOne(
     return { ...kept, outcome: "already_promoted", contactId: row.promotedContactId };
   }
   if (changedSince(target, row)) return { ...kept, outcome: "changed" };
-  const check = checkPromotion(row);
-  if (check.blocker !== null) return { ...kept, outcome: "left_out", blocker: check.blocker };
+  let promotedAs: { profileKey: string; profileUrl: string } | undefined;
   try {
-    return db.transaction((): SnowballCandidatePromoteResult => {
+    const result = db.transaction((): SnowballCandidatePromoteResult => {
+      // Again, directly before the write: a company can have taken the profile since the tick.
+      const [check] = checkPromotions([row]);
+      if (check.blocker !== null) return { ...kept, outcome: "left_out", blocker: check.blocker };
+      const profileUrl = options.firstByProfile.get(check.profileKey)?.profileUrl ??
+        check.profileUrl;
       const alsoPromoted = listOpenSnowballCandidatesByProfile([check.profileKey])
         .flatMap(({ id, name }) => options.selected.has(id) ? [] : [{ id, name }]);
       const promoted = promoteSnowballCandidate(row.id, {
         confirmed: true,
         now: options.now,
-        profileUrl: options.profileUrl,
+        profileUrl,
       });
+      promotedAs = { profileKey: check.profileKey, profileUrl };
       return {
         ...kept,
         status: promoted.status,
@@ -231,6 +256,13 @@ function promoteOne(
         alsoPromoted,
       };
     }, { behavior: "immediate" });
+    if (promotedAs && !options.firstByProfile.has(promotedAs.profileKey)) {
+      options.firstByProfile.set(promotedAs.profileKey, {
+        name: row.proposedName,
+        profileUrl: promotedAs.profileUrl,
+      });
+    }
+    return result;
   } catch (error) {
     const expected = error instanceof SnowballCandidatePromoteError ||
       error instanceof SnowballCandidateTransitionError;
@@ -256,21 +288,14 @@ export function promoteSnowballCandidates(
 ): SnowballCandidatePromoteResult[] {
   const unique = uniqueTargets(targets);
   const before = loadCandidates(unique);
-  const options = { now, selected: before };
   const firstByProfile = new Map<string, { name: string; profileUrl: string }>();
+  const options = { now, selected: before, firstByProfile };
   const results = unique.map((target) => {
     const row = before.get(target.id);
     const profile = row && row.status !== "promoted" ? promotionProfile(row) : null;
     // The pass below settles the other rows of a profile that is promoted already.
     if (profile && firstByProfile.has(profile.profileKey)) return null;
-    const result = promoteOne(target, row, options);
-    if (row && profile && result.outcome === "promoted") {
-      firstByProfile.set(profile.profileKey, {
-        name: row.proposedName,
-        profileUrl: profile.profileUrl,
-      });
-    }
-    return result;
+    return promoteOne(target, row, options);
   });
   const after = loadCandidates(unique);
   return unique.map((target, index): SnowballCandidatePromoteResult => {
@@ -283,7 +308,7 @@ export function promoteSnowballCandidates(
     }
     const own = row.status === "promoted"
       ? null
-      : result ?? promoteOne(target, row, { ...options, profileUrl: first.profileUrl });
+      : result ?? promoteOne(target, row, options);
     if (own && own.outcome !== "promoted") return own;
     return {
       id: row.id,

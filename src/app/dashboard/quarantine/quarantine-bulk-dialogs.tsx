@@ -119,7 +119,7 @@ export function PromoteConfirmDialog({
       <AlertDialogHeader>
         <AlertDialogTitle>Promote {countCandidates(count)}?</AlertDialogTitle>
         <AlertDialogDescription>
-          {preview.summary} This can&apos;t be undone from Quarantine.
+          {preview.summary}{count > 0 ? " This can't be undone from Quarantine." : null}
         </AlertDialogDescription>
       </AlertDialogHeader>
       {count > 0 ? (

@@ -320,6 +320,42 @@ describe("selecting candidates", () => {
     },
   );
 
+  it("reports both rows of a company's profile as left out and sends neither", async () => {
+    respond = () => ({ results: [
+      { id: "c", name: "Person c", status: "promoted", outcome: "promoted", contactId: "c-c" },
+    ] });
+    // Person a was ticked before the company had the profile.
+    const { rows } = await confirmation([
+      row("a", { promotion: ready("lan-tran") }),
+      row("b", { promotion: { blocker: "company_profile", profileKey: "linkedin.com/in/lan-tran" } }),
+      row("c"),
+    ]);
+    expect(rows).toHaveLength(1);
+    const dialog = byName("alertdialog", /^Promote 1 candidate\?/);
+    for (const name of ["a", "b"]) {
+      expect(dialog.textContent)
+        .toContain(`Person ${name}: a company already uses this LinkedIn profile`);
+    }
+    await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    await click("button", "Promote 1 candidate");
+
+    expect(requests.map(({ body }) => body?.candidates))
+      .toEqual([[{ id: "c", version: candidate.version }]]);
+    const report = region("Result of the last bulk action").textContent;
+    expect(report).toContain("1 candidate promoted, 2 left as they were");
+    for (const name of ["a", "b"]) {
+      expect(report).toContain(`Person ${name}: left out; a company already uses this LinkedIn profile`);
+    }
+  });
+
+  it("promises nothing when every row is left out", async () => {
+    const { summary, rows } = await confirmation([
+      row("a", { promotion: { blocker: "company_profile", profileKey: "linkedin.com/in/a" } }),
+    ]);
+    expect(rows).toEqual([]);
+    expect(summary).toBe("None of these candidates can be promoted.");
+  });
+
   it("names the contact a profile is already on, and does not promise a new one", async () => {
     const known = row("a", {
       promotion: ready("a", { contact: { id: "c1", name: "Lan Tran", archived: false } }),

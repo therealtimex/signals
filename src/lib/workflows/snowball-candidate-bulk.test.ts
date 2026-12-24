@@ -14,7 +14,6 @@ import {
   previewSnowballCandidatePromotions,
   promoteSnowballCandidates,
   reviewSnowballCandidates,
-  snowballCandidatePromotionBlocker,
 } from "@/lib/workflows/snowball-candidate-bulk";
 import { promoteSnowballCandidate } from "@/lib/workflows/snowball-candidate-promote";
 import {
@@ -57,6 +56,16 @@ const target = (id: string) => ({ id, version: snowballCandidateVersion(getSnowb
 const statusOf = (id: string) => getSnowballCandidate(id)?.status;
 const contactCount = () => db.select().from(contacts).all().length;
 
+function holdByCompany(handle: string) {
+  createOrgIdentity({
+    orgId: createOrg({ name: "Held Org" }).id,
+    platform: "linkedin",
+    platformUserId: handle,
+    platformHandle: handle,
+    platformUrl: `https://www.linkedin.com/in/${handle}/`,
+  });
+}
+
 async function select(query: string) {
   const response = await GET(new Request(`http://signals.local/api/snowball-candidates?${query}`));
   return (await response.json() as {
@@ -72,12 +81,17 @@ function patch(body: unknown) {
   }));
 }
 
-/** The confirmation's text for these rows, ticked in this order on the real page. */
-async function confirmationFor(ids: string[]) {
+/** These rows as the page shows them now. */
+async function onPage(ids: string[]) {
   const page = await QuarantinePage({ searchParams: Promise.resolve({}) });
   const { candidates } = page.props as { candidates: QuarantineCandidateItem[] };
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
-  const { ready, ...rest } = buildPromotePreview(ids.map((id) => byId.get(id)!));
+  return ids.map((id) => byId.get(id)!);
+}
+
+/** The confirmation's text for these rows, ticked in this order on the real page. */
+async function confirmationFor(ids: string[]) {
+  const { ready, ...rest } = buildPromotePreview(await onPage(ids));
   return { rows: ready.map(({ candidate: _candidate, ...text }) => JSON.stringify(text)), ...rest };
 }
 
@@ -375,6 +389,114 @@ describe("Bulk promote", () => {
       .toEqual(["promoted", "dismissed", "identity_unverified"]);
   });
 
+  describe("a profile that a company holds, with the handle in another case", () => {
+    const spellings = ["Lan-Tran", "lan-tran"];
+    const cases = ["lan-tran", "Lan-Tran", "LAN-TRAN"].flatMap((held) =>
+      [spellings, [...spellings].reverse()].map((order) => [held, order.join(", "), order] as const)
+    );
+    const quarantineAll = (order: readonly string[]) => order.map((slug) =>
+      quarantine(slug, { name: `Lan ${slug}`, run: newRun() })
+    );
+    const expectNothingPromoted = (ids: string[]) => {
+      expect(ids.map(statusOf)).toEqual(ids.map(() => "identity_unverified"));
+      expect(contactCount()).toBe(0);
+    };
+
+    it.each(cases)("held as %s: leaves out both rows in the confirmation, ticked %s", async (held, _name, order) => {
+      holdByCompany(held);
+      const ids = quarantineAll(order);
+      const good = quarantine("ann");
+
+      const { ready, leftOut } = buildPromotePreview(await onPage([...ids, good]));
+      expect(ready.map(({ candidate }) => candidate.id)).toEqual([good]);
+      expect(leftOut.map(({ candidate, blocker }) => [candidate.id, blocker]))
+        .toEqual(ids.map((id) => [id, "company_profile"]));
+
+      const response = await patch({
+        action: "promote",
+        confirmed: true,
+        candidates: ready.map(({ candidate: { id, version } }) => ({ id, version })),
+      });
+      const { results } = await response.json() as { results: Array<{ id: string; outcome: string }> };
+      expect(results).toMatchObject([{ id: good, outcome: "promoted", alsoPromoted: [] }]);
+      expect(ids.map(statusOf)).toEqual(["identity_unverified", "identity_unverified"]);
+      expect(contactCount()).toBe(1);
+    });
+
+    it.each(cases)("held as %s since the confirmation: the server leaves out both rows, sent %s", async (held, _name, order) => {
+      const ids = quarantineAll(order);
+      const { ready } = buildPromotePreview(await onPage(ids));
+      expect(ready).toHaveLength(2);
+      holdByCompany(held);
+
+      const response = await patch({
+        action: "promote",
+        confirmed: true,
+        candidates: ready.map(({ candidate: { id, version } }) => ({ id, version })),
+      });
+      const { results } = await response.json() as { results: unknown[] };
+      expect(results).toMatchObject(ids.map((id) => (
+        { id, outcome: "left_out", blocker: "company_profile", status: "identity_unverified" }
+      )));
+      expectNothingPromoted(ids);
+    });
+
+    it.each([[spellings], [[...spellings].reverse()]])(
+      "leaves out a row that was ticked before the company had the profile, %s",
+      async (order) => {
+        const ids = quarantineAll(order);
+        const [early] = await onPage([ids[0]]);
+        holdByCompany("lan-tran");
+        const [late] = await onPage([ids[1]]);
+        for (const ticked of [[early, late], [late, early]]) {
+          const { ready, leftOut } = buildPromotePreview(ticked);
+          expect(ready).toEqual([]);
+          expect(leftOut.map(({ blocker }) => blocker)).toEqual(["company_profile", "company_profile"]);
+        }
+      },
+    );
+  });
+
+  describe("a profile that a contact holds, with the handle in another case", () => {
+    function contactWith(slug: string, name: string): string {
+      return promoteSnowballCandidate(quarantine(slug, { name, run: newRun() }), { confirmed: true })
+        .promotedContactId!;
+    }
+
+    it.each([
+      [["Lan-Tran", "lan-tran"]],
+      [["lan-tran", "Lan-Tran"]],
+      [["LAN-TRAN"]],
+    ])("adds no second contact for %s", async (order) => {
+      const contactId = contactWith("lan-tran", "Lan Known");
+      const ids = order.map((slug) => quarantine(slug, { name: `New ${slug}`, run: newRun() }));
+
+      const { rows, summary } = await confirmationFor(ids);
+      expect(rows[0]).toContain("already on the contact Lan Known. No new contact is added.");
+      expect(summary).toContain("Nobody is added to Contacts");
+
+      const results = promoteSnowballCandidates(ids.map(target));
+      expect(results.map(({ outcome }) => outcome))
+        .toEqual(["promoted", ...order.slice(1).map(() => "promoted_together")]);
+      expect(results.every((result) => result.contactId === contactId)).toBe(true);
+      expect(ids.map(statusOf)).toEqual(ids.map(() => "promoted"));
+      expect(contactCount()).toBe(1);
+    });
+
+    it("prefers the same spelling, then a contact that isn't archived", () => {
+      const lower = contactWith("lan-tran", "Lower");
+      const upper = contactWith("Lan-Tran", "Upper");
+      expect(upper).not.toBe(lower);
+      archiveContact(lower, "test");
+      const goesTo = (slug: string) => promoteSnowballCandidates([
+        target(quarantine(slug, { run: newRun() })),
+      ])[0].contactId;
+      expect(goesTo("lan-tran")).toBe(lower);
+      expect(goesTo("Lan-Tran")).toBe(upper);
+      expect(goesTo("LAN-TRAN")).toBe(upper);
+    });
+  });
+
   it("makes two contacts for one name on two profiles", () => {
     const ids = [quarantine("jane-1", { name: "Jane Doe" }), quarantine("jane-2", { name: "Jane Doe" })];
     const results = promoteSnowballCandidates(ids.map(target));
@@ -383,14 +505,7 @@ describe("Bulk promote", () => {
   });
 
   it("leaves dismissed, changed and company-held rows, and goes on after them", () => {
-    const org = createOrg({ name: "Held Org" });
-    createOrgIdentity({
-      orgId: org.id,
-      platform: "linkedin",
-      platformUserId: "held",
-      platformHandle: "held",
-      platformUrl: "https://www.linkedin.com/in/held/",
-    });
+    holdByCompany("held");
     const [dismissed, changed, held, good] =
       [quarantine("ann"), quarantine("bob"), quarantine("held"), quarantine("cat")];
     updateSnowballCandidateReviewStatus(dismissed, "dismissed");
@@ -442,14 +557,7 @@ describe("Bulk promote", () => {
   });
 
   it("names a blocker exactly when a single promotion refuses the row", () => {
-    const org = createOrg({ name: "Held Org" });
-    createOrgIdentity({
-      orgId: org.id,
-      platform: "linkedin",
-      platformUserId: "held",
-      platformHandle: "held",
-      platformUrl: "https://www.linkedin.com/in/held/",
-    });
+    holdByCompany("held");
     const dismissed = quarantine("gone");
     updateSnowballCandidateReviewStatus(dismissed, "dismissed");
     const nameless = quarantine("nameless");
@@ -464,7 +572,7 @@ describe("Bulk promote", () => {
       [dismissed, "dismissed"],
     ];
     for (const [id, blocker] of rows) {
-      expect(snowballCandidatePromotionBlocker(getSnowballCandidate(id)!)).toBe(blocker);
+      expect(previewSnowballCandidatePromotions([getSnowballCandidate(id)!])[0].blocker).toBe(blocker);
       const promote = () => promoteSnowballCandidate(id, { confirmed: true });
       if (blocker) expect(promote).toThrow();
       else expect(promote).not.toThrow();
