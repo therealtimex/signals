@@ -57,8 +57,10 @@ const personName = (kind: Kind) => {
   const [firstName, ...rest] = name.split(" ");
   return { name, firstName, lastName: rest.join(" ") };
 };
+/** "Alice" alone can be another Alice than Alice Hill. */
+const isTooShort = (a: Kind, b: Kind) => a !== b && [a, b].includes("first name only");
 const fit = (a: Kind, b: Kind) =>
-  HAVE_NO_NAME.includes(a) || HAVE_NO_NAME.includes(b) || namesFit(personName(a), personName(b)) || namesFit(personName(b), personName(a));
+  HAVE_NO_NAME.includes(a) || HAVE_NO_NAME.includes(b) || (!isTooShort(a, b) && (namesFit(personName(a), personName(b)) || namesFit(personName(b), personName(a))));
 
 const isOne = (a: Added, b: Added) => resolveSurvivingContactId(a.id) === resolveSurvivingContactId(b.id);
 const pairsOf = <T>(all: T[]) => all.flatMap((a, i) => all.slice(i + 1).map((b) => [a, b] as const));
@@ -173,11 +175,11 @@ describe("something speaks against one person", () => {
     [["Mr. Bob Hill"], ["Mrs. B. Hill"], "possible"],
     [["Mrs. Hill"], ["Bob Hill"], "possible"],
     [["Hill, Mrs."], ["Bob Hill"], "possible"],
-    [["Mrs. Hill"], ["Mrs. Alice Hill"], "certain"],
-    [["Mrs. Hill"], ["Hill"], "certain"],
+    [["Mrs. Hill"], ["Mrs. Alice Hill"], "possible"],
+    [["Mrs. Hill"], ["Hill"], "possible"],
     [["Dr. Alice Hill"], ["Alice Hill"], "certain"],
-    [["Mrs. Alice Hill"], ["Alice Hill"], "certain"],
-    [["Dr. Hill"], ["Alice Hill"], "certain"],
+    [["Mrs. Alice Hill"], ["Alice Hill"], "possible"],
+    [["Dr. Hill"], ["Alice Hill"], "possible"],
     [["Bob Hill"], ["Bob Hill Jr."], "possible"],
     [["Bob Hill"], ["Hill, Bob, Sr."], "possible"],
     [["John Hill"], ["John Hill III"], "possible"],
@@ -195,8 +197,8 @@ describe("something speaks against one person", () => {
     [["Maria Garcia"], ["Maria Lopez"], "possible"],
     [["Maria Garcia", "Maria", "Garcia"], ["Maria Lopez", "Maria", "Lopez"], "possible"],
     [["Maria", "Maria", "Garcia"], ["Maria Lopez"], "possible"],
-    [["Maria Garcia"], ["Maria Garcia Lopez"], "certain"],
-    [["Alice Hill"], ["Alice Hill-King"], "certain"],
+    [["Maria Garcia"], ["Maria Garcia Lopez"], "possible"],
+    [["Alice Hill"], ["Alice Hill-King"], "possible"],
     [["Mary Ann Lee"], ["MaryAnn Lee"], "certain"],
     [["Bob A. Hill"], ["Bob Andrew Hill"], "certain"],
     [["Nguyễn Văn Đức"], ["Duc Nguyen"], "certain"],
@@ -216,10 +218,58 @@ describe("something speaks against one person", () => {
     [["Maria", "Maria", "Garcia"], ["Maria", "Maria", "Lopez"], "possible"],
     [["Maria", "Maria", "Garcia"], ["Maria Lopez", "Maria", "Lopez"], "possible"],
   ];
+  const isSame: [string, string][] = [
+    ["ALICE HILL", "Hill, Alice"], ["Hill Alice", "Alice Hill"], ["José García", "Jose Garcia"], ["Prof. Alice Hill", "Alice Hill"], ["Alice Hill, PhD", "Alice Hill"],
+    ["Alice Beth Hill", "Alice Hill"], ["Alice Beth Hill", "Alice B. Hill"], ["Hill, Alice Beth", "Alice Hill"], ["A. Hill", "Alice Hill"], ["John V. Hill", "John Hill"], ["John I Hill", "John Hill"],
+    ["Mary-Ann Lee", "Mary Ann Lee"], ["Alice Hill-King", "Alice Hill King"], ["van Dijk, Jan", "Jan van Dijk"], ["van Dijk Jan", "Jan van Dijk"], ["José Ortega y Gasset", "Jose Ortega y Gasset"],
+    ["Bob Hill Jnr", "Bob Hill, Jr."], ["Bob Hill 2nd", "Bob Hill II"], ["Mrs. Alice Hill", "Hill, Mrs. Alice"], ["Alice Hill \u{1F338}", "Alice Hill"],
+    ["Nguyễn Văn Đức", "Đức Nguyễn"], ["Đức Văn Nguyễn", "Nguyễn Đức"], ["Đức Văn Nguyễn", "Nguyễn Văn Đức"], ["Đ. Nguyễn", "Nguyễn Đức"], ["Nguyễn Thị Minh Khai", "Khai Nguyễn"], ["Nguyễn Thị Minh Khai", "Nguyen Khai"], ["Nguyễn, Văn Đức", "Nguyễn Văn Đức"],
+    ["王伟", "伟 王"], ["김민준", "민준 김"],
+  ];
+  const canBeAnother: [string, string][] = [
+    ["Mrs. J. Hill", "John Hill"], ["Mrs. John Hill", "John Hill"], ["Mr. Bob Hill", "Bob Hill"], ["Miss Alice Hill", "Alice Hill"], ["Bob Hill Jnr", "Bob Hill"], ["Bob Hill Snr", "Bob Hill"], ["Bob Hill Jnr", "Bob Hill Snr"],
+    ["Bob Hill 2nd", "Bob Hill"], ["Bob Hill 3rd", "Bob Hill"], ["Bob Hill V", "Bob Hill"], ["John Hill I", "John Hill"], ["Bob Jr. Hill", "Bob Hill"], ["Bob Jr.", "Bob Hill Jr."],
+    ["João Silva Júnior", "João Silva"], ["João Silva Filho", "João Silva"], ["João Silva Neto", "João Silva"], ["João Neto", "João Silva Neto"],
+    ...["e", "en", "och", "og", "i", "y", "and", "&", "+", "/", "-", "–", "|"].flatMap((and): [string, string][] => [[`Anna ${and} Marco Rossi`, "Anna Rossi"], [`Anna ${and} Marco Rossi`, "Marco Rossi"], [`Anna ${and} Marco Rossi`, "Anna Marco Rossi"]]),
+    ["Alice, Bob Hill", "Alice Hill"], ["Alice, Bob Hill", "Bob Hill"], ["Alice, Bob Hill", "Alice Bob Hill"], ["Alice, Bob, Carl Hill", "Carl Hill"],
+    ["Bob Hill Wife", "Bob Hill"], ["Wife Bob Hill", "Bob Hill"], ["Bob Hill Office", "Bob Hill"], ["Bob Hill - Office", "Bob Hill"], ["Bob Hill (Wife)", "Bob Hill"], ["Bob (Alice) Hill", "Bob Hill"], ["Bob Hill's wife", "Bob Hill"],
+    ["Hill", "Alice Hill"], ["Dr. Hill", "Hill"], ["Dr. Alice Hill", "Prof. Alice Hill"], ["Alice & Bob Hill", "Alice & Hill"], ["Thomas Kay James", "James Kay Thomas"], ["Alice", "Alice Hill"], ["Alice H.", "Alice Hill"], ["Familie Hill", "Hill"], ["Alice de la Cruz", "Alice Cruz"], ["Mary Alice Hill", "Alice Mary Hill"], ["Jean-Luc Picard", "Jean Picard"],
+    ["Nguyễn Văn", "Nguyễn Văn Đức"], ["Nguyễn Văn Đ.", "Đức Nguyễn"], ["Đ. Nguyễn", "Nguyễn Văn Đức"], ["Nguyễn Đ.", "Đức Nguyễn"], ["王明", "王小明"], ["Wang Xiao Ming", "Wang Ming"], ["Kim Min Jun", "Jun Kim"],
+  ];
+  cases.push(
+    ...isSame.map(([a, b]): [Person, Person, "certain"] => [[a], [b], "certain"]),
+    ...canBeAnother.map(([a, b]): [Person, Person, "possible"] => [[a], [b], "possible"]),
+    [["Mrs. Hill", "B.", "Hill"], ["Hill", "Bob", "Hill"], "possible"],
+    [["Mrs. Hill", "Alice", "Hill"], ["Alice Hill"], "possible"],
+    [["Hill", "Ann", "Lee"], ["Hill", "Mary Ann", "Lee"], "possible"],
+    [["Mrs. Hill", "Alice", "Hill"], ["Mrs. Hill", "Alice", "Hill"], "certain"],
+    [["Hill", "Alice", "Hill"], ["Alice Hill"], "certain"],
+    [["Unknown"], ["Alice Hill"], "certain"],
+  );
   it.each(cases)("%j and %j are a %s duplicate", async (a, b, expected) => {
     const confidence = expected === "certain" ? 1 : 0.8;
-    expect([confidences([a, b]), confidences([b, a])]).toEqual([[confidence], [confidence]]);
+    for (const people of [[a, b], [b, a]] as [Person, Person][]) {
+      expect(confidences(people)).toEqual([confidence]);
+      const { candidates } = (await invokeAgentTool("find_duplicate_contacts", { tiers: [1] })) as { candidates: { confidence: number }[] };
+      expect(candidates.map((one) => one.confidence)).toEqual([confidence]);
+      // What Merge all takes.
+      const groups = buildDedupeReview({ tiers: [1, 2, 3] }).filter((group) => !needsOwnDecision(group));
+      expect(groups).toHaveLength(expected === "certain" ? 1 : 0);
+      if (groups.length > 0) expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 1 });
+    }
+    confidences([a, b]);
     expect(await runScheduledDedupeMerge()).toEqual(expected === "certain" ? expect.anything() : null);
+  });
+
+  it("a short name still counts after its contact was merged into Alice Hill, so the next night finds nothing new", async () => {
+    const email = "home@example.com";
+    const [alice, hill, next] = ["Alice Hill", "Hill", "Alice Hill"].map((name) => createContact({ name, email }).id) as [string, string, string];
+    createIdentity({ contactId: alice, platform: "x", platformUserId: "1", platformHandle: "hill" });
+    createIdentity({ contactId: hill, platform: "x", platformUserId: "2", platformHandle: "hill" });
+    await runScheduledDedupeMerge();
+    expect(resolveSurvivingContactId(hill)).toBe(resolveSurvivingContactId(alice));
+    expect(resolveSurvivingContactId(next)).not.toBe(resolveSurvivingContactId(alice));
+    expect(await runScheduledDedupeMerge()).toBeNull();
   });
 });
 
@@ -270,7 +320,7 @@ describe("an entered first name that the shown name leaves out", () => {
     [robert, ["Robert Müller"], "one person"],
     [robert, ["Müller, Robert"], "one person"],
     [robert, ["R. Müller"], "one person"],
-    [robert, ["Müller"], "one person"],
+    [robert, ["Müller"], "two people"],
     [["Müller", "R.", "Müller"], ["Robert Müller"], "one person"],
     [["O'Brien", "Jon", "O'Brien"], ["John O'Brien"], "one person"],
     [["Mary-Ann Lee", "Mary-Ann", "Lee"], ["Mary Ann Lee"], "one person"],

@@ -1,14 +1,5 @@
-import {
-  isRealName,
-  isSameWord,
-  isSplitAtFirstSpace,
-  namesFit,
-  readName,
-  withoutPartner,
-  type PersonName,
-  type Reading,
-} from "@/lib/platforms/gmail/same-person";
-import { foldLatinLetters } from "./normalize";
+import { isRealName, isSplitAtFirstSpace, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { isClearlySame, isPartOf, readClearName, type ClearName } from "./clear-names";
 
 /** Two contacts with the same account or handle, or with the same email address. */
 export interface SharedClaim {
@@ -17,72 +8,31 @@ export interface SharedClaim {
   by: "account" | "address";
 }
 
-/**
- * A name with the words of its entered first name (none when it was only typed as one), and all its words.
- * `entered` is the first and last name when there are both, and they aren't only the shown name split in two.
- */
+/** A name of a contact as it is compared: the shown name, and the entered one when that isn't only the shown one split in two. */
 interface KnownName {
   person: PersonName;
-  first: string[];
-  words: string[];
-  shown: string;
-  entered: string | null;
+  shown: ClearName;
+  entered: ClearName | null;
+  /** Those of the two that count: "Hill" doesn't next to the entered name Alice Hill. */
+  telling: ClearName[];
 }
 
-const wordsIn = (text: string | null | undefined) =>
-  (text ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{M}\p{N}'’]+/u).filter(Boolean);
-
-function readWords(person: PersonName): KnownName {
+function readKnownName(person: PersonName): KnownName {
   const isEntered = !!person.firstName && !!person.lastName && !isSplitAtFirstSpace(person);
-  const first = isEntered ? wordsIn(person.firstName) : [];
-  const entered = isEntered ? `${person.firstName} ${person.lastName}` : null;
-  return { person, first, words: [...wordsIn(person.name), ...first], shown: person.name ?? "", entered };
-}
-
-const isInitialOf = (letter: string, word: string) => letter.length === 1 && foldLatinLetters(word).startsWith(foldLatinLetters(letter));
-
-/** Whether an entered first name is missing in a name of two words or more. A single word is too short to tell. */
-function lacksFirstName({ words }: KnownName, { first }: KnownName): boolean {
-  if (first.length === 0 || words.length < 2) return false;
-  return !first.some((mine) => words.some((word) => isSameWord(mine, word) || isInitialOf(mine, word) || isInitialOf(word, mine)));
-}
-
-/** What couples and families write before a last name alone: "Mrs. Hill" can be the wife of Bob Hill. */
-const FORMS_OF_ADDRESS = new Set(["mr", "mrs", "ms", "miss", "sir", "dame"]);
-
-/** Whether one name is "Mrs. Hill" and the other one has a first name, but no title. */
-const isOnlyAddressed = (one: Reading, other: Reading) =>
-  !!one.title && FORMS_OF_ADDRESS.has(one.title) && one.words.length === 1 && !other.title && other.words.length > 1;
-
-/** "Alice & Bob Hill" or "Alice and Bob Hill". A capital Y is an initial, a small one the Spanish "and". */
-const isOfTwoPeople = (name: string) => /\S\s*[&+/]\s*\S/.test(name.normalize("NFKC")) || /\S\s+(?:[Aa]nd|AND|und|u\.|et|và|y)\s+\S/u.test(name);
-
-/**
- * Whether something in two names that fit speaks against one person. An import only finds the contact of a
- * card that way, but a merge is for good, so a person decides about: another title, "Jr." on one side only,
- * a name of two people, and different words on both sides, such as another last name after the same first name.
- */
-function hasDoubt(a: string, b: string): boolean {
-  const [left, right] = [readName(a), readName(b)];
-  if (left.generation !== right.generation) return true;
-  if (left.title && right.title && left.title !== right.title) return true;
-  if (isOnlyAddressed(left, right) || isOnlyAddressed(right, left)) return true;
-
-  const rest = withoutPartner(left.words, right.words);
-  if (isOfTwoPeople(a) || isOfTwoPeople(b)) return rest.left.length > 0 || rest.right.length > 0;
-  return rest.left.length > 0 && rest.right.length > 0 && rest.left.join("") !== rest.right.join("");
+  const shown = readClearName(person.name ?? "");
+  const entered = isEntered ? readClearName(`${person.firstName} ${person.lastName}`) : null;
+  if (!entered || isPartOf(entered, shown)) return { person, shown, entered, telling: [shown] };
+  return { person, shown, entered, telling: isPartOf(shown, entered) ? [entered] : [shown, entered] };
 }
 
 /**
  * Whether two names can be one person's. The imports take a contact shown as "Müller" for any of the
- * Müllers. Here its entered first name Robert counts too, so it isn't Christine: a merge is for good.
+ * Müllers, but a merge is for good. So every name has to be clearly the same as every one of the other
+ * contact, unless both contacts have the same shown and the same entered name.
  */
 function canBeOne(a: KnownName, b: KnownName): boolean {
-  if (lacksFirstName(a, b) || lacksFirstName(b, a)) return false;
-  if (hasDoubt(a.shown, b.shown)) return false;
-  // Shown and entered can differ on one contact, as in "Bob Hill Jr." entered as Bob and Hill. So an entered name is
-  // only compared with a shown one when the other contact has nothing else.
-  if (hasDoubt(a.entered ?? a.shown, b.entered ?? b.shown)) return false;
+  const isSame = a.shown.text === b.shown.text && a.entered?.text === b.entered?.text;
+  if (!isSame && !a.telling.every((mine) => b.telling.every((theirs) => isClearlySame(mine, theirs)))) return false;
   return namesFit(a.person, b.person) || namesFit(b.person, a.person);
 }
 
@@ -96,7 +46,7 @@ export function createNameCheck(namesOf: (contactId: string) => PersonName[] | n
   const known = new Map<string, KnownName[] | null>();
   const checked = new Map<string, boolean>();
   const realNames = (id: string) => {
-    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap((person) => withRealName(person).map(readWords)) ?? null);
+    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap((person) => withRealName(person).map(readKnownName)) ?? null);
     return known.get(id)!;
   };
   return (a, b) => {

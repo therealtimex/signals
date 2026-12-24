@@ -354,7 +354,11 @@ function tier1Evidence(facts: Map<string, ContactFacts>): { certain: PairEvidenc
   const others = loadOthersWithAddress(facts);
   const merged = loadMerged();
   const fits = createNameCheck((id) => knownNames((facts.get(id)?.row ?? others.rows.get(id))!, merged));
-  const shownNamesFit = createNameCheck((id) => [facts.get(id)!.row]);
+  // Without what a merge filled in: a contact shown as its address isn't called Hill because it took over Alice Hill.
+  const shownNamesFit = createNameCheck((id) => {
+    const { row } = facts.get(id)!;
+    return ownNames(row, merged.get(id) ?? []) ?? [row];
+  });
   const partOf = findCertainParts([...claims, ...others.claims], fits);
 
   const certain = new Map<string, PairEvidence>();
