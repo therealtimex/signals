@@ -45,6 +45,7 @@ import {
   concludePipelineRun,
   countContactsOfPress,
   isUnreadBatch,
+  isUnwrittenBatch,
   stoppedBecause,
   takePipelineBatch,
   type PipelineChain,
@@ -988,9 +989,10 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     isStopRequested: isPipelineRunStopRequested(input.workflowRunId),
   });
 
-  const hydration = completedStepStates.find(
-    (state) => state.stepDecl.handler === "hydrate_x_profiles",
-  )?.report;
+  const reportOf = (handler: string) =>
+    completedStepStates.find((state) => state.stepDecl.handler === handler)?.report;
+  const hydration = reportOf("hydrate_x_profiles");
+  const personas = reportOf("generate_persona");
   const conclude = () => concludePipelineRun({
     chain: input.chain,
     filters: input.plan.filters,
@@ -1001,6 +1003,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     workErrors,
     cleared: result.cleared,
     hydration,
+    personas,
     needsXLookup,
     hydrationAdvice: hydration ? stepAdvice("hydrate_x_profiles", hydration) : null,
   });
@@ -1054,7 +1057,12 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   };
   if (nextChain && continuation) {
     // No await since this run ended, so no other start can come in between.
-    await startNextBatch(input, nextChain, isUnreadBatch(hydration), result, continuation);
+    const chain = {
+      ...nextChain,
+      hasUnreadBatchBefore: isUnreadBatch(hydration),
+      hasUnwrittenBatchBefore: isUnwrittenBatch(personas),
+    };
+    await startNextBatch(input, chain, result, continuation);
   } else if (
     input.scheduleDrain &&
     !input.chain &&
@@ -1070,7 +1078,6 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
 async function startNextBatch(
   input: ExecutePipelineRunInput,
   chain: PipelineChain,
-  hasUnreadBatchBefore: boolean,
   result: PipelineRunResult,
   continuation: PipelineRunContinuation,
 ): Promise<void> {
@@ -1094,7 +1101,7 @@ async function startNextBatch(
     freshThread: input.freshThread,
     next: {
       runId: nextRunId,
-      chain: { ...chain, hasUnreadBatchBefore },
+      chain,
       ...(input.freshThread && input.workspaceSlug && input.threadSlug
         ? { thread: { workspaceSlug: input.workspaceSlug, threadSlug: input.threadSlug } }
         : {}),

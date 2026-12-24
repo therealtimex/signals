@@ -567,6 +567,54 @@ describe("a connected X that does not answer (#183)", () => {
   });
 });
 
+describe("personas that can't be written (#183)", () => {
+  /** In each batch of two, one contact that needs only a picture and one that needs a persona. */
+  function seedMixed(): string[] {
+    const contacts = Array.from({ length: 8 }, (_, index) => {
+      if (index % 2 === 1) return seedContacts(1)[0];
+      const contact = createContact({ name: `Pictureless ${index}` });
+      seedActiveIdentity(contact.id);
+      seedSharedPersona(contact.id);
+      return contact.id;
+    });
+    contacts.forEach((id, index) => setContactOrdering(id, index, 1000));
+    hydrate = (id) => {
+      if (contacts.indexOf(id) % 2 === 0) seedCachedAvatar(id);
+      return { status: "updated" };
+    };
+    return contacts;
+  }
+  const answer = (contacts: string[], written: number[]) => (id: string): Outcome => {
+    const index = contacts.indexOf(id);
+    if (index % 2 === 0) return { status: "skipped", reason: "not_eligible" };
+    return written.includes(index) ? generated(id) : { status: "failed", reason: "The model gave no valid answer" };
+  };
+
+  it("stops after two batches in a row without one, although other contacts were finished", async () => {
+    const contacts = seedMixed();
+    persona = answer(contacts, []);
+
+    await press();
+
+    expect(personas).toEqual(contacts.slice(0, 4));
+    expect(runs().map((run) => run.result!.cleared)).toEqual([1, 1]);
+    expect(endings().at(-1)).toEqual({
+      outcome: "stopped", remaining: 4,
+      message: "Stopped, because no persona could be written in two batches in a row. The last error: The model gave no valid answer. " +
+        `2 contacts had their turn and still need profile work. 4 contacts are left. ${GO_ON_FROM_OFFER}`,
+    });
+  });
+
+  it("goes on when a batch in between wrote one", async () => {
+    const contacts = seedMixed();
+    persona = answer(contacts, [3]);
+
+    await press();
+
+    expect(personas).toEqual(contacts);
+  });
+});
+
 describe("one press with the scheduler on (#183)", () => {
   it("queues the job as before and starts no batch itself", async () => {
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");

@@ -24,6 +24,8 @@ export type PipelineChain = PipelineChainPosition & {
   taken: number;
   /** The batch before found no name, because X did not answer or no public X page could be read. */
   hasUnreadBatchBefore?: boolean;
+  /** The batch before wrote no persona, because writing them failed. */
+  hasUnwrittenBatchBefore?: boolean;
   /** Picture hosts whose limit one of the batches has met. All batches share this set. */
   limitedPictureHosts: Set<string>;
 };
@@ -61,6 +63,7 @@ export function takePipelineBatch(
       batches: previous?.batches ?? Math.ceil(contactIds.length / plan.batchSize),
       total: contactIds.length,
       hasUnreadBatchBefore: previous?.hasUnreadBatchBefore,
+      hasUnwrittenBatchBefore: previous?.hasUnwrittenBatchBefore,
       limitedPictureHosts: previous?.limitedPictureHosts ?? new Set(),
     },
   };
@@ -127,11 +130,17 @@ export function isUnreadBatch(hydration: PipelineStepReport | undefined): boolea
     && hydration.outcomes.some(({ status, reason }) => status === "failed" || reason?.startsWith("x_web_"));
 }
 
-/** Why the batch finished nobody, with the last error a step gave. */
-function finishedNobody(stepReports: readonly PipelineStepReport[]): string {
+/** Whether a batch wrote no persona because writing them failed. Two in a row stop, as with lookups. */
+export function isUnwrittenBatch(personas: PipelineStepReport | undefined): boolean {
+  if (!personas) return false;
+  return !personas.outcomes.some(({ status }) => status === "generated")
+    && personas.outcomes.some(({ status }) => status === "failed");
+}
+
+function lastError(stepReports: readonly PipelineStepReport[]): string {
   const failed = stepReports.flatMap(({ outcomes }) => outcomes.filter(({ status }) => status === "failed"));
   const reason = failed.findLast((outcome) => outcome.reason)?.reason;
-  return `Stopped, because this batch finished no contact.${reason ? ` The last error: ${reason}` : ""}`;
+  return reason ? ` The last error: ${reason}` : "";
 }
 
 /** What follows after a run: the next batch, or the reason why there is none. */
@@ -147,6 +156,7 @@ export function concludePipelineRun(input: {
   workErrors: readonly string[];
   cleared: number;
   hydration: PipelineStepReport | undefined;
+  personas: PipelineStepReport | undefined;
   /** Contacts whose X profile was due when the batch began. */
   needsXLookup: ReadonlySet<string>;
   hydrationAdvice: string | null;
@@ -182,8 +192,14 @@ export function concludePipelineRun(input: {
       contacts,
     );
   }
+  if (chain.hasUnwrittenBatchBefore && input.personas && isUnwrittenBatch(input.personas)) {
+    return stoppedBecause(
+      `Stopped, because no persona could be written in two batches in a row.${lastError([input.personas])}`,
+      contacts,
+    );
+  }
   if (input.cleared === 0) {
-    return stoppedBecause(finishedNobody(input.stepReports), contacts);
+    return stoppedBecause(`Stopped, because this batch finished no contact.${lastError(input.stepReports)}`, contacts);
   }
   return {
     outcome: "continued",
