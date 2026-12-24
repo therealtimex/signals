@@ -240,15 +240,29 @@ function buildBacklogPredicate(resolved: ResolvedProfilePipelineFilters, now: nu
   return parts.length === 1 ? parts[0] : or(...parts)!;
 }
 
+/** Contacts that only wait for X are one part of the backlog, all others the other part (#183). */
+type BacklogPart = "all" | "otherWork" | "onlyXRetry";
+
+function buildPartPredicate(
+  resolved: ResolvedProfilePipelineFilters,
+  now: number,
+  part: BacklogPart,
+): SQL | undefined {
+  const otherWork = buildBacklogPredicate(resolved, now);
+  if (part === "otherWork") return otherWork;
+  if (!resolved.needsAvatar) return part === "all" ? otherWork : undefined;
+  const xRetry = xRetryPredicate(now);
+  return part === "all" ? or(otherWork, xRetry) : and(xRetry, sql`(${otherWork}) IS NOT 1`);
+}
+
 function buildWhereClause(
   resolved: ResolvedProfilePipelineFilters,
   now: number,
   extra?: SQL[],
-  withXRetries = resolved.needsAvatar,
+  part: BacklogPart = "all",
 ): SQL | undefined {
   const conditions: SQL[] = [...universeConditions()];
-  const otherWork = buildBacklogPredicate(resolved, now);
-  const backlog = withXRetries ? or(otherWork, xRetryPredicate(now)) : otherWork;
+  const backlog = buildPartPredicate(resolved, now, part);
   if (!backlog) return undefined;
   conditions.push(backlog);
   if (resolved.platform) conditions.push(platformFilter(resolved.platform));
@@ -312,31 +326,44 @@ export function countProfilePipelineBacklogAmong(
   return result?.value ?? 0;
 }
 
+function listBacklogPart(
+  resolved: ResolvedProfilePipelineFilters,
+  limit: number,
+  now: number,
+  part: BacklogPart,
+): string[] {
+  const whereClause = buildWhereClause(resolved, now, undefined, part);
+  if (!whereClause) return [];
+  return db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(whereClause)
+    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .limit(limit)
+    .all()
+    .map((row) => row.id);
+}
+
+/** One place in this many is for contacts that only wait for X. */
+const X_RETRY_SHARE = 4;
+
+/**
+ * Contacts that only wait for X get a quarter of the places, at least one, and the others the rest.
+ * Contacts from an archive have the lowest scores: by score alone, a large archive that X keeps
+ * refusing would come due again before the others had their turn; behind all others, it would never
+ * have one while the others fill every batch. Places that one side does not need go to the other.
+ */
 function selectBacklogContactIds(
   resolved: ResolvedProfilePipelineFilters,
   limit: number,
   now: number,
 ): string[] {
-  const whereClause = buildWhereClause(resolved, now);
-  if (!whereClause) return [];
-
-  // Contacts that only wait for X stand behind all others. Contacts from an archive have the lowest
-  // scores: in front, a large archive that X keeps refusing would come due again before the others
-  // had their turn.
-  const otherWork = buildBacklogPredicate(resolved, now);
-  return db
-    .select({ id: contacts.id })
-    .from(contacts)
-    .where(whereClause)
-    .orderBy(
-      sql`CASE WHEN ${otherWork} THEN 0 ELSE 1 END`,
-      asc(contacts.enrichmentScore),
-      asc(contacts.updatedAt),
-      asc(contacts.id),
-    )
-    .limit(limit)
-    .all()
-    .map((row) => row.id);
+  const others = listBacklogPart(resolved, limit, now, "otherWork");
+  const waiting = listBacklogPart(resolved, limit, now, "onlyXRetry");
+  // A batch of one has no place to share: it goes to the others.
+  const share = Math.min(Math.max(1, Math.floor(limit / X_RETRY_SHARE)), limit - 1);
+  const taken = waiting.slice(0, Math.max(share, limit - others.length));
+  return [...others.slice(0, limit - taken.length), ...taken];
 }
 
 export function planProfilePipelineRun(input?: ProfilePipelineRunInput): ProfilePipelineRunPlan {
@@ -387,7 +414,7 @@ export function planAvatarSourceRun(limit: number): { contactIds: string[]; back
     { needsAvatar: true, needsPersona: false, personaStale: false },
     nowUnix(),
     undefined,
-    false,
+    "otherWork",
   );
   const rows = db
     .select({ id: contacts.id })
@@ -418,7 +445,7 @@ export function nextThrottledAvatarRetries(now: number, limit: number): number[]
     { needsAvatar: true, needsPersona: false, personaStale: false },
     now + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1,
     [sql`${retryAt} > ${now}`],
-    false,
+    "otherWork",
   );
   return db
     .select({ at: retryAt })

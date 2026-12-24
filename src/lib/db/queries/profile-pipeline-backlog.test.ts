@@ -179,15 +179,17 @@ describe("profile pipeline backlog", () => {
     expect(countProfilePipelineBacklog({ needsAvatar: true, needsPersona: false })).toBe(1);
   });
 
-  it("puts contacts that only wait for X behind all others, once their wait is over (#183)", () => {
+  const seedForX = (name: string, score: number, avatarEnrich: Record<string, number>) => {
+    const contact = createContact({ name, metadata: JSON.stringify({ avatarEnrich }) });
+    seedActiveIdentity(contact.id);
+    setContactOrdering(contact.id, score, 1);
+    return contact.id;
+  };
+
+  it("puts contacts that only wait for X behind the others of a batch, once their wait is over (#183)", () => {
     resetCoreTables();
     const now = Math.floor(Date.now() / 1000);
-    const seed = (name: string, score: number, avatarEnrich: Record<string, number>) => {
-      const contact = createContact({ name, metadata: JSON.stringify({ avatarEnrich }) });
-      seedActiveIdentity(contact.id);
-      setContactOrdering(contact.id, score, 1);
-      return contact.id;
-    };
+    const seed = seedForX;
     const refused = { exhaustedAt: now - 60, xProfileDueAt: now - 1 };
     const waiting = seed("Waiting", 1, refused);
     const withoutPersona = seed("Without persona", 2, refused);
@@ -197,9 +199,34 @@ describe("profile pipeline backlog", () => {
 
     expect(planProfilePipelineRun().selectedContactIds).toEqual([withoutPersona, ordinary, waiting]);
     expect(planProfilePipelineRun({ batchSize: 2 })).toMatchObject({
-      backlogTotal: 3, selectedContactIds: [withoutPersona, ordinary],
+      backlogTotal: 3, selectedContactIds: [withoutPersona, waiting],
     });
     expect(countProfilePipelineBacklog({ needsAvatar: false })).toBe(1);
+    expect(planProfilePipelineRun({ filters: { needsAvatar: false } }).selectedContactIds).toEqual([withoutPersona]);
+  });
+
+  it.each([
+    // batch, others, waiting → others and waiting that are taken
+    [20, 25, 25, 15, 5],
+    [50, 60, 60, 38, 12],
+    [3, 5, 5, 2, 1],
+    [1, 5, 5, 1, 0],
+    [1, 0, 5, 0, 1],
+    [20, 25, 2, 18, 2],
+    [20, 3, 25, 3, 17],
+    [20, 25, 0, 20, 0],
+  ])("a batch of %i with %i others and %i that only wait for X takes %i and %i (#183)", (
+    batchSize, otherCount, waitingCount, takenOthers, takenWaiting,
+  ) => {
+    resetCoreTables();
+    const now = Math.floor(Date.now() / 1000);
+    const waiting = Array.from({ length: waitingCount }, (_, index) =>
+      seedForX(`Waiting ${index}`, index, { exhaustedAt: now - 60, xProfileDueAt: now - 1 }));
+    const others = Array.from({ length: otherCount }, (_, index) => seedForX(`Other ${index}`, 100 + index, {}));
+    for (const id of [...waiting, ...others]) seedSharedPersona(id);
+
+    expect(planProfilePipelineRun({ batchSize }).selectedContactIds)
+      .toEqual([...others.slice(0, takenOthers), ...waiting.slice(0, takenWaiting)]);
   });
 
   it("keeps a contact with only a remote avatar in the backlog until it is cached", () => {

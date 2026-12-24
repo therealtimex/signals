@@ -250,11 +250,11 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 ```sql
 SELECT c.id FROM contacts c
 WHERE <universe> AND <enabled backlog predicates>
-ORDER BY <only waits for X> ASC, c.enrichment_score ASC, c.updated_at ASC, c.id ASC
+ORDER BY c.enrichment_score ASC, c.updated_at ASC, c.id ASC
 LIMIT :batchSize
 ```
 
-Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` come after all others: contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would otherwise come due again before the others had their turn (#183).
+Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` are read with a query of their own and get a quarter of the places of a batch, rounded down, at least one: 5 of 20. They stand after the others of the batch. By score alone they would come first, since contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would come due again before the others had their turn; behind all others they would never have one while the others fill every batch. Places that one side does not need go to the other, and a batch of one goes to the others (#183).
 
 ```ts
 export type ProfilePipelineRunPlan = {
@@ -368,7 +368,7 @@ The X client stores batch-lookup rate limits under the stable `/users` endpoint 
    - **404** → record `metadata.avatarEnrich.gravatarMissAt = now`, fall through.
    - Network error → outcome `failed` with the message; **no** `exhaustedAt` marker (transient failures must retry next run).
 6. **All sources exhausted** → skip `no_source`: set `metadata.avatarEnrich.exhaustedAt = now`. The §4.2 TTL (30 days) re-admits the contact later — a future platform sync may repopulate `avatar_url` at any time and clears the predicate anyway.
-   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). It then stands behind every contact with other work due (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none. In a planned run, unavatar.io and Gravatar are not asked again for a contact that waits for X while `exhaustedAt` is less than 30 days old or `throttledAt` less than 6 hours; `exhaustedAt` then stays as it is.
+   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). A quarter of each batch is for such contacts (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none. In a planned run, unavatar.io and Gravatar are not asked again for a contact that waits for X while `exhaustedAt` is less than 30 days old or `throttledAt` less than 6 hours; `exhaustedAt` then stays as it is.
 
 After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contributes to `enrichmentScore` via `calculateEnrichmentScore`).
 

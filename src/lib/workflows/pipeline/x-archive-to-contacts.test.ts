@@ -34,6 +34,7 @@ import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
+import { getActivePersona } from "@/lib/db/queries/personas";
 import { createPlatformAccount, updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import {
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
@@ -52,7 +53,7 @@ import { executePipelineRun, runPipelineTemplate } from "@/lib/workflows/pipelin
 import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import { getValidatedPipelineFromTemplate } from "@/lib/workflows/pipeline/validate-pipeline-config";
 import { resetCoreTables } from "@/test/db";
-import { setContactOrdering } from "@/test/profile-pipeline-fixture";
+import { seedActiveIdentity, seedCachedAvatar, setContactOrdering } from "@/test/profile-pipeline-fixture";
 
 const RTX_ENV = { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
 const DAY = 24 * 60 * 60;
@@ -496,6 +497,32 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(plan.selectedContactIds).toHaveLength(20);
     // The picture sweep can do nothing for those that wait for X, so it leaves them out.
     expect(planAvatarCacheSweep()).toEqual({ contactIds: [other.id], backlogTotal: 1 });
+  }, 60_000);
+
+  it("asks X for a refused archive in every run, also while 200 others are due", async () => {
+    connectX();
+    await importFollowers(Array.from({ length: 60 }, (_, index) => String(4000 + index)));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runProfilePipelineUntilCaughtUp(template().id, { batchSize: 50, fetchImpl: network, env: RTX_ENV });
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    const others = Array.from({ length: 200 }, (_, index) => {
+      const contact = createContact({ name: `Colleague ${index}` });
+      seedActiveIdentity(contact.id, { platform: "linkedin" });
+      seedCachedAvatar(contact.id);
+      return contact.id;
+    });
+    lookups = [];
+
+    const asked: string[] = [];
+    for (let run = 1; run <= 4; run++) {
+      const { profiles } = await runPipeline();
+      asked.push(...Object.keys(profiles).filter((id) => profiles[id].reason === "x_rate_limited"));
+    }
+
+    expect(lookups.map((ids) => ids.length)).toEqual([5, 5, 5, 5]);
+    expect(new Set(lookups.flat()).size).toBe(20);
+    expect(asked).toHaveLength(20);
+    expect(others.filter((id) => getActivePersona(id))).toHaveLength(60);
   }, 60_000);
 
   it("asks the other picture services once in 30 days while a merged contact waits for X", async () => {
