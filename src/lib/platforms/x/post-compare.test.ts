@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { XLinkEntity, XMedia, XTweet } from "@/lib/platforms/x/client";
 import { comparePost, type SentPost } from "@/lib/platforms/x/post-compare";
 
@@ -165,6 +165,31 @@ describe("links", () => {
     expect(changed.links.detail).toContain("https://example.com/a");
     expect(changed.links.detail).toContain("https://example.com/b");
     expect(changed.text.state).toBe("not_right");
+  });
+});
+
+describe("a long text without spaces", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("is searched for a missing link without trying every part of it", () => {
+    let parsed = 0;
+    vi.stubGlobal("URL", class extends URL {
+      constructor(...input: ConstructorParameters<typeof URL>) {
+        super(...input);
+        parsed++;
+      }
+    });
+    const long = `https://example.com/${"文".repeat(10_000)}`;
+    const result = compare(long, `${long} https://t.co/1`, { urls: [link("https://t.co/1", "https://example.com/other")] });
+    expect(result).toMatchObject({ text: { state: "not_right" }, links: { state: "not_right" } });
+    expect(parsed).toBeLessThan(5_000);
+  });
+
+  it("still finds a link in it", () => {
+    const filler = "文".repeat(5_000);
+    const urls = [link("https://t.co/1", `https://example.com/${"a".repeat(500)}`)];
+    expect(compare(`${filler}${urls[0].expanded_url}。${filler}`, `${filler}https://t.co/1。${filler}`, { urls }))
+      .toMatchObject({ text: { state: "right" }, links: { state: "right" } });
   });
 });
 

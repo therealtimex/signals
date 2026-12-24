@@ -62,9 +62,14 @@ function endsWithMark(written: string, expanded: string): boolean {
   return last !== "/" && !expanded.endsWith(last) && isSameLink(written.slice(0, -1), expanded);
 }
 
+/** How many more characters than the whole address a written link can have, "http://" included. */
+const LINK_ALLOWANCE = 40;
+
 /** The link as it is written at this position of the text, or null when it isn't there. */
 function linkWrittenAt(text: string, position: number, expanded: string): string | null {
-  const word = /^\S+/.exec(text.slice(position))?.[0] ?? "";
+  // A text without spaces is one long word: only the part a link can fill is worth trying.
+  const longest = Math.max(expanded.length, parseUrl(expanded)?.href.length ?? 0) + LINK_ALLOWANCE;
+  const word = /^\S+/.exec(text.slice(position, position + longest))?.[0] ?? "";
   // A sentence can end right after the link, so a shorter part of the word can be the link.
   for (let end = word.length; end > 0; end--) {
     const written = word.slice(0, end);
