@@ -7,7 +7,7 @@ import {
   withoutScoreLimit,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { personaJobs, workflowRuns } from "@/lib/db/schema";
-import { runAgainAdvice } from "@/lib/workflows/pipeline/pipeline-chain";
+import { runAgainAdvice, withContinuation } from "@/lib/workflows/pipeline/pipeline-chain";
 
 /** A run of a pipeline template, as opposed to a run of an agent. */
 export const isPipelineRun = sql<number>`(json_valid(${workflowRuns.config}) AND json_extract(${workflowRuns.config}, '$.pipeline') IS NOT NULL)`;
@@ -66,16 +66,21 @@ export function failInterruptedPipelineRuns(
 
   const now = Math.floor(Date.now() / 1000);
   // Only while it is still running: a run that ended in the meantime keeps its outcome.
-  const end = (id: string, errors: string[]) => db.update(workflowRuns)
-    .set({ status: "failed", completedAt: now, updatedAt: now, errors: JSON.stringify(errors) })
+  const end = (id: string, errors: string[], result?: string) => db.update(workflowRuns)
+    .set({ status: "failed", completedAt: now, updatedAt: now, errors: JSON.stringify(errors), result })
     .where(and(eq(workflowRuns.id, id), eq(workflowRuns.status, "running")))
     .run();
   for (const run of interrupted) {
     const config = JSON.parse(run.config!) as StoredConfig;
-    const left = config.explicit ? 0 : countLeft(run, config.filters);
-    const advice = left === 0 ? ""
+    const left = config.explicit
+      ? keepProfilePipelineBacklog(config.selectedContactIds ?? [], withoutScoreLimit(config.filters)).length
+      : countLeft(run, config.filters);
+    const advice = left === 0 || config.explicit ? ""
       : ` ${left === 1 ? "1 contact still needs" : `${left} contacts still need`} profile work. ${runAgainAdvice(config.filters)}`;
-    end(run.id, [...storedErrors(run.errors), `Signals was closed or restarted during this run.${advice}`]);
+    const reason = "Signals was closed or restarted during this run.";
+    end(run.id, [...storedErrors(run.errors), reason], withContinuation(run.result, {
+      outcome: "stopped", remaining: left, message: `${reason}${advice}`,
+    }));
   }
 
   // The persona that was being written. One with a job belongs to a RealTimeX agent that may still answer.

@@ -511,9 +511,10 @@ describe("what the page of a run says at its end (#183)", () => {
     expect(runs().map((run) => run.status)).toEqual(["completed", "failed"]);
     expect(runs()[1].completedAt).toBeTypeOf("number");
     const errors = JSON.parse(runs()[1].errors!) as string[];
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^This batch could not start: .*disk full/);
-    expect(errors[0]).toContain(`3 contacts are left. ${GO_ON_FROM_OFFER}`);
+    expect(errors).toEqual([expect.stringMatching(/^This batch could not start: .*disk full/)]);
+    expect(endings()[1]).toEqual({
+      outcome: "stopped", remaining: 3, message: `${errors[0]}. 3 contacts are left. ${GO_ON_FROM_OFFER}`,
+    });
     expect(await press()).toMatchObject({ success: true });
     expect(personas).toEqual(contacts);
   });
@@ -528,9 +529,24 @@ describe("what the page of a run says at its end (#183)", () => {
     await press();
 
     expect(runs().map((run) => run.status)).toEqual(["completed", "failed"]);
-    expect(JSON.parse(runs()[1].errors!)).toEqual([
-      "Pipeline execution failed: disk full",
-      `No further batch was started. 3 contacts are left. ${GO_ON_FROM_OFFER}`,
+    expect(JSON.parse(runs()[1].errors!)).toEqual(["Pipeline execution failed: disk full"]);
+    expect(endings()[1]).toEqual({
+      outcome: "stopped", remaining: 3,
+      message: `Stopped because of an error: disk full. 3 contacts are left. ${GO_ON_FROM_OFFER}`,
+    });
+  });
+
+  it("says the same when a run of one batch broke off, and only the reason for named contacts", async () => {
+    const contacts = seedContacts(3);
+    persona = () => { throw new Error("disk full"); };
+
+    await press({ scheduleDrain: false });
+    await press({ contactIds: contacts, filters: undefined });
+
+    expect(runs().map((run) => run.status)).toEqual(["failed", "failed"]);
+    expect(endings()).toEqual([
+      { outcome: "stopped", remaining: 2, message: `Stopped because of an error: disk full. 2 contacts are left. ${GO_ON_FROM_OFFER}` },
+      { outcome: "stopped", remaining: 3, message: "Stopped because of an error: disk full." },
     ]);
   });
 });

@@ -29,7 +29,7 @@ export type PipelineContactOutcome = {
   status: "updated" | "generated" | "verified" | "skipped" | "failed";
   reason?: string;
   detail?: Record<string, unknown>;
-  /** The contact has several accounts, and the lookup of another one was skipped for this reason. */
+  /** The contact has several accounts, and another one was skipped for this reason, or X calls it suspended. */
   alsoSkipped?: { reason: string; detail?: Record<string, unknown> };
 };
 
@@ -96,7 +96,7 @@ export type PipelineRunContinuation = {
   outcome: "continued" | "finished" | "stopped";
   /** What a person reads on the run page. */
   message: string;
-  /** Contacts of this press that need work and that no batch has reached. */
+  /** Contacts of this press that need work and that no batch has reached. After a restart: all that are due, or those of the named contacts that are. */
   remaining: number;
   nextRunId?: string;
 };
@@ -126,6 +126,9 @@ export type PipelineRunResult = {
   cleared: number;
   remainingBacklog: number;
   complete: boolean;
-  /** Only on runs that work through the whole backlog, and on runs a person stopped. */
+  /**
+   * Only on runs that work through the whole backlog, that a person stopped, or that broke off. Those
+   * that broke off usually have no other field of this result.
+   */
   continuation?: PipelineRunContinuation;
 };

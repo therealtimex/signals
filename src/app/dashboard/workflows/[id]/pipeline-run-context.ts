@@ -1,4 +1,4 @@
-import type { PipelineChainPosition, PipelineRunResult } from "@/lib/workflows/pipeline/types";
+import type { PipelineChainPosition, PipelineRunContinuation, PipelineRunResult } from "@/lib/workflows/pipeline/types";
 
 export type PipelineRunContext = {
   backlogTotal: number;
@@ -8,6 +8,8 @@ export type PipelineRunContext = {
   isStopRequested: boolean;
   /** Null while the run works, and when it broke off before it could count. */
   result: PipelineRunResult | null;
+  /** Why the run was the last one, or which one goes on after it. Also there when it broke off. */
+  continuation?: PipelineRunContinuation;
 };
 
 export function parsePipelineRunContext(run: {
@@ -33,6 +35,7 @@ export function parsePipelineRunContext(run: {
       chain: config.chain ?? null,
       isStopRequested: config.stopRequestedAt != null,
       result: typeof result.processed === "number" ? (result as PipelineRunResult) : null,
+      continuation: result.continuation,
     };
   } catch {
     return null;

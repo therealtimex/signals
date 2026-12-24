@@ -48,6 +48,7 @@ import {
   stoppedBecause,
   takePipelineBatch,
   type PipelineChain,
+  withContinuation,
 } from "@/lib/workflows/pipeline/pipeline-chain";
 import {
   recordDistributedPipelineContactSteps,
@@ -717,15 +718,20 @@ export async function runPipelineTemplate(
     env,
   }).catch((error) => {
     const message = error instanceof Error ? error.message : "Pipeline execution failed";
-    const errors = [...parseRunErrors(run.errors), `Pipeline execution failed: ${message}`];
-    if (chain) {
-      const contacts = countContactsOfPress(plan.selectedContactIds, chain, plan.filters);
-      errors.push(stoppedBecause("No further batch was started.", contacts).message);
-    }
+    const contacts = countContactsOfPress(plan.selectedContactIds, chain, plan.filters);
+    // Named contacts were not taken from the backlog, so "run this workflow again" is no advice for them.
+    const { outcome, message: whole } = stoppedBecause(
+      `Stopped because of an error: ${message}`,
+      plan.explicit ? { ...contacts, remaining: 0 } : contacts,
+    );
     updateWorkflowRun(run.id, {
       status: "failed",
       completedAt: Math.floor(Date.now() / 1000),
-      errors: JSON.stringify(errors),
+      errors: JSON.stringify([...parseRunErrors(run.errors), `Pipeline execution failed: ${message}`]),
+      result: withContinuation(
+        getWorkflowRun(run.id)?.result ?? null,
+        { outcome, message: whole, remaining: contacts.remaining },
+      ),
       errorItems: 1,
     });
   });
@@ -1126,13 +1132,12 @@ async function startNextBatch(
     return;
   }
   // It broke between the making of its row and its work. Left running, it would block every new start.
+  const reason = `This batch could not start: ${refusal}`;
   updateWorkflowRun(nextRunId, {
     status: "failed",
     completedAt: Math.floor(Date.now() / 1000),
-    errors: JSON.stringify([
-      ...parseRunErrors(nextRun.errors),
-      stoppedBecause(`This batch could not start: ${refusal}`, contacts).message,
-    ]),
+    errors: JSON.stringify([...parseRunErrors(nextRun.errors), reason]),
+    result: withContinuation(nextRun.result, stoppedBecause(reason, contacts)),
     errorItems: 1,
   });
 }

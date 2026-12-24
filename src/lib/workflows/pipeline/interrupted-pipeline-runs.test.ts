@@ -9,6 +9,7 @@ import { personaJobs, scheduledJobs, workflowRuns } from "@/lib/db/schema";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import { failInterruptedPipelineRuns } from "@/lib/workflows/pipeline/interrupted-pipeline-runs";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
+import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import { resetCoreTables } from "@/test/db";
 import {
   seedActiveIdentity,
@@ -22,7 +23,10 @@ const pipeline = {
   version: 2, planner: "contact_profile", batchSize: 20,
   steps: [{ id: "persona", executor: "llm", handler: "generate_persona" }],
 };
+const CUT_OFF = "Signals was closed or restarted during this run.";
 let templateId = "";
+/** What the page of a run says at its end. */
+const ending = (id: string) => (JSON.parse(getWorkflowRun(id)!.result!) as PipelineRunResult).continuation;
 
 function seedContact(): string {
   const contact = createContact({ name: "Contact" });
@@ -67,10 +71,11 @@ describe("pipeline runs that a restart cut off (#183)", () => {
     const run = getWorkflowRun(interrupted)!;
     expect(run.status).toBe("failed");
     expect(run.completedAt).toBeTypeOf("number");
-    expect(JSON.parse(run.errors!)).toEqual([
-      "thread is busy",
-      'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.',
-    ]);
+    expect(JSON.parse(run.errors!)).toEqual(["thread is busy", CUT_OFF]);
+    expect(ending(interrupted)).toEqual({
+      outcome: "stopped", remaining: 2,
+      message: 'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.',
+    });
     expect(await press()).toMatchObject({ success: true });
   });
 
@@ -88,7 +93,7 @@ describe("pipeline runs that a restart cut off (#183)", () => {
 
     failInterruptedPipelineRuns(STARTED);
 
-    expect(JSON.parse(getWorkflowRun(second)!.errors!).at(-1)).toBe(
+    expect(ending(second)!.message).toBe(
       "Signals was closed or restarted during this run. 3 contacts still need profile work. " +
       'To go on, run this workflow again from the agent gallery. If "Go on until all are done" is shown there, switch it on. ' +
       "A run from there takes the contacts that are due under the workflow's own filters, not only those chosen for this run, and can write personas for them.",
@@ -138,13 +143,12 @@ describe("pipeline runs that a restart cut off (#183)", () => {
   });
 
   it("names no number for a run over named contacts, and none when nothing is left", () => {
-    const text = "Signals was closed or restarted during this run.";
     const all = startedRun(STARTED - 60);
     failInterruptedPipelineRuns(STARTED);
-    seedContact();
-    const named = startedRun(STARTED - 60, { pipeline: {}, explicit: true });
+    const named = startedRun(STARTED - 60, { pipeline: {}, explicit: true, selectedContactIds: [seedContact()] });
     failInterruptedPipelineRuns(STARTED);
-    for (const id of [all, named]) expect(JSON.parse(getWorkflowRun(id)!.errors!).at(-1)).toBe(text);
+    expect(ending(all)).toEqual({ outcome: "stopped", remaining: 0, message: CUT_OFF });
+    expect(ending(named)).toEqual({ outcome: "stopped", remaining: 1, message: CUT_OFF });
   });
 
   it("leaves runs of this process, ended runs and runs of agents alone", () => {

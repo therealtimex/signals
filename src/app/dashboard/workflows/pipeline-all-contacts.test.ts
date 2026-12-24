@@ -8,6 +8,8 @@ import { ActivateDialog, ActivateDialogPipelineBacklog } from "./activate-dialog
 import { ArchivePipelineFollowUp } from "./archive-pipeline-follow-up";
 import { PipelineRunCard } from "./[id]/pipeline-run-card";
 import { parsePipelineRunContext } from "./[id]/pipeline-run-context";
+import { WorkflowRunLive } from "./[id]/workflow-run-live";
+import type { WorkflowRunWithSteps } from "@/lib/db/types";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh: vi.fn() }) }));
@@ -230,6 +232,36 @@ describe("the page of a run", () => {
     expect(text()).not.toContain("Batch");
     await render(card("failed", {}));
     expect(text()).toContain("This run was to process 50 of 120.");
+  });
+
+  describe("that failed", () => {
+    const page = (errors: string[], result: unknown = {}, config: unknown = { pipeline: {} }) =>
+      createElement(WorkflowRunLive, {
+        initialAgentThread: { state: "none", threadPath: null },
+        initialRun: {
+          id: "run-1", workflowType: "enrich", status: "failed", steps: [], totalItems: 50, processedItems: 2,
+          successItems: 2, skippedItems: 0, errorItems: 1, inputTokens: 0, outputTokens: 0, costUsd: 0,
+          config: JSON.stringify(config), errors: JSON.stringify(errors), result: JSON.stringify(result),
+        } as unknown as WorkflowRunWithSteps,
+      });
+
+    // The text of the page, so without the hover text that a phone can't show.
+    it("says why, and how to go on, in full", async () => {
+      const message = "This batch could not start: fetch failed. 5 contacts are left. " +
+        'Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.';
+      await render(page(["This batch could not start: fetch failed"], {
+        continuation: { outcome: "stopped", remaining: 5, message },
+      }));
+      expect(text()).toContain(message);
+    });
+
+    it("shows an unknown error in full, and keeps it short for runs of agents", async () => {
+      const error = "Personas can't be written, because no model is set for this workspace in RealTimeX. Choose one there.";
+      await render(page([error]));
+      expect(text()).toContain(error);
+      await render(page([error], {}, {}));
+      expect(text()).not.toContain(error);
+    });
   });
 
   it("is not shown for runs of agents", () => {

@@ -59,7 +59,7 @@ export function PipelineRunCard({
 }) {
   const { chain, result } = context;
   const isRunning = status === "running";
-  const continuation = isRunning ? undefined : result?.continuation;
+  const continuation = isRunning ? undefined : context.continuation;
   const batch = chain && chain.batches > 1 ? `Batch ${chain.batch} of ${chain.batches} · ` : "";
 
   return (

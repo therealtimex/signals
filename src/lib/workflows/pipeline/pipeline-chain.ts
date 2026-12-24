@@ -121,6 +121,17 @@ export function stoppedBecause(reason: string, { remaining, stillOpen, filters }
   return { outcome: "stopped", remaining, message: `${sentence}${describeStillOpen(stillOpen)}${left}` };
 }
 
+/** The stored result of a run that broke off, with what a person reads on its page. */
+export function withContinuation(storedResult: string | null, continuation: PipelineRunContinuation): string {
+  let result: object = {};
+  try {
+    result = (JSON.parse(storedResult ?? "{}") as object | null) ?? {};
+  } catch {
+    // It was cut off while it was written.
+  }
+  return JSON.stringify({ ...result, continuation });
+}
+
 /**
  * An expired login is noted on every contact. It counts only on one whose X profile was due. A refusal
  * counts as well when X had already answered for another account of the contact.
