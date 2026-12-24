@@ -155,13 +155,18 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
       ? "X didn't say where a link in the post goes."
       : null;
   // What hangs on a link in the text was not attached by Signals. X's short form can name it alone.
-  const written = [...new Set([...entities, ...(tweet.entities?.urls ?? [])])].filter(isWritten);
+  const all = [...new Set([...entities, ...(tweet.entities?.urls ?? [])])];
+  const written = all.filter(isWritten);
   return {
     raw,
     links,
     addedUrls: new Set([...added].map((link) => link.url)),
     gap,
     linkedMedia: new Set(written.map((link) => link.media_key)),
+    /** The files X names on its own link to this post's pictures or video: they are attached for sure. */
+    ownMedia: new Set(
+      all.filter((link) => !isWritten(link) && statusIdInUrl(link.expanded_url) === tweet.id).map((link) => link.media_key)
+    ),
     /** A link to a post's picture or video, without X saying whether it counts that as attached. */
     unclearMedia: written.some((link) => !link.media_key && leadsToMedia(link)),
   };
@@ -301,6 +306,14 @@ function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost, post: Post
     if (index >= 0) left.splice(index, 1);
     return index >= 0;
   });
+  if (same && post.unclearMedia && !keys.every((key) => post.ownMedia.has(key))) {
+    return {
+      state: "not_checked",
+      detail:
+        `X shows ${describeMedia(known)}, as many as were sent. X can count the picture or video that a link ` +
+        `in the text leads to, so a sent file can still be missing.${playback}`,
+    };
+  }
   return same
     ? { state: "right", detail: `${describeMedia(known)} attached, as sent. What it shows was not compared.${playback}` }
     : {

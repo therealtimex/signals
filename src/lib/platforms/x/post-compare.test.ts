@@ -318,6 +318,28 @@ describe("media", () => {
         .toBe("not_right");
     });
 
+    it("can stand in for a missing file, unless X names the sent ones on its own link", () => {
+      const unnamed = link("https://t.co/1", video);
+      const both = "Look https://t.co/1 https://t.co/pic";
+      const own = (key: string) => link("https://t.co/pic", `https://x.com/brand/status/${ID}/photo/1`, { media_key: key });
+      for (const [mediaTypes, media] of [
+        [["image/png"], [photo()]], [["video/mp4"], [clip]], [["image/png", "image/png"], [photo(), photo("3_2")]],
+      ] as const) {
+        const sent = { text: `Look ${video}`, mediaTypes: [...mediaTypes] };
+        expect(compare(sent, "Look https://t.co/1", { urls: [unnamed], media: [...media] }).media).toEqual({
+          state: "not_checked", detail: expect.stringContaining("so a sent file can still be missing."),
+        });
+        const named = [unnamed, ...media.map((item) => own(item.media_key))];
+        expect(compare(sent, both, { urls: named, media: [...media] }))
+          .toMatchObject({ text: { state: "right" }, media: { state: "right" }, links: { state: "right" } });
+      }
+      // Only one of two files is named, and a file of another kind is wrong either way.
+      const two = { text: `Look ${video}`, mediaTypes: ["image/png", "image/png"] };
+      expect(compare(two, both, { urls: [unnamed, own("3_1")], media: [photo(), photo("3_2")] }).media.state).toBe("not_checked");
+      expect(compare({ text: `Look ${video}`, mediaTypes: ["image/png"] }, "Look https://t.co/1", { urls: [unnamed], media: [clip] }).media.state)
+        .toBe("not_right");
+    });
+
     it("is found in a long post too", () => {
       const long = `${"word ".repeat(80)}${video}`;
       expect(compare(long, "word… https://t.co/self", {
