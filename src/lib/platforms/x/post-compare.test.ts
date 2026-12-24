@@ -203,6 +203,19 @@ describe("media", () => {
     expect(compare({ mediaTypes: ["video/mp4"] }, "", { media: [photo()] }).media.state).toBe("not_right");
   });
 
+  it("doesn't judge the files of a thread, but does judge a thread without files", () => {
+    const thread = (count: number) => ({ mediaTypes: Array(count).fill("image/png"), isThread: true });
+    for (const media of [[photo()], [photo(), photo("3_2")], []]) {
+      expect(compare(thread(2), "", { media }).media.state).toBe("not_checked");
+    }
+    expect(compare(thread(2), "", { media: [photo()] }).media.detail).toBe(
+      "The thread was sent with 2 files, and X shows 1 file on its first post. " +
+      "Signals doesn't know which file belongs to which post."
+    );
+    expect(compare(thread(0), "").media.state).toBe("right");
+    expect(compare(thread(0), "", { media: [photo()] }).media.state).toBe("not_right");
+  });
+
   it("never says that a video plays", () => {
     expect(compare({ mediaTypes: ["video/mp4"] }, "", { media: [{ media_key: "7_1", type: "video" }] }).media).toEqual({
       state: "right", detail: "1 video attached, as sent. What it shows was not compared. Playback was not checked.",

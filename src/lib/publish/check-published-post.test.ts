@@ -263,6 +263,19 @@ describe("checkPublishedPost", () => {
     });
   });
 
+  it("doesn't call a thread with a picture on each post wrong", async () => {
+    connect();
+    const { item } = await publish({ payload: { threadTexts: ["Second"], mediaAssetIds: [picture(), picture()] } });
+    x({
+      data: tweet({ attachments: { media_keys: ["3_1"] } }),
+      includes: { media: [{ media_key: "3_1", type: "photo" }] },
+    });
+    expect(await check(item.id)).toMatchObject({
+      text: { state: "right" }, links: { state: "right" },
+      media: { state: "not_checked", detail: expect.stringContaining("which file belongs to which post") },
+    });
+  });
+
   it("has nothing to compare for a post sent without a publish job", async () => {
     connect();
     const item = createContentItem({ body: text, contentType: "post", status: "published" });

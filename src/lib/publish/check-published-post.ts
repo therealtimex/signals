@@ -73,7 +73,6 @@ export interface CheckablePost {
   /** The profile that published, without "@"; null when Signals doesn't know it. */
   handle: string | null;
   sent: SentPost | null;
-  isThread: boolean;
 }
 
 export class PostCheckError extends Error {
@@ -97,6 +96,7 @@ export function sentByJob(payload: PublishJobPayload): SentPost {
   return {
     text: payload.text,
     mediaTypes: payload.mediaAssetIds.map((id) => getMediaAsset(id)?.mimeType ?? null),
+    isThread: !!payload.threadTexts?.length,
     quotedPostId:
       normalizePublishJobKind(payload.kind) === "quote"
         ? payload.sourcePostId ?? /\/status\/(\d+)/.exec(payload.sourcePostUrl ?? "")?.[1]
@@ -137,7 +137,6 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
           platformPostId,
           handle: plainHandle(reported?.target.handle) ?? plainHandle(target?.handle),
           sent: reported ? sentByJob(reported.payload) : null,
-          isThread: !!reported?.payload.threadTexts?.length,
         },
       ];
     });
@@ -229,12 +228,12 @@ interface ReadResult {
 }
 
 async function readPost(checkable: CheckablePost, waitedTooLong = false): Promise<ReadResult> {
-  const { post, platformPostId, sent, isThread } = checkable;
+  const { post, platformPostId, sent } = checkable;
   const base = {
     contentItemId: post.contentItemId,
     platformPostId,
     platformUrl: post.platformUrl ?? buildPlatformPostUrl("x", platformPostId),
-    ...(isThread ? { note: "Only the first post of the thread was checked." } : {}),
+    ...(sent?.isThread ? { note: "Only the first post of the thread was checked." } : {}),
   };
   const unread = (live: CheckFinding, askedAs: string | null) => {
     const rest = notChecked("X didn't return the post.");

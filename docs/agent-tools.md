@@ -684,7 +684,7 @@ its `errors`.
 | `linkTargets` | `{ url, endsAt? }` for each link; `endsAt` is X's own record of where redirects end |
 | `numbers` | `likes`, `replies`, `reposts`, `quotes`, `bookmarks`, `views`. `null` means X didn't report the counter, never 0; those are also listed in `notReportedByX`. The whole field is `null` when the post wasn't read |
 
-The text is compared with the publish job's own copy, so later edits of the content item don't matter. A post sent without a publish job has no such copy: its text, media and links are `not_checked`. Playback of a video and the contents of a picture are never checked, and neither are the other posts of a thread. Every attempt is stored with the content item, and the numbers X reports become a new metrics snapshot. A draft, an imported post, a repost or a post on another platform is `VALIDATION_ERROR`.
+The text is compared with the publish job's own copy, so later edits of the content item don't matter. A post sent without a publish job has no such copy: its text, media and links are `not_checked`. Playback of a video and the contents of a picture are never checked, and neither are the other posts of a thread. When a thread was sent with files, `media` is `not_checked`: the job doesn't say which file belongs to which post. Every attempt is stored with the content item, and the numbers X reports become a new metrics snapshot. A draft, an imported post, a repost or a post on another platform is `VALIDATION_ERROR`.
 
 ## Writing content tools
 

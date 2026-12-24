@@ -20,6 +20,8 @@ export interface SentPost {
   text: string;
   /** MIME type of each attached file; null when Signals no longer has the file. */
   mediaTypes: (string | null)[];
+  /** The files belong to a whole thread. Nothing says which of them the first post has. */
+  isThread?: boolean;
   /** For a quote post: the ID of the quoted post, whose link X can add to the text. */
   quotedPostId?: string | null;
 }
@@ -215,6 +217,14 @@ function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost): CheckFind
   const playback = known.includes("video") ? " Playback was not checked." : "";
   const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
 
+  if (sent.isThread && sent.mediaTypes.length > 0) {
+    return {
+      state: "not_checked",
+      detail:
+        `The thread was sent with ${files(sent.mediaTypes.length)}, and X shows ${keys.length ? files(keys.length) : "none"} ` +
+        `on its first post. Signals doesn't know which file belongs to which post.${playback}`,
+    };
+  }
   if (keys.length !== sent.mediaTypes.length) {
     return {
       state: "not_right",
