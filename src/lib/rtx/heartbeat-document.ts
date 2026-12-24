@@ -39,6 +39,8 @@ export interface HeartbeatReading {
   /** Everything the block says besides its tasks, the setting included. */
   besides: string;
   tasks: HeartbeatTaskReading[];
+  /** The first and the last line of the block that holds the tasks; null without one. */
+  block: [number, number] | null;
 }
 
 /** Something for which RealTimeX rejects the file. */
@@ -114,6 +116,8 @@ const TASK_FIELDS = fields(
     "threadSlug useProvidedThreadSlug directPrompt resumeSession autoCloseTerminalOnStop owner " +
     "promptArtifactCategory promptArtifactRetention",
 );
+/** Whether RealTimeX has such a field for a task, as its key is written in the file. */
+export const isTaskField = (key: string) => TASK_FIELDS.has(fieldName(key));
 const HEARTBEAT_SWITCHES = ["enabled", "autoPilotEnabled", "resumeSession", "autoCloseTerminalOnStop"];
 const TASK_SWITCHES = ["default", "useProvidedThreadSlug", "directPrompt", "resumeSession", "autoCloseTerminalOnStop"];
 
@@ -507,12 +511,14 @@ function read(content: string, checker: HeartbeatChecker): HeartbeatReading {
   const enabled = checker.settings(root);
   let [rawList, list] = [raw.tasks, root.tasks];
   let cut = block?.cut;
+  let source = block;
   if (list === undefined) {
     const below = findListBelow(rest, checker);
     if (below) {
       const supplement = readBlock(below, new Set(["tasks"]), checker);
       [rawList, list] = [supplement.raw.tasks, supplement.root.tasks];
       cut = below.cut;
+      source = below;
     }
   }
   list ??= [];
@@ -534,6 +540,7 @@ function read(content: string, checker: HeartbeatChecker): HeartbeatReading {
     settings: raw.heartbeat === undefined ? "" : describeYaml(raw.heartbeat),
     besides: describeYaml(besides),
     tasks,
+    block: source && [source.toFileLine(0), source.toFileLine(source.lines.length - 1)],
   };
 }
 

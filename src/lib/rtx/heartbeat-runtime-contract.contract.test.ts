@@ -404,11 +404,15 @@ const wholeTask = (task: Task): Task => ({
   prompt: String(task.prompt ?? "").replace(/\r/g, "").trimEnd(),
 });
 
+/** A name as the file means it: line by line, the scheduler leaves a comment and then the quotes on it. */
+const bareName = (name: string) => name.replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2");
+
 /** Each other task by its name, or by its place among those of that name. */
-function othersOf(tasks: string[]): Map<string, Task> {
+function othersOf(tasks: string[], names: string[]): Map<string, Task> {
   const map = new Map<string, Task>();
   for (const task of tasks.map((one) => JSON.parse(one) as Task)) {
-    if (task.name === SCOUT.name) continue;
+    // Another task can really be called `snowball-seed-scout # x`, in quotes.
+    if (task.name === SCOUT.name || (bareName(task.name) === SCOUT.name && !names.includes(task.name))) continue;
     let key = task.name;
     while (map.has(key)) key += "+";
     map.set(key, wholeTask(task));
@@ -424,10 +428,15 @@ const isRunOnSchedule = ({ cron, interval }: Task) => Boolean(cron || (interval 
  * One that it didn't find before it has to read as that reader does, but for a comment behind a text.
  */
 function harmDone(was: RuntimeView, is: RuntimeView): string | null {
-  const [old, now, right] = [othersOf(was.listedFull), othersOf(is.listedFull), othersOf(was.full)];
+  const [old, now, right] = [was.listedFull, is.listedFull, was.full].map((tasks) => othersOf(tasks, was.tasks));
   const bare = (text: unknown) => String(text).replace(/\s+#.*$/, "");
-  if ([...now.keys()].join("\n") !== [...right.keys()].join("\n")) {
-    for (const key of old.keys()) if (!now.has(key)) return `loses the task ${key} for the scheduler`;
+  // First of all, and without looking at the other reader: the scheduler can have a task from a list
+  // that the other one doesn't read. Only a line in a text that looks like a task is none.
+  for (const key of old.keys()) {
+    // The quote that ends such a text can stand behind it.
+    const name = bareName(key).replace(/["']$/, "");
+    const isText = !right.has(name) && was.full.some((task) => Object.values(JSON.parse(task)).some((text) => String(text).includes(`- name: ${name}`)));
+    if (!isText && !now.has(key) && !now.has(name)) return `loses the task ${key} for the scheduler`;
   }
   for (const [key, task] of now) {
     const [before, meant] = [old.get(key), right.get(key) ?? right.get(bare(key))];
@@ -441,6 +450,48 @@ function harmDone(was: RuntimeView, is: RuntimeView): string | null {
     }
   }
   return null;
+}
+
+/**
+ * The first line that a write took from the user, or null. Told by the lines alone, with nothing of
+ * the code under test. The files here write the scout's entry with these fields; it ends at the first
+ * line that has none of them at its own indentation. Blank lines don't count. A comment behind an
+ * empty `tasks:` may stand below it, `[]` may go, and the setting that a deploy adds may be there.
+ */
+function lineTaken(before: string, after: string): string | null {
+  const linesOf = (text: string) => {
+    const lines = text.replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n");
+    const kept: string[] = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      const dash = lines[index].match(/^( *)- (?=\S)/);
+      let end = index;
+      if (dash) {
+        const isField = (line: string) =>
+          line.startsWith(`${dash[1]}  `) && /^(?:name|executor|command|interval|cron|timeout|skills|id|cwd):(?: |$)/.test(line.slice(dash[1].length + 2));
+        const isOpen = (line: string) => /^ *skills:$/.test(line);
+        end = index + 1;
+        while (end < lines.length && (isField(lines[end]) || (/^ +- \w+$/.test(lines[end]) && (isOpen(lines[end - 1]) || / - \w+$/.test(lines[end - 1]))))) end += 1;
+        if (!lines.slice(index, end).some((line) => /^ *(?:- )?name: (["']?)snowball-seed-scout\1(?:\s+#.*)?$/.test(line))) end = index;
+      }
+      if (end > index) index = end - 1;
+      else if (lines[index].trim() !== "") kept.push(lines[index]);
+    }
+    return kept;
+  };
+  const isAdded = !/^heartbeat:/m.test(before);
+  const now = linesOf(isAdded ? after.replace(/^(?:heartbeat:\r?\n {2}enabled: true\r?\n {2}timezone: .*\r?\n)/m, "") : after);
+  let at = 0;
+  for (const line of linesOf(before)) {
+    if (now[at] === line) at += 1;
+    else {
+      const key = line.match(/^tasks: *(?:\[\])? *(#.*)?$/);
+      if (!key || now[at] !== "tasks:") return line;
+      at += 1;
+      if (key[1] && now[at]?.trim() !== key[1]) return line;
+      if (key[1]) at += 1;
+    }
+  }
+  return now.slice(at).filter((line) => line !== "tasks:")[0] ?? null;
 }
 
 /** The other tasks that the scheduler runs on schedule. */
@@ -1617,6 +1668,73 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           seen.named += edit.alsoSwitchedOn.length;
           if (edit.alsoSwitchedOn.join("\n") !== dueOthers(is).join("\n")) fail(`names ${edit.alsoSwitchedOn}, the scheduler runs ${dueOthers(is)}`);
           if (!is.listed.includes(SCOUT.name) || !is.enabled) fail("says on");
+        });
+      }
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      for (const [what, count] of Object.entries(seen)) expect(count, what).toBeGreaterThan(20);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("takes no line and no task away, whatever stands around the scout's own entry", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-lines-"));
+    try {
+      const names = ["", " # from Signals", "   # mine"].flatMap((comment) => ["", '"', "'"].map((quote) => `${quote}${SCOUT.name}${quote}${comment}`));
+      const own = (name: string, more = "") => `- name: ${name}\n  executor: shell\n  command: old.sh\n  interval: 2h\n${more}`;
+      const OWNS = ["", ...names.map((name) => own(name)), own(SCOUT.name, "  skills:\n    - mail\n"), `- executor: shell\n  name: ${SCOUT.name} # x\n  command: old.sh\n  cron: 0 8 * * *\n`];
+      const OTHERS = [
+        "",
+        "- name: a\n  prompt: p\n  interval: 24h\n",
+        "- name: a # mine\n  prompt: p # c\n  interval: 24h # daily\n",
+        '- name: a\n  prompt: "One\n    two"\n  interval: 24h\n',
+      ];
+      const ABOVE = ["", "# from Signals\n", "\n## Later\n\n"];
+      const BELOW = [
+        "",
+        "\n## Notes\n\n  Goal: find leads\n  Tone: friendly\n",
+        "\n## Rules\n\n    - never send mail\n    Owner: Anna\n",
+        "# x\n  Goal: find leads\n",
+        "\n  Goal: find leads\n",
+        "\n## Backup\n\n  tasks:\n    - name: weekly\n      prompt: w\n      interval: 7d\n",
+        "\n## Mine\n\ntasks:\n- name: b\n  prompt: q\n  interval: 6h\n",
+      ];
+      const lists: string[] = [];
+      for (const key of ["tasks:\n", "tasks: # mine\n"]) {
+        for (const mine of OWNS) for (const other of OTHERS) for (const above of ABOVE) lists.push(`${key}${other}${above}${mine}`, `${key}${above}${mine}${other}`);
+      }
+      const contents: string[] = [];
+      for (const list of new Set([...lists, "tasks: []\n", "tasks: [] # none\n"])) {
+        for (const below of BELOW) {
+          for (const top of ["# H\n\n", "heartbeat:\n  enabled: true\n", "---\nheartbeat:\n  enabled: true\n---\n\n"]) contents.push(`${top}${list}${below}`);
+        }
+      }
+      const files = contents.map((text, index) => (index % 3 === 0 ? text.replace(/\n/g, "\r\n") : text));
+      const before = readWithRealtimeX(appRepo as string, dir, files);
+      const paused = { ...SCOUT, interval: "disabled" };
+      const failures: string[] = [];
+      const seen = { written: 0, refused: 0, second: 0 };
+      for (const action of ["deploy", "pause", "remove"]) {
+        const edits = files.map((content) => {
+          try {
+            if (action === "deploy") return deployHeartbeatShellTask(content, SCOUT, "UTC").content;
+            return (action === "pause" ? upsertHeartbeatShellTask : retireHeartbeatShellTask)(content, paused);
+          } catch (error) {
+            expect(String(error)).toContain("did not change HEARTBEAT.md");
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit ?? files[index]));
+        edits.forEach((edit, index) => {
+          const [was, is] = [before[index], after[index]];
+          if (was.status === "invalid") return;
+          seen[edit === null ? "refused" : "written"] += 1;
+          if (edit === null) return;
+          if (was.listed.includes("b") && !was.tasks.includes("b")) seen.second += 1;
+          const line = lineTaken(files[index], edit);
+          const harm = line === null ? harmDone(was, is) : `takes ${JSON.stringify(line)}`;
+          if (is.status === "invalid" || harm) failures.push(`${action} ${harm ?? "written, and RealTimeX rejects it"}: ${JSON.stringify(files[index])}`);
+          if (is.tasks.filter((name) => name === SCOUT.name).length > 1) failures.push(`${action} leaves two scouts: ${JSON.stringify(files[index])}`);
         });
       }
       expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);

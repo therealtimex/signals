@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readHeartbeat, type HeartbeatReading } from "@/lib/rtx/heartbeat-document";
-import { isDue, readSchedule, toSchedule } from "@/lib/rtx/heartbeat-scheduler";
+import { isDue, placeOf, readSchedule, toSchedule } from "@/lib/rtx/heartbeat-scheduler";
 
 const TASK = `- name: a
   prompt: "One
@@ -59,6 +59,16 @@ describe("the tasks as RealTimeX's scheduler reads them", () => {
       const tasks = readSchedule(`${top}tasks:\n${list}`) ?? [];
       expect(tasks.map((one) => [one.name, isDue(one)])).toEqual([["d", false], ["e", true]]);
     }
+  });
+
+  it("knows on which line a task stands and how the file names it, where the scheduler goes line by line", () => {
+    const text = `# H\n\ntasks:\n- name: a # mine\n  prompt: p\n- name: "b" # x\n  prompt: |\n    - name: 'c'\n  interval: 1h\n`;
+    for (const eol of ["\n", "\r\n"]) {
+      const tasks = readSchedule(text.replace(/\n/g, eol)) ?? [];
+      expect(tasks[0].name).toBe("a # mine");
+      expect(tasks.map(placeOf)).toEqual([{ line: 4, name: "a" }, { line: 6, name: "b" }, { line: 8, name: "c" }].slice(0, tasks.length));
+    }
+    expect((readSchedule("heartbeat:\n  enabled: true\ntasks:\n- name: a # x\n  prompt: p\n") ?? []).map(placeOf)).toEqual([undefined]);
   });
 
   it("can't tell for a form that Signals doesn't read", () => {

@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readHeartbeat } from "@/lib/rtx/heartbeat-document";
 import {
   defaultHeartbeatSkeleton,
   findUnsupportedTasksRepresentation,
+  keepsOtherLines,
+  otherLines,
   parseHeartbeatShellTasks,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
@@ -633,5 +636,43 @@ Keep this trailing section.
     expect(next).toContain("## Notes");
     expect(next).toContain("Keep this trailing section.");
     expect(next.match(/- name: second-task/g)).toHaveLength(1);
+  });
+});
+
+describe("the lines that an edit has to keep", () => {
+  const own = "- name: scout\n  executor: shell\n  command: x\n  interval: 1h\n";
+  const other = "- name: a\n  prompt: p\n";
+  const keeps = (before: string, after: string) => {
+    const [old, now] = [before, after].map((text) => {
+      const reading = readHeartbeat(text)?.reading;
+      if (!reading) throw new Error(`not read: ${text}`);
+      return otherLines(text, reading, "scout");
+    });
+    return keepsOtherLines(old, now);
+  };
+
+  it.each([
+    ["a changed entry of the scout", `tasks:\n${other}${own}`, `tasks:\n${other}${own.replace("1h", "disabled")}`],
+    ["an entry that moves", `tasks:\n${own}${other}`, `tasks:\n${other}${own}`],
+    ["blank lines", `tasks:\n${other}\n\n# n\n`, `tasks:\n${other}\n${own}\n# n\n`],
+    ["the comment behind `tasks:` below it", `tasks: # c\n${other}`, `tasks:\n  # c\n${other}${own}`],
+    ["an empty list", "# H\ntasks: [] # c\n", `# H\ntasks:\n  # c\n${own}`],
+    ["an empty list below the key", "tasks:\n  [] # c\n# n\n", `tasks:\n  # c\n${own}# n\n`],
+    ["a key where there was none", "# H\n", `# H\n\ntasks:\n${own}`],
+    ["a line end at the end", "# H\nlast", `# H\nlast\n\ntasks:\n${own}`],
+  ])("may differ by %s", (_label, before, after) => {
+    expect(keeps(before, after)).toBe(true);
+  });
+
+  it.each([
+    ["a lost line", `tasks:\n${other}# n\n`, `tasks:\n${other}${own}`],
+    ["a lost comment behind `tasks:`", `tasks: # c\n${other}`, `tasks:\n${other}${own}`],
+    ["a lost comment behind an empty list", "tasks: [] # c\n", `tasks:\n${own}`],
+    ["two lines in another order", "# a\n# b\ntasks:\n", `# b\n# a\ntasks:\n${own}`],
+    ["a changed line", `tasks:\n${other}`, `tasks:\n${other.replace("prompt: p", "prompt: q")}${own}`],
+    ["another line end", `tasks:\n${other}`, `tasks:\n${other.replace(/\n/g, "\r\n")}${own}`],
+    ["a new line", `tasks:\n${other}`, `tasks:\n${other}${own}# new\n`],
+  ])("must not differ by %s", (_label, before, after) => {
+    expect(keeps(before, after)).toBe(false);
   });
 });

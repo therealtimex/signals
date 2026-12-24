@@ -131,9 +131,31 @@ function fromYaml(task: YamlValue): ScheduledTask | null {
 
 const isTask = (task: ScheduledTask | null): task is ScheduledTask => task !== null;
 
-/** The tasks of a list, line by line (`parseTaskItems`). */
-function fromLines(lines: string[]): ScheduledTask[] {
+/** Where an entry stands that was read line by line, and what the YAML on that line calls it. */
+interface EntryPlace {
+  /** From 1 on. */
+  line: number;
+  name: string;
+}
+const PLACES = new WeakMap<ScheduledTask, EntryPlace>();
+
+/** Undefined for a task that comes from the YAML of the whole block; its name is right. */
+export const placeOf = (task: ScheduledTask): EntryPlace | undefined => PLACES.get(task);
+
+/** A name without its comment, anchor or quotes, all of which can be a part of it line by line. */
+function nameInYaml(written: string): string {
+  try {
+    return asText(readYaml(written) || "").trim();
+  } catch (error) {
+    if (error instanceof YamlRejected || error instanceof YamlUnknown) return unquote(written);
+    throw error;
+  }
+}
+
+/** The tasks of a list, line by line (`parseTaskItems`). `first` is the number of its first line. */
+function fromLines(lines: string[], first: number): ScheduledTask[] {
   const tasks: Fields[] = [];
+  const places: EntryPlace[] = [];
   let current: Fields | null = null;
   let long: { key: string; isFolded: boolean; lines: string[]; indent: number | null; blanks: number } | null = null;
   const finish = (isFollowed: boolean) => {
@@ -144,12 +166,13 @@ function fromLines(lines: string[]): ScheduledTask[] {
     }
     long = null;
   };
-  for (const raw of lines) {
+  for (const [index, raw] of lines.entries()) {
     const line = raw.trimEnd();
     const name = line.match(/^\s*-\s+name\s*:\s*(.+)/)?.[1];
     if (name !== undefined) {
       finish(true);
       current = { name: unquote(name) };
+      places.push({ line: first + index, name: nameInYaml(name) });
       tasks.push(current);
       continue;
     }
@@ -178,7 +201,11 @@ function fromLines(lines: string[]): ScheduledTask[] {
     else current[field[1]] = unquote(value) || null;
   }
   finish(false);
-  return tasks.map(toTask).filter(isTask);
+  return tasks.flatMap((fields, index) => {
+    const task = toTask(fields);
+    if (task) PLACES.set(task, places[index]);
+    return task ? [task] : [];
+  });
 }
 
 /** What stands in front matter: to the next line that begins with `---`, whatever comes behind. */
@@ -218,9 +245,10 @@ function read(content: string): ScheduledTask[] {
   if (exact?.length && (map?.heartbeat || YAML_ONLY.test(content))) return exact;
   const inside = frontMatter?.split("\n") ?? [];
   const above = inside.findIndex((line) => /^tasks\s*:/.test(line));
-  if (above >= 0) return fromLines(inside.slice(above + 1));
+  const top = content.slice(0, content.length - content.trimStart().length).split("\n").length;
+  if (above >= 0) return fromLines(inside.slice(above + 1), top + above + 1);
   const below = lines.findIndex((line) => /^tasks\s*:\s*$/.test(line));
-  return below >= 0 ? fromLines(toHeading(lines, below).slice(1)) : exact ?? [];
+  return below >= 0 ? fromLines(toHeading(lines, below).slice(1), below + 2) : exact ?? [];
 }
 
 function unlessUnknown<T>(run: () => T): T | null {

@@ -125,8 +125,11 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   with `parseHeartbeatDesiredState` that Signals says the heartbeat is on exactly when RealTimeX
   reads it as on (#330), and it puts comments, blank lines and unusual values into every place of a
   user's task: no deploy may change another task. One rule holds for every write: RealTimeX accepts
-  the file afterwards and finds every other task and setting as before; otherwise nothing is
-  written, and the user is told which mistake is in the file and on which line. For that
+  the file afterwards and finds every other task and setting as before, and every line that isn't the
+  scout's own or the added setting is still there, in the same order (`keepsOtherLines` names the
+  exceptions); otherwise nothing is written, and the user is told why, with the line of a mistake.
+  The scout's own entry is the fields a task can have at its own indentation, up to the first line
+  that is none (`endOfEntry`); when that isn't clear, the file stays as it is. For that
   `readHeartbeat` must accept exactly the files that RealTimeX accepts, see the same tasks in them,
   and never name a line below the one where RealTimeX stops. RealTimeX's scheduler picks the due
   tasks with its older `parseTaskBlock`, which can end front matter at another `---` line

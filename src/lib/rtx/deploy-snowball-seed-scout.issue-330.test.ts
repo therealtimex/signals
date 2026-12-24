@@ -12,6 +12,7 @@ import {
   undeploySnowballSeedScout,
 } from "@/lib/rtx/deploy-snowball-seed-scout";
 import { RARE_FORMS } from "@/test/heartbeat-files";
+import { readSchedule } from "@/lib/rtx/heartbeat-scheduler";
 import { deployHeartbeatShellTask, heartbeatTimeZone, readHeartbeatSwitch } from "@/lib/rtx/heartbeat-task-block";
 import {
   buildSnowballSeedScoutDeployConfig,
@@ -1131,11 +1132,13 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     });
 
     it("mends a wrong field in the scout's own entry", async () => {
-      for (const wrong of ["color: red", "timeout: 5\n  cron: 0 8 * * *", "resume-session: maybe", "owner: x"]) {
+      for (const wrong of ["timeout: 5\n  cron: 0 8 * * *", "resume-session: maybe", "owner: x"]) {
         const list = `tasks:\n${next}${old}  ${wrong}\n`;
         await written(list, next);
         for (const change of Object.values(await changes(list))) expect(change).not.toContain(wrong);
       }
+      // A line that no scout has can be the user's own text.
+      await rejected(`tasks:\n${next}${old}  color: red\n`, "on line 9: RealTimeX doesn't know the field `color`");
       // A mistake in another task stays, so RealTimeX would still reject the file.
       await rejected(
         `tasks:\n${old}  color: red\n- name: b\n  prompt: p\n  shade: x\n`,
@@ -1414,6 +1417,115 @@ describe("a file that Signals can't read stays whole (#330)", () => {
         expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
         expect(await ws.read(), change).toContain("tasks: # mine\n");
         expect(await ws.read(), change).toContain(LONG);
+      }
+    });
+  });
+
+  describe("which lines are the scout's own", () => {
+    const own = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n`;
+    const BRIEFS = "- name: a\n  prompt: p\n  interval: 24h # daily\n";
+
+    it.each([
+      ["notes with `key:` lines", "\n## Notes\n\n  Goal: find leads\n  Tone: friendly\n\nMore text.\n"],
+      ["notes that go deeper", "\n## Rules\n\n    - never send mail\n    Owner: Anna\n"],
+      ["notes directly below", "# x\n  Goal: find leads\n"],
+      ["an indented list", "\n## Backup\n\n  tasks:\n    - name: weekly\n      prompt: w\n      interval: 7d\n"],
+    ])("not %s below a copy that RealTimeX doesn't read", async (_label, notes) => {
+      for (const [change, after] of Object.entries(await changes(`# H\n\ntasks:\n${BRIEFS}\n# from Signals\n${own}${notes}`))) {
+        expect(after, change).toContain(notes.trimStart());
+        expect(after, change).toContain(BRIEFS);
+        expect(after, change).toContain("# from Signals\n");
+        expect(after?.match(/- name: snowball-seed-scout/g), change).toHaveLength(1);
+      }
+    });
+
+    it("changes nothing when a line below could belong to it", async () => {
+      for (const line of ["  Goal: find leads\n", "\n  Goal: find leads\n", "    more\n"]) {
+        await refused(`tasks:\n${BRIEFS}\n# from Signals\n${own}${line}`, "which lines belong to the task");
+      }
+    });
+
+    it.each([
+      ["a comment", `${NAME} # do not remove`],
+      ["more blanks before the comment", `${NAME}   # mine`],
+      ["quotes", `"${NAME}"`],
+      ["quotes and a comment", `"${NAME}" # mine`],
+      ["a tab and a comment", `${NAME}\t# mine`],
+    ])("the entry whose name is written with %s", async (_label, name) => {
+      const entry = own.replace(NAME, name);
+      const other = '- name: b\n  prompt: "One\n    two"\n  interval: 24h # daily\n';
+      for (const setting of ["", MAPPING, `---\n${MAPPING}---\n\n`]) {
+        for (const list of [`${entry}${BRIEFS}`, `${BRIEFS}${entry}`, `${entry}${other}`]) {
+          const kept = list.includes(other) ? other : BRIEFS;
+          const text = `${setting}tasks:\n${list}`;
+          const ws = await workspace(text);
+          await ws.deploy();
+          const deployed = await ws.read();
+          expect(readHeartbeatSwitch(deployed, NAME), text).toBe("on");
+          for (const [change, after] of Object.entries(await changes(text))) {
+            expect(after, `${change} ${text}`).toContain(kept);
+            expect(after?.match(/^- name: /gm), `${change} ${text}`).toHaveLength(2);
+            expect(after?.match(/^- name: snowball-seed-scout$/gm), `${change} ${text}`).toHaveLength(1);
+          }
+          if (setting !== "") expect(readHeartbeatSwitch(text, NAME), text).toBe("on");
+        }
+      }
+    });
+
+    it("whose times stay its own, although the scheduler goes line by line", async () => {
+      // Below `t2` it would take the interval of `t3`, which doesn't begin with its name, and at the
+      // end that of the indented line.
+      const others = "- name: t2\n  prompt: |\n    a\n    - name: z\n      interval: 1h\n  cron: 0 9 * * *\n- id: x\n  name: t3\n  prompt: p\n  interval: 1h\n\n# x\n  interval: 1h\n";
+      for (const change of ["pause", "remove"]) {
+        const ws = await workspace(`main-task: x\ntasks:\n${others}`);
+        expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
+        const after = await ws.read();
+        expect(after, change).toContain(others);
+        expect(readSchedule(after)?.find((one) => one.name === NAME), change).toMatchObject({ interval: "disabled", cron: null });
+      }
+    });
+
+    it("but not another task that only looks like it", async () => {
+      for (const name of [`${NAME}-2 # x`, `"${NAME} # x"`, "Snowball-Seed-Scout", `${NAME}#x`]) {
+        const other = own.replace(NAME, name);
+        for (const [change, after] of Object.entries(await changes(`tasks:\n${other}${BRIEFS}`))) {
+          expect(after, change).toContain(other);
+          expect(after, change).toContain(BRIEFS);
+        }
+      }
+    });
+  });
+
+  describe("when the scheduler finds tasks in a second list", () => {
+    const MINE = "- name: morning-brief\n  prompt: p\n  interval: 24h\n";
+    const own = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n`;
+
+    it.each([
+      ["an empty list", "tasks: []\n"],
+      ["an empty list with a comment", "tasks: [] # none\n"],
+    ])("below %s, loses none", async (_label, first) => {
+      const text = `# H\n\n${first}\n## Mine\n\ntasks:\n${MINE}`;
+      const says = 'would then no longer find the task "morning-brief".';
+      await refused(text, says);
+      const ws = await workspace(text);
+      expect(await ws.deploy(true, false)).toMatchObject({
+        error: expect.stringContaining(says),
+      });
+      await ws.write(text.replace(first, ""));
+      expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["morning-brief"] } });
+    });
+
+    it("below a comment behind the key, loses none", async () => {
+      for (const mine of ["", own]) {
+        const text = `# H\n\ntasks: # Signals\n${mine}\n## Mine\n\ntasks:\n${MINE}`;
+        expect(readSchedule(text)?.map((one) => one.name)).toEqual(["morning-brief"]);
+        for (const [change, after] of Object.entries(await changes(text))) {
+          if (after !== null) expect(readSchedule(after)?.map((one) => one.name), change).toContain("morning-brief");
+        }
+        // The scheduler doesn't find the scout there, so a deploy must not say that it runs.
+        const ws = await workspace(text);
+        const result = await CHANGES.deploy(ws);
+        if (result.success) expect(result).toMatchObject({ heartbeat: { state: "unreadable" } });
       }
     });
   });
