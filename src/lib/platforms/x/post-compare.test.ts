@@ -154,10 +154,48 @@ describe("links", () => {
     }).linkTargets).toEqual([{ url: "https://bit.ly/x", endsAt: "https://example.com/launch" }]);
   });
 
-  it("is not right when a link is missing, changed or added", () => {
-    expect(compare("See https://example.com/a.", "See https://example.com/a.").links).toEqual({
-      state: "not_right", detail: "Not a link on X: https://example.com/a.",
+  it("is right whichever way X writes accented letters", () => {
+    const composed = "https://a.vn/tin/Vi\u1ec7t-Nam?q=\u0111\u1eb9p#\u1edf";
+    const forms = [composed, composed.normalize("NFD")].flatMap((url) => [url, encodeURI(url), encodeURI(url).toLowerCase()
+      .replace("vi", "Vi").replace("nam", "Nam")]);
+    for (const sent of forms) {
+      for (const onX of forms) {
+        const result = compare(`Xem ${sent} nhé`, "Xem https://t.co/1 nhé", { urls: [link("https://t.co/1", onX)] });
+        expect([sent, onX, result.text.state, result.links.state]).toEqual([sent, onX, "right", "right"]);
+      }
+    }
+    for (const other of ["https://a.vn/tin/Viet-Nam?q=\u0111\u1eb9p#\u1edf", composed.replace("tin/", "tin%2F")]) {
+      expect(compare(`Xem ${composed}`, "Xem https://t.co/1", { urls: [link("https://t.co/1", other)] }).links.state)
+        .toBe("not_right");
+    }
+  });
+
+  it("doesn't judge an address X shows as plain text", () => {
+    const local = compare("Open (http://localhost:3000/a?b=1&c=2).", "Open (http://localhost:3000/a?b=1&amp;c=2).");
+    expect(local.text.state).toBe("right");
+    expect(local.links).toEqual({
+      state: "not_checked",
+      detail:
+        "X shows http://localhost:3000/a?b=1&c=2 as plain text, not as a link. " +
+        "X doesn't make a link of every address, so Signals can't say whether something is wrong.",
     });
+    const urls = [link("https://t.co/1", "https://example.com/a")];
+    const sent = "http://10.0.0.1/x,https://example.com/a and more";
+    expect(compare(sent, "http://10.0.0.1/x,https://t.co/1 and more", { urls }).links).toMatchObject({
+      state: "not_checked", detail: expect.stringMatching(/^X shows http:\/\/10\.0\.0\.1\/x as plain text/),
+    });
+    // The same address in a text with another fault, and next to a link that is really wrong.
+    expect(compare("Now http://localhost:3000", "Then http://localhost:3000").links.state).toBe("not_checked");
+    expect(compare("http://localhost:3000 https://example.com/b", "http://localhost:3000 https://t.co/1", { urls }).links)
+      .toMatchObject({ state: "not_right", detail: expect.stringMatching(/^Not a link on X: https:\/\/example\.com\/b\. On X but/) });
+  });
+
+  it("is not right when a link is missing, changed or added", () => {
+    for (const onX of ["See", "See https://example.com/abc."]) {
+      expect(compare("See https://example.com/a.", onX).links).toEqual({
+        state: "not_right", detail: "Not a link on X: https://example.com/a.",
+      });
+    }
     const changed = compare("See https://example.com/a", "See https://t.co/1", {
       urls: [link("https://t.co/1", "https://example.com/b")],
     });
@@ -227,6 +265,44 @@ describe("media", () => {
     expect(compare({ mediaTypes: ["image/gif"] }, "", { media: [photo()] }).media.state).toBe("right");
     expect(compare({ mediaTypes: ["image/gif", "image/png"] }, "", { media: [photo(), gif] }).media.state).toBe("right");
     expect(compare({ mediaTypes: ["image/png", "image/png"] }, "", { media: [photo(), gif] }).media.state).toBe("not_right");
+  });
+
+  describe("behind a link in the sent text", () => {
+    const video = "https://x.com/bob/status/55/video/1";
+    const clip: XMedia = { media_key: "7_1", type: "video" };
+    const linked = link("https://t.co/1", video, { media_key: "7_1" });
+
+    it("belongs to the linked post, and the link stays", () => {
+      expect(compare(`Look ${video}`, "Look https://t.co/1", { urls: [linked], media: [clip] })).toEqual({
+        text: { state: "right", detail: "The text on X is the text that was sent." },
+        media: { state: "right", detail: "No picture or video, as sent." },
+        links: { state: "right", detail: "X has the links that were sent. Signals didn't open them." },
+        linkTargets: [{ url: video }],
+      });
+      const both = { urls: [linked, photoLink], media: [clip, photo()] };
+      expect(compare({ text: `Look ${video}`, mediaTypes: ["image/png"] }, "Look https://t.co/1 https://t.co/pic", both))
+        .toMatchObject({ text: { state: "right" }, media: { state: "right" }, links: { state: "right" } });
+      expect(compare({ text: `Look ${video}`, mediaTypes: ["video/mp4"] }, "Look https://t.co/1", { urls: [linked], media: [clip] }).media)
+        .toMatchObject({ state: "not_right", detail: "Sent with 1 file, X shows none." });
+    });
+
+    it("is not judged when X doesn't say that it hangs on the link", () => {
+      const urls = [link("https://t.co/1", video)];
+      expect(compare(`Look ${video}`, "Look https://t.co/1", { urls, media: [clip] })).toMatchObject({
+        text: { state: "right" }, media: { state: "not_checked" }, links: { state: "right" },
+      });
+      expect(compare(`Look ${video}`, "Look https://t.co/1", { urls }).media.state).toBe("right");
+      expect(compare({ text: `Look ${video}`, mediaTypes: ["image/png"] }, "Look https://t.co/1", { urls }).media.state)
+        .toBe("not_right");
+    });
+
+    it("is found in a long post too", () => {
+      const long = `${"word ".repeat(80)}${video}`;
+      expect(compare(long, "word… https://t.co/self", {
+        urls: [link("https://t.co/self", `https://x.com/i/web/status/${ID}`), linked], media: [clip],
+        tweet: { note_tweet: { text: long.replace(video, "https://t.co/1"), entities: { urls: [link("https://t.co/1", video)] } } },
+      })).toMatchObject({ text: { state: "right" }, media: { state: "right" }, links: { state: "right" } });
+    });
   });
 
   it("doesn't judge kinds it can't know", () => {

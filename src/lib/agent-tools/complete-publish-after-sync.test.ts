@@ -176,6 +176,10 @@ describe("complete_publish after a sync already imported the post", () => {
       entities: { urls: [{ url: "https://t.co/3", expanded_url: `https://twitter.com/i/web/status/${POST_ID}` }] },
     }],
     ["a clock that differs a little", text, { created_at: at(now - 120) }],
+    ["a link to someone else's video", "Look https://x.com/bob/status/55/video/1", {
+      text: "Look https://t.co/1",
+      entities: { urls: [{ url: "https://t.co/1", expanded_url: "https://x.com/bob/status/55/video/1", media_key: "7_1" }] },
+    }],
   ])("joins the copy of a post with %s", async (_name, sent, post) => {
     const { item, job } = draftWithJob({ text: sent });
     await syncPublishedPost(4, [], post);

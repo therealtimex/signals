@@ -46,13 +46,28 @@ function parseUrl(value: string): URL | null {
 /** X has two names for its own site and can return either. */
 const siteOf = (url: URL) => url.host.replace(/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/, "x.com");
 
+/** Accented letters in an address, written one way: X can return them escaped or in two parts. */
+const evenLetters = (part: string) =>
+  part
+    .replace(/(?:%[89a-f][\da-f])+/gi, (escaped) => {
+      try {
+        return decodeURIComponent(escaped);
+      } catch {
+        return escaped;
+      }
+    })
+    .normalize("NFC");
+
 /** Whether X's address is the one in the text. X adds http:// to an address written without it. */
 function isSameLink(written: string, expanded: string): boolean {
   const hasScheme = /^https?:\/\//i.test(written);
   const a = parseUrl(hasScheme ? written : `http://${written}`);
   const b = parseUrl(expanded);
   if (!a || !b || (hasScheme && a.protocol !== b.protocol)) return false;
-  return siteOf(a) === siteOf(b) && a.pathname === b.pathname && a.search === b.search && a.hash === b.hash;
+  return (
+    siteOf(a) === siteOf(b) &&
+    evenLetters(a.pathname + a.search + a.hash) === evenLetters(b.pathname + b.search + b.hash)
+  );
 }
 
 /**
@@ -116,14 +131,15 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
   const long = typeof tweet.note_tweet?.text === "string" ? tweet.note_tweet : null;
   const raw = long?.text ?? tweet.text;
   const entities = (long ? long.entities?.urls : tweet.entities?.urls) ?? [];
+  // A link the author wrote stays, also when it leads to someone's video or to the quoted post.
+  const isWritten = (link: XLinkEntity) =>
+    !!sent && !!link.expanded_url && !!linkWrittenIn(sent.text, link.expanded_url);
+  const leadsToMedia = (link: XLinkEntity) => /\/status\/\d+\/(photo|video)\/\d+/.test(link.expanded_url ?? "");
   const isMediaLink = (link: XLinkEntity) =>
-    !!link.media_key ||
-    (statusIdInUrl(link.expanded_url) === tweet.id && /\/(photo|video)\/\d+/.test(link.expanded_url ?? ""));
-  const isAddedQuote = (link: XLinkEntity) =>
-    !!sent?.quotedPostId &&
-    statusIdInUrl(link.expanded_url) === sent.quotedPostId &&
-    !linkWrittenIn(sent.text, link.expanded_url!);
-  const added = new Set(entities.filter((link) => isMediaLink(link) || isAddedQuote(link)));
+    !!link.media_key || (statusIdInUrl(link.expanded_url) === tweet.id && leadsToMedia(link));
+  const isQuoteLink = (link: XLinkEntity) =>
+    !!sent?.quotedPostId && statusIdInUrl(link.expanded_url) === sent.quotedPostId;
+  const added = new Set(entities.filter((link) => (isMediaLink(link) || isQuoteLink(link)) && !isWritten(link)));
   const links = entities.filter((link) => !added.has(link));
   // X ends the short form of a long post with a link to the post itself.
   const gap = !long && links.some((link) => statusIdInUrl(link.expanded_url) === tweet.id)
@@ -131,7 +147,17 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
     : links.some((link) => !link.expanded_url)
       ? "X didn't say where a link in the post goes."
       : null;
-  return { raw, links, addedUrls: new Set([...added].map((link) => link.url)), gap };
+  // What hangs on a link in the text was not attached by Signals. X's short form can name it alone.
+  const written = [...new Set([...entities, ...(tweet.entities?.urls ?? [])])].filter(isWritten);
+  return {
+    raw,
+    links,
+    addedUrls: new Set([...added].map((link) => link.url)),
+    gap,
+    linkedMedia: new Set(written.map((link) => link.media_key)),
+    /** A link to a post's picture or video, without X saying whether it counts that as attached. */
+    unclearMedia: written.some((link) => !link.media_key && leadsToMedia(link)),
+  };
 }
 
 type PostText = ReturnType<typeof readPostText>;
@@ -169,10 +195,13 @@ const excerpt = (characters: string[], at: number) => {
   return `${start > 0 ? "…" : ""}${part}${at + 25 < characters.length ? "…" : ""}`;
 };
 
-function compareText(post: PostText, sentText: string): CheckFinding {
-  const onX = writeOutLinks(post, sentText, decodeHtml);
-  // Whether X escapes &, < and > in a long post is not documented, so both ways count.
-  if (sentText === onX || sentText === writeOutLinks(post, sentText, (text) => text)) {
+/** Whether X escapes &, < and > in a long post is not documented, so both ways count. */
+const readings = (post: PostText, sentText: string) =>
+  [decodeHtml, (text: string) => text].map((decode) => writeOutLinks(post, sentText, decode));
+
+function compareText(texts: string[], sentText: string): CheckFinding {
+  const [onX] = texts;
+  if (texts.includes(sentText)) {
     return { state: "right", detail: "The text on X is the text that was sent." };
   }
   const a = Array.from(sentText);
@@ -210,8 +239,8 @@ function possibleKinds(mimeType: string): string[] {
   return [mimeType.startsWith("video/") ? "video" : "photo"];
 }
 
-function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost): CheckFinding {
-  const keys = tweet.attachments?.media_keys ?? [];
+function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost, post: PostText): CheckFinding {
+  const keys = (tweet.attachments?.media_keys ?? []).filter((key) => !post.linkedMedia.has(key));
   const types = keys.map((key) => media.find((item) => item.media_key === key)?.type);
   const known = types.filter((type): type is string => !!type);
   const playback = known.includes("video") ? " Playback was not checked." : "";
@@ -223,6 +252,14 @@ function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost): CheckFind
       detail:
         `The thread was sent with ${files(sent.mediaTypes.length)}, and X shows ${keys.length ? files(keys.length) : "none"} ` +
         `on its first post. Signals doesn't know which file belongs to which post.${playback}`,
+    };
+  }
+  if (post.unclearMedia && keys.length > sent.mediaTypes.length) {
+    return {
+      state: "not_checked",
+      detail:
+        `Sent with ${sent.mediaTypes.length ? files(sent.mediaTypes.length) : "no files"}, X shows ${files(keys.length)}. ` +
+        `X can count the picture or video that a link in the text leads to.${playback}`,
     };
   }
   if (keys.length !== sent.mediaTypes.length) {
@@ -260,19 +297,36 @@ function compareMedia(tweet: XTweet, media: XMedia[], sent: SentPost): CheckFind
 
 const listLinks = (links: string[]) => links.join(", ");
 
-function compareLinks(links: PostLink[], sent: SentPost): CheckFinding {
+function compareLinks(links: PostLink[], sent: SentPost, texts: string[]): CheckFinding {
   const written = [...sent.text.matchAll(/https?:\/\/\S+/gi)];
   const missing = written.filter(
     (match) => !links.some((link) => linkWrittenAt(sent.text, match.index, link.url))
   );
   const strange = links.filter((link) => !linkWrittenIn(sent.text, link.url));
+  // X makes no link of some addresses, such as http://localhost:3000. Which ones, it doesn't say.
+  const isPlainText = ([word]: RegExpExecArray) =>
+    texts.some((text) => new RegExp(`${escapeRegExp(word)}(?!\\S)`).test(text));
+  const plain = missing.filter(isPlainText);
+  const gone = missing.filter((match) => !plain.includes(match));
+  const addresses = (matches: RegExpExecArray[]) =>
+    listLinks(
+      matches.map(({ 0: word, index }) => {
+        // A link that X does have can stand right behind it, without a space.
+        const next = [...word.matchAll(/(?!^)https?:\/\//gi)].find((inner) =>
+          links.some((link) => linkWrittenAt(sent.text, index + inner.index, link.url))
+        );
+        return word.slice(0, next?.index).replace(/[.,;:!?)\]}"'»”’]+$/u, "");
+      })
+    );
   if (missing.length || strange.length) {
     return {
-      state: "not_right",
+      state: gone.length || strange.length ? "not_right" : "not_checked",
       detail: [
-        missing.length &&
-          `Not a link on X: ${listLinks(missing.map((match) => match[0].replace(/[.,;:!?)\]}"'»”’]+$/u, "")))}.`,
+        gone.length && `Not a link on X: ${addresses(gone)}.`,
         strange.length && `On X but not in the sent text: ${listLinks(strange.map((link) => link.url))}.`,
+        plain.length &&
+          `X shows ${addresses(plain)} as plain text, not as a link. X doesn't make a link of every address, ` +
+            "so Signals can't say whether something is wrong.",
       ]
         .filter(Boolean)
         .join(" "),
@@ -310,10 +364,11 @@ export function comparePost(tweet: XTweet, media: XMedia[], original: SentPost |
     return { text: unknown, media: unknown, links: unknown, linkTargets };
   }
   const gap: CheckFinding | null = post.gap ? { state: "not_checked", detail: post.gap } : null;
+  const texts = gap ? [] : readings(post, sent.text);
   return {
-    text: gap ?? compareText(post, sent.text),
-    media: compareMedia(tweet, media, sent),
-    links: gap ?? compareLinks(linkTargets, sent),
+    text: gap ?? compareText(texts, sent.text),
+    media: compareMedia(tweet, media, sent, post),
+    links: gap ?? compareLinks(linkTargets, sent, texts),
     linkTargets,
   };
 }
