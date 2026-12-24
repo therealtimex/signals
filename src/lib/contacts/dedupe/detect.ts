@@ -191,12 +191,13 @@ function* everyTwo(facts: ContactFacts[], visit: (a: ContactFacts, b: ContactFac
 /**
  * Contacts that the rules of tier 2 and 3 can't tell apart, the oldest first. Two of them are linked to
  * the same others, so thousands of contacts called "LinkedIn Member" don't have to be compared with each other.
+ * Threads only count for contacts with an employer (`tier3Evidence`).
  */
 function* alike(all: ContactFacts[], exact: ExactMatches | null): Paused<ContactFacts[][]> {
   const kinds = new Map<string, ContactFacts[]>();
   const isTime = pauseCounter();
   for (const fact of all) {
-    const sets = [fact.orgIds, fact.threadKeys].map((keys) => [...keys].sort());
+    const sets = [fact.orgIds, fact.orgIds.size > 0 ? fact.threadKeys : []].map((keys) => [...keys].sort());
     const kind = JSON.stringify([fact.nameKey, fact.identityCount === 0, ...sets, exact?.kindOf(fact)]);
     const others = kinds.get(kind);
     if (others) others.push(fact);

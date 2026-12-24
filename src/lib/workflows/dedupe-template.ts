@@ -26,8 +26,8 @@ export const DEDUPE_TIER_PRESETS = [
 export const MAX_NAMES_AT_ADDRESS = 200;
 
 /**
- * Every two contacts at an address are compared by all their names, also the aliases and those of merged
- * contacts. So there is a limit for these combinations too, or thousands of aliases would take hours.
+ * Every two contacts at an address are compared by all their names, also entered first and last names, aliases
+ * and those of merged contacts. So there is a limit for these combinations too, or thousands of aliases would take hours.
  */
 export const MAX_COMBINATIONS_AT_ADDRESS = 400;
 
