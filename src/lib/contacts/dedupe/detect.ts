@@ -116,7 +116,7 @@ function pairKey(a: string, b: string): string {
   return a < b ? `${a} ${b}` : `${b} ${a}`;
 }
 
-const LIVE_FILTERS = [
+export const LIVE_FILTERS = [
   sql`json_extract(${contacts.metadata}, '$.archived') IS NOT 1`,
   sql`json_extract(${contacts.metadata}, '$.platformActor') IS NOT 1`,
 ];

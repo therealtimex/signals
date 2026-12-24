@@ -50,6 +50,8 @@ describe("dedupe-template", () => {
     const all = [done, withKept, withMerged, other];
     expect(findOutdatedGroups(all, (one) => one === done)).toEqual([withKept, withMerged]);
     expect(findOutdatedGroups(all, () => false)).toEqual([]);
+    // Refused because it changed: that one too, and nobody was merged.
+    expect(findOutdatedGroups(all, () => false, (one) => one === done)).toEqual([done, withKept, withMerged]);
   });
 
   it("round-trips tier presets", () => {

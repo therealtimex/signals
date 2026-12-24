@@ -31,11 +31,15 @@ export function needsOwnDecision({ tier, confidence }: { tier: DuplicateTier; co
  * The groups with a contact of another group that was just merged. A contact can be in several groups,
  * and merging the rest as shown would join people nobody looked at together. That goes for the contact
  * that was kept too: a nameless one that took over Alice is still shown as nameless next to Bob.
+ * A group that was refused because it changed is outdated itself, and so are the others with its contacts.
  */
-export function findOutdatedGroups<Group extends { members: { contactId: string }[] }>(groups: Group[], isMerged: (group: Group) => boolean): Group[] {
-  const touched = new Set(groups.flatMap((group) => (isMerged(group) ? group.members.map((member) => member.contactId) : [])));
+export function findOutdatedGroups<Group extends { members: { contactId: string }[] }>(groups: Group[], isMerged: (group: Group) => boolean, isChanged: (group: Group) => boolean = () => false): Group[] {
+  const touched = new Set(groups.flatMap((group) => (isMerged(group) || isChanged(group) ? group.members.map((member) => member.contactId) : [])));
   return groups.filter((group) => !isMerged(group) && group.members.some((member) => touched.has(member.contactId)));
 }
+
+/** The error code of a group that isn't there any more as it was shown. Only a new scan can decide about it. */
+export const GROUP_CHANGED = "group_changed";
 
 export type DedupeTierPreset = (typeof DEDUPE_TIER_PRESETS)[number]["value"];
 

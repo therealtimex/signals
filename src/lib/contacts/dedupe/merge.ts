@@ -832,7 +832,8 @@ function tombstone(
     .run();
 }
 
-export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
+/** `confirm` is called at the start of the transaction. When it throws, nothing is merged. */
+export function mergeContacts(input: MergeContactsInput, confirm?: () => void): MergeContactsResult {
   const options = input.options ?? {};
   const dryRun = options.dryRun === true;
   const autoRecalculateScore = options.autoRecalculateScore !== false;
@@ -936,7 +937,10 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
   if (dryRun) {
     run();
   } else {
-    db.transaction(() => run());
+    db.transaction(() => {
+      confirm?.();
+      run();
+    });
   }
 
   const didMerge = merged.some((member) => member.status === "merged");

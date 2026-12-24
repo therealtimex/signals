@@ -1,3 +1,6 @@
+import { and, inArray } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { contacts } from "@/lib/db/schema";
 import {
   createWorkflowRun,
   createWorkflowStep,
@@ -16,9 +19,12 @@ import {
   formatRunLabelPrefix,
   resolveTemplateThreadName,
 } from "@/lib/workflows/template-brief";
+import { GROUP_CHANGED } from "@/lib/workflows/dedupe-template";
+import { LIVE_FILTERS } from "./detect";
 import {
   MergeContactsError,
   mergeContacts,
+  resolveSurvivingContactId,
   type MergeContactsResult,
 } from "./merge";
 
@@ -107,6 +113,26 @@ function formatThreadMessage(
   return lines.join("\n");
 }
 
+/** So few contacts are read at a time that a very large group doesn't have more values than SQLite takes. */
+const PAGE_SIZE = 500;
+
+/**
+ * Whether every contact of the group is there. When one was merged somewhere else or archived since the
+ * search, a merge would follow it to where it went, and that can be somebody the group never had. Only
+ * one that went into the contact that is kept can be gone, as when the same merge is asked for again.
+ */
+function isEverybodyThere({ primaryContactId, secondaryContactIds }: DedupeMergeGroupInput): boolean {
+  const all = [...new Set([primaryContactId, ...secondaryContactIds])];
+  const live = new Set<string>();
+  for (let at = 0; at < all.length; at += PAGE_SIZE) {
+    const page = inArray(contacts.id, all.slice(at, at + PAGE_SIZE));
+    for (const { id } of db.select({ id: contacts.id }).from(contacts).where(and(page, ...LIVE_FILTERS)).all()) live.add(id);
+  }
+  return live.has(primaryContactId) && all.every((id) => live.has(id) || resolveSurvivingContactId(id) === primaryContactId);
+}
+
+class GroupChanged extends Error {}
+
 function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: string): DedupeMergeGroupResult {
   try {
     return {
@@ -115,9 +141,19 @@ function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: strin
         primaryContactId: group.primaryContactId,
         secondaryContactIds: group.secondaryContactIds,
         options: { dryRun, reason },
+      }, () => {
+        if (!isEverybodyThere(group)) throw new GroupChanged();
       }),
     };
   } catch (error) {
+    if (error instanceof GroupChanged) {
+      return {
+        ok: false,
+        primaryContactId: group.primaryContactId,
+        error: "One of these contacts was merged, archived or deleted since the search. Scan again to decide.",
+        errorCode: GROUP_CHANGED,
+      };
+    }
     if (error instanceof MergeContactsError) {
       return {
         ok: false,
@@ -135,7 +171,8 @@ function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: strin
  * pipeline does: a workflow run plus one message in the template's thread, with
  * `rtxRuntimeSessionId: null` marking that no terminal agent was involved.
  *
- * Groups merge sequentially — each one re-points rows the next may also touch.
+ * Groups merge sequentially — each one re-points rows the next may also touch. A group is left alone
+ * when one of its contacts was merged somewhere else or archived since the search.
  */
 export async function runDedupeMerge(
   input: RunDedupeMergeInput

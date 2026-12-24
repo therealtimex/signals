@@ -24,6 +24,7 @@ import { AlertTriangle, ArrowRight, Check, Loader2, Search, Users } from "lucide
 import {
   DEDUPE_TIER_PRESETS,
   findOutdatedGroups,
+  GROUP_CHANGED,
   needsOwnDecision,
   tiersFromPreset,
   type DedupeTierPreset,
@@ -40,7 +41,8 @@ interface DedupeReviewDialogProps {
 }
 
 type MergeOutcome = {
-  status: "merged" | "failed";
+  /** "changed": the server found one of the contacts merged, archived or deleted since the scan. */
+  status: "merged" | "failed" | "changed";
   detail: string;
 };
 
@@ -163,7 +165,7 @@ export function DedupeReviewDialog({
           data.groups.forEach((result, index) => {
             next[keys[index]] = result.ok
               ? { status: "merged", detail: describeMerge(result.result) }
-              : { status: "failed", detail: result.error };
+              : { status: result.errorCode === GROUP_CHANGED ? "changed" : "failed", detail: result.error };
           });
           return next;
         });
@@ -180,7 +182,8 @@ export function DedupeReviewDialog({
 
   const pendingKeySet = new Set(pendingKeys);
   const isMerged = (group: DedupeReviewGroup) => outcomes[groupKey(group)]?.status === "merged";
-  const outdatedGroups = new Set(findOutdatedGroups(groups ?? [], isMerged));
+  const isChanged = (group: DedupeReviewGroup) => outcomes[groupKey(group)]?.status === "changed";
+  const outdatedGroups = new Set(findOutdatedGroups(groups ?? [], isMerged, isChanged));
   const mergeableTogether = (groups ?? []).filter(
     (group) => !isMerged(group) && !outdatedGroups.has(group) && !needsOwnDecision(group)
   );
@@ -346,13 +349,14 @@ export function DedupeReviewDialog({
                         {group.reason}
                       </p>
 
-                      {outdated && (
+                      {outdated && !isChanged(group) && (
                         <p className="mt-1 text-[11px] text-muted-foreground">
-                          One of these contacts was just merged. Scan again to decide about the rest.
+                          One of these contacts was just merged, or its group has changed. Scan again to
+                          decide about the rest.
                         </p>
                       )}
 
-                      {outcome?.status === "failed" && (
+                      {outcome && !merged && (
                         <p className="mt-1 text-[11px] text-destructive">{outcome.detail}</p>
                       )}
                     </div>
