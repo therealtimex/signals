@@ -100,12 +100,7 @@ export function webProfileToXUser(profile: XWebProfile): XUser {
   };
 }
 
-/** Map one browser page result onto the transport's outcome vocabulary. */
-function classifyPageResult(
-  page: XAnonPageResult,
-  userId: string | null,
-  handle: string,
-): FetchOutcome {
+function classifyUnreadPage(page: Exclude<XAnonPageResult, { status: "ok" }>): SkipOutcome {
   switch (page.status) {
     case "rate_limited":
       return {
@@ -125,9 +120,16 @@ function classifyPageResult(
       return { status: "skip", reason: "x_web_http_timeout" };
     case "unavailable":
       return { status: "skip", reason: "x_web_unavailable", detail: { message: page.message } };
-    case "ok":
-      break;
   }
+}
+
+/** Map one browser page result onto the transport's outcome vocabulary. */
+function classifyPageResult(
+  page: XAnonPageResult,
+  userId: string | null,
+  handle: string,
+): FetchOutcome {
+  if (page.status !== "ok") return classifyUnreadPage(page);
 
   const parsed = parseXWebProfile(page.html);
   if (parsed.status === "not_found" || parsed.status === "suspended") {
@@ -312,19 +314,11 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
         continue;
       }
       if (resolved.status !== "resolved") {
-        const reason = resolved.status === "login_wall"
-          ? "x_web_login_wall"
-          : resolved.status === "contaminated"
-            ? "x_anon_session_contaminated"
-            : resolved.status === "unavailable"
-              ? "x_web_unavailable"
-              : "x_web_resolve_failed";
-        outcomes.set(request.userId, {
-          status: "skip",
-          reason,
-          ...(resolved.status === "unavailable" ? { detail: { message: resolved.message } } : {}),
-        });
-        if (isImmediateBreaker(reason)) trip(reason);
+        const skipped: SkipOutcome = resolved.status === "timeout"
+          ? { status: "skip", reason: "x_web_resolve_failed" }
+          : classifyUnreadPage(resolved);
+        outcomes.set(request.userId, skipped);
+        if (isImmediateBreaker(skipped.reason)) trip(skipped.reason);
         continue;
       }
 

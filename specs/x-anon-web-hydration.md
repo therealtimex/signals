@@ -117,6 +117,8 @@ export type XAnonWebTransport = (
 // anon-browser-resolver.ts
 export type XAnonResolveResult =
   | { status: "resolved"; handle: string }
+  | { status: "rate_limited"; retryAfterSeconds?: number }  // 429 → breaker (§5.2)
+  | { status: "challenged" }          // 403 that says nothing about one account → breaker (§5.2)
   | { status: "terminal"; missStatus: "not_found" | "suspended" }  // classified empty state
   | { status: "login_wall" }          // login/challenge interstitial → breaker
   | { status: "contaminated" }        // logged-in markers detected → abort transport
@@ -199,6 +201,8 @@ to leave `/i/user/…` (poll, reusing the redirect-grace pattern), then classify
   `timeout`-class retryable (do **not** cache ambiguous states as misses).
 - Otherwise → `timeout` (retryable).
 
+A `429` ends this at once, and a `403` takes the place of a login wall or a timeout (§5.2).
+
 ## 5. Anonymous Profile Read (browser)
 
 ### 5.1 Why there is no HTTP client here
@@ -234,6 +238,14 @@ to**. Reading it in place makes the numeric path cost one page load instead of t
   case-insensitively → else `unexpected_redirect`. A login/challenge path → `login_wall`.
 - `429` → `rate_limited` (+ `retryAfterSeconds` from `retry-after`/`x-rate-limit-reset` on the
   navigation response) → breaker. `403` → `challenged` → breaker.
+- The same holds for `/i/user/<id>` and for the profile it leads to (#183). The tab's own page
+  loads are watched for this, because a script of X can lead to the profile and Chromium fails the
+  load of a `403` or `429` without a text (`ERR_HTTP_RESPONSE_CODE_FAILURE`). There a `403` is a
+  refusal only when the page says nothing about one account: a profile, or an empty state or other
+  text that calls the account missing or suspended, keeps the outcome it had. So does a page whose
+  text can't be read (a load that failed because there was no text is a refusal), and a `403` before
+  an address that a script turns into that of a profile. A limit that X gives only to a data request
+  of the page, and not to the page itself, is not recognized.
 - Every other status, **including 404**, returns `ok` with the markup and the status. The page,
   not the status line, distinguishes "no such account" from "suspended" (§6). A 404 the markup did
   not explain is still treated as `not_found`.

@@ -37,6 +37,7 @@ import { X_ANON_SESSION_NAME } from "@/lib/platforms/x/anon-web-constants";
 function standaloneBrowser() {
   let pageUrl = "about:blank";
   const page = {
+    on: vi.fn(),
     route: vi.fn(async () => undefined),
     goto: vi.fn(async (url: string) => { pageUrl = "https://x.com/tri_dao"; return null; }),
     url: vi.fn(() => pageUrl),
@@ -149,11 +150,46 @@ describe("anonymous X browser safety", () => {
     }
   });
 
+  it.each([
+    [429, { status: "rate_limited", retryAfterSeconds: 90 }],
+    [403, { status: "challenged" }],
+  ])("inside RealTimeX, recognizes a %i without a text, which Chromium reports as a failed load", async (status, refusal) => {
+    rtx.isEmbedded.mockReturnValue(true);
+    rtx.list.mockResolvedValue([{ sessionName: X_ANON_SESSION_NAME, remoteDebugPort: 9222 }]);
+    const frame = {};
+    let onResponse: (response: unknown) => void = () => undefined;
+    const page = {
+      on: (_event: string, listener: typeof onResponse) => { onResponse = listener; },
+      mainFrame: () => frame,
+      route: async () => undefined,
+      url: () => "https://x.com/",
+      goto: async (url: string) => {
+        onResponse({
+          status: () => status, headers: () => ({ "retry-after": "90" }), url: () => url,
+          request: () => ({ isNavigationRequest: () => true }), frame: () => frame,
+        });
+        throw new Error(`page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE at ${url}`);
+      },
+    };
+    playwright.connectOverCDP.mockResolvedValue({
+      contexts: () => [{ pages: () => [page] }], close: async () => undefined,
+    });
+
+    const resolver = await createAnonHandleResolver({ RTX_APP_ID: "app-1" }, fetch);
+    try {
+      await expect(resolver.resolve("568879807")).resolves.toEqual(refusal);
+      await expect(resolver.fetchProfile("tri_dao")).resolves.toEqual(refusal);
+    } finally {
+      await resolver.dispose();
+    }
+  });
+
   it("uses only signals-x-anon for every RTX browser lifecycle call", async () => {
     rtx.isEmbedded.mockReturnValue(true);
     rtx.list.mockResolvedValue([{ sessionName: X_ANON_SESSION_NAME, remoteDebugPort: 9222 }]);
     let pageUrl = "https://x.com/tri_dao";
     const page = {
+      on: vi.fn(),
       route: vi.fn(async () => undefined),
       url: vi.fn(() => pageUrl),
       goto: vi.fn(async () => { pageUrl = "https://x.com/tri_dao"; }),
