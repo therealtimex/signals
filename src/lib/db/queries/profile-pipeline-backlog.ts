@@ -388,6 +388,9 @@ const X_RETRY_SHARE = 4;
  * Contacts from an archive have the lowest scores: by score alone, a large archive that X keeps
  * refusing would come due again before the others had their turn; behind all others, it would never
  * have one while the others fill every batch. Places that one side does not need go to the other.
+ *
+ * They stand first in the batch: X is asked for the whole batch at its start, and a run that stops
+ * at a persona it can't write would not reach them, so they would come due again without a wait.
  */
 function selectBacklogContactIds(
   resolved: ResolvedProfilePipelineFilters,
@@ -399,7 +402,7 @@ function selectBacklogContactIds(
   // A batch of one has no place to share: it goes to the others.
   const share = Math.min(Math.max(1, Math.floor(limit / X_RETRY_SHARE)), limit - 1);
   const taken = waiting.slice(0, Math.max(share, limit - others.length));
-  return [...others.slice(0, limit - taken.length), ...taken];
+  return [...taken, ...others.slice(0, limit - taken.length)];
 }
 
 /**

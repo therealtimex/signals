@@ -90,6 +90,8 @@ let refusePictures = false;
 let xPictureRefusal = 0;
 /** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
 let pictureRequests: string[] = [];
+/** Without it, no persona can be written. */
+let hasPersonaAgent = true;
 let threadMessages: string[] = [];
 let unexpected: string[] = [];
 
@@ -135,6 +137,7 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
     return new Response(null, { status: pictureAnswers[url.hostname] ?? (refusePictures ? 503 : 404) });
   }
   if (url.origin === RTX_ENV.RTX_API_BASE_URL) {
+    if (url.pathname === "/sdk/llm/chat" && !hasPersonaAgent) return json({ success: false, error: "No model" }, 503);
     if (url.pathname === "/sdk/llm/chat") {
       return json({ success: true, response: {
         content: JSON.stringify(PERSONA), provider: "openai", model: "test",
@@ -288,6 +291,7 @@ beforeEach(() => {
   pictureAnswers = {};
   refusePictures = false;
   xPictureRefusal = 0;
+  hasPersonaAgent = true;
   pictureRequests = [];
   threadMessages = [];
   unexpected = [];
@@ -657,7 +661,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(pictureRequests).toHaveLength(8);
   });
 
-  it("lets the others in the queue go first when X refused a large archive", async () => {
+  it("gives the others in the queue their places when X refused a large archive", async () => {
     connectX();
     const contacts = await importFollowers(Array.from({ length: 60 }, (_, index) => String(4000 + index)));
     refuse = () => json({ title: "Too Many Requests" }, 429);
@@ -672,7 +676,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
     const plan = planProfilePipelineRun();
     expect(plan).toMatchObject({ backlogTotal: 61, batchSize: 20 });
-    expect(plan.selectedContactIds[0]).toBe(other.id);
+    expect(plan.selectedContactIds).toContain(other.id);
     expect(plan.selectedContactIds).toHaveLength(20);
     // The picture sweep can do nothing for those that wait for X, so it leaves them out.
     expect(planAvatarCacheSweep()).toEqual({ contactIds: [other.id], backlogTotal: 1 });
@@ -703,6 +707,28 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(asked).toHaveLength(20);
     expect(others.filter((id) => getActivePersona(id))).toHaveLength(60);
   }, 60_000);
+
+  it("gives contacts that wait for X their turn in a run that stops because no persona can be written", async () => {
+    connectX();
+    const waiting = Object.values(await importFollowers(["1001", "1002", "1003"]));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    for (let index = 0; index < 20; index++) {
+      const contact = createContact({ name: `Colleague ${index}` });
+      seedActiveIdentity(contact.id, { platform: "linkedin" });
+      seedCachedAvatar(contact.id);
+    }
+    expect(planProfilePipelineRun().selectedContactIds).toEqual(expect.arrayContaining(waiting));
+    hasPersonaAgent = false;
+
+    const { result, pictures } = await runPipeline();
+
+    expect(result.aborted).toBeGreaterThan(0);
+    expect(Object.keys(pictures)).toEqual(expect.arrayContaining(waiting));
+    // They were asked for at X, so they wait again like any other that X refused.
+    expect(planProfilePipelineRun().selectedContactIds.filter((id) => waiting.includes(id))).toEqual([]);
+  });
 
   it("asks X first about the contacts that have waited longest", async () => {
     connectX();
@@ -764,7 +790,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
       expect(pictures[stuck.id]).toMatchObject({ status: "failed" });
       expect(result).toMatchObject({ processed: 20, cleared: 19 });
-      expect(planProfilePipelineRun().selectedContactIds[0]).toBe(stuck.id);
+      expect(planProfilePipelineRun().selectedContactIds).toContain(stuck.id);
       expect(isNextRunQueued()).toBe(false);
     });
   });
