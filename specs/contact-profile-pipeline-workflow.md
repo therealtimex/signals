@@ -461,7 +461,7 @@ The passive `maintenance:persona-refresh` sweeper still **never** first-generate
 
 At `backlogTotal === 0`: Run disabled, copy "All contacts are up to date". The pipeline card keeps the standard gallery chrome (`totalRuns`, `lastRunAt`, Duplicate) with a "Pipeline" badge replacing the est-cost line.
 
-When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` and N as `maxContacts` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, with their number as `maxContacts`, or only the first batch. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
+When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` and N as `maxContacts` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, with their number as `maxContacts`, or only the first batch, with the size shown (the template's, 50 at most) as `batchSize`, so that a template changed in between can't make it take more. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
 
 ### 8.2 Post-run summary
 

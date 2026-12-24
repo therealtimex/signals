@@ -35,7 +35,10 @@ async function loadBacklog(signal: AbortSignal): Promise<Backlog> {
   if (!backlog.ok) {
     throw new Error("Could not count the contacts that need profile work. Run the Contact profile pipeline from Workflows → Templates.");
   }
-  return { ...((await backlog.json()) as Omit<Backlog, "templateId">), templateId: template.id };
+  const preview = (await backlog.json()) as Omit<Backlog, "templateId">;
+  // A template may be set to more, but no batch takes more than this.
+  const batchSize = Math.min(preview.batchSize, PROFILE_PIPELINE_MAX_BATCH);
+  return { ...preview, batchSize, templateId: template.id };
 }
 
 export function ArchivePipelineFollowUpPanel({
@@ -130,8 +133,13 @@ export function ArchivePipelineFollowUp({
               // The number on the button. More contacts may be due by now.
               maxContacts: backlog.backlogTotal,
             }
-            // Said plainly, or the template's own setting would queue the rest where a scheduler runs.
-            : { filters: ARCHIVE_FILTERS, scheduleDrain: false },
+            : {
+              filters: ARCHIVE_FILTERS,
+              // The number on the button. The template may have another one by now.
+              batchSize: backlog.batchSize,
+              // Said plainly, or the template's own setting would queue the rest where a scheduler runs.
+              scheduleDrain: false,
+            },
         }),
       });
       const body = await readRunAnswer(response);

@@ -37,12 +37,12 @@ afterEach(() => {
 });
 
 describe("after an X archive import", () => {
-  function stubServer(backlogTotal: number, hasXAccount = true) {
+  function stubServer(backlogTotal: number, hasXAccount = true, batchSize = 20) {
     let due = backlogTotal;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") return json({ workflowRunId: "run-1" });
       if (url.includes("/backlog")) {
-        const answer = json({ backlogTotal: due, batchSize: 20, hasXAccount });
+        const answer = json({ backlogTotal: due, batchSize, hasXAccount });
         due += 5; // More come due as soon as the page has counted.
         return answer;
       }
@@ -71,12 +71,15 @@ describe("after an X archive import", () => {
     expect(push).toHaveBeenCalledWith("/dashboard/workflows/run-1");
   });
 
-  it("still does only the first batch when asked to", async () => {
-    const fetchMock = stubServer(120);
+  it.each([
+    ["the template's size", 20, 20],
+    ["no more than a batch can take", 80, 50],
+  ])("still does only the first batch when asked to, with the number on the button: %s", async (_case, size, shown) => {
+    const fetchMock = stubServer(120, true, size);
     await render(createElement(ArchivePipelineFollowUp, { importCount: 1, onError: vi.fn() }));
-    await click(button("Only the first 20"));
+    await click(button(`Only the first ${shown}`));
     expect(sent(fetchMock)).toEqual({
-      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, scheduleDrain: false },
+      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: shown, scheduleDrain: false },
     });
   });
 
