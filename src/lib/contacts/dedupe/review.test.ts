@@ -14,7 +14,7 @@ function setEnrichmentScore(contactId: string, score: number): void {
 
 function seedSharedEmailPair(): { primaryId: string; secondaryId: string } {
   const rich = createContact({ name: "Sam Altman" });
-  const thin = createContact({ name: "Samuel A." });
+  const thin = createContact({ name: "S. Altman" });
   for (const contact of [rich, thin]) {
     createContactChannel({
       contactId: contact.id,

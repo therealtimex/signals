@@ -19,6 +19,28 @@ export const DEDUPE_TIER_PRESETS = [
   { value: "1-3", label: "All tiers — adds graph overlap", tiers: [1, 2, 3] as DuplicateTier[] },
 ] as const;
 
+/**
+ * Whether a person or an agent has to decide about this group alone, so that it is never merged
+ * together with others: its contacts share an email address, but can be two people.
+ */
+export function needsOwnDecision({ tier, confidence }: { tier: DuplicateTier; confidence: number }): boolean {
+  return tier === 1 && confidence < 1;
+}
+
+/**
+ * The groups with a contact of another group that was just merged. A contact can be in several groups,
+ * and merging the rest as shown would join people nobody looked at together. That goes for the contact
+ * that was kept too: a nameless one that took over Alice is still shown as nameless next to Bob.
+ * A group that was refused because it changed is outdated itself, and so are the others with its contacts.
+ */
+export function findOutdatedGroups<Group extends { members: { contactId: string }[] }>(groups: Group[], isMerged: (group: Group) => boolean, isChanged: (group: Group) => boolean = () => false): Group[] {
+  const touched = new Set(groups.flatMap((group) => (isMerged(group) || isChanged(group) ? group.members.map((member) => member.contactId) : [])));
+  return groups.filter((group) => !isMerged(group) && group.members.some((member) => touched.has(member.contactId)));
+}
+
+/** The error code of a group that isn't there any more as it was shown. Only a new scan can decide about it. */
+export const GROUP_CHANGED = "group_changed";
+
 export type DedupeTierPreset = (typeof DEDUPE_TIER_PRESETS)[number]["value"];
 
 /**

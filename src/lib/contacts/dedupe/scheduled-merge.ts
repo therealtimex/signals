@@ -1,4 +1,4 @@
-import { findDuplicateContacts } from "./detect";
+import { findDuplicateContacts, readGroupStates } from "./detect";
 import { runDedupeMerge, type RunDedupeMergeResult } from "./run-merge";
 
 export const DEDUPE_MERGE_JOB_TYPE = "dedupe-merge";
@@ -16,10 +16,10 @@ function readLimit(value: unknown): number {
 /**
  * Cron-driven cleanup pass.
  *
- * Tier 1 only, and not configurable: a shared email or platform handle is the one signal
- * strong enough to act on with nobody watching. Tier 2 and 3 are inferred from names and
- * graph overlap, and merging is not reversible — those stay in the review panel where a
- * person confirms each group.
+ * Tier 1 at full confidence only, and not configurable: a shared platform handle, or a shared email
+ * with names that fit, is the one signal strong enough to act on with nobody watching. Two people
+ * can share an address, tier 2 and 3 are inferred from names and graph overlap, and merging is not
+ * reversible — those stay in the review panel where a person confirms each group.
  *
  * Returns null when there is nothing to merge, so a quiet night leaves no empty run behind.
  */
@@ -33,11 +33,14 @@ export async function runScheduledDedupeMerge(
   });
   if (candidates.length === 0) return null;
 
+  const states = readGroupStates(candidates.map(({ members }) => members.map(({ contactId }) => contactId)));
   return runDedupeMerge({
+    startedBy: "schedule",
     templateId: typeof payload.templateId === "string" ? payload.templateId : undefined,
-    groups: candidates.map((candidate) => ({
+    groups: candidates.map((candidate, i) => ({
       primaryContactId: candidate.primaryContactId,
       secondaryContactIds: candidate.secondaryContactIds,
+      state: states[i],
     })),
   });
 }

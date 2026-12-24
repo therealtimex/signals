@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { createTemplate, getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
+import { cloneTemplate, createTemplate, getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import {
   CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME,
   CONTACT_WEB_RESEARCH_TEMPLATE_NAME,
@@ -58,7 +58,7 @@ describe("Platform-native writing seed", () => {
     expect(migrated.id).toBe(legacy.id);
     expect(getSystemTemplateByName("Thought Leadership Posts")).toBeUndefined();
     const config = JSON.parse(migrated.config ?? "{}") as Record<string, unknown>;
-    expect(config).toMatchObject({ _seedVersion: 42, topics: ["keep"] });
+    expect(config).toMatchObject({ _seedVersion: 44, topics: ["keep"] });
     expect(isSignalsWritingTemplateConfig(config)).toBe(true);
   });
 });
@@ -76,7 +76,7 @@ describe("Contact profile pipeline seed", () => {
       pipeline?: { version?: number; steps?: Array<{ id: string; handler: string }> };
     };
 
-    expect(config._seedVersion).toBe(42);
+    expect(config._seedVersion).toBe(44);
     expect(config.pipeline?.version).toBe(2);
     expect(config.pipeline?.steps).toEqual([
       { id: "hydrate", executor: "code", handler: "hydrate_x_profiles" },
@@ -120,7 +120,7 @@ describe("Contact profile pipeline seed", () => {
       };
     };
     expect(config).toMatchObject({
-      _seedVersion: 42,
+      _seedVersion: 44,
       customTopLevel: true,
       pipeline: {
         version: 2,
@@ -260,7 +260,7 @@ describe("Contact Web Research seed", () => {
     expect(template.templateType).toBe("enrichment");
     expect(template.estimatedCost).toBe(0.2);
     expect(config).toMatchObject({
-      _seedVersion: 42,
+      _seedVersion: 44,
       contactWebResearch: { version: 2 },
       acceptsContactId: true,
     });
@@ -299,6 +299,7 @@ describe("Deduplicate & Merge Contacts seed", () => {
     expect(template.systemPrompt).toContain("find_duplicate_contacts");
     expect(template.systemPrompt).toContain("merge_contacts");
     expect(template.systemPrompt).toContain("dryRun");
+    expect(template.systemPrompt).toContain("call `find_duplicate_contacts` again before you merge one of them");
 
     const config = JSON.parse(template.config ?? "{}") as {
       tiers?: number[];
@@ -310,6 +311,20 @@ describe("Deduplicate & Merge Contacts seed", () => {
     expect(config.tiers).toEqual([1, 2]);
     expect(config.minConfidence).toBe(0.8);
     expect(config.limit).toBe(25);
+  });
+
+  it("brings the rule about handles to an existing install, and keeps its settings and its own copies", () => {
+    seedTemplates();
+    const { id, config } = getSystemTemplateByName("Deduplicate & Merge Contacts")!;
+    const old = { config: JSON.stringify({ ...JSON.parse(config!), _seedVersion: 42, limit: 10 }), systemPrompt: "The prompt before" };
+    db.update(workflowTemplates).set(old).where(eq(workflowTemplates.id, id)).run();
+    const copy = cloneTemplate(id)!;
+
+    seedTemplates();
+    const updated = getTemplate(id)!;
+    expect(updated.systemPrompt).toContain("The handle of a Google contact is only its address or name");
+    expect(JSON.parse(updated.config!)).toMatchObject({ _seedVersion: 44, limit: 10, tiers: [1, 2] });
+    expect(getTemplate(copy.id)!.systemPrompt).toBe("The prompt before");
   });
 
   it("is idempotent across repeated seeding", () => {
@@ -372,7 +387,7 @@ describe("Social Intent Patrol seed", () => {
 
     expect(config).not.toHaveProperty("maxPosts");
     expect(config).not.toHaveProperty("durationMinutes");
-    expect(config._seedVersion).toBe(42);
+    expect(config._seedVersion).toBe(44);
     expect(config.maxComments).toBe(8);
     // The card copy is structural — an existing install must not keep describing a shift that
     // still posts to your own timeline.
@@ -496,7 +511,7 @@ describe("Contact Relationship Nurture seed", () => {
     const migrated = JSON.parse(
       getSystemTemplateByName("Contact Relationship Nurture")!.config ?? "{}",
     ) as Record<string, unknown>;
-    expect(migrated).toMatchObject({ _seedVersion: 42, requireApproval: true, maxTargets: 42 });
+    expect(migrated).toMatchObject({ _seedVersion: 44, requireApproval: true, maxTargets: 42 });
     expect(info).toHaveBeenCalledTimes(1);
 
     seedTemplates();
@@ -522,7 +537,7 @@ describe("Snowball Seed Scout seed", () => {
       snowballSeedScout?: { version?: number; executionKind?: string };
       maxLinksPerRun?: number;
     };
-    expect(config._seedVersion).toBe(42);
+    expect(config._seedVersion).toBe(44);
     expect(config.snowballSeedScout?.executionKind).toBe("heartbeat_shell");
     expect(config.maxLinksPerRun).toBe(5);
   });
@@ -556,7 +571,7 @@ describe("Network Snowball seed", () => {
       maxContacts?: number;
       maxHops?: number;
     };
-    expect(config._seedVersion).toBe(42);
+    expect(config._seedVersion).toBe(44);
     expect(config.networkSnowball?.version).toBe(1);
     expect(config.focus).toBe("investors_and_angels");
     expect(config.maxContacts).toBe(10);
@@ -580,6 +595,157 @@ describe("Network Snowball seed", () => {
 
     expect(updated.systemPrompt).toContain("--workflow-run-id <runId>");
     expect(updated.systemPrompt).toContain("--template-id <templateId>");
-    expect(updatedConfig._seedVersion).toBe(42);
+    expect(updatedConfig._seedVersion).toBe(44);
+  });
+});
+
+describe("Refreshing built-in templates on an existing install", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    seedTemplates();
+  });
+
+  function storedConfig(name: string): Record<string, unknown> {
+    return JSON.parse(getSystemTemplateByName(name)!.config ?? "{}") as Record<string, unknown>;
+  }
+
+  /** Store `config` as a user's settings on an install of `seedVersion`, then refresh it. */
+  function refresh(name: string, config: Record<string, unknown>, seedVersion = 41): Record<string, unknown> {
+    db.update(workflowTemplates)
+      .set({ config: JSON.stringify({ ...config, _seedVersion: seedVersion }) })
+      .where(eq(workflowTemplates.id, getSystemTemplateByName(name)!.id))
+      .run();
+    expect(seedTemplates().updated).toBe(1);
+    const refreshed = storedConfig(name);
+    expect(refreshed._seedVersion).toBeGreaterThan(seedVersion);
+    return refreshed;
+  }
+
+  it("keeps a shortened list of nurture writing surfaces", () => {
+    const name = "Contact Relationship Nurture";
+    const config = storedConfig(name);
+    const composition = readWritingIntentComposition(config)!;
+    expect(composition.surfaces).toContain("x/direct_message");
+    const surfaces = ["linkedin/comment", "x/reply"].filter((surface) =>
+      (composition.surfaces as string[]).includes(surface),
+    );
+    expect(surfaces).toHaveLength(2);
+
+    const refreshed = refresh(name, {
+      ...config,
+      [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces },
+    });
+
+    expect(readWritingIntentComposition(refreshed)).toEqual({ ...composition, surfaces });
+  });
+
+  it("drops only the unusable entries of a nurture surface list", () => {
+    const name = "Contact Relationship Nurture";
+    const config = storedConfig(name);
+    const composition = readWritingIntentComposition(config)!;
+
+    const mixed = refresh(name, {
+      ...config,
+      [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces: ["x/reply", "x/retired", 7] },
+    });
+    expect(readWritingIntentComposition(mixed)?.surfaces).toEqual(["x/reply"]);
+
+    // Without a usable surface the template would run outside the writing contract.
+    for (const surfaces of [[], ["x/retired"], "x/reply"]) {
+      const repaired = refresh(name, {
+        ...config,
+        [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces },
+      });
+      expect(readWritingIntentComposition(repaired)).toEqual(composition);
+    }
+  });
+
+  it("leaves nurture's approval setting alone once the install had the one-time change", () => {
+    const name = "Contact Relationship Nurture";
+    const config = { ...storedConfig(name), requireApproval: false };
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    expect(refresh(name, config, 29).requireApproval).toBe(true);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(refresh(name, config, 30).requireApproval).toBe(false);
+    expect(refresh(name, config, 41).requireApproval).toBe(false);
+    expect(info).toHaveBeenCalledTimes(1);
+    info.mockRestore();
+  });
+
+  it("keeps the settings of Platform-native writing", () => {
+    const writing = {
+      version: 1,
+      goal: "replies",
+      surfaces: [{ platform: "linkedin", surface: "linkedin/post" }],
+      sourceContentItemIds: ["content-1"],
+      sourceUrls: ["https://example.com/notes"],
+      instructions: "Plain words only.",
+      voiceProfileId: "voice-1",
+      voicePrecedence: "rules_first",
+      mode: "draft",
+      requireApproval: true,
+    };
+
+    expect(refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, { signalsWriting: writing, topics: ["keep"] }))
+      .toMatchObject({ signalsWriting: writing, topics: ["keep"] });
+    // A missing setting gets its default; approval can't be off in this template.
+    const { goal: _goal, ...withoutGoal } = writing;
+    expect(
+      refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, {
+        signalsWriting: { ...withoutGoal, requireApproval: false },
+      }).signalsWriting,
+    ).toEqual({ ...writing, goal: "awareness" });
+  });
+
+  it("replaces Platform-native writing settings the template can't run on", () => {
+    const seeded = storedConfig(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME).signalsWriting;
+    for (const signalsWriting of [undefined, "x/post", { mode: "unknown" }]) {
+      expect(refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, { signalsWriting }).signalsWriting)
+        .toEqual(seeded);
+    }
+  });
+
+  it("keeps batch chaining off and a removed persona step out of the profile pipeline", () => {
+    const pipeline = storedConfig(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME).pipeline as {
+      steps: { id: string }[];
+    };
+    const limited = {
+      ...pipeline,
+      batchSize: 5,
+      scheduleDrain: false,
+      steps: pipeline.steps.filter((step) => step.id !== "persona"),
+    };
+
+    expect(refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: limited }).pipeline)
+      .toEqual(limited);
+    expect(refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: limited }, 31).pipeline)
+      .toEqual(limited);
+    // An empty step list can't run, and an install without the switch gets the default.
+    const { scheduleDrain: _off, ...withoutSwitch } = limited;
+    expect(
+      refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: { ...withoutSwitch, steps: [] } })
+        .pipeline,
+    ).toEqual({ ...pipeline, batchSize: 5 });
+  });
+
+  it("keeps every other setting of every built-in template", () => {
+    const templates = db.select().from(workflowTemplates).where(eq(workflowTemplates.isSystem, 1)).all();
+    expect(templates.length).toBeGreaterThan(5);
+    for (const template of templates) {
+      const seeded = JSON.parse(template.config ?? "{}") as Record<string, unknown>;
+      const changed = Object.fromEntries(
+        Object.entries(seeded).map(([key, value]) => {
+          if (typeof value === "number") return [key, value + 1];
+          if (typeof value === "boolean" && key !== "requireApproval") return [key, !value];
+          if (typeof value === "string") return [key, `${value} changed`];
+          if (value === null) return [key, "set-by-user"];
+          return [key, value];
+        }),
+      );
+      const { _seedVersion: _before, ...expected } = changed;
+      const { _seedVersion: _after, ...refreshed } = refresh(template.name, changed);
+      expect(refreshed, template.name).toEqual(expected);
+    }
   });
 });

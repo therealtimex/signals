@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
-  countProfilePipelineBacklog,
+  hasProfilePipelineWorkBesidesX,
   resolveProfilePipelineFilters,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
@@ -58,7 +58,7 @@ export function getPendingProfilePipelineDrainJobId(templateId: string): string 
   return findPendingDrainJobForTemplate(templateId);
 }
 
-/** Enqueue a one-shot drain job when backlog remains (payload-carried template id, NULL templateId column). */
+/** Enqueue a one-shot drain job when more remains than contacts that only wait for X (payload-carried template id, NULL templateId column). */
 export function ensureProfilePipelineDrainJob(templateId: string, now = nowUnix()): boolean {
   if (findPendingDrainJobForTemplate(templateId)) return false;
 
@@ -69,7 +69,7 @@ export function ensureProfilePipelineDrainJob(templateId: string, now = nowUnix(
   if (!pipelineValidation.success) return false;
 
   const filters = resolveProfilePipelineFilters(pipelineValidation.pipeline.filters);
-  if (countProfilePipelineBacklog(filters) === 0) return false;
+  if (!hasProfilePipelineWorkBesidesX(filters)) return false;
 
   const id = nanoid();
   db.insert(scheduledJobs)

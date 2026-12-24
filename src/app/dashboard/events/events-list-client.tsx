@@ -103,7 +103,7 @@ function EventsListInner({
       <EmptyState
         icon={CalendarDays}
         title="No events yet"
-        description="Your terminal agent adds events with upsert_event and links people with their roles, or imports a guest list with signals-pp-cli import contacts --file guests.csv --event <event-id>."
+        description="Your terminal agent adds events with upsert_event and links people with their roles. You can also give it a guest list to import."
       />
     );
   }

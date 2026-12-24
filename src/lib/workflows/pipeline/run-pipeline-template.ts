@@ -1,8 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
+  AVATAR_THROTTLE_COOLDOWN_SECONDS,
   countProfilePipelineBacklog,
   countProfilePipelineBacklogAmong,
+  listContactsOnlyWaitingForX,
   PIPELINE_PLANNERS,
   ProfilePipelineValidationError,
   resolveProfilePipelineFilters,
@@ -162,6 +164,42 @@ function formatKickoffMessage(plan: ProfilePipelineRunPlan): string {
   return `**Contact profile pipeline** — backlog **${plan.backlogTotal}**, processing **${processing}** this run (weakest scores first).`;
 }
 
+/** What a person can do about contacts this step could not finish, or null when there is nothing. */
+function stepAdvice(handler: string, report: PipelineStepReport): string | null {
+  const skipped = report.outcomes.filter((outcome) => outcome.status === "skipped");
+  const withReason = (reason: string) => skipped.find((outcome) => outcome.reason === reason);
+
+  if (handler === "enrich_contact_avatars") {
+    const pending = skipped.filter((outcome) => outcome.reason === "x_profile_pending").length;
+    if (pending === 0) return null;
+    const hours = AVATAR_THROTTLE_COOLDOWN_SECONDS / 3600;
+    return `X has not said yet who ${pending === 1 ? "1 contact is" : `${pending} contacts are`}. ` +
+      `A run ${hours} hours from now or later can ask again.`;
+  }
+  if (handler !== "hydrate_x_profiles") return null;
+
+  if (withReason("x_not_connected")) return "Connect X to enable profile hydration.";
+  if (withReason("x_reauth_required")) return "Reconnect X to resume profile hydration.";
+  if (withReason("x_access_restricted")) {
+    return "X does not allow the connected account to look up profiles. Check the account and its API access at X.";
+  }
+  if (withReason("x_credits_depleted")) {
+    return "The API credits of the connected X account are used up. Add credits at X to look up more profiles.";
+  }
+  const limited = withReason("x_rate_limited");
+  if (limited) {
+    const retryAfter = limited.detail?.retryAfter;
+    return typeof retryAfter === "number"
+      ? `X limits profile lookups. The limit ends in about ${Math.max(1, Math.ceil(retryAfter / 60))}m.`
+      : "X limits profile lookups for now.";
+  }
+  const isUnreadWithoutAccount = skipped.some(({ reason }) =>
+    reason?.startsWith("x_web_") || reason === "x_anon_session_contaminated");
+  return isUnreadWithoutAccount
+    ? "X is not connected, and some profiles could not be read without an account. Connect X to look them up."
+    : null;
+}
+
 function formatStepSummaryMessage(
   stepId: string,
   handler: string,
@@ -173,6 +211,8 @@ function formatStepSummaryMessage(
   const generated = report.outcomes.filter((o) => o.status === "generated").length;
   const skipped = report.outcomes.filter((o) => o.status === "skipped").length;
   const failed = report.outcomes.filter((o) => o.status === "failed").length;
+  const advice = stepAdvice(handler, report);
+  const hint = advice ? ` ${advice}` : "";
 
   const skipReasons = new Map<string, number>();
   for (const outcome of report.outcomes) {
@@ -196,23 +236,6 @@ function formatStepSummaryMessage(
     const hydrationSkipDetail = hydrationSkipReasons.length > 0
       ? ` (${hydrationSkipReasons.map(([reason, count]) => `${reason} ${count}`).join(", ")})`
       : "";
-    const sharedReason = report.outcomes.length > 0 && report.outcomes.every(
-      (outcome) => outcome.status === "skipped" && outcome.reason === report.outcomes[0]?.reason,
-    )
-      ? report.outcomes[0]?.reason
-      : undefined;
-    let hint = "";
-    if (sharedReason === "x_not_connected") {
-      hint = " Connect X to enable profile hydration.";
-    } else if (sharedReason === "x_reauth_required") {
-      hint = " Reconnect X to resume profile hydration.";
-    } else if (sharedReason === "x_access_restricted") {
-      hint = " The connected X API tier does not allow user lookup.";
-    } else if (sharedReason === "x_rate_limited") {
-      const retryAfter = report.outcomes[0]?.detail?.retryAfter;
-      const minutes = typeof retryAfter === "number" ? Math.max(1, Math.ceil(retryAfter / 60)) : null;
-      hint = minutes ? ` Retry in about ${minutes}m.` : " Retry after the X rate limit resets.";
-    }
     return `**${label}** — hydrated **${updated}**, not found **${notFound}**, skipped **${otherSkipped}**${hydrationSkipDetail}, failed **${failed}**.${hint}`;
   }
 
@@ -220,7 +243,7 @@ function formatStepSummaryMessage(
     return `**${label}** — generated **${generated}**, skipped **${skipped}**${skipDetail}, failed **${failed}**.`;
   }
 
-  return `**${label}** — updated **${updated}**, gravatar verified **${verified}**, skipped **${skipped}**${skipDetail}, failed **${failed}**.`;
+  return `**${label}** — updated **${updated}**, gravatar verified **${verified}**, skipped **${skipped}**${skipDetail}, failed **${failed}**.${hint}`;
 }
 
 function formatFinalMessage(workflowRunId: string, result: PipelineRunResult): string {
@@ -684,6 +707,9 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     .get();
   if (!run) return;
 
+  const onlyWaitingForX = new Set(
+    input.scheduleDrain ? listContactsOnlyWaitingForX(input.plan.selectedContactIds, input.plan.filters) : [],
+  );
   let runErrors = parseRunErrors(run.errors);
   // Runs of one template share a thread, so every message is labelled with its ordinal.
   const runLabel = formatRunLabelPrefix(input.runNumber);
@@ -756,6 +782,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
 
   try {
     contactLoop: for (const contactId of input.plan.selectedContactIds) {
+      let hasXProfileStepRun = false;
       for (const state of stepStates) {
         const invocationStartedAtMs = Date.now();
         state.started = true;
@@ -769,9 +796,12 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
           env: input.env,
           options: state.stepDecl.options,
           runScope,
+          hasXProfileStepRun,
+          isExplicitSelection: input.plan.explicit,
           appendThreadMessage,
           recordContactOutcome: state.recordContactOutcome,
         });
+        if (state.stepDecl.handler === "hydrate_x_profiles") hasXProfileStepRun = true;
         const invocationEndedAtMs = Date.now();
         state.durationMs += Math.max(invocationEndedAtMs - invocationStartedAtMs, 0);
         state.report.outcomes.push(...invocationReport.outcomes);
@@ -842,7 +872,11 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   const completedStepStates = stepStates.filter((state) => state.started);
   const stepReports = completedStepStates.map((state) => state.report);
   for (const state of completedStepStates) {
-    const stepSummary = summarizeStepReport(state.report);
+    const advice = stepAdvice(state.stepDecl.handler, state.report);
+    const stepSummary = {
+      ...summarizeStepReport(state.report),
+      ...(advice ? { message: advice } : {}),
+    };
     const stepSummaryCompletedAtMs = Date.now();
     createWorkflowStep({
       workflowRunId: input.workflowRunId,
@@ -900,11 +934,17 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     completedAt: Math.floor(Date.now() / 1000),
   });
 
+  // A contact that only waited for X is done for now as soon as X was asked, so it says nothing
+  // about the others: a next run could be stuck on them for good.
+  const hasClearedOtherWork = () => {
+    const others = [...new Set(input.plan.selectedContactIds)].filter((id) => !onlyWaitingForX.has(id));
+    return countProfilePipelineBacklogAmong(others, input.plan.filters) < others.length;
+  };
   if (
     input.scheduleDrain &&
     result.remainingBacklog > 0 &&
     runErrors.length === 0 &&
-    result.cleared > 0
+    hasClearedOtherWork()
   ) {
     ensureProfilePipelineDrainJob(input.templateId);
   }

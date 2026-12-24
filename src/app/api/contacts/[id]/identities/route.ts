@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { PLATFORM_ENUM } from "@/lib/db/platforms";
+import { publicIdentity } from "@/lib/db/identity-profile-values";
 import { getContactById, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 
@@ -23,7 +24,7 @@ export async function GET(
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
   const identities = listIdentitiesByContact(id);
-  return NextResponse.json(identities);
+  return NextResponse.json(identities.map(publicIdentity));
 }
 
 export async function POST(
@@ -52,7 +53,7 @@ export async function POST(
 
     recalcEnrichment(id);
 
-    return NextResponse.json(identity, { status: 201 });
+    return NextResponse.json(publicIdentity(identity), { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.errors }, { status: 400 });

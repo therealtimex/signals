@@ -8,6 +8,8 @@ const mergeSchema = z.object({
       z.object({
         primaryContactId: z.string().min(1),
         secondaryContactIds: z.array(z.string().min(1)).min(1),
+        /** As the scan gave it. A group whose contacts can be other people by now is then left alone. */
+        state: z.string().optional(),
       })
     )
     .min(1)

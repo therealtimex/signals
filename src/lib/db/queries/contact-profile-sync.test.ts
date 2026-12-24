@@ -1,7 +1,8 @@
 /**
  * What happens to a contact's profile fields after a person typed them (#754): the callers of
- * `updateContact` that send these fields still leave the accounts alone, and each sync does to a
- * typed value what it does to any value on the account it reads.
+ * `updateContact` that send these fields still leave the accounts alone, and no sync, import,
+ * enrichment or start-up step replaces a typed value or fills a cleared one. All combinations are in
+ * `profile-values-survive-sync.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -88,7 +89,9 @@ describe("imports that send profile fields leave the accounts as before (#754)",
     const { contactId, identityId } = seed("gmail", takeoutRow.resourceId, { bio: "Account bio", location: "Account location" });
     const before = getIdentityById(identityId);
     expect(importTakeoutContacts([takeoutRow])).toMatchObject({ updated: 1, errors: [] });
-    expect(getIdentityById(identityId)).toEqual(before);
+    // The account remembers the card's name (#766) beside the note of what was set here, and nothing else changes.
+    const cardName = { name: "Test Person", firstName: "Test", lastName: "Person" };
+    expect(getIdentityById(identityId)).toEqual({ ...before, platformData: JSON.stringify({ ...JSON.parse(before!.platformData!), cardName }) });
     expect(getContactById(contactId)).toMatchObject({ bio: "Account bio", location: "Account location" });
   });
 
@@ -114,16 +117,14 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     description: "X bio", location: "X location", url: "https://x-site.example",
   };
 
-  it("X contact sync replaces bio, location and website, and keeps headline", async () => {
+  it("X contact sync keeps all four, whatever X sends", async () => {
     const { contactId } = seed("x", "42");
     await patch(contactId, TYPED);
     vi.mocked(getAuthenticatedUser).mockResolvedValue({ id: "1", name: "Owner", username: "owner" });
     vi.mocked(getFollowing).mockResolvedValue({ data: [xUser] });
 
     expect(await syncContactsFromPlatform(account("x"))).toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({
-      headline: TYPED.headline, bio: "X bio", location: "X location", website: "https://x-site.example",
-    });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
   it("Google contacts sync keeps all four, whatever the Google contact holds", async () => {
@@ -143,7 +144,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("LinkedIn connections sync replaces headline and keeps the other three", async () => {
+  it("LinkedIn connections sync keeps all four, whatever LinkedIn sends", async () => {
     const { contactId } = seed("linkedin", "li1");
     await patch(contactId, TYPED);
     vi.mocked(getConnections).mockResolvedValue({
@@ -152,7 +153,7 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     });
 
     expect(await syncContactsFromLinkedIn(account("linkedin"))).toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, headline: "LinkedIn headline" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
   async function enrichFromX(contactId: string) {
@@ -168,31 +169,31 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
     expect(report.outcomes).toMatchObject([{ contactId, status: "updated" }]);
   }
 
-  it("X profile enrichment keeps a typed value and fills a cleared one", async () => {
+  it("X profile enrichment keeps a typed value and leaves a cleared one empty", async () => {
     const { contactId } = seed("x", "42", { location: "Old location" });
     await patch(contactId, { bio: TYPED.bio, location: "" });
     await enrichFromX(contactId);
-    expect(getContactById(contactId)).toMatchObject({ bio: TYPED.bio, location: "X location" });
+    expect(getContactById(contactId)).toMatchObject({ bio: TYPED.bio, location: null });
   });
 
-  it("X profile enrichment brings back a bio kept in the account's imported data", async () => {
+  it("X profile enrichment keeps a typed bio over the one kept in the account's imported data", async () => {
     const { contactId } = seed("x", "42", { platformData: JSON.stringify({ bio: "Imported bio" }) });
     await patch(contactId, { bio: TYPED.bio });
     expect(getContactById(contactId)?.bio).toBe(TYPED.bio);
     await enrichFromX(contactId);
-    expect(getContactById(contactId)?.bio).toBe("Imported bio");
+    expect(getContactById(contactId)?.bio).toBe(TYPED.bio);
   });
 
-  it("an X archive import brings back a bio kept in the account's imported data, and keeps the rest", async () => {
+  it("an X archive import keeps all four over the bio kept in the account's imported data", async () => {
     const { contactId } = seed("x", "42", { platformData: JSON.stringify({ bio: "Imported bio" }) });
     await patch(contactId, TYPED);
     expect(getContactById(contactId)).toMatchObject(TYPED);
     expect(importXArchiveContacts([{ accountId: "42", userLink: null, follower: true, following: false }]))
       .toMatchObject({ updated: 1, errors: [] });
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, bio: "Imported bio" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("promoting a Snowball candidate to a known contact brings back a headline kept in the account's imported data", async () => {
+  it("promoting a Snowball candidate to a known contact keeps all four over the headline kept in the account's imported data", async () => {
     const { contactId } = seed("linkedin", "test-person", { platformData: JSON.stringify({ headline: "Imported headline" }) });
     await patch(contactId, TYPED);
     expect(getContactById(contactId)).toMatchObject(TYPED);
@@ -204,10 +205,10 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
       message: "No visible profile name",
     })!;
     expect(promoteSnowballCandidate(candidate.id, { confirmed: true }).promotedContactId).toBe(contactId);
-    expect(getContactById(contactId)).toMatchObject({ ...TYPED, headline: "Imported headline" });
+    expect(getContactById(contactId)).toMatchObject(TYPED);
   });
 
-  it("the start-up profile step keeps a typed headline and refills a cleared one from the account's data", async () => {
+  it("the start-up profile step keeps a typed headline and leaves a cleared one empty", async () => {
     const platformData = JSON.stringify({ headline: "LinkedIn headline" });
     const typed = seed("linkedin", "li-typed", { platformData });
     const cleared = seed("linkedin", "li-cleared", { platformData });
@@ -217,6 +218,6 @@ describe("a later sync of the account that holds a typed value (#754)", () => {
 
     backfillIdentityProfile();
     expect(getContactById(typed.contactId)?.headline).toBe(TYPED.headline);
-    expect(getContactById(cleared.contactId)?.headline).toBe("LinkedIn headline");
+    expect(getContactById(cleared.contactId)?.headline).toBeNull();
   });
 });

@@ -179,7 +179,7 @@ export async function xApiFetch<T>(
   if (res.status === 429) {
     const resetHeader = res.headers.get("x-rate-limit-reset");
     const retryAfter = resetHeader ? parseInt(resetHeader) - now : 60;
-    throw new RateLimitError(endpointPattern, retryAfter);
+    throw new RateLimitError(endpointPattern, retryAfter, Boolean(resetHeader));
   }
 
   if (!res.ok) {

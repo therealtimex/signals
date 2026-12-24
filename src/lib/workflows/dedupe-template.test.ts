@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEDUPE_DEFAULT_TIERS,
   buildDedupeRunConfig,
+  findOutdatedGroups,
   isDedupeTemplateConfig,
+  needsOwnDecision,
   readDedupeRunControls,
   tierPresetFromTiers,
   tiersFromPreset,
@@ -34,6 +36,22 @@ describe("dedupe-template", () => {
     expect(config).toEqual({ tiers: [1], minConfidence: 0.9, limit: 10 });
     expect(config).not.toHaveProperty("maxContacts");
     expect(config).not.toHaveProperty("inactivityDays");
+  });
+
+  it("leaves only tier 1 groups below full confidence to a decision of their own", () => {
+    expect(needsOwnDecision({ tier: 1, confidence: 1 })).toBe(false);
+    expect(needsOwnDecision({ tier: 1, confidence: 0.8 })).toBe(true);
+    expect(needsOwnDecision({ tier: 2, confidence: 0.8 })).toBe(false);
+  });
+
+  it("finds the groups with a contact that was just merged away, or that took one over", () => {
+    const group = (...ids: string[]) => ({ members: ids.map((contactId) => ({ contactId })) });
+    const [done, withKept, withMerged, other] = [group("nameless", "alice"), group("nameless", "bob"), group("alice", "ally"), group("x", "y")];
+    const all = [done, withKept, withMerged, other];
+    expect(findOutdatedGroups(all, (one) => one === done)).toEqual([withKept, withMerged]);
+    expect(findOutdatedGroups(all, () => false)).toEqual([]);
+    // Refused because it changed: that one too, and nobody was merged.
+    expect(findOutdatedGroups(all, () => false, (one) => one === done)).toEqual([done, withKept, withMerged]);
   });
 
   it("round-trips tier presets", () => {

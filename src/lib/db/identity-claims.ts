@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { isContactArchived } from "@/lib/db/contact-archive";
 import { assertPlatform } from "@/lib/db/platforms";
@@ -95,6 +95,59 @@ export function resolvePlatformClaim(platform: string, platformUserId: string): 
   if (orgClaimant) return { claimed: true, claimant: orgClaimant };
 
   return { claimed: false };
+}
+
+export type LinkedInProfileClaims = {
+  /** Contacts that hold the profile, each with the handle as it is stored. Live ones come first. */
+  contacts: Array<ContactPlatformClaimant & { platformUserId: string }>;
+  heldByOrg: boolean;
+};
+
+/**
+ * Who holds these LinkedIn profiles, in any spelling of the handle: LinkedIn ignores its case,
+ * `resolvePlatformClaim` doesn't. Keyed by the handle in lower case, without the unclaimed ones.
+ */
+export function findLinkedInProfileClaims(handles: string[]): Map<string, LinkedInProfileClaims> {
+  const keys = [...new Set(handles.map((handle) => handle.toLowerCase()))];
+  const claims = new Map<string, LinkedInProfileClaims>();
+  const claimsOf = (handle: string) => {
+    const key = handle.toLowerCase();
+    const found = claims.get(key) ?? { contacts: [], heldByOrg: false };
+    claims.set(key, found);
+    return found;
+  };
+  for (const { metadata, ...row } of db
+    .select({
+      platformUserId: contactIdentities.platformUserId,
+      identityId: contactIdentities.id,
+      contactId: contactIdentities.contactId,
+      metadata: contacts.metadata,
+    })
+    .from(contactIdentities)
+    .innerJoin(contacts, eq(contactIdentities.contactId, contacts.id))
+    .where(and(
+      eq(contactIdentities.platform, "linkedin"),
+      inArray(sql`lower(${contactIdentities.platformUserId})`, keys),
+    ))
+    .orderBy(sql`${contactIdentities}.rowid`)
+    .all()) {
+    claimsOf(row.platformUserId).contacts
+      .push({ kind: "contact", ...row, archived: isContactArchived(metadata) });
+  }
+  for (const { platformUserId } of db
+    .select({ platformUserId: orgIdentities.platformUserId })
+    .from(orgIdentities)
+    .where(and(
+      eq(orgIdentities.platform, "linkedin"),
+      inArray(sql`lower(${orgIdentities.platformUserId})`, keys),
+    ))
+    .all()) {
+    claimsOf(platformUserId).heldByOrg = true;
+  }
+  for (const found of claims.values()) {
+    found.contacts.sort((a, b) => Number(a.archived) - Number(b.archived));
+  }
+  return claims;
 }
 
 export class PlatformAccountConflictError extends Error {

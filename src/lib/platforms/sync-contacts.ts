@@ -2,6 +2,7 @@ import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
 import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { PROFILE_VALUE_COLUMNS, resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { mapXUserToContact, mapXUserToIdentity, xUserIdentitySyncPatch } from "@/lib/platforms/x/mappers";
@@ -84,9 +85,10 @@ function processXUser(xUser: XUser, result: SyncResult, workflowRunId?: string):
 
   if (existingIdentity) {
     // Update identity with latest platform data + explore-card stat columns
+    const patch = xUserIdentitySyncPatch(xUser, existingIdentity.contactId);
     db.update(contactIdentities)
       .set({
-        ...xUserIdentitySyncPatch(xUser, existingIdentity.contactId),
+        ...resolveProfileValues(existingIdentity, patch, PROFILE_VALUE_COLUMNS),
         updatedAt: Math.floor(Date.now() / 1000),
       })
       .where(eq(contactIdentities.id, existingIdentity.id))
@@ -107,7 +109,7 @@ function processXUser(xUser: XUser, result: SyncResult, workflowRunId?: string):
 
   // Create identity linking this contact to the X user
   const identityData = mapXUserToIdentity(xUser, contact.id);
-  createIdentity(identityData);
+  createIdentity(identityData, PROFILE_VALUE_COLUMNS);
 
   // Recompute enrichment with the new identity
   recalcEnrichment(contact.id);

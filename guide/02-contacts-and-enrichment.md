@@ -112,7 +112,10 @@ enrich properly.
 The **Deduplicate & Merge Contacts** agent in **Automation → Prune** finds those records and
 consolidates them. It matches on three levels:
 
-- **Exact** — the same email address, or the same handle on the same platform.
+- **Exact** — the same handle on the same platform, or the same email address when the names fit too.
+  A Google contact has no handle of its own, only its address or name, so there the address decides.
+  Two people can share an address, so with names such as Alice Hill and Bob Hill it is only a possible
+  duplicate: it is listed with a confidence of 0.80 and the reason, and you decide about it alone.
 - **Name + company** — the same or a near-identical name at the same organization, which catches
   "Jim Fan" and "Jim Linxi Fan" at NVIDIA.
 - **Graph overlap** — the same employer plus overlapping conversation threads, for cases where the
@@ -134,8 +137,13 @@ records side by side, marks the one it suggests keeping, and merges only when yo
 (or **Merge all**). Nothing is archived until you do.
 
 The panel opens on **Tier 1 only**, where a shared email address or platform handle is the
-evidence and no judgment is needed. Widen it to tier 2 or 3 when you want the fuzzier candidates,
-but read those groups before merging — two people at the same company with similar names are
+evidence. With confidence 1.00 no judgment is needed. Below that, the contacts share an address but
+can be two people: their names differ, or one of them fits several people there, such as a contact
+without a name next to Alice Hill and Bob Hill. **Merge all** leaves these out. Press **Merge** on one only when you
+know that it is one person. When one of its contacts was just merged in another group, scan again first.
+
+Widen the scan to tier 2 or 3 when you want the fuzzier candidates, but read those groups before
+merging — two people at the same company with similar names are
 exactly what tier 2 is designed to surface, and occasionally they really are two people.
 
 Merges are recorded the way agent runs are: they appear in **Runs** as a prune run with one step
@@ -146,12 +154,11 @@ per group, and they post a summary into the agent's thread alongside its agent r
 Deduplication works best as two habits rather than one big cleanup:
 
 1. **Dedupe at the source.** Imports already resolve platform claims before inserting, so a
-   contact you have seen before is updated rather than duplicated. `signals-pp-cli import
-   contacts --file … --dedupe` does the same for CSV and JSON batches.
-2. **Sweep once in a while.** Schedule the agent and it runs as an unattended cleanup pass on
-   your cron — **tier 1 only**, whatever the schedule asks for. A shared email or platform handle
-   is the one signal strong enough to act on with nobody watching; tier 2 and 3 stay in the panel
-   where you confirm each group, because merging cannot be undone.
+   contact you have seen before is updated rather than duplicated. For a CSV or JSON file, ask your
+   terminal agent to import it with dedupe.
+2. **Sweep once in a while.** Open the panel, scan on **Tier 1 only** and press **Merge all**. It
+   merges only the groups with confidence 1.00; read the others one by one, because merging cannot be
+   undone. An installed Signals doesn't run this cleanup by itself.
 
 ## Events
 
@@ -159,7 +166,7 @@ Deduplication works best as two habits rather than one big cleanup:
 
 An event's page shows its details and link, the organizations that organized or sponsored it, and the people grouped by role, each linked to their page. A contact who attended or spoke at events has an **Events** card on the Details tab with their roles there.
 
-Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, import it with `signals-pp-cli import contacts --file guests.csv --dedupe --event <eventId> --event-role attended`. Run it once per role (the default role is `registered_for`).
+Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, give your agent the CSV file and say which event it is for and what the people did there: registered, attended, spoke or judged. Without a role they are linked as registered. One import takes one role, so use a file per role.
 
 ## Multi-Platform Golden Record
 

@@ -9,7 +9,7 @@ Every Signals release also ships the CLI inside the app, and `/api/health` names
 Use the skill launcher. It picks the bundled CLI or this package for you:
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
+bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
 ```
 
 Fallback, when the launcher isn't available: run this package directly, pinned to the version that Signals reports. Run the lines as one command, so the settings reach every call:

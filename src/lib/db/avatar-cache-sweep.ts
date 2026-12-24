@@ -5,7 +5,7 @@ import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
   nextThrottledAvatarRetries,
-  planProfilePipelineRun,
+  planAvatarSourceRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { scheduledJobs } from "@/lib/db/schema";
 import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
@@ -96,13 +96,10 @@ export function planAvatarCacheSweep(limit = AVATAR_CACHE_SWEEP_BATCH): {
 } {
   const now = Math.floor(Date.now() / 1000);
   const unmetered = listUnmeteredCandidates(limit, now);
-  const plan = planProfilePipelineRun({
-    batchSize: limit,
-    filters: { needsAvatar: true, needsPersona: false, personaStale: false },
-  });
+  const plan = planAvatarSourceRun(limit);
 
   const seen = new Set(unmetered);
-  const topUp = plan.selectedContactIds.filter((id) => !seen.has(id));
+  const topUp = plan.contactIds.filter((id) => !seen.has(id));
 
   return {
     contactIds: [...unmetered, ...topUp].slice(0, limit),

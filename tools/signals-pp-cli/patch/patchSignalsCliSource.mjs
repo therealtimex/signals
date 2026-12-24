@@ -186,6 +186,21 @@ func isSignalsHealthy(client *http.Client, base string) bool {
     "transcendence import/reconcile registration"
   );
 
+  // doctor asks for a token only where Signals does (transcendence/doctor_auth.go, #734).
+  const doctorPath = path.join(sourceDir, "internal", "cli", "doctor.go");
+  requireReplace(
+    doctorPath,
+    /\t\t\t\tif header == "" \{\n(\t+report\["auth"\] = "not configured"\n)/,
+    `\t\t\t\tif header == "" && signalsNeedsNoToken(cfg.BaseURL) {\n\t\t\t\t\treport["auth"] = "not required"\n\t\t\t\t} else if header == "" {\n$1`,
+    "doctor auth for a local Signals"
+  );
+  requireReplace(
+    doctorPath,
+    /\t\t\t\} else \{\n(\t+authEnvRequiredMissing = append\(authEnvRequiredMissing, "SIGNALS_AGENT_TOOL_TOKEN"\)\n)/,
+    `\t\t\t} else if cfg != nil && signalsNeedsNoToken(cfg.BaseURL) {\n\t\t\t\tauthEnvInfo = append(authEnvInfo, "SIGNALS_AGENT_TOOL_TOKEN not set; Signals on this computer needs no token")\n\t\t\t} else {\n$1`,
+    "doctor token check for a local Signals"
+  );
+
   const mainPath = path.join(sourceDir, "cmd", `${CLI_NAME}-pp-cli`, "main.go");
   if (fs.existsSync(mainPath)) {
     const mainDir = path.dirname(mainPath);

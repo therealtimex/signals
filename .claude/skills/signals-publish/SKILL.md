@@ -29,10 +29,12 @@ Resolve/create/start the session with `realtimex-pp-cli` or the `agent-browser` 
 
 ## Workflow (per publish job)
 
+In the commands below, `<signals-skill>` is the folder of the `realtimex-signals` skill, next to this skill's own folder.
+
 1. Load `realtimex-signals` and call `get_publish_job` with the job id from the initial message. Before opening a browser composer, confirm the job names an existing Signals Content item and the requested target is pending. If no job exists, create or materialize the Content item through the applicable Signals writing or Compose path, then use `send-to-agent` to create a job. Never publish directly in a browser and reconcile Contents afterward as the normal path.
 2. Read `payload.kind` (`original` when omitted), `payload.platforms`, and any `sourcePostUrl` / `resolvedSourcePostUrl` for repost/quote jobs.
 3. For each pending target:
-   - Run `signals-pp-cli targets prepare <targetId> --intent publish`. Use the returned `sessionName`, `expectedHandle`, and `lease.leaseId`. If the job is legacy and has no `targetId`, prepare the platform's default target but remember that the job snapshot remains platform-only.
+   - Run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets prepare <targetId> --intent publish`. Use the returned `sessionName`, `expectedHandle`, and `lease.leaseId`. If the job is legacy and has no `targetId`, prepare the platform's default target but remember that the job snapshot remains platform-only.
    - Call `update_publish_job` with `status: "publishing"` and `leaseId`. Include `targetId` only when the job target snapshot contains that ID; omit it for a legacy platform-only target.
    - Resolve the returned browser session and note its CDP port.
    - Build `job.json` from the payload (`kind`, `text`, optional `threadTexts`, `sourcePostUrl` / `sourcePostId` / `resolvedSourcePostUrl`, resolved `mediaPaths`) and include `jobId`, `contentItemId`, and the snapshotted `targetId` when present. Include the returned `expectedHandle` only when it is a non-null string. Set `SIGNALS_BASE_URL` to the exact local app origin from the brief. Live X and Facebook scripts check the job, Content item, target, text, and media against Signals before any browser action; `--dry-run` skips that check because it never submits a public post.
@@ -97,7 +99,7 @@ X's inline and modal composers serialize **only the focused active block** if pa
 
 4. Parse the **last stdout line** as JSON. On success call `complete_publish` with `leaseId`, `handle`, `platformPostId`, and the verified post permalink as `platformUrl`. Include `targetId` only when the job target snapshot contains it; omit `targetId` from both success and failure callbacks for legacy platform-only jobs. On failure pass `leaseId`, optional snapshotted `targetId`, and `error` + a supported callback `errorCode` (`session_expired`, `captcha`, `upload_failed`, `timeout`, `wrong_account`, `unknown`). Do not report a platform home page or a fabricated post ID as a verified result. If Facebook, X, or LinkedIn returns `postSubmitted: true` and `verify_uncertain`, inspect the acting profile's timeline, feed, or profile and open the matching new post. Call `complete_publish` with its real permalink and post ID only after verifying it; otherwise report the uncertainty and use `unknown` for the failure callback. Never click Post/Tweet/Reply again to resolve an uncertain result.
    - After a successful callback, call `get_content` for the job's Content item. Confirm `status: published`, the platform permalink, and the expected media attachment. If any check fails, report the discrepancy and reconcile the existing post; never submit the browser post again.
-5. Always run `signals-pp-cli targets release --lease <leaseId>` after the completion callback, including failures.
+5. Always run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets release --lease <leaseId>` after the completion callback, including failures.
 6. **LinkedIn:** Use `scripts/linkedin-publish.cjs`. For multi-member setups, use dedicated accounts per lease. Verify published URL after completion.
 
 ## Error handling

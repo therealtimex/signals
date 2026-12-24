@@ -255,6 +255,25 @@ describe("importXArchiveContacts", () => {
   });
 });
 
+describe("an account whose stored data is JSON null (#754)", () => {
+  beforeEach(() => resetCoreTables());
+
+  it("takes the archive's flags and its handle without an error", () => {
+    const contact = createContact({ name: "X user 111" }, "api:create_contact");
+    createIdentity({ contactId: contact.id, platform: "x", platformUserId: "111", platformData: "null" });
+    const data = () => db.select().from(contactIdentities).get()!.platformData;
+    expect(data()).toBe("null");
+
+    expect(importXArchiveContacts([{ accountId: "111", userLink: null, follower: true, following: false }]))
+      .toMatchObject({ updated: 1, errors: [] });
+    expect(JSON.parse(data()!)).toEqual({ archiveFollower: true });
+
+    db.update(contactIdentities).set({ platformData: "null" }).run();
+    expect(backfillXArchiveHandles(new Map([["111", "alice"]]))).toMatchObject({ updated: 1, errors: [] });
+    expect(JSON.parse(data()!)).toEqual({ archiveScreenName: "alice" });
+  });
+});
+
 describe("resolveXImportAccount", () => {
   it("returns the connected X account when one exists", () => {
     const existing = createPlatformAccount({

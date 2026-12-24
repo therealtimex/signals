@@ -64,7 +64,7 @@ it.each([
   // Stored name, first, last; what the card shows, first, last; the full name afterwards.
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary Ann", "Ann", "Mary Ann Ann"],
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary", "Lee", "Mary Ann Lee"],
-  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "Smith", "Ann Smith Jr."],
+  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "Smith", "Ann Smith-Jones Jr."],
   ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "King", "Ann King Jr."],
   // Li, Wu and Chen: the new first name is the old last name.
   ["Li Wu Jr.", "Li", "Wu", "Zed", "Wu", "Chen", "Wu Chen Jr."],
@@ -76,7 +76,7 @@ it.each([
   ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mary Ann", "Mary Ann", undefined, "Mary Ann Lee Jr."],
   ["John Smith Jr.", null, null, "John Smith", "John", "Smith", "John Smith Jr."],
   ["Li Wu", null, null, "Li, Li", "Li", "Li", "Li, Li"],
-  ["李伟明", "伟明", "李", "李伟", "伟", "李", "李伟"],
+  ["李伟明", "伟明", "李", "李伟", "伟", "李", "李伟明"],
   ["李伟明", "李伟明", null, "伟明", "伟明", undefined, "李伟明"],
   ["王小伟", "王小伟", null, "王伟", "伟", "王", "王小伟"],
   ["王伟", "王伟", null, "小王", "伟", "王", "王伟"],
@@ -91,6 +91,24 @@ it.each([
   ["Smith", null, "Smith", "Johnny", "John", "Smyth", "John Smyth"],
   ["Maria Rossi Bianchi", "Maria", "Bianchi", "Mia", "Maria", "Rossi", "Maria Rossi Bianchi"],
   ["John - Smith", "John", "Smith", "Johnny", "Jack", "Smith", "Jack - Smith"],
+  // One word never counts for both parts: "Lin" has the letters of "Li", but not Li's name.
+  ["Li Wu Jr.", "Li", "Wu", "Lin", "Li", "Lin", "Li Lin Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Chen", "Li", "Chen", "Li Chen Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Li", "Li", "Li", "Li Li Jr."],
+  ["Li Wu Jr.", "Li", "Wu", "Lin, Li", "Li", "Lin", "Lin, Li"],
+  ["Jo Hill Jr.", "Jo", "Hill", "Joan", "Joan", "Jo", "Joan Jo Jr."],
+  ["Đỗ Hà Jr.", "Đỗ", "Hà", "Đỗ", "Đỗ", "Đ", "Đỗ Đ Jr."],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mia R.", "Mary", "Rossi", "Mary Anna Rossi"],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mia", "Mary", "Bianchi", "Mary Anna Bianchi"],
+  ["伟 李", "伟", "李", "王伟", "伟", "王", "王伟"],
+  ["伟 李", "伟", "李", "王小伟", "伟", "王", "王小伟"],
+  // Only a first name on the card.
+  ["John Smith Jr.", "John", "Smith", "Johnny", "Johnny", undefined, "Johnny Smith Jr."],
+  ["Maria Anna Rossi", "Maria", "Rossi", "Mary", "Mary", undefined, "Mary Anna Rossi"],
+  // The old part isn't a word of the full name.
+  ["Johnny Smith Jr.", "John", "Smith", "Jack", "Jack", undefined, "Johnny Smith Jr."],
+  ["王伟", "伟", "王", "偉", "偉", undefined, "王伟"],
+  ["Dr. Strange", null, null, "Stephen", "Stephen", undefined, "Dr. Strange"],
 ])("%s (%s, %s) and a card %s (%s, %s) give %s", (name, firstName, lastName, shown, first, last, expected) => {
   expect(nameAfter({ name, firstName, lastName }, { name: shown, firstName: first, lastName: last })).toBe(expected);
 });

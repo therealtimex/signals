@@ -1,24 +1,24 @@
-import { eq, and } from "drizzle-orm";
-import { db } from "@/lib/db/client";
-import { contacts, contactIdentities } from "@/lib/db/schema";
 import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
-import { findContactByChannel } from "@/lib/db/queries/contact-channels";
-import { createIdentity } from "@/lib/db/queries/identities";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
 import {
   mapGooglePersonToContact,
   mapGooglePersonToIdentity,
+  mapGooglePersonToOwner,
 } from "@/lib/platforms/gmail/mappers";
 import { getGoogleContacts } from "@/lib/platforms/gmail/client";
+import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import type { GooglePerson } from "@/lib/platforms/gmail/client";
+import type { CardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 /**
  * Sync contacts from Google People API into Signals.
  * Uses token-based pagination (pageToken, not offset-based like LinkedIn).
- * 2-tier dedup: gmail identity match → email match → create new.
+ * Dedup: remembered Google account → email address, both only when the name fits → create new.
+ * All pages are read before the first card is matched, because which contact a card belongs to depends
+ * on the other cards too. The cursor counts a page only when its cards are written.
  *
  * Gmail address-book contacts are not projected into the Explore audience graph
  * (no follow/connection semantics). See `src/lib/graph/relationship-edges.ts`.
@@ -40,17 +40,30 @@ export async function syncContactsFromGmail(
 
   try {
     let pageToken: string | undefined = undefined;
-    let page = 0;
+    const pages: { people: GooglePerson[]; nextPageToken?: string }[] = [];
+    let failure: { error: unknown } | undefined;
 
-    while (page < maxPages) {
-      const res = await getGoogleContacts(accountId, { pageToken, pageSize: 100 });
-      const people = res.connections ?? [];
-      if (people.length === 0) break;
+    while (pages.length < maxPages) {
+      try {
+        const res = await getGoogleContacts(accountId, { pageToken, pageSize: 100 });
+        const people = res.connections ?? [];
+        if (people.length === 0) break;
+        pages.push({ people, nextPageToken: res.nextPageToken });
+      } catch (error) {
+        // The pages that came are still worked through, and the error is reported after them.
+        failure = { error };
+        break;
+      }
+      pageToken = pages.at(-1)!.nextPageToken;
+      if (!pageToken) break;
+    }
 
-      // Process each person
+    const matcher = createCardMatcher();
+    matcher.expect(pages.flatMap(({ people }) => people.map(mapGooglePersonToOwner)));
+    for (const { people, nextPageToken } of pages) {
       for (const person of people) {
         try {
-          processGooglePerson(person, result, workflowRunId);
+          processGooglePerson(person, matcher, result, workflowRunId);
         } catch (err) {
           const name = person.names?.[0]?.displayName ?? person.resourceName;
           result.errors.push(
@@ -62,14 +75,10 @@ export async function syncContactsFromGmail(
       // Update cursor progress
       updateSyncCursor(cursor.id, {
         totalItemsSynced: (cursor.totalItemsSynced ?? 0) + people.length,
-        cursor: res.nextPageToken ?? null,
+        cursor: nextPageToken ?? null,
       });
-
-      // Check if there are more pages
-      if (!res.nextPageToken) break;
-      pageToken = res.nextPageToken;
-      page++;
     }
+    if (failure) throw failure.error;
 
     // Update sync timestamps — always set lastSyncCompletedAt (partial sync pattern)
     const now = Math.floor(Date.now() / 1000);
@@ -100,75 +109,41 @@ export async function syncContactsFromGmail(
 /** Process a single Google person — create or update contact + identity with cross-platform dedup. */
 function processGooglePerson(
   person: GooglePerson,
+  matcher: CardMatcher,
   result: SyncResult,
   workflowRunId?: string,
 ): void {
-  const resourceId = person.resourceName.replace(/^people\//, "");
-
-  // 1. Check for existing identity by (platform="gmail", platformUserId)
-  const existingIdentity = db
-    .select()
-    .from(contactIdentities)
-    .where(
-      and(
-        eq(contactIdentities.platform, "gmail"),
-        eq(contactIdentities.platformUserId, resourceId)
-      )
-    )
-    .get();
-
-  if (existingIdentity) {
-    // Update existing contact with latest Google data
-    updateKnownContact(existingIdentity.contactId, mapGooglePersonToContact(person));
-
-    // Update identity with latest platform data
-    const identityData = mapGooglePersonToIdentity(person, existingIdentity.contactId);
-    db.update(contactIdentities)
-      .set({
-        platformHandle: identityData.platformHandle,
-        platformData: identityData.platformData,
-        bio: identityData.bio,
-        avatarUrl: identityData.avatarUrl,
-        location: identityData.location,
-        websiteUrl: identityData.websiteUrl,
-        lastSyncedAt: Math.floor(Date.now() / 1000),
-        updatedAt: Math.floor(Date.now() / 1000),
-      })
-      .where(eq(contactIdentities.id, existingIdentity.id))
-      .run();
-
-    recalcEnrichment(existingIdentity.contactId);
-    result.updated++;
+  const card = mapGooglePersonToOwner(person);
+  const contactData = mapGooglePersonToContact(person);
+  const found = matcher.find(card);
+  if (found.kind === "unclear") {
+    const hasName = contactData.name !== "Unknown";
+    result.skipped++;
+    (result.unclear ??= []).push(hasName ? contactData.name : card.emails[0]!);
     return;
   }
 
-  // 2. Cross-platform dedup: match any person email via contact_channels
-  const contactData = mapGooglePersonToContact(person);
-  const personEmails = (person.emailAddresses ?? [])
-    .map((e) => e.value)
-    .filter((v): v is string => !!v);
-
-  for (const email of personEmails) {
-    const emailMatch = findContactByChannel("email", email);
-
-    if (emailMatch) {
-      updateKnownContact(emailMatch.id, contactData, "sync:gmail_contacts");
-
-      const identityData = mapGooglePersonToIdentity(person, emailMatch.id);
-      createIdentity(identityData);
-      recalcEnrichment(emailMatch.id);
-      result.updated++;
-      return;
-    }
+  let contactId: string;
+  if (found.kind === "known") {
+    contactId = found.contact.id;
+    updateKnownContact(contactId, contactData, {
+      source: "sync:gmail_contacts",
+      seen: found.seen,
+      isFromCard: found.isFromCard,
+    });
+  } else {
+    contactId = createContact(contactData, {
+      tag: "sync:gmail_contacts",
+      workflowRunId: workflowRunId ?? null,
+    }).id;
   }
-
-  // 3. Create new contact
-  const contact = createContact(contactData, {
-    tag: "sync:gmail_contacts",
-    workflowRunId: workflowRunId ?? null,
-  });
-  const identityData = mapGooglePersonToIdentity(person, contact.id);
-  createIdentity(identityData);
-  recalcEnrichment(contact.id);
+  const { contactId: _contactId, platformUserId: _id, ...account } = mapGooglePersonToIdentity(person, contactId);
+  matcher.remember(card, contactId, account, true);
+  recalcEnrichment(contactId);
+  if (found.kind === "known") {
+    result.updated++;
+    return;
+  }
   result.added++;
+  if (found.knownAddress) result.addedWithKnownAddress = (result.addedWithKnownAddress ?? 0) + 1;
 }

@@ -496,6 +496,15 @@ export const listSnowballCandidatesSchema = z.object({
   pageSize: z.number().int().positive().max(100).optional(),
 });
 
+export const updateSnowballCandidatesSchema = z.object({
+  action: z.enum(["dismiss", "reopen"]).describe(
+    "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back.",
+  ),
+  candidateIds: z.array(z.string().min(1)).min(1).max(100).describe(
+    "Candidate ids from list_snowball_candidates, 1 to 100 per call.",
+  ),
+});
+
 const goalTypeEnum = z.enum(["audience_growth", "lead_generation", "content_engagement", "pipeline_progression"]);
 
 export const upsertGoalSchema = z

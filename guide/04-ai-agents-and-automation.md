@@ -111,7 +111,14 @@ Each step shows its timestamp and duration. You can trace the agent's entire dec
 
 Network Snowball preserves LinkedIn discoveries that fail the identity-evidence gate without adding them to Contacts or Companies. Open **Quarantine** in the sidebar to review the proposed person, company and role, gate failure, attempt history, seed, source workflow run, and agent thread. You can dismiss a candidate without deleting its audit trail, reopen it for a future verification attempt, or promote it after you open the LinkedIn profile and confirm the identity. Agents still cannot write a fallback contact; a candidate joins the CRM through a successful authenticated-browser attestation or this human promote path.
 
-When the check had read the person's LinkedIn page, the promoted contact gets the picture seen there, unless it already shows one. The picture isn't used when you correct the profile address during promotion, or when LinkedIn's address for it has expired.
+To work through many candidates at once, filter by reason first. Each reason shows how many candidates it has. The first group is about the profile itself, such as a different name; the second lists checks that could not finish, for example because Signals was not signed in to LinkedIn.
+
+- **Dismiss or reopen many:** tick candidates one by one, or choose **Select all … that match** to take every page of the current filter. Signals shows the exact number and asks once before it changes anything. Candidates that arrive after you selected are not touched. To bring candidates back, open **Dismissed**, select them, and choose **Reopen**.
+- **Promote many:** tick each person yourself, up to 100 at a time. The confirmation lists the name, company, and LinkedIn profile of each, and names the ones that can't be promoted. Two candidates with the same LinkedIn profile become one contact.
+
+The result stays on the page until you close it, change the filter, or start another bulk action. It names every candidate that was left as it was, up to 20 of them after a dismissal or reopening. That happens, for example, when someone else changed the candidate after you selected it.
+
+When you promote someone from Quarantine, Signals can use the LinkedIn picture saved during the check if the contact has no picture, the saved address is still valid and the profile addresses match. A country address such as vn.linkedin.com can match for promotion without matching for the picture. The picture isn't used when you correct the profile address during promotion.
 
 Contacts you promoted without a picture can still get one: run **Contact profile pipeline** from the agent gallery. It looks for a picture online, and it writes a persona for contacts that have none when there is enough evidence. By default a run takes up to 20 contacts, those with the lowest enrichment score first; you can choose up to 50 when you start it. For particular people, ask your agent to start that workflow for those contacts only, up to 50 at a time. When RealTimeX's language model isn't available, the run can stop early, and the contacts after that point get no picture in that run. Not everyone has a picture that can be found this way.
 
@@ -125,7 +132,7 @@ Recurring runs are owned by the RealTimeX host app, not by Signals. Schedule a w
 
 Signals no longer has a scheduling UI. The **Scheduled Workflows** table was removed — it could only show local maintenance sweeps and disabled legacy rows, never the Agent Flows and calendar events that hold your real schedules. `POST /api/workflows/schedule` now refuses agent templates with `RTX_SCHEDULING_REQUIRED`.
 
-Signals keeps an internal 60-second job tick for its own housekeeping — avatar caching, embedding backfill, dedupe merge, simulation retention and calibration, profile pipeline drain, and the stale-terminal watchdog. These are not user-facing schedules and need no configuration.
+Signals keeps an internal 60-second job tick for its own housekeeping — avatar caching, embedding backfill, simulation retention and calibration, profile pipeline drain, and the stale-terminal watchdog. These are not user-facing schedules and need no configuration.
 
 ## Triggering Agents from RealTimeX
 

@@ -49,6 +49,10 @@ export interface SyncResult {
   updated: number;
   skipped: number;
   errors: string[];
+  /** Names of the Google cards that were skipped because more than one contact fits them. */
+  unclear?: string[];
+  /** How many of the added contacts have an email address that another contact already had. */
+  addedWithKnownAddress?: number;
 }
 
 /** Per-endpoint rate limit tracking. */

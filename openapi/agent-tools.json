@@ -405,6 +405,43 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "update_snowball_candidates"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "dismiss",
+                              "reopen"
+                            ],
+                            "description": "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back."
+                          },
+                          "candidateIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Candidate ids from list_snowball_candidates, 1 to 100 per call."
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "candidateIds"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "get_contact"
                       },
                       "input": {
@@ -6190,6 +6227,7 @@
                       "resolve_platform_claim",
                       "attest_snowball_linkedin_identity",
                       "list_snowball_candidates",
+                      "update_snowball_candidates",
                       "get_contact",
                       "get_contact_arpp",
                       "create_contact",
@@ -6440,6 +6478,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 108
+    "toolCount": 109
   }
 }

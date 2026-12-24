@@ -1,4 +1,5 @@
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
+import { PROFILE_VALUE_COLUMNS } from "@/lib/db/identity-profile-values";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { getIdentityById, listIdentitiesByContact, updateIdentity } from "@/lib/db/queries/identities";
@@ -10,6 +11,7 @@ import {
   TierRestrictedError,
   X_USER_LOOKUP_MAX_IDS,
   X_USER_LOOKUP_MAX_USERNAMES,
+  XApiRequestError,
   type XLookupError,
   type XUser,
 } from "@/lib/platforms/x/client";
@@ -100,6 +102,23 @@ function hasRecentMiss(data: Record<string, unknown>, now: number): boolean {
   const record = miss as Record<string, unknown>;
   return (record.status === "not_found" || record.status === "suspended") &&
     isRecentTimestamp(record.at, now);
+}
+
+/**
+ * An X account known only by its number, whose profile lookup is still to come: X refused it, did
+ * not answer, or was not asked yet. Nothing else can say who it is or show its picture.
+ */
+export function isAwaitingXProfile(identity: ContactIdentity, now: number): boolean {
+  if (
+    identity.platform !== "x" ||
+    !isNumericUserId(identity.platformUserId) ||
+    identity.platformHandle?.trim() ||
+    identity.avatarUrl?.trim()
+  ) {
+    return false;
+  }
+  const data = readPlatformData(identity.platformData);
+  return !isRecentTimestamp(data.profileHydratedAt, now) && !hasRecentMiss(data, now);
 }
 
 function isArchivePlaceholderName(
@@ -210,7 +229,7 @@ function updateIdentityFromUser(
     profileHydratedVia: source,
   });
 
-  const avatarUrl = identity.avatarUrl?.trim() || tryAvatarUrl(user.profile_image_url) || null;
+  // Of bio, location, website and picture, only what was not typed or cleared here changes.
   updateIdentity(identity.id, {
     displayName: identity.displayName?.trim() ? identity.displayName : user.name,
     platformHandle: identity.platformHandle?.trim()
@@ -219,10 +238,10 @@ function updateIdentityFromUser(
     platformUrl: isArchiveProfileUrl(identity.platformUrl, identity.platformUserId)
       ? `https://x.com/${user.username}`
       : identity.platformUrl,
-    bio: identity.bio?.trim() ? identity.bio : user.description || null,
-    avatarUrl,
-    location: identity.location?.trim() ? identity.location : user.location || null,
-    websiteUrl: identity.websiteUrl?.trim() ? identity.websiteUrl : user.url || null,
+    bio: user.description ?? null,
+    avatarUrl: tryAvatarUrl(user.profile_image_url) ?? null,
+    location: user.location ?? null,
+    websiteUrl: user.url ?? null,
     isVerified: user.verified ?? false,
     followersCount: keep(user.public_metrics?.followers_count, identity.followersCount),
     followingCount: keep(user.public_metrics?.following_count, identity.followingCount),
@@ -233,11 +252,7 @@ function updateIdentityFromUser(
     statsUpdatedAt: now,
     lastSyncedAt: now,
     platformData: JSON.stringify(platformData),
-  });
-
-  // The legacy stats projector reads raw profile_image_url from platformData. Restore the
-  // fill-gaps-only value after the projection, including when the API URL is invalid.
-  updateIdentity(identity.id, { avatarUrl });
+  }, PROFILE_VALUE_COLUMNS);
 }
 
 function markIdentityMiss(
@@ -361,17 +376,21 @@ function applyLookupFailure(
   chunkContactIds: Set<string>,
   states: Map<string, ContactState>,
 ): boolean {
-  if (error instanceof RateLimitError || error instanceof TierRestrictedError) {
+  // X answers 402 when the account's API credits are used up.
+  const isOutOfCredits = error instanceof XApiRequestError && error.status === 402;
+  if (error instanceof RateLimitError || error instanceof TierRestrictedError || isOutOfCredits) {
     const currentAccount = getPlatformAccountByPlatform("x");
     const reason = currentAccount?.status === "needs_reauth"
       ? "x_reauth_required"
       : error instanceof RateLimitError
         ? "x_rate_limited"
-        : "x_access_restricted";
+        : isOutOfCredits
+          ? "x_credits_depleted"
+          : "x_access_restricted";
     for (const state of states.values()) {
       if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) continue;
       state.skipReason = reason;
-      if (error instanceof RateLimitError) {
+      if (error instanceof RateLimitError && error.isRetryAfterKnown) {
         state.skipDetail = { retryAfter: Math.max(0, error.retryAfter) };
       }
     }
