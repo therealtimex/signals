@@ -50,7 +50,10 @@ export function whyNotPublishedByJob(
   // The feed it came from says nothing: a post that names its own author can come in as a mention.
   const xUser = xUserOf(item);
   if (!xUser) {
-    return "It isn't known as a post of the connected X user: someone else wrote it, or an earlier version imported it.";
+    return (
+      "It isn't known as a post of the connected X user: someone else wrote it, " +
+      "or it was imported from an X archive or by an earlier version."
+    );
   }
   const names = handles.map(plainHandle).filter((handle) => handle !== null);
   if (names.length === 0) return "The report doesn't say which X user published.";

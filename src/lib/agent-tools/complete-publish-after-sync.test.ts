@@ -29,6 +29,7 @@ import {
   variants,
 } from "@/lib/db/schema";
 import { syncMentionsFromX, syncTweetsFromX } from "@/lib/platforms/sync-content";
+import { importXArchiveTweets } from "@/lib/platforms/x/archive-import";
 import type { PublishJobKind } from "@/lib/publish/types";
 import { resetCoreTables } from "@/test/db";
 
@@ -291,7 +292,18 @@ describe("complete_publish after a sync already imported the post", () => {
       await syncPublishedPost();
       db.update(contentItems).set({ platformData: JSON.stringify({ authorId: "100" }) })
         .where(eq(contentItems.status, "imported")).run();
-      await refused(job.id, "or an earlier version imported it");
+      await refused(job.id, "or by an earlier version");
+
+      deleteContentItem(items().find((row) => row.id !== item.id)!.id);
+      expect(await report(job.id)).toMatchObject({ status: "completed" });
+    });
+
+    it("a post imported from an X archive, until that entry is deleted", async () => {
+      const { item, job } = draftWithJob();
+      importXArchiveTweets([{
+        idStr: POST_ID, fullText: text, createdAt: at(now), favoriteCount: 0, retweetCount: 0, isReply: false,
+      }], ACCOUNT, "100");
+      await refused(job.id, "or it was imported from an X archive");
 
       deleteContentItem(items().find((row) => row.id !== item.id)!.id);
       expect(await report(job.id)).toMatchObject({ status: "completed" });
