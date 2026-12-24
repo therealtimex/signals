@@ -22,8 +22,8 @@ const guessed = (name: string): Stored => {
   const at = name.indexOf(" ");
   return { name, firstName: name.slice(0, at), lastName: name.slice(at + 1) };
 };
-const after = (known: Stored, card: Card, seen?: Card): Stored => {
-  const { name = known.name, firstName = known.firstName, lastName = known.lastName } = nameChange(known, card, seen);
+const after = (known: Stored, card: Card, seen?: Card, isFromCard?: boolean): Stored => {
+  const { name = known.name, firstName = known.firstName, lastName = known.lastName } = nameChange(known, card, seen, isFromCard);
   return { name, firstName, lastName };
 };
 
@@ -112,4 +112,15 @@ it.each([
   const known = name.includes(" ") ? guessed(name) : { name, firstName: name, lastName: null };
   expect(after(known, card)).toMatchObject(expected);
   expect(after(after(known, card), card, card)).toEqual(after(known, card));
+});
+
+it.each([
+  // The contact, split at its space, and the card with its first and last name the other way round.
+  ["Hà Đỗ", { name: "Đỗ Hà", firstName: "Đỗ", lastName: "Hà" }],
+  ["Đỗ Hà", { name: "Đỗ, Hà", firstName: "Hà", lastName: "Đỗ" }],
+  ["Smith John", { name: "John Smith", firstName: "John", lastName: "Smith" }],
+])("%s and a card %j: the new order counts only when the name came from the card", (name, card) => {
+  const { firstName, lastName } = card;
+  expect(after(guessed(name), card, undefined, false)).toEqual({ name, firstName, lastName });
+  expect(after(guessed(name), card, undefined, true)).toEqual({ name: card.name, firstName, lastName });
 });

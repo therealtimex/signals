@@ -1,7 +1,7 @@
 import { db } from "@/lib/db/client";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { getContactById, listContacts } from "@/lib/db/queries/contacts";
-import { platformAccounts } from "@/lib/db/schema";
+import { platformAccounts, syncCursors } from "@/lib/db/schema";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import { importTakeoutContacts } from "@/lib/platforms/gmail/takeout-import";
 import { parseTakeoutContactsText } from "@/lib/platforms/gmail/takeout-parse";
@@ -42,7 +42,7 @@ function vcards(cards: GoogleCard[], withId: boolean): string {
 }
 
 function csv(cards: GoogleCard[]): string {
-  const cell = (value = "") => `"${value}"`;
+  const cell = (value = "") => `"${value.replaceAll('"', '""')}"`;
   return [
     "Name,First Name,Last Name,Organization Name,E-mail 1 - Value,E-mail 2 - Value,Phone 1 - Value,Address 1 - Formatted",
     ...cards.map(({ shown, given, family, emails = [], phone, company, address }) =>
@@ -88,6 +88,7 @@ export function googleWays(google: { people: unknown[] }): { way: string; bring:
 
 export function resetGoogleTables(): void {
   resetCoreTables();
+  db.delete(syncCursors).run();
   db.insert(platformAccounts)
     .values({ id: "google-account", platform: "gmail", displayName: "Test Google", authType: "oauth" })
     .onConflictDoNothing()

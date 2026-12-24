@@ -361,6 +361,11 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     expect(namesAndCompanies()).toEqual(["Alice Hill, null", "Bob Hill, null"]);
   });
 
+  it("a name with quotation marks arrives as it is", async () => {
+    await bring({ shown: 'Bob "Bo" Hill', given: 'Bob "Bo"', family: "Hill", emails: [HOME], id: "bob" });
+    expect(listContacts({}).data).toMatchObject([{ name: 'Bob "Bo" Hill', firstName: 'Bob "Bo"', lastName: "Hill", email: HOME }]);
+  });
+
   it.runIf(hasOwnId)("a person renamed in Google stays one contact", async () => {
     await bring(ALICE);
     const renamed = { ...ALICE, shown: "Augusta King", given: "Augusta", family: "King" };

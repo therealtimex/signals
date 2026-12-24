@@ -30,9 +30,13 @@ function answer(...pages: Page[]): void {
 }
 const cursor = () => getSyncCursor(ACCOUNT, "google_contacts");
 
-beforeEach(() => {
+beforeEach(resetGoogleTables);
+
+it("a test starts without the sync state of the one before", async () => {
+  answer(["Alice Hill"], ["Bob Hill"]);
+  await syncContactsFromGmail(ACCOUNT);
   resetGoogleTables();
-  db.delete(syncCursors).run();
+  expect(db.select().from(syncCursors).all()).toEqual([]);
 });
 
 it("cards of two people that fit one contact are told apart when they are on two pages, in either order", async () => {

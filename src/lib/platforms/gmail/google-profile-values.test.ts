@@ -63,7 +63,7 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
     }
     await edit(alice, { headline: "Typed", bio: "" });
     for (const cards of [[ALICE], [BOB], [BOB, ALICE]]) {
-      expect((await bring(...cards)).errors).toEqual([]);
+      expect(await bring(...cards)).toEqual({ added: 0, updated: cards.length, skipped: 0, errors: [] });
       expect(shown(alice)).toEqual({ ...CREATED, headline: "Typed", bio: null, resolvedAvatarUrl: AVATAR });
       expect(shown(bobsId())).toEqual({ ...all(null), resolvedAvatarUrl: null });
     }
