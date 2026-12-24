@@ -9,9 +9,14 @@ import {
   resolveContactPrimaryEmail,
 } from "@/lib/db/queries/contact-dto";
 import { updateIdentity } from "@/lib/db/queries/identities";
+import {
+  AVATAR_ENRICH_RETRY_SECONDS,
+  AVATAR_THROTTLE_COOLDOWN_SECONDS,
+} from "@/lib/db/queries/profile-pipeline-backlog";
 import type { ContactIdentity } from "@/lib/db/types";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
 import { cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
+import { isAwaitingXProfile } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import type {
   PipelineContactOutcome,
   PipelineStepContext,
@@ -28,6 +33,8 @@ type AvatarEnrichMetadata = {
   exhaustedAt?: number;
   /** Last transient failure (throttling, 5xx, network). Backs the contact off so the queue moves. */
   throttledAt?: number;
+  /** X has not said who this contact is. From this time on a pipeline run may ask X again. */
+  xProfileDueAt?: number;
 };
 
 function nowUnix(): number {
@@ -76,6 +83,7 @@ function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata {
       typeof record.gravatarMissAt === "number" ? record.gravatarMissAt : undefined,
     exhaustedAt: typeof record.exhaustedAt === "number" ? record.exhaustedAt : undefined,
     throttledAt: typeof record.throttledAt === "number" ? record.throttledAt : undefined,
+    xProfileDueAt: typeof record.xProfileDueAt === "number" ? record.xProfileDueAt : undefined,
   };
 }
 
@@ -328,6 +336,38 @@ async function probeGravatar(
   }
 }
 
+/**
+ * From when a pipeline run may ask X again who this contact is. Only a run that has just asked X
+ * starts the wait: the picture sweep never asks, and would keep the contact from every run (#183).
+ */
+function nextXProfileDueAt(contact: { metadata: string | null }, ctx: PipelineStepContext): number {
+  if (ctx.hasXProfileStepRun) return nowUnix() + AVATAR_THROTTLE_COOLDOWN_SECONDS;
+  return readAvatarEnrich(contact.metadata).xProfileDueAt ?? nowUnix();
+}
+
+/** By host, because an account can also hold an address of unavatar.io or Gravatar as its picture. */
+function isLookupServiceUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { hostname } = new URL(url);
+  return ["unavatar.io", "gravatar.com"].some((host) => hostname === host || hostname.endsWith(`.${host}`));
+}
+
+/**
+ * A contact that waits for X comes back every few hours, but unavatar.io and Gravatar were asked
+ * already: they rest for 30 days when there was no picture, and for six hours after a picture source
+ * refused. For contacts picked by hand they are asked again, as always.
+ */
+function areLookupServicesResting(
+  contact: { metadata: string | null },
+  ctx: PipelineStepContext,
+): boolean {
+  if (ctx.isExplicitSelection) return false;
+  const { exhaustedAt = 0, throttledAt = 0 } = readAvatarEnrich(contact.metadata);
+  const now = nowUnix();
+  return exhaustedAt >= now - AVATAR_ENRICH_RETRY_SECONDS ||
+    throttledAt >= now - AVATAR_THROTTLE_COOLDOWN_SECONDS;
+}
+
 async function enrichOneContact(
   contactId: string,
   ctx: PipelineStepContext,
@@ -347,9 +387,17 @@ async function enrichOneContact(
     return { contactId, status: "skipped", reason: "no_identity" };
   }
 
+  // X has not said yet who this is: no verdict on the contact, whatever the picture sources say
+  // (#183). It gets a wait of its own for X, after which a run can ask again.
+  const isXPending = identities.some((identity) => isAwaitingXProfile(identity, nowUnix()));
+  const xProfileDueAt = isXPending ? nextXProfileDueAt(contact, ctx) : undefined;
+
+  const isResting = isXPending && areLookupServicesResting(contact, ctx);
+
+  const candidates = buildAvatarCandidates(contact.metadata, identities);
   const commit = await commitFirstWorkingCandidate(
     contactId,
-    buildAvatarCandidates(contact.metadata, identities),
+    isResting ? candidates.filter(({ avatarUrl }) => !isLookupServiceUrl(avatarUrl)) : candidates,
     ctx.fetchImpl,
   );
   if (commit.status === "cached") {
@@ -368,13 +416,25 @@ async function enrichOneContact(
   // at the *head* of it. The planner orders deterministically, so without a cooldown the same
   // throttled batch is re-selected forever and everything behind it starves.
   if (commit.status === "transient") {
-    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix() });
+    // X has answered since the last search. That search ended without a picture while nobody knew
+    // who this is, so it says nothing any more, and the contact must come back for the new picture.
+    const hasXAnswered = !isXPending && readAvatarEnrich(contact.metadata).xProfileDueAt !== undefined;
+    patchAvatarEnrichMetadata(contactId, {
+      throttledAt: nowUnix(),
+      xProfileDueAt,
+      ...(hasXAnswered ? { exhaustedAt: undefined } : {}),
+    });
     return {
       contactId,
       status: "failed",
       reason: commit.message,
       detail: { source: "avatar_cache" },
     };
+  }
+
+  if (isResting) {
+    patchAvatarEnrichMetadata(contactId, { xProfileDueAt });
+    return { contactId, status: "skipped", reason: "x_profile_pending" };
   }
 
   const email = resolveContactPrimaryEmail(contactId);
@@ -390,8 +450,8 @@ async function enrichOneContact(
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
   }
 
-  patchAvatarEnrichMetadata(contactId, { exhaustedAt: nowUnix() });
-  return { contactId, status: "skipped", reason: "no_source" };
+  patchAvatarEnrichMetadata(contactId, { exhaustedAt: nowUnix(), xProfileDueAt });
+  return { contactId, status: "skipped", reason: isXPending ? "x_profile_pending" : "no_source" };
 }
 
 /** Deterministic avatar enrichment for pipeline code steps (§6). */

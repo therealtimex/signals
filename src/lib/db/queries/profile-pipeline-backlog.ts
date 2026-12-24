@@ -45,6 +45,7 @@ export type ProfilePipelineRunPlan = {
   batchSize: number;
   selectedContactIds: string[];
   filters: ProfilePipelineFilters;
+  /** Within two groups: contacts that only wait for X come after all others. */
   orderBy: "enrichmentScore ASC, updatedAt ASC, id ASC";
   explicit: boolean;
 };
@@ -146,6 +147,19 @@ function needsAvatarPredicate(now: number): SQL {
   )!;
 }
 
+/**
+ * X refused to say who this contact is, and its wait is over (#183). Its picture sources have a wait
+ * of their own, `exhaustedAt`: X may be asked again long before they are.
+ */
+function xRetryPredicate(now: number): SQL {
+  return and(
+    hasActiveIdentity(),
+    not(hasAvatarMediaAttachment()),
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.xProfileDueAt') <= ${now}`,
+  )!;
+}
+
 function hasActivePersonaAnyScope(): SQL {
   return exists(
     db
@@ -226,13 +240,29 @@ function buildBacklogPredicate(resolved: ResolvedProfilePipelineFilters, now: nu
   return parts.length === 1 ? parts[0] : or(...parts)!;
 }
 
+/** Contacts that only wait for X are one part of the backlog, all others the other part (#183). */
+type BacklogPart = "all" | "otherWork" | "onlyXRetry";
+
+function buildPartPredicate(
+  resolved: ResolvedProfilePipelineFilters,
+  now: number,
+  part: BacklogPart,
+): SQL | undefined {
+  const otherWork = buildBacklogPredicate(resolved, now);
+  if (part === "otherWork") return otherWork;
+  if (!resolved.needsAvatar) return part === "all" ? otherWork : undefined;
+  const xRetry = xRetryPredicate(now);
+  return part === "all" ? or(otherWork, xRetry) : and(xRetry, sql`(${otherWork}) IS NOT 1`);
+}
+
 function buildWhereClause(
   resolved: ResolvedProfilePipelineFilters,
   now: number,
   extra?: SQL[],
+  part: BacklogPart = "all",
 ): SQL | undefined {
   const conditions: SQL[] = [...universeConditions()];
-  const backlog = buildBacklogPredicate(resolved, now);
+  const backlog = buildPartPredicate(resolved, now, part);
   if (!backlog) return undefined;
   conditions.push(backlog);
   if (resolved.platform) conditions.push(platformFilter(resolved.platform));
@@ -282,6 +312,21 @@ export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): n
   return result?.value ?? 0;
 }
 
+/** Whether anybody is due for more than another request to X. Only that starts a next run by itself (#183). */
+export function hasProfilePipelineWorkBesidesX(filters?: ProfilePipelineFilters): boolean {
+  return listBacklogPart(resolveProfilePipelineFilters(filters), 1, nowUnix(), "otherWork").length > 0;
+}
+
+/** Those of `contactIds` that only wait for X. */
+export function listContactsOnlyWaitingForX(contactIds: string[], filters?: ProfilePipelineFilters): string[] {
+  if (contactIds.length === 0) return [];
+  const whereClause = buildWhereClause(
+    resolveProfilePipelineFilters(filters), nowUnix(), [inArray(contacts.id, contactIds)], "onlyXRetry",
+  );
+  if (!whereClause) return [];
+  return db.select({ id: contacts.id }).from(contacts).where(whereClause).all().map((row) => row.id);
+}
+
 /** Count backlog matches restricted to a set of contact ids (explicit-mode remaining/cleared). */
 export function countProfilePipelineBacklogAmong(
   contactIds: string[],
@@ -296,22 +341,48 @@ export function countProfilePipelineBacklogAmong(
   return result?.value ?? 0;
 }
 
+function listBacklogPart(
+  resolved: ResolvedProfilePipelineFilters,
+  limit: number,
+  now: number,
+  part: BacklogPart,
+): string[] {
+  const whereClause = buildWhereClause(resolved, now, undefined, part);
+  if (!whereClause) return [];
+  // Who has waited longest for X goes first. By score, the same few would come due again every six
+  // hours and take the places each time.
+  const waitedLongest = part === "onlyXRetry"
+    ? [sql`json_extract(${contacts.metadata}, '$.avatarEnrich.xProfileDueAt')`] : [];
+  return db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(whereClause)
+    .orderBy(...waitedLongest, asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .limit(limit)
+    .all()
+    .map((row) => row.id);
+}
+
+/** One place in this many is for contacts that only wait for X. */
+const X_RETRY_SHARE = 4;
+
+/**
+ * Contacts that only wait for X get a quarter of the places, at least one, and the others the rest.
+ * Contacts from an archive have the lowest scores: by score alone, a large archive that X keeps
+ * refusing would come due again before the others had their turn; behind all others, it would never
+ * have one while the others fill every batch. Places that one side does not need go to the other.
+ */
 function selectBacklogContactIds(
   resolved: ResolvedProfilePipelineFilters,
   limit: number,
   now: number,
 ): string[] {
-  const whereClause = buildWhereClause(resolved, now);
-  if (!whereClause) return [];
-
-  return db
-    .select({ id: contacts.id })
-    .from(contacts)
-    .where(whereClause)
-    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
-    .limit(limit)
-    .all()
-    .map((row) => row.id);
+  const others = listBacklogPart(resolved, limit, now, "otherWork");
+  const waiting = listBacklogPart(resolved, limit, now, "onlyXRetry");
+  // A batch of one has no place to share: it goes to the others.
+  const share = Math.min(Math.max(1, Math.floor(limit / X_RETRY_SHARE)), limit - 1);
+  const taken = waiting.slice(0, Math.max(share, limit - others.length));
+  return [...others.slice(0, limit - taken.length), ...taken];
 }
 
 export function planProfilePipelineRun(input?: ProfilePipelineRunInput): ProfilePipelineRunPlan {
@@ -354,6 +425,28 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 }
 
 /**
+ * The queue of a job that looks for pictures only. It does not ask X who somebody is, so contacts
+ * that only wait for X are not in it: it could do nothing for them (#183).
+ */
+export function planAvatarSourceRun(limit: number): { contactIds: string[]; backlogTotal: number } {
+  const whereClause = buildWhereClause(
+    { needsAvatar: true, needsPersona: false, personaStale: false },
+    nowUnix(),
+    undefined,
+    "otherWork",
+  );
+  const rows = db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(whereClause)
+    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .limit(limit)
+    .all();
+  const total = db.select({ value: count() }).from(contacts).where(whereClause).get();
+  return { contactIds: rows.map((row) => row.id), backlogTotal: total?.value ?? 0 };
+}
+
+/**
  * When the first contacts that only wait out a refusal are due again, earliest first (#739).
  *
  * Asks the backlog predicate itself what it will admit once every cooldown running now has ended,
@@ -371,6 +464,7 @@ export function nextThrottledAvatarRetries(now: number, limit: number): number[]
     { needsAvatar: true, needsPersona: false, personaStale: false },
     now + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1,
     [sql`${retryAt} > ${now}`],
+    "otherWork",
   );
   return db
     .select({ at: retryAt })

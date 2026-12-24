@@ -11,6 +11,7 @@ import {
   TierRestrictedError,
   X_USER_LOOKUP_MAX_IDS,
   X_USER_LOOKUP_MAX_USERNAMES,
+  XApiRequestError,
   type XLookupError,
   type XUser,
 } from "@/lib/platforms/x/client";
@@ -101,6 +102,23 @@ function hasRecentMiss(data: Record<string, unknown>, now: number): boolean {
   const record = miss as Record<string, unknown>;
   return (record.status === "not_found" || record.status === "suspended") &&
     isRecentTimestamp(record.at, now);
+}
+
+/**
+ * An X account known only by its number, whose profile lookup is still to come: X refused it, did
+ * not answer, or was not asked yet. Nothing else can say who it is or show its picture.
+ */
+export function isAwaitingXProfile(identity: ContactIdentity, now: number): boolean {
+  if (
+    identity.platform !== "x" ||
+    !isNumericUserId(identity.platformUserId) ||
+    identity.platformHandle?.trim() ||
+    identity.avatarUrl?.trim()
+  ) {
+    return false;
+  }
+  const data = readPlatformData(identity.platformData);
+  return !isRecentTimestamp(data.profileHydratedAt, now) && !hasRecentMiss(data, now);
 }
 
 function isArchivePlaceholderName(
@@ -358,17 +376,21 @@ function applyLookupFailure(
   chunkContactIds: Set<string>,
   states: Map<string, ContactState>,
 ): boolean {
-  if (error instanceof RateLimitError || error instanceof TierRestrictedError) {
+  // X answers 402 when the account's API credits are used up.
+  const isOutOfCredits = error instanceof XApiRequestError && error.status === 402;
+  if (error instanceof RateLimitError || error instanceof TierRestrictedError || isOutOfCredits) {
     const currentAccount = getPlatformAccountByPlatform("x");
     const reason = currentAccount?.status === "needs_reauth"
       ? "x_reauth_required"
       : error instanceof RateLimitError
         ? "x_rate_limited"
-        : "x_access_restricted";
+        : isOutOfCredits
+          ? "x_credits_depleted"
+          : "x_access_restricted";
     for (const state of states.values()) {
       if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) continue;
       state.skipReason = reason;
-      if (error instanceof RateLimitError) {
+      if (error instanceof RateLimitError && error.isRetryAfterKnown) {
         state.skipDetail = { retryAfter: Math.max(0, error.retryAfter) };
       }
     }
