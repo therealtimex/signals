@@ -159,13 +159,55 @@ describe.each([0, 1, 2])("three contacts with one address, number %i has the mos
   });
 });
 
+type Person = [name: string, firstName?: string, lastName?: string];
+const confidences = (people: [Person, Person]) => {
+  resetCoreTables();
+  for (const [name, firstName, lastName] of people) createContact({ name, firstName, lastName, email: "home@example.com" });
+  return buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence);
+};
+
+describe("something speaks against one person", () => {
+  const cases: [Person, Person, "certain" | "possible"][] = [
+    [["Mr. Hill"], ["Mrs. Hill"], "possible"],
+    [["Mr. Bob Hill"], ["Mrs. B. Hill"], "possible"],
+    [["Mrs. Hill"], ["Bob Hill"], "possible"],
+    [["Hill, Mrs."], ["Bob Hill"], "possible"],
+    [["Mrs. Hill"], ["Mrs. Alice Hill"], "certain"],
+    [["Mrs. Hill"], ["Hill"], "certain"],
+    [["Dr. Alice Hill"], ["Alice Hill"], "certain"],
+    [["Mrs. Alice Hill"], ["Alice Hill"], "certain"],
+    [["Dr. Hill"], ["Alice Hill"], "certain"],
+    [["Bob Hill"], ["Bob Hill Jr."], "possible"],
+    [["Bob Hill"], ["Hill, Bob, Sr."], "possible"],
+    [["John Hill"], ["John Hill III"], "possible"],
+    [["Bob Hill Jr."], ["Bob Hill Junior"], "certain"],
+    [["Bob Hill"], ["Bob Hill PhD"], "certain"],
+    [["Alice & Bob Hill"], ["Alice Hill"], "possible"],
+    [["Alice&Bob Hill"], ["Bob Hill"], "possible"],
+    [["Alice and Bob Hill"], ["Alice Hill"], "possible"],
+    [["Alice/Bob Hill"], ["Alice Hill"], "possible"],
+    [["Mr. & Mrs. Hill"], ["Bob Hill"], "possible"],
+    [["Alice & Bob Hill", "Alice & Bob", "Hill"], ["Alice Hill", "Alice", "Hill"], "possible"],
+    [["Alice & Bob Hill"], ["Alice & Bob Hill"], "certain"],
+    [["Alice Y Hill"], ["Alice Hill"], "certain"],
+    [["Alexandra Anderson"], ["Alexandra Anderson"], "certain"],
+    [["Maria Garcia"], ["Maria Lopez"], "possible"],
+    [["Maria Garcia", "Maria", "Garcia"], ["Maria Lopez", "Maria", "Lopez"], "possible"],
+    [["Maria", "Maria", "Garcia"], ["Maria Lopez"], "possible"],
+    [["Maria Garcia"], ["Maria Garcia Lopez"], "certain"],
+    [["Alice Hill"], ["Alice Hill-King"], "certain"],
+    [["Mary Ann Lee"], ["MaryAnn Lee"], "certain"],
+    [["Bob A. Hill"], ["Bob Andrew Hill"], "certain"],
+    [["Nguyễn Văn Đức"], ["Duc Nguyen"], "certain"],
+  ];
+  it.each(cases)("%j and %j are a %s duplicate", async (a, b, expected) => {
+    const confidence = expected === "certain" ? 1 : 0.8;
+    expect([confidences([a, b]), confidences([b, a])]).toEqual([[confidence], [confidence]]);
+    expect(await runScheduledDedupeMerge()).toEqual(expected === "certain" ? expect.anything() : null);
+  });
+});
+
 describe("an entered first name that the shown name leaves out", () => {
-  type Person = [name: string, firstName?: string, lastName?: string];
-  const confidences = (people: [Person, Person]) => {
-    resetCoreTables();
-    for (const [name, firstName, lastName] of people) createContact({ name, firstName, lastName, email: "home@example.com" });
-    return buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence);
-  };
   const robert: Person = ["Müller", "Robert", "Müller"];
   const cases: [Person, Person, "one person" | "two people"][] = [
     [robert, ["Christine Müller"], "two people"],
