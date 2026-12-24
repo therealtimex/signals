@@ -117,14 +117,17 @@ function sharesChannel(card: CardOwner, contactId: string): boolean {
   );
 }
 
-/** What Signals keeps with a remembered card: the name it had last, or every name that came with an address, the last one at the end. */
+/**
+ * What Signals keeps with a remembered card: the last name it had, or every name that came with an address, the
+ * last one at the end. A card without a name leaves none, because it can be anybody's at that address.
+ */
 type CardNames = { cardName?: PersonName; cardNames?: string[] };
 
 function savedNames(identity: ContactIdentity): CardNames {
   try {
     const { cardName, cardNames } = JSON.parse(identity.platformData ?? "{}") as CardNames;
     return {
-      cardName: cardName && typeof cardName === "object" ? cardName : undefined,
+      cardName: cardName && typeof cardName === "object" && hasRealName(cardName) ? cardName : undefined,
       cardNames: Array.isArray(cardNames) ? cardNames.filter((name) => typeof name === "string") : undefined,
     };
   } catch {
@@ -173,8 +176,16 @@ export function createCardMatcher() {
       ...(names.length > 0 ? rememberedNames(contact.id) : []),
     ];
   };
-  const fits = (card: PersonName, contact: KnownContact) =>
-    namesFit(card, contact) || otherNames(contact).some((name) => namesFit(card, name));
+  /**
+   * Only a contact that has no name at all fits everybody. An address among its other names says nothing. A
+   * merge can leave only a last name on a contact that is called like its address: then the merged name counts.
+   */
+  const fits = (card: PersonName, contact: KnownContact) => {
+    const others = otherNames(contact).filter(hasRealName);
+    const isKnownByItsOwn = isRealName(contact.name) || isRealName(contact.firstName);
+    const names = isKnownByItsOwn || others.length === 0 ? [contact, ...others].filter(hasRealName) : others;
+    return names.length === 0 || names.some((name) => namesFit(card, name));
+  };
   const isItsName = (card: PersonName, contact: KnownContact) =>
     [contact, ...otherNames(contact)].some((name) => isSameName(card, { name: fullNameOf(name) }, "accents count"));
 
@@ -299,8 +310,9 @@ export function createCardMatcher() {
       const existing = rememberedCard(card.id);
       const contact = getContactById(contactId);
       const isHere = existing?.contactId === contactId;
-      // While the contact doesn't have the new name, the old one stays: it is what the card is known by.
-      const cardName = isHere && contact && !fits(card.name, contact) ? savedNames(existing).cardName : card.name;
+      // While the contact doesn't have the new name, or the card has none now, the old one stays: it is what the card is known by.
+      const isNewName = hasRealName(card.name) && !(isHere && contact && !fits(card.name, contact));
+      const cardName = isNewName ? card.name : isHere ? savedNames(existing).cardName : undefined;
       const platformData = withNames(isHere && !isSync ? existing.platformData : data.platformData, { cardName });
       if (isHere) {
         const { platformHandle, lastSyncedAt } = data;

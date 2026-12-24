@@ -5,7 +5,7 @@ import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
-import { contactChannels } from "@/lib/db/schema";
+import { contactChannels, contactIdentities } from "@/lib/db/schema";
 import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { contactState, googleWays, namesAndCompanies, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 
@@ -478,6 +478,104 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
       expect(await bring(renamed)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
       expect(namesAndCompanies()).toEqual(["Augusta King, Newco"]);
     }
+  });
+});
+
+describe.each(googleWays(google))("$way: a card without a name", ({ bring, hasOwnId }) => {
+  const nameless: [string, GoogleCard][] = [
+    ["only its address", { emails: [HOME], company: "Acme", id: "x" }],
+    ["its address as its name", { shown: HOME, emails: [HOME], company: "Acme", id: "x" }],
+    ["Unknown as its name", { shown: "Unknown", emails: [HOME], company: "Acme", id: "x" }],
+  ];
+  const named = (given: string, extra: Partial<GoogleCard> = {}) => card(given, { id: "x", ...extra });
+
+  it.each(nameless)("with %s, goes to Alice; with Bob's name later, it leaves her alone", async (_what, before) => {
+    const alice = contact("Alice Hill", "Acme");
+    expect(await bring(before)).toMatchObject({ added: 0, updated: 1, errors: [] });
+    const state = contactState(alice);
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring(named("Bob"))).toMatchObject({ ...result, skipped: 0, errors: [] });
+      expect(contactState(alice)).toEqual(state);
+      expect(namesAndCompanies()).toEqual(["Alice Hill, Acme", "Bob Hill, Newco"]);
+    }
+  });
+
+  it.each(nameless)("with %s, goes to Alice, and with her name later too", async (_what, before) => {
+    const alice = contact("Alice Hill", "Acme");
+    for (const next of [before, named("Alice"), before, named("Alice", { shown: "Alice Ann Hill" })]) {
+      expect(await bring(next)).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(getContactById(alice)).toMatchObject({ firstName: "Alice", lastName: "Hill" });
+      expect(count()).toBe(1);
+    }
+  });
+
+  it.each(nameless)("with %s on Alice, Bob's own card still isn't hers after a contact was merged into her", async (_what, before) => {
+    const alice = contact("Alice Hill", "Acme");
+    await bring(before);
+    mergeContacts({ primaryContactId: alice, secondaryContactIds: [contact("Alicia Hill", "Acme")] });
+    const state = contactState(alice);
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring(BOB)).toMatchObject({ ...result, skipped: 0, errors: [] });
+      expect(contactState(alice)).toEqual(state);
+    }
+  });
+
+  it.runIf(hasOwnId).each([HOME, "Unknown"])("that was remembered as %s before doesn't bring Bob's name to Alice", async (name) => {
+    const alice = contact("Alice Hill", "Acme");
+    await bring({ emails: [HOME], company: "Acme", id: "x" });
+    db.update(contactIdentities).set({ platformData: JSON.stringify({ cardName: { name } }) }).where(eq(contactIdentities.contactId, alice)).run();
+    const state = contactState(alice);
+    expect(await bring(named("Bob"))).toMatchObject({ added: 1, updated: 0, skipped: 0, errors: [] });
+    expect(contactState(alice)).toEqual(state);
+  });
+
+  it.runIf(hasOwnId).each(nameless)("that lost its name and has %s is still known by the old one when it is renamed", async (_what, without) => {
+    await bring(named("Alice"));
+    const { id } = listContacts({}).data[0]!;
+    for (const next of [without, without, named("Augusta", { shown: "Augusta King", family: "King" }), without, named("Augusta", { shown: "Augusta King", family: "King" })]) {
+      expect(await bring(next)).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(count()).toBe(1);
+    }
+    expect(getContactById(id)).toMatchObject({ name: "Augusta King", firstName: "Augusta", lastName: "King" });
+  });
+});
+
+describe.each(googleWays(google))("$way: an address among the names of a contact", ({ bring }) => {
+  const isLeftAloneByBob = async (id: string) => {
+    const state = contactState(id);
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring(BOB)).toMatchObject({ ...result, skipped: 0, errors: [] });
+      expect(contactState(id)).toEqual(state);
+    }
+  };
+
+  it.each([HOME, "Unknown"])("%s as an alias of Alice doesn't let Bob's card in", async (alias) => {
+    const alice = contact("Alice Hill", "Acme");
+    updateContact(alice, { aliases: JSON.stringify([alias]) });
+    expect(getContactById(alice)!.aliases).toEqual([alias]);
+    await isLeftAloneByBob(alice);
+  });
+
+  it("an address as an alias of a contact that has only a last name doesn't let another family's card in", async () => {
+    const { id } = createContact({ name: HOME, lastName: "Lee", email: HOME, company: "Acme" });
+    updateContact(id, { aliases: JSON.stringify([HOME]) });
+    await isLeftAloneByBob(id);
+  });
+
+  it.each([HOME, "Unknown"])("a contact called %s, with Alice merged into it, is hers and not Bob's", async (name) => {
+    const { id } = createContact({ name, email: HOME, company: "Acme" });
+    mergeContacts({ primaryContactId: id, secondaryContactIds: [contact("Alice Hill", "Acme")] });
+    await isLeftAloneByBob(id);
+    expect(await bring(ALICE)).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+    expect(getContactById(id)).toMatchObject({ name: "Alice Hill", company: "Newco" });
+  });
+
+  it.each([HOME, "Unknown"])("a card without a name doesn't call a contact named %s by the last name it got in a merge", async (name) => {
+    const { id } = createContact({ name, email: HOME, company: "Acme" });
+    mergeContacts({ primaryContactId: id, secondaryContactIds: [contact("Alice Hill", "Acme")] });
+    expect(await bring({ emails: [HOME], company: "Acme", id: "x" })).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(getContactById(id)).toMatchObject({ name });
+    await isLeftAloneByBob(id);
   });
 });
 

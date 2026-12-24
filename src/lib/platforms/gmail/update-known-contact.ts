@@ -1,7 +1,7 @@
 import { db } from "@/lib/db/client";
 import { getContactById, parseName, updateContact, type ContactWriteInput } from "@/lib/db/queries/contacts";
 import { nameChange } from "@/lib/platforms/gmail/known-contact-name";
-import { fullNameOf, isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { fullNameOf, hasRealName, isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
 
 /**
  * Write what a Google card or person says to a contact Signals already has. A value Google doesn't
@@ -32,7 +32,8 @@ export function updateKnownContact(
     });
     return;
   }
-  const known = isRealName(ownName) ? { ...stored, name: ownName } : stored;
+  // A card without a name says nothing about the contact's.
+  const known = isRealName(ownName) && hasRealName(card) ? { ...stored, name: ownName } : stored;
   const { name = known.name === stored.name ? undefined : known.name, firstName, lastName } = nameChange(known, card, seen, isFromCard);
 
   db.transaction(() => {
