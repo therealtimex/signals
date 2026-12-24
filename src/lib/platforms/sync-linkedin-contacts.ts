@@ -2,6 +2,7 @@ import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, contactIdentities } from "@/lib/db/schema";
 import { createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { PROFILE_VALUE_COLUMNS, resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
@@ -114,13 +115,15 @@ function processLinkedInConnection(
 
   if (existingIdentity) {
     const identityPatch = mapLinkedInConnectionToIdentity(connection, existingIdentity.contactId);
+    // Without a vanity name LinkedIn sent no address, and the handle is only the name.
+    const { platformHandle, platformUrl } =
+      connection.vanityName || !existingIdentity.platformUrl ? identityPatch : existingIdentity;
+    const { platformData, headline, avatarUrl } = identityPatch;
     db.update(contactIdentities)
       .set({
-        platformHandle: identityPatch.platformHandle,
-        platformUrl: identityPatch.platformUrl,
-        platformData: identityPatch.platformData,
-        headline: identityPatch.headline,
-        avatarUrl: identityPatch.avatarUrl,
+        platformHandle,
+        platformUrl,
+        ...resolveProfileValues(existingIdentity, { platformData, headline, avatarUrl }, PROFILE_VALUE_COLUMNS),
         lastSyncedAt: Math.floor(Date.now() / 1000),
         updatedAt: Math.floor(Date.now() / 1000),
       })
@@ -145,7 +148,7 @@ function processLinkedInConnection(
 
   // Create identity linking this contact to the LinkedIn connection
   const identityData = mapLinkedInConnectionToIdentity(connection, contact.id);
-  createIdentity(identityData);
+  createIdentity(identityData, PROFILE_VALUE_COLUMNS);
 
   // Recompute enrichment with the new identity
   recalcEnrichment(contact.id);
