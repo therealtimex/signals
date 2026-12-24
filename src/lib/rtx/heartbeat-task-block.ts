@@ -2,6 +2,7 @@ import {
   HEADING_PATTERN,
   LOOSE_START_PATTERN,
   readHeartbeatDocument,
+  readHeartbeatRoughly,
   type HeartbeatReading,
 } from "@/lib/rtx/heartbeat-document";
 
@@ -307,7 +308,7 @@ function findClosing(
 
 /** The indentation and dashes, the key, and the anchors or tags before a value. */
 const VALUE_START =
-  /^(\s*)((?:[-?]\s+)*)((?:"[^"]*"|'[^']*'|[^\s"'#:{[][^"'#:]*)?:(?:\s+|$))?(?:[&!]\S*(?:\s+|$))*/;
+  /^(\s*)((?:[-?](?:\s+|$))*)((?:"[^"]*"|'[^']*'|[^\s"'#:{[][^"'#:]*)?:(?:\s+|$))?(?:[&!]\S*(?:\s+|$))*/;
 
 /** Where a value in quotes or brackets ends that goes on below the line it begins on. */
 interface LongValue {
@@ -549,6 +550,64 @@ function taskItemName(item: string[]): string | null {
 }
 
 /**
+ * An `id` or `name` key, also in quotes, with an escape, or behind `?`, an anchor or a tag.
+ * An entry of the scout can have its name in a form that `taskItemName` doesn't read.
+ */
+const ID_KEY = /^\s*(?:[?&!]\S*\s+)*(?:["']?(?:id|name)["']?|"[^"\\]*\\[^"]*")\s*(?::\s*|$)/;
+/** The same in braces, with its value, or a merged key. */
+const ID_IN_BRACES = /[{,\s](?:["']?(?:id|name)["']?|"[^"\\]*\\[^"]*"|(<<))\s*:\s*([^,}]*)/g;
+
+/**
+ * Whether a task other than the scout may have its name as id, because RealTimeX rejects a
+ * file with both, or may be an entry of the scout in a form not read here. Only for a file that
+ * even the rough reading gives up on, where there are just lines to look at.
+ */
+function mayBeTaken(content: string, name: string): boolean {
+  const texts = splitKeepingEols(splitMark(content).text).map(lineText);
+  const { items: all, barrier, end } = locateTaskSection(texts);
+  const items = all.filter(({ start }) => start < barrier);
+  const ends = items.map((_item, at) => Math.min(items[at + 1]?.start ?? end, end));
+  const lines = items.map(({ start }, at) => texts.slice(start, ends[at]));
+  const isScout = lines.map((item) => taskItemName(item) === name);
+  const isInScout = (index: number) =>
+    items.some(({ start }, at) => isScout[at] && start <= index && index < ends[at]);
+  // An alias, a merged key or an escape can stand for a name that is written elsewhere.
+  const isElsewhere = texts.some(
+    (line, index) => (line.includes(name) || line.includes("\\")) && !isInScout(index),
+  );
+  if (!isElsewhere) return false;
+  const isName = (value: string) => {
+    const scalar = value.replace(/^\s*(?:[&!]\S*\s+)*/, "");
+    const text = readScalar(/^["']/.test(scalar) ? scalar : scalar.split(/\s#/)[0]);
+    const words = text.split(/[^\w-]+/).filter((word) => /\w/.test(word));
+    return (words.length === 1 && words[0] === name) || /^\*|\\/.test(text);
+  };
+  return lines.some((item, at) => {
+    if (isScout[at]) return false;
+    const first = item[0]
+      .replace(/^(\s*)-/, "$1 ")
+      .replace(/^\s*(?:[&!]\S*(?:\s+|$))+(?=\{|$)/, "");
+    if (/^\s*\{/.test(first)) {
+      const flow = [first, ...item.slice(1)].join("\n");
+      return [...flow.matchAll(ID_IN_BRACES)].some(([, merged, value]) => merged || isName(value));
+    }
+    const own = [first, ...item.slice(1)].filter((line) => !isBlankOrComment(line));
+    const indent = indentOf(own[0] ?? "");
+    return own.some((line, index) => {
+      if (indentOf(line) !== indent) return false;
+      if (/^\s*<<\s*:/.test(line)) return true;
+      const key = line.match(ID_KEY)?.[0];
+      if (key === undefined) return false;
+      const value = line.slice(key.length).replace(/^#.*/, "");
+      // It can also stand on the line below, alone or behind `|`, `>`, an anchor or a `:`,
+      // or in quotes or a bracket that opens here.
+      const isBelow = value === "" || /^(?:[|>&!]|["'[]\s*$)/.test(value);
+      return isName(value) || (isBelow && isName((own[index + 1] ?? "").replace(/^\s*:/, "")));
+    });
+  });
+}
+
+/**
  * Whether RealTimeX reads the task in `after` as it was written, and every other
  * one as in `before`, in the same order.
  */
@@ -561,7 +620,7 @@ function isSafeEdit(
   const [written] = readHeartbeatDocument(`${TASKS_HEADER}\n${serializeTask(task)}\n`)?.tasks ?? [];
   const own = after?.tasks.filter((one) => one.name === task.name) ?? [];
   if (own.some((one) => one.source !== written?.source)) return false;
-  // A file that can't be read as a whole gives nothing to compare.
+  // A file with a mistake, or a form that neither reading knows, gives nothing to compare.
   if (!before) return true;
   const others = (reading: HeartbeatReading) =>
     JSON.stringify(reading.tasks.flatMap((one) => (one.name === task.name ? [] : [one.source])));
@@ -631,17 +690,25 @@ export function upsertHeartbeatShellTask(
   // The one that RealTimeX runs can't be changed there, so don't say that it was.
   if (placeBesideIndentedList(content, task.name) === "inside") throw refusal(task.name);
 
-  const before = readHeartbeatDocument(content);
+  const reading = readHeartbeatDocument(content);
+  // RealTimeX may accept what Signals can't read for sure, so the edit is compared there too.
+  const read = reading ? readHeartbeatDocument : readHeartbeatRoughly;
+  const before = reading ?? read(content);
   // The scout goes last, because RealTimeX takes the first task for its default one.
   // Only when that would change another task it goes on top, where it can split none.
-  const places: Place[] = before
+  const places: Place[] = reading
     ? ["last", "close", "closer", "first"]
-    : ["below", "last", "first"];
+    : before
+      ? ["below", "last", "close", "closer", "first"]
+      : ["below", "last", "first"];
   for (const place of places) {
     const next = writeTask(text, task, place);
-    if (next !== null && isSafeEdit(before, readHeartbeatDocument(mark + next), task)) {
-      return mark + next;
-    }
+    if (next === null) continue;
+    const after = read(mark + next);
+    if (!isSafeEdit(before, after, task)) continue;
+    // A `tasks:` line in a long text of the setting is not the list.
+    if (before && after?.settings !== before.settings) continue;
+    if (before || after || !mayBeTaken(next, task.name)) return mark + next;
   }
   throw refusal(task.name);
 }
@@ -844,9 +911,35 @@ function mappingEnabled(texts: string[], index: number, end: number): "true" | "
   return /^(false|False|FALSE)$/.test(values[0]) ? "false" : null;
 }
 
+/**
+ * A key that can be `heartbeat` in a form RealTimeX or `locateMapping` doesn't know: in
+ * quotes, with an escape, behind an anchor, a tag or `?`, as an alias, or in a merged
+ * mapping. In the text around the tasks, `**Mission** : x` or `? Who` is no such key.
+ */
+const OTHER_HEARTBEAT_KEY =
+  /^(?:\?(?:\s*$|\s+(?:[*|>&!"'#]|heartbeat))|(?:[&!]\S*\s+)+(["']?)heartbeat\1\s*:|(["'])heartbeat\2\s*:|(?:[&!]\S*\s+)*"[^"\\]*\\[^"]*"\s*:|\*[^\s*]+\s+:|<<\s*:)/i;
+
+/** What can stand behind `heartbeat:` in a setting: braces, an alias, or only a word for on or off. */
+const MAPPING_VALUE =
+  /^(?:[&!]\S*(?:\s+|$))*(?:\{|#|$|\*[^\s*]+\s*(?:#|$)|["']?(?:true|false|on|off|yes|no|enabled|disabled|paused)["']?\s*(?:#|$))/i;
+
+/** Whether the line at `index` begins a heartbeat setting, and not a sentence such as `Heartbeat: daily`. */
+function looksLikeMapping(texts: string[], index: number): boolean {
+  if (OTHER_HEARTBEAT_KEY.test(texts[index])) return true;
+  const value = texts[index].match(/^heartbeat\s*:(.*)$/i)?.[1].trim();
+  if (value === undefined) return false;
+  if (value !== "" && !value.startsWith("#")) return MAPPING_VALUE.test(value);
+  let next = index + 1;
+  while (next < texts.length && isBlankOrComment(texts[next])) next += 1;
+  return /^\s+(?:[?&!*"'<]|[\w-]+\s*:)/.test(texts[next] ?? "");
+}
+
 /** Where the mapping stands or goes. */
 interface HeartbeatMappingPlace {
-  state: "on" | "off" | "missing";
+  /** `unclear` when a setting stands where RealTimeX may not look for it, or under another key. */
+  state: "on" | "off" | "missing" | "unclear";
+  /** Whether RealTimeX looks for it there. */
+  isFound: boolean;
   /** `off` because the file says so, not because the mapping is unclear. */
   paused: boolean;
   /** Line index for a missing mapping. */
@@ -871,6 +964,7 @@ interface HeartbeatMappingPlace {
 function locateMapping(texts: string[]): HeartbeatMappingPlace {
   const place = (state: HeartbeatMappingPlace["state"], insertAt = 0, asFrontMatter = false) => ({
     state,
+    isFound: false,
     paused: false,
     insertAt,
     asFrontMatter,
@@ -891,15 +985,17 @@ function locateMapping(texts: string[]): HeartbeatMappingPlace {
     );
     if (mapping >= 0) {
       const enabled = mappingEnabled(texts, start + mapping, end);
-      return { ...place(enabled === "true" ? "on" : "off"), paused: enabled === "false" };
+      const state = enabled === "true" ? "on" : "off";
+      return { ...place(state), isFound: true, paused: enabled === "false" };
     }
   }
-  // A mapping where RealTimeX does not look still shows that somebody paused it.
-  const pausedElsewhere = texts.some(
-    (line, index) =>
-      /^heartbeat\s*:/.test(line) && mappingEnabled(texts, index, texts.length) === "false",
-  );
-  if (pausedElsewhere) return { ...place("off"), paused: true };
+  // A mapping where RealTimeX does not look still shows that somebody paused it. Any other
+  // one may hold settings that a new mapping would override.
+  const others = texts.flatMap((_line, index) => (looksLikeMapping(texts, index) ? [index] : []));
+  if (others.some((index) => mappingEnabled(texts, index, texts.length) === "false")) {
+    return { ...place("off"), paused: true };
+  }
+  if (others.length > 0) return place("unclear");
   if (close !== null) return place("missing", start);
   return start >= 0 && start === locateTaskSection(texts).header
     ? place("missing", start)
@@ -930,16 +1026,20 @@ const isScheduled = (reading: HeartbeatReading, name: string) =>
   reading.tasks.some((task) => task.name === name && task.scheduled);
 
 function describeSwitch(
-  { state, paused }: HeartbeatMappingPlace,
+  { state, isFound, paused }: HeartbeatMappingPlace,
   reading: HeartbeatReading | null,
   content: string,
   name: string,
 ): HeartbeatSwitch {
   // The sentence for `off` names one thing to do. In a broken file that is not enough.
   if (!reading) return state === "off" && !paused ? "off" : "unreadable";
-  if (isScheduled(reading, name)) return state;
+  // RealTimeX can know a key that `locateMapping` doesn't, such as one in quotes.
+  const isRead = !isFound && reading.settings !== "";
+  const says = isRead ? (reading.enabled ? "on" : "off") : state;
   // Without a mapping RealTimeX can find the task by its older reader.
-  return state === "missing" && content.includes(name) ? "missing" : "no_task";
+  const isMaybeFound = !isRead && state !== "off" && content.includes(name);
+  if (!isScheduled(reading, name) && (isFound || !isMaybeFound)) return "no_task";
+  return says === "unclear" ? "unreadable" : says;
 }
 
 /** Read-only view of the switch and the task, for a page that shows an existing deployment. */
@@ -956,7 +1056,7 @@ export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwi
  * Throws beside a task block that is indented as a whole, even when the task is in the
  * file already: RealTimeX would not read it, or no longer read the tasks in the block.
  *
- * An existing mapping is never changed. Where the mapping can't be added, the
+ * An existing mapping is never changed, whatever its key looks like. Where none can be added, the
  * task is written all the same and `state` says so.
  */
 export function deployHeartbeatShellTask(
@@ -979,6 +1079,9 @@ export function deployHeartbeatShellTask(
   });
   const now = describeSwitch(place, reading, content, task.name);
   if (place.state !== "missing" && now !== "missing") return unchanged(now);
+  // New front matter would hide a mapping in the block, so nothing in it may be unknown.
+  const known = reading ?? readHeartbeatRoughly(content);
+  if (known ? known.settings : asFrontMatter) return unchanged(now === "missing" ? "unreadable" : now);
 
   const eol = detectEol(original);
   const mapping = [
@@ -999,7 +1102,7 @@ export function deployHeartbeatShellTask(
     after = readHeartbeatDocument(switched);
   }
   if (after && !isScheduled(after, task.name)) return unchanged(reading ? "no_task" : "unreadable");
-  if (!after?.enabled || !isSafeEdit(reading, after, task)) {
+  if (!after?.enabled || !isSafeEdit(known, after, task)) {
     return unchanged("unreadable");
   }
   return {

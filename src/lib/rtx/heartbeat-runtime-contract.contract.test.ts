@@ -239,6 +239,12 @@ interface RuntimeView {
   status: string;
   enabled: boolean | null;
   timezone: string | null;
+  /** All of the heartbeat setting. */
+  settings: string;
+  /** The settings its older reader takes from the file, also where the other one finds none. */
+  older: string;
+  /** Whether the heartbeat setting comes from the file. */
+  isSet: boolean;
   tasks: string[];
   scheduled: string[];
   /** Every task with all RealTimeX knows about it. */
@@ -255,7 +261,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
     const fs = require("fs");
     console.warn = () => {};
     const { parseHeartbeatDesiredState } = require("./${DESIRED_STATE_REL}");
-    const { parseTaskBlock } = require("./${PARSER_REL}");
+    const { parseTaskBlock, parseHeartbeatSettingsBlock } = require("./${PARSER_REL}");
     const { resolveDefaultHeartbeatTask } = require("./${SELECTION_REL}");
     const out = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).map((content) => {
       const { status, snapshot } = parseHeartbeatDesiredState(content);
@@ -264,6 +270,9 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
         status,
         enabled: snapshot ? snapshot.config.enabled : null,
         timezone: snapshot ? snapshot.config.timezone : null,
+        settings: JSON.stringify(snapshot ? snapshot.config : null),
+        older: JSON.stringify(parseHeartbeatSettingsBlock(content)),
+        isSet: Boolean(snapshot && snapshot.hasConfiguration),
         tasks: tasks.map((task) => task.name),
         full: tasks.map((task) => JSON.stringify(task)),
         scheduled: tasks
@@ -722,7 +731,291 @@ function generateIndentedFiles(): string[] {
   );
 }
 
+/**
+ * Forms of a prompt: the first is plain, the last a mistake, and Signals can't read those between,
+ * the last but one not even roughly.
+ */
+const PROMPT_FORMS = [
+  "p", "&p do", '"caf\\xe9"', "{{X}}", "p\n  model: 2026-12-23", "p\n  ? model\n  : m", "p\n  skills: [ name: a ]", "Check this: x",
+];
+/** An id in every way it can be written; `NAME` is the scout's name, another text or part of one. */
+const ID_FORMS = [
+  "", "id: NAME", "id: NAME # c", "id: 'NAME'", 'id: "NAME"', "id: &i NAME", "id: !!str NAME", "id: !<tag:yaml.org,2002:str> NAME",
+  "id:\n    NAME", "id: # c\n    NAME", 'id: "\n    NAME"', "id: >-\n    NAME", "id: |\n    NAME", "id: &i\n    NAME", "id: [NAME]", "id:\n  - NAME", '"id": NAME', "'id' : NAME",
+  "&k id: NAME", "!!str id: NAME", "? id\n  : NAME", '? "id"\n  : NAME', '"\\x69d": NAME', 'id: "\\x73nowball-seed-scout"',
+  'id: "snowball-\\\n    seed-scout"', "id: *n", "<<: *m", "<<: [*o, *m]", "<<: { id: NAME }", "cwd: NAME", "model: |\n    id: NAME", "id: my NAME",
+];
+const ID_PLACES: Record<string, (list: string) => string> = {
+  loose: (list) => `# H\n\ntasks:\n${list}`,
+  "loose, on": (list) => `heartbeat:\n  enabled: true\ntasks:\n${list}\n## Notes\n\nText.\n`,
+  "front matter": (list) => `---\ntasks:\n${list}---\n\n# H\n`,
+  "mark, front matter, on": (list) => `\uFEFF---\nheartbeat:\n  enabled: true\ntasks:\n${list}---\n`,
+  "front matter, tasks in the text": (list) => `---\nheartbeat:\n  enabled: true\n---\n\ntasks:\n${list}`,
+  "tasks indented": (list) => `tasks:\n${list.replace(/^(?=.)/gm, "  ")}`,
+};
+
+/**
+ * Every form of an id, with the scout's name in it or another, beside every form of a prompt.
+ * The twin has no scout and no mistake, so RealTimeX can say which ids it holds.
+ */
+function generateIdFiles(): Array<{ content: string; twin: string }> {
+  const base = `- name: a\n  prompt: Run ${SCOUT.name}\n  cwd: &n NAME\n  runtime-option-values: &m\n    id: NAME\n  runtime-options: &o { cwd: y }\n`;
+  return Object.values(ID_PLACES).flatMap((build) =>
+    ID_FORMS.flatMap((id) =>
+      [SCOUT.name, `${SCOUT.name}-2`].flatMap((name) =>
+        ["", "# c\n"].flatMap((comment) =>
+          [["", ""], [OLD_SCOUT, ""], ["", OLD_SCOUT]].flatMap(([above, below]) =>
+            PROMPT_FORMS.flatMap((prompt) => {
+              const file = (text: string, before = above, after = below) => {
+                const item = `- name: x\n  ${id}${id && "\n  "}prompt: ${text}\n  interval: 1h\n`;
+                const list = before + base + comment + item + after;
+                return build(list.replaceAll("NAME", name));
+              };
+              const [content, twin] = [file(prompt), file(PROMPT_FORMS[0], "", "")];
+              return [
+                { content, twin },
+                { content: content.replace(/\n/g, "\r\n"), twin },
+              ];
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Lists, keys and settings in forms Signals can't read, or can't edit without breaking something. */
+function generateOddFiles(): string[] {
+  const user = "- name: b\n  agent: claude\n  prompt: p\n";
+  const lists = [
+    user,
+    `${user}  model: &a m\n`,
+    "- name: b\n  model: 2026-12-23\n  prompt: |+\n    keep\n\n\n",
+    `${user}  model: 2026-12-23\n${OLD_SCOUT}`,
+    `${OLD_SCOUT}  cwd: &c x\n${user}  cwd: *c\n`,
+    `${OLD_SCOUT}  cwd: &c x\n${user}`,
+    `- &s\n${OLD_SCOUT.replace("-", " ")}${user}  <<: *s\n`,
+    `${user}- { name: ${SCOUT.name}, prompt: p }\n`,
+    ...["&n NAME", "!!str NAME", ">-\n    NAME", '"snowball\\x2dseed-scout"', "[NAME]"].map(
+      (name) => user + OLD_SCOUT.replace(SCOUT.name, name.replace("NAME", SCOUT.name)),
+    ),
+    `- &m\n  <<: *m\n  name: b\n  prompt: p\n`,
+    `- &m { name: b, prompt: p, # c\n    cwd: &c x }\n- { <<: *m, name: d }\n`,
+  ];
+  const keys = ["tasks:", "tasks: # c", "tasks: &l", "tasks: !!seq", '"tasks":', "'tasks' :", "? tasks\n:", "&t tasks:", "!!str tasks:"];
+  const settings = [
+    "",
+    "main-task: x\n",
+    "heartbeat: &h\n  enabled: true\n",
+    "heartbeat:\n  enabled: false\n  every: &e 30m\n",
+    'heartbeat:\n  enabled: true\n  custom-instructions: "a\ntasks:\nb"\n',
+    'main-task: x\n"heartbeat":\n  enabled: false\n',
+    `heartbeat:\n  enabled: true\n  custom-instructions: &i ${SCOUT.name}\n`,
+  ];
+  const places: Array<(setting: string, block: string) => string> = [
+    (setting, block) => `# H\n\n${setting}${block}`,
+    (setting, block) => `${setting}${block}\n## Notes\n\nText.\n`,
+    (setting, block) => `---\n${setting}${block}---\n\n# H\n`,
+    (setting, block) => `---\n${setting || "{}\n"}---\n\n${block}`,
+  ];
+  return places.flatMap((build) =>
+    settings.flatMap((setting) =>
+      keys.flatMap((key) =>
+        lists.flatMap((list) => {
+          const content = build(setting, `${key}\n${list}`);
+          return [content, content.replace(/\n/g, "\r\n")];
+        }),
+      ),
+    ),
+  );
+}
+
+/** A heartbeat setting under its key in every form, with values that say off, on or nothing. */
+const SETTING_KEYS = [
+  "heartbeat:", '"heartbeat":', "'heartbeat' :", "&h heartbeat:", "!!str heartbeat:", '!!str "heartbeat":', "? heartbeat\n:",
+  "Heartbeat:", '? "heartbeat"\n:', "? |-\n  heartbeat\n:", "? &h heartbeat\n:", '"heart\\x62eat":', '&h "heart\\x62eat":',
+];
+const SETTING_VALUES = [
+  "\n  enabled: false\n", " { enabled: false }\n", ' { "enabled": false }\n', '\n  "enabled": false\n', "\n  enabled: &e false\n",
+  "\n  enabled: !!bool false\n", " &m\n  enabled: false\n", "\n  <<: { enabled: false }\n", "\n  enabled: false\n  every: [30m]\n",
+  "\n  enabled: false\n  timezone: [UTC]\n", '\n  enabled: true\n  active-hours: { start: "08:00", end: "18:00" }\n', "\n  every: 30m\n",
+];
+const indented = (text: string) => text.replace(/^(?=.)/gm, "  ");
+const SETTING_PLACES: Array<(setting: string, list: string) => string> = [
+  (setting, list) => `${setting}${list}`,
+  (setting, list) => `${list}${setting}`,
+  (setting, list) => `main-task: x\n${setting}${list}`,
+  (setting, list) => `mainTask: x\n${list}${setting}`,
+  (setting, list) => `# H\n\n${setting}\n## T\n\n${list}`,
+  (setting, list) => `${list}\n## Later\n\n${setting}`,
+  (setting, list) => `${indented(`main-task: x\n${setting}`)}\n## T\n\n${list}`,
+  (setting, list) => `---\n${setting}${list}---\n`,
+  (setting, list) => `---\nmain-task: x\n${setting}${list}---\n# H\n`,
+  (setting, list) => `---\n${indented(`main-task: x\n${setting}${list}`)}---\n`,
+  (setting, list) => `---\n${setting}---\n\n${list}`,
+  (setting, list) => `---\n${list}---\n\n${setting}`,
+  (setting, list) => `---\n# c\n---\n\n${setting}${list}`,
+];
+
+function generateSettingFiles(): Array<{ content: string; saysOff: boolean }> {
+  const list = "tasks:\n- name: b\n  prompt: p\n  interval: 1h\n";
+  return SETTING_PLACES.flatMap((build) =>
+    SETTING_KEYS.flatMap((key) =>
+      SETTING_VALUES.flatMap((value) =>
+        [list, `${list}  skills: [ name: a ]\n`, ""].flatMap((tasks) => {
+          const content = build(key + value, tasks);
+          const saysOff = value.includes("false");
+          return [
+            { content, saysOff },
+            { content: content.replace(/\n/g, "\r\n"), saysOff },
+          ];
+        }),
+      ),
+    ),
+  );
+}
+
+/** Vitest reports an error when a test leaves it no turn for a minute. */
+const giveVitestATurn = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
+  it("leaves a heartbeat setting as it is, in whatever form its key is written", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-setting-"));
+    try {
+      const files = generateSettingFiles();
+      const edits = files.map(({ content }) => {
+        try {
+          return deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh");
+        } catch {
+          return null;
+        }
+      });
+      const before = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.content));
+      const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit?.content ?? files[index].content));
+      const seen = { set: 0, hidden: 0, rejected: 0, older: 0 };
+      const failures: string[] = [];
+      files.forEach(({ content, saysOff }, index) => {
+        const state = edits[index]?.state;
+        const was = before[index];
+        seen[was.status === "invalid" ? "rejected" : was.isSet ? "set" : "hidden"] += 1;
+        if (!was.isSet && was.older !== "null") seen.older += 1;
+        const fail = (reason: string) => failures.push(`${reason}: ${JSON.stringify(content)}`);
+        if (was.isSet && after[index].settings !== was.settings) fail("changed the setting");
+        if (after[index].older !== was.older) fail("changed what the older reader takes");
+        if (state === "switched_on") fail("added a switch");
+        if (saysOff && after[index].enabled) fail("switched it on");
+        if (state === "on" && !after[index].enabled) fail("says on");
+      });
+      expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
+      expect(files).toHaveLength(13 * 13 * 12 * 3 * 2);
+      for (const [kind, count] of Object.entries(seen)) expect(count, kind).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("breaks no file that RealTimeX reads, whether Signals can read it or not", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-odd-"));
+    try {
+      const all = generateOddFiles();
+      const readings = readWithRealtimeX(appRepo as string, dir, all);
+      const files = all.filter((_content, index) => readings[index].status !== "invalid");
+      const before = readings.filter((view) => view.status !== "invalid");
+      const paused = { ...SCOUT, interval: "disabled" };
+      const actions: Record<string, (content: string) => { content: string; state?: string }> = {
+        deploy: (content) => deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh"),
+        pause: (content) => ({ content: upsertHeartbeatShellTask(content, paused) }),
+        remove: (content) => ({ content: retireHeartbeatShellTask(content, paused) }),
+      };
+      const others = (view: RuntimeView) =>
+        JSON.stringify(view.full.filter((task) => JSON.parse(task).name !== SCOUT.name));
+      const seen = { refused: 0, written: 0 };
+      const failures: string[] = [];
+      for (const [action, run] of Object.entries(actions)) {
+        await giveVitestATurn();
+        const edits = files.map((content) => {
+          try {
+            return run(content);
+          } catch {
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit?.content ?? files[index]));
+        files.forEach((content, index) => {
+          const edit = edits[index];
+          seen[edit ? "written" : "refused"] += 1;
+          const isBroken =
+            after[index].status === "invalid" ||
+            others(after[index]) !== others(before[index]) ||
+            ((before[index].isSet || edit?.state !== "switched_on") &&
+              after[index].settings !== before[index].settings);
+          if (isBroken) failures.push(`${action}: ${JSON.stringify(content)}`);
+        });
+      }
+      expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
+      expect(all).toHaveLength(4 * 7 * 9 * 15 * 2);
+      expect(seen.refused).toBeGreaterThan(0);
+      expect(seen.written).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("breaks no file and stops no task when another task has the scout's name as its id", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-ids-"));
+    try {
+      const files = generateIdFiles();
+      const paused = { ...SCOUT, interval: "disabled" };
+      const actions: Record<string, (content: string) => string> = {
+        deploy: (content) => deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh").content,
+        pause: (content) => upsertHeartbeatShellTask(content, paused),
+        remove: (content) => retireHeartbeatShellTask(content, paused),
+      };
+      const before = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.content));
+      const twins = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.twin));
+      const others = (view: RuntimeView) =>
+        JSON.stringify(view.full.filter((task) => JSON.parse(task).name !== SCOUT.name));
+      const isTaken = (view: RuntimeView) =>
+        view.full.map((task) => JSON.parse(task)).some((task) => task.name !== SCOUT.name && task.id === SCOUT.name);
+      const seen = { refused: 0, written: 0, rejected: 0, unread: 0 };
+      const failures: string[] = [];
+      files.forEach(({ content }, index) => {
+        if (twins[index].status === "invalid") failures.push(`RealTimeX rejects the plain form: ${JSON.stringify(content)}`);
+        if (before[index].status === "invalid") seen.rejected += 1;
+        else if (!readHeartbeatDocument(content)) seen.unread += 1;
+      });
+      for (const [action, run] of Object.entries(actions)) {
+        await giveVitestATurn();
+        const edits = files.map(({ content }) => {
+          try {
+            return run(content);
+          } catch {
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit ?? files[index].content));
+        files.forEach(({ content }, index) => {
+          const isRefused = edits[index] === null;
+          seen[isRefused ? "refused" : "written"] += 1;
+          // Where there is nothing to compare, an alias, a merged key or an escape may be refused for nothing.
+          const isUnsure = /Check this|\[ name: a \]/.test(content) && /id: \*|<<|\\/.test(content);
+          if (isRefused !== isTaken(twins[index]) && !(isRefused && isUnsure)) {
+            failures.push(`${action}, ${isRefused ? "refused" : "written"}: ${JSON.stringify(content)}`);
+          }
+          if (before[index].status === "invalid" || isRefused) return;
+          if (after[index].status === "invalid" || others(after[index]) !== others(before[index])) {
+            failures.push(`${action} broke it: ${JSON.stringify(content)}`);
+          }
+        });
+      }
+      expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
+      expect(files).toHaveLength(6 * 32 * 2 * 2 * 3 * 8 * 2);
+      for (const [kind, count] of Object.entries(seen)) expect(count, kind).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("stops no task in a block that is indented as a whole", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-indented-"));
     try {

@@ -62,7 +62,7 @@ function scoutHeartbeatStatus(
     );
   } else if (state === "unreadable") {
     notes.push(
-      "Signals can't read HEARTBEAT.md as a whole, so it can't switch the heartbeat on or tell whether the scout runs by itself. RealTimeX may still read it. If RealTimeX shows an error for the file, correct the heartbeat setting and the task list in it, then deploy the scout again.",
+      "Signals can't tell from HEARTBEAT.md whether the scout runs by itself, and it doesn't switch the heartbeat on there. You can check it in the workspace's settings in RealTimeX. If RealTimeX shows an error for the file, correct the heartbeat setting and the task list in it, then deploy the scout again.",
     );
   } else if (state === "no_task") {
     notes.push(

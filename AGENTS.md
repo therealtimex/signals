@@ -126,7 +126,7 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   reads it as on (#330), and it puts comments, blank lines and unusual values into every place of a
   user's task: no deploy may change another task, and `readHeartbeatDocument` may only accept a file
   that RealTimeX accepts, with the same tasks. Forms it does not read are listed at the end of that
-  test. Four P1s shipped from this file because its output *looked* right and the
+  test; `readHeartbeatRoughly` reads most of them too, but only to compare a file before and after an edit. Four P1s shipped from this file because its output *looked* right and the
   runtime disagreed; a test that reads our own output cannot catch that. It needs a
   `realtimex-ai-app` checkout (auto-discovered, or set `RTX_APP_REPO`) and skips without one. It
   lives in its own `contract` vitest project whose include is gated on
