@@ -118,7 +118,7 @@ To work through many candidates at once, filter by reason first. Each reason sho
 
 The result stays on the page until you close it, change the filter, or start another bulk action. It names every candidate that was left as it was, up to 20 of them after a dismissal or reopening. That happens, for example, when someone else changed the candidate after you selected it.
 
-When the check had read the person's LinkedIn page, the promoted contact gets the picture seen there, unless it already shows one. The picture isn't used when you correct the profile address during promotion, or when LinkedIn's address for it has expired.
+When you promote someone from Quarantine, Signals can use the LinkedIn picture saved during the check if the contact has no picture, the saved address is still valid and the profile addresses match. A country address such as vn.linkedin.com can match for promotion without matching for the picture. The picture isn't used when you correct the profile address during promotion.
 
 Contacts you promoted without a picture can still get one: run **Contact profile pipeline** from the agent gallery. It looks for a picture online, and it writes a persona for contacts that have none when there is enough evidence. By default a run takes up to 20 contacts, those with the lowest enrichment score first; you can choose up to 50 when you start it. For particular people, ask your agent to start that workflow for those contacts only, up to 50 at a time. When RealTimeX's language model isn't available, the run can stop early, and the contacts after that point get no picture in that run. Not everyone has a picture that can be found this way.
 
