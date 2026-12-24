@@ -333,6 +333,31 @@ describe("hydrateXProfilesViaAnonWeb", () => {
     expect(second.factory).not.toHaveBeenCalled();
   });
 
+  it("asks nothing when X refused another session while this one waited for the browser", async () => {
+    const refused = browserFactory({ fetchProfile: async () => ({ status: "rate_limited" }) });
+    const waiting = browserFactory({ fetchProfile: async () => okPage() });
+    const openStartPage = vi.fn(async () => undefined);
+    waiting.browser.openStartPage = openStartPage;
+    // As the real one does: it is ready only when the other session has given the browser back.
+    let giveBack = () => {};
+    const isFree = new Promise<void>((resolve) => { giveBack = resolve; });
+    refused.dispose.mockImplementation(async () => { giveBack(); return undefined; });
+
+    const second = hydrateXProfilesViaAnonWeb(
+      [{ userId: "a", knownHandle: "one", handleOnly: true }, { userId: "b", knownHandle: "two", handleOnly: true }],
+      deps(async () => { await isFree; return waiting.browser; }),
+    );
+    await hydrateXProfilesViaAnonWeb([{ userId: "c", knownHandle: "three", handleOnly: true }], deps(refused.factory));
+
+    expect([...(await second).values()]).toEqual([
+      { status: "skip", reason: "x_web_deferred", detail: { cooldownReason: "x_web_rate_limited" } },
+      { status: "skip", reason: "x_web_deferred" },
+    ]);
+    expect(openStartPage).not.toHaveBeenCalled();
+    expect(waiting.browser.fetchProfile).not.toHaveBeenCalled();
+    expect(waiting.dispose).toHaveBeenCalledOnce();
+  });
+
   it("keeps the pause between requests across sessions, and no longer than that when the clock is set back", async () => {
     let clock = 1_000_000;
     const sleep = vi.fn(async (ms: number) => { clock += ms; });

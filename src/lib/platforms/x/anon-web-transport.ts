@@ -69,6 +69,9 @@ type FetchOutcome =
   | { status: "miss"; missStatus: "not_found" | "suspended" }
   | SkipOutcome;
 
+const deferred = (cooldownReason: string): SkipOutcome =>
+  ({ status: "skip", reason: X_ANON_DEFERRED_REASON, detail: { cooldownReason } });
+
 let cooldown: { until: number; reason: string } | null = null;
 /** Kept across sessions like the cooldown: every batch of a press has a session of its own (#183). */
 let lastRequestAt = 0;
@@ -223,6 +226,8 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     if (browser) return browser;
     try {
       browser = await (deps.resolver ?? createAnonHandleResolver)(deps.env, deps.fetchImpl);
+      // There is one browser for all sessions. X may have refused another one while this one waited.
+      if (cooldown && cooldown.until > now()) return { error: deferred(cooldown.reason) };
       if (browser.openStartPage) {
         await pace();
         await browser.openStartPage();
@@ -258,11 +263,7 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     }
     if (cooldown && cooldown.until > now()) {
       for (const request of requests) {
-        outcomes.set(request.userId, {
-          status: "skip",
-          reason: X_ANON_DEFERRED_REASON,
-          detail: { cooldownReason: cooldown.reason },
-        });
+        outcomes.set(request.userId, deferred(cooldown.reason));
       }
       return outcomes;
     }

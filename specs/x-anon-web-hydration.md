@@ -431,6 +431,8 @@ before giving up for the run.
   (`X_ANON_COOLDOWN_MS = 15 min`); while active, the transport short-circuits to the tripping
   skip reason without any network. Deliberately not persisted (D5): a process restart clearing
   the cooldown is acceptable; persistence would add schema for marginal value.
+  It is checked again once the browser is ready: a lookup can wait for the one browser while
+  another session is refused.
 
 Decision D5: the account-scoped `rate-limiter.ts` is **not** reused — it keys on
 `platform_accounts.id` and API endpoint patterns, neither of which exists here. Fixed pacing +
