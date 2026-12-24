@@ -94,7 +94,14 @@ describe("checkPublishedPost", () => {
     resetCoreTables();
     db.delete(platformAccounts).run();
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    // A test that fails halfway must not leave its account waiting for the next one.
+    for (const name of ["__signalsUnansweredX", "__signalsPostCheckTurns"]) {
+      (Reflect.get(globalThis, name) as Set<string> | undefined)?.clear();
+    }
+  });
 
   it("reads one post once and finds the text, picture, link and numbers", async () => {
     connect();
@@ -401,6 +408,110 @@ describe("checkPublishedPost", () => {
       db.update(platformAccounts).set({ status: "active", credentialsEncrypted: signIn(7200) }).run();
       expect((await check(item.id)).read).toBe(true);
     });
+
+    it("ends a check that waits for the silent one, without a second renewal", async () => {
+      const { item } = await publish();
+      const { item: other } = await publish({ id: "77" });
+      const waiting = Promise.all([check(item.id), check(other.id)]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect((await waiting).map((result) => result.live.detail)).toEqual([
+        "X didn't answer within 30 seconds.",
+        "X still hasn't answered an earlier check. Try again in a few minutes.",
+      ]);
+      expect(requests).toEqual(["/2/oauth2/token"]);
+      await renew();
+      expect((await check(other.id)).askedAs).toBe("@brand");
+    });
+  });
+
+  describe("two checks at once with a sign-in that has run out", () => {
+    const used: (string | null)[] = [];
+    let refuse: boolean;
+
+    beforeEach(() => {
+      vi.stubEnv("X_CLIENT_ID", "client");
+      vi.stubEnv("X_CLIENT_SECRET", "secret");
+      used.length = 0;
+      refuse = false;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        const { pathname } = new URL(url);
+        if (pathname !== "/2/oauth2/token") {
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new");
+          return Response.json({ data: tweet({ id: pathname.split("/").at(-1) }) });
+        }
+        // Like X: a refresh token works once.
+        const token = new URLSearchParams(init?.body as URLSearchParams).get("refresh_token");
+        const again = used.includes(token);
+        used.push(token);
+        return again || refuse
+          ? Response.json({ error: "invalid_request" }, { status: 400 })
+          : Response.json({ access_token: "new", refresh_token: "next", expires_in: 7200 });
+      }));
+      connect("@brand", { credentialsEncrypted: signIn(-60) });
+    });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    async function both() {
+      const { item } = await publish();
+      const { item: other } = await publish({ id: "77" });
+      const results = await Promise.all([check(item.id), check(other.id)]);
+      expect(listPostChecks(item.id, ID)).toEqual([results[0]]);
+      expect(listPostChecks(other.id, "77")).toEqual([results[1]]);
+      return results.map((result) => result.live);
+    }
+
+    it("renews it once and reads both posts", async () => {
+      expect(await both()).toEqual(Array(2).fill({ state: "right", detail: "X shows the post to @brand." }));
+      expect(used).toEqual(["refresh"]);
+      expect(db.select().from(platformAccounts).get()?.status).toBe("active");
+      expect(getXCredentials("account-@brand")).toMatchObject({ accessToken: "new", refreshToken: "next" });
+    });
+
+    it("sends no second renewal after X refused the first", async () => {
+      refuse = true;
+      expect((await both()).map((live) => live.detail)).toEqual([
+        "X refused the sign-in of the connected account. Connect X again in Settings if this stays.",
+        "@brand has to be connected to X again.",
+      ]);
+      expect(used).toEqual(["refresh"]);
+    });
+  });
+
+  it("lets a check wait 30 seconds for its turn, and another account not at all", async () => {
+    vi.useFakeTimers();
+    const started: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const id = new URL(url).pathname.split("/").at(-1)!;
+      started.push(id);
+      return new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ data: tweet({ id }) })), 20_000);
+      });
+    }));
+    connect();
+    connect("@other");
+    const start = async (id: string, handle?: string) => check((await publish({ id, handle })).item.id);
+    const checks = [start("1"), start("2"), start("3"), start("4", "@other")];
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toEqual(["1", "4"]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(started).toEqual(["1", "4", "2"]);
+    expect(await checks[2]).toMatchObject({
+      read: false, askedAs: null, text: { detail: "Signals didn't ask X." },
+      live: {
+        state: "not_checked",
+        detail: "Other checks with this X account are still running. Try again in a minute.",
+      },
+    });
+
+    // The third gave up, but the second is still being read: a new check waits for it.
+    const next = start("5");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toEqual(["1", "4", "2"]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(started).toEqual(["1", "4", "2", "5"]);
+    expect((await Promise.all([checks[0], checks[1], checks[3], next])).map((result) => result.read))
+      .toEqual([true, true, true, true]);
   });
 
   it("is not counted as engagement in Analytics", async () => {

@@ -674,13 +674,13 @@ its `errors`.
 
 **Publish lane** (`get_publish_job`, `update_publish_job`, `complete_publish`) coordinates CRM publish jobs with RTX terminal agents. Each job target may snapshot `targetId`, `expectedHandle`, and `sessionName`; callbacks should return `targetId` and the preparation `leaseId`. Browser content manipulation runs in the `signals-publish` skill. Signals owns target activation and live identity verification through `prepare_platform_target`.
 
-**Checking a published post** (`check_published_post`, X only; also `POST /api/content/{id}/check`, which returns `{ check }`). Input: `contentItemId`, plus `platformPostId` when the item was published more than once on X. One call sends at most one `GET /2/tweets/{id}` with the connected X account that published the post. It changes nothing on X, opens no link and never asks again by itself. A call made while a check of the same post is running gets that check's result.
+**Checking a published post** (`check_published_post`, X only; also `POST /api/content/{id}/check`, which returns `{ check }`). Input: `contentItemId`, plus `platformPostId` when the item was published more than once on X. One call sends at most one `GET /2/tweets/{id}` with the connected X account that published the post. It changes nothing on X, opens no link and never asks again by itself. A call made while a check of the same post is running gets that check's result. Checks of other posts with the same X account run one after another; a check that has waited 30 seconds for its turn ends without asking X.
 
 | Field | Meaning |
 |---|---|
 | `live`, `text`, `media`, `links` | `{ state, detail }`; `state` is `right`, `not_right` or `not_checked`, and `detail` says what was seen or why nothing was |
 | `read` | `false` when X didn't return the post; everything but `live` is then `not_checked`. `live` is `not_right` when X was asked and didn't show the post: deleted, protected and not visible to this account look the same |
-| `askedAs` | The account that asked, or `null` when X wasn't asked: X isn't connected, another account is, the account has to be connected again, X's limit is known to be reached, or X still hasn't answered an earlier check |
+| `askedAs` | The account that asked, or `null` when X wasn't asked: X isn't connected, another account is, the account has to be connected again, X's limit is known to be reached, X still hasn't answered an earlier check, or other checks with this account were still running after 30 seconds |
 | `linkTargets` | `{ url, endsAt? }` for each link; `endsAt` is X's own record of where redirects end |
 | `numbers` | `likes`, `replies`, `reposts`, `quotes`, `bookmarks`, `views`. `null` means X didn't report the counter, never 0; those are also listed in `notReportedByX`. The whole field is `null` when the post wasn't read |
 

@@ -223,7 +223,12 @@ function withinLimit<T>(accountId: string, answer: Promise<T>): Promise<T> {
   return Promise.race([answer, limit]).finally(() => clearTimeout(timer));
 }
 
-async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; tweet: XTweet | null }> {
+interface ReadResult {
+  check: PostCheck;
+  tweet: XTweet | null;
+}
+
+async function readPost(checkable: CheckablePost, waitedTooLong = false): Promise<ReadResult> {
   const { post, platformPostId, sent, isThread } = checkable;
   const base = {
     contentItemId: post.contentItemId,
@@ -245,6 +250,10 @@ async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; t
 
   const account = accountThatPublished(checkable);
   if (typeof account === "string") return unread(notChecked(account), null);
+
+  if (waitedTooLong) {
+    return unread(notChecked("Other checks with this X account are still running. Try again in a minute."), null);
+  }
 
   const known = checkRateLimit(account.id, "/tweets/:id");
   if (!known.allowed) {
@@ -290,6 +299,35 @@ async function readPost(checkable: CheckablePost): Promise<{ check: PostCheck; t
       notReportedByX: (Object.keys(numbers) as PostNumber[]).filter((name) => numbers[name] === null),
     },
   };
+}
+
+/** Whether the earlier checks end before this one has waited too long. */
+function endInTime(earlier: Promise<void>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), X_POST_READ_TIMEOUT_MS);
+  });
+  return Promise.race([earlier.then(() => true), limit]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Read the post when the earlier checks with the same X account are done. X takes a refresh token
+ * only once, so two checks at once must not both renew the sign-in. The later one looks the account
+ * up again when its turn comes and finds the renewed sign-in.
+ */
+function readInTurn(checkable: CheckablePost): Promise<ReadResult> {
+  const account = accountThatPublished(checkable);
+  if (typeof account === "string") return readPost(checkable);
+  const earlier = turns.get(account.id);
+  const read = earlier
+    ? endInTime(earlier).then((ended) => readPost(checkable, !ended))
+    : readPost(checkable);
+  // A check that gave up waiting doesn't open the way for the next one.
+  const turn: Promise<void> = Promise.allSettled([earlier, read]).then(() => {
+    if (turns.get(account.id) === turn) turns.delete(account.id);
+  });
+  turns.set(account.id, turn);
+  return read;
 }
 
 /** Add the numbers X sent, unless a sync stored the same ones in this very second. */
@@ -342,9 +380,12 @@ function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null
 const shared = globalThis as typeof globalThis & {
   __signalsPostChecks?: Map<string, Promise<PostCheck>>;
   __signalsUnansweredX?: Set<string>;
+  __signalsPostCheckTurns?: Map<string, Promise<void>>;
 };
 /** Accounts with a read that X hasn't answered although its check has given up. */
 const unanswered = (shared.__signalsUnansweredX ??= new Set());
+/** For each account, the end of its last check in line. */
+const turns = (shared.__signalsPostCheckTurns ??= new Map());
 
 /**
  * Read one published X post once and compare it with what Signals sent. Changes nothing on X. A
@@ -383,7 +424,7 @@ export async function checkPublishedPost(
   const running = (shared.__signalsPostChecks ??= new Map());
   const started = running.get(checkable.post.id);
   if (started) return started;
-  const check = readPost(checkable)
+  const check = readInTurn(checkable)
     .then((result) => {
       saveCheck(checkable.post.id, result.check, result.tweet, source);
       return result.check;
