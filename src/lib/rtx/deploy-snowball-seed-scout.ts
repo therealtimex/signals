@@ -4,6 +4,7 @@ import SCOUT_SCRIPT_FILES from "./scout-script-files.json";
 import { getRtxAppId, type EnvLike } from "@/lib/rtx/env";
 import { ensureRtxWorkspace, getSignalsRtxWorkspaceSlug, resolveSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
 import {
+  adviseOnMissingTask,
   defaultHeartbeatSkeleton,
   deployHeartbeatShellTask,
   describeHeartbeatMistake,
@@ -44,8 +45,7 @@ const SWITCH_ON_IN_REALTIMEX =
 
 function scoutHeartbeatStatus(
   state: ScoutHeartbeatStatus["state"],
-  alsoSwitchedOn: string[] = [],
-  mistake: string | null = null,
+  { alsoSwitchedOn = [], mistake, advice }: { alsoSwitchedOn?: string[]; mistake?: string | null; advice?: string | null } = {},
 ): ScoutHeartbeatStatus {
   const notes: string[] = [];
   if (state === "switched_on") {
@@ -71,7 +71,7 @@ function scoutHeartbeatStatus(
     );
   } else if (state === "no_task") {
     notes.push(
-      "RealTimeX finds no scheduled task for the scout in HEARTBEAT.md, so the scout won't run by itself. Deploy the scout again to add it. If this message comes back, put an empty line above `tasks:` in the file.",
+      `RealTimeX finds no scheduled task for the scout in HEARTBEAT.md, so the scout won't run by itself.${advice ? ` ${advice}` : ""}`,
     );
   }
   // RealTimeX starts a shell task only after its owner approved the command.
@@ -98,15 +98,36 @@ export type DeploySnowballSeedScoutResult =
       errorCode?: "not_deployed" | "unsupported_heartbeat";
     };
 
-async function readWorkspaceFile(
-  workspaceDir: string,
-  relativePath: string,
-): Promise<string | null> {
+/** The bytes of the file, or null when there is none. Any other error is one for the caller. */
+async function readWorkspaceBytes(workspaceDir: string, relativePath: string): Promise<Buffer | null> {
   try {
-    return await readFile(join(workspaceDir, relativePath), "utf8");
-  } catch {
-    return null;
+    return await readFile(join(workspaceDir, relativePath));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+}
+
+const readWorkspaceFile = async (workspaceDir: string, relativePath: string) =>
+  (await readWorkspaceBytes(workspaceDir, relativePath))?.toString("utf8") ?? null;
+
+const describeReadError = (error: unknown) =>
+  `Signals could not read HEARTBEAT.md${error instanceof Error ? ` (${error.message})` : ""}`;
+
+/**
+ * The text of HEARTBEAT.md. Written back, a file in another encoding would lose every character that
+ * isn't valid UTF-8. A NUL is never part of a text: UTF-16 without a mark at its start has them.
+ */
+function decodeHeartbeat(bytes: Buffer): string {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.includes("\0")) return text;
+  } catch {
+    // The message below says it.
+  }
+  throw new HeartbeatRefusal(
+    "Signals did not change HEARTBEAT.md, because the file isn't saved as UTF-8 text, and writing it would damage its special characters. Save it as UTF-8 in your editor, then try again.",
+  );
 }
 
 async function copyBundledScoutScripts(
@@ -202,18 +223,23 @@ function describeRefusal(
  * heartbeat as it is, because other tasks may depend on it.
  */
 function planHeartbeat(
-  existing: string,
+  bytes: Buffer | null,
   config: SnowballSeedScoutConfig,
   change: HeartbeatChange = {},
 ): { content: string; status?: ScoutHeartbeatStatus } | { error: string } {
   const task = buildHeartbeatTask(config);
+  let existing = bytes?.toString("utf8") ?? defaultHeartbeatSkeleton();
   try {
+    if (bytes) existing = decodeHeartbeat(bytes);
     if (change.isRemoval) return { content: retireHeartbeatShellTask(existing, task) };
     if (!config.enabled) return { content: upsertHeartbeatShellTask(existing, task) };
     const edit = deployHeartbeatShellTask(existing, task);
     return {
       content: edit.content,
-      status: scoutHeartbeatStatus(edit.state, edit.alsoSwitchedOn),
+      status: scoutHeartbeatStatus(edit.state, {
+        alsoSwitchedOn: edit.alsoSwitchedOn,
+        advice: edit.state === "no_task" ? adviseOnMissingTask(edit.content, task) : null,
+      }),
     };
   } catch (error) {
     return { error: describeRefusal(error, existing, config.enabled, change) };
@@ -254,18 +280,18 @@ export async function deploySnowballSeedScout(
     // Fall back to the configured slug when RTX cannot be reached.
   }
   const preflightDir = resolveRtxWorkspaceWorkingDir(preflightSlug, env);
+  const unsupported = (error: string) => ({ success: false, error, errorCode: "unsupported_heartbeat" }) as const;
+  const unreadable = (error: unknown) => {
+    const saved = change.isSettingsSave ? " The settings were not saved." : "";
+    return { success: false, error: `${describeReadError(error)}, so it did not change the file.${saved}` } as const;
+  };
   if (preflightDir) {
-    const preflightHeartbeat = await readWorkspaceFile(
-      preflightDir,
-      HEARTBEAT_FILENAME,
-    );
-    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig, change) : null;
-    if (preflight && "error" in preflight) {
-      return {
-        success: false,
-        error: preflight.error,
-        errorCode: "unsupported_heartbeat",
-      };
+    try {
+      const bytes = await readWorkspaceBytes(preflightDir, HEARTBEAT_FILENAME);
+      const preflight = bytes?.length ? planHeartbeat(bytes, scoutConfig, change) : null;
+      if (preflight && "error" in preflight) return unsupported(preflight.error);
+    } catch (error) {
+      return unreadable(error);
     }
   }
 
@@ -294,21 +320,49 @@ export async function deploySnowballSeedScout(
   // Read and validate the heartbeat before writing anything. A representation we
   // cannot edit must abort the whole deploy, not surface after the scripts and
   // scout.json have already landed and left a half-provisioned workspace.
-  const existingHeartbeat =
-    (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ??
-    defaultHeartbeatSkeleton();
-  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig, change);
-  if ("error" in heartbeat) {
-    return {
-      success: false,
-      error: heartbeat.error,
-      errorCode: "unsupported_heartbeat",
-    };
+  let existing: Buffer | null;
+  try {
+    existing = await readWorkspaceBytes(workspaceDir, HEARTBEAT_FILENAME);
+  } catch (error) {
+    return unreadable(error);
   }
+  let heartbeat = planHeartbeat(existing, scoutConfig, change);
+  if ("error" in heartbeat) return unsupported(heartbeat.error);
 
   const scriptCopy = await copyBundledScoutScripts(workspaceSlug, env);
   if (!scriptCopy.success) {
     return scriptCopy;
+  }
+
+  // Somebody can have saved the file since it was read. Then the edit starts over, once. This comes
+  // before anything but the scripts is written, so a refusal here leaves the settings as they were.
+  for (let isRetry = false; ; isRetry = true) {
+    let now: Buffer | null;
+    try {
+      now = await readWorkspaceBytes(workspaceDir, HEARTBEAT_FILENAME);
+    } catch (error) {
+      return unreadable(error);
+    }
+    if (now === null ? existing === null : existing !== null && now.equals(existing)) break;
+    if (isRetry) {
+      const saved = change.isSettingsSave ? "The settings were not saved. " : "";
+      return unsupported(
+        `${saved}Signals did not change HEARTBEAT.md, because something else keeps changing the file. Try again when that is done.`,
+      );
+    }
+    existing = now;
+    heartbeat = planHeartbeat(existing, scoutConfig, change);
+    if ("error" in heartbeat) return unsupported(heartbeat.error);
+  }
+
+  const heartbeatWrite = await writeRtxWorkspaceBriefFile(
+    workspaceSlug,
+    HEARTBEAT_FILENAME,
+    heartbeat.content,
+    env,
+  );
+  if (!heartbeatWrite.success) {
+    return { success: false, error: heartbeatWrite.error };
   }
 
   const deployment = toDeploymentState(scoutConfig, {
@@ -327,16 +381,6 @@ export async function deploySnowballSeedScout(
   );
   if (!scoutConfigWrite.success) {
     return { success: false, error: scoutConfigWrite.error };
-  }
-
-  const heartbeatWrite = await writeRtxWorkspaceBriefFile(
-    workspaceSlug,
-    HEARTBEAT_FILENAME,
-    heartbeat.content,
-    env,
-  );
-  if (!heartbeatWrite.success) {
-    return { success: false, error: heartbeatWrite.error };
   }
 
   return {
@@ -372,6 +416,23 @@ export async function undeploySnowballSeedScout(
   );
 }
 
+/** What HEARTBEAT.md says about the scout. RealTimeX reads bytes that aren't UTF-8 like this as well. */
+async function readScoutHeartbeat(workspaceDir: string, config: SnowballSeedScoutConfig): Promise<ScoutHeartbeatStatus> {
+  let content: string;
+  try {
+    content = (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? "";
+  } catch (error) {
+    return scoutHeartbeatStatus("unreadable", {
+      mistake: `${describeReadError(error)}.`,
+    });
+  }
+  const state = readHeartbeatSwitch(content, SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME);
+  return scoutHeartbeatStatus(state, {
+    mistake: describeHeartbeatMistake(content),
+    advice: state === "no_task" ? adviseOnMissingTask(content, buildHeartbeatTask(config)) : null,
+  });
+}
+
 export async function readSnowballSeedScoutDeployment(
   env: EnvLike = process.env,
 ): Promise<
@@ -398,7 +459,12 @@ export async function readSnowballSeedScoutDeployment(
     };
   }
 
-  const raw = await readWorkspaceFile(workspaceDir, scoutConfigRelativePath());
+  let raw: string | null;
+  try {
+    raw = await readWorkspaceFile(workspaceDir, scoutConfigRelativePath());
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : "Failed to read scout.json" };
+  }
   if (!raw) {
     return { success: true, deployment: null };
   }
@@ -408,12 +474,7 @@ export async function readSnowballSeedScoutDeployment(
     const config = readSnowballSeedScoutConfig(parsed);
     let heartbeat: ScoutHeartbeatStatus | undefined;
     if (config.enabled && typeof parsed.deployedAt === "string") {
-      const content = (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? "";
-      heartbeat = scoutHeartbeatStatus(
-        readHeartbeatSwitch(content, SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME),
-        [],
-        describeHeartbeatMistake(content),
-      );
+      heartbeat = await readScoutHeartbeat(workspaceDir, config);
     }
     return {
       success: true,

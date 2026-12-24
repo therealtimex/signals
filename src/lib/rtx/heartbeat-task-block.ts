@@ -1250,6 +1250,28 @@ export interface HeartbeatDeployEdit {
   alsoSwitchedOn: string[];
 }
 
+/**
+ * What makes RealTimeX find a scheduled task that it doesn't find now, or null when that can't be
+ * told. Each way is tried on the text first.
+ */
+export function adviseOnMissingTask(content: string, task: HeartbeatShellTask): string | null {
+  if (content.length > LARGE_FILE) return null;
+  const helps = (text: string) => {
+    try {
+      return deployHeartbeatShellTask(text, task).state !== "no_task";
+    } catch {
+      return false;
+    }
+  };
+  if (helps(content)) return "Deploy the scout again to add it.";
+  const lines = splitKeepingEols(content);
+  const key = lines.findIndex((line) => /^\uFEFF?tasks\s*:/.test(line));
+  if (key < 0) return null;
+  const { mark, text } = splitMark(lines[key]);
+  lines[key] = `${mark}${detectEol(content)}${text}`;
+  return helps(lines.join("")) ? "Put an empty line above `tasks:` in the file, then deploy the scout again." : null;
+}
+
 /** Read-only view of the switch and the task, for a page that shows an existing deployment. */
 export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwitch {
   const file = readHeartbeat(content);

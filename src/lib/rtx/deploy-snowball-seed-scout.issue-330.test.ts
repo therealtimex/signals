@@ -465,11 +465,18 @@ describe("the follow-up on whole files (#330)", () => {
       expect(await readSnowballSeedScoutDeployment(ws.env), text).toMatchObject({
         heartbeat: {
           state: "no_task",
-          notes: [expect.stringContaining("finds no scheduled task for the scout"), APPROVAL],
+          notes: [
+            expect.stringMatching(
+              text.startsWith(MARK)
+                ? /finds no scheduled task .*\. Put an empty line above `tasks:` in the file, then deploy the scout again\.$/
+                : /finds no scheduled task .*\. Deploy the scout again to add it\.$/,
+            ),
+            APPROVAL,
+          ],
         },
       });
     }
-    // The file with the mark is the last one. Deploying again can't help there, but the hint does.
+    // The file with the mark is the last one. Deploying again can't help there, but the advice does.
     expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "no_task" } });
     await ws.write((await ws.read()).replace("---\ntasks:", "---\n\ntasks:"));
     expect(await state(ws)).toBe("on");
