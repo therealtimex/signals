@@ -45,6 +45,7 @@ export type ProfilePipelineRunPlan = {
   batchSize: number;
   selectedContactIds: string[];
   filters: ProfilePipelineFilters;
+  /** Within two groups: contacts that only wait for X come after all others. */
   orderBy: "enrichmentScore ASC, updatedAt ASC, id ASC";
   explicit: boolean;
 };
@@ -146,6 +147,19 @@ function needsAvatarPredicate(now: number): SQL {
   )!;
 }
 
+/**
+ * X refused to say who this contact is, and its wait is over (#183). Its picture sources have a wait
+ * of their own, `exhaustedAt`: X may be asked again long before they are.
+ */
+function xRetryPredicate(now: number): SQL {
+  return and(
+    hasActiveIdentity(),
+    not(hasAvatarMediaAttachment()),
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.xProfileDueAt') <= ${now}`,
+  )!;
+}
+
 function hasActivePersonaAnyScope(): SQL {
   return exists(
     db
@@ -230,9 +244,11 @@ function buildWhereClause(
   resolved: ResolvedProfilePipelineFilters,
   now: number,
   extra?: SQL[],
+  withXRetries = resolved.needsAvatar,
 ): SQL | undefined {
   const conditions: SQL[] = [...universeConditions()];
-  const backlog = buildBacklogPredicate(resolved, now);
+  const otherWork = buildBacklogPredicate(resolved, now);
+  const backlog = withXRetries ? or(otherWork, xRetryPredicate(now)) : otherWork;
   if (!backlog) return undefined;
   conditions.push(backlog);
   if (resolved.platform) conditions.push(platformFilter(resolved.platform));
@@ -304,11 +320,20 @@ function selectBacklogContactIds(
   const whereClause = buildWhereClause(resolved, now);
   if (!whereClause) return [];
 
+  // Contacts that only wait for X stand behind all others. Contacts from an archive have the lowest
+  // scores: in front, a large archive that X keeps refusing would come due again before the others
+  // had their turn.
+  const otherWork = buildBacklogPredicate(resolved, now);
   return db
     .select({ id: contacts.id })
     .from(contacts)
     .where(whereClause)
-    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .orderBy(
+      sql`CASE WHEN ${otherWork} THEN 0 ELSE 1 END`,
+      asc(contacts.enrichmentScore),
+      asc(contacts.updatedAt),
+      asc(contacts.id),
+    )
     .limit(limit)
     .all()
     .map((row) => row.id);
@@ -371,6 +396,7 @@ export function nextThrottledAvatarRetries(now: number, limit: number): number[]
     { needsAvatar: true, needsPersona: false, personaStale: false },
     now + AVATAR_THROTTLE_COOLDOWN_SECONDS + 1,
     [sql`${retryAt} > ${now}`],
+    false,
   );
   return db
     .select({ at: retryAt })

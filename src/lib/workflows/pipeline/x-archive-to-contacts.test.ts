@@ -23,12 +23,12 @@ vi.mock("@/lib/platforms/x/anon-browser-resolver", async (importOriginal) => ({
 
 import { POST as importArchive } from "@/app/api/platforms/x/import/route";
 import { encrypt } from "@/lib/auth/crypto";
-import { runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import { planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
 import { db } from "@/lib/db/client";
 import { runProfilePipelineUntilCaughtUp } from "@/lib/db/profile-pipeline-drain";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
-import { getContactById, updateContact } from "@/lib/db/queries/contacts";
-import { updateIdentity } from "@/lib/db/queries/identities";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createPlatformAccount, updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import {
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
@@ -45,6 +45,7 @@ import { executePipelineRun, runPipelineTemplate } from "@/lib/workflows/pipelin
 import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import { getValidatedPipelineFromTemplate } from "@/lib/workflows/pipeline/validate-pipeline-config";
 import { resetCoreTables } from "@/test/db";
+import { setContactOrdering } from "@/test/profile-pipeline-fixture";
 
 const RTX_ENV = { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
 const DAY = 24 * 60 * 60;
@@ -409,6 +410,26 @@ describe("from an X archive to contacts with names (#183)", () => {
     await runPipeline();
     expectNamed(contacts["1001"], "1001");
   });
+
+  it("lets the others in the queue go first when X refused a large archive", async () => {
+    connectX();
+    const contacts = await importFollowers(Array.from({ length: 60 }, (_, index) => String(4000 + index)));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runProfilePipelineUntilCaughtUp(template().id, { batchSize: 50, fetchImpl: network, env: RTX_ENV });
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([]);
+
+    // Somebody with more on file, so with a higher score: last in the queue until now.
+    const other = createContact({ name: "Ada Byron" });
+    createIdentity({ contactId: other.id, platform: "linkedin", platformUserId: "ada-byron", isActive: 1 });
+    setContactOrdering(other.id, getContactById(contacts["4000"])!.enrichmentScore + 1, Math.floor(Date.now() / 1000));
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+
+    const plan = planProfilePipelineRun();
+    expect(plan).toMatchObject({ backlogTotal: 61, batchSize: 20 });
+    expect(plan.selectedContactIds[0]).toBe(other.id);
+    expect(plan.selectedContactIds).toHaveLength(20);
+    expect(planAvatarCacheSweep().contactIds[0]).toBe(other.id);
+  }, 60_000);
 
   it("looks the contacts up in a later run when X was down", async () => {
     connectX();

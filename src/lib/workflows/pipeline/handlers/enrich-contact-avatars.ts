@@ -9,6 +9,7 @@ import {
   resolveContactPrimaryEmail,
 } from "@/lib/db/queries/contact-dto";
 import { updateIdentity } from "@/lib/db/queries/identities";
+import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import type { ContactIdentity } from "@/lib/db/types";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
 import { cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
@@ -29,6 +30,8 @@ type AvatarEnrichMetadata = {
   exhaustedAt?: number;
   /** Last transient failure (throttling, 5xx, network). Backs the contact off so the queue moves. */
   throttledAt?: number;
+  /** X has not said who this contact is. From this time on a pipeline run may ask X again. */
+  xProfileDueAt?: number;
 };
 
 function nowUnix(): number {
@@ -77,6 +80,7 @@ function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata {
       typeof record.gravatarMissAt === "number" ? record.gravatarMissAt : undefined,
     exhaustedAt: typeof record.exhaustedAt === "number" ? record.exhaustedAt : undefined,
     throttledAt: typeof record.throttledAt === "number" ? record.throttledAt : undefined,
+    xProfileDueAt: typeof record.xProfileDueAt === "number" ? record.xProfileDueAt : undefined,
   };
 }
 
@@ -391,15 +395,18 @@ async function enrichOneContact(
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
   }
 
-  // X has not said yet who this is, so nobody knows whether there is a picture (#183). The contact
-  // waits out the same cooldown as after a refusing picture source, then a run asks X again.
+  // The sources known today have no picture. If X has not said yet who this is, that is no verdict
+  // on the contact (#183): it gets a wait of its own for X, after which a run can ask again.
   const now = nowUnix();
   if (identities.some((identity) => isAwaitingXProfile(identity, now))) {
-    patchAvatarEnrichMetadata(contactId, { throttledAt: now, exhaustedAt: undefined });
+    patchAvatarEnrichMetadata(contactId, {
+      exhaustedAt: now,
+      xProfileDueAt: now + AVATAR_THROTTLE_COOLDOWN_SECONDS,
+    });
     return { contactId, status: "skipped", reason: "x_profile_pending" };
   }
 
-  patchAvatarEnrichMetadata(contactId, { exhaustedAt: now });
+  patchAvatarEnrichMetadata(contactId, { exhaustedAt: now, xProfileDueAt: undefined });
   return { contactId, status: "skipped", reason: "no_source" };
 }
 

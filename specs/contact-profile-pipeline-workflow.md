@@ -213,6 +213,8 @@ A contact is **in the backlog** when any enabled predicate matches:
 - `json_extract(metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL` (§6.2 — a verified gravatar resolves on the read path already);
 - `json_extract(metadata, '$.avatarEnrich.exhaustedAt')` is `NULL` **or** older than `AVATAR_ENRICH_RETRY_SECONDS` (30 days, exported constant) — exhausted contacts must not loop through every run (§6.4).
 
+A contact whose lookup X refused is in the backlog for `needsAvatar` also while `exhaustedAt` is recent, once `json_extract(metadata, '$.avatarEnrich.xProfileDueAt')` has passed (§6.1, `x_profile_pending`; #183).
+
 **`needsPersona`** — both of:
 - no active `contact_personas` row of **any** scope (an active `local_only` persona means generation is blocked by `PersonaScopeError` — persona spec §5.1 — so those contacts are *not* backlog);
 - SQL approximation of evidence sufficiency (mirrors persona spec §3.4 so persistently-insufficient contacts don't loop): ≥ 1 active identity **or** ≥ 1 public content item (has a `content_posts` row with `published_at` set, `content_type NOT IN ('email','dm')`) **or** ≥ 3 `scope = 'shared'` interactions.
@@ -248,11 +250,11 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 ```sql
 SELECT c.id FROM contacts c
 WHERE <universe> AND <enabled backlog predicates>
-ORDER BY c.enrichment_score ASC, c.updated_at ASC, c.id ASC
+ORDER BY <only waits for X> ASC, c.enrichment_score ASC, c.updated_at ASC, c.id ASC
 LIMIT :batchSize
 ```
 
-Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs.
+Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` come after all others: contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would otherwise come due again before the others had their turn (#183).
 
 ```ts
 export type ProfilePipelineRunPlan = {
@@ -366,13 +368,13 @@ The X client stores batch-lookup rate limits under the stable `/users` endpoint 
    - **404** → record `metadata.avatarEnrich.gravatarMissAt = now`, fall through.
    - Network error → outcome `failed` with the message; **no** `exhaustedAt` marker (transient failures must retry next run).
 6. **All sources exhausted** → skip `no_source`: set `metadata.avatarEnrich.exhaustedAt = now`. The §4.2 TTL (30 days) re-admits the contact later — a future platform sync may repopulate `avatar_url` at any time and clears the predicate anyway.
-   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. The step sets `throttledAt = now` (6-hour cooldown) and removes `exhaustedAt`, so a later run asks X again (#183). Every contact behind it still gets its turn meanwhile.
+   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). It then stands behind every contact with other work due (§4.4).
 
 After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contributes to `enrichmentScore` via `calculateEnrichmentScore`).
 
 ### 6.2 Metadata contract
 
-`contacts.metadata.avatarEnrich = { gravatarVerifiedAt?: number, gravatarMissAt?: number, exhaustedAt?: number, throttledAt?: number }`. `contacts.metadata` is already in the persona-evidence deny list (persona spec §3.2) — no privacy surface change.
+`contacts.metadata.avatarEnrich = { gravatarVerifiedAt?: number, gravatarMissAt?: number, exhaustedAt?: number, throttledAt?: number, xProfileDueAt?: number }`. `xProfileDueAt` is the time from which a run may ask X again who the contact is; the others are times of something that happened. `contacts.metadata` is already in the persona-evidence deny list (persona spec §3.2) — no privacy surface change.
 
 ### 6.3 Outcome taxonomy
 

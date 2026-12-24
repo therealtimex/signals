@@ -179,6 +179,29 @@ describe("profile pipeline backlog", () => {
     expect(countProfilePipelineBacklog({ needsAvatar: true, needsPersona: false })).toBe(1);
   });
 
+  it("puts contacts that only wait for X behind all others, once their wait is over (#183)", () => {
+    resetCoreTables();
+    const now = Math.floor(Date.now() / 1000);
+    const seed = (name: string, score: number, avatarEnrich: Record<string, number>) => {
+      const contact = createContact({ name, metadata: JSON.stringify({ avatarEnrich }) });
+      seedActiveIdentity(contact.id);
+      setContactOrdering(contact.id, score, 1);
+      return contact.id;
+    };
+    const refused = { exhaustedAt: now - 60, xProfileDueAt: now - 1 };
+    const waiting = seed("Waiting", 1, refused);
+    const withoutPersona = seed("Without persona", 2, refused);
+    const ordinary = seed("Ordinary", 3, {});
+    const notDue = seed("Not due", 1, { exhaustedAt: now - 60, xProfileDueAt: now + 60 });
+    for (const id of [waiting, ordinary, notDue]) seedSharedPersona(id);
+
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([withoutPersona, ordinary, waiting]);
+    expect(planProfilePipelineRun({ batchSize: 2 })).toMatchObject({
+      backlogTotal: 3, selectedContactIds: [withoutPersona, ordinary],
+    });
+    expect(countProfilePipelineBacklog({ needsAvatar: false })).toBe(1);
+  });
+
   it("keeps a contact with only a remote avatar in the backlog until it is cached", () => {
     resetCoreTables();
     // A URL on the identity is not completion — it breaks as soon as the host throttles (#431).
