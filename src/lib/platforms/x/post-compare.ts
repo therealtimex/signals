@@ -307,7 +307,7 @@ function compareLinks(links: PostLink[], sent: SentPost, texts: string[]): Check
   const isPlainText = ([word]: RegExpExecArray) =>
     texts.some((text) => new RegExp(`${escapeRegExp(word)}(?!\\S)`).test(text));
   const plain = missing.filter(isPlainText);
-  const gone = missing.filter((match) => !plain.includes(match));
+  const gone = missing.filter((match) => !isPlainText(match));
   const addresses = (matches: RegExpExecArray[]) =>
     listLinks(
       matches.map(({ 0: word, index }) => {
