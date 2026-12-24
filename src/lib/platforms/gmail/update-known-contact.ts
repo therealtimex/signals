@@ -1,16 +1,84 @@
 import { db } from "@/lib/db/client";
 import { getContactById, parseName, updateContact, type ContactWriteInput } from "@/lib/db/queries/contacts";
 import { nameChange } from "@/lib/platforms/gmail/known-contact-name";
-import { fullNameOf, hasRealName, isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
+import {
+  fullNameOf,
+  hasRealName,
+  isAddition,
+  isRealName,
+  isSameWord,
+  isTitle,
+  nameField,
+  namesFit,
+  type PersonName,
+} from "@/lib/platforms/gmail/same-person";
+import { nameWords } from "@/lib/platforms/gmail/takeout-parse";
+
+type Names = { name: string; firstName: string | null; lastName: string | null };
+
+const wordsOf = (text: string) => nameWords(text).split(" ").filter(Boolean);
+const areSameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => isSameWord(word, b[i]!));
 
 /**
- * The first and last name of a contact that has only one of them, when its card shows a full name without
- * saying which is which: what stands before or behind the stored one is the other.
+ * The other half of a full name, when one half is known: what stands before or behind it, as in "Alice Hill",
+ * "Hill, Alice" and "ALICE HILL Jr.". A title and a suffix belong to neither.
  */
-function besideStoredPart(shown: string, { firstName, lastName }: PersonName): PersonName {
-  if (!isRealName(lastName) && shown.startsWith(`${firstName} `)) return { firstName, lastName: shown.slice(firstName!.length).trim() };
-  if (!isRealName(firstName) && shown.endsWith(` ${lastName}`)) return { firstName: shown.slice(0, -lastName!.length).trim(), lastName };
-  return {};
+function otherHalf(shown: string, half: string): string | undefined {
+  const isWord = (is: (word: string) => boolean) => (text: string) => wordsOf(text).every(is);
+  const all = shown.split(/[\s,]+/).filter((text) => wordsOf(text).length > 0);
+  const start = all.findIndex((text) => !isWord(isTitle)(text));
+  const texts = all.slice(Math.max(start, 0), all.findLastIndex((text) => !isWord(isAddition)(text)) + 1);
+  const known = wordsOf(half);
+  for (let at = 1; at < texts.length; at++) {
+    const [front, back] = [texts.slice(0, at).join(" "), texts.slice(at).join(" ")];
+    if (areSameWords(wordsOf(front), known)) return back;
+    if (areSameWords(wordsOf(back), known)) return front;
+  }
+  return undefined;
+}
+
+/** The first and last name in a full name of which one is known. */
+function splitBeside(shown: string, { firstName, lastName }: PersonName): Pick<Names, "firstName" | "lastName"> | undefined {
+  const last = firstName && otherHalf(shown, firstName);
+  if (last) return { firstName, lastName: last };
+  const first = lastName && otherHalf(shown, lastName);
+  return first ? { firstName: first, lastName } : undefined;
+}
+
+/**
+ * The name of a contact that is called like its address or "Unknown", after its card came. The card's name
+ * counts. What the card doesn't say of the first and the last name stays, as far as the contact has it.
+ * Undefined when nobody knows a full name.
+ */
+function nameOfUnnamed(stored: PersonName, card: PersonName): Names | undefined {
+  const own = { firstName: nameField(stored.firstName) ?? null, lastName: nameField(stored.lastName) ?? null };
+  const isWhole = isRealName(own.firstName) && isRealName(own.lastName);
+  if (!hasRealName(card)) return isWhole ? { name: fullNameOf(own), ...own } : undefined;
+
+  const shown = fullNameOf(card);
+  const shownWords = wordsOf(shown);
+  const { firstName, lastName } = card;
+  if (firstName && lastName) return { name: shown, firstName, lastName };
+  const joined = (parts: Pick<Names, "firstName" | "lastName">): Names => {
+    const isShown = [parts.firstName, parts.lastName].flatMap((part) => wordsOf(part ?? "")).every((word) => shownWords.some((other) => isSameWord(word, other)));
+    return { ...parts, name: isShown ? shown : fullNameOf(parts) };
+  };
+  if (firstName || lastName) {
+    const split = splitBeside(shown, card);
+    if (split) return { name: shown, ...split };
+    const parts = { firstName: firstName ?? own.firstName, lastName: lastName ?? own.lastName };
+    return parts.firstName && parts.lastName ? joined(parts) : { name: shown, ...parts };
+  }
+
+  if (isWhole && namesFit(card, own)) return joined(own);
+  const parts = splitBeside(shown, own);
+  if (parts) return { name: shown, ...parts };
+  // One word is the half that the contact has, or the one it lacks.
+  if (!isWhole && hasRealName(own) && shownWords.length === 1) {
+    const isOwn = areSameWords(shownWords, wordsOf(fullNameOf(own)));
+    return joined(isOwn ? own : { firstName: own.firstName ?? shown, lastName: own.lastName ?? shown });
+  }
+  return { name: shown, ...parseName(shown) };
 }
 
 /**
@@ -22,8 +90,7 @@ function besideStoredPart(shown: string, { firstName, lastName }: PersonName): P
  * isn't passed on. `nameChange` says what becomes of the full name when one did change, for
  * which it can need `seen`, the name the card had before.
  *
- * A contact without a real name, such as one that is called like its email address, gets the card's. When
- * it has a first or a last name, a card with only one of the two doesn't take the other one away.
+ * A contact without a real name, such as one that is called like its email address, gets the card's.
  */
 export function updateKnownContact(
   contactId: string,
@@ -32,22 +99,9 @@ export function updateKnownContact(
 ): void {
   const stored = getContactById(contactId);
   if (!stored) return;
-  const ownName = fullNameOf(stored);
   const { name: _name, ...details } = card;
-  if (!isRealName(stored.name) && isRealName(card.name)) {
-    const guessed = isRealName(ownName) ? besideStoredPart(card.name, stored) : parseName(card.name);
-    const { firstName, lastName } = card.firstName || card.lastName ? card : guessed;
-    if (!isRealName(ownName) || (firstName && lastName)) {
-      db.transaction(() => {
-        updateContact(contactId, { ...details, firstName: firstName ?? null, lastName: lastName ?? null }, source);
-        updateContact(contactId, { name: card.name }, source);
-      });
-      return;
-    }
-  }
-  // A card without a name says nothing about the contact's.
-  const known = isRealName(ownName) && hasRealName(card) ? { ...stored, name: ownName } : stored;
-  const { name = known.name === stored.name ? undefined : known.name, firstName, lastName } = nameChange(known, card, seen, isFromCard);
+  const { name, firstName, lastName } =
+    (isRealName(stored.name) ? undefined : nameOfUnnamed(stored, card)) ?? nameChange(stored, card, seen, isFromCard);
 
   db.transaction(() => {
     updateContact(contactId, { ...details, firstName, lastName }, source);

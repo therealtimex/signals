@@ -7,8 +7,8 @@ import { getContactById, getContactsByIds, isContactArchived } from "@/lib/db/qu
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
-import { fullNameOf, hasRealName, isRealName, isSameName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
-import { takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
+import { fullNameOf, hasRealName, isRealName, isSameName, isSameWord, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { nameWords, takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
 
 type KnownContact = NonNullable<ReturnType<typeof getContactById>>;
 
@@ -109,6 +109,8 @@ const haveOneName = (a: PersonName, b: PersonName) =>
   isSameName(a, { name: fullNameOf(b) }, "accents count") ||
   isSameName(b, { name: fullNameOf(a) }, "accents count");
 
+const wordsOf = (name: PersonName) => nameWords(fullNameOf(name)).split(" ").filter(Boolean);
+
 const addressKey = (email: string) => email.trim().toLowerCase();
 
 function sharesChannel(card: CardOwner, contactId: string): boolean {
@@ -177,14 +179,15 @@ export function createCardMatcher() {
     ];
   };
   /**
-   * Only a contact that has no name at all fits everybody. An address among its other names says nothing. A
-   * merge can leave only a last name on a contact that is called like its address: then the merged name counts.
+   * Only a contact that has no name at all fits everybody. An address among its other names says nothing, and
+   * neither does one word that a longer name has too: a contact called "Hill" that Alice Hill was merged into isn't Bob Hill.
    */
   const fits = (card: PersonName, contact: KnownContact) => {
-    const others = otherNames(contact).filter(hasRealName);
-    const isKnownByItsOwn = isRealName(contact.name) || isRealName(contact.firstName);
-    const names = isKnownByItsOwn || others.length === 0 ? [contact, ...others].filter(hasRealName) : others;
-    return names.length === 0 || names.some((name) => namesFit(card, name));
+    const names = [contact, ...otherNames(contact)].filter(hasRealName);
+    const words = names.map(wordsOf);
+    const saysLess = ([word, ...more]: string[]) =>
+      more.length === 0 && words.some((longer) => longer.length > 1 && longer.some((other) => isSameWord(word!, other)));
+    return names.length === 0 || names.some((name, i) => !saysLess(words[i]!) && namesFit(card, name));
   };
   const isItsName = (card: PersonName, contact: KnownContact) =>
     [contact, ...otherNames(contact)].some((name) => isSameName(card, { name: fullNameOf(name) }, "accents count"));

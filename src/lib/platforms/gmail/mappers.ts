@@ -2,7 +2,7 @@ import type { NewContact, NewContactIdentity } from "@/lib/db/types";
 import type { ContactWriteExtras } from "@/lib/db/queries/contacts";
 import type { GooglePerson, GoogleUserInfo } from "@/lib/platforms/gmail/client";
 import type { PlatformUserProfile } from "@/lib/platforms/adapter";
-import { fullNameOf } from "@/lib/platforms/gmail/same-person";
+import { cleanCardName } from "@/lib/platforms/gmail/same-person";
 import type { CardOwner } from "@/lib/platforms/gmail/find-known-contact";
 
 /** Find the primary entry or the first entry from an array of Google person fields. */
@@ -39,15 +39,14 @@ export function mapGooglePersonToContact(
   // Use non-default photos only (Google adds a generic silhouette as default)
   const photo = person.photos?.find((p) => !p.default);
 
-  const firstName = primaryName?.givenName ?? "";
-  const lastName = primaryName?.familyName ?? "";
-  const shown = given(primaryName?.displayName);
-  const name = fullNameOf({ name: shown, firstName: firstName.trim(), lastName: lastName.trim() }) || shown || `${firstName} ${lastName}`.trim();
+  const firstName = given(primaryName?.givenName);
+  const lastName = given(primaryName?.familyName);
+  const shown = given(primaryName?.displayName) ?? [firstName, lastName].filter(Boolean).join(" ");
+  const names = cleanCardName({ name: shown, firstName, lastName });
 
   return {
-    name: name || "Unknown",
-    firstName: given(firstName),
-    lastName: given(lastName),
+    ...names,
+    name: names.name || "Unknown",
     email: given(primaryEmail?.value),
     phone: given(primaryPhone?.value),
     company: given(firstOrg?.name),

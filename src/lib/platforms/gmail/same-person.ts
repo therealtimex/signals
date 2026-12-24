@@ -142,15 +142,36 @@ function withoutPartner(left: string[], right: string[], rules = [...FULL_WORDS,
 
 const hasAll = (words: string[], wanted: string[]) => withoutPartner(words, wanted).right.length === 0;
 
-/** Not a name of a person: nothing, what Signals writes for nothing, or an email address. */
+/** What stands in the place of a name: what Signals writes for nothing, or an email address. */
+const isPlaceholder = (text: string) => text === "Unknown" || /^\S+@\S+$/.test(text);
+
+/** Not a name of a person: nothing, or what stands in its place. */
 export function isRealName(name: string | null | undefined): boolean {
   const text = (name ?? "").trim();
-  return /[\p{L}\p{N}]/u.test(text) && text !== "Unknown" && !/^\S+@\S+$/.test(text);
+  return /[\p{L}\p{N}]/u.test(text) && !isPlaceholder(text);
+}
+
+/** A first or last name. An address or "Unknown" in its place is a missing one. */
+export function nameField(value: string | null | undefined): string | undefined {
+  const text = value?.trim();
+  return text && !isPlaceholder(text) ? value! : undefined;
 }
 
 /** The full name of a card or a contact: the shown one, or its first and last name when it shows none, such as only its address. Empty when none of them is a name. */
 export const fullNameOf = ({ name, firstName, lastName }: PersonName): string =>
   isRealName(name) ? name! : [firstName, lastName].filter(isRealName).join(" ");
+
+/**
+ * The name of a card without what only stands in the place of a name. With an address as the first name, Google
+ * shows "home@example.com Hill", and that is only the last name.
+ */
+export function cleanCardName({ name, firstName, lastName }: PersonName): { name: string; firstName?: string; lastName?: string } {
+  const parts = { firstName: nameField(firstName), lastName: nameField(lastName) };
+  const notNames = new Set([firstName, lastName].flatMap((part) => (part?.trim() && !nameField(part) ? [part.trim()] : [])));
+  const words = (name ?? "").split(/\s+/).filter((word) => !notNames.has(word.replace(/,$/, "")));
+  const shown = notNames.size > 0 && words.length > 0 ? words.join(" ") : (name ?? "");
+  return { name: fullNameOf({ name: shown, ...parts }) || (name ?? ""), ...parts };
+}
 
 /** Whether a card has any name, shown or in its fields. */
 export function hasRealName(card: PersonName): boolean {
