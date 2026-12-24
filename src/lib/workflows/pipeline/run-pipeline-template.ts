@@ -577,7 +577,7 @@ export async function runPipelineTemplate(
     parsedInput.data.scheduleDrain === true &&
     !isSchedulerEnabled()
   ) {
-    const batch = takePipelineBatch(plan, input.next?.chain);
+    const batch = takePipelineBatch(plan, input.next?.chain, parsedInput.data.maxContacts);
     if (batch) ({ plan, chain } = batch);
     else if (input.next) {
       return { success: false, error: "No contact is left", errorCode: "not_found", httpStatus: 404 };

@@ -4,7 +4,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ActivateDialogPipelineBacklog } from "./activate-dialog";
+import { ActivateDialog, ActivateDialogPipelineBacklog } from "./activate-dialog";
 import { ArchivePipelineFollowUp } from "./archive-pipeline-follow-up";
 import { PipelineRunCard } from "./[id]/pipeline-run-card";
 import { parsePipelineRunContext } from "./[id]/pipeline-run-context";
@@ -38,9 +38,14 @@ afterEach(() => {
 
 describe("after an X archive import", () => {
   function stubServer(backlogTotal: number, hasXAccount = true) {
+    let due = backlogTotal;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") return json({ workflowRunId: "run-1" });
-      if (url.includes("/backlog")) return json({ backlogTotal, batchSize: 20, hasXAccount });
+      if (url.includes("/backlog")) {
+        const answer = json({ backlogTotal: due, batchSize: 20, hasXAccount });
+        due += 5; // More come due as soon as the page has counted.
+        return answer;
+      }
       return json({ data: [{ id: "tpl", name: "Contact profile pipeline" }] });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -61,7 +66,7 @@ describe("after an X archive import", () => {
 
     await click(button("Work through all 120"));
     expect(sent(fetchMock)).toEqual({
-      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: 50, scheduleDrain: true },
+      config: { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: 50, scheduleDrain: true, maxContacts: 120 },
     });
     expect(push).toHaveBeenCalledWith("/dashboard/workflows/run-1");
   });
@@ -112,6 +117,38 @@ describe("the gallery dialog", () => {
   it("offers it only when one batch is not enough", async () => {
     await render(dialog(20));
     expect(container.querySelector("#pipeline-whole-backlog")).toBeNull();
+  });
+
+  it.each([
+    ["sends the number at the switch when it is on", true, { batchSize: 20, scheduleDrain: true, maxContacts: 120 }],
+    ["sends no choice and no number when it is off", false, { batchSize: 20 }],
+  ])("%s", async (_case, isOn, config) => {
+    let due = 120;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return json({ workflowRunId: "run-1" }, 201);
+      const answer = json(url.includes("/backlog") ? { backlogTotal: due, batchSize: 20, hasXAccount: true } : {});
+      due += 5; // More come due as soon as the page has counted.
+      return answer;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await render(createElement(ActivateDialog, {
+      template: {
+        id: "tpl", name: "Contact profile pipeline", description: "", templateType: "enrichment",
+        systemPrompt: null, targetPersona: null,
+        config: JSON.stringify({ pipeline: {
+          version: 2, planner: "contact_profile", steps: [{ id: "persona", executor: "llm", handler: "generate_persona" }],
+        } }),
+      },
+      open: true, onClose: vi.fn(),
+    }));
+    expect(document.body.textContent).toContain("Go on until all 120 are done");
+
+    if (isOn) await click(document.body.querySelector("#pipeline-whole-backlog"));
+    await click([...document.body.querySelectorAll("button")].find((entry) => /^Run/.test(entry.textContent?.trim() ?? "")));
+
+    const [url, init] = fetchMock.mock.calls.find(([, options]) => options?.method === "POST")!;
+    expect(url).toBe("/api/workflows/templates/tpl/run");
+    expect(JSON.parse(String(init!.body)).config).toEqual(config);
   });
 });
 

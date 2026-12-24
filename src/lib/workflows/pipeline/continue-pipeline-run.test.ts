@@ -9,6 +9,7 @@ import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-drain";
+import { countProfilePipelineBacklog } from "@/lib/db/queries/profile-pipeline-backlog";
 import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { updateIdentity } from "@/lib/db/queries/identities";
 import { createTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
@@ -169,6 +170,39 @@ describe("one press with the scheduler off (#183)", () => {
     };
 
     await press();
+
+    expect(personas).toEqual(contacts);
+  });
+
+  it.each([
+    ["the offer after an import", FILTERS],
+    ["the switch in the gallery", undefined],
+  ])("takes no more contacts than the number a person read (%s)", async (_case, filters) => {
+    seedContacts(5);
+    const shown = countProfilePipelineBacklog(filters);
+    // They come due between the page and the press, the first two before all others in the queue.
+    seedContacts(2, { score: 0 });
+    seedContacts(3, { score: 30 });
+
+    await press({ filters, maxContacts: shown });
+
+    expect(shown).toBe(5);
+    expect(personas).toHaveLength(5);
+    expect(new Set(personas).size).toBe(5);
+    expect(runs().map((run) => run.config.selectedContactIds.length)).toEqual([2, 2, 1]);
+    expect(endings().at(-1)).toEqual({
+      outcome: "finished", remaining: 0, message: "All 5 contacts of this run had their turn.",
+    });
+    // The others wait for the next press.
+    await press({ filters, maxContacts: countProfilePipelineBacklog(filters) });
+    expect(personas).toHaveLength(10);
+    expect(new Set(personas).size).toBe(10);
+  });
+
+  it.each([0, -1, 2.5, "3", null])("takes all contacts, as before, when the number is %j", async (maxContacts) => {
+    const contacts = seedContacts(5);
+
+    expect(await press({ maxContacts })).toMatchObject({ success: true });
 
     expect(personas).toEqual(contacts);
   });

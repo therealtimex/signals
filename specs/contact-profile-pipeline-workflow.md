@@ -244,6 +244,7 @@ export type ProfilePipelineRunInput = {
   filters?: ProfilePipelineFilters;
   forcePersona?: boolean;     // §7; ignored on trigger:"scheduled" (§9)
   scheduleDrain?: boolean;    // go on with further batches, §9.2 and §9.4
+  maxContacts?: number;       // the number shown before the press, §9.4; ignored when it is no whole number above 0
 };
 
 export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): number;
@@ -460,7 +461,7 @@ The passive `maintenance:persona-refresh` sweeper still **never** first-generate
 
 At `backlogTotal === 0`: Run disabled, copy "All contacts are up to date". The pipeline card keeps the standard gallery chrome (`totalRuns`, `lastRunAt`, Duplicate) with a "Pipeline" badge replacing the est-cost line.
 
-When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, or only the first batch. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
+When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` and N as `maxContacts` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, with their number as `maxContacts`, or only the first batch. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
 
 ### 8.2 Post-run summary
 
@@ -518,7 +519,7 @@ Loops `runPipelineTemplate` until `complete`, errors, `cleared === 0`, or `maxBa
 
 Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.1 never runs there. A run goes on with the next batch itself **iff** its own request says `scheduleDrain: true`, its trigger is `template`, it names no contacts, and the scheduler is off. The template's own `scheduleDrain` is not enough, so callers that send no choice keep getting one batch. Such a run never queues the job.
 
-- The first batch notes the ids of the whole backlog in memory. Every batch takes from that list, so a contact is taken at most once, and contacts that arrive later wait for the next press. Contacts that were deleted, archived or merged in the meantime are skipped (`contact_gone`).
+- The first batch notes the ids of the whole backlog in memory, in the order of the queue and no more than `maxContacts`: more contacts may have come due since a person read the number, and those beyond it wait for the next press. A run of one batch ignores `maxContacts`. Every batch takes from that list, so a contact is taken at most once, and contacts that arrive later wait for the next press. Contacts that were deleted, archived or merged in the meantime are skipped (`contact_gone`).
 - Batch size, filters and `forcePersona` stay those of the first run. `maxEnrichmentScore` only chooses the contacts of the press: once chosen, a contact is taken and counted (`cleared`, contacts left, after a restart too) without that limit, because a found profile raises its score. Each batch is a run of its own, and there is no `await` between the end of one and the creation of the next, so no other start comes in between. A run for named contacts that is still at work does not keep the next batch from starting; a new press for the whole backlog is refused as before.
 - The chain ends when no contact is left, when a run was aborted or cleared nothing (the message then gives the last error of a step), when a person pressed Stop, when X refuses lookups in general (not connected, login, permission, credits, limit, challenge), or after two batches in a row in which no name was found because X did not answer or its public pages could not be read. Two batches in a row that wrote no persona because writing them failed end it too, with the last error. A refusal counts only on a contact whose X profile is still to be looked up: an expired login does not end a run over contacts without an X account.
 - A batch in which every contact failed in one step, but was cleared by another, does not end the chain. When a picture host answers 429, unavatar.io or Gravatar for example, no batch of this press asks it again: contacts that depend on it are skipped as `picture_host_limited` and wait 6 hours like one that was refused.

@@ -123,7 +123,13 @@ export function ArchivePipelineFollowUp({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           config: scope === "all"
-            ? { filters: ARCHIVE_FILTERS, batchSize: PROFILE_PIPELINE_MAX_BATCH, scheduleDrain: true }
+            ? {
+              filters: ARCHIVE_FILTERS,
+              batchSize: PROFILE_PIPELINE_MAX_BATCH,
+              scheduleDrain: true,
+              // The number on the button. More contacts may be due by now.
+              maxContacts: backlog.backlogTotal,
+            }
             // Said plainly, or the template's own setting would queue the rest where a scheduler runs.
             : { filters: ARCHIVE_FILTERS, scheduleDrain: false },
         }),

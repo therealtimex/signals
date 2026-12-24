@@ -44,12 +44,16 @@ const REFUSED_FOR_ALL = new Set([
   "x_anon_session_contaminated",
 ]);
 
-/** The next batch of a chain, or its first one, or null when the backlog is empty. */
+/**
+ * The next batch of a chain, or its first one, or null when the backlog is empty. The first one
+ * takes no more than `maxContacts` into the list: more may have come due since a person read the number.
+ */
 export function takePipelineBatch(
   plan: ProfilePipelineRunPlan,
   previous?: PipelineChain,
+  maxContacts?: number,
 ): { plan: ProfilePipelineRunPlan; chain: PipelineChain } | null {
-  const contactIds = previous?.contactIds ?? listProfilePipelineBacklog(plan.filters);
+  const contactIds = previous?.contactIds ?? listProfilePipelineBacklog(plan.filters).slice(0, maxContacts);
   const waiting = contactIds.slice(previous?.taken ?? 0);
   const selectedContactIds = keepProfilePipelineBacklog(waiting, withoutScoreLimit(plan.filters), plan.batchSize);
   const last = selectedContactIds.at(-1);

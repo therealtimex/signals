@@ -39,6 +39,8 @@ export type ProfilePipelineRunInput = {
   filters?: ProfilePipelineFilters;
   forcePersona?: boolean;
   scheduleDrain?: boolean;
+  /** The number a person read before the press. A run that goes on until all are done takes no more. */
+  maxContacts?: number;
 };
 
 export type ProfilePipelineRunPlan = {

@@ -963,7 +963,11 @@ function ActivateDialogContent({
         const backlogTotal = backlog?.backlogTotal ?? PROFILE_PIPELINE_MAX_BATCH;
         config.batchSize = clampPipelineBatchSize(pipelineBatchSize, backlogTotal);
         // Left out otherwise: then the template decides, as before.
-        if (isWholeBacklog && backlogTotal > pipelineBatchSize) config.scheduleDrain = true;
+        if (isWholeBacklog && backlogTotal > pipelineBatchSize) {
+          config.scheduleDrain = true;
+          // The number at the switch. More contacts may be due by now.
+          config.maxContacts = backlogTotal;
+        }
       } else if (isPatrol) {
         Object.assign(config, buildSocialPatrolRunConfig(patrol));
       } else if (isProfilePublish) {
