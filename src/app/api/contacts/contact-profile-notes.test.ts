@@ -119,6 +119,45 @@ describe("the note about where a profile value came from", () => {
     expect(JSON.stringify(removed)).not.toContain(KEY);
   });
 
+  it.each([
+    '{"id":12345678901234567890}',
+    '{"user":{"id":12345678901234567890,"ids":[12345678901234567891]},"id":12345678901234567890}',
+  ])("leaves every digit of a long number in the account's data: %s", async (data) => {
+    const contact = createContact({ name: "Test Person" });
+    const path = `/api/contacts/${contact.id}`;
+    const params = { params: Promise.resolve({ id: contact.id }) };
+    const publicData = async () => {
+      const identities = await (await getIdentities(request(`${path}/identities`), params)).json();
+      expect(identities).toHaveLength(1);
+      return identities[0].platformData;
+    };
+    // With an internal key that a caller sends: it is taken out, and the digits stay.
+    const response = await postIdentity(request(`${path}/identities`, "POST", {
+      platform: "x", platformUserId: "42", isPrimary: true, platformData: `{"${KEY}":{"bio":"x"},${data.slice(1)}`,
+    }), params);
+    expect(response.status).toBe(201);
+    const { id, platformData } = await response.json();
+    expect(platformData).toBe(data);
+
+    // The first edit adds the note, the others change it.
+    for (const edit of [{ bio: "Typed" }, { bio: "" }, { location: "Hue", website: "https://example.com" }]) {
+      const answers = [
+        await (await PATCH(request(path, "PATCH", edit), params)).json(),
+        await (await getContact(request(path), params)).json(),
+        await (await listContacts(request("/api/contacts"))).json(),
+        await invokeAgentTool("get_contact", { contactId: contact.id }),
+        await invokeAgentTool("query_contacts", { contactId: contact.id }),
+      ];
+      expect(JSON.stringify(answers)).not.toContain(KEY);
+      expect(await publicData()).toBe(data);
+      const stored = getIdentityById(id)!.platformData!;
+      expect(stored).toContain(KEY);
+      expect(stored.startsWith(data.slice(0, -1))).toBe(true);
+    }
+    await invokeAgentTool("upsert_contact_identity", { id, contactId: contact.id, bio: "Tool" });
+    expect(await publicData()).toBe(data);
+  });
+
   it("does not count as account data in the enrichment score", () => {
     // More than three keys earn points. The note must not be the fourth.
     const score = (data: Record<string, number> | number[]) => {

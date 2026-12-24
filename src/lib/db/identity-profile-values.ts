@@ -53,13 +53,50 @@ function readNotes(platformData: string | null | undefined): Notes {
 /** Either key as text, or a JSON escape that could spell it. Lists run this on every account. */
 const MAY_HOLD_NOTES = new RegExp(`${NOTES_KEY}|\\\\u`);
 
+/**
+ * The text of a JSON object without the internal keys. The rest stays as it is written: parsing it
+ * and writing it again would round every number that is too long for JavaScript.
+ */
+function cutInternalKeys(json: string): string {
+  const members: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let key: string | undefined;
+  for (let i = 0; i < json.length; i++) {
+    const char = json[i];
+    if (char === '"') {
+      const open = i;
+      while (json[++i] !== '"') if (json[i] === "\\") i++;
+      if (depth === 1) key ??= JSON.parse(json.slice(open, i + 1)) as string;
+    } else if (char === "{" || char === "[") {
+      if (++depth === 1) start = i + 1;
+    } else if (depth === 1 && (char === "," || char === "}")) {
+      if (key !== undefined && key !== NOTES_KEY && key !== TEXT_KEY) members.push(json.slice(start, i));
+      key = undefined;
+      start = i + 1;
+      if (char === "}") break;
+    } else if (char === "}" || char === "]") {
+      depth--;
+    }
+  }
+  return `{${members.join(",")}}`;
+}
+
+/** Stored text with the notes: at the end of a JSON object, else beside the data. */
+function withNotes(platformData: string | null | undefined, notes: Notes): string {
+  const data = parseObject(platformData);
+  if (!data) return JSON.stringify({ [TEXT_KEY]: platformData, [NOTES_KEY]: notes });
+  const added = `${JSON.stringify(NOTES_KEY)}:${JSON.stringify(notes)}}`;
+  if (!platformData || Object.keys(data).length === 0) return `{${added}`;
+  return `${platformData.slice(0, platformData.lastIndexOf("}"))},${added}`;
+}
+
 /** Data that a caller sends, without the internal keys. */
 function withoutInternalKeys<T extends string | null | undefined>(platformData: T): T | string {
   if (!platformData || !MAY_HOLD_NOTES.test(platformData)) return platformData;
   const data = parseObject(platformData);
   if (!data || !(NOTES_KEY in data || TEXT_KEY in data)) return platformData;
-  const { [NOTES_KEY]: _notes, [TEXT_KEY]: _text, ...rest } = data;
-  return JSON.stringify(rest);
+  return cutInternalKeys(platformData);
 }
 
 /**
@@ -146,8 +183,6 @@ export function resolveProfileValues<T extends Partial<NewContactIdentity>>(
   const target = data.platformData === undefined
     ? publicPlatformData(stored?.platformData)
     : withoutInternalKeys(data.platformData);
-  result.platformData = Object.keys(notes).length > 0
-    ? JSON.stringify({ ...(parseObject(target) ?? { [TEXT_KEY]: target }), [NOTES_KEY]: notes })
-    : target;
+  result.platformData = Object.keys(notes).length > 0 ? withNotes(target, notes) : target;
   return result as T;
 }

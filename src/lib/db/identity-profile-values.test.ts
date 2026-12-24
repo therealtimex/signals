@@ -141,6 +141,43 @@ describe("the note in platform_data", () => {
     expect(publicPlatformData(JSON.stringify({ a: 1, [TEXT_KEY]: "[9]" }))).toBe('{"a":1}');
   });
 
+  // Numbers that JavaScript would write differently, and text that looks like the end of a value.
+  const VALUES = ["12345678901234567890", "-0", "1.0", "1E400", "0.12345678901234567890", '"a,}]\\"{["', '"\\\\"',
+    '{"id":12345678901234567890,"signalsProfile":1}', '[[12345678901234567890],{"a":{}}]', "{}", "[]", "null", " true "];
+  const objects = [
+    "{}",
+    ...VALUES.map((value) => `{"id":${value}}`),
+    ...VALUES.map((value, index) => `{ "" : ${value},\n "a\\"b,}": ${VALUES[(index + 1) % VALUES.length]} , "id":${value} }`),
+    '{"id":12345678901234567890,"id":12345678901234567891}',
+  ];
+
+  it.each(objects)("leaves the text of the data as it was sent: %s", (text) => {
+    expect(publicPlatformData(text)).toBe(text);
+    let stored = row({ bio: "A" }, text);
+    const changes: Partial<ContactIdentity>[] = [{ bio: "B" }, { bio: "" }, { location: "Hue" }];
+    for (const change of changes) {
+      const { platformData, ...columns } = resolveProfileValues(stored, change);
+      stored = { ...stored, ...columns, platformData: platformData ?? stored.platformData };
+      expect(stored.platformData).toContain(KEY);
+      expect(publicPlatformData(stored.platformData)).toBe(text);
+    }
+    expect(JSON.parse(stored.platformData!)).toEqual({ ...JSON.parse(text), [KEY]: { bio: null, location: null } });
+    // New data over the note keeps its text too.
+    const { platformData } = resolveProfileValues(row({}, { old: 1, [KEY]: { bio: null } }), { platformData: text });
+    expect(publicPlatformData(platformData)).toBe(text);
+  });
+
+  it.each(objects)("cuts the internal keys out of what a caller sends, wherever they stand: %s", (text) => {
+    const inner = text.slice(1, -1);
+    const members = inner ? [inner] : [];
+    for (const key of [KEY, TEXT_KEY, "signals\\u0050rofile"]) {
+      const internal = `"${key}":{"bio":[1,"}"]}`;
+      for (const sent of [[internal, ...members], [...members, internal], [internal, ...members, internal]]) {
+        expect(resolveProfileValues(undefined, { platformData: `{${sent.join(",")}}` })).toEqual({ platformData: text });
+      }
+    }
+  });
+
   it("writes no data when nothing changed", () => {
     expect(resolveProfileValues(row({ bio: "A" }), { bio: "A" })).toEqual({ bio: "A" });
   });
