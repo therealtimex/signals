@@ -583,3 +583,154 @@ describe("Network Snowball seed", () => {
     expect(updatedConfig._seedVersion).toBe(42);
   });
 });
+
+describe("Refreshing built-in templates on an existing install", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    seedTemplates();
+  });
+
+  function storedConfig(name: string): Record<string, unknown> {
+    return JSON.parse(getSystemTemplateByName(name)!.config ?? "{}") as Record<string, unknown>;
+  }
+
+  /** Store `config` as a user's settings on an install of `seedVersion`, then refresh it. */
+  function refresh(name: string, config: Record<string, unknown>, seedVersion = 41): Record<string, unknown> {
+    db.update(workflowTemplates)
+      .set({ config: JSON.stringify({ ...config, _seedVersion: seedVersion }) })
+      .where(eq(workflowTemplates.id, getSystemTemplateByName(name)!.id))
+      .run();
+    expect(seedTemplates().updated).toBe(1);
+    const refreshed = storedConfig(name);
+    expect(refreshed._seedVersion).toBeGreaterThan(seedVersion);
+    return refreshed;
+  }
+
+  it("keeps a shortened list of nurture writing surfaces", () => {
+    const name = "Contact Relationship Nurture";
+    const config = storedConfig(name);
+    const composition = readWritingIntentComposition(config)!;
+    expect(composition.surfaces).toContain("x/direct_message");
+    const surfaces = ["linkedin/comment", "x/reply"].filter((surface) =>
+      (composition.surfaces as string[]).includes(surface),
+    );
+    expect(surfaces).toHaveLength(2);
+
+    const refreshed = refresh(name, {
+      ...config,
+      [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces },
+    });
+
+    expect(readWritingIntentComposition(refreshed)).toEqual({ ...composition, surfaces });
+  });
+
+  it("drops only the unusable entries of a nurture surface list", () => {
+    const name = "Contact Relationship Nurture";
+    const config = storedConfig(name);
+    const composition = readWritingIntentComposition(config)!;
+
+    const mixed = refresh(name, {
+      ...config,
+      [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces: ["x/reply", "x/retired", 7] },
+    });
+    expect(readWritingIntentComposition(mixed)?.surfaces).toEqual(["x/reply"]);
+
+    // Without a usable surface the template would run outside the writing contract.
+    for (const surfaces of [[], ["x/retired"], "x/reply"]) {
+      const repaired = refresh(name, {
+        ...config,
+        [WRITING_INTENT_CONFIG_KEY]: { ...composition, surfaces },
+      });
+      expect(readWritingIntentComposition(repaired)).toEqual(composition);
+    }
+  });
+
+  it("leaves nurture's approval setting alone once the install had the one-time change", () => {
+    const name = "Contact Relationship Nurture";
+    const config = { ...storedConfig(name), requireApproval: false };
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    expect(refresh(name, config, 29).requireApproval).toBe(true);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(refresh(name, config, 30).requireApproval).toBe(false);
+    expect(refresh(name, config, 41).requireApproval).toBe(false);
+    expect(info).toHaveBeenCalledTimes(1);
+    info.mockRestore();
+  });
+
+  it("keeps the settings of Platform-native writing", () => {
+    const writing = {
+      version: 1,
+      goal: "replies",
+      surfaces: [{ platform: "linkedin", surface: "linkedin/post" }],
+      sourceContentItemIds: ["content-1"],
+      sourceUrls: ["https://example.com/notes"],
+      instructions: "Plain words only.",
+      voiceProfileId: "voice-1",
+      voicePrecedence: "rules_first",
+      mode: "draft",
+      requireApproval: true,
+    };
+
+    expect(refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, { signalsWriting: writing, topics: ["keep"] }))
+      .toMatchObject({ signalsWriting: writing, topics: ["keep"] });
+    // A missing setting gets its default; approval can't be off in this template.
+    const { goal: _goal, ...withoutGoal } = writing;
+    expect(
+      refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, {
+        signalsWriting: { ...withoutGoal, requireApproval: false },
+      }).signalsWriting,
+    ).toEqual({ ...writing, goal: "awareness" });
+  });
+
+  it("replaces Platform-native writing settings the template can't run on", () => {
+    const seeded = storedConfig(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME).signalsWriting;
+    for (const signalsWriting of [undefined, "x/post", { mode: "unknown" }]) {
+      expect(refresh(PLATFORM_NATIVE_WRITING_TEMPLATE_NAME, { signalsWriting }).signalsWriting)
+        .toEqual(seeded);
+    }
+  });
+
+  it("keeps batch chaining off and a removed persona step out of the profile pipeline", () => {
+    const pipeline = storedConfig(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME).pipeline as {
+      steps: { id: string }[];
+    };
+    const limited = {
+      ...pipeline,
+      batchSize: 5,
+      scheduleDrain: false,
+      steps: pipeline.steps.filter((step) => step.id !== "persona"),
+    };
+
+    expect(refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: limited }).pipeline)
+      .toEqual(limited);
+    expect(refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: limited }, 31).pipeline)
+      .toEqual(limited);
+    // An empty step list can't run, and an install without the switch gets the default.
+    const { scheduleDrain: _off, ...withoutSwitch } = limited;
+    expect(
+      refresh(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, { pipeline: { ...withoutSwitch, steps: [] } })
+        .pipeline,
+    ).toEqual({ ...pipeline, batchSize: 5 });
+  });
+
+  it("keeps every other setting of every built-in template", () => {
+    const templates = db.select().from(workflowTemplates).where(eq(workflowTemplates.isSystem, 1)).all();
+    expect(templates.length).toBeGreaterThan(5);
+    for (const template of templates) {
+      const seeded = JSON.parse(template.config ?? "{}") as Record<string, unknown>;
+      const changed = Object.fromEntries(
+        Object.entries(seeded).map(([key, value]) => {
+          if (typeof value === "number") return [key, value + 1];
+          if (typeof value === "boolean" && key !== "requireApproval") return [key, !value];
+          if (typeof value === "string") return [key, `${value} changed`];
+          if (value === null) return [key, "set-by-user"];
+          return [key, value];
+        }),
+      );
+      const { _seedVersion: _before, ...expected } = changed;
+      const { _seedVersion: _after, ...refreshed } = refresh(template.name, changed);
+      expect(refreshed, template.name).toEqual(expected);
+    }
+  });
+});
