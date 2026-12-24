@@ -74,7 +74,7 @@ export function failInterruptedPipelineRuns(
     const config = JSON.parse(run.config!) as StoredConfig;
     const left = config.explicit ? 0 : countLeft(run, config.filters);
     const advice = left === 0 ? ""
-      : ` ${left === 1 ? "1 contact still needs" : `${left} contacts still need`} profile work. ${runAgainAdvice(left, config.filters)}`;
+      : ` ${left === 1 ? "1 contact still needs" : `${left} contacts still need`} profile work. ${runAgainAdvice(config.filters)}`;
     end(run.id, [...storedErrors(run.errors), `Signals was closed or restarted during this run.${advice}`]);
   }
 

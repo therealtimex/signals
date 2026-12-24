@@ -12,7 +12,7 @@ import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-d
 import { countProfilePipelineBacklog } from "@/lib/db/queries/profile-pipeline-backlog";
 import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { updateIdentity } from "@/lib/db/queries/identities";
-import { createTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
+import { createTemplate, getTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
 import { platformAccounts, scheduledJobs, workflowRuns, workflowSteps } from "@/lib/db/schema";
 import type { XAnonPageResult, XAnonResolveResult } from "@/lib/platforms/x/anon-browser-resolver";
 import { createXAnonWebSession, resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
@@ -35,10 +35,9 @@ import {
 
 type Outcome = Omit<PipelineContactOutcome, "contactId">;
 
-/** After a press for some of the contacts only: a run from the gallery takes all of them. */
-const TAKES_ALL = "A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.";
-const GO_ON_FROM_OFFER = `To go on, run this workflow again from the agent gallery, with "Go on until all are done" switched on. ${TAKES_ALL}`;
-const ONE_FROM_OFFER = `To go on, run this workflow again from the agent gallery. ${TAKES_ALL}`;
+/** After a press for some of the contacts only: a run from the gallery has the filters of the template. */
+const TAKES_MORE = "A run from there takes the contacts that are due under the workflow's own filters, not only those chosen for this run, and can write personas for them.";
+const GO_ON_FROM_OFFER = `To go on, run this workflow again from the agent gallery. If "Go on until all are done" is shown there, switch it on. ${TAKES_MORE}`;
 const FILTERS = { platform: "x", maxEnrichmentScore: 40 };
 let templateId = "";
 let nextXId = 9_000_000;
@@ -431,9 +430,30 @@ describe("what the page of a run says at its end (#183)", () => {
     await press();
 
     expect(endings().map((ending) => ending!.message)).toEqual([
-      "Stopped, because this batch finished no contact. The last error: bad answer. 2 contacts had their turn and still need profile work. 1 contact is left. " + ONE_FROM_OFFER,
-      "Stopped, because this batch finished no contact. 2 contacts had their turn and still need profile work. 1 contact is left. " + ONE_FROM_OFFER,
+      "Stopped, because this batch finished no contact. The last error: bad answer. 2 contacts had their turn and still need profile work. 1 contact is left. " + GO_ON_FROM_OFFER,
+      "Stopped, because this batch finished no contact. 2 contacts had their turn and still need profile work. 1 contact is left. " + GO_ON_FROM_OFFER,
     ]);
+  });
+
+  it("says how to go on when the template has a filter of its own and few contacts are left", async () => {
+    const config = JSON.parse(getTemplate(templateId)!.config!) as { pipeline: { filters: object } };
+    config.pipeline.filters = { ...config.pipeline.filters, platform: "x" };
+    updateTemplate(templateId, { config: JSON.stringify(config) });
+    const contacts = seedContacts(4);
+    const others = seedContacts(3, { platform: "linkedin" });
+    persona = (id) => id === contacts[1] ? "abort" : generated(id);
+    await press();
+    expect(endings()[0]!.message).toBe(
+      `Stopped because of an error: No model is set. 1 contact had its turn and still needs profile work. 2 contacts are left. ${GO_ON_FROM_OFFER}`,
+    );
+
+    // The run from the gallery: three contacts are due there, fewer than a batch, so no switch.
+    personas = [];
+    persona = generated;
+    await press({ batchSize: 20, filters: undefined, scheduleDrain: undefined });
+
+    expect(personas).toEqual(contacts.slice(1));
+    expect(personas).not.toContain(others[0]);
   });
 
   it("counts contacts whose score the run itself has raised above the limit", async () => {

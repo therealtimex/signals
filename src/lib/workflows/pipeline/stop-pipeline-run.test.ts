@@ -90,7 +90,7 @@ describe("Stop (#183)", () => {
       processedItems: 1, successItems: 1,
       result: { selected: 2, processed: 1, continuation: {
         outcome: "stopped", remaining: 4,
-        message: 'This run was stopped. It finished 1 of its 2 contacts. 4 contacts are left. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.',
+        message: 'This run was stopped. It finished 1 of its 2 contacts. 4 contacts are left. Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.',
       } },
     });
     // The rest is there for the next press.

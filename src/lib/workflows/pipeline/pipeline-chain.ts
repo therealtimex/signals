@@ -74,18 +74,18 @@ export function takePipelineBatch(
 }
 
 /**
- * How to take the contacts that are left. A run from the gallery has no filter, so after the offer
- * for an X archive it takes more contacts than those, and may write a persona for each (#183).
+ * How to take the contacts that are left. A run from the gallery has only the filters of the
+ * template, so after the offer for an X archive it can take more contacts than those (#183). The
+ * dialog has the switch only when more contacts are due than one batch takes. Also for one contact
+ * that is left: without the switch, others that are due can go before it.
  */
-export function runAgainAdvice(left: number, filters: ProfilePipelineFilters | undefined): string {
+export function runAgainAdvice(filters: ProfilePipelineFilters | undefined): string {
   if (filters?.platform || filters?.maxEnrichmentScore != null) {
-    return "To go on, run this workflow again from the agent gallery" +
-      (left === 1 ? "." : ', with "Go on until all are done" switched on.') +
-      " A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.";
+    return "To go on, run this workflow again from the agent gallery." +
+      ' If "Go on until all are done" is shown there, switch it on.' +
+      " A run from there takes the contacts that are due under the workflow's own filters, not only those chosen for this run, and can write personas for them.";
   }
-  return left === 1
-    ? "Run this workflow again to take it."
-    : 'Run this workflow again to go on, and switch on "Go on until all are done" to take them all.';
+  return 'Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.';
 }
 
 export type ContactsOfPress = {
@@ -117,7 +117,7 @@ export function stoppedBecause(reason: string, { remaining, stillOpen, filters }
   // Error texts often come without a full stop.
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
   const left = remaining === 0 ? ""
-    : ` ${remaining === 1 ? "1 contact is" : `${remaining} contacts are`} left. ${runAgainAdvice(remaining, filters)}`;
+    : ` ${remaining === 1 ? "1 contact is" : `${remaining} contacts are`} left. ${runAgainAdvice(filters)}`;
   return { outcome: "stopped", remaining, message: `${sentence}${describeStillOpen(stillOpen)}${left}` };
 }
 

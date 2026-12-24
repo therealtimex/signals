@@ -525,7 +525,7 @@ Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.
 - A batch in which every contact failed in one step, but was cleared by another, does not end the chain. When a picture host answers 429, no batch of this press asks it again. All hosts of unavatar.io count as one here, and so do all of Gravatar. Contacts that depend on it are skipped as `picture_host_limited` and wait 6 hours like one that was refused.
 - A next batch that breaks between the creation of its run and its work ends as `failed`, with the reason and the contacts left in `errors`, so it does not block the next start.
 - A message that RealTimeX does not take is recorded in `errors` and does not end the chain.
-- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread. After a run with a platform or score filter, such as the offer after an X archive import, the text also says that a run from the agent gallery takes every contact that is due.
+- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread. After a run with a platform or score filter, such as the offer after an X archive import, the text also says that a run from the agent gallery takes the contacts that are due under the template's own filters. It names the switch only as "if it is shown": the dialog has it only when more contacts are due than one batch takes.
 
 ---
 

@@ -69,7 +69,7 @@ describe("pipeline runs that a restart cut off (#183)", () => {
     expect(run.completedAt).toBeTypeOf("number");
     expect(JSON.parse(run.errors!)).toEqual([
       "thread is busy",
-      'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.',
+      'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on. If "Go on until all are done" is shown, switch it on.',
     ]);
     expect(await press()).toMatchObject({ success: true });
   });
@@ -90,8 +90,8 @@ describe("pipeline runs that a restart cut off (#183)", () => {
 
     expect(JSON.parse(getWorkflowRun(second)!.errors!).at(-1)).toBe(
       "Signals was closed or restarted during this run. 3 contacts still need profile work. " +
-      'To go on, run this workflow again from the agent gallery, with "Go on until all are done" switched on. ' +
-      "A run from there takes every contact that is due for profile work, with a persona for each, not only the contacts chosen for this run.",
+      'To go on, run this workflow again from the agent gallery. If "Go on until all are done" is shown there, switch it on. ' +
+      "A run from there takes the contacts that are due under the workflow's own filters, not only those chosen for this run, and can write personas for them.",
     );
   });
 
