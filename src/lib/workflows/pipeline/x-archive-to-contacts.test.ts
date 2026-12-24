@@ -31,6 +31,7 @@ import {
 import { db } from "@/lib/db/client";
 import { runProfilePipelineUntilCaughtUp } from "@/lib/db/profile-pipeline-drain";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createPlatformAccount, updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
@@ -72,6 +73,8 @@ const missing = new Set<string>();
 let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
 let refusePictures = false;
+/** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
+let pictureRequests: string[] = [];
 let threadMessages: string[] = [];
 let unexpected: string[] = [];
 
@@ -111,7 +114,10 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
   if (url.hostname === "pbs.twimg.com") {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
-  if (url.hostname === "unavatar.io" && refusePictures) return new Response(null, { status: 503 });
+  if (url.hostname === "unavatar.io" || url.hostname === "www.gravatar.com") {
+    pictureRequests.push(url.href);
+    return new Response(null, { status: refusePictures ? 503 : 404 });
+  }
   if (url.origin === RTX_ENV.RTX_API_BASE_URL) {
     if (url.pathname === "/sdk/llm/chat") {
       return json({ success: true, response: {
@@ -263,6 +269,7 @@ beforeEach(() => {
   lookups = [];
   refuse = undefined;
   refusePictures = false;
+  pictureRequests = [];
   threadMessages = [];
   unexpected = [];
 });
@@ -466,6 +473,8 @@ describe("from an X archive to contacts with names (#183)", () => {
       await run();
       expect(lookups).toHaveLength(round);
     }
+    // Only the sweeps, and never a run in between, have asked the refusing picture source again.
+    expect(pictureRequests).toHaveLength(8);
   });
 
   it("lets the others in the queue go first when X refused a large archive", async () => {
@@ -487,6 +496,38 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(plan.selectedContactIds).toHaveLength(20);
     // The picture sweep can do nothing for those that wait for X, so it leaves them out.
     expect(planAvatarCacheSweep()).toEqual({ contactIds: [other.id], backlogTotal: 1 });
+  }, 60_000);
+
+  it("asks the other picture services once in 30 days while a merged contact waits for X", async () => {
+    connectX();
+    const contacts = await importFollowers(["1001"]);
+    const contactId = contacts["1001"];
+    createIdentity({ contactId, platform: "linkedin", platformUserId: "ada-byron", isActive: 1 });
+    createContactChannel({ contactId, channelType: "email", value: "ada@example.com", isPrimary: true, source: "test" });
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+
+    await runPipeline();
+    const once = [...pictureRequests];
+    expect(once.map((href) => new URL(href).hostname)).toEqual(["unavatar.io", "unavatar.io", "www.gravatar.com"]);
+    ensureAvatarCacheSweepJob();
+
+    // Four days of runs, each time the contact is due. X is asked every time, the others are not.
+    for (let round = 2; round <= 16; round++) {
+      await passSecondsWithSweeps(AVATAR_THROTTLE_COOLDOWN_SECONDS + 60);
+      expect((await runPipeline()).pictures[contactId]).toMatchObject({ reason: "x_profile_pending" });
+      expect(lookups).toHaveLength(round);
+    }
+    expect(pictureRequests).toEqual(once);
+
+    // By hand, or after 30 days, they are asked again. Those days count from the last time they were asked.
+    await runPipeline({ contactIds: [contactId] });
+    expect(pictureRequests).toEqual([...once, ...once]);
+    passSeconds(29 * DAY);
+    await runPipeline();
+    expect(pictureRequests).toHaveLength(2 * once.length);
+    passSeconds(DAY + 60);
+    await runPipeline();
+    expect(pictureRequests).toHaveLength(3 * once.length);
   }, 60_000);
 
   it("looks the contacts up in a later run when X was down", async () => {

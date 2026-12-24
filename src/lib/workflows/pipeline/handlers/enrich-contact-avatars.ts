@@ -9,7 +9,10 @@ import {
   resolveContactPrimaryEmail,
 } from "@/lib/db/queries/contact-dto";
 import { updateIdentity } from "@/lib/db/queries/identities";
-import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
+import {
+  AVATAR_ENRICH_RETRY_SECONDS,
+  AVATAR_THROTTLE_COOLDOWN_SECONDS,
+} from "@/lib/db/queries/profile-pipeline-backlog";
 import type { ContactIdentity } from "@/lib/db/types";
 import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
 import { cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
@@ -342,6 +345,22 @@ function nextXProfileDueAt(contact: { metadata: string | null }, ctx: PipelineSt
   return readAvatarEnrich(contact.metadata).xProfileDueAt ?? nowUnix();
 }
 
+/**
+ * A contact that waits for X comes back every few hours, but unavatar.io and Gravatar were asked
+ * already: they rest for 30 days when there was no picture, and for six hours after a picture source
+ * refused. For contacts picked by hand they are asked again, as always.
+ */
+function areLookupServicesResting(
+  contact: { metadata: string | null },
+  ctx: PipelineStepContext,
+): boolean {
+  if (ctx.isExplicitSelection) return false;
+  const { exhaustedAt = 0, throttledAt = 0 } = readAvatarEnrich(contact.metadata);
+  const now = nowUnix();
+  return exhaustedAt >= now - AVATAR_ENRICH_RETRY_SECONDS ||
+    throttledAt >= now - AVATAR_THROTTLE_COOLDOWN_SECONDS;
+}
+
 async function enrichOneContact(
   contactId: string,
   ctx: PipelineStepContext,
@@ -366,9 +385,12 @@ async function enrichOneContact(
   const isXPending = identities.some((identity) => isAwaitingXProfile(identity, nowUnix()));
   const xProfileDueAt = isXPending ? nextXProfileDueAt(contact, ctx) : undefined;
 
+  const isResting = isXPending && areLookupServicesResting(contact, ctx);
+
+  const candidates = buildAvatarCandidates(contact.metadata, identities);
   const commit = await commitFirstWorkingCandidate(
     contactId,
-    buildAvatarCandidates(contact.metadata, identities),
+    isResting ? candidates.filter(({ source }) => source !== "identity_platform") : candidates,
     ctx.fetchImpl,
   );
   if (commit.status === "cached") {
@@ -394,6 +416,11 @@ async function enrichOneContact(
       reason: commit.message,
       detail: { source: "avatar_cache" },
     };
+  }
+
+  if (isResting) {
+    patchAvatarEnrichMetadata(contactId, { xProfileDueAt });
+    return { contactId, status: "skipped", reason: "x_profile_pending" };
   }
 
   const email = resolveContactPrimaryEmail(contactId);

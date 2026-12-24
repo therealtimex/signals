@@ -793,6 +793,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
           options: state.stepDecl.options,
           runScope,
           hasXProfileStepRun,
+          isExplicitSelection: input.plan.explicit,
           appendThreadMessage,
           recordContactOutcome: state.recordContactOutcome,
         });
