@@ -20,6 +20,21 @@ export const DEDUPE_TIER_PRESETS = [
 ] as const;
 
 /**
+ * An email address with more different names than this says nothing about who somebody is, as info@
+ * does. Names count and not contacts, so one name on thousands of contacts is still found.
+ */
+export const MAX_NAMES_AT_ADDRESS = 200;
+
+/** `1 group`, `1,204 groups`. */
+export const counted = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+
+/** Says which addresses a search didn't use, or nothing. The addresses themselves are never named. */
+export function describeLeftOut({ addresses, contacts }: { addresses: number; contacts: number }): string {
+  if (addresses === 0) return "";
+  return `${counted(addresses, "email address", "email addresses")} with more than ${MAX_NAMES_AT_ADDRESS} different names (${counted(contacts, "contact")}) not used as a sign of a duplicate.`;
+}
+
+/**
  * Whether a person or an agent has to decide about this group alone, so that it is never merged
  * together with others: its contacts share an email address, but can be two people.
  */

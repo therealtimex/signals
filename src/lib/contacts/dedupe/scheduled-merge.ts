@@ -1,4 +1,6 @@
-import { findDuplicateContacts, readGroupStates } from "./detect";
+import { searchDuplicates } from "./detect";
+import { readGroupStates } from "./group-state";
+import { inSlices } from "./in-slices";
 import { runDedupeMerge, type RunDedupeMergeResult } from "./run-merge";
 
 export const DEDUPE_MERGE_JOB_TYPE = "dedupe-merge";
@@ -6,6 +8,8 @@ export const DEDUPE_MERGE_JOB_TYPE = "dedupe-merge";
 /** Unattended sweeps stay small so a bad night cannot run away with the graph. */
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
+/** How many contacts are compared, the oldest first. */
+const OLDEST_CONTACTS = 5000;
 
 function readLimit(value: unknown): number {
   const numeric = typeof value === "number" ? value : Number(value);
@@ -26,14 +30,15 @@ function readLimit(value: unknown): number {
 export async function runScheduledDedupeMerge(
   payload: Record<string, unknown> = {}
 ): Promise<RunDedupeMergeResult | null> {
-  const candidates = findDuplicateContacts({
+  const { candidates } = await searchDuplicates({
     tiers: [1],
     minConfidence: 1,
     limit: readLimit(payload.limit),
+    oldest: OLDEST_CONTACTS,
   });
   if (candidates.length === 0) return null;
 
-  const states = readGroupStates(candidates.map(({ members }) => members.map(({ contactId }) => contactId)));
+  const states = await inSlices(readGroupStates(candidates.map(({ members }) => members.map(({ contactId }) => contactId))));
   return runDedupeMerge({
     startedBy: "schedule",
     templateId: typeof payload.templateId === "string" ? payload.templateId : undefined,

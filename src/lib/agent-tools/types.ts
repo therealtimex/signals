@@ -10,7 +10,11 @@ export type AgentToolCategory =
   | "graph"
   | "platforms";
 
-export type AgentToolContext = { signalsBaseUrl?: string };
+export type AgentToolContext = {
+  signalsBaseUrl?: string;
+  /** Aborted when the caller is gone, so that a long search can end. */
+  signal?: AbortSignal;
+};
 
 export type AgentToolDefinition<T extends z.ZodTypeAny = z.ZodTypeAny> = {
   name: string;

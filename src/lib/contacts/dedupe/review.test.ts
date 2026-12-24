@@ -33,13 +33,13 @@ describe("buildDedupeReview", () => {
     resetCoreTables();
   });
 
-  it("returns nothing when there are no duplicates", () => {
+  it("returns nothing when there are no duplicates", async () => {
     createContact({ name: "Ada Lovelace" });
     createContact({ name: "Grace Hopper" });
-    expect(buildDedupeReview()).toEqual([]);
+    expect((await buildDedupeReview()).groups).toEqual([]);
   });
 
-  it("hydrates each member with the facts a reviewer needs", () => {
+  it("hydrates each member with the facts a reviewer needs", async () => {
     const { primaryId } = seedSharedEmailPair();
     createIdentity({
       contactId: primaryId,
@@ -48,7 +48,7 @@ describe("buildDedupeReview", () => {
       platformHandle: "@sama",
     });
 
-    const [group] = buildDedupeReview({ tiers: [1] });
+    const [group] = (await buildDedupeReview({ tiers: [1] })).groups;
 
     expect(group.tier).toBe(1);
     expect(group.confidence).toBe(1);
@@ -58,20 +58,20 @@ describe("buildDedupeReview", () => {
     expect(primary.handles).toContain("x:sama");
   });
 
-  it("puts the suggested survivor first so the top row is always the keeper", () => {
+  it("puts the suggested survivor first so the top row is always the keeper", async () => {
     const { primaryId } = seedSharedEmailPair();
 
-    const [group] = buildDedupeReview({ tiers: [1] });
+    const [group] = (await buildDedupeReview({ tiers: [1] })).groups;
 
     expect(group.members[0].contactId).toBe(primaryId);
     expect(group.members[0].isPrimary).toBe(true);
     expect(group.members.slice(1).every((m) => !m.isPrimary)).toBe(true);
   });
 
-  it("reports missing facts as empty rather than inventing them", () => {
+  it("reports missing facts as empty rather than inventing them", async () => {
     const { secondaryId } = seedSharedEmailPair();
 
-    const [group] = buildDedupeReview({ tiers: [1] });
+    const [group] = (await buildDedupeReview({ tiers: [1] })).groups;
     const secondary = group.members.find((m) => m.contactId === secondaryId)!;
 
     expect(secondary.company).toBeNull();

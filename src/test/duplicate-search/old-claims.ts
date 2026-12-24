@@ -1,5 +1,5 @@
 import { isRealName, isSplitAtFirstSpace, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
-import { isClearlySame, isPartOf, readClearName, type ClearName } from "./clear-names";
+import { isClearlySame, isPartOf, readClearName, type ClearName } from "@/lib/contacts/dedupe/clear-names";
 
 /** Two contacts with the same account or handle, or with the same email address. */
 export interface SharedClaim {

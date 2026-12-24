@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -22,14 +22,16 @@ import {
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Check, Loader2, Search, Users } from "lucide-react";
 import {
+  counted,
   DEDUPE_TIER_PRESETS,
+  describeLeftOut,
   findOutdatedGroups,
   GROUP_CHANGED,
   needsOwnDecision,
   tiersFromPreset,
   type DedupeTierPreset,
 } from "@/lib/workflows/dedupe-template";
-import type { DedupeReviewGroup, DedupeReviewMember } from "@/lib/contacts/dedupe/review";
+import type { DedupeReview, DedupeReviewGroup, DedupeReviewMember } from "@/lib/contacts/dedupe/review";
 import type { MergeContactsResult } from "@/lib/contacts/dedupe/merge";
 import type { RunDedupeMergeResult } from "@/lib/contacts/dedupe/run-merge";
 
@@ -67,6 +69,14 @@ function describeMerge(result: MergeContactsResult): string {
   if (moved > 0) parts.push(`${moved} row${moved === 1 ? "" : "s"} re-pointed`);
   parts.push(`score ${result.enrichmentScore}`);
   return parts.join(" · ");
+}
+
+/** "13,811 contacts compared. 444 groups found, the first 50 are shown." */
+function describeSearch({ groups, found, searched }: DedupeReview): string {
+  const compared = `${counted(searched, "contact")} compared.`;
+  if (found === 0) return `${compared} No duplicate groups found.`;
+  const shown = found > groups.length ? `, the first ${groups.length} are shown` : "";
+  return `${compared} ${counted(found, "group")} found${shown}.`;
 }
 
 function MemberRow({ member }: { member: DedupeReviewMember }) {
@@ -109,7 +119,8 @@ export function DedupeReviewDialog({
   templateName,
 }: DedupeReviewDialogProps) {
   const [preset, setPreset] = useState<DedupeTierPreset>("1");
-  const [groups, setGroups] = useState<DedupeReviewGroup[] | null>(null);
+  const [review, setReview] = useState<DedupeReview | null>(null);
+  const groups = review?.groups ?? null;
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
@@ -117,7 +128,15 @@ export function DedupeReviewDialog({
   const [threadPath, setThreadPath] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
 
+  // The search ends when the dialog is closed, because nobody sees its result any more.
+  const search = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    return () => search.current?.abort();
+  }, [open]);
+
   const scan = useCallback(async () => {
+    const { signal } = (search.current = new AbortController());
     setScanning(true);
     setError(null);
     setOutcomes({});
@@ -126,13 +145,14 @@ export function DedupeReviewDialog({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tiers: tiersFromPreset(preset) }),
+        signal,
       });
       if (!res.ok) throw await readError(res, "Scan failed");
-      const data = (await res.json()) as { groups?: DedupeReviewGroup[] };
-      setGroups(data.groups ?? []);
+      setReview((await res.json()) as DedupeReview);
     } catch (err) {
+      if (signal.aborted) return;
       setError(err instanceof Error ? err.message : "Scan failed");
-      setGroups(null);
+      setReview(null);
     } finally {
       setScanning(false);
     }
@@ -271,20 +291,18 @@ export function DedupeReviewDialog({
             </div>
           )}
 
-          {groups !== null && (
+          {review !== null && groups !== null && (
             <>
               <Separator />
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>
-                  {groups.length === 0
-                    ? "No duplicate groups found."
-                    : `${groups.length} group${groups.length === 1 ? "" : "s"} found`}
+                  {describeSearch(review)} {describeLeftOut(review.leftOut)}
                 </span>
                 {mergeableTogether.length > 1 && (
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs"
+                    className="h-7 shrink-0 text-xs"
                     onClick={() => mergeGroups(mergeableTogether)}
                     disabled={busy}
                   >

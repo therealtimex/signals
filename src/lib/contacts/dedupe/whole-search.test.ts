@@ -1,0 +1,183 @@
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { db } from "@/lib/db/client";
+import { createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { contactChannels, contacts } from "@/lib/db/schema";
+import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
+import { resetCoreTables } from "@/test/db";
+import { findDuplicateContacts as oldSearch } from "@/test/duplicate-search/old-search";
+import { search, searchDuplicates, type DuplicateCandidate } from "./detect";
+import { mergeContacts, resolveSurvivingContactId } from "./merge";
+import { buildDedupeReview, review } from "./review";
+import { runDedupeMerge } from "./run-merge";
+
+const HOME = "home@example.com";
+type Person = { id: string; name: string; email?: string; createdAt?: number };
+
+/** Many contacts at once; one by one they would take a minute. */
+function add(people: Person[]): void {
+  db.transaction((tx) => {
+    for (let at = 0; at < people.length; at += 500) {
+      const page = people.slice(at, at + 500);
+      tx.insert(contacts).values(page.map(({ id, name, createdAt = 1000 }) => ({ id, name, createdAt }))).run();
+      const channels = page.filter(({ email }) => email).map(({ id, email }) => ({ id: `mail-${id}`, contactId: id, channelType: "email" as const, value: email!, valueNormalized: email!, source: "test" }));
+      if (channels.length > 0) tx.insert(contactChannels).values(channels).run();
+    }
+  });
+}
+/** So many people with names that don't fit each other. */
+const strangers = (count: number, email?: string, from = 0): Person[] =>
+  Array.from({ length: count }, (_, i) => {
+    const letters = [i + from, Math.floor((i + from) / 26), Math.floor((i + from) / 676)].map((n) => String.fromCharCode(97 + (n % 26))).join("");
+    return { id: `s${i + from}`, name: `Q${letters}q Z${letters}z`, email };
+  });
+const twins = (email = "ann@example.com", createdAt = 2000): Person[] => ["ann1", "ann2"].map((id) => ({ id, name: "Ann Lee", email, createdAt }));
+const membersOf = (groups: { members: { contactId: string }[] }[]) => groups.map(({ members }) => members.map(({ contactId }) => contactId).sort());
+
+beforeEach(resetCoreTables);
+
+describe("all contacts", () => {
+  it("are compared, not only the oldest 5,000", async () => {
+    add([...strangers(5200), ...twins()]);
+    const { candidates, found, searched, notSearched } = await searchDuplicates();
+    expect(membersOf(candidates)).toEqual([["ann1", "ann2"]]);
+    expect([found, searched, notSearched]).toEqual([1, 5202, 0]);
+  });
+
+  it("are counted, and so are the groups that aren't shown", async () => {
+    add(["a", "b", "c"].flatMap((id) => [1, 2].map((n) => ({ id: `${id}${n}`, name: "Ann Lee", email: `${id}@example.com` }))));
+    const { candidates, found, searched } = await searchDuplicates({ tiers: [1], limit: 2 });
+    expect([candidates.length, found, searched]).toEqual([2, 3, 6]);
+  });
+
+  it("other work runs in between, and the search ends when nobody wants it", async () => {
+    add(strangers(3000, HOME));
+    // Every step takes a whole slice by this clock, however fast the computer is.
+    let time = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (time += 20));
+    onTestFinished(() => clock.mockRestore());
+    const stop = new AbortController();
+    let turns = 0;
+    const tick = () => (++turns === 3 ? stop.abort() : void setImmediate(tick));
+    setImmediate(tick);
+    await expect(searchDuplicates({}, stop.signal)).rejects.toThrow("aborted");
+    expect(turns).toBe(3);
+  });
+});
+
+describe("only the oldest contacts", () => {
+  it("are compared, and the others are counted", async () => {
+    add([...strangers(5), ...twins()]);
+    const { candidates, searched, notSearched } = await searchDuplicates({ oldest: 5 });
+    expect([candidates, searched, notSearched]).toEqual([[], 5, 2]);
+  });
+
+  it("a newer contact with the same address still counts", async () => {
+    add([...twins(HOME), { id: "bob", name: "Bob Hill", email: HOME, createdAt: 3000 }, { id: "nameless", name: "Unknown", email: HOME, createdAt: 1000 }]);
+    const { candidates } = await searchDuplicates({ tiers: [1], oldest: 3 });
+    // The nameless one can be Bob too, who isn't in the search.
+    expect(candidates.map(({ confidence }) => confidence)).toEqual([1, 0.8]);
+    expect(membersOf(candidates)[0]).toEqual(["ann1", "ann2"]);
+  });
+});
+
+describe("an address with very many contacts", () => {
+  it.each([[200, 0], [201, 1]])("%i different names", async (names, leftOut) => {
+    add([...strangers(names, HOME), ...twins()]);
+    const result = await searchDuplicates({ tiers: [1] });
+    expect(result.leftOut).toEqual({ addresses: leftOut, contacts: leftOut * names });
+    if (leftOut) expect(result.found).toBe(1);
+    else expect(result.candidates).toEqual(oldSearch({ tiers: [1] }));
+    expect(membersOf(result.candidates)[0]).toEqual(["ann1", "ann2"]);
+  });
+
+  it("contacts without a name are one name", async () => {
+    add([...strangers(199, HOME), ...["", "Unknown", "x@example.com"].map((name, i) => ({ id: `n${i}`, name, email: HOME }))]);
+    expect((await searchDuplicates({ tiers: [1] })).leftOut.addresses).toBe(0);
+    add([{ id: "one more", name: "Bob Hill", email: HOME }]);
+    expect((await searchDuplicates({ tiers: [1] })).leftOut).toEqual({ addresses: 1, contacts: 203 });
+  });
+
+  it("names count that aren't in the search", async () => {
+    add([...twins(HOME, 1), ...strangers(150, HOME), ...strangers(100, HOME, 150).map((one) => ({ ...one, createdAt: 5000 }))]);
+    for (const part of [{ oldest: 152 }, { contactIds: ["ann1", "ann2"] }]) {
+      expect(await searchDuplicates({ tiers: [1], ...part })).toMatchObject({ found: 0, leftOut: { addresses: 1, contacts: 252 } });
+    }
+  });
+
+  it("one name on 3,000 contacts is one group", async () => {
+    add(Array.from({ length: 3000 }, (_, i) => ({ id: `a${i}`, name: "Ann Lee", email: HOME })));
+    const { candidates, leftOut } = await searchDuplicates({ tiers: [1] });
+    expect([candidates.length, candidates[0]!.members.length, candidates[0]!.confidence, leftOut.addresses]).toEqual([1, 3000, 1, 0]);
+  }, 30_000);
+
+  it("15,000 names: the search ends, and the contacts are still found by everything else", async () => {
+    add([...strangers(15_000, HOME), ...twins(), { id: "eve1", name: "Eve Dahl", email: HOME }, { id: "eve2", name: "Eva Dahl", email: HOME }]);
+    for (const [i, contactId] of ["eve1", "eve2"].entries()) createIdentity({ contactId, platform: "x", platformUserId: `${i}`, platformHandle: "evedahl" });
+    const { candidates, found, leftOut } = await searchDuplicates();
+    expect(leftOut).toEqual({ addresses: 1, contacts: 15_002 });
+    expect(found).toBe(2);
+    expect(membersOf(candidates).sort()).toEqual([["ann1", "ann2"], ["eve1", "eve2"]]);
+    expect(candidates.map(({ reason }) => reason).sort()).toEqual(["Shared normalized email address", "Shared platform handle on the same platform"]);
+  }, 60_000);
+});
+
+describe("a contact that changes during the search", () => {
+  const people = () => ["Ann Lee", "Ann Lee", "Bo Dahl", "Bo Dahl"].map((name, i) => createContact({ name, email: `p${i >> 1}@example.com` }).id);
+  const change = {
+    deleted: ([, gone]: string[]) => deleteContact(gone!),
+    merged: ([kept, gone]: string[]) => mergeContacts({ primaryContactId: kept!, secondaryContactIds: [gone!] }),
+  };
+
+  it.each([
+    ["deleted", "search"],
+    ["merged", "search"],
+    ["deleted", "review"],
+    ["merged", "review"],
+  ] as const)("is left out when it is %s in any pause of the %s", (what, where) => {
+    let pauses = Infinity;
+    for (let at = 0; at < pauses; at++) {
+      resetCoreTables();
+      const ids = people();
+      const work: Generator<void, { found: number; groups?: DuplicateCandidate[]; candidates?: DuplicateCandidate[] }, void> = where === "search" ? search({}) : review({});
+      let step = work.next();
+      let done = 0;
+      while (!step.done) {
+        if (done++ === at) change[what](ids);
+        step = work.next();
+      }
+      pauses = done;
+      expect([at, membersOf(step.value.groups ?? step.value.candidates!), step.value.found]).toEqual([at, [[ids[2]!, ids[3]!].sort()], 1]);
+    }
+    expect(pauses).toBeGreaterThan(8);
+  });
+
+  it("isn't merged as the one it was when it gets a name in any pause of the review", async () => {
+    let pauses = Infinity;
+    for (let at = 0; at < pauses; at++) {
+      resetCoreTables();
+      const [alice, nameless] = ["Alice Hill", "Unknown"].map((name) => createContact({ name, email: HOME }).id) as [string, string];
+      const work = review({});
+      let step = work.next();
+      let done = 0;
+      while (!step.done) {
+        if (done++ === at) updateContact(nameless, { name: "Bob Hill", firstName: "Bob", lastName: "Hill" });
+        step = work.next();
+      }
+      pauses = done;
+      const { groups } = step.value;
+      // Whoever is shown has the name of the comparison.
+      for (const { members, confidence } of groups) expect(members.some(({ name }) => name === "Bob Hill")).toBe(confidence < 1);
+      await runDedupeMerge({ groups: groups.filter((group) => !needsOwnDecision(group)) });
+      expect([at, resolveSurvivingContactId(alice), resolveSurvivingContactId(nameless)]).toEqual([at, alice, nameless]);
+    }
+    expect(pauses).toBeGreaterThan(8);
+  });
+});
+
+it("the panel shows a group with more contacts than SQLite takes values", async () => {
+  add([...Array.from({ length: 33_000 }, (_, i) => ({ id: `a${i}`, name: "Ann Lee", email: HOME })), ...twins()]);
+  const { groups, found } = await buildDedupeReview({ tiers: [1] });
+  expect([groups.map(({ members }) => members.length).sort(), found]).toEqual([[2, 33_000], 2]);
+  expect(groups.flatMap(({ members }) => members).filter(({ email }) => !email)).toEqual([]);
+}, 30_000);

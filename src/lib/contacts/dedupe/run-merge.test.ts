@@ -141,7 +141,7 @@ describe("a contact that can be somebody else since the search", () => {
   /** Searches, lets something happen, and merges what was found: this group alone, all, or as the schedule. */
   async function searchThenMerge(from: "one card" | "Merge all" | "schedule", happens: () => unknown, contactId: string) {
     if (from !== "schedule") {
-      const groups = buildDedupeReview({ tiers: [1] });
+      const { groups } = await buildDedupeReview({ tiers: [1] });
       await happens();
       return runDedupeMerge({ groups: from === "Merge all" ? groups : groups.filter(({ members }) => members.some((member) => member.contactId === contactId)) });
     }
@@ -222,7 +222,7 @@ describe("a contact that can be somebody else since the search", () => {
 
   it("the same request again is only reported, and merges nobody who came in the meantime", async () => {
     const { alice } = couple();
-    const groups = buildDedupeReview({ tiers: [1] });
+    const { groups } = await buildDedupeReview({ tiers: [1] });
     expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 2, failed: 0 });
     mergeContacts({ primaryContactId: alice, secondaryContactIds: [add("Zoe Adler")] });
     expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 0, alreadyMerged: 2, failed: 0 });

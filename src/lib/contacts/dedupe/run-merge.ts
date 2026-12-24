@@ -20,13 +20,15 @@ import {
   resolveTemplateThreadName,
 } from "@/lib/workflows/template-brief";
 import { GROUP_CHANGED } from "@/lib/workflows/dedupe-template";
-import { LIVE_FILTERS, readGroupStates } from "./detect";
+import { readGroupStates } from "./group-state";
+import { atOnce } from "./in-slices";
 import {
   MergeContactsError,
   mergeContacts,
   resolveSurvivingContactId,
   type MergeContactsResult,
 } from "./merge";
+import { LIVE_FILTERS } from "./scan-facts";
 
 export interface DedupeMergeGroupInput {
   primaryContactId: string;
@@ -145,7 +147,7 @@ function checkUnchanged(group: DedupeMergeGroupInput): void {
   if (!live) throw new GroupChanged("One of these contacts was merged, archived or deleted since the search. Scan again to decide.");
   // Only the one that is kept is left when the same merge is asked for again: nothing happens then.
   if (group.state === undefined || live.size === 1) return;
-  if (readGroupStates([contactsOf(group)])[0] !== group.state) {
+  if (atOnce(readGroupStates([contactsOf(group)]))[0] !== group.state) {
     throw new GroupChanged("The names of these contacts, or what they have in common, changed since the search. Scan again to decide.");
   }
 }

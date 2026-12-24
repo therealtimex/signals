@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { POST as scanRoute } from "@/app/api/contacts/dedupe/scan/route";
 import { POST as mergeRoute } from "@/app/api/contacts/dedupe/merge/route";
+import { POST as invokeRoute } from "@/app/api/agent-tools/invoke/route";
 import { db } from "@/lib/db/client";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
@@ -48,6 +49,38 @@ describe("dedupe review API", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].primaryContactId).toBe(primaryId);
     expect(groups[0].members[0].email).toBe("sam@openai.com");
+  });
+
+  it("says how many contacts were compared and how many groups there are", async () => {
+    seedSharedEmailPair();
+    for (const email of ["one@example.com", "two@example.com"]) for (const name of ["Ann Lee", "Ann Lee"]) createContact({ name, email });
+
+    const review = await (await scanRoute(post("http://localhost/api/contacts/dedupe/scan", { tiers: [1], limit: 2 }))).json();
+
+    expect(review).toMatchObject({ found: 3, searched: 6, leftOut: { addresses: 0, contacts: 0 } });
+    expect(review.groups).toHaveLength(2);
+  });
+
+  it("ends the search when the panel was closed", async () => {
+    seedSharedEmailPair();
+    const res = await scanRoute(new NextRequest("http://localhost/api/contacts/dedupe/scan", { method: "POST", body: "{}", signal: AbortSignal.abort() }));
+    expect((await res.json()).groups).toBeUndefined();
+  });
+
+  it("ends the agent tool's search when the request was cut off", async () => {
+    seedSharedEmailPair();
+    const stop = new AbortController();
+    const invoke = async (whenRead: () => void) => {
+      const request = new NextRequest("http://localhost/api/agent-tools/invoke", { method: "POST", headers: { host: "localhost" }, body: "{}", signal: stop.signal });
+      vi.spyOn(request, "json").mockImplementation(async () => {
+        whenRead();
+        return { tool: "find_duplicate_contacts" };
+      });
+      return (await invokeRoute(request)).json();
+    };
+    expect(await invoke(() => {})).toMatchObject({ success: true, result: { total: 1 } });
+    // The request was complete, and then the agent went away.
+    expect(await invoke(() => stop.abort())).toMatchObject({ success: false });
   });
 
   it("rejects an out-of-range confidence", async () => {

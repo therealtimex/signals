@@ -42,6 +42,7 @@ export async function POST(request: NextRequest) {
   try {
     const result = await invokeAgentTool(parsed.data.tool, parsed.data.input ?? {}, {
       signalsBaseUrl: resolveSignalsBaseUrlFromRequest(request),
+      signal: request.signal,
     });
     return NextResponse.json({
       success: true,
