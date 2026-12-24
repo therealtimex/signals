@@ -798,7 +798,7 @@ function placeBesideIndentedList(
 
 /** Whether an entry of the task stands in the file; in one with a mistake, as far as Signals can tell. */
 export function hasHeartbeatTask(content: string, name: string): boolean {
-  if (readHeartbeat(content)?.reading?.tasks.some((task) => task.name === name)) return true;
+  if (readHeartbeat(content)?.reading?.tasks.some((task) => task.name === name) || runsUnseen(content, name)) return true;
   const texts = splitKeepingEols(splitMark(content).text).map(lineText);
   return locateTaskSection(texts).items.some(
     (item) => taskItemName(texts.slice(item.start, item.end)) === name,
@@ -985,7 +985,29 @@ function readEditable(content: string, name: string): OriginalFile {
  */
 export function upsertHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
   const edit = (one: string) => ({ content: placeTask(one, readEditable(one, task.name), task) });
-  return withAdvice(content, task, edit).content;
+  const next = withAdvice(content, task, edit).content;
+  if (task.interval !== "disabled" || !runsUnseen(next, task.name)) return next;
+  throw new HeartbeatRefusal(
+    `Signals did not change HEARTBEAT.md, because RealTimeX's scheduler would still start the task "${task.name}" from an entry in another \`tasks:\` list, which Signals can't edit. Take that entry out of the file, then try again.`,
+  );
+}
+
+/**
+ * Whether the scheduler runs an entry of the task that the other reader doesn't find, in a second
+ * list. A pause that is written into the first list doesn't stop that one.
+ */
+function runsUnseen(content: string, name: string): boolean {
+  const file = readHeartbeat(content);
+  // Signals can't tell in a file with a mistake, or when it isn't clear where front matter ends.
+  if (!isKnown(file) || file.mistakes.length > 0 || findDoubtfulClose(content) !== null) return false;
+  const { tasks } = file.reading;
+  const seen = new Set(tasks.map((one) => one.line));
+  const isOn = tasks.some((one) => one.name === name && one.scheduled);
+  return (readNamed(content, file.reading) ?? []).some((one) => {
+    if (!isNamed(name)(one) || !isDue(one.task)) return false;
+    const place = placeOf(one.task);
+    return place ? !seen.has(place.line) : !isOn;
+  });
 }
 
 /**
@@ -1015,6 +1037,27 @@ export function retireHeartbeatShellTask(content: string, task: HeartbeatShellTa
  * below the blank lines that are there, and `closer` above the last of them.
  */
 type Place = "last" | "close" | "closer" | "first";
+
+/** Index after the last line above `barrier` that isn't blank. */
+function endAbove(texts: string[], barrier: number): number {
+  let end = barrier;
+  while (texts[end - 1].trim() === "") end -= 1;
+  return end;
+}
+
+/**
+ * Whether the line at `barrier` cuts the item in two: below it stands a field of a task at the item's
+ * own indentation, or a text goes on that is still open above. Other indented text there is the user's
+ * own, and the scout can stand between the item and the line.
+ */
+function goesOnBelow(texts: string[], { start, tail }: HeartbeatTaskItem, barrier: number): boolean {
+  const [, dash, first] = texts[start].match(/^(\s*-\s*)(.*)$/) ?? ["", "", ""];
+  const next = texts.slice(start + 1, barrier).find((line) => !isBlankOrComment(line));
+  const column = first === "" || first.startsWith("#") ? indentOf(next ?? "") : dash.length;
+  const below = texts.slice(barrier + 1, tail).filter((line) => !isBlankOrComment(line));
+  if (below.some((line) => indentOf(line) === column && isTaskField(line.trim().match(/^(["']?)([\w-]+)\1\s*:(?:\s|$)/)?.[2] ?? ""))) return true;
+  return below.length > 0 && indentOf(below[0]) > column && indentOf(texts[endAbove(texts, barrier) - 1]) > column;
+}
 
 /** The file with the task in it, or null when there is no such place. */
 function writeTask(
@@ -1109,7 +1152,7 @@ function writeTask(
   } else {
     // Such a line can also stand inside the last item; then go above that item.
     let at = header + 1;
-    if (last && place !== "first") at = last.tail > barrier ? last.start : last.tail;
+    if (last && place !== "first") at = last.tail <= barrier ? last.tail : goesOnBelow(texts, last, barrier) ? last.start : endAbove(texts, barrier);
     const isClose = place === "close" || place === "closer";
     if (isClose) {
       const tail = at;
