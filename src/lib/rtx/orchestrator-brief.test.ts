@@ -46,6 +46,7 @@ describe("orchestrator-brief", () => {
     expect(markdown).toContain("Discovered active founders. Deploy Social Patrol.");
     expect(markdown).toContain("TEARDOWN & RESOURCE RELEASE PROTOCOL");
     expect(markdown).toContain("dispatch_follow_on_workflow");
+    expect(markdown).toContain("\nbash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health\n");
     expect(markdown).toContain("schedules release of this orchestrator terminal session");
     expect(markdown).toContain("When RealTimeX runs on another computer than Signals, Signals stops no browser session.");
   });

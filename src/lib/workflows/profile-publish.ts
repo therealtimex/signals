@@ -16,6 +16,7 @@ import {
   normalizeTagList,
   type SliderBounds,
 } from "@/lib/workflows/template-field-utils";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 
 export const PROFILE_PUBLISH_TEMPLATE_NAME = "Profile Publishing & Repost";
 
@@ -199,7 +200,7 @@ export function buildProfilePublishBriefSection(input: {
     "Profile Publishing & Repost execution contract:",
     "B0. This run broadcasts to the acting profiles' own timelines. Do not patrol communities or cold-comment on strangers' posts — that is the \"Social Intent Patrol\" template's job.",
     `B1. Cross-post to every selected acting profile: ${targets}`,
-    "    Resolve each one first (list_platform_targets, or signals-pp-cli targets get <targetId>) so you know its platform and handle before drafting — the same idea ships in a different shape per network.",
+    `    Resolve each one first (list_platform_targets, or ${signalsCliCommand("targets show <targetId>")}) so you know its platform and handle before drafting — the same idea ships in a different shape per network.`,
     publish.instructions
       ? `B2. Operator instructions (this is the source material — do not invent a different topic):\n${indentBlock(publish.instructions)}`
       : "B2. No operator instructions were provided. Draft from the topics below plus recent Signals content for this profile, and show the plan before writing.",

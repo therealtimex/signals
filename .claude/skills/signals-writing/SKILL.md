@@ -30,13 +30,15 @@ approved content item and the user separately asks to publish.
 
 ## Start here
 
-1. Run `.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health`.
+In the commands below, `<signals-skill>` is the folder of the `realtimex-signals` skill, next to this skill's own folder.
+
+1. Run `bash <signals-skill>/scripts/run-signals-pp-cli.sh health`.
 2. Export the brief's `SIGNALS_BASE_URL` and create `workflow-runs/<runId>/writing/`.
 3. Read the brief's **Signals Writing execution contract**. Its config, redactions, targets, and
    capability rows are authoritative.
 4. Read `IDENTITY.md`, `SOUL.md`, `VOICE.md`, and `BRAND.md` from the workspace root as whole
    files, including managed and unmanaged prose. They are the canonical live identity and voice.
-5. Use files plus `run-signals-pp-cli.sh agent-tools invoke --agent --stdin < file` for payloads.
+5. Use files plus `bash <signals-skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent --stdin < file` for payloads.
 
 ## Personality gate
 

@@ -146,8 +146,8 @@ per group, and they post a summary into the agent's thread alongside its agent r
 Deduplication works best as two habits rather than one big cleanup:
 
 1. **Dedupe at the source.** Imports already resolve platform claims before inserting, so a
-   contact you have seen before is updated rather than duplicated. `signals-pp-cli import
-   contacts --file … --dedupe` does the same for CSV and JSON batches.
+   contact you have seen before is updated rather than duplicated. For a CSV or JSON file, ask your
+   terminal agent to import it with dedupe.
 2. **Sweep once in a while.** Schedule the agent and it runs as an unattended cleanup pass on
    your cron — **tier 1 only**, whatever the schedule asks for. A shared email or platform handle
    is the one signal strong enough to act on with nobody watching; tier 2 and 3 stay in the panel
@@ -159,7 +159,7 @@ Deduplication works best as two habits rather than one big cleanup:
 
 An event's page shows its details and link, the organizations that organized or sponsored it, and the people grouped by role, each linked to their page. A contact who attended or spoke at events has an **Events** card on the Details tab with their roles there.
 
-Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, import it with `signals-pp-cli import contacts --file guests.csv --dedupe --event <eventId> --event-role attended`. Run it once per role (the default role is `registered_for`).
+Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, give your agent the CSV file and say which event it is for and what the people did there: registered, attended, spoke or judged. Without a role they are linked as registered. One import takes one role, so use a file per role.
 
 ## Multi-Platform Golden Record
 

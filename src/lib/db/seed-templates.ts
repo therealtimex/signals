@@ -30,6 +30,7 @@ import {
   readSignalsWritingTemplateConfig,
 } from "@/lib/workflows/signals-writing";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 import { parseSurfaceId, type SurfaceId } from "@/lib/writing/surfaces";
 import {
   WRITING_INTENT_CONFIG_KEY,
@@ -40,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 42;
+export const SEED_VERSION = 43;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -576,7 +577,7 @@ lease, connect, patrol, approve, mine, write back, release. Follow it in order.
    d. Scrape the post author plus likers/repliers (extracting profile picture image avatar_url) and stage them into \`contacts.csv\`.
    e. Advance to the next candidate thread.
 4. Methodically continue this hunting chain until the \`maxComments\` shift target is fulfilled or candidate feeds are exhausted.
-5. Ingest staged contacts via \`signals-pp-cli import contacts --file ... --dedupe --workflow-run-id <runId> --template-id <templateId>\`, then release the lease.
+5. Ingest staged contacts via \`${signalsCliCommand("import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>")}\`, then release the lease.
 
 Do NOT ask questions about scope — the runtime config is the scope. Do pause for the approval
 checkpoint when it is enabled.
@@ -722,7 +723,7 @@ Follow the numbered "Network Snowball execution contract" below.
    - Anti-Hallucination: Never guess or synthesize vanity profile URLs (e.g. guessing https://linkedin.com/in/<name> from a person's name). Only attach a profile URL/handle if verified from the page links/DOM or search. If unverified, leave profile_url blank.
    - Bot Gate: Skip automated bots (*bot, *_agent, *digest), scraper clones, and news feeds — including as Hop 0 authors.
 5. For every LinkedIn candidate, use the server-attested identity gate in the execution contract before write-back. Extract avatarUrl only after identity attestation, from the platform DOM/CDN when available.
-6. Ingest contacts via signals-pp-cli import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>. Include the Hop 0 author in that CSV when they were ingested.
+6. Ingest contacts via \`${signalsCliCommand("import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>")}\`. Include the Hop 0 author in that CSV when they were ingested.
 7. Link Hop 1/Hop 2 people to the Hop 0 organization with link_contact_to_org (employment) or upsert_edge (investor_in, advisor_of, board_member). Do not write works_at through upsert_edge.
 8. In the notes column, clearly record the causal anchor (e.g. "role: Lead Investor in Acme Seed round" or "role: Founder of Acme (Hop 0 seed)").
 9. Report the mapped ecosystem cluster with links in this thread, including Hop 0 org id and author outcome.

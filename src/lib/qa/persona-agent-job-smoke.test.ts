@@ -57,15 +57,15 @@ describe("persona-agent-job-smoke-lib", () => {
     expect(prompt).toContain("jobId: job-1");
     expect(prompt).toContain(`promptVersion: ${PERSONA_PROMPT_VERSION}`);
     expect(prompt).toContain(`agentPromptVersion: ${PERSONA_AGENT_PROMPT_VERSION}`);
-    expect(PERSONA_AGENT_PROMPT_VERSION).toBe(2);
+    expect(PERSONA_AGENT_PROMPT_VERSION).toBe(3);
     expect(prompt).toContain(
-      "SIGNALS_BASE_URL=http://127.0.0.1:3000 signals-pp-cli agent-tools invoke --agent --stdin",
+      '`SIGNALS_BASE_URL="http://127.0.0.1:3000" bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent --stdin`',
     );
     expect(prompt).toContain(
       '\"tool\":\"complete_persona_job\",\"input\":{\"jobId\":\"job-1\"',
     );
     expect(prompt).toContain(
-      "Do not run `resolve-base-url.sh` or `invoke-tool.sh` while `signals-pp-cli` is available.",
+      "send the same JSON as a POST request to `http://127.0.0.1:3000/api/agent-tools/invoke`",
     );
     expect(prompt).toContain('"name": "Ada"');
   });

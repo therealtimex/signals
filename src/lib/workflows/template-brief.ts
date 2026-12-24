@@ -1,5 +1,6 @@
 import type { WorkflowTemplate } from "@/lib/db/types";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 import {
   buildSocialPatrolBriefSection,
   isSocialPatrolTemplateConfig,
@@ -336,16 +337,16 @@ export function buildAgentWorkflowBrief(input: {
     `export SIGNALS_BASE_URL="${input.signalsBaseUrl}"`,
     "",
     `# 2. Verify health and run the CLI that ships with this Local App (expect app=signals, status=ok, cliVersion):`,
-    `.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health`,
+    signalsCliCommand("health"),
     "```",
     "",
     "Execution requirements:",
     "1. Signals is already running — do not start or manage Local Apps via pp-cli.",
-    `2. Verify health before bulk write-back: .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health (or curl -s ${input.signalsBaseUrl}/api/health — expect app=signals, status=ok, cliVersion).`,
+    `2. Verify health before bulk write-back: ${signalsCliCommand("health")} (or curl -s ${input.signalsBaseUrl}/api/health — expect app=signals, status=ok, cliVersion).`,
     "3. BULK INGESTION REQUIREMENT: After staging workflow-runs/<runId>/contacts.csv (or contacts.json), commit CRM rows with:",
-    `   .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe --workflow-run-id ${input.workflowRunId} --template-id ${input.template.id}`,
+    `   ${signalsCliCommand(`import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe --workflow-run-id ${input.workflowRunId} --template-id ${input.template.id}`)}`,
     "4. Do NOT call create_contact in a loop for bulk mining — the CLI import performs deduplication, platform claim validation, and rate-limit buffering.",
-    "5. Prefer run-signals-pp-cli.sh (the CLI bundled with this Signals, else the health-pinned npm package) over bare signals-pp-cli on PATH or bash invoke-tool.sh wrappers.",
+    "5. Run the CLI only through that launcher. It picks the CLI bundled with this Signals, else the npm package that health names. Prefer it over the invoke-tool.sh wrapper.",
     "6. When you create contacts or orgs via agent-tools, pass `workflowRunId` and `templateId` from this brief so Signals can attribute them to this run.",
     `7. Discover tools: GET ${input.signalsBaseUrl}/api/agent-tools`,
     `8. For single-record edits, invoke tools (${tools}) via POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON { \"tool\": \"...\", \"input\": { ... } }.`,
