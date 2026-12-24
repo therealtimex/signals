@@ -36,8 +36,11 @@ import {
   WRITING_INTENT_CONSUMER_SURFACES,
 } from "@/lib/writing/writing-intent";
 
-/** Bump this when seed template prompts change to trigger updates on existing installs. */
-const SEED_VERSION = 42;
+/**
+ * Bump this when seed template prompts change to trigger updates on existing installs, and add the
+ * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
+ */
+export const SEED_VERSION = 42;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -63,7 +66,7 @@ interface TemplateSeed {
   platform?: "x" | "linkedin";
 }
 
-const SEED_TEMPLATES: TemplateSeed[] = [
+export const SEED_TEMPLATES: TemplateSeed[] = [
   {
     name: CONTACT_WEB_RESEARCH_TEMPLATE_NAME,
     description:

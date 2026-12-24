@@ -1,0 +1,49 @@
+/**
+ * Guard (#734): a changed built-in template reaches existing installs only when SEED_VERSION goes
+ * up. #703 changed three prompts without it, and those installs kept the old text for two releases.
+ */
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { SEED_TEMPLATES, SEED_VERSION } from "@/lib/db/seed-templates";
+
+/**
+ * One line per seed version, with the hash of the templates it brought. When this test fails because
+ * a template changed: raise SEED_VERSION and add a line. Never edit a line that is on main; the
+ * installs of that version already have those texts.
+ *
+ * A changed `pipeline.steps` also needs a higher `pipeline.version`: a refresh leaves the steps of a
+ * pipeline that has the seeded version alone.
+ */
+const SEED_HISTORY: readonly { version: number; sha256: string }[] = [
+  { version: 42, sha256: "52ebb8fd10d7da3748ba23748a4ac49fed2895df2e47fe3930dc1a79afab9cc2" },
+];
+
+function hashSeeds(seeds: readonly unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(seeds)).digest("hex");
+}
+
+describe("SEED_VERSION", () => {
+  it("goes up with every change of a built-in template", () => {
+    const current = SEED_HISTORY[SEED_HISTORY.length - 1]!;
+    expect(
+      { version: SEED_VERSION, sha256: hashSeeds(SEED_TEMPLATES) },
+      "A built-in template or SEED_VERSION changed alone. Raise SEED_VERSION and add a line to SEED_HISTORY.",
+    ).toEqual(current);
+  });
+
+  it("has a history that only grows, with a new hash for every version", () => {
+    for (let i = 1; i < SEED_HISTORY.length; i++) {
+      expect(SEED_HISTORY[i]!.version).toBeGreaterThan(SEED_HISTORY[i - 1]!.version);
+    }
+    expect(new Set(SEED_HISTORY.map((entry) => entry.sha256)).size).toBe(SEED_HISTORY.length);
+  });
+
+  it("sees a change in any prompt", () => {
+    const before = hashSeeds(SEED_TEMPLATES);
+    expect(SEED_TEMPLATES.length).toBeGreaterThan(5);
+    for (const [index, seed] of SEED_TEMPLATES.entries()) {
+      const changed = SEED_TEMPLATES.with(index, { ...seed, systemPrompt: `${seed.systemPrompt} ` });
+      expect(hashSeeds(changed), seed.name).not.toBe(before);
+    }
+  });
+});
