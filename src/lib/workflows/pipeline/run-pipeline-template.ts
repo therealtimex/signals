@@ -778,6 +778,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
 
   try {
     contactLoop: for (const contactId of input.plan.selectedContactIds) {
+      let hasXProfileStepRun = false;
       for (const state of stepStates) {
         const invocationStartedAtMs = Date.now();
         state.started = true;
@@ -791,9 +792,11 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
           env: input.env,
           options: state.stepDecl.options,
           runScope,
+          hasXProfileStepRun,
           appendThreadMessage,
           recordContactOutcome: state.recordContactOutcome,
         });
+        if (state.stepDecl.handler === "hydrate_x_profiles") hasXProfileStepRun = true;
         const invocationEndedAtMs = Date.now();
         state.durationMs += Math.max(invocationEndedAtMs - invocationStartedAtMs, 0);
         state.report.outcomes.push(...invocationReport.outcomes);

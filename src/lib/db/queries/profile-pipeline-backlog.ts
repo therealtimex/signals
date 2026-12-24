@@ -379,6 +379,28 @@ export function planProfilePipelineRun(input?: ProfilePipelineRunInput): Profile
 }
 
 /**
+ * The queue of a job that looks for pictures only. It does not ask X who somebody is, so contacts
+ * that only wait for X are not in it: it could do nothing for them (#183).
+ */
+export function planAvatarSourceRun(limit: number): { contactIds: string[]; backlogTotal: number } {
+  const whereClause = buildWhereClause(
+    { needsAvatar: true, needsPersona: false, personaStale: false },
+    nowUnix(),
+    undefined,
+    false,
+  );
+  const rows = db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(whereClause)
+    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .limit(limit)
+    .all();
+  const total = db.select({ value: count() }).from(contacts).where(whereClause).get();
+  return { contactIds: rows.map((row) => row.id), backlogTotal: total?.value ?? 0 };
+}
+
+/**
  * When the first contacts that only wait out a refusal are due again, earliest first (#739).
  *
  * Asks the backlog predicate itself what it will admit once every cooldown running now has ended,

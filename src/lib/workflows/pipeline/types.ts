@@ -62,6 +62,8 @@ export type PipelineStepContext = {
   env: EnvLike;
   options?: Record<string, unknown>;
   runScope?: PipelineRunScope;
+  /** The X profile step has already run for this contact in this run, whatever X said. */
+  hasXProfileStepRun?: boolean;
   appendThreadMessage: (markdown: string) => Promise<void>;
   /** Records a per-contact pipeline step immediately (for live runs and real timing). */
   recordContactOutcome?: (

@@ -23,7 +23,11 @@ vi.mock("@/lib/platforms/x/anon-browser-resolver", async (importOriginal) => ({
 
 import { POST as importArchive } from "@/app/api/platforms/x/import/route";
 import { encrypt } from "@/lib/auth/crypto";
-import { planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import {
+  AVATAR_CACHE_SWEEP_JOB_TYPE,
+  ensureAvatarCacheSweepJob,
+  planAvatarCacheSweep,
+} from "@/lib/db/avatar-cache-sweep";
 import { db } from "@/lib/db/client";
 import { runProfilePipelineUntilCaughtUp } from "@/lib/db/profile-pipeline-drain";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
@@ -35,12 +39,14 @@ import {
   planProfilePipelineRun,
   type ProfilePipelineRunInput,
 } from "@/lib/db/queries/profile-pipeline-backlog";
+import { getDueJobs, getScheduledJob } from "@/lib/db/queries/scheduled-jobs";
 import { getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
 import { contactIdentities, platformAccounts } from "@/lib/db/schema";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { createAnonHandleResolver } from "@/lib/platforms/x/anon-browser-resolver";
 import { resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
+import { executeScheduledJob } from "@/lib/scheduler/runner";
 import { executePipelineRun, runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import { getValidatedPipelineFromTemplate } from "@/lib/workflows/pipeline/validate-pipeline-config";
@@ -65,6 +71,7 @@ const missing = new Set<string>();
 /** The ids of every lookup X got, one list for each request. */
 let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
+let refusePictures = false;
 let threadMessages: string[] = [];
 let unexpected: string[] = [];
 
@@ -104,6 +111,7 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
   if (url.hostname === "pbs.twimg.com") {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
+  if (url.hostname === "unavatar.io" && refusePictures) return new Response(null, { status: 503 });
   if (url.origin === RTX_ENV.RTX_API_BASE_URL) {
     if (url.pathname === "/sdk/llm/chat") {
       return json({ success: true, response: {
@@ -215,6 +223,21 @@ function passSeconds(seconds: number): void {
   vi.setSystemTime(Date.now() + seconds * 1000);
 }
 
+/** What the scheduler does for `seconds`: every minute it runs the picture sweeps that are due. */
+async function passSecondsWithSweeps(seconds: number): Promise<number> {
+  const end = Date.now() + seconds * 1000;
+  let sweeps = 0;
+  while (Date.now() < end) {
+    vi.setSystemTime(Math.min(end, Date.now() + 60_000));
+    for (const job of getDueJobs().filter(({ jobType }) => jobType === AVATAR_CACHE_SWEEP_JOB_TYPE)) {
+      executeScheduledJob(job.id);
+      await vi.waitFor(() => expect(getScheduledJob(job.id)?.status).toBe("completed"));
+      sweeps++;
+    }
+  }
+  return sweeps;
+}
+
 function expectNamed(contactId: string, id: string): void {
   expect(getContactById(contactId)!.name).toBe(`Person ${id}`);
   expect(identityOf(id)).toMatchObject({ displayName: `Person ${id}`, platformHandle: `person${id}` });
@@ -239,6 +262,7 @@ beforeEach(() => {
   missing.clear();
   lookups = [];
   refuse = undefined;
+  refusePictures = false;
   threadMessages = [];
   unexpected = [];
 });
@@ -397,18 +421,51 @@ describe("from an X archive to contacts with names (#183)", () => {
     for (const [id, contactId] of Object.entries(contacts)) expectNamed(contactId, id);
   });
 
-  it("keeps such a contact for a later run also when the picture sweep comes first", async () => {
+  it("asks X in every later run while the scheduler keeps running the picture sweep", async () => {
     connectX();
     const contacts = await importFollowers(["1001"]);
     refuse = () => json({ title: "Too Many Requests" }, 429);
+    // The picture source of somebody else refuses, so the sweep has work every six hours.
+    const other = createContact({ name: "Ada Byron" });
+    createIdentity({ contactId: other.id, platform: "linkedin", platformUserId: "ada-byron", isActive: 1 });
+    refusePictures = true;
     await runPipeline();
+    ensureAvatarCacheSweepJob();
+
+    for (let round = 2; round <= 5; round++) {
+      // Somebody presses Run ten minutes after the six hours have ended, not in the same minute.
+      expect(await passSecondsWithSweeps(AVATAR_THROTTLE_COOLDOWN_SECONDS + 600)).toBeGreaterThan(0);
+      await runPipeline();
+      expect(lookups).toHaveLength(round);
+    }
 
     refuse = undefined;
-    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
-    expect(await runAvatarCacheSweep({ fetchImpl: network })).toMatchObject({ selected: 1, cached: 0 });
-    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    await passSecondsWithSweeps(AVATAR_THROTTLE_COOLDOWN_SECONDS + 600);
     await runPipeline();
     expectNamed(contacts["1001"], "1001");
+  });
+
+  it("does not let the picture sweep start or renew the wait for X", async () => {
+    connectX();
+    const contacts = await importFollowers(["1001"]);
+    const contactId = contacts["1001"];
+    // Its other picture source refuses too, so the sweep comes back to this contact every six hours.
+    createIdentity({ contactId, platform: "linkedin", platformUserId: "ada-byron", isActive: 1 });
+    refusePictures = true;
+    const run = () => runPipeline({ filters: { needsPersona: false } });
+
+    // The sweep comes before the first run. X has not been asked, so a run can ask at once.
+    ensureAvatarCacheSweepJob();
+    expect(await passSecondsWithSweeps(60)).toBe(1);
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await run();
+    expect(lookups).toHaveLength(1);
+
+    for (let round = 2; round <= 4; round++) {
+      expect(await passSecondsWithSweeps(AVATAR_THROTTLE_COOLDOWN_SECONDS + 600)).toBeGreaterThan(0);
+      await run();
+      expect(lookups).toHaveLength(round);
+    }
   });
 
   it("lets the others in the queue go first when X refused a large archive", async () => {
@@ -428,7 +485,8 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(plan).toMatchObject({ backlogTotal: 61, batchSize: 20 });
     expect(plan.selectedContactIds[0]).toBe(other.id);
     expect(plan.selectedContactIds).toHaveLength(20);
-    expect(planAvatarCacheSweep().contactIds[0]).toBe(other.id);
+    // The picture sweep can do nothing for those that wait for X, so it leaves them out.
+    expect(planAvatarCacheSweep()).toEqual({ contactIds: [other.id], backlogTotal: 1 });
   }, 60_000);
 
   it("looks the contacts up in a later run when X was down", async () => {

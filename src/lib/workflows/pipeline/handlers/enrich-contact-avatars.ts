@@ -333,6 +333,15 @@ async function probeGravatar(
   }
 }
 
+/**
+ * From when a pipeline run may ask X again who this contact is. Only a run that has just asked X
+ * starts the wait: the picture sweep never asks, and would keep the contact from every run (#183).
+ */
+function nextXProfileDueAt(contact: { metadata: string | null }, ctx: PipelineStepContext): number {
+  if (ctx.hasXProfileStepRun) return nowUnix() + AVATAR_THROTTLE_COOLDOWN_SECONDS;
+  return readAvatarEnrich(contact.metadata).xProfileDueAt ?? nowUnix();
+}
+
 async function enrichOneContact(
   contactId: string,
   ctx: PipelineStepContext,
@@ -351,6 +360,11 @@ async function enrichOneContact(
   if (identities.length === 0) {
     return { contactId, status: "skipped", reason: "no_identity" };
   }
+
+  // X has not said yet who this is: no verdict on the contact, whatever the picture sources say
+  // (#183). It gets a wait of its own for X, after which a run can ask again.
+  const isXPending = identities.some((identity) => isAwaitingXProfile(identity, nowUnix()));
+  const xProfileDueAt = isXPending ? nextXProfileDueAt(contact, ctx) : undefined;
 
   const commit = await commitFirstWorkingCandidate(
     contactId,
@@ -373,7 +387,7 @@ async function enrichOneContact(
   // at the *head* of it. The planner orders deterministically, so without a cooldown the same
   // throttled batch is re-selected forever and everything behind it starves.
   if (commit.status === "transient") {
-    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix() });
+    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
     return {
       contactId,
       status: "failed",
@@ -395,19 +409,8 @@ async function enrichOneContact(
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
   }
 
-  // The sources known today have no picture. If X has not said yet who this is, that is no verdict
-  // on the contact (#183): it gets a wait of its own for X, after which a run can ask again.
-  const now = nowUnix();
-  if (identities.some((identity) => isAwaitingXProfile(identity, now))) {
-    patchAvatarEnrichMetadata(contactId, {
-      exhaustedAt: now,
-      xProfileDueAt: now + AVATAR_THROTTLE_COOLDOWN_SECONDS,
-    });
-    return { contactId, status: "skipped", reason: "x_profile_pending" };
-  }
-
-  patchAvatarEnrichMetadata(contactId, { exhaustedAt: now, xProfileDueAt: undefined });
-  return { contactId, status: "skipped", reason: "no_source" };
+  patchAvatarEnrichMetadata(contactId, { exhaustedAt: nowUnix(), xProfileDueAt });
+  return { contactId, status: "skipped", reason: isXPending ? "x_profile_pending" : "no_source" };
 }
 
 /** Deterministic avatar enrichment for pipeline code steps (§6). */

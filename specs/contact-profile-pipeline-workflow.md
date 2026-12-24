@@ -368,7 +368,7 @@ The X client stores batch-lookup rate limits under the stable `/users` endpoint 
    - **404** → record `metadata.avatarEnrich.gravatarMissAt = now`, fall through.
    - Network error → outcome `failed` with the message; **no** `exhaustedAt` marker (transient failures must retry next run).
 6. **All sources exhausted** → skip `no_source`: set `metadata.avatarEnrich.exhaustedAt = now`. The §4.2 TTL (30 days) re-admits the contact later — a future platform sync may repopulate `avatar_url` at any time and clears the predicate anyway.
-   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). It then stands behind every contact with other work due (§4.4).
+   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). It then stands behind every contact with other work due (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none.
 
 After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contributes to `enrichmentScore` via `calculateEnrichmentScore`).
 
