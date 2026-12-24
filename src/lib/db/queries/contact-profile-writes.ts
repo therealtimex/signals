@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
 import type { ContactIdentity } from "@/lib/db/types";
@@ -121,7 +121,10 @@ export function takeAccountOffContact(account: ContactIdentity, source: string):
         const next = pickProfileFieldIdentity(contact.identities, field);
         (next && profileValueOrNull(next[column]) === null ? onAccount : withContact)[field] = value;
       }
-      const avatarUrl = usableAvatarUrl(account.avatarUrl);
+      // A contact's own picture is always a web address. An account can also show one without a scheme (`//host/…`),
+      // which gets one here, and an uploaded or embedded picture, which has no place on the contact and goes with it.
+      const shown = shownAvatarUrl(account.avatarUrl);
+      const avatarUrl = usableAvatarUrl(shown?.startsWith("//") ? `https:${shown}` : shown);
       if (avatarUrl) withContact.avatarUrl = avatarUrl;
 
       const root = Object.keys(withContact).length > 0 ? parseContactMetadata(contact.metadata, true) : undefined;

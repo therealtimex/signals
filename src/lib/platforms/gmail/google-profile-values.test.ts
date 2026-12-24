@@ -147,6 +147,12 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
       await bobLeaves(alice, { resolvedAvatarUrl: AVATAR });
     });
 
+    it("a picture that an older version stored without a scheme stays too", async () => {
+      const alice = await create({});
+      putOnAlice(alice, { avatarUrl: AVATAR.replace("https:", "") });
+      await bobLeaves(alice, { resolvedAvatarUrl: AVATAR });
+    });
+
     it("with another account, what was typed goes there and is edited and cleared like any other", async () => {
       const alice = await create({ ...CREATED });
       putOnAlice(alice);
