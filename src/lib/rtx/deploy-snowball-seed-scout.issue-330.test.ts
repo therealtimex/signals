@@ -46,7 +46,7 @@ async function workspace(heartbeat: string | null) {
     env,
     read: () => readFile(file, "utf8"),
     write: (next: string) => writeFile(file, next, "utf8"),
-    deploy: async (enabled = true) => {
+    deploy: async (enabled = true, success = true) => {
       const config = readSnowballSeedScoutConfig({
         ...buildSnowballSeedScoutTemplateConfig(),
         enabled,
@@ -55,7 +55,7 @@ async function workspace(heartbeat: string | null) {
         { templateId: "tpl-1", config: buildSnowballSeedScoutDeployConfig(config) },
         env,
       );
-      expect(result.success).toBe(true);
+      expect(result.success).toBe(success);
       return result;
     },
   };
@@ -634,6 +634,21 @@ describe("the follow-up on whole files (#330)", () => {
         else expect(next).toContain(ON);
       }
     }
+  });
+
+  it.each([
+    ["an anchor", "# H\n\n tasks:\n  - name: b\n    agent: claude\n    model: &a m\n    interval: 1h\n    prompt: p\n"],
+    ["a heading below", "\uFEFF  tasks: # all\n  - name: b\n    agent: claude\n    model: 2026-12-23\n    prompt: p\n\n## Notes\n"],
+    ["a switch above", " heartbeat:\n   enabled: true\n tasks:\n  - name: b\n    agent: claude\n    model: 1e3\n    prompt: p\n"],
+    ["four spaces and no other list", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        model: &a m\n        prompt: p\n"],
+    ["brackets", "text\n\n tasks: [{ name: b, agent: claude, model: &a m, prompt: p }]\n"],
+    ["a list at the start of a line too", " tasks:\n  - name: b\n    agent: claude\n    model: &a m\n    prompt: p\n\n## N\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n"],
+  ])("changes nothing when an indented block that can't be read holds the tasks: %s", async (_name, text) => {
+    const ws = await workspace(text);
+    expect(await ws.deploy(true, false)).toMatchObject({
+      error: expect.stringContaining("Signals did not change HEARTBEAT.md"),
+    });
+    expect(await ws.read()).toBe(text);
   });
 
   it("replaces the scout's own entry whole when its text goes on at the start of a line", async () => {

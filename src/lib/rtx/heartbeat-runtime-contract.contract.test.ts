@@ -410,7 +410,13 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
   it("says on exactly when RealTimeX reads on, and loses no task or line", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-switch-"));
     try {
-      const files = generateFiles();
+      const all = generateFiles();
+      // An indented block that can't be read may hold the user's tasks when no other list is there.
+      const isRefused = ({ label }: GeneratedFile) => /^example first \| .* \| no key \| /.test(label);
+      for (const { content } of all.filter(isRefused)) {
+        expect(() => deployHeartbeatShellTask(content, SCOUT, null)).toThrow("did not change HEARTBEAT.md");
+      }
+      const files = all.filter((file) => !isRefused(file));
       const edits = files.map(({ content }) =>
         deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh"),
       );
@@ -478,7 +484,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         if (lost.length > 0) fail(`lost ${JSON.stringify(lost)}`);
       });
 
-      expect(files.length).toBe(
+      expect(all.length).toBe(
         2 *
           [LAYOUTS, MAPPINGS, TASK_LISTS, ENDINGS].reduce((n, set) => n * Object.keys(set).length, 1),
       );
@@ -691,7 +697,60 @@ function generateTaskFiles(): Array<{ label: string; content: string }> {
   ]);
 }
 
+/** RealTimeX also reads a block that is indented as a whole, but only that one. */
+function generateIndentedFiles(): string[] {
+  const models = ["m", "&a m", "2026-12-23", "!!str m", "0x10", "1e3", "{{X}}"];
+  const texts = ["", "# H\n\n", "# H\n\n## Mission\n\nDo it.\n\n", "\uFEFF"];
+  const switches = ["", "heartbeat:\n  enabled: true\n", "heartbeat:\n  enabled: false\n"];
+  const ends = ["", "\n## Notes\n\nText.\n", "\n## N\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n"];
+  return models.flatMap((model) =>
+    ["", "- name: a2\n  agent: claude\n  prompt: p\n", OLD_SCOUT].flatMap((more) =>
+      switches.flatMap((mapping) =>
+        [" ", "  "].flatMap((pad) => {
+          const item = `- name: a\n  agent: claude\n  model: ${model}\n  prompt: p\n`;
+          const block = `${mapping}tasks:\n${item}${more}`.replace(/^(?=.)/gm, pad);
+          return texts.flatMap((text) =>
+            ends.flatMap((end) => {
+              const content = text + block + end;
+              return [content, content.replace(/\n/g, "\r\n")];
+            }),
+          );
+        }),
+      ),
+    ),
+  );
+}
+
 describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
+  it("stops no task in a block that is indented as a whole", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-indented-"));
+    try {
+      const files = generateIndentedFiles();
+      const edits = files.map((content) => {
+        try {
+          return deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh");
+        } catch {
+          return null;
+        }
+      });
+      const before = readWithRealtimeX(appRepo as string, dir, files);
+      const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit?.content ?? files[index]));
+      const failures = files.flatMap((content, index) => {
+        const others = before[index].full.filter((task) => JSON.parse(task).name !== SCOUT.name);
+        const isKept = others.length > 0 && others.every((task) => after[index].full.includes(task));
+        const says = edits[index]?.state ?? "refused";
+        const runs = after[index].status === "valid" && after[index].enabled === true && after[index].tasks.includes(SCOUT.name);
+        const isRight = says === "refused" || ["on", "switched_on"].includes(says) === runs;
+        return isKept && isRight ? [] : [`${says}, RealTimeX ${after[index].status}: ${JSON.stringify(content)}`];
+      });
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      expect(edits.filter((edit) => edit === null).length).toBeGreaterThan(0);
+      expect(files).toHaveLength(7 * 3 * 3 * 2 * 4 * 3 * 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("changes no other task, and says on only for a file RealTimeX accepts", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-tasks-"));
     try {

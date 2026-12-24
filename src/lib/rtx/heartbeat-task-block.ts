@@ -570,6 +570,24 @@ function isSafeEdit(
 }
 
 /**
+ * Whether RealTimeX takes its tasks from a block that is indented as a whole. It reads
+ * only one block, so a list at the start of a line is either not read or hides that one.
+ * Four spaces above such a list make an example, which may give way to it.
+ */
+function hasIndentedList(text: string): boolean {
+  const texts = splitKeepingEols(text).map(lineText);
+  const start = texts.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
+  if (start < 0 || frontMatterClose(texts) !== null) return false;
+  const indent = indentOf(texts[start]);
+  const isExample = /^ {4}/.test(texts[start]) && texts.some((line) => /^tasks\s*:/.test(line));
+  if (indent === 0 || isExample) return false;
+  const heading = texts.findIndex((line, index) => index > start && HEADING_PATTERN.test(line));
+  return texts
+    .slice(start, heading < 0 ? undefined : heading)
+    .some((line) => indentOf(line) === indent && /^\s*tasks\s*:/.test(line));
+}
+
+/**
  * Write the task into the file's `tasks:` list and leave every other line alone.
  * Throws, with a message for the user, instead of returning a file in which
  * another task is changed or no longer runs.
@@ -592,7 +610,9 @@ export function upsertHeartbeatShellTask(
   const places: Place[] = before
     ? ["last", "close", "closer", "first"]
     : ["below", "last", "first"];
-  for (const place of places) {
+  // A block that can be read is compared below. In this one the tasks can't be told.
+  const isHopeless = !before && hasIndentedList(text);
+  for (const place of isHopeless ? [] : places) {
     const next = writeTask(text, task, place);
     if (next !== null && isSafeEdit(before, readHeartbeatDocument(mark + next), task)) {
       return mark + next;
