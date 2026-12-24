@@ -868,6 +868,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
         });
         let invocationReport: PipelineStepReport;
         try {
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one contact at a time, so a Stop counts before the next one
           invocationReport = await invocation;
         } catch (error) {
           if (isProfilePipelineContact(contactId)) throw error;

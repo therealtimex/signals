@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PipelineRunNotes } from "@/app/dashboard/workflows/pipeline-run-notes";
+import { readRunAnswer } from "@/app/dashboard/workflows/read-run-answer";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 
 const CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME = "Contact profile pipeline";
@@ -126,7 +127,7 @@ export function ArchivePipelineFollowUp({
             : { filters: ARCHIVE_FILTERS, scheduleDrain: false },
         }),
       });
-      const body = (await response.json().catch(() => ({}))) as { error?: string; workflowRunId?: string };
+      const body = await readRunAnswer(response);
       if (!response.ok || !body.workflowRunId) {
         onError(body.error || "Could not start profile pipeline");
         return;

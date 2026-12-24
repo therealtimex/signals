@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { readRunAnswer } from "@/app/dashboard/workflows/read-run-answer";
 import type { PipelineRunContext } from "./pipeline-run-context";
 
 function StopRunButton({ runId, isStopRequested }: { runId: string; isStopRequested: boolean }) {
@@ -20,7 +21,7 @@ function StopRunButton({ runId, isStopRequested }: { runId: string; isStopReques
     setError(null);
     try {
       const response = await fetch(`/api/workflows/${runId}/stop`, { method: "POST" });
-      const body = (await response.json().catch(() => ({}))) as { error?: string; workflowRunId?: string };
+      const body = await readRunAnswer(response);
       if (!response.ok) throw new Error(body.error || `Could not stop the run (${response.status})`);
       // This batch had just ended, so the next one stops. Show that one.
       if (body.workflowRunId && body.workflowRunId !== runId) {
