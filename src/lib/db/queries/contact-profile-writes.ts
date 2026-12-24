@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
+import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { db } from "@/lib/db/client";
 import { contactIdentities } from "@/lib/db/schema";
+import type { ContactIdentity } from "@/lib/db/types";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import {
   getContactById,
@@ -9,11 +11,12 @@ import {
   type ContactUpdateInput,
 } from "@/lib/db/queries/contacts";
 import { resolveProfileValues } from "@/lib/db/identity-profile-values";
-import { getIdentityById } from "@/lib/db/queries/identities";
+import { getIdentityById, removeIdentityForContact } from "@/lib/db/queries/identities";
 import {
   CONTACT_PROFILE_COLUMNS,
   CONTACT_PROFILE_FIELDS,
   dropContactProfileMetadata,
+  parseContactMetadata,
   pickProfileFieldIdentity,
   profileValueOrNull,
   type ContactProfileField,
@@ -94,6 +97,44 @@ export function updateContactWithProfile(
       if (metadata !== undefined) updateContact(id, { metadata }, source);
       recalcEnrichment(id);
       return { contact: getContactById(id)!, notStored };
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Take an account off a contact because it is somebody else's (#766). What was typed or filled in on
+ * it was about this contact, so it stays here: on the account an edit would go to now, or with the
+ * contact, like a value given at creation, when there is no such account or one has its own value.
+ */
+export function takeAccountOffContact(account: ContactIdentity, source: string): void {
+  db.transaction(
+    () => {
+      const id = account.contactId;
+      if (!removeIdentityForContact(id, account.id)) return;
+      const contact = getContactById(id)!;
+      const onAccount: Partial<Record<ContactProfileField, string>> = {};
+      const withContact: Partial<Record<ContactProfileField | "avatarUrl", string>> = {};
+      for (const field of CONTACT_PROFILE_FIELDS) {
+        const column = CONTACT_PROFILE_COLUMNS[field];
+        const value = profileValueOrNull(account[column]);
+        if (value === null) continue;
+        const next = pickProfileFieldIdentity(contact.identities, field);
+        (next && profileValueOrNull(next[column]) === null ? onAccount : withContact)[field] = value;
+      }
+      // A contact's own picture is always a web address. An account can also show one without a scheme (`//host/…`),
+      // which gets one here, and an uploaded or embedded picture, which has no place on the contact and goes with it.
+      const shown = shownAvatarUrl(account.avatarUrl);
+      const avatarUrl = usableAvatarUrl(shown?.startsWith("//") ? `https:${shown}` : shown);
+      if (avatarUrl) withContact.avatarUrl = avatarUrl;
+
+      const root = Object.keys(withContact).length > 0 ? parseContactMetadata(contact.metadata, true) : undefined;
+      if (root) {
+        const contactProfile = { ...(root.contactProfile as object | undefined), ...withContact };
+        updateContact(id, { metadata: JSON.stringify({ ...root, contactProfile }) }, source);
+      }
+      if (Object.keys(onAccount).length > 0) updateContactWithProfile(id, onAccount, source);
+      recalcEnrichment(id);
     },
     { behavior: "immediate" },
   );

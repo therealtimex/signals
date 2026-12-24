@@ -9,13 +9,15 @@ export interface TakeoutContactRow {
   lastName: string;
   displayName: string;
   email: string | null;
+  /** Every email address of the card, to find its contact by. Only `email`, the first of them, is stored. */
+  emails?: string[];
   phone: string | null;
   company: string | null;
   title: string | null;
   location: string | null;
   notes: string | null;
   /**
-   * Only on a card with neither an email address nor an id of its own. It is a known contact's when
+   * Only on a card with neither an id of its own nor an address in the first place. It is a known contact's when
    * one of these names (see `takeoutNameKey`) and one of these phone numbers are equal. The contact
    * gets all of the numbers, because a later card of the same person can have only one of them.
    */
@@ -128,6 +130,11 @@ function phoneNumbers(values: string[]): Map<string, string> {
   return numbers;
 }
 
+/** Email addresses without blanks and repetitions. */
+function addresses(values: string[]): string[] {
+  return [...new Set(values.flatMap((value) => value.trim().toLowerCase() || []))];
+}
+
 /**
  * What a card is recognized by when it is imported again: its own id, else its email address, else
  * its content, which is the full name and the phone numbers, or everything on the card when it has
@@ -136,6 +143,7 @@ function phoneNumbers(values: string[]): Map<string, string> {
  */
 function recognition(card: {
   uid: string | null;
+  /** The address in the first place. One that only stands behind it is no id: earlier versions didn't read it. */
   email: string | null;
   displayName: string;
   nameParts: NameParts;
@@ -180,10 +188,16 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
     const fn = props.get("FN")?.[0] ?? "";
     const n = props.get("N")?.[0];
     const nameParts = parseStructuredName(n ?? "");
-    const email =
+    const firstEmail =
       props.get("EMAIL")?.find(Boolean)?.toLowerCase() ??
       props.get("ITEM1.EMAIL")?.find(Boolean)?.toLowerCase() ??
       null;
+    // An address with a label of its own is written as "item2.EMAIL", and that can be the only one.
+    const emails = addresses([
+      firstEmail ?? "",
+      ...[...props].flatMap(([key, values]) => (/^(ITEM\d+\.)?EMAIL$/.test(key) ? values : [])),
+    ]);
+    const email = emails[0] ?? null;
     // A number with a label of its own is written as "item1.TEL". The plain ones come first.
     const phones = phoneNumbers([
       ...(props.get("TEL") ?? []),
@@ -206,7 +220,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
     rows.push({
       ...recognition({
         uid,
-        email,
+        email: firstEmail,
         displayName,
         nameParts,
         phones,
@@ -216,6 +230,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
+      emails,
       phone: [...phones.values()][0] ?? null,
       company: company || null,
       title: title || null,
@@ -244,10 +259,12 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
   const headerFields = records[0]!;
   const colMap = new Map<string, number>();
   const phoneColumns: number[] = [];
+  const emailColumns: number[] = [];
   for (let i = 0; i < headerFields.length; i++) {
     const name = headerFields[i].trim().toLowerCase();
     colMap.set(name, i);
     if (/^phone( \d+ - value)?$/.test(name)) phoneColumns.push(i);
+    if (/^e-mail \d+ - value$/.test(name)) emailColumns.push(i);
   }
 
   const pick = (...names: string[]) => {
@@ -285,8 +302,10 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
       last: getFamily(fields),
       suffix: getSuffix(fields),
     };
-    const displayName = getName(fields) || fullNameOf(nameParts) || getEmail(fields);
-    const email = getEmail(fields).toLowerCase() || null;
+    const firstEmail = getEmail(fields).toLowerCase() || null;
+    const emails = addresses([firstEmail ?? "", ...emailColumns.map((idx) => fields[idx] ?? "")]);
+    const email = emails[0] ?? null;
+    const displayName = getName(fields) || fullNameOf(nameParts) || getEmail(fields) || email || "";
 
     if (!displayName && !email) continue;
     const phones = phoneNumbers(phoneColumns.map((idx) => fields[idx] ?? ""));
@@ -294,7 +313,7 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
     rows.push({
       ...recognition({
         uid: null,
-        email,
+        email: firstEmail,
         displayName,
         nameParts,
         phones,
@@ -307,6 +326,7 @@ export function parseTakeoutContactsCsv(text: string): TakeoutContactRow[] {
       lastName: nameParts.last,
       displayName: displayName || "Unknown",
       email,
+      emails,
       phone: [...phones.values()][0] ?? null,
       company: getOrg(fields) || null,
       title: getTitle(fields) || null,

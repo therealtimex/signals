@@ -52,6 +52,10 @@ export interface ImportSuccess {
   skipped: number;
   /** Rows that failed. Only the count: the error texts can hold a contact's data. */
   failed: number;
+  /** Google Contacts: names of the cards skipped because more than one contact fits them. */
+  unclear?: string[];
+  /** Google Contacts: added contacts with an email address that another contact already had. */
+  addedWithKnownAddress?: number;
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
@@ -185,6 +189,8 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         updated: data.result?.updated ?? 0,
         skipped: data.result?.skipped ?? 0,
         failed: data.result?.errors?.length ?? 0,
+        unclear: data.result?.unclear,
+        addedWithKnownAddress: data.result?.addedWithKnownAddress,
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,

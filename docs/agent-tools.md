@@ -467,7 +467,10 @@ was added. There's no agent-tool for removing aliases yet.
   A merged-away contact's stored avatar moves only when the contact kept shows no picture, from
   any source: an uploaded or cached avatar, a linked profile's picture, a supplied web avatar or a verified Gravatar.
   Otherwise it is dropped, so a merged-away contact's stored avatar never replaces the picture
-  the contact kept shows (its linked profiles move, and one of them can). A merged-away contact's
+  the contact kept shows (its linked profiles move, and one of them can). The headline, bio,
+  location, website and avatar URL that a merged-away contact was created with fill the fields in
+  which the contact kept shows nothing, also one that was cleared; they stay values from creation,
+  and the archived contact keeps its own copy. A merged-away contact's
   persona jobs stay with it, since `mergePersonas` moves the personas themselves: those that
   could still finish (`queued`, `running`, `timeout`, or `completing`: claimed by a callback that
   hasn't saved its persona yet) end as `superseded` with error code `contact_merged`, and

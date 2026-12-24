@@ -205,7 +205,7 @@ describe.each(WAYS)("$way: a value the Google card doesn't have changes nothing"
   it("values the card has still arrive", async () => {
     const contactId = filledContact(googleUserId);
     const card = {
-      given: "Augusta",
+      given: "Ada",
       family: "King",
       email: EMAIL,
       phone: "+1 202-555-0103",
@@ -214,8 +214,8 @@ describe.each(WAYS)("$way: a value the Google card doesn't have changes nothing"
     };
     expect(await bring(card)).toMatchObject({ added: 0, updated: 1, errors: [] });
     expect(details(contactId)).toMatchObject({
-      name: "Augusta King",
-      firstName: "Augusta",
+      name: "Ada King",
+      firstName: "Ada",
       lastName: "King",
       email: EMAIL,
       phone: "+1 202-555-0103",
@@ -251,9 +251,32 @@ describe.each([
 
   it("a name changed in Signals only", async () => {
     await bring({ display: "John Smith", given: "John", family: "Smith", email: EMAIL });
-    updateContact(listContacts({}).data[0]!.id, { name: "Johnny Smith" });
+    updateContact(listContacts({}).data[0]!.id, { name: "John Q. Smith" });
     await bring({ display: "John Smith", given: "John", family: "Smith", email: EMAIL });
-    expect(names()).toEqual(["Johnny Smith"]);
+    expect(names()).toEqual(["John Q. Smith"]);
+  });
+
+  // An email address alone doesn't say who it is. What the full name becomes when such a card does
+  // belong to the contact is tested in update-known-contact.test.ts.
+  it.each([
+    ["John Smith", "John", "Smith", { given: "Johnny" }, "Johnny"],
+    ["Johnny Smith Jr.", "John", "Smith", { given: "Jack" }, "Jack"],
+    ["Maria Anna Rossi", "Maria", "Rossi", { display: "Mia R.", given: "Mary", family: "Rossi" }, "Mia R."],
+    ["Jo Hill Jr.", "Jo", "Hill", { display: "Joan", given: "Joan", family: "Jo" }, "Joan"],
+    ["Li Wu Jr.", "Li", "Wu", { display: "Li Chen", given: "Li", family: "Chen" }, "Li Chen"],
+    ["Nguyễn Văn Đức", "Nguyễn", "Văn Đức", { display: "Dũng Nguyễn", given: "Dũng", family: "Nguyễn" }, "Dũng Nguyễn"],
+    ["伟 李", "伟", "李", { display: "王伟", given: "伟", family: "王" }, "王伟"],
+    // A card with only a last name fits only a contact that has it.
+    ["John Smith Jr.", "John", "Smith", { family: "King" }, "King"],
+    ["James James", "James", "James", { family: "King" }, "King"],
+    ["John", "John", null, { family: "Smith" }, "Smith"],
+  ] as const)("%s (%s, %s) is not the person on a card %j", async (name, firstName, lastName, card, added) => {
+    const { id } = createContact({ name, firstName, lastName, email: EMAIL });
+    const before = details(id);
+    expect(await bring({ ...card, email: EMAIL })).toMatchObject({ added: 1, updated: 0, errors: [] });
+    expect(await bring({ ...card, email: EMAIL })).toMatchObject({ added: 0, updated: 1, errors: [] });
+    expect(details(id)).toEqual(before);
+    expect(names().sort()).toEqual([name, added].sort());
   });
 
   it("a contact typed in Signals with the same full name", async () => {
@@ -265,20 +288,9 @@ describe.each([
 
   // A card with only a first or only a last name changes that part and keeps the rest.
   it.each([
-    ["John Smith Jr.", "John", "Smith", { given: "Johnny" }, "Johnny Smith Jr."],
-    ["John Smith Jr.", "John", "Smith", { family: "King" }, "John King Jr."],
-    ["Maria Anna Rossi", "Maria", "Rossi", { given: "Mary" }, "Mary Anna Rossi"],
-    ["John Smith", "John", "Smith", { given: "Johnny" }, "Johnny Smith"],
-    ["James James", "James", "James", { family: "King" }, "James King"],
     // The stored name already says it, in a longer form.
     ["John Smith Jr.", "John", "Smith Jr.", { family: "Smith" }, "John Smith Jr."],
     ["Mary Ann Lee", "Mary Ann", "Lee", { given: "Mary" }, "Mary Ann Lee"],
-    // The old part isn't a word of the full name.
-    ["Johnny Smith Jr.", "John", "Smith", { given: "Jack" }, "Johnny Smith Jr."],
-    ["王伟", "伟", "王", { given: "偉" }, "王伟"],
-    // The missing part is added to a name that was only the other one.
-    ["John", "John", null, { family: "Smith" }, "John Smith"],
-    ["Dr. Strange", null, null, { given: "Stephen" }, "Dr. Strange"],
   ] as const)("%s (%s, %s) and a card with only %j", async (name, firstName, lastName, card, expected) => {
     const { id } = createContact({ name, email: EMAIL });
     updateContact(id, { firstName, lastName });
@@ -299,18 +311,11 @@ describe.each([
     ["John Smith Jr.", null, { display: "Johnny", given: "John", family: "Smith" }, "John Smith Jr."],
     ["John Doe Jr.", "Doe", { display: "Johnny", given: "John", family: "Smith" }, "John Smith Jr."],
     ["John Doe Jr.", "Doe", { display: "John", given: "John", family: "Smith" }, "John Smith Jr."],
-    ["Maria Anna Rossi", "Rossi", { display: "Mia R.", given: "Mary", family: "Rossi" }, "Mary Anna Rossi"],
-    ["Maria Anna Rossi", "Rossi", { display: "Mia", given: "Mary", family: "Bianchi" }, "Mary Anna Bianchi"],
     ["Jon", null, { display: "Johnny", given: "John", family: "Smith" }, "John Smith"],
-    // One word never counts for both parts: "Lin" has the letters of "Li", but not Li's name.
-    ["Li Wu Jr.", "Wu", { display: "Lin", given: "Li", family: "Lin" }, "Li Lin Jr."],
-    ["Li Wu Jr.", "Wu", { display: "Chen", given: "Li", family: "Chen" }, "Li Chen Jr."],
+    // One word never counts for both parts.
     ["Ann Lee Sr.", "Lee", { display: "Anna", given: "Ann", family: "Anna" }, "Ann Anna Sr."],
-    ["Jo Hill Jr.", "Hill", { display: "Joan", given: "Joan", family: "Jo" }, "Joan Jo Jr."],
     ["An Vo Jr.", "Vo", { display: "Anna", given: "An", family: "Na" }, "An Na Jr."],
-    ["Đỗ Hà Jr.", "Hà", { display: "Đỗ", given: "Đỗ", family: "Đ" }, "Đỗ Đ Jr."],
     ["Li Wu Jr.", "Wu", { display: "Lin", given: "Wu", family: "Li" }, "Wu Li Jr."],
-    ["Li Wu Jr.", "Wu", { display: "Li", given: "Li", family: "Li" }, "Li Li Jr."],
     ["はな 山 様", "山", { display: "はなこ", given: "はな", family: "なこ" }, "はな なこ 様"],
     // The same name in other letters: accents written as two characters, or another case.
     ["Hạ Đỗ Jr.", "Đỗ", { display: "Hạ Đỗ".normalize("NFD"), given: "Hạ".normalize("NFD"), family: "Đỗ".normalize("NFD") }, "Hạ Đỗ Jr."],
@@ -326,17 +331,10 @@ describe.each([
     ["Nguyễn Văn Đức", null, { display: "Đức", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
     ["Nguyễn Văn Đức", null, { display: "Đức Nguyễn", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
     ["Nguyễn Văn Đức", null, { display: "Nguyễn Đức", given: "Đức", family: "Nguyễn" }, "Nguyễn Văn Đức"],
-    // A name that did change: the first word is replaced, because it is stored as the first name.
-    ["Nguyễn Văn Đức", null, { given: "Dũng" }, "Dũng Văn Đức"],
-    ["Nguyễn Văn Đức", null, { display: "Dũng Nguyễn", given: "Dũng", family: "Nguyễn" }, "Dũng Nguyễn"],
     ["王伟", null, { given: "伟" }, "王伟"],
     ["王小伟", null, { display: "王伟", given: "伟", family: "王" }, "王小伟"],
     ["王伟", null, { display: "小王", given: "伟", family: "王" }, "王伟"],
     ["김철수", null, { given: "철수" }, "김철수"],
-    // Each part in a word of its own, or both written together: the card's full name.
-    ["Li Wu Jr.", "Wu", { display: "Lin, Li", given: "Li", family: "Lin" }, "Lin, Li"],
-    ["伟 李", "李", { display: "王伟", given: "伟", family: "王" }, "王伟"],
-    ["伟 李", "李", { display: "王小伟", given: "伟", family: "王" }, "王小伟"],
   ] as const)("%s (last name %s) and a card %j", async (name, lastName, card, expected) => {
     createContact({ name, email: EMAIL, ...(lastName ? { firstName: name.split(" ")[0], lastName } : {}) });
     for (let round = 1; round <= 2; round++) {
@@ -345,9 +343,9 @@ describe.each([
     }
   });
 
-  it.each([[{ given: "Đức" }], [{ family: "Nguyễn" }]])("a name typed with the family name in front stays when the card has only %j first and both later", async (card) => {
+  it("a name typed with the family name in front stays when the card has only the first name first and both later", async () => {
     createContact({ name: "Nguyễn Văn Đức", email: EMAIL });
-    await bring({ ...card, email: EMAIL });
+    await bring({ given: "Đức", email: EMAIL });
     await bring({ display: "Đức Nguyễn", given: "Đức", family: "Nguyễn", email: EMAIL });
     expect(listContacts({}).data).toMatchObject([{ name: "Nguyễn Văn Đức", firstName: "Đức", lastName: "Nguyễn" }]);
   });
