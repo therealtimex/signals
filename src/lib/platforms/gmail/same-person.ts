@@ -32,6 +32,9 @@ export const VIETNAMESE_FAMILY_NAMES = new Set(
     "phung vuong luu quach trieu nghiem").split(" "),
 );
 
+/** "Dr." or "Mrs": in front of a name, and no part of it. */
+export const isTitle = (word: string) => HONORIFICS.has(word);
+
 /** "Jr." or "PhD": behind a name, and no part of it. */
 export const isAddition = (word: string) => GENERATIONS.has(word) || TITLES_BEHIND.has(word);
 
@@ -62,7 +65,7 @@ type Reading = { text: string; words: string[]; generation: string | null };
 function readName(name: string | null | undefined): Reading {
   let words = spokenWords(name);
   let generation: string | null = null;
-  if (words.length > 1 && HONORIFICS.has(words[0]!)) words = words.slice(1);
+  if (words.length > 1 && isTitle(words[0]!)) words = words.slice(1);
   while (words.length > 1 && isAddition(words.at(-1)!)) {
     const last = words.at(-1)!;
     if (GENERATIONS.has(last)) generation = last.replace("junior", "jr").replace("senior", "sr");

@@ -1,4 +1,4 @@
-import { isAddition, isSameWord } from "@/lib/platforms/gmail/same-person";
+import { isAddition, isSameWord, isTitle } from "@/lib/platforms/gmail/same-person";
 import { hasWords, isWrittenTogether, nameWords } from "@/lib/platforms/gmail/takeout-parse";
 
 type Part = "firstName" | "lastName";
@@ -216,23 +216,46 @@ function readGuess({ name, firstName, lastName }: StoredName): Guess | undefined
   return undefined;
 }
 
+/**
+ * Whether these words stand at the beginning or the end of a full name, not counting a title and a
+ * suffix, or next to its comma, as in "Nguyễn, Kim B.". Only there a card's first or last name alone
+ * says which part it is: the "Ann" of Mary Ann Lee can belong to the first name or be the middle name.
+ */
+function isAtAnEnd(part: string, name: string): boolean {
+  const words = characterWords(name);
+  const start = words.length > 1 && isTitle(words[0]!) ? 1 : 0;
+  const comma = name.includes(",") ? characterWords(name.slice(0, name.indexOf(","))).length : 0;
+  const end = words.findLastIndex((word) => !isAddition(word)) + 1;
+  return placesOf(characterWords(part), words).some(({ from, to }) => [0, start, comma].includes(from) || [comma, end].includes(to));
+}
+
 /** The words of the full name that are its first and its last name, as far as something shows it. */
 function shownParts(name: string, guess: Guess, card: CardName, seen: CardName | undefined): Partial<Record<Part, string>> {
   const written = writtenWords(name);
   const words = written.map((word) => word.key);
   const textAt = ({ from, to }: Place) => name.slice(written[from]!.start, written[to - 1]!.end);
-  const placeOf = (part: Part): Place | undefined => {
+  const placeBefore = (part: Part): Place | undefined => {
     for (const value of [guess.certain[part], seen?.[part]]) {
       const places = placesOf(partWords(value ?? null), words);
       if (places.length > 0) return part === "firstName" ? places[0] : places.at(-1);
     }
-    // "Jon" shows that "John" is the first name.
+    return undefined;
+  };
+  // "Jon" shows that "John" is the first name.
+  const placeOnCard = (part: Part): Place | undefined => {
     const wanted = partWords(card[part] ?? null);
     const from = words.findIndex((_, at) => wanted.length > 0 && wanted.every((word, i) => words[at + i] && isSameWord(word, words[at + i]!)));
     return from < 0 ? undefined : { from, to: from + wanted.length };
   };
 
-  const places = { firstName: placeOf("firstName"), lastName: placeOf("lastName") };
+  const before = { firstName: placeBefore("firstName"), lastName: placeBefore("lastName") };
+  const onCard = { firstName: placeOnCard("firstName"), lastName: placeOnCard("lastName") };
+  const placeOf = (part: Part, other: Part): Place | undefined => {
+    const place = onCard[part];
+    if (before[part] || !place) return before[part];
+    return before[other] || onCard[other] || isAtAnEnd(textAt(place), name) ? place : undefined;
+  };
+  const places = { firstName: placeOf("firstName", "lastName"), lastName: placeOf("lastName", "firstName") };
   if (places.firstName && places.lastName && !apart(places.firstName, places.lastName)) return {};
   // With only one other word in the name, that one is the other part.
   if (words.length === 2 && !words.some(isAddition)) {
@@ -274,8 +297,9 @@ export function nameChange(
 
   const parts = shownParts(known.name, guess, card, seen);
   const stored = { name: known.name, firstName: parts.firstName ?? null, lastName: parts.lastName ?? null };
-  const words = characterWords(known.name);
-  const arrives = (part: Part) => !!card[part] && (!!parts[part] || hasWords(words, characterWords(card[part])));
+  const hasBoth = !!firstName && !!lastName && hasWords(characterWords(known.name), characterWords(`${firstName} ${lastName}`));
+  const isSaid = (part: Part) => !!card[part] && (hasBoth || isAtAnEnd(card[part], known.name));
+  const arrives = (part: Part) => !!card[part] && (!!parts[part] || isSaid(part));
   const arriving: CardName = {
     firstName: arrives("firstName") ? firstName : undefined,
     lastName: arrives("lastName") ? lastName : undefined,
@@ -283,16 +307,18 @@ export function nameChange(
   if (!arriving.firstName && !arriving.lastName) return {};
 
   const name = withChangedParts(stored, arriving);
-  // The part that isn't on the card: known by now, or the guess for the new name.
   const at = name.search(/\s/);
   const isNew = name !== known.name;
-  const other = {
-    firstName: parts.firstName ?? (isNew ? name.slice(0, at) : undefined),
-    lastName: parts.lastName ?? (isNew ? name.slice(at).trim() : undefined),
+  const guessed = { firstName: isNew ? name.slice(0, at) : undefined, lastName: isNew ? name.slice(at).trim() : undefined };
+  // The part that isn't on the card is known by now, or the guess for the new name. So is a word in the middle,
+  // which an older card called the first or the last name: it can be corrected, but it isn't a part by itself.
+  const partAfter = (part: Part, other: Part) => {
+    const isInside = !guess.certain[part] && !parts[other] && !isSaid(part) && !!parts[part] && !isAtAnEnd(parts[part], known.name);
+    return isInside ? guessed[part] : arriving[part] ?? parts[part] ?? guessed[part];
   };
   const changed = changedParts(known, {
-    firstName: arriving.firstName ?? other.firstName,
-    lastName: arriving.lastName ?? other.lastName,
+    firstName: partAfter("firstName", "lastName"),
+    lastName: partAfter("lastName", "firstName"),
   });
   return changed.firstName || changed.lastName || isNew ? { ...changed, name } : {};
 }

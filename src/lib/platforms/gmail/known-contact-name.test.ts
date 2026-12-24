@@ -124,3 +124,48 @@ it.each([
   expect(after(guessed(name), card, undefined, false)).toEqual({ name, firstName, lastName });
   expect(after(guessed(name), card, undefined, true)).toEqual({ name: card.name, firstName, lastName });
 });
+
+describe("one word of a longer name that Signals had split, on a card with only a first or only a last name", () => {
+  const NAMES = ["Mary Ann Lee", "Dr. Mary Ann Lee Jr.", "Ana María López Cruz", "Nguyễn Văn Đức", "Lê Thị Hồng Hà", "Hill Bob Kim"];
+  /** The words that are neither a title nor a suffix. */
+  const wordsIn = (name: string) => name.split(" ").filter((word) => !word.endsWith("."));
+
+  it.each(["firstName", "lastName"] as const)("in the middle it doesn't say that it is the %s, however often the card comes", (part) => {
+    for (const name of NAMES) for (const word of wordsIn(name).slice(1, -1)) {
+      const known = guessed(name);
+      const card = { [part]: word };
+      expect(after(known, card), `${name} + ${word}`).toEqual(known);
+      expect(after(known, card, card), `${name} + ${word}, again`).toEqual(known);
+      // A correction of it still arrives in the full name, and the two parts stay the split of that name.
+      expect(after(known, { [part]: "Zoë" }, card), `${name}: ${word} to Zoë`).toEqual(guessed(name.replace(word, "Zoë")));
+    }
+  });
+
+  it.each(["firstName", "lastName"] as const)("at the beginning or the end it is the %s", (part) => {
+    for (const name of NAMES) for (const word of [wordsIn(name)[0]!, wordsIn(name).at(-1)!]) {
+      const once = after(guessed(name), { [part]: word });
+      expect(once, `${name} + ${word}`).toMatchObject({ name, [part]: word });
+      expect(after(once, { [part]: word }, { [part]: word })).toEqual(once);
+    }
+  });
+
+  it.each(["Nguyễn, Kim B.", "van Berg, Kim B."])("%s: next to the comma it is a part too", (name) => {
+    expect(after(guessed(name), { firstName: "Kim" })).toMatchObject({ name, firstName: "Kim" });
+    expect(after(guessed(name), { lastName: name.split(/[ ,]+/).at(-3) })).toMatchObject({ name, lastName: name.split(/[ ,]+/).at(-3) });
+  });
+
+  it.each([
+    ["Hill Anna K.", { firstName: "Anna", lastName: "K. Hill" }, { firstName: "Anna", lastName: "K. Hill" }],
+    ["Nguyễn Anna Bob", { firstName: "Bob" }, { firstName: "Anna" }],
+  ])("%s and a card %j that was %j: the first import already says it, and the next one changes nothing", (name, card, had) => {
+    const once = after(guessed(name), card, had);
+    expect(once).toEqual({ ...guessed(name), ...card });
+    expect(after(once, card, card)).toEqual(once);
+  });
+
+  it("with both parts on the card it is what the card says", () => {
+    const known = guessed("Ana María López Cruz");
+    expect(after(known, { firstName: "María", lastName: "López", name: "Nick" })).toEqual({ ...known, firstName: "María", lastName: "López" });
+    expect(after(known, { firstName: "María", lastName: "King", name: "Nick" })).toEqual(known);
+  });
+});
