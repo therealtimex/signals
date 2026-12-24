@@ -111,6 +111,23 @@ const haveOneName = (a: PersonName, b: PersonName) =>
 
 const wordsOf = (name: PersonName) => nameWords(fullNameOf(name)).split(" ").filter(Boolean);
 
+const hasAll = (words: string[], wanted: string[]) => wanted.every((word) => words.some((other) => isSameWord(word, other)));
+
+/**
+ * Whether a card that went to a contact is somebody else's, now that it has a name the contact doesn't have.
+ * "Hill" and "A. Hill" went to Alice Hill, but they never said that it is her: now they are Bob, or Anna Hill.
+ */
+function neverSaidWho(now: PersonName, before: PersonName, contact: PersonName): boolean {
+  const [known, said] = [wordsOf(contact), wordsOf(before)];
+  // By its full name alone, because a card with only the last name can have left a wrong first name (#767).
+  if (known.length < 2 || namesFit(now, { name: fullNameOf(contact) })) return false;
+  const isOpen = said.length === 1 || said.some((word) => /^[a-z]$/.test(word));
+  if (isOpen && namesFit(now, before)) return true;
+  const wasOnlyLastName = said.length === 1 && !before.firstName && (!!before.lastName || hasAll(nameWords(contact.lastName ?? "").split(" "), said));
+  const first = now.firstName ?? (now.lastName ? undefined : now.name);
+  return wasOnlyLastName && !!first && !hasAll(known, nameWords(first).split(" "));
+}
+
 const addressKey = (email: string) => email.trim().toLowerCase();
 
 function sharesChannel(card: CardOwner, contactId: string): boolean {
@@ -246,7 +263,7 @@ export function createCardMatcher() {
         const isFromCard = seen?.name === contact.name;
         if (fits(card.name, contact)) return { kind: "known", contact, seen, isFromCard };
         // Renamed in Google: the contact still has the card's old name, and an address or a number of it.
-        if (seen && fits(seen, contact) && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
+        if (seen && fits(seen, contact) && !neverSaidWho(card.name, seen, contact) && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
       }
       if (card.match) {
         const known = findContactByNameAndPhone(card.match);

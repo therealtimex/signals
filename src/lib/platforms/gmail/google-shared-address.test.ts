@@ -594,7 +594,7 @@ describe.each(googleWays(google))("$way: an address among the names of a contact
   });
 });
 
-describe.each(googleWays(google))("$way: a card with something else in place of a name", ({ bring }) => {
+describe.each(googleWays(google))("$way: a card with something else in place of a name", ({ bring, hasOwnId }) => {
   const known = { added: 0, updated: 1, skipped: 0, errors: [] };
   const isLeftAloneByBob = async (id: string) => {
     const state = contactState(id);
@@ -708,6 +708,29 @@ describe.each(googleWays(google))("$way: a card with something else in place of 
     expect(await bring(ALICE)).toMatchObject({ added: 1, updated: 0, skipped: 0, errors: [] });
     expect(contactState(id)).toEqual(state);
     expect(namesAndCompanies()).toEqual(["Alice Hill, Newco", `${HOME}, Acme`]);
+  });
+
+  it.runIf(hasOwnId)("a card that had a whole name before stays with its contact when it gets a middle name", async () => {
+    const duc = (given: string): GoogleCard => ({ shown: `${given} Nguyễn`, given, family: "Nguyễn", emails: [HOME], id: "duc" });
+    await bring(duc("Đức"));
+    expect(await bring(duc("Đức Văn"))).toEqual(known);
+    expect(listContacts({}).data).toMatchObject([{ name: "Đức Văn Nguyễn", firstName: "Đức Văn", lastName: "Nguyễn" }]);
+  });
+
+  it.runIf(hasOwnId).each([
+    ["Alice Hill", { shown: "Hill", family: "Hill" }, BOB],
+    ["Alice Hill", { shown: "Hill" }, { ...BOB, given: undefined, family: undefined }],
+    ["Alice Hill", { shown: "A. Hill" }, card("Anna")],
+    ["Mary Ann Lee", { shown: "Lee", family: "Lee" }, card("Ann", { shown: "Ann Lee", family: "Lee" })],
+    ["Alice Hill", { shown: "Hill" }, { ...BOB, shown: "Bob", family: undefined }],
+  ])("%s keeps her name when her card said only %j and now says who it is", async (name, before, now) => {
+    const id = contact(name, "Acme");
+    expect(await bring({ emails: [HOME], company: "Acme", id: "x", ...before })).toMatchObject(known);
+    const state = contactState(id);
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring({ ...now, id: "x" })).toMatchObject({ ...result, skipped: 0, errors: [] });
+      expect(contactState(id)).toEqual(state);
+    }
   });
 });
 
