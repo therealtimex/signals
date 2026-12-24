@@ -173,16 +173,20 @@ describe("Stop (#183)", () => {
     } } });
   });
 
-  it("queues no job after a stopped run where the scheduler is on", async () => {
+  it.each([
+    ["one that goes on itself, in its second batch", true, 2, ["completed", "cancelled"]],
+    ["one whose next batch the template would queue", undefined, 0, ["cancelled"]],
+  ])("queues no job after a stopped run where the scheduler is on: %s", async (_case, scheduleDrain, at, statuses) => {
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");
     const contacts = seedContacts(5);
     onPersona = async (id) => {
-      if (id === contacts[0]) await pressStop(running().id);
+      if (id === contacts[at]) await pressStop(running().id);
     };
 
-    await press();
+    await press({ scheduleDrain });
 
-    expect(runs()[0].status).toBe("cancelled");
+    expect(personas).toEqual(contacts.slice(0, at + 1));
+    expect(runs().map((run) => run.status)).toEqual(statuses);
     expect(db.select().from(scheduledJobs).all()).toEqual([]);
   });
 
@@ -191,7 +195,7 @@ describe("Stop (#183)", () => {
       vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");
       const contacts = seedContacts(5);
       const start = () => runPipelineTemplate({
-        templateId, env: {}, trigger, waitForCompletion: true, input: { batchSize: 2, scheduleDrain: true },
+        templateId, env: {}, trigger, waitForCompletion: true, input: { batchSize: 2 },
       });
       onPersona = async (id) => {
         if (id === contacts[1]) expect((await pressStop(running().id)).status).toBe(202);

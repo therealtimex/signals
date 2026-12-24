@@ -33,7 +33,6 @@ import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
 import { isRtxEmbedded, type EnvLike } from "@/lib/rtx/env";
 import { appendRtxThreadMessage } from "@/lib/rtx/runtime-sessions";
 import { ensureProfilePipelineDrainJob } from "@/lib/db/profile-pipeline-drain";
-import { isSchedulerEnabled } from "@/lib/scheduler/enabled";
 import {
   formatRunLabelPrefix,
   resolveTemplateThreadName,
@@ -569,14 +568,10 @@ export async function runPipelineTemplate(
     };
   }
 
-  // Only a request that asks for it goes on by itself, and only where no scheduler does it (#183).
+  // Only a request that asks for it goes on by itself, with a scheduler or without one (#183).
+  const isAskedToGoOn = trigger === "template" && parsedInput.data.scheduleDrain === true;
   let chain: PipelineChain | undefined;
-  if (
-    !plan.explicit &&
-    trigger === "template" &&
-    parsedInput.data.scheduleDrain === true &&
-    !isSchedulerEnabled()
-  ) {
+  if (isAskedToGoOn && !plan.explicit) {
     const batch = takePipelineBatch(plan, input.next?.chain, parsedInput.data.maxContacts);
     if (batch) ({ plan, chain } = batch);
     else if (input.next) {
@@ -586,8 +581,10 @@ export async function runPipelineTemplate(
 
   const forcePersona =
     trigger === "scheduled" ? false : (parsedInput.data.forcePersona ?? false);
+  // The queued job takes everybody whom the template's own filters let through, so it never follows
+  // a request that chose its contacts and their number.
   const scheduleDrain =
-    parsedInput.data.scheduleDrain ?? pipeline.scheduleDrain ?? false;
+    !isAskedToGoOn && (parsedInput.data.scheduleDrain ?? pipeline.scheduleDrain ?? false);
   const now = Math.floor(Date.now() / 1000);
   const workflowType = TEMPLATE_TO_WORKFLOW_TYPE[template.templateType] ?? "enrich";
 
@@ -747,6 +744,7 @@ type ExecutePipelineRunInput = {
   pipeline: PipelineConfig;
   plan: ProfilePipelineRunPlan;
   forcePersona: boolean;
+  /** Queue the job that takes the next batch, where a scheduler runs. Never set together with `chain`. */
   scheduleDrain: boolean;
   /** Set when this run goes on with the next batch itself. */
   chain?: PipelineChain;
@@ -1065,7 +1063,6 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     await startNextBatch(input, chain, result, continuation);
   } else if (
     input.scheduleDrain &&
-    !input.chain &&
     !isPipelineRunStopRequested(input.workflowRunId) &&
     result.remainingBacklog > 0 &&
     runErrors.length === 0 &&

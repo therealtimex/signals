@@ -1,11 +1,11 @@
 /** A restart of Signals cuts off a pipeline run (#183): it ends as failed and blocks nothing. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
-import { personaJobs, workflowRuns } from "@/lib/db/schema";
+import { personaJobs, scheduledJobs, workflowRuns } from "@/lib/db/schema";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import { failInterruptedPipelineRuns } from "@/lib/workflows/pipeline/interrupted-pipeline-runs";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
@@ -48,6 +48,8 @@ beforeEach(() => {
     systemPrompt: "", config: JSON.stringify({ pipeline }),
   }).id;
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("pipeline runs that a restart cut off (#183)", () => {
   it("ends them, says how many contacts are left, and lets the next one start", async () => {
@@ -98,6 +100,41 @@ describe("pipeline runs that a restart cut off (#183)", () => {
     startedRun(STARTED - 60);
     failInterruptedPipelineRuns(STARTED);
     expect(db.select().from(workflowRuns).where(eq(workflowRuns.templateId, templateId)).all()).toHaveLength(1);
+  });
+
+  it("leaves no job behind that goes on with a press where a scheduler runs", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");
+    db.delete(scheduledJobs).run();
+    const contacts = Array.from({ length: 5 }, (_, index) => {
+      const id = seedContact();
+      setContactOrdering(id, index, 1000);
+      return id;
+    });
+    const personas: string[] = [];
+    let isCutOff = false;
+    vi.spyOn(PIPELINE_STEP_HANDLERS, "generate_persona").mockImplementation(async ([contactId], ctx) => {
+      personas.push(contactId);
+      // The process ends while the third persona is written, so that one never comes back.
+      if (contactId === contacts[2] && !isCutOff) await new Promise(() => {});
+      seedSharedPersona(contactId);
+      return { stepId: ctx.stepId, aborted: false, outcomes: [{ contactId, status: "generated" }] };
+    });
+    const press = () => runPipelineTemplate({
+      templateId, env: {}, waitForCompletion: true, input: { batchSize: 2, scheduleDrain: true, maxContacts: 5 },
+    });
+    void press();
+    await vi.waitFor(() => expect(personas).toHaveLength(3));
+    isCutOff = true;
+
+    expect(failInterruptedPipelineRuns(Math.floor(Date.now() / 1000) + 60)).toBe(1);
+
+    expect(db.select().from(workflowRuns).all().map((run) => run.status).sort())
+      .toEqual(["completed", "failed"]);
+    expect(db.select().from(scheduledJobs).all()).toEqual([]);
+    // The next press takes the rest.
+    await press();
+    expect(personas.slice(3)).toEqual(contacts.slice(2));
+    expect(db.select().from(scheduledJobs).all()).toEqual([]);
   });
 
   it("names no number for a run over named contacts, and none when nothing is left", () => {

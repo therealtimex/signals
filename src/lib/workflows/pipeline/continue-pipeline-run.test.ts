@@ -1,6 +1,6 @@
 /**
- * One press works through all contacts (#183): with the scheduler off, a run that was asked to go on
- * starts the next batch itself. The steps are simulated here; `x-archive-to-contacts.test.ts` runs
+ * One press works through all contacts (#183): a run that was asked to go on starts the next batch
+ * itself. The steps are simulated here; `x-archive-to-contacts.test.ts` runs
  * the real ones.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -650,15 +650,49 @@ describe("personas that can't be written (#183)", () => {
 });
 
 describe("one press with the scheduler on (#183)", () => {
-  it("queues the job as before and starts no batch itself", async () => {
+  beforeEach(() => {
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");
-    const contacts = seedContacts(5);
+  });
+  const jobs = () => db.select().from(scheduledJobs).all();
 
-    await press();
+  it("takes the 60 contacts that the button named, no other one, and queues no job", async () => {
+    const offered = seedContacts(60, { score: 10 });
+    const shown = countProfilePipelineBacklog(FILTERS);
+    // The template's own filters let these through, the offer does not.
+    seedContacts(12, { platform: "linkedin" });
+    seedContacts(3, { score: 90 });
+    // This one came due after the page had counted.
+    seedContacts(1, { score: 40 });
+
+    await press({ batchSize: 50, maxContacts: shown });
+
+    expect(shown).toBe(60);
+    expect([...personas].sort()).toEqual([...offered].sort());
+    expect(runs().map((run) => run.config.selectedContactIds.length)).toEqual([50, 10]);
+    expect(endings().at(-1)).toMatchObject({ outcome: "finished", remaining: 0 });
+    expect(jobs()).toEqual([]);
+  });
+
+  it("queues no job for other contacts after a run for named contacts that was asked to go on", async () => {
+    const contacts = seedContacts(5);
+    persona = (id) => id === contacts[0] ? { status: "failed", reason: "bad answer" } : generated(id);
+
+    await press({ contactIds: contacts.slice(0, 2), filters: undefined });
 
     expect(personas).toEqual(contacts.slice(0, 2));
     expect(runs()).toHaveLength(1);
+    expect(jobs()).toEqual([]);
+  });
+
+  it("does one batch and queues the job when only the template asks for more", async () => {
+    const contacts = seedContacts(5);
+
+    await press({ scheduleDrain: undefined });
+
+    expect(personas).toEqual(contacts.slice(0, 2));
+    expect(runs()).toHaveLength(1);
+    expect(endings()).toEqual([undefined]);
     expect(getPendingProfilePipelineDrainJobId(templateId)).not.toBeNull();
-    expect(db.select().from(scheduledJobs).all()).toHaveLength(1);
+    expect(jobs()).toHaveLength(1);
   });
 });

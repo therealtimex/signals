@@ -494,7 +494,7 @@ Registered in `MAINTENANCE_HANDLERS` (`scheduler/runner.ts`): the handler reads 
 
 ### 9.2 Re-enqueue condition
 
-After **any** pipeline run (manual or drain) for a template with `config.pipeline.scheduleDrain: true`, re-enqueue **iff**:
+After a pipeline run (manual or drain) for a template with `config.pipeline.scheduleDrain: true`, re-enqueue **iff**:
 
 ```
 remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
@@ -502,7 +502,7 @@ remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
 
 Contacts that only wait for X (§4.4) count for neither side: at least one contact with other work must have been cleared, and one must still be due. X answers a refused archive with a refusal each time, and with more such contacts than six hours can take the runs would never end (#183).
 
-`cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain` boolean in `ProfilePipelineRunInput` may override per-run).
+`cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain: false` in `ProfilePipelineRunInput` turns it off for that run). A request with `scheduleDrain: true` never queues the job: the job takes everybody whom the template's own filters let through, and such a request has chosen its contacts and often shown their number. It goes on itself (§9.4), or, for named contacts, ends after them.
 
 ### 9.3 `runUntilCaughtUp` (dev/CLI only)
 
@@ -515,9 +515,9 @@ export async function runProfilePipelineUntilCaughtUp(
 
 Loops `runPipelineTemplate` until `complete`, errors, `cleared === 0`, or `maxBatches` — the `runContactProfileEmbedSweepUntilCaughtUp` shape. Not exposed over HTTP in v1.
 
-### 9.4 Direct continuation without a scheduler (#183)
+### 9.4 Direct continuation (#183)
 
-Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.1 never runs there. A run goes on with the next batch itself **iff** its own request says `scheduleDrain: true`, its trigger is `template`, it names no contacts, and the scheduler is off. The template's own `scheduleDrain` is not enough, so callers that send no choice keep getting one batch. Such a run never queues the job.
+Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.1 never runs there. A run goes on with the next batch itself **iff** its own request says `scheduleDrain: true`, its trigger is `template`, and it names no contacts. This is the same with a scheduler and without one. The template's own `scheduleDrain` is not enough: callers that send no choice get one batch, and the job of §9.1 where a scheduler runs.
 
 - The first batch notes the ids of the whole backlog in memory, in the order of the queue and no more than `maxContacts`: more contacts may have come due since a person read the number, and those beyond it wait for the next press. A run of one batch ignores `maxContacts`. Every batch takes from that list, so a contact is taken at most once, and contacts that arrive later wait for the next press. Contacts that were deleted, archived or merged in the meantime are skipped (`contact_gone`).
 - Batch size, filters and `forcePersona` stay those of the first run. `maxEnrichmentScore` only chooses the contacts of the press: once chosen, a contact is taken and counted (`cleared`, contacts left, after a restart too) without that limit, because a found profile raises its score. Each batch is a run of its own, and there is no `await` between the end of one and the creation of the next, so no other start comes in between. A run for named contacts that is still at work does not keep the next batch from starting; a new press for the whole backlog is refused as before.
