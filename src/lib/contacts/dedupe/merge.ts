@@ -937,10 +937,12 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
   if (dryRun) {
     run();
   } else {
+    // It takes the write lock before `confirm` reads. Otherwise a write by another process between that
+    // and the first write here would end the merge with an error.
     db.transaction(() => {
       confirm?.();
       run();
-    });
+    }, { behavior: "immediate" });
   }
 
   const didMerge = merged.some((member) => member.status === "merged");

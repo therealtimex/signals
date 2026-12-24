@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contactChannels, contactEmployments, contactIdentities, contacts, interactions, orgs } from "@/lib/db/schema";
 import type { DuplicateGroupMember } from "./detect";
@@ -46,6 +46,8 @@ const sentName = (part: "firstName" | "lastName") =>
 /** The name LinkedIn sent with the account. The contact can have been renamed since. */
 const ACCOUNT_NAME = sql<string | null>`CASE WHEN ${contactIdentities.platform} = 'linkedin' AND json_valid(${contactIdentities.platformData}) THEN ${sentName("firstName")} || ' ' || ${sentName("lastName")} END`;
 
+const plainHandle = (handle: string | null) => handle?.trim().replace(/^@/, "").toLowerCase();
+
 /**
  * The handle, when it says which account it is. The imports store something else when there is none:
  * for Google always the address, or the name without one, and for LinkedIn the name. Two people
@@ -55,7 +57,7 @@ function accountHandle(
   identity: { platform: string; platformHandle: string | null; accountName: string | null },
   { name, firstName, lastName }: Pick<NamedContact, "name" | "firstName" | "lastName">,
 ): string | null {
-  const handle = identity.platformHandle?.trim().replace(/^@/, "").toLowerCase();
+  const handle = plainHandle(identity.platformHandle);
   if (!handle || identity.platform === "gmail" || /\s/.test(handle)) return null;
   if (identity.platform === "linkedin" && !handle.includes("/in/")) {
     const plain = (text: string | null) => (text ?? "").normalize("NFC").trim().toLowerCase();
@@ -63,6 +65,9 @@ function accountHandle(
   }
   return handle;
 }
+
+/** Whom a contact was merged into. Most weren't, and for those the JSON isn't read. */
+const MERGED_INTO = sql<string | null>`CASE WHEN instr(${contacts.metadata}, 'mergedIntoContactId') > 0 AND json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
 
 /** Every contact by its id, a page at a time. */
 function* contactPages(): Generator<string[], void, void> {
@@ -197,6 +202,61 @@ export function readLive(contactIds: string[]): string[] {
   return db.select({ id: contacts.id }).from(contacts).where(and(inArray(contacts.id, contactIds), ...LIVE_FILTERS)).all().map(({ id }) => id);
 }
 
+/** Changes with every row that is written, by this connection or another one. */
+export function readVersion(): string {
+  const { here } = db.get<{ here: number }>(sql`SELECT total_changes() AS here`);
+  const { data_version: elsewhere } = db.get<{ data_version: number }>(sql`PRAGMA data_version`);
+  return `${here} ${elsewhere}`;
+}
+
+/** Who has one of these addresses, if the address or the contact was written since then. Each of them once, because thousands can have the same address. */
+export function* readNewHolders(emails: Iterable<string>, since: number): Paused<string[]> {
+  const holders = new Set<string>();
+  for (const page of pagesOf([...emails])) {
+    const isNew = or(gte(contactChannels.updatedAt, since), gte(contacts.updatedAt, since));
+    for (const { id } of db
+      .selectDistinct({ id: contactChannels.contactId })
+      .from(contactChannels)
+      .innerJoin(contacts, eq(contacts.id, contactChannels.contactId))
+      .where(and(eq(contactChannels.channelType, "email"), inArray(contactChannels.valueNormalized, page), isNew))
+      .all()) holders.add(id);
+    yield;
+  }
+  return [...holders];
+}
+
+/** So many accounts are looked through at a time. SQLite leaves almost all of them out itself. */
+const ACCOUNTS_AT_ONCE = 5000;
+
+/**
+ * Who has one of these accounts, given as `claimKeys` and `handleKeys`. No index has the handles, so
+ * this goes through all accounts, and SQLite leaves out the ones that can't fit. It only knows upper
+ * and lower case of plain letters, so those with other characters are always compared here.
+ */
+export function* readAccountHolders(claimKeys: Set<string>, handleKeys: Set<string>): Paused<string[]> {
+  const holders = new Set<string>();
+  if (claimKeys.size === 0 && handleKeys.size === 0) return [];
+  const { platform, platformUserId, platformHandle } = contactIdentities;
+  const isOneOf = (value: SQL, keys: Set<string>) => sql`lower(${value}) IN (SELECT substr(value, instr(value, ':') + 1) FROM json_each(${JSON.stringify([...keys])}))`;
+  const hasOther = (value: SQLWrapper) => sql`${value} GLOB '*[^ -~]*'`;
+  const handle = sql`trim(${platformHandle})`;
+  const isWanted = or(
+    isOneOf(sql`trim(${platformUserId})`, claimKeys),
+    isOneOf(sql`CASE WHEN ${handle} LIKE '@%' THEN substr(${handle}, 2) ELSE ${handle} END`, handleKeys),
+    hasOther(platformUserId),
+    hasOther(platformHandle),
+  );
+  const { last } = db.get<{ last: number | null }>(sql`SELECT max(rowid) AS last FROM ${contactIdentities}`);
+  for (let from = 0; from < (last ?? 0); from += ACCOUNTS_AT_ONCE) {
+    const isHere = sql`${contactIdentities}.rowid > ${from} AND ${contactIdentities}.rowid <= ${from + ACCOUNTS_AT_ONCE}`;
+    for (const one of db.select({ contactId: contactIdentities.contactId, platform, platformUserId, platformHandle }).from(contactIdentities).where(and(isHere, isWanted)).all()) {
+      if (claimKeys.has(identityClaimKey(one.platform, one.platformUserId)) || handleKeys.has(`${one.platform}:${plainHandle(one.platformHandle)}`)) holders.add(one.contactId);
+    }
+    yield;
+  }
+  return [...holders];
+}
+
 /** The contacts of every one of these addresses that `isKnown` doesn't have. */
 export function* readOthersWithAddress(emails: string[], isKnown: (contactId: string) => boolean): Paused<Map<string, string[]>> {
   const found: { id: string; email: string }[] = [];
@@ -227,10 +287,12 @@ export function* readOthersWithAddress(emails: string[], isKnown: (contactId: st
 
 /** The names of the given contacts, and of all that were merged into them, also through others. A contact that is gone has none. */
 export function* readNames(contactIds: Iterable<string>): Paused<{ rows: Map<string, NamedContact>; merged: Map<string, NamedContact[]> }> {
-  const into = sql<string | null>`CASE WHEN json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
+  // In the order in which the rows are stored, because every check before a merge reads this, and by id it takes several times as long.
   const sourcesOf = new Map<string, string[]>();
-  for (const ids of contactPages()) {
-    for (const { id, target } of db.select({ id: contacts.id, target: into }).from(contacts).where(and(inArray(contacts.id, ids), sql`${into} IS NOT NULL`)).all()) {
+  const { last } = db.get<{ last: number | null }>(sql`SELECT max(rowid) AS last FROM ${contacts}`);
+  for (let from = 0; from < (last ?? 0); from += PAGE_SIZE) {
+    const isHere = sql`${contacts}.rowid > ${from} AND ${contacts}.rowid <= ${from + PAGE_SIZE}`;
+    for (const { id, target } of db.select({ id: contacts.id, target: MERGED_INTO }).from(contacts).where(and(isHere, sql`${MERGED_INTO} IS NOT NULL`)).all()) {
       const sources = sourcesOf.get(target!);
       if (sources) sources.push(id);
       else sourcesOf.set(target!, [id]);

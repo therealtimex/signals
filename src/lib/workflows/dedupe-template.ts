@@ -25,6 +25,9 @@ export const DEDUPE_TIER_PRESETS = [
  */
 export const MAX_NAMES_AT_ADDRESS = 200;
 
+/** The schedule leaves a larger group for a person. */
+export const MAX_CONTACTS_UNATTENDED = 10;
+
 /** `1 group`, `1,204 groups`. */
 export const counted = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 

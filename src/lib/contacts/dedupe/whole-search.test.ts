@@ -152,7 +152,10 @@ describe("a contact that changes during the search", () => {
     expect(pauses).toBeGreaterThan(8);
   });
 
-  it("isn't merged as the one it was when it gets a name in any pause of the review", async () => {
+  it.each([
+    ["name", { name: "Bob Hill", firstName: "Bob", lastName: "Hill" }],
+    ["alias", { aliases: JSON.stringify(["Bob Hill"]) }],
+  ])("isn't merged as the one it was when it gets a new %s in any pause of the review", async (what, change) => {
     let pauses = Infinity;
     for (let at = 0; at < pauses; at++) {
       resetCoreTables();
@@ -161,14 +164,15 @@ describe("a contact that changes during the search", () => {
       let step = work.next();
       let done = 0;
       while (!step.done) {
-        if (done++ === at) updateContact(nameless, { name: "Bob Hill", firstName: "Bob", lastName: "Hill" });
+        if (done++ === at) updateContact(nameless, change);
         step = work.next();
       }
       pauses = done;
       const { groups } = step.value;
       // Whoever is shown has the name of the comparison.
-      for (const { members, confidence } of groups) expect(members.some(({ name }) => name === "Bob Hill")).toBe(confidence < 1);
-      await runDedupeMerge({ groups: groups.filter((group) => !needsOwnDecision(group)) });
+      if (what === "name") for (const { members, confidence } of groups) expect(members.some(({ name }) => name === "Bob Hill")).toBe(confidence < 1);
+      const clear = groups.flatMap((group) => (needsOwnDecision(group) ? [] : [{ ...group, isClear: true }]));
+      if (clear.length > 0) await runDedupeMerge({ groups: clear });
       expect([at, resolveSurvivingContactId(alice), resolveSurvivingContactId(nameless)]).toEqual([at, alice, nameless]);
     }
     expect(pauses).toBeGreaterThan(8);

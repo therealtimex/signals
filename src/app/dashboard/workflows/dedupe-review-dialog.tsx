@@ -119,8 +119,9 @@ export function DedupeReviewDialog({
   templateName,
 }: DedupeReviewDialogProps) {
   const [preset, setPreset] = useState<DedupeTierPreset>("1");
-  const [review, setReview] = useState<DedupeReview | null>(null);
+  const [review, setReview] = useState<(DedupeReview & { tiers: number[] }) | null>(null);
   const groups = review?.groups ?? null;
+  const scannedTiers = review?.tiers;
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
@@ -140,15 +141,16 @@ export function DedupeReviewDialog({
     setScanning(true);
     setError(null);
     setOutcomes({});
+    const tiers = tiersFromPreset(preset);
     try {
       const res = await fetch("/api/contacts/dedupe/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tiers: tiersFromPreset(preset) }),
+        body: JSON.stringify({ tiers }),
         signal,
       });
       if (!res.ok) throw await readError(res, "Scan failed");
-      setReview((await res.json()) as DedupeReview);
+      setReview({ ...((await res.json()) as DedupeReview), tiers });
     } catch (err) {
       if (signal.aborted) return;
       setError(err instanceof Error ? err.message : "Scan failed");
@@ -170,10 +172,12 @@ export function DedupeReviewDialog({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             templateId,
+            tiers: scannedTiers,
             groups: batch.map((group) => ({
               primaryContactId: group.primaryContactId,
               secondaryContactIds: group.secondaryContactIds,
               state: group.state,
+              isClear: !needsOwnDecision(group),
             })),
           }),
         });
@@ -198,7 +202,7 @@ export function DedupeReviewDialog({
         setPendingKeys([]);
       }
     },
-    [templateId]
+    [templateId, scannedTiers]
   );
 
   const pendingKeySet = new Set(pendingKeys);
