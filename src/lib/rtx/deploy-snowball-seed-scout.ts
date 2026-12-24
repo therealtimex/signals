@@ -6,7 +6,6 @@ import { ensureRtxWorkspace, getSignalsRtxWorkspaceSlug, resolveSignalsRtxWorksp
 import {
   defaultHeartbeatSkeleton,
   deployHeartbeatShellTask,
-  findUnsupportedTasksRepresentation,
   HEARTBEAT_FILENAME,
   readHeartbeatSwitch,
   upsertHeartbeatShellTask,
@@ -62,7 +61,7 @@ function scoutHeartbeatStatus(
     );
   } else if (state === "unreadable") {
     notes.push(
-      `Signals could not switch the heartbeat on, because it can't safely edit HEARTBEAT.md in its current form. The scout may not run by itself ${SWITCH_ON_IN_REALTIMEX}`,
+      "Signals can't read HEARTBEAT.md as a whole, so it can't switch the heartbeat on or tell whether the scout runs by itself. RealTimeX may reject the file, and then it runs none of the tasks in it. Correct the heartbeat setting and the task list in the file, then deploy the scout again.",
     );
   }
   // RealTimeX starts a shell task only after its owner approved the command.
@@ -149,6 +148,30 @@ function buildHeartbeatTask(config: SnowballSeedScoutConfig): HeartbeatShellTask
   };
 }
 
+/**
+ * The new HEARTBEAT.md, or why Signals must not write one. Nothing is written
+ * here, so a refusal leaves the workspace as it was.
+ *
+ * Only a running scout needs the switch. Pausing or removing it leaves the
+ * heartbeat as it is, because other tasks may depend on it.
+ */
+function planHeartbeat(
+  existing: string,
+  config: SnowballSeedScoutConfig,
+): { content: string; status?: ScoutHeartbeatStatus } | { error: string } {
+  const task = buildHeartbeatTask(config);
+  try {
+    if (!config.enabled) return { content: upsertHeartbeatShellTask(existing, task) };
+    const edit = deployHeartbeatShellTask(existing, task);
+    return {
+      content: edit.content,
+      status: scoutHeartbeatStatus(edit.state, edit.alsoSwitchedOn),
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "HEARTBEAT.md cannot be edited" };
+  }
+}
+
 export async function deploySnowballSeedScout(
   input: {
     templateId: string;
@@ -185,13 +208,11 @@ export async function deploySnowballSeedScout(
       preflightDir,
       HEARTBEAT_FILENAME,
     );
-    const preflightUnsupported = preflightHeartbeat
-      ? findUnsupportedTasksRepresentation(preflightHeartbeat)
-      : null;
-    if (preflightUnsupported) {
+    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig) : null;
+    if (preflight && "error" in preflight) {
       return {
         success: false,
-        error: preflightUnsupported,
+        error: preflight.error,
         errorCode: "unsupported_heartbeat",
       };
     }
@@ -225,12 +246,11 @@ export async function deploySnowballSeedScout(
   const existingHeartbeat =
     (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ??
     defaultHeartbeatSkeleton();
-  const unsupportedHeartbeat =
-    findUnsupportedTasksRepresentation(existingHeartbeat);
-  if (unsupportedHeartbeat) {
+  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig);
+  if ("error" in heartbeat) {
     return {
       success: false,
-      error: unsupportedHeartbeat,
+      error: heartbeat.error,
       errorCode: "unsupported_heartbeat",
     };
   }
@@ -258,19 +278,10 @@ export async function deploySnowballSeedScout(
     return { success: false, error: scoutConfigWrite.error };
   }
 
-  // Only a running scout needs the switch. Pausing or removing it leaves the
-  // heartbeat as it is, because other tasks may depend on it.
-  const heartbeatTask = buildHeartbeatTask(scoutConfig);
-  const edit = scoutConfig.enabled
-    ? deployHeartbeatShellTask(existingHeartbeat, heartbeatTask)
-    : null;
-  const nextHeartbeat =
-    edit?.content ?? upsertHeartbeatShellTask(existingHeartbeat, heartbeatTask);
-
   const heartbeatWrite = await writeRtxWorkspaceBriefFile(
     workspaceSlug,
     HEARTBEAT_FILENAME,
-    nextHeartbeat,
+    heartbeat.content,
     env,
   );
   if (!heartbeatWrite.success) {
@@ -283,7 +294,7 @@ export async function deploySnowballSeedScout(
     heartbeatPath: heartbeatWrite.absolutePath,
     scoutConfigPath: scoutConfigWrite.absolutePath,
     deployment,
-    ...(edit ? { heartbeat: scoutHeartbeatStatus(edit.state, edit.alsoSwitchedOn) } : {}),
+    ...(heartbeat.status ? { heartbeat: heartbeat.status } : {}),
   };
 }
 

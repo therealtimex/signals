@@ -117,13 +117,16 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   tests will fail CI.
 - Touching agent tools? Re-run `npm run generate:agent-tools-openapi`, or
   `check:agent-tools-openapi` fails the gate.
-- **Touching `heartbeat-task-block.ts`? Run `npm run contract:heartbeat` before you trust it.**
+- **Touching `heartbeat-task-block.ts` or `heartbeat-document.ts`? Run `npm run contract:heartbeat` before you trust it.**
   It walks every `tasks:` representation — block list, `tasks: []`, populated inline (loose and
   front matter), front-matter block, no key, `heartbeat:` document, indented and fenced examples —
   in **both LF and CRLF**, through RealTimeX's *real* `parseTaskBlock`, and asserts each task is
   visible to the runtime. It also generates every placement of the `heartbeat:` mapping and checks
   with `parseHeartbeatDesiredState` that Signals says the heartbeat is on exactly when RealTimeX
-  reads it as on (#330). Four P1s shipped from this file because its output *looked* right and the
+  reads it as on (#330), and it puts comments, blank lines and unusual values into every place of a
+  user's task: no deploy may change another task, and `readHeartbeatDocument` may only accept a file
+  that RealTimeX accepts, with the same tasks. Forms it does not read are listed at the end of that
+  test. Four P1s shipped from this file because its output *looked* right and the
   runtime disagreed; a test that reads our own output cannot catch that. It needs a
   `realtimex-ai-app` checkout (auto-discovered, or set `RTX_APP_REPO`) and skips without one. It
   lives in its own `contract` vitest project whose include is gated on

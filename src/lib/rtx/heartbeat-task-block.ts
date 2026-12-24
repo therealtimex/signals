@@ -1,3 +1,10 @@
+import {
+  HEADING_PATTERN,
+  LOOSE_START_PATTERN,
+  readHeartbeatDocument,
+  type HeartbeatReading,
+} from "@/lib/rtx/heartbeat-document";
+
 export interface HeartbeatShellTask {
   name: string;
   interval?: string | null;
@@ -204,12 +211,6 @@ function serializeTask(task: HeartbeatShellTask, indent = ""): string {
   return lines.join("\n");
 }
 
-/**
- * RealTimeX ends a block outside front matter at such a line, also when it is
- * meant as a YAML comment.
- */
-const HEADING_PATTERN = /^#{1,6}\s+/;
-
 /** A line without its terminator. Lines are kept with it, so untouched ones stay byte-identical. */
 function lineText(line: string): string {
   // RealTimeX splits at `\n`, so the `\r` after a bare `#` makes it a heading there.
@@ -229,34 +230,30 @@ function indentOf(line: string): number {
 interface HeartbeatTaskItem {
   /** Index of the `- ` line. */
   start: number;
-  /** Index after the item's last own line; trailing blanks and outer comments are not its own. */
+  /**
+   * Index after the last line that is replaced with the item. Blanks and comments
+   * below it are not its own, nor is text below them that is not another key, nor
+   * anything below the `barrier` outside front matter.
+   */
   end: number;
+  /** Index after the indented comments below the item, which most likely belong to it. */
+  tail: number;
 }
 
 interface HeartbeatTaskSection {
   /** Index of the `tasks:` line this module edits, or -1. */
   header: number;
-  /** Every item, also those behind `cut`. */
+  /** Every item, also those behind `barrier`. */
   items: HeartbeatTaskItem[];
   /** Indentation of the list items, so new lines match the file. */
   indent: string;
-  /** Index of the line where RealTimeX stops reading the tasks. Items behind it never run. */
-  cut: number;
   /**
    * Index of the first heading or unindented comment. The scout goes above it, also
    * in front matter, where RealTimeX's older task list can stop there too.
    */
   barrier: number;
-}
-
-/** A key of a task, on a line of its own: what follows a comment inside an item. */
-const TASK_KEY_LINE =
-  /^\s+(id|name|default|interval|cron|executor|command|cwd|timeout|agent|agent-?type|agent-?provider|provider|model|runtime-?options|skills|preferred-?skills|prompt)\s*:(\s|$)/i;
-
-/** Whether an item goes on below the unindented `#` line at `index`. */
-function itemContinuesBelow(lines: string[], index: number): boolean {
-  const next = lines.slice(index).find((line) => !line.trimStart().startsWith("#"));
-  return next !== undefined && TASK_KEY_LINE.test(next);
+  /** Index of the line where RealTimeX stops reading the block. */
+  end: number;
 }
 
 /** Index of the line that closes the front matter; -1 when it is not closed, null without any. */
@@ -266,33 +263,33 @@ function frontMatterClose(texts: string[]): number | null {
   return texts.findIndex((line, index) => index > open && line.trim() === "---");
 }
 
+const KEY_LINE = /^\s+[\w-]+\s*:(\s|$)/;
+const isDash = (line: string) => /^\s*-(\s|$)/.test(line);
+const isBlankOrComment = (line: string) => /^\s*(#|$)/.test(line);
+
 /**
- * Whether this line ends the tasks section.
- *
- * `#` is ambiguous in a HEARTBEAT.md: it opens a YAML comment inside the block
- * and a markdown heading after it. Treat it as a comment only when another task
- * item still follows, or right below it another key of the same item. Ending the
- * section early would strand later tasks in the trailing content and let the
- * upsert append a duplicate, or write into the middle of an item.
+ * Whether the item that starts at `start` goes on below the unindented `#` line
+ * at `index`. Its lines stand deeper than its dash. A deeper dash can also begin
+ * another list, so it needs a list or an open key of this item above it.
  */
-function endsTaskSection(lines: string[], index: number): boolean {
-  const line = lines[index];
-  if (line.trim() === "") return false;
-  // Indented lines and list items are part of the block.
-  if (/^\s/.test(line) || /^-(\s|$)/.test(line)) return false;
-
-  if (line.startsWith("#")) {
-    if (itemContinuesBelow(lines, index)) return false;
-    for (let probe = index + 1; probe < lines.length; probe += 1) {
-      const next = lines[probe];
-      if (next.trim() === "" || next.trimStart().startsWith("#")) continue;
-      return !/^\s*-(\s|$)/.test(next);
-    }
-    return true;
+function itemContinuesBelow(
+  texts: string[],
+  start: number,
+  index: number,
+  inFrontMatter: boolean,
+): boolean {
+  const next = texts.slice(index).find((line) => !isBlankOrComment(line));
+  if (next === undefined || indentOf(next) <= indentOf(texts[start])) return false;
+  // Outside front matter a heading ends the block: only a key looks like the rest of a task.
+  if (!inFrontMatter && HEADING_PATTERN.test(texts[index])) {
+    return KEY_LINE.test(next);
   }
-
-  // Any other unindented content is a new top-level key or prose.
-  return true;
+  if (!isDash(next)) return true;
+  const owner = texts
+    .slice(start, index)
+    .findLast((line) => !isBlankOrComment(line) && indentOf(line) <= indentOf(next));
+  if (owner === undefined) return false;
+  return (isDash(owner) && indentOf(owner) === indentOf(next)) || /[:-]\s*(#.*)?$/.test(owner);
 }
 
 /**
@@ -302,52 +299,56 @@ function endsTaskSection(lines: string[], index: number): boolean {
  * multiline prompts, and provider/model options this module does not model, and
  * rebuilding the section from a shell-task parse would delete all of it. Only
  * the lines of the task being upserted are ever rewritten.
+ *
+ * `#` is ambiguous here: it opens a YAML comment inside the block and a markdown
+ * heading after it. It ends the section only when neither the open item goes on
+ * below it nor another one follows. Ending it early would strand later tasks and
+ * let the upsert append a duplicate, or write into the middle of an item.
  */
 function locateTaskSection(texts: string[]): HeartbeatTaskSection {
   const header = texts.findIndex((line) => {
     const match = line.match(TASKS_KEY_PATTERN);
     return match ? isExpandableTasksValue(match[1]) : false;
   });
-  if (header < 0) {
-    return { header, items: [], indent: "", cut: texts.length, barrier: texts.length };
-  }
+  const items: HeartbeatTaskItem[] = [];
+  const last = texts.length;
+  if (header < 0) return { header, items, indent: "", barrier: last, end: last };
 
-  let sectionEnd = header + 1;
-  while (sectionEnd < texts.length && !endsTaskSection(texts, sectionEnd)) {
-    sectionEnd += 1;
-  }
+  const close = frontMatterClose(texts) ?? -1;
+  const inFrontMatter = header < close;
+  const heading = texts.findIndex((line, index) => index > header && HEADING_PATTERN.test(line));
+  const barrier = heading < 0 ? last : heading;
 
-  const firstItem = texts
-    .slice(header + 1, sectionEnd)
-    .find((line) => /^\s*-(\s|$)/.test(line));
-  const indent = firstItem?.match(/^\s*/)?.[0] ?? "";
   // Anchor to the exact list indentation so a `- ` inside a multiline block
   // scalar does not look like a new task.
-  const itemPattern = new RegExp(`^${indent}-(\\s|$)`);
-
-  const items: HeartbeatTaskItem[] = [];
-  let open = false;
-  for (let index = header + 1; index < sectionEnd; index += 1) {
-    if (itemPattern.test(texts[index])) {
-      items.push({ start: index, end: index + 1 });
-      open = true;
-    } else if (texts[index].startsWith("#")) {
-      // Deeper lines below it can be another list, not this item's own.
-      open = open && itemContinuesBelow(texts, index);
-    } else if (
-      open &&
-      texts[index].trim() !== "" &&
-      indentOf(texts[index]) > indent.length
-    ) {
-      items[items.length - 1].end = index + 1;
+  let indent: number | null = null;
+  let open: HeartbeatTaskItem | null = null;
+  for (let index = header + 1; index < (inFrontMatter ? close : last); index += 1) {
+    const line = texts[index];
+    if (line.trim() === "") continue;
+    if (line.startsWith("#")) {
+      if (open && itemContinuesBelow(texts, open.start, index, inFrontMatter)) continue;
+      const next = texts.slice(index).find((text) => !isBlankOrComment(text));
+      if (next === undefined || !isDash(next)) break;
+      open = null;
+    } else if (isDash(line) && indentOf(line) === (indent ?? indentOf(line))) {
+      indent = indentOf(line);
+      open = { start: index, end: index + 1, tail: index + 1 };
+      items.push(open);
+    } else if (indentOf(line) === 0) {
+      // Another unindented line is a new top-level key or prose.
+      break;
+    } else if (indentOf(line) <= (indent ?? 0)) {
+      // Text there ends the item; a comment can stand between two of its lines.
+      if (!line.trimStart().startsWith("#")) open = null;
+    } else if (open) {
+      open.tail = index + 1;
+      if (line.trimStart().startsWith("#")) continue;
+      if (!inFrontMatter && open.start < barrier && index > barrier) continue;
+      if (open.end === index || KEY_LINE.test(line)) open.end = index + 1;
     }
   }
-
-  // Inside front matter a `#` line is only a comment.
-  const inFrontMatter = header < (frontMatterClose(texts) ?? -1);
-  const heading = texts.findIndex((line, index) => index > header && HEADING_PATTERN.test(line));
-  const barrier = heading < 0 ? texts.length : heading;
-  return { header, items, indent, cut: inFrontMatter ? texts.length : barrier, barrier };
+  return { header, items, indent: " ".repeat(indent ?? 0), barrier, end: inFrontMatter ? close : barrier };
 }
 
 /** Read a YAML scalar: a quoted one to its closing quote, a plain one without its comment. */
@@ -362,30 +363,55 @@ function readScalar(value: string): string {
   }
 }
 
-/** The value of one of a raw task item's own keys, or null. Reads `- name:` in any key order. */
-function taskItemValue(item: string[], key: string): string | null {
+/** The name of a raw task item, or null. Reads `- name:` in any key order. */
+function taskItemName(item: string[]): string | null {
   const first = item[0].match(/^(\s*-)(\s+|$)(.*)$/);
   if (!first) return null;
   const flow = first[3].match(/^\{(.*)\}\s*(?:#.*)?$/);
   if (flow) {
-    const scalar = `"(?:[^"\\\\]|\\\\.)*"|'(?:[^']|'')*'|[^,]*`;
-    const match = flow[1].match(new RegExp(`(?:^|,)\\s*${key}\\s*:\\s*(${scalar})`));
+    const match = flow[1].match(
+      /(?:^|,)\s*name\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]*)/,
+    );
     return match ? readScalar(match[1]) : null;
   }
   // The keys may start on the line below the dash.
-  const below = item
-    .slice(1)
-    .find((line) => line.trim() !== "" && !line.trimStart().startsWith("#"));
+  const below = item.slice(1).find((line) => !isBlankOrComment(line));
   const alone = first[3] === "" || first[3].startsWith("#");
   const keyIndent = alone ? indentOf(below ?? "") : first[1].length + first[2].length;
   const keys = [first[3], ...item.slice(1).filter((line) => indentOf(line) === keyIndent)];
   for (const line of keys) {
-    const match = line.trim().match(new RegExp(`^${key}\\s*:(?:\\s+(.*))?$`));
+    const match = line.trim().match(/^name\s*:(?:\s+(.*))?$/);
     if (match) return readScalar(match[1] ?? "");
   }
   return null;
 }
 
+/**
+ * Whether RealTimeX reads the task in `after` as it was written, and every other
+ * one as in `before`, in the same order.
+ */
+function isSafeEdit(
+  before: HeartbeatReading | null,
+  after: HeartbeatReading | null,
+  task: HeartbeatShellTask,
+): boolean {
+  // Lines that stood below the list can become part of the task.
+  const [written] = readHeartbeatDocument(`${TASKS_HEADER}\n${serializeTask(task)}\n`)?.tasks ?? [];
+  const own = after?.tasks.filter((one) => one.name === task.name) ?? [];
+  if (own.some((one) => one.source !== written?.source)) return false;
+  // A file that can't be read as a whole gives nothing to compare, and an example
+  // counts as a task only as long as there is no real list.
+  if (!before || before.fromExample) return true;
+  const others = (reading: HeartbeatReading) =>
+    JSON.stringify(reading.tasks.filter((one) => one.name !== task.name).map((one) => one.source));
+  return after !== null && others(after) === others(before);
+}
+
+/**
+ * Write the task into the file's `tasks:` list and leave every other line alone.
+ * Throws, with a message for the user, instead of returning a file in which
+ * another task is changed or no longer runs.
+ */
 export function upsertHeartbeatShellTask(
   content: string,
   task: HeartbeatShellTask,
@@ -397,18 +423,45 @@ export function upsertHeartbeatShellTask(
     throw new Error(unsupported);
   }
 
+  const before = readHeartbeatDocument(content);
+  // Directly below the key no item can be split, wherever the last one ends. In a
+  // file that can't be read nothing can be compared, so only that place is safe.
+  for (const place of before ? (["last", "first"] as const) : (["first"] as const)) {
+    const next = writeTask(content, task, place);
+    if (next !== null && isSafeEdit(before, readHeartbeatDocument(next), task)) return next;
+  }
+  throw new Error(
+    `Signals did not change HEARTBEAT.md, because with the task "${task.name}" in it RealTimeX would reject the file or read a task in it differently. Check that no other task uses "${task.name}" as its id, and that all tasks stand under one \`tasks:\` key at the start of a line, each as its own \`- name:\` item. Then try again.`,
+  );
+}
+
+/** The file with the task in it, or null when it would run into the text below. */
+function writeTask(
+  content: string,
+  task: HeartbeatShellTask,
+  place: "first" | "last",
+): string | null {
   const eol = detectEol(content);
   const lines = splitKeepingEols(content);
   const texts = lines.map(lineText);
-  const { header, items, indent, barrier } = locateTaskSection(texts);
+  // An empty list can also stand on a line below the key. It gives way to a real one.
+  const key = locateTaskSection(texts).header;
+  const below = texts.findIndex((line, index) => index > key && !isBlankOrComment(line));
+  const empty = key < 0 ? null : (texts[below] ?? "").match(/^(\s+)\[\s*\]\s*(#.*)?$/);
+  if (empty) {
+    const comment = empty[2] ? [empty[1] + empty[2]] : [];
+    lines.splice(below, 1, ...comment.map((line) => line + eol));
+    texts.splice(below, 1, ...comment);
+  }
+  const { header, items, indent, barrier, end } = locateTaskSection(texts);
   const serialized = serializeTask(task, indent).split("\n");
 
   if (header < 0) {
     // Append the key after the existing document rather than guessing a spot
     // inside it; nothing follows, so the block cannot be cut short by a heading.
     const added = [TASKS_HEADER, "", ...serialized].map((line) => line + eol).join("");
-    if (content.trim() === "") return content + added;
-    const terminated = content.endsWith("\n") ? content : content + eol;
+    const terminated = content === "" || content.endsWith("\n") ? content : content + eol;
+    if (content.trim() === "") return terminated + added;
     const separated = texts[texts.length - 1].trim() === "";
     return terminated + (separated ? "" : eol) + added;
   }
@@ -419,7 +472,7 @@ export function upsertHeartbeatShellTask(
   // them), and leaving the extras behind keeps them scheduled. RealTimeX does
   // not read a copy behind a heading or an unindented comment, so it moves above.
   const own = items.filter(
-    (item) => taskItemValue(texts.slice(item.start, item.end), "name") === task.name,
+    (item) => taskItemName(texts.slice(item.start, item.end)) === task.name,
   );
   const kept = own.find((item) => item.start < barrier);
   for (const duplicate of own.filter((item) => item !== kept).reverse()) {
@@ -446,8 +499,11 @@ export function upsertHeartbeatShellTask(
     }
   } else {
     // Such a line can also stand inside the last item; then go above that item.
-    const last = items.filter((item) => item.start < barrier).at(-1);
-    const at = !last ? header + 1 : last.end > barrier ? last.start : last.end;
+    const last = place === "first" ? undefined : items.filter((item) => item.start < barrier).at(-1);
+    const at = !last ? header + 1 : last.tail > barrier ? last.start : last.tail;
+    // Deeper text that begins no item would become part of the task.
+    const follows = texts.slice(at, end).find((line) => !isBlankOrComment(line)) ?? "";
+    if (indentOf(follows) >= Math.max(indent.length, 1) && !isDash(follows)) return null;
     if (!lines[at - 1].endsWith("\n")) lines[at - 1] += eol;
     const next = texts[at];
     const separate = next !== undefined && next.trim() !== "" && next.trim() !== "---";
@@ -475,12 +531,10 @@ export function upsertHeartbeatShellTask(
  * - `on`: the mapping RealTimeX reads has `enabled: true`.
  * - `off`: there is a mapping that is not clearly on, or one that says off.
  * - `missing`: no mapping, and one can be added.
- * - `unreadable`: a form RealTimeX rejects or this module can't edit safely.
+ * - `unreadable`: RealTimeX rejects the file, does not find the task in it, or
+ *   this module can't tell. Nothing may be said to run then.
  */
 export type HeartbeatSwitch = "on" | "off" | "missing" | "unreadable";
-
-const ROOT_KEYS = new Set(["heartbeat", "main-task", "mainTask", "tasks"]);
-const LOOSE_START_PATTERN = /^(heartbeat|main-task|mainTask|tasks)\s*:/;
 
 /** Whether a `heartbeat:` key at `index` has exactly one `enabled` with the given value. */
 function mappingEnabled(texts: string[], index: number, end: number): "true" | "false" | null {
@@ -510,122 +564,66 @@ function mappingEnabled(texts: string[], index: number, end: number): "true" | "
   return /^(false|False|FALSE)$/.test(values[0]) ? "false" : null;
 }
 
-/**
- * Root keys of a YAML region with their line, or null when a line at the root is
- * something RealTimeX rejects: prose, an unknown or repeated key, a list that
- * belongs to no `tasks:`.
- */
-function rootKeys(
-  texts: string[],
-  start: number,
-  end: number,
-  allowed: Set<string> = ROOT_KEYS,
-): Map<string, number> | null {
-  const keys = new Map<string, number>();
-  let root: number | null = null;
-  let last: string | null = null;
-  for (let index = start; index < end; index += 1) {
-    const text = texts[index];
-    if (text.trim() === "" || text.trimStart().startsWith("#")) continue;
-    const indent = indentOf(text);
-    root ??= indent;
-    if (indent > root) continue;
-    if (indent < root) return null;
-    if (/^-(\s|$)/.test(text.trim())) {
-      if (last !== "tasks") return null;
-      continue;
-    }
-    const key = text.trim().match(/^([\w-]+)\s*:(\s|$)/)?.[1];
-    if (!key || !allowed.has(key) || keys.has(key)) return null;
-    keys.set(key, index);
-    last = key;
-  }
-  return keys;
+/** Where the mapping stands or goes. */
+interface HeartbeatMappingPlace {
+  state: "on" | "off" | "missing";
+  /** `off` because the file says so, not because the mapping is unclear. */
+  paused: boolean;
+  /** Line index for a missing mapping. */
+  insertAt: number;
+  /** Whether a missing mapping needs front matter of its own. */
+  asFrontMatter: boolean;
 }
 
 /**
- * Read the switch the way RealTimeX does (`parseHeartbeatDesiredState`), and
- * find where a missing one goes.
+ * Find the mapping where RealTimeX looks for it (`parseHeartbeatDesiredState`),
+ * or the place for a missing one.
  *
  * With front matter only the front matter counts for the switch, and tasks come
  * from it or else from a `tasks:` key in the text. Without it RealTimeX reads
  * one block: from the first line that looks like a known key, indented or not,
- * to the next heading. `insertAt` is a line index; `asFrontMatter` asks for new
- * front matter, for a file whose first such line is not its `tasks:` key.
+ * to the next heading. A file whose first such line is not its `tasks:` key gets
+ * new front matter.
+ *
+ * This only looks for lines. Whether RealTimeX accepts the file, and finds the
+ * task in it, is for `readHeartbeatDocument` to say.
  */
-function inspectHeartbeatSwitch(
-  texts: string[],
-): { state: HeartbeatSwitch; insertAt: number; asFrontMatter: boolean } {
-  const result = (state: HeartbeatSwitch, insertAt = 0, asFrontMatter = false) => ({
+function locateMapping(texts: string[]): HeartbeatMappingPlace {
+  const place = (state: HeartbeatMappingPlace["state"], insertAt = 0, asFrontMatter = false) => ({
     state,
+    paused: false,
     insertAt,
     asFrontMatter,
   });
-  const regionEnd = (start: number) => {
-    const heading = texts.findIndex((line, index) => index > start && HEADING_PATTERN.test(line));
-    return heading < 0 ? texts.length : heading;
-  };
-  /** The text's own `tasks:` block is readable when it is the only one and holds nothing else. */
-  const bodyTasksReadable = (from: number) => {
-    const found = texts.flatMap((line, index) =>
-      index >= from && /^tasks\s*:/.test(line) ? [index] : [],
+  const close = frontMatterClose(texts);
+  const start =
+    close === null
+      ? texts.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()))
+      : texts.findIndex((line) => line.trim() !== "") + 1;
+  const heading = texts.findIndex((line, index) => index > start && HEADING_PATTERN.test(line));
+  const end = close !== null && close >= 0 ? close : heading < 0 ? texts.length : heading;
+
+  if (start >= 0) {
+    const block = texts.slice(start, end);
+    const root = indentOf(block.find((line) => !isBlankOrComment(line)) ?? "");
+    const mapping = block.findIndex(
+      (line) => indentOf(line) === root && /^\s*heartbeat\s*:/.test(line),
     );
-    if (found.length === 0) return true;
-    return (
-      found.length === 1 &&
-      rootKeys(texts, found[0], regionEnd(found[0]), new Set(["tasks"])) !== null
-    );
-  };
+    if (mapping >= 0) {
+      const enabled = mappingEnabled(texts, start + mapping, end);
+      return { ...place(enabled === "true" ? "on" : "off"), paused: enabled === "false" };
+    }
+  }
   // A mapping where RealTimeX does not look still shows that somebody paused it.
   const pausedElsewhere = texts.some(
     (line, index) =>
       /^heartbeat\s*:/.test(line) && mappingEnabled(texts, index, texts.length) === "false",
   );
-  const { header: edited, items, cut } = locateTaskSection(texts);
-  // RealTimeX gets only the first half of such a task, and may reject the file for it.
-  const torn = items.some((item) => item.start < cut && item.end > cut);
-
-  const close = frontMatterClose(texts);
-  if (close !== null) {
-    if (close < 0) return result("unreadable");
-    const open = texts.findIndex((line) => line.trim() !== "");
-    const keys = rootKeys(texts, open + 1, close);
-    if (!keys) return result("unreadable");
-    const mapping = keys.get("heartbeat");
-    const enabled = mapping === undefined ? null : mappingEnabled(texts, mapping, close);
-    if (mapping !== undefined && enabled !== "true") return result("off");
-    const tasks = keys.get("tasks");
-    // The task has to stand where RealTimeX looks for it.
-    const readable = tasks === undefined ? bodyTasksReadable(close + 1) : tasks === edited;
-    if (!readable || torn) return result("unreadable");
-    if (enabled === "true") return result("on");
-    // New lines go at column 0, so an indented document can't take them.
-    const first = keys.values().next().value;
-    if (first !== undefined && indentOf(texts[first]) > 0) return result("unreadable");
-    return pausedElsewhere ? result("off") : result("missing", open + 1);
-  }
-
-  const start = texts.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
-  if (start < 0) return result(pausedElsewhere ? "off" : "missing", 0, true);
-  const end = regionEnd(start);
-  const keys = rootKeys(texts, start, end);
-  const mapping = keys?.get("heartbeat") ?? (/^\s*heartbeat/.test(texts[start]) ? start : undefined);
-  if (mapping !== undefined) {
-    const enabled = mappingEnabled(texts, mapping, end);
-    if (enabled !== "true") return result("off");
-    const tasks = keys?.get("tasks");
-    // Without tasks of its own the block leaves them to the text after it.
-    const readable = tasks === undefined ? bodyTasksReadable(end) : tasks === edited;
-    return result(keys && readable && !torn ? "on" : "unreadable");
-  }
-  if (pausedElsewhere) return result("off");
-  if (torn) return result("unreadable");
-  if (start === edited) return keys ? result("missing", start) : result("unreadable");
-  // Four spaces make a markdown example. Less than that is a real list, which new
-  // front matter would hide from the schedule.
-  const indent = indentOf(texts[start]);
-  if (indent > 0 && indent < 4) return result("unreadable");
-  return bodyTasksReadable(0) ? result("missing", 0, true) : result("unreadable");
+  if (pausedElsewhere) return { ...place("off"), paused: true };
+  if (close !== null) return place("missing", start);
+  return start >= 0 && start === locateTaskSection(texts).header
+    ? place("missing", start)
+    : place("missing", 0, true);
 }
 
 /** A zone RealTimeX accepts in the mapping, or null. An invalid one would void the whole file. */
@@ -640,21 +638,6 @@ export function heartbeatTimeZone(
   }
 }
 
-/** Names of the scheduled tasks that RealTimeX reads in the edited section, without `exclude`. */
-function scheduledTaskNames(texts: string[], exclude: string): string[] {
-  const { items, cut } = locateTaskSection(texts);
-  const names = items.flatMap(({ start, end }) => {
-    if (start >= cut) return [];
-    const item = texts.slice(start, end);
-    const name = taskItemValue(item, "name");
-    const interval = taskItemValue(item, "interval");
-    const scheduled =
-      interval?.toLowerCase() !== "disabled" && Boolean(interval || taskItemValue(item, "cron"));
-    return name && name !== exclude && scheduled ? [name] : [];
-  });
-  return [...new Set(names)];
-}
-
 export interface HeartbeatDeployEdit {
   content: string;
   /** `switched_on` when this edit added the mapping; otherwise what the file says. */
@@ -665,7 +648,9 @@ export interface HeartbeatDeployEdit {
 
 /** Read-only view of the switch, for a page that shows an existing deployment. */
 export function readHeartbeatSwitch(content: string): HeartbeatSwitch {
-  return inspectHeartbeatSwitch(splitKeepingEols(content.replace(/^\uFEFF/, "")).map(lineText)).state;
+  const { state, paused } = locateMapping(splitKeepingEols(content.replace(/^\uFEFF/, "")).map(lineText));
+  // The sentence for `off` names one thing to do. In a broken file that is not enough.
+  return (state !== "off" || paused) && !readHeartbeatDocument(content) ? "unreadable" : state;
 }
 
 /**
@@ -689,13 +674,17 @@ export function deployHeartbeatShellTask(
   const content = upsertHeartbeatShellTask(source, task);
   const lines = splitKeepingEols(content);
   const texts = lines.map(lineText);
-  const { state, insertAt, asFrontMatter } = inspectHeartbeatSwitch(texts);
+  const { state, insertAt, asFrontMatter } = locateMapping(texts);
+  const reading = readHeartbeatDocument(content);
+  const found = (read: HeartbeatReading | null) =>
+    read !== null && read.enabled && read.tasks.some((one) => one.name === task.name);
   const unchanged = (value: HeartbeatDeployEdit["state"]) => ({
     content: bom + content,
     state: value,
     alsoSwitchedOn: [],
   });
-  if (state !== "missing") return unchanged(state);
+  if (state === "off") return unchanged(readHeartbeatSwitch(content) === "off" ? "off" : "unreadable");
+  if (state === "on") return unchanged(found(reading) ? "on" : "unreadable");
 
   const eol = detectEol(original);
   const mapping = [
@@ -707,10 +696,18 @@ export function deployHeartbeatShellTask(
     ? ["---", ...mapping, "---", ""]
     : [...mapping, ...(texts[insertAt]?.trim() === "---" ? [] : [""])];
   lines.splice(insertAt, 0, ...added.map((line) => line + eol));
+  const switched = lines.join("");
+  // Front matter that holds only a comment is readable once the mapping stands in it.
+  const after = readHeartbeatDocument(switched);
+  if (!after || !found(after) || !isSafeEdit(reading, after, task)) {
+    return unchanged("unreadable");
+  }
   return {
-    content: bom + lines.join(""),
+    content: bom + switched,
     state: "switched_on",
-    alsoSwitchedOn: scheduledTaskNames(texts, task.name),
+    alsoSwitchedOn: after.tasks
+      .filter((one) => one.scheduled && one.name !== task.name)
+      .map((one) => one.name),
   };
 }
 

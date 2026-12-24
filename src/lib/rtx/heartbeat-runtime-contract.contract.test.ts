@@ -7,6 +7,7 @@ import {
   deployHeartbeatShellTask,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
+import { readHeartbeatDocument } from "@/lib/rtx/heartbeat-document";
 
 /**
  * Assert the emitted HEARTBEAT.md against RealTimeX's *real* task parser.
@@ -237,6 +238,8 @@ interface RuntimeView {
   timezone: string | null;
   tasks: string[];
   scheduled: string[];
+  /** Every task with all RealTimeX knows about it. */
+  full: string[];
   /** What the older task reader sees; approval of shell tasks uses it. */
   listed: string[];
 }
@@ -256,6 +259,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
         enabled: snapshot ? snapshot.config.enabled : null,
         timezone: snapshot ? snapshot.config.timezone : null,
         tasks: tasks.map((task) => task.name),
+        full: tasks.map((task) => JSON.stringify(task)),
         scheduled: tasks
           .filter((task) => task.cron || (task.interval && task.interval !== "disabled"))
           .map((task) => task.name),
@@ -364,6 +368,22 @@ function generateFiles(): GeneratedFile[] {
   return files;
 }
 
+/** Where Signals reads the file as a whole, RealTimeX must accept it and see the same. */
+function disagreement(content: string, view: RuntimeView): string | null {
+  const reading = readHeartbeatDocument(content);
+  if (!reading) return null;
+  if (view.status === "invalid") return "Signals reads it, RealTimeX rejects it";
+  const mine = [
+    reading.enabled,
+    reading.tasks.map((task) => task.name),
+    reading.tasks.filter((task) => task.scheduled).map((task) => task.name),
+  ];
+  const theirs = [view.enabled, view.tasks, view.scheduled];
+  return JSON.stringify(mine) === JSON.stringify(theirs)
+    ? null
+    : `Signals reads ${JSON.stringify(mine)}, RealTimeX ${JSON.stringify(theirs)}`;
+}
+
 /** Lines of `before` that are missing from `after`, in order, with their line ends. */
 function lostLines(before: string, after: string): string[] {
   const rest = after.split(/(?<=\n)/);
@@ -401,6 +421,12 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         const was = before[index];
         const is = after[index];
         states[edit.state] = (states[edit.state] ?? 0) + 1;
+
+        for (const [text, view] of [[content, was], [edit.content, is]] as const) {
+          const reason = disagreement(text, view);
+          if (reason) fail(reason);
+          if (view.status !== "invalid" && !readHeartbeatDocument(text)) fail("not read by Signals");
+        }
 
         const runs = is.status === "valid" && is.enabled === true;
         const saysOn = edit.state === "switched_on" || edit.state === "on";
@@ -454,6 +480,214 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         expect(states[state], state).toBeGreaterThan(0);
       }
       expect(failures.length, `${JSON.stringify(states)}\n${failures.slice(0, 60).join("\n")}`).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+/** A task that uses every kind of value, one line each, so a comment can go between any two. */
+const RICH_TASK = [
+  "- name: rich",
+  "  agent: '@claude'",
+  "  thread-slug: daily",
+  "  owner:",
+  "    pluginId: x",
+  "    note: two words",
+  "  runtime-option-values:",
+  "    level: high",
+  "  skills:",
+  "    - alpha",
+  "    - beta@latest:prefer",
+  "  preferred-skills:",
+  "  - gamma",
+  "  prompt: |",
+  "    One: two",
+  "",
+  "    - three # four",
+  "  timeout: 1h30m",
+  "  model: \"a: b\"",
+  "  cron: 0 8 * * 1-5",
+  "  direct-prompt: true",
+];
+const COMMENTS = ["# c", "#c", "#", "  # c", "      # c", "# c\n", "#    - old", "#  cron: x", "# c\n# d"];
+/** One mistake each that makes RealTimeX reject the whole file, or a form it accepts. */
+const TASK_LINES = [
+  "prompt: Check this: the inbox",
+  "prompt: 'Check this: the inbox'",
+  "prompt: see http://x.test/a#b",
+  "prompt: one\n    two\n    three",
+  "prompt: one\n    two: three",
+  "prompt: one\n  # c\n    two",
+  "prompt: \"one\n    two\"",
+  "prompt: >-\n    one\n    two",
+  "prompt: |2\n    one",
+  "prompt:\n    one\n    two",
+  "prompt: [a",
+  "prompt: 'a' b",
+  "prompt:",
+  "prompt: p\n  cron: 0 8 * * *\n  interval: 1h",
+  "prompt: p\n  interval: daily",
+  "prompt: p\n  interval: 1h30m",
+  "prompt: p\n  interval: 30",
+  "prompt: p\n  interval: 0m",
+  "prompt: p\n  interval: Disabled",
+  "prompt: p\n  interval: 1h # c",
+  "prompt: p\n  interval: |\n    1h",
+  "prompt: p\n  cron: 0 25 * * *",
+  "prompt: p\n  cron: '@daily'",
+  "prompt: p\n  cron: H 8 * * *",
+  "prompt: p\n  cron: 0 8 * * MON,THU",
+  "prompt: p\n  cron: \"*/5 * * * *\"",
+  "prompt: p\n  cron: */5 * * * *",
+  "prompt: p\n  description: x",
+  "prompt: p\n  prompt: q",
+  "prompt: p\n  thread-slug: a\n  threadSlug: b",
+  "prompt: p\n  name: b",
+  "prompt: p\n  default: yes",
+  "prompt: p\n  default: true",
+  "prompt: p\n  owner: me",
+  "prompt: p\n  owner: { pluginId: x, tags: [a, b] }",
+  "prompt: p\n  prompt-artifact-retention: forever",
+  "prompt: p\n  prompt-artifact-retention: durable",
+  "prompt: p\n  executor: python",
+  "prompt: p\n  executor: shell",
+  "prompt: p\n  thread-id: 0x10",
+  "prompt: p\n  model: 4.5",
+  "prompt: p\n  model: 2026-12-23",
+  "prompt: p\n   model: m",
+  "prompt: p\n model: m",
+  "prompt: p\n\tmodel: m",
+  "prompt: &p text",
+  "prompt: p\n  agent: @claude",
+  "prompt: |\n    p\n  agent: @claude",
+  "prompt: p\n- name: a",
+  "prompt: p\n- id: a\n  name: b\n  prompt: p",
+  "prompt: p\n- just text",
+  "prompt: p\n  skills: alpha, beta",
+  "prompt: p\n  skills:\n   - alpha\n   - beta",
+  "prompt: p\n  skills:\n   - alpha\n    - beta",
+];
+const SETTING_LINES = [
+  "every: 30m",
+  "every: daily",
+  "check-interval: 0m",
+  "timezone: Asia/Ho_Chi_Minh",
+  "timezone: Mars/Base",
+  "active-hours:\n    start: 08:00\n    end: 24:00",
+  "active-hours:\n    start: 24:00",
+  "active-hours: 08:00-17:00",
+  "auto-pilot: true",
+  "auto-pilot: on",
+  "color: red",
+  "enabled: true",
+  // `agent: name` is left out: RealTimeX opens its database to resolve it.
+  "agent:\n    terminal: { provider: claude }",
+];
+const PLACES: Record<string, (list: string) => string> = {
+  loose: (list) => `# H\n\ntasks:\n${list}`,
+  "loose, on": (list) => `heartbeat:\n  enabled: true\ntasks:\n${list}\n## Notes\n\nText.\n`,
+  "front matter": (list) => `---\ntasks:\n${list}---\n\n# H\n`,
+  "front matter, on": (list) => `---\nheartbeat:\n  enabled: true\ntasks:\n${list}---\n`,
+  "front matter, tasks in the text": (list) => `---\nheartbeat:\n  enabled: true\n---\n\ntasks:\n${list}`,
+};
+const OLD_SCOUT = `- name: ${SCOUT.name}\n  executor: shell\n  command: bash old.sh\n  interval: 1h\n`;
+
+/** Every comment at every place in a task, and every form above, around a scout or without one. */
+function generateTaskFiles(): Array<{ label: string; content: string }> {
+  const lists: Array<[string, string]> = [];
+  for (const comment of COMMENTS) {
+    for (let at = 0; at <= RICH_TASK.length; at += 1) {
+      const rich = [...RICH_TASK.slice(0, at), comment, ...RICH_TASK.slice(at)].join("\n") + "\n";
+      const label = `${JSON.stringify(comment)} at ${at}`;
+      lists.push([label, rich], [`${label}, scout above`, OLD_SCOUT + rich], [`${label}, scout below`, rich + OLD_SCOUT]);
+    }
+  }
+  for (const line of TASK_LINES) {
+    lists.push([JSON.stringify(line), `- name: a\n  agent: claude\n  ${line}\n`]);
+  }
+  const files = lists.flatMap(([label, list]) =>
+    Object.entries(PLACES).map(([place, build]) => ({ label: `${place} | ${label}`, content: build(list) })),
+  );
+  for (const line of SETTING_LINES) {
+    files.push({ label: line, content: `heartbeat:\n  enabled: true\n  ${line}\ntasks:\n${AGENT_TASK}` });
+    files.push({ label: `${line}, alone`, content: `heartbeat:\n  ${line}\ntasks:\n${AGENT_TASK}` });
+  }
+  return files.flatMap(({ label, content }) => [
+    { label: `${label} | lf`, content },
+    { label: `${label} | crlf`, content: content.replace(/\n/g, "\r\n") },
+  ]);
+}
+
+describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
+  it("changes no other task, and says on only for a file RealTimeX accepts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-tasks-"));
+    try {
+      const files = generateTaskFiles();
+      const edits = files.map(({ content }) => {
+        try {
+          return deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh");
+        } catch {
+          return null;
+        }
+      });
+      const before = readWithRealtimeX(appRepo as string, dir, files.map((f) => f.content));
+      const after = readWithRealtimeX(
+        appRepo as string,
+        dir,
+        edits.map((edit, index) => edit?.content ?? files[index].content),
+      );
+      const failures: string[] = [];
+      const seen = { accepted: 0, rejected: 0, unsure: [] as string[] };
+
+      files.forEach(({ label, content }, index) => {
+        const fail = (reason: string) => failures.push(`${label}: ${reason}`);
+        const edit = edits[index];
+        const was = before[index];
+        const is = after[index];
+        for (const [text, view] of [[content, was], [edit?.content ?? content, is]] as const) {
+          const reason = disagreement(text, view);
+          if (reason) fail(reason);
+          if (view.status !== "invalid" && !readHeartbeatDocument(text)) seen.unsure.push(label);
+        }
+        seen[was.status === "invalid" ? "rejected" : "accepted"] += 1;
+        if (!edit) return fail("refused");
+
+        const others = (view: RuntimeView) =>
+          view.full.filter((task) => !["ex", SCOUT.name].includes(JSON.parse(task).name));
+        if (was.status !== "invalid" && others(was).some((task) => !is.full.includes(task))) {
+          fail(`a task changed; RealTimeX reads ${is.status}`);
+        }
+        const runs = is.status === "valid" && is.enabled === true && is.tasks.includes(SCOUT.name);
+        if (["on", "switched_on"].includes(edit.state) !== runs) {
+          // Not being sure is allowed, a wrong claim is not.
+          if (!runs || readHeartbeatDocument(edit.content)) fail(`says ${edit.state}, runs: ${runs}`);
+        }
+        if (deployHeartbeatShellTask(edit.content, SCOUT).content !== edit.content) {
+          fail("a second deploy changes the file");
+        }
+        // The scout's own old lines are replaced, and take a blank line along when they move.
+        const own = /^- name: snowball-seed-scout\r?\n(?: {2}[a-z].*\r?\n)+/gm;
+        const rest = (text: string) =>
+          text
+            .replace(own, "")
+            .split(/(?<=\n)/)
+            .filter((line) => line.trim() !== "")
+            .join("");
+        const lost = lostLines(rest(content), rest(edit.content));
+        if (lost.length > 0) fail(`lost ${JSON.stringify(lost)}`);
+      });
+
+      expect(failures.length, failures.slice(0, 60).join("\n")).toBe(0);
+      expect(seen.accepted).toBeGreaterThan(0);
+      expect(seen.rejected).toBeGreaterThan(0);
+      // Forms Signals does not read although RealTimeX does. It then says so and adds no switch.
+      const unsure = new Set(seen.unsure.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")));
+      expect([...unsure].sort()).toEqual([
+        '"prompt: &p text"',
+        '"prompt: p\\n  model: 2026-12-23"',
+        '"prompt: p\\n  thread-id: 0x10"',
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

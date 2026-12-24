@@ -153,7 +153,10 @@ describe("deploying the scout switches the workspace heartbeat on (#330)", () =>
     await ws.deploy();
 
     const next = await ws.read();
-    expect(next.startsWith(`---\n${MAPPING}---\n\n${text}`)).toBe(true);
+    // The file with the example can't be read as a whole, so the scout goes on top of the list.
+    const [scout = ""] = next.match(/\n- name: snowball-seed-scout\n(?: {2}.*\n)+/) ?? [];
+    expect(scout).not.toBe("");
+    expect(next.replace(scout, "")).toBe(`---\n${MAPPING}---\n\n${text}`);
   });
 
   it("writes the task but no switch into a file RealTimeX rejects, and says so", async () => {
@@ -167,7 +170,7 @@ describe("deploying the scout switches the workspace heartbeat on (#330)", () =>
     expect(result).toMatchObject({
       heartbeat: {
         state: "unreadable",
-        notes: [expect.stringContaining("could not switch the heartbeat on"), APPROVAL],
+        notes: [expect.stringContaining("can't read HEARTBEAT.md as a whole"), APPROVAL],
       },
     });
   });
@@ -338,5 +341,140 @@ describe("where RealTimeX stops reading the tasks (#330)", () => {
     const { content, state, alsoSwitchedOn } = edit(`tasks:\n${list}`);
     expect(content).toContain(`tasks:\n${list}\n  - name: scout\n`);
     expect([state, alsoSwitchedOn]).toEqual(["switched_on", ["a"]]);
+  });
+});
+
+describe("a file with other tasks stays whole (#330)", () => {
+  const SCOUT_LINES = /- name: snowball-seed-scout\n(?: {2,}.*\n)+/;
+  const brief = (middle: string) =>
+    `- name: brief\n  agent: claude\n${middle}  prompt: Write the brief\n  interval: 24h\n`;
+  const frontMatter = (list: string) => `---\ntasks:\n${list}---\n\n# H\n`;
+
+  it.each([
+    ["a key after the comment", frontMatter(brief("# one thread\n  thread-slug: daily\n"))],
+    ["a blank line after it", frontMatter(brief("# why\n\n"))],
+    ["a mapping after it", frontMatter(brief("# plugin\n  owner:\n    pluginId: x\n"))],
+    ["a comment inside a mapping", frontMatter(brief("  runtime-option-values:\n# deep\n    level: high\n"))],
+    ["a comment inside a list", frontMatter(brief("  skills:\n    - alpha\n#    - beta\n    - gamma\n"))],
+    ["a comment above a list", frontMatter(brief("  skills:\n# mine\n  - alpha\n"))],
+    ["no space after #, no front matter", `# H\n\ntasks:\n${brief("#one thread\n  thread-slug: daily\n")}`],
+  ])("never writes into the middle of a task: %s", async (_name, text) => {
+    const task = text.slice(text.indexOf("- name: brief"), text.indexOf("24h\n") + 4);
+    // Without the switch, and with it: such a workspace runs its tasks today.
+    for (const mapping of ["", "heartbeat:\n  enabled: true\n"]) {
+      const ws = await workspace(text.replace("tasks:\n", `${mapping}tasks:\n`));
+      expect(await ws.deploy()).toMatchObject({
+        heartbeat: mapping
+          ? { state: "on", alsoSwitchedOn: [] }
+          : { state: "switched_on", alsoSwitchedOn: ["brief"] },
+      });
+      const next = await ws.read();
+      expect(next).toContain(task);
+      expect(next).toMatch(SCOUT_LINES);
+
+      expect(await readSnowballSeedScoutDeployment(ws.env)).toMatchObject({
+        heartbeat: { state: "on" },
+      });
+      expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "on" } });
+      expect(await ws.read()).toBe(next);
+    }
+  });
+
+  const unreadable = "Signals can't read HEARTBEAT.md as a whole";
+  const task = (lines: string) => `- name: a\n  agent: claude\n${lines}`;
+  it.each([
+    ["an unquoted colon", task("  prompt: Check this: the inbox\n  interval: 1h\n")],
+    ["cron and interval", task("  prompt: p\n  cron: 0 8 * * *\n  interval: 1h\n")],
+    ["two tasks with one name", task("  prompt: p\n").repeat(2)],
+    ["an interval in words", task("  prompt: p\n  interval: daily\n")],
+    ["an unknown field", task("  description: x\n  prompt: p\n")],
+  ])("does not say on for a file RealTimeX rejects: %s", async (_name, list) => {
+    const mapping = "heartbeat:\n  enabled: true\n";
+    for (const text of [
+      `# H\n\ntasks:\n${list}`,
+      `# H\n\n${mapping}tasks:\n${list}`,
+      frontMatter(list),
+      frontMatter(list).replace("tasks:", `${mapping}tasks:`),
+    ]) {
+      const ws = await workspace(text);
+      const result = await ws.deploy();
+
+      const status = {
+        heartbeat: {
+          state: "unreadable",
+          alsoSwitchedOn: [],
+          notes: [expect.stringContaining(unreadable), APPROVAL],
+        },
+      };
+      expect(result).toMatchObject(status);
+      expect(await readSnowballSeedScoutDeployment(ws.env)).toMatchObject(status);
+      const next = await ws.read();
+      expect(next).toContain(list);
+      expect(next.includes("heartbeat:")).toBe(text.includes("heartbeat:"));
+
+      expect(await ws.deploy()).toMatchObject(status);
+      expect(await ws.read()).toBe(next);
+    }
+  });
+
+  it("leaves a task whole that a heading-like comment already cuts for RealTimeX", async () => {
+    const list = brief("  skills:\n    - alpha\n#    - beta\n    - gamma\n");
+    const ws = await workspace(`tasks:\n${list}`);
+    expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "unreadable" } });
+    const once = await ws.read();
+    expect(once).toContain(list);
+    await ws.deploy();
+    expect(await ws.read()).toBe(once);
+  });
+
+  it("does not say on for a setting RealTimeX rejects", async () => {
+    const ws = await workspace("heartbeat:\n  enabled: true\n  every: daily\ntasks: []\n");
+    expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "unreadable" } });
+  });
+
+  it.each([
+    ["under an empty list", "tasks:\n  # add your tasks here, one item each\n\n## Notes\n"],
+    [
+      "between the scout and the next task",
+      `tasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: old\n  interval: 1h\n\n  # the brief runs before work\n${BRIEF}`,
+    ],
+    [
+      "right below the scout",
+      `tasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: old\n  interval: 1h\n  # my note\n${BRIEF}`,
+    ],
+  ])("keeps an indented comment %s", async (_name, text) => {
+    const comment = text.match(/ {2}# .*\n/)?.[0] ?? "";
+    const ws = await workspace(text);
+    await ws.deploy();
+    const once = await ws.read();
+    expect(once).toContain(comment);
+    expect(once).not.toContain("command: old");
+
+    await ws.deploy();
+    expect(await ws.read()).toBe(once);
+    await ws.deploy(false);
+    expect(await ws.read()).toContain(comment);
+  });
+
+  it("writes nothing when the scout would stop another task, and says why", async () => {
+    // RealTimeX tells tasks apart by id, then name, and rejects a file with two alike.
+    const text = `tasks:\n${BRIEF.replace("- name:", "- id: snowball-seed-scout\n  name:")}`;
+    const ws = await workspace(text);
+    const config = buildSnowballSeedScoutDeployConfig(
+      readSnowballSeedScoutConfig(buildSnowballSeedScoutTemplateConfig()),
+    );
+    for (const enabled of [true, false]) {
+      const result = await deploySnowballSeedScout(
+        { templateId: "tpl-1", config: { ...config, enabled } },
+        ws.env,
+      );
+      expect(result).toMatchObject({
+        success: false,
+        errorCode: "unsupported_heartbeat",
+        error: expect.stringContaining("read a task in it differently"),
+      });
+    }
+    expect(await ws.read()).toBe(text);
+    expect(await readSnowballSeedScoutDeployment(ws.env)).toMatchObject({ deployment: null });
   });
 });
