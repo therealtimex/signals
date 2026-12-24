@@ -4,6 +4,16 @@ import { nameChange } from "@/lib/platforms/gmail/known-contact-name";
 import { fullNameOf, hasRealName, isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
 
 /**
+ * The first and last name of a contact that has only one of them, when its card shows a full name without
+ * saying which is which: what stands before or behind the stored one is the other.
+ */
+function besideStoredPart(shown: string, { firstName, lastName }: PersonName): PersonName {
+  if (!isRealName(lastName) && shown.startsWith(`${firstName} `)) return { firstName, lastName: shown.slice(firstName!.length).trim() };
+  if (!isRealName(firstName) && shown.endsWith(` ${lastName}`)) return { firstName: shown.slice(0, -lastName!.length).trim(), lastName };
+  return {};
+}
+
+/**
  * Write what a Google card or person says to a contact Signals already has. A value Google doesn't
  * have is undefined here and changes nothing.
  *
@@ -24,13 +34,16 @@ export function updateKnownContact(
   if (!stored) return;
   const ownName = fullNameOf(stored);
   const { name: _name, ...details } = card;
-  if (!isRealName(stored.name) && isRealName(card.name) && (!isRealName(ownName) || (card.firstName && card.lastName))) {
-    const { firstName, lastName } = card.firstName || card.lastName ? card : parseName(card.name);
-    db.transaction(() => {
-      updateContact(contactId, { ...details, firstName: firstName ?? null, lastName: lastName ?? null }, source);
-      updateContact(contactId, { name: card.name }, source);
-    });
-    return;
+  if (!isRealName(stored.name) && isRealName(card.name)) {
+    const guessed = isRealName(ownName) ? besideStoredPart(card.name, stored) : parseName(card.name);
+    const { firstName, lastName } = card.firstName || card.lastName ? card : guessed;
+    if (!isRealName(ownName) || (firstName && lastName)) {
+      db.transaction(() => {
+        updateContact(contactId, { ...details, firstName: firstName ?? null, lastName: lastName ?? null }, source);
+        updateContact(contactId, { name: card.name }, source);
+      });
+      return;
+    }
   }
   // A card without a name says nothing about the contact's.
   const known = isRealName(ownName) && hasRealName(card) ? { ...stored, name: ownName } : stored;

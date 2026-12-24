@@ -437,6 +437,20 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
       }
     });
 
+    it.each([
+      [{ firstName: "Alice" }, "Alice Hill", { firstName: "Alice", lastName: "Hill" }],
+      [{ firstName: "Mary Ann" }, "Mary Ann Lee", { firstName: "Mary Ann", lastName: "Lee" }],
+      [{ firstName: "Mary Ann", lastName: "Lee" }, "Mary Ann Lee", { firstName: "Mary Ann", lastName: "Lee" }],
+      [{ lastName: "Lee" }, "Mary Ann Lee", { firstName: "Mary Ann", lastName: "Lee" }],
+      [{ firstName: "Alice", lastName: HOME }, "Alice Hill", { firstName: "Alice", lastName: "Hill" }],
+    ])("with %j gets its full name from a card that only shows %s", async (stored, shown, names) => {
+      const { id } = createContact({ name: HOME, ...stored, email: HOME });
+      for (let round = 1; round <= 2; round++) {
+        expect(await bring({ shown, emails: [HOME], id: "own" })).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+        expect(getContactById(id)).toMatchObject({ name: shown, ...names });
+      }
+    });
+
     it("is still known by that name after it was merged into another one", async () => {
       const augusta = contact("Augusta King", "Globex");
       mergeContacts({ primaryContactId: augusta, secondaryContactIds: [alice()] });
