@@ -1,4 +1,5 @@
 import type { ContentItem, ContentPost, PlatformAccount } from "@/lib/db/types";
+import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
 import type { XLinkEntity } from "@/lib/platforms/x/client";
 import { hasSentText } from "@/lib/platforms/x/post-compare";
 import { plainHandle, sentByJob } from "@/lib/publish/check-published-post";
@@ -6,6 +7,25 @@ import type { PublishJobPayload } from "@/lib/publish/types";
 
 /** How far the clocks of X and of this computer may be apart, in seconds. */
 const CLOCK_ALLOWANCE = 5 * 60;
+
+/**
+ * Why a post the content item already has can't be the one this job published, or null. A job that
+ * was interrupted after its post was saved reports that post again, and that is fine.
+ */
+export function whyPublishedEarlier(
+  post: ContentPost,
+  job: { id: string; createdAt: number }
+): string | null {
+  const reported = listPublishJobsForContentItem(post.contentItemId).some(
+    ({ id, targetsParsed }) =>
+      id !== job.id &&
+      targetsParsed.some((target) => target.status === "published" && target.platformPostId === post.platformPostId)
+  );
+  if (reported) return "An earlier publish job of this content already reported it.";
+  return post.publishedAt !== null && post.publishedAt < job.createdAt - CLOCK_ALLOWANCE
+    ? "It was published before this publish job was created."
+    : null;
+}
 
 function storedLinks(item: ContentItem): XLinkEntity[] {
   try {

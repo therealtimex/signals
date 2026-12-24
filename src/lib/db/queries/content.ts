@@ -337,12 +337,14 @@ export function createContentPost(
 /**
  * Record that a content item is live as this post. A sync can import the post before the publisher
  * reports it: that post, with its numbers, then moves to the item, and the imported copy goes away.
- * That can't be undone, so `whyNotCopy` has to find no reason against it. Throws
- * PublishedPostRefusedError, and changes nothing, when the post can't be the item's.
+ * That can't be undone, so `whyNotCopy` has to find no reason against it. `whyNotNew` says why a
+ * post the item already has can't be the one reported now. Throws PublishedPostRefusedError, and
+ * changes nothing, when the post can't be the item's.
  */
 export function recordPublishedPost(
   data: Omit<NewContentPost, "id" | "platformPostId"> & { platformPostId: string },
-  whyNotCopy: (post: ContentPost, item: ContentItem) => string | null
+  whyNotCopy: (post: ContentPost, item: ContentItem) => string | null,
+  whyNotNew: (post: ContentPost) => string | null
 ): ContentPost {
   return db.transaction(() => {
     const known = getContentPostByPlatformId(data.platformPostId, data.platformAccountId);
@@ -356,6 +358,9 @@ export function recordPublishedPost(
       absorbImportedItem(known.contentItemId, data.contentItemId);
     } else if (known.targetId && known.targetId !== data.targetId) {
       throw new PublishedPostRefusedError("It was already reported for another profile this content went to.");
+    } else {
+      const reason = whyNotNew(known);
+      if (reason) throw new PublishedPostRefusedError(reason);
     }
     return db
       .update(contentPosts)

@@ -41,7 +41,7 @@ import {
 } from "@/lib/rtx/resource-teardown";
 import { postPublishCompletionThreadMessage } from "@/lib/rtx/publish-completion-thread";
 import { checkPublishedPost, PostCheckError } from "@/lib/publish/check-published-post";
-import { whyNotPublishedByJob } from "@/lib/publish/imported-copy";
+import { whyNotPublishedByJob, whyPublishedEarlier } from "@/lib/publish/imported-copy";
 import { AgentToolError } from "@/lib/agent-tools/types";
 
 export const getPublishJobSchema = z.object({
@@ -386,7 +386,8 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
               whyNotPublishedByJob(
                 post, item, { createdAt: job.createdAt, payload: job.payloadParsed }, account,
                 [handle, targetHandle, existingTarget.expectedHandle]
-              )
+              ),
+            (post) => whyPublishedEarlier(post, job)
           );
         }
         publishVariantForContentItem(job.contentItemId, { platform, publishedAt: now, targetId });

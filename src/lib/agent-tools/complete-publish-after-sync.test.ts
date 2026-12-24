@@ -9,6 +9,7 @@ import {
   createContentPost,
   getContentItem,
   getContentItemDetail,
+  updateContentItem,
 } from "@/lib/db/queries/content";
 import { upsertLaunch } from "@/lib/db/queries/launches";
 import { createIdentity } from "@/lib/db/queries/identities";
@@ -292,6 +293,56 @@ describe("complete_publish after a sync already imported the post", () => {
 
     expect(await report(job.id)).toMatchObject({ status: "completed" });
     expect(posts()).toEqual([expect.objectContaining({ contentItemId: item.id, targetId: expect.any(String) })]);
+  });
+
+  describe("when the content is published again", () => {
+    function nextJob(contentItemId: string, kind?: PublishJobKind) {
+      updateContentItem(contentItemId, { status: "draft", body: "New text" });
+      return createPublishJob({
+        contentItemId,
+        payload: { kind, text: "New text", mediaAssetIds: [], platforms: ["x"], composedAt: 1, sourcePostId: POST_ID },
+        platforms: ["x"],
+      });
+    }
+    const state = (contentItemId: string) => ({ item: getContentItem(contentItemId), posts: posts() });
+
+    it("refuses the post of the earlier job, still answers that job, and then takes the new post", async () => {
+      const { item, job } = draftWithJob();
+      await report(job.id);
+      const next = nextJob(item.id);
+      const before = state(item.id);
+
+      expect(await report(next.id)).toEqual({
+        error: expect.stringContaining("An earlier publish job of this content already reported it."),
+      });
+      expect(state(item.id)).toEqual(before);
+      expect(getPublishJobById(next.id)).toMatchObject({ status: "queued", targetsParsed: [{ status: "pending" }] });
+      expect(await report(job.id)).toMatchObject({ idempotent: true });
+
+      expect(await handleCompletePublish({
+        jobId: next.id, platform: "x", success: true, handle: "@brand", platformPostId: "1900000000000000002",
+      })).toMatchObject({ status: "completed" });
+      expect(posts()).toHaveLength(2);
+    });
+
+    it("refuses an older post that no job reported", async () => {
+      const { item, job } = draftWithJob();
+      createContentPost({
+        contentItemId: item.id, platformAccountId: ACCOUNT, platformPostId: POST_ID, status: "published",
+        publishedAt: now - 3600,
+      });
+      const before = state(item.id);
+      expect(await report(job.id)).toEqual({ error: expect.stringContaining("before this publish job was created") });
+      expect(state(item.id)).toEqual(before);
+    });
+
+    it("takes the earlier post when the new job reposted it", async () => {
+      const { item, job } = draftWithJob();
+      await report(job.id);
+      const before = posts();
+      expect(await report(nextJob(item.id, "repost").id)).toMatchObject({ status: "completed" });
+      expect(posts()).toEqual(before);
+    });
   });
 
   describe("with two profiles in one job", () => {
