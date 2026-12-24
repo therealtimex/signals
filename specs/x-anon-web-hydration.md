@@ -196,12 +196,15 @@ to leave `/i/user/…` (poll, reusing the redirect-grace pattern), then classify
 - Final URL passes `parseCanonicalXProfileUrl` (§6.4) → `resolved` with the extracted handle.
 - URL on a login/challenge path (`isXLoggedOutUrl` login-flow markers, `/account/access`, or a
   visible challenge/interstitial) → `login_wall`.
+- Chromium's own error page (`chrome-error:`), after a dropped connection for example →
+  `unavailable`, no login wall (#183). It stays one when X led to another site, which the origin
+  fence (§5.2) stops: Chromium can show the same page then.
 - Page settles on an X empty-state (`[data-testid="emptyState"]` text): "doesn't exist" →
   `terminal/not_found`; "suspended" → `terminal/suspended`; any other empty-state text →
   `timeout`-class retryable (do **not** cache ambiguous states as misses).
 - Otherwise → `timeout` (retryable).
 
-A `429` ends this at once, and a `403` takes the place of a login wall or a timeout (§5.2).
+A `429` ends this at once, and a `403` takes the place of a login wall, an error page or a timeout (§5.2).
 
 ## 5. Anonymous Profile Read (browser)
 
@@ -246,6 +249,9 @@ to**. Reading it in place makes the numeric path cost one page load instead of t
   text can't be read (a load that failed because there was no text is a refusal), and a `403` before
   an address that a script turns into that of a profile. A limit that X gives only to a data request
   of the page, and not to the page itself, is not recognized.
+- When the tab shows Chromium's own error page (`chrome-error:`), a last answer of `429` or `403` is
+  a refusal, whatever can be read. Otherwise the page is `unavailable`, which trips no
+  breaker, unless a script of X led to another site: that counts as a login wall (#183).
 - Every other status, **including 404**, returns `ok` with the markup and the status. The page,
   not the status line, distinguishes "no such account" from "suspended" (§6). A 404 the markup did
   not explain is still treated as `not_found`.

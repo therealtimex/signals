@@ -101,6 +101,13 @@ async function hasVisibleMarker(page: Page, selectors: readonly string[]): Promi
   return false;
 }
 
+/** Where Chromium leaves the tab when a page can't be loaded, a dropped connection for example. */
+function isFailedPage(page: Page): boolean {
+  return page.url().startsWith("chrome-error:");
+}
+
+const PAGE_NOT_LOADED = { status: "unavailable", message: "The page of X could not be loaded" } as const;
+
 function isLoginOrChallengeUrl(rawUrl: string): boolean {
   try {
     const url = new URL(rawUrl);
@@ -277,11 +284,21 @@ export async function createAnonHandleResolver(
   let page: Page | null = null;
   /** The last answer to a page load of the tab, also when X's own script led it there or the load failed. */
   let answer: PageResponse | null = null;
+  /** X led the tab to another site. The fence stops that, unless it was a redirect. */
+  let hasLeftX = false;
   let started = false;
   let bootstrapProbed = false;
   let disposed = false;
 
-  const watchAnswers = (tab: Page) => {
+  const watchPageLoads = (tab: Page) => {
+    tab.on("request", (request) => {
+      try {
+        if (request.isNavigationRequest() && request.frame() === tab.mainFrame()
+          && !shouldAllowXBrowserRequest(request.url())) hasLeftX = true;
+      } catch {
+        // A frame that is gone already, so not the tab itself.
+      }
+    });
     tab.on("response", (response) => {
       try {
         if (response.request().isNavigationRequest() && response.frame() === tab.mainFrame()) answer = response;
@@ -306,7 +323,7 @@ export async function createAnonHandleResolver(
       browser = await chromium.launch({ headless: false, args: [...X_ANON_BROWSER_ARGS] });
       context = await browser.newContext({ userAgent: X_ANON_BROWSER_USER_AGENT, locale: "en-US" });
       page = await context.newPage();
-      watchAnswers(page);
+      watchPageLoads(page);
       await installOriginFence(page);
     }
   } catch (error) {
@@ -324,7 +341,7 @@ export async function createAnonHandleResolver(
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     page = await findRtxXPage(browser);
     if (page) {
-      watchAnswers(page);
+      watchPageLoads(page);
       await installOriginFence(page).catch(() => undefined);
     }
     return page;
@@ -335,6 +352,7 @@ export async function createAnonHandleResolver(
     const active = await ensurePage();
     if (!active) return { page: null, response: null, contaminated: false };
     answer = null;
+    hasLeftX = false;
     const response = await active.goto(target, {
       waitUntil: "domcontentloaded",
       timeout: X_ANON_NAV_TIMEOUT_MS,
@@ -362,6 +380,12 @@ export async function createAnonHandleResolver(
   const readRefusalOfProfile = async (tab: Page): Promise<XAnonRefusal | null> =>
     parseCanonicalXProfileUrl(answer?.url() ?? "") ? readRefusalOfAll(tab) : null;
 
+  /** What a page that could not be loaded says: X's last answer if it was a refusal, and no login wall. */
+  const readFailedPage = (tab: Page) => {
+    if (!isFailedPage(tab) || hasLeftX) return null;
+    return readRefusal(answer) ?? PAGE_NOT_LOADED;
+  };
+
   return {
     ...(embedded ? { openStartPage: async () => { await ensurePage(); } } : {}),
 
@@ -376,7 +400,7 @@ export async function createAnonHandleResolver(
         const result = await waitForResolution(active, userId);
         // `capturePage` judges the answer of the profile that X led to.
         if (result.status === "resolved" || result.status === "terminal") return result;
-        return (await readRefusalOfAll(active)) ?? result;
+        return readFailedPage(active) ?? (await readRefusalOfAll(active)) ?? result;
       } catch (error) {
         const refusal = readRefusalOfFailedLoad(error);
         if (refusal) return refusal;
@@ -393,7 +417,8 @@ export async function createAnonHandleResolver(
         if (!active) return { status: "unavailable", message: "Anonymous X browser page unavailable" };
         if (contaminated) return { status: "contaminated" };
 
-        return readRefusal(response) ?? await readLandedPage(active, handle, response?.status() ?? 0);
+        return readRefusal(response) ?? readFailedPage(active)
+          ?? await readLandedPage(active, handle, response?.status() ?? 0);
       } catch (error) {
         const refusal = readRefusalOfFailedLoad(error);
         if (refusal) return refusal;
@@ -406,8 +431,8 @@ export async function createAnonHandleResolver(
       if (!page) return { status: "unavailable", message: "Anonymous X browser page unavailable" };
       try {
         await page.waitForLoadState("domcontentloaded", { timeout: X_ANON_NAV_TIMEOUT_MS });
-        const refusal = await readRefusalOfProfile(page);
-        if (refusal) return refusal;
+        const unread = readFailedPage(page) ?? await readRefusalOfProfile(page);
+        if (unread) return unread;
         // In every other case the markup carries the verdict.
         return await readLandedPage(page, expectedHandle, 200);
       } catch (error) {

@@ -35,10 +35,17 @@ type Shown = {
   headers?: Record<string, string>;
   /** X's own notice in the middle of the page. */
   notice?: string;
+  /** The script leads here before the page asked for counts as loaded. */
+  isAtOnce?: boolean;
+  isUnreadable?: boolean;
+  /** Another site that the page tries to go to. */
+  leadsTo?: string;
 };
 /** What a page load shows, and then what a script of that page leads to. */
 type Load = [Shown] | [Shown, Shown];
 
+/** The connection drops: no answer, and the tab shows Chromium's own page. */
+const DROPPED: Shown = { url: "chrome-error://chromewebdata/" };
 const SHELL = "<title>X</title><div id=\"react-root\"></div>";
 const profile = (handle: string): Shown => ({
   status: 200,
@@ -57,11 +64,16 @@ let load: (page: number) => Load | undefined;
 function openTab() {
   const frame = {};
   const listeners: Array<(response: unknown) => void> = [];
+  const onRequest: typeof listeners = [];
   let url = "about:blank";
   let shown: Shown = {};
   let hasFailed = false;
 
   const show = (next: Shown, asked: string) => {
+    if (next.leadsTo) {
+      const request = { url: () => next.leadsTo, isNavigationRequest: () => true, frame: () => frame };
+      onRequest.forEach((listener) => listener(request));
+    }
     shown = next;
     const address = next.url ?? asked;
     const isEmptyRefusal = next.status !== undefined && next.status >= 400 && !next.html;
@@ -75,7 +87,7 @@ function openTab() {
   };
 
   return {
-    on: (_event: string, listener: (response: unknown) => void) => { listeners.push(listener); },
+    on: (event: string, listener: (given: unknown) => void) => { (event === "request" ? onRequest : listeners).push(listener); },
     mainFrame: () => frame,
     route: async () => undefined,
     url: () => url,
@@ -86,13 +98,14 @@ function openTab() {
         ?? (id ? [{ status: 200, html: SHELL }, profile(`person${id}`)] : [profile(asked.split("/").pop()!)]);
       const { response, isEmptyRefusal } = show(first, asked);
       hasFailed = isEmptyRefusal;
-      if (then) setTimeout(() => show(then, asked), 300);
+      if (then?.isAtOnce) show(then, asked);
+      else if (then) setTimeout(() => show(then, asked), 300);
       if (isEmptyRefusal) throw new Error(`page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE at ${asked}`);
       return response;
     },
     waitForLoadState: async () => undefined,
     content: async () => {
-      if (hasFailed) throw new Error("page.content: Unable to retrieve content because the page is navigating");
+      if (hasFailed || shown.isUnreadable) throw new Error("page.content: Unable to retrieve content because the page is navigating");
       return shown.html ?? "<title>x.com</title>This page isn't working";
     },
     locator: (selector: string) => ({
@@ -140,7 +153,10 @@ const BY_NUMBER: Array<[string, Load, string]> = [
   ["a 403 without a text", [{ status: 403 }], "x_web_challenged"],
   ["a 403 without a text on the profile a script leads to", [{ status: 200, html: SHELL }, { status: 403 }], "x_web_challenged"],
   ["a bare 403 on the profile a script leads to", [{ status: 200, html: SHELL }, { status: 403, url: "https://x.com/person1", html: SHELL }], "x_web_challenged"],
+  ["a 403 before the connection drops", [{ status: 403, html: "Forbidden" }, DROPPED], "x_web_challenged"],
+  ["a 403 before the connection drops and nothing can be read", [{ status: 403, html: "Forbidden" }, { ...DROPPED, isUnreadable: true }], "x_web_challenged"],
   ["a login wall", [{ status: 200, html: SHELL }, { status: 200, url: "https://x.com/i/flow/login", html: SHELL }], "x_web_login_wall"],
+  ["a way to another site that is not loaded", [{ status: 200, html: SHELL }, { ...DROPPED, leadsTo: "https://verify.example/" }], "x_web_login_wall"],
   ["a challenge", [{ status: 200, html: "Verify you are human" }], "x_web_login_wall"],
 ];
 const BY_HANDLE: Array<[string, Load, string]> = [
@@ -148,6 +164,8 @@ const BY_HANDLE: Array<[string, Load, string]> = [
   ["a limit without a text", [{ status: 429 }], "x_web_rate_limited"],
   ["a bare 403", [{ status: 403, html: "Forbidden" }], "x_web_challenged"],
   ["a 403 without a text", [{ status: 403 }], "x_web_challenged"],
+  ["a limit without a text on the page a script leads to", [{ status: 200, html: SHELL }, { status: 429, isAtOnce: true }], "x_web_rate_limited"],
+  ["a 403 without a text on the page a script leads to", [{ status: 200, html: SHELL }, { status: 403, isAtOnce: true }], "x_web_challenged"],
   ["a login wall", [{ status: 200, url: "https://x.com/i/flow/login", html: SHELL }], "x_web_login_wall"],
 ];
 
@@ -207,6 +225,27 @@ describe("public X pages, read one by one (#183)", () => {
 
     expect(first).toMatchObject(outcome);
     expect(others).toMatchObject([{ status: "hydrated" }, { status: "hydrated" }]);
+    expect(pages).toHaveLength(3);
+  });
+});
+
+describe("a connection that drops while a script of X leads on (#183)", () => {
+  it.each([
+    ["a number", ["1", "2", "3"], DROPPED],
+    ["a handle", ["person1", "person2", "person3"], { ...DROPPED, isAtOnce: true }],
+  ])("is no login wall for a contact known by %s", async (_kind, contacts, dropped) => {
+    load = (page) => page === 1 ? [{ status: 200, html: SHELL }, dropped] : undefined;
+
+    const outcomes = await timed(hydrateXProfilesViaAnonWeb(
+      contacts.map((contact) => ({
+        userId: contact, ...(/^\d+$/.test(contact) ? {} : { knownHandle: contact, handleOnly: true }),
+      })),
+      { fetchImpl: fetch, env: {} },
+    ));
+
+    expect(contacts.map((contact) => outcomes.get(contact))).toMatchObject([
+      { status: "skip", reason: "x_web_unavailable" }, { status: "hydrated" }, { status: "hydrated" },
+    ]);
     expect(pages).toHaveLength(3);
   });
 });
