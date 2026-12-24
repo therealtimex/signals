@@ -23,6 +23,7 @@ import {
   type XLookupError,
   type XTweet,
 } from "@/lib/platforms/x/client";
+import { getXCredentials, RefreshNeededError } from "@/lib/platforms/x/auth";
 import { extractTweetMetrics, X_USER_KEY } from "@/lib/platforms/x/mappers";
 import {
   comparePost,
@@ -231,12 +232,36 @@ function withinLimit<T>(accountId: string, answer: Promise<T>): Promise<T> {
   return Promise.race([answer, limit]).finally(() => clearTimeout(timer));
 }
 
+/** The stored sign-in if it has to be renewed before a read, null if it is good, or why it can't be used. */
+function signInToRenew(account: PlatformAccount): { signIn: string | null } | string {
+  try {
+    getXCredentials(account.id);
+    return { signIn: null };
+  } catch (error) {
+    if (error instanceof RefreshNeededError) return { signIn: account.credentialsEncrypted };
+    return error instanceof Error && error.message.startsWith("X client credentials not configured")
+      ? "The sign-in to X has to be renewed, and the X client ID and secret for that are missing. Check the X connection in Settings."
+      : `Signals can't use the stored sign-in of ${account.displayName}. Connect X again in Settings.`;
+  }
+}
+
 interface ReadResult {
   check: PostCheck;
   tweet: XTweet | null;
+  /** The stored sign-in whose renewal ended without a new one: X may have used up its key. */
+  lostSignIn?: string | null;
 }
 
-async function readPost(checkable: CheckablePost, waitedTooLong = false): Promise<ReadResult> {
+/** What the earlier checks with the same account left behind. */
+interface Before {
+  ended: boolean;
+  lostSignIn: string | null;
+}
+
+async function readPost(
+  checkable: CheckablePost,
+  before: Before = { ended: true, lostSignIn: null }
+): Promise<ReadResult> {
   const { post, platformPostId, sent } = checkable;
   const base = {
     contentItemId: post.contentItemId,
@@ -259,7 +284,7 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
   const account = accountThatPublished(checkable);
   if (typeof account === "string") return unread(notChecked(account), null);
 
-  if (waitedTooLong) {
+  if (!before.ended) {
     return unread(notChecked("Other checks with this X account are still running. Try again in a minute."), null);
   }
 
@@ -272,6 +297,16 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
     return unread(notChecked("X still hasn't answered an earlier check. Try again in a few minutes."), null);
   }
 
+  if (before.lostSignIn && before.lostSignIn === account.credentialsEncrypted) {
+    return unread(
+      notChecked("The check before this one got no answer when it renewed the sign-in. Try again in a minute."),
+      null
+    );
+  }
+
+  const renewal = signInToRenew(account);
+  if (typeof renewal === "string") return unread(notChecked(renewal), null);
+
   const askedAs = account.displayName;
   let answer: Awaited<ReturnType<typeof getTweetById>>;
   let compared: PostComparison | null = null;
@@ -281,7 +316,11 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
       compared = comparePost(answer.data, answer.includes?.media ?? [], sent);
     }
   } catch (error) {
-    return unread(notChecked(explainFailure(error)), askedAs);
+    const stored = getPlatformAccountById(account.id)?.credentialsEncrypted;
+    return {
+      ...unread(notChecked(explainFailure(error)), askedAs),
+      lostSignIn: renewal.signIn === stored ? renewal.signIn : null,
+    };
   }
   const tweet = answer?.data;
   if (!tweet || !compared) {
@@ -313,30 +352,34 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
   };
 }
 
-/** Whether the earlier checks end before this one has waited too long. */
-function endInTime(earlier: Promise<void>): Promise<boolean> {
+/** Waits for the earlier checks, but not too long. `earlier` gives the sign-in they lost, if any. */
+function waitFor(earlier: Promise<string | null>): Promise<Before> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), X_POST_READ_TIMEOUT_MS);
+  const limit = new Promise<Before>((resolve) => {
+    timer = setTimeout(() => resolve({ ended: false, lostSignIn: null }), X_POST_READ_TIMEOUT_MS);
   });
-  return Promise.race([earlier.then(() => true), limit]).finally(() => clearTimeout(timer));
+  return Promise.race([earlier.then((lostSignIn) => ({ ended: true, lostSignIn })), limit])
+    .finally(() => clearTimeout(timer));
 }
 
 /**
  * Read the post when the earlier checks with the same X account are done. X takes a refresh token
  * only once, so two checks at once must not both renew the sign-in. The later one looks the account
- * up again when its turn comes and finds the renewed sign-in.
+ * up again when its turn comes and finds the renewed sign-in. If the renewal ended without an
+ * answer, the checks that waited for it don't send its key again; one that starts later does.
  */
 function readInTurn(checkable: CheckablePost): Promise<ReadResult> {
   const account = accountThatPublished(checkable);
   if (typeof account === "string") return readPost(checkable);
   const earlier = turns.get(account.id);
   const read = earlier
-    ? endInTime(earlier).then((ended) => readPost(checkable, !ended))
+    ? waitFor(earlier).then((before) => readPost(checkable, before))
     : readPost(checkable);
   // A check that gave up waiting doesn't open the way for the next one.
-  const turn: Promise<void> = Promise.allSettled([earlier, read]).then(() => {
+  const turn: Promise<string | null> = Promise.allSettled([earlier, read]).then(([before, own]) => {
     if (turns.get(account.id) === turn) turns.delete(account.id);
+    const lost = own.status === "fulfilled" ? own.value.lostSignIn : null;
+    return lost ?? (before.status === "fulfilled" ? before.value ?? null : null);
   });
   turns.set(account.id, turn);
   return read;
@@ -408,11 +451,11 @@ function keepCheck(contentPostId: string, { check, tweet }: ReadResult, source: 
 const shared = globalThis as typeof globalThis & {
   __signalsPostChecks?: Map<string, Promise<PostCheck>>;
   __signalsUnansweredX?: Set<string>;
-  __signalsPostCheckTurns?: Map<string, Promise<void>>;
+  __signalsPostCheckTurns?: Map<string, Promise<string | null>>;
 };
 /** Accounts with a read that X hasn't answered although its check has given up. */
 const unanswered = (shared.__signalsUnansweredX ??= new Set());
-/** For each account, the end of its last check in line. */
+/** For each account, the end of its last check in line, with a sign-in whose renewal got no answer. */
 const turns = (shared.__signalsPostCheckTurns ??= new Map());
 
 /**

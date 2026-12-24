@@ -98,6 +98,7 @@ describe("checkPublishedPost", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     // A test that fails halfway must not leave its account waiting for the next one.
     for (const name of ["__signalsUnansweredX", "__signalsPostCheckTurns"]) {
@@ -514,12 +515,14 @@ describe("checkPublishedPost", () => {
   describe("two checks at once with a sign-in that has run out", () => {
     const used: (string | null)[] = [];
     let refuse: boolean;
+    let lose: boolean;
 
     beforeEach(() => {
       vi.stubEnv("X_CLIENT_ID", "client");
       vi.stubEnv("X_CLIENT_SECRET", "secret");
       used.length = 0;
       refuse = false;
+      lose = false;
       vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
         const { pathname } = new URL(url);
         if (pathname !== "/2/oauth2/token") {
@@ -530,6 +533,7 @@ describe("checkPublishedPost", () => {
         const token = new URLSearchParams(init?.body as URLSearchParams).get("refresh_token");
         const again = used.includes(token);
         used.push(token);
+        if (lose) throw new TypeError("fetch failed");
         return again || refuse
           ? Response.json({ error: "invalid_request" }, { status: 400 })
           : Response.json({ access_token: "new", refresh_token: "next", expires_in: 7200 });
@@ -562,6 +566,40 @@ describe("checkPublishedPost", () => {
       ]);
       expect(used).toEqual(["refresh"]);
     });
+
+    it("sends no second renewal behind one that got no answer, but does so for a later check", async () => {
+      lose = true;
+      const ids = [];
+      for (const id of [ID, "77", "78"]) ids.push((await publish({ id })).item.id);
+      const results = await Promise.all(ids.map(check));
+      const waited = "The check before this one got no answer when it renewed the sign-in. Try again in a minute.";
+      expect(results.map((result) => [result.askedAs, result.live.detail])).toEqual([
+        ["@brand", "Signals couldn't read the post from X."], [null, waited], [null, waited],
+      ]);
+      expect(used).toEqual(["refresh"]);
+
+      lose = false;
+      used.length = 0;
+      expect((await check(ids[1])).read).toBe(true);
+      expect(used).toEqual(["refresh"]);
+    });
+  });
+
+  it("says that X wasn't asked when the stored sign-in can't be used", async () => {
+    vi.stubEnv("X_CLIENT_ID", "");
+    vi.stubEnv("X_CLIENT_SECRET", "");
+    connect("@brand", { credentialsEncrypted: signIn(-60) });
+    const { item } = await publish();
+    const fetchMock = x({ data: tweet() });
+    const nobody = { askedAs: null, read: false, text: { detail: "Signals didn't ask X." } };
+    expect(await check(item.id)).toMatchObject({
+      ...nobody, live: { state: "not_checked", detail: expect.stringContaining("X client ID and secret for that are missing") },
+    });
+    db.update(platformAccounts).set({ credentialsEncrypted: "unreadable" }).run();
+    expect(await check(item.id)).toMatchObject({
+      ...nobody, live: { state: "not_checked", detail: "Signals can't use the stored sign-in of @brand. Connect X again in Settings." },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("lets a check wait 30 seconds for its turn, and another account not at all", async () => {

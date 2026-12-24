@@ -680,7 +680,7 @@ its `errors`.
 |---|---|
 | `live`, `text`, `media`, `links` | `{ state, detail }`; `state` is `right`, `not_right` or `not_checked`, and `detail` says what was seen or why nothing was |
 | `read` | `false` when X didn't return the post; everything but `live` is then `not_checked`. `live` is `not_right` when X was asked and didn't show the post: deleted, protected and not visible to this account look the same |
-| `askedAs` | The account that asked, or `null` when X wasn't asked: X isn't connected, another account is, Signals doesn't know which account published the post (a reply sent from the dashboard before Signals stored that, for example), the account has to be connected again, X's limit is known to be reached, X still hasn't answered an earlier check, or other checks with this account were still running after 30 seconds |
+| `askedAs` | The account that asked, or `null` when X wasn't asked: X isn't connected, another account is, Signals doesn't know which account published the post (a reply sent from the dashboard before Signals stored that, for example), the account has to be connected again, X's limit is known to be reached, X still hasn't answered an earlier check, the check before this one got no answer when it renewed the sign-in, other checks with this account were still running after 30 seconds, or the stored sign-in can't be used |
 | `linkTargets` | `{ url, endsAt? }` for each link; `endsAt` is X's own record of where redirects end |
 | `numbers` | `likes`, `replies`, `reposts`, `quotes`, `bookmarks`, `views`. `null` means X didn't report the counter, never 0; those are also listed in `notReportedByX`. The whole field is `null` when the post wasn't read |
 | `note` | What the check left out, when that isn't obvious |
