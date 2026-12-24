@@ -22,11 +22,12 @@ import {
 } from "@/lib/browser/navigation-blocked";
 import { WorkflowDetailSteps } from "./workflow-detail-steps";
 import { BlockedWebsiteCallouts } from "@/components/blocked-website-callout";
+import { PipelineRunCard } from "./pipeline-run-card";
+import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
 import { WorkflowRunSubjectsPanel } from "@/components/workflow-run-subjects-panel";
 import { useWorkflowPolling } from "@/hooks/use-workflow-polling";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
-import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import type { WorkflowRunSubject } from "@/lib/workflows/workflow-run-subjects-shared";
 import { workflowSubjectLookup } from "@/lib/workflows/workflow-run-subjects-shared";
 import type { WorkflowRunProposalSummary } from "@/lib/writing/workflow-run-proposals";
@@ -64,10 +65,13 @@ function WorkflowIssueSection({
   title,
   issues,
   navigationDenials,
+  showsWholeText = false,
 }: {
   title: string;
   issues: string[];
   navigationDenials?: RunNavigationDenial[];
+  /** Unknown errors are cut to 80 characters otherwise, with the rest in a hover text that phones don't show. */
+  showsWholeText?: boolean;
 }) {
   if (issues.length === 0) return null;
 
@@ -79,7 +83,9 @@ function WorkflowIssueSection({
           const friendly = formatWorkflowError(issue, navigationContextFor(issue, navigationDenials));
           return (
             <div key={issue} className="space-y-0.5" title={issue}>
-              <p className="text-xs text-destructive font-medium">{friendly.title}</p>
+              <p className="text-xs text-destructive font-medium break-words">
+                {showsWholeText && friendly.category === "unknown" ? issue : friendly.title}
+              </p>
               {friendly.detail && (
                 <p className="text-xs text-muted-foreground break-words">{friendly.detail}</p>
               )}
@@ -89,44 +95,6 @@ function WorkflowIssueSection({
       </Card>
     </section>
   );
-}
-
-type PipelineRunContext = {
-  backlogTotal: number;
-  batchSize: number;
-  selectedCount: number;
-  result: PipelineRunResult | null;
-};
-
-type PipelineRunLike = {
-  config: string | null;
-  result: string | null;
-};
-
-function parsePipelineRunContext(run: PipelineRunLike): PipelineRunContext | null {
-  try {
-    const config = JSON.parse(run.config ?? "{}") as {
-      pipeline?: unknown;
-      backlogTotal?: number;
-      batchSize?: number;
-      selectedContactIds?: string[];
-    };
-    if (!config.pipeline) return null;
-
-    let result: PipelineRunResult | null = null;
-    if (run.result) {
-      result = JSON.parse(run.result) as PipelineRunResult;
-    }
-
-    return {
-      backlogTotal: config.backlogTotal ?? 0,
-      batchSize: config.batchSize ?? 0,
-      selectedCount: config.selectedContactIds?.length ?? config.batchSize ?? 0,
-      result,
-    };
-  } catch {
-    return null;
-  }
 }
 
 const STATUS_CONFIG: Record<
@@ -261,22 +229,7 @@ export function WorkflowRunLive({
       <BlockedWebsiteCallouts denials={navigationDenials} />
 
       {pipelineCtx && (
-        <Card className="p-4 text-sm">
-          {run.status === "running" || !pipelineCtx.result ? (
-            <p>
-              Processing <strong>{pipelineCtx.selectedCount}</strong> of{" "}
-              <strong>{pipelineCtx.backlogTotal}</strong>…
-            </p>
-          ) : (
-            <p>
-              Processed <strong>{pipelineCtx.result.processed}</strong> · hydrated{" "}
-              <strong>{pipelineCtx.result.profilesHydrated ?? 0}</strong> · avatars{" "}
-              <strong>{pipelineCtx.result.avatarsUpdated}</strong> · personas{" "}
-              <strong>{pipelineCtx.result.personasGenerated}</strong> ·{" "}
-              <strong>{pipelineCtx.result.remainingBacklog}</strong> remaining
-            </p>
-          )}
-        </Card>
+        <PipelineRunCard runId={run.id} status={run.status} context={pipelineCtx} />
       )}
 
       {/* Summary cards */}
@@ -395,6 +348,7 @@ export function WorkflowRunLive({
         title="Errors"
         issues={workflowErrors}
         navigationDenials={navigationDenials}
+        showsWholeText={pipelineCtx !== null}
       />
     </>
   );

@@ -33,7 +33,7 @@ A persona is a model's reading of the evidence, not a set of facts. Check it bef
 There are two other ways to get one:
 
 - **Ask your agent** — For example: "Generate a persona for this contact." It uses the `generate_persona` tool.
-- **Contact profile pipeline** — In **Automation → Workflows**, this template creates missing personas in batches for contacts with enough evidence. It also fills in missing avatars and X profile data.
+- **Contact profile pipeline** — In **Automation → Workflows**, this template creates missing personas in batches for contacts with enough evidence. It can go on until all contacts are done. It also fills in missing avatars and X profile data.
 
 Interests also become niches: Signals links the contact to a niche for each one. Generating again can add links, and never removes any.
 

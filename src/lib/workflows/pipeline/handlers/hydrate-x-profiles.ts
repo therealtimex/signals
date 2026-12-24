@@ -62,6 +62,8 @@ type ContactState = {
   failure?: string;
   skipReason?: string;
   skipDetail?: Record<string, unknown>;
+  /** X refused the lookup of one account, after another one of this contact had its answer. */
+  refusal?: { reason: string; detail?: Record<string, unknown> };
 };
 
 function isNumericUserId(value: string): boolean {
@@ -144,6 +146,20 @@ function identityNeedsHydration(
     !identity.avatarUrl?.trim() ||
     isArchivePlaceholderName(contactName, identity.platformUserId, platformData)
   );
+}
+
+function isXLookupDue(identity: ContactIdentity, contactName: string, now: number): boolean {
+  if (!isNumericUserId(identity.platformUserId) && resolvableHandle(identity) === undefined) return false;
+  const data = readPlatformData(identity.platformData);
+  return !isRecentTimestamp(data.profileHydratedAt, now) && !hasRecentMiss(data, now) &&
+    identityNeedsHydration(identity, contactName, data);
+}
+
+/** Whether this contact has an X account whose profile is still to be looked up. */
+export function needsXProfileLookup(contactId: string): boolean {
+  const contact = getContactById(contactId);
+  return contact != null && listIdentitiesByContact(contactId).some((identity) =>
+    identity.isActive && identity.platform === "x" && isXLookupDue(identity, contact.name, nowUnix()));
 }
 
 function splitName(name: string): { firstName: string; lastName: string } {
@@ -370,6 +386,23 @@ function applyWebOutcome(
   }
 }
 
+/** X refuses for the account, so nobody after this gets an answer. */
+function skipUnanswered(
+  states: Map<string, ContactState>,
+  chunkContactIds: ReadonlySet<string>,
+  reason: string,
+  detail?: Record<string, unknown>,
+): void {
+  for (const state of states.values()) {
+    if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) {
+      if (chunkContactIds.has(state.contactId)) state.refusal = { reason, detail };
+      continue;
+    }
+    state.skipReason = reason;
+    state.skipDetail = detail ?? state.skipDetail;
+  }
+}
+
 /** Shared X API failure mapping for one lookup chunk. Returns true when hydration must stop. */
 function applyLookupFailure(
   error: unknown,
@@ -387,23 +420,15 @@ function applyLookupFailure(
         : isOutOfCredits
           ? "x_credits_depleted"
           : "x_access_restricted";
-    for (const state of states.values()) {
-      if (state.updatedIdentityIds.length > 0 || state.notFound > 0 || state.failure) continue;
-      state.skipReason = reason;
-      if (error instanceof RateLimitError && error.isRetryAfterKnown) {
-        state.skipDetail = { retryAfter: Math.max(0, error.retryAfter) };
-      }
-    }
+    const detail = error instanceof RateLimitError && error.isRetryAfterKnown
+      ? { retryAfter: Math.max(0, error.retryAfter) } : undefined;
+    skipUnanswered(states, chunkContactIds, reason, detail);
     return true;
   }
 
   const currentAccount = getPlatformAccountByPlatform("x");
   if (currentAccount?.status === "needs_reauth") {
-    for (const state of states.values()) {
-      if (state.updatedIdentityIds.length === 0 && state.notFound === 0 && !state.failure) {
-        state.skipReason = "x_reauth_required";
-      }
-    }
+    skipUnanswered(states, chunkContactIds, "x_reauth_required");
     return true;
   }
 
@@ -468,21 +493,12 @@ async function hydrateXProfilesBatch(
       continue;
     }
 
-    const lookupIdentities: ContactIdentity[] = [];
-    let recentMisses = 0;
-    for (const identity of identities) {
-      const platformData = readPlatformData(identity.platformData);
-      if (isRecentTimestamp(platformData.profileHydratedAt, now)) continue;
-      if (hasRecentMiss(platformData, now)) {
-        recentMisses++;
-        continue;
-      }
-      if (identityNeedsHydration(identity, contact.name, platformData)) {
-        lookupIdentities.push(identity);
-      }
-    }
-
+    const lookupIdentities = identities.filter((identity) => isXLookupDue(identity, contact.name, now));
     if (lookupIdentities.length === 0) {
+      const recentMisses = identities.filter((identity) => {
+        const platformData = readPlatformData(identity.platformData);
+        return !isRecentTimestamp(platformData.profileHydratedAt, now) && hasRecentMiss(platformData, now);
+      }).length;
       outcomes.set(contactId, {
         contactId,
         status: "skipped",
@@ -658,11 +674,15 @@ async function hydrateXProfilesBatch(
     if (state.updatedIdentityIds.length > 0 && !state.contactUpdated) {
       recalcContactEnrichment(state.contactId);
     }
+    const refusal = state.refusal
+      ?? (state.skipReason ? { reason: state.skipReason, detail: state.skipDetail } : undefined);
+    const alsoSkipped = refusal ? { alsoSkipped: refusal } : {};
     if (state.failure) {
       outcomes.set(state.contactId, {
         contactId: state.contactId,
         status: "failed",
         reason: state.failure,
+        ...alsoSkipped,
       });
     } else if (state.updatedIdentityIds.length > 0) {
       outcomes.set(state.contactId, {
@@ -674,6 +694,7 @@ async function hydrateXProfilesBatch(
           handle: state.handles[0],
           ...(state.idConflicts.length > 0 ? { userIdConflicts: state.idConflicts } : {}),
         },
+        ...alsoSkipped,
       });
     } else if (state.skipReason) {
       outcomes.set(state.contactId, {
@@ -690,6 +711,7 @@ async function hydrateXProfilesBatch(
         status: "skipped",
         reason: "not_found",
         ...(state.source === "x_web_anon" ? { detail: { source: "x_web_anon" } } : {}),
+        ...alsoSkipped,
       });
     } else {
       outcomes.set(state.contactId, {
@@ -772,13 +794,21 @@ export async function hydrateXProfiles(
       scope.resources.set(resourceKey, session);
       scope.deferCleanup(() => session?.dispose());
     }
-    return hydrateXProfilesBatch(
+    const report = await hydrateXProfilesBatch(
       contactIds,
       { ...ctx, runScope: undefined },
       lookup,
       (requests) => session!.hydrate(requests),
       handleLookup,
     );
+    // There is only one such browser. A lookup for another run waits for it, so give it back before
+    // the pictures and personas that are left, not at the end of the batch.
+    const later = scope.contactIds.slice(scope.contactIds.indexOf(contactIds.at(-1)!) + 1);
+    if (!later.some(needsXProfileLookup)) {
+      scope.resources.delete(resourceKey);
+      await session.dispose();
+    }
+    return report;
   }
 
   return hydrateXProfilesBatch(

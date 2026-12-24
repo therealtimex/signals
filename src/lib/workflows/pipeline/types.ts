@@ -29,6 +29,8 @@ export type PipelineContactOutcome = {
   status: "updated" | "generated" | "verified" | "skipped" | "failed";
   reason?: string;
   detail?: Record<string, unknown>;
+  /** The contact has several accounts, and another one was skipped for this reason, or X calls it suspended. */
+  alsoSkipped?: { reason: string; detail?: Record<string, unknown> };
 };
 
 export type PipelineStepReport = {
@@ -48,6 +50,8 @@ export type PipelineRunScope = {
   contactIds: readonly string[];
   /** Handler-owned state that lives for exactly one pipeline run. */
   resources: Map<string, unknown>;
+  /** Picture hosts that said their limit is reached. No batch of this press asks them again. */
+  limitedPictureHosts?: Set<string>;
   /** Registers best-effort teardown that runs even when execution throws. */
   deferCleanup: (cleanup: () => void | Promise<void>) => void;
 };
@@ -79,6 +83,24 @@ export type PipelineStepHandler = (
   ctx: PipelineStepContext,
 ) => Promise<PipelineStepReport>;
 
+/** Where a run stands among the batches of one press (#183). Stored in the run's `config.chain`. */
+export type PipelineChainPosition = {
+  batch: number;
+  batches: number;
+  /** Contacts that were in the backlog when the first batch started. */
+  total: number;
+};
+
+/** Why a run was the last one, or which run goes on after it (#183). */
+export type PipelineRunContinuation = {
+  outcome: "continued" | "finished" | "stopped";
+  /** What a person reads on the run page. */
+  message: string;
+  /** Contacts of this press that need work and that no batch has reached. After a restart: all that are due, or those of the named contacts that are. */
+  remaining: number;
+  nextRunId?: string;
+};
+
 export type PipelineRunResult = {
   backlogTotal: number;
   batchSize: number;
@@ -104,4 +126,9 @@ export type PipelineRunResult = {
   cleared: number;
   remainingBacklog: number;
   complete: boolean;
+  /**
+   * Only on runs that work through the whole backlog, that a person stopped, or that broke off. Those
+   * that broke off usually have no other field of this result.
+   */
+  continuation?: PipelineRunContinuation;
 };

@@ -289,15 +289,18 @@ describe("hydrateXProfilesViaAnonWeb", () => {
     expect(outcomes.get("568879807")).toEqual({ status: "skip", reason: "x_web_rate_limited" });
   });
 
-  it("carries a breaker reason across contact-major calls without more traffic", async () => {
-    const { browser, factory } = browserFactory({
+  it("carries a breaker reason across contact-major calls without more traffic, and gives the browser back at once", async () => {
+    const { browser, factory, dispose } = browserFactory({
       fetchProfile: async () => ({ status: "rate_limited", retryAfterSeconds: 90 }),
     });
     const session = createXAnonWebSession(deps(factory));
 
     const first = await session.hydrate([{ userId: "568879807", knownHandle: "tri_dao" }]);
+    expect(dispose).toHaveBeenCalledOnce();
     const second = await session.hydrate([{ userId: "2", knownHandle: "person2" }]);
     await session.dispose();
+    expect(factory).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
 
     expect(first.get("568879807")).toMatchObject({
       status: "skip",
@@ -328,6 +331,69 @@ describe("hydrateXProfilesViaAnonWeb", () => {
       detail: { cooldownReason: "x_web_rate_limited" },
     });
     expect(second.factory).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing when X refused another session while this one waited for the browser", async () => {
+    const refused = browserFactory({ fetchProfile: async () => ({ status: "rate_limited" }) });
+    const waiting = browserFactory({ fetchProfile: async () => okPage() });
+    const openStartPage = vi.fn(async () => undefined);
+    waiting.browser.openStartPage = openStartPage;
+    // As the real one does: it is ready only when the other session has given the browser back.
+    let giveBack = () => {};
+    const isFree = new Promise<void>((resolve) => { giveBack = resolve; });
+    refused.dispose.mockImplementation(async () => { giveBack(); return undefined; });
+
+    const second = hydrateXProfilesViaAnonWeb(
+      [{ userId: "a", knownHandle: "one", handleOnly: true }, { userId: "b", knownHandle: "two", handleOnly: true }],
+      deps(async () => { await isFree; return waiting.browser; }),
+    );
+    await hydrateXProfilesViaAnonWeb([{ userId: "c", knownHandle: "three", handleOnly: true }], deps(refused.factory));
+
+    expect([...(await second).values()]).toEqual([
+      { status: "skip", reason: "x_web_deferred", detail: { cooldownReason: "x_web_rate_limited" } },
+      { status: "skip", reason: "x_web_deferred" },
+    ]);
+    expect(openStartPage).not.toHaveBeenCalled();
+    expect(waiting.browser.fetchProfile).not.toHaveBeenCalled();
+    expect(waiting.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the pause between requests across sessions, and no longer than that when the clock is set back", async () => {
+    let clock = 1_000_000;
+    const sleep = vi.fn(async (ms: number) => { clock += ms; });
+    const hydrateOne = () => hydrateXProfilesViaAnonWeb(
+      [{ userId: "568879807", knownHandle: "tri_dao" }],
+      {
+        ...deps(browserFactory({ fetchProfile: async () => okPage() }).factory),
+        minRequestGapMs: 1_000, now: () => clock, sleep,
+      },
+    );
+
+    await hydrateOne();
+    expect(sleep).not.toHaveBeenCalled();
+    clock += 300;
+    await hydrateOne();
+    expect(sleep.mock.calls).toEqual([[700]]);
+    clock -= 60 * 60 * 1000;
+    await hydrateOne();
+    expect(sleep.mock.calls).toEqual([[700], [1_000]]);
+  });
+
+  it("asks no profile when the start page of X can't be opened, and gives the browser back", async () => {
+    const { browser, factory, dispose } = browserFactory({ fetchProfile: async () => okPage() });
+    browser.openStartPage = async () => { throw new Error("RealTimeX Browser did not start"); };
+
+    const outcomes = await hydrateXProfilesViaAnonWeb(
+      [{ userId: "a", knownHandle: "one", handleOnly: true }, { userId: "b", knownHandle: "two", handleOnly: true }],
+      deps(factory),
+    );
+
+    expect([...outcomes.values()]).toMatchObject([
+      { status: "skip", reason: "x_web_unavailable", detail: { message: "RealTimeX Browser did not start" } },
+      { status: "skip", reason: "x_web_unavailable" },
+    ]);
+    expect(browser.fetchProfile).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it("skips the batch when the anonymous browser cannot start", async () => {

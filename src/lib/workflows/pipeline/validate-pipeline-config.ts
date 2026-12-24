@@ -16,6 +16,9 @@ export const profilePipelineRunInputSchema = z.object({
   filters: profilePipelineFiltersSchema.optional(),
   forcePersona: z.boolean().optional(),
   scheduleDrain: z.boolean().optional(),
+  // Templates for agents have a setting of this name, so callers may send it in any form. It had no
+  // meaning here before, and a value that is no number of contacts still has none.
+  maxContacts: z.number().int().positive().optional().catch(undefined),
 });
 
 export type ProfilePipelineRunInputParsed = z.infer<typeof profilePipelineRunInputSchema>;

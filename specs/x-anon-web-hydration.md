@@ -117,6 +117,8 @@ export type XAnonWebTransport = (
 // anon-browser-resolver.ts
 export type XAnonResolveResult =
   | { status: "resolved"; handle: string }
+  | { status: "rate_limited"; retryAfterSeconds?: number }  // 429 → breaker (§5.2)
+  | { status: "challenged" }          // 403 that says nothing about one account → breaker (§5.2)
   | { status: "terminal"; missStatus: "not_found" | "suspended" }  // classified empty state
   | { status: "login_wall" }          // login/challenge interstitial → breaker
   | { status: "contaminated" }        // logged-in markers detected → abort transport
@@ -194,10 +196,15 @@ to leave `/i/user/…` (poll, reusing the redirect-grace pattern), then classify
 - Final URL passes `parseCanonicalXProfileUrl` (§6.4) → `resolved` with the extracted handle.
 - URL on a login/challenge path (`isXLoggedOutUrl` login-flow markers, `/account/access`, or a
   visible challenge/interstitial) → `login_wall`.
+- Chromium's own error page (`chrome-error:`), after a dropped connection for example →
+  `unavailable`, no login wall (#183). It stays one when X led to another site, which the origin
+  fence (§5.2) stops: Chromium can show the same page then.
 - Page settles on an X empty-state (`[data-testid="emptyState"]` text): "doesn't exist" →
   `terminal/not_found`; "suspended" → `terminal/suspended`; any other empty-state text →
   `timeout`-class retryable (do **not** cache ambiguous states as misses).
 - Otherwise → `timeout` (retryable).
+
+A `429` ends this at once, and a `403` takes the place of a login wall, an error page or a timeout (§5.2).
 
 ## 5. Anonymous Profile Read (browser)
 
@@ -234,6 +241,17 @@ to**. Reading it in place makes the numeric path cost one page load instead of t
   case-insensitively → else `unexpected_redirect`. A login/challenge path → `login_wall`.
 - `429` → `rate_limited` (+ `retryAfterSeconds` from `retry-after`/`x-rate-limit-reset` on the
   navigation response) → breaker. `403` → `challenged` → breaker.
+- The same holds for `/i/user/<id>` and for the profile it leads to (#183). The tab's own page
+  loads are watched for this, because a script of X can lead to the profile and Chromium fails the
+  load of a `403` or `429` without a text (`ERR_HTTP_RESPONSE_CODE_FAILURE`). There a `403` is a
+  refusal only when the page says nothing about one account: a profile, or an empty state or other
+  text that calls the account missing or suspended, keeps the outcome it had. So does a page whose
+  text can't be read (a load that failed because there was no text is a refusal), and a `403` before
+  an address that a script turns into that of a profile. A limit that X gives only to a data request
+  of the page, and not to the page itself, is not recognized.
+- When the tab shows Chromium's own error page (`chrome-error:`), a last answer of `429` or `403` is
+  a refusal, whatever can be read. Otherwise the page is `unavailable`, which trips no
+  breaker, unless a script of X led to another site: that counts as a login wall (#183).
 - Every other status, **including 404**, returns `ok` with the markup and the status. The page,
   not the status line, distinguishes "no such account" from "suspended" (§6). A 404 the markup did
   not explain is still treated as `not_found`.
@@ -401,14 +419,19 @@ before giving up for the run.
   v1 (`X_ANON_CONCURRENCY = 1`). Contact-major execution places downstream avatar/persona work
   between contacts without permitting concurrent X traffic; the batch is ≤ 50 contacts.
 - **Pacing:** `X_ANON_MIN_REQUEST_GAP_MS = 1_000` plus 0–500 ms jitter between successive
-  anonymous requests (browser navigations and HTTP fetches share the pacer). Injectable clock/
-  sleep so tests run instantly.
+  anonymous requests (browser navigations and HTTP fetches share the pacer). The time of the last
+  request is module-level like the cooldown, so the pause also holds between two batches of one
+  press and between two runs, each with a session of its own (#183). Inside RealTimeX the shared
+  browser starts on X's start page; that counts as a request, with the pause before and after it.
+  X's answer to that page is not looked at: a `429` there does not end the lookups.
+  Injectable clock/sleep so tests run instantly.
 - **Run volume bound:** the profile pipeline's existing `PROFILE_PIPELINE_MAX_BATCH = 50` cap is
   the only per-run contact limit. Anonymous resolutions are not truncated below that visible cap.
 - **Circuit breaker (per run, in the transport):**
   - trip immediately on `login_wall`, `contaminated`, `x_web_challenged`, `x_web_rate_limited`;
   - trip after `X_ANON_PARSE_FAILURE_BREAK_THRESHOLD = 3` consecutive
-    `parse_failed`/`shell`/`x_web_http_*`/`x_web_id_mismatch` outcomes;
+    `parse_failed`/`shell`/`x_web_http_*`/`x_web_id_mismatch` outcomes. This starts the cooldown too,
+    so the next batch of a press that needs a lookup in that time is its last (#183);
   - once tripped, all unprocessed candidates skip with the tripping reason (so run totals show
     what actually happened), no further anonymous traffic is sent, and the resolver is disposed
     by the run's guaranteed cleanup.
@@ -416,6 +439,8 @@ before giving up for the run.
   (`X_ANON_COOLDOWN_MS = 15 min`); while active, the transport short-circuits to the tripping
   skip reason without any network. Deliberately not persisted (D5): a process restart clearing
   the cooldown is acceptable; persistence would add schema for marginal value.
+  It is checked again once the browser is ready: a lookup can wait for the one browser while
+  another session is refused.
 
 Decision D5: the account-scoped `rate-limiter.ts` is **not** reused — it keys on
 `platform_accounts.id` and API endpoint patterns, neither of which exists here. Fixed pacing +

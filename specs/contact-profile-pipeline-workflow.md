@@ -153,6 +153,10 @@ POST /api/workflows/templates/[id]/run
 
 The detached promise is wrapped in a top-level try/catch that marks the run `failed` with the error — a pipeline run can never be left `running` by a thrown handler. Progress is observable through the existing run-detail polling and the thread itself (that is the point of thread attachment). **Concurrency guard:** a new non-explicit run for a template is refused with 409 `PIPELINE_RUN_ACTIVE` while another run of the same template is `running`; explicit `contactIds` runs are exempt (batch of 1 from contact detail must not be blocked by a background drain).
 
+**Stop (#183).** `POST /api/workflows/[id]/stop` asks a running pipeline run to stop: 202 `{ status: "stopping", workflowRunId }`, 404 `not_found`, 400 `not_a_pipeline_run`, 409 `already_ended`. The wish is stored as `stopRequestedAt` in the run's `config`. The run finishes the contact it is at, starts no other batch, and ends as `cancelled`. When the run has already gone on with another batch, that batch is stopped and its id is returned.
+
+**Restart (#183).** The detached promise dies with the server process. At boot, `failInterruptedPipelineRuns` ends pipeline runs that started before this process and are still `running` as `failed`, together with the persona run that was being written. The error says how many contacts still need work. Nothing is started again: a person runs the workflow again. A persona run with a `persona_jobs` row belongs to a RealTimeX agent and is left alone.
+
 ### 3.3 Thread provisioning (same contract as `runTemplateViaRtx`)
 
 ```
@@ -239,6 +243,8 @@ export type ProfilePipelineRunInput = {
   contactIds?: string[];      // explicit mode, §4.5
   filters?: ProfilePipelineFilters;
   forcePersona?: boolean;     // §7; ignored on trigger:"scheduled" (§9)
+  scheduleDrain?: boolean;    // go on with further batches, §9.2 and §9.4
+  maxContacts?: number;       // the number shown before the press, §9.4; ignored when it is no whole number above 0
 };
 
 export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): number;
@@ -254,7 +260,7 @@ ORDER BY c.enrichment_score ASC, c.updated_at ASC, c.id ASC
 LIMIT :batchSize
 ```
 
-Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` are read with a query of their own and get a quarter of the places of a batch, rounded down, at least one: 5 of 20. Among them, who has waited longest goes first (`xProfileDueAt`, then as above). They stand after the others of the batch. By score alone they would come first, since contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would come due again before the others had their turn; behind all others they would never have one while the others fill every batch. Places that one side does not need go to the other, and a batch of one goes to the others (#183).
+Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` are read with a query of their own and get a quarter of the places of a batch, rounded down, at least one: 5 of 20. Among them, who has waited longest goes first (`xProfileDueAt`, then as above). They stand first in the batch: X is asked for the whole batch at its start, and a run that stops at a persona it can't write would not reach them. By score alone they would come first, since contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would come due again before the others had their turn; behind all others they would never have one while the others fill every batch. Places that one side does not need go to the other, and a batch of one goes to the others (#183).
 
 ```ts
 export type ProfilePipelineRunPlan = {
@@ -290,6 +296,8 @@ export type ProfilePipelineRunPlan = {
   "filters": { "needsAvatar": true, "needsPersona": true, "personaStale": false },
   "explicit": false,
   "forcePersona": false,
+  "chain": { "batch": 1, "batches": 6, "total": 300 },  // only when the run goes on by itself, §9.4
+  "stopRequestedAt": 1760000000,       // only after Stop, §3.2
   "rtxWorkspaceSlug": "signals",       // §3.3 — same keys as runTemplateViaRtx
   "rtxThreadSlug": "…",
   "rtxRuntimeSessionId": null
@@ -318,7 +326,13 @@ export type ProfilePipelineRunPlan = {
   "hydrationOutcomes": { "updated": 12, "notFound": 3 },
   "cleared": 18,                       // selected contacts no longer matching backlog predicates post-run
   "remainingBacklog": 280,             // RE-QUERY after run — never backlogTotal - batchSize
-  "complete": false                    // remainingBacklog === 0
+  "complete": false,                   // remainingBacklog === 0
+  "continuation": {                    // only for a chained or stopped run, §9.4
+    "outcome": "continued",            // "continued" | "finished" | "stopped"
+    "message": "Goes on with batch 2 of 6. 280 contacts are left.",
+    "remaining": 280,                  // contacts of this press that still need work and had no turn
+    "nextRunId": "…"                   // only with "continued"
+  }
 }
 ```
 
@@ -368,7 +382,7 @@ The X client stores batch-lookup rate limits under the stable `/users` endpoint 
    - **404** → record `metadata.avatarEnrich.gravatarMissAt = now`, fall through.
    - Network error → outcome `failed` with the message; **no** `exhaustedAt` marker (transient failures must retry next run).
 6. **All sources exhausted** → skip `no_source`: set `metadata.avatarEnrich.exhaustedAt = now`. The §4.2 TTL (30 days) re-admits the contact later — a future platform sync may repopulate `avatar_url` at any time and clears the predicate anyway.
-   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). A quarter of each batch is for such contacts (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none. In a planned run, unavatar.io and Gravatar, also as a picture address stored on an account, are not asked again for a contact that waits for X while `exhaustedAt` is less than 30 days old or `throttledAt` less than 6 hours; `exhaustedAt` then stays as it is. When X has answered and a picture source refuses at that moment, `exhaustedAt` goes: it was set while nobody knew who the contact is, and the contact comes back after the six hours of `throttledAt`.
+   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). A quarter of each batch is for such contacts (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none. In a planned run, unavatar.io and Gravatar, also as a picture address stored on an account, are not asked again for a contact that waits for X while `exhaustedAt` is less than 30 days old or `throttledAt` less than 6 hours; `exhaustedAt` then stays as it is. When X has answered and a picture source refuses at that moment, or Gravatar fails in any way, `exhaustedAt` and `xProfileDueAt` go: they were set while nobody knew who the contact is, and the contact comes back after the six hours of `throttledAt`.
 
 After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contributes to `enrichmentScore` via `calculateEnrichmentScore`).
 
@@ -441,11 +455,13 @@ The passive `maintenance:persona-refresh` sweeper still **never** first-generate
 
 ### 8.1 Backlog preview
 
-`GET /api/workflows/templates/[id]/backlog` (pipeline templates only; 404 `NOT_A_PIPELINE` otherwise) → `{ backlogTotal, batchSize, filters }` via `countProfilePipelineBacklog`. The gallery card / run dialog shows:
+`GET /api/workflows/templates/[id]/backlog` (pipeline templates only; 404 `NOT_A_PIPELINE` otherwise) → `{ backlogTotal, batchSize, filters, hasXAccount }` via `countProfilePipelineBacklog`. The optional query values `platform` and `maxEnrichmentScore` narrow the count like the same filters of a run. The gallery card / run dialog shows:
 
 > **300** contacts need profile work · this run will process up to **20** (weakest scores first)
 
 At `backlogTotal === 0`: Run disabled, copy "All contacts are up to date". The pipeline card keeps the standard gallery chrome (`totalRuns`, `lastRunAt`, Duplicate) with a "Pipeline" badge replacing the est-cost line.
+
+When one batch is not enough, the dialog offers **Go on until all N are done** (off by default), which sends `scheduleDrain: true` and N as `maxContacts` (§9.4). After an X archive import, the Automation page shows the same count for the filters `platform: "x"`, `maxEnrichmentScore: 40` with two buttons: all contacts in batches of 50, with their number as `maxContacts`, or only the first batch, with the size shown (the template's, 50 at most) as `batchSize`, so that a template changed in between can't make it take more. Both places say before the press that a persona is written for each contact that has none, that more than 400 contacts can take many hours, and, without an X account, that Signals reads the public X pages one by one.
 
 ### 8.2 Post-run summary
 
@@ -478,7 +494,7 @@ Registered in `MAINTENANCE_HANDLERS` (`scheduler/runner.ts`): the handler reads 
 
 ### 9.2 Re-enqueue condition
 
-After **any** pipeline run (manual or drain) for a template with `config.pipeline.scheduleDrain: true`, re-enqueue **iff**:
+After a pipeline run (manual or drain) for a template with `config.pipeline.scheduleDrain: true`, re-enqueue **iff**:
 
 ```
 remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
@@ -486,7 +502,7 @@ remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
 
 Contacts that only wait for X (§4.4) count for neither side: at least one contact with other work must have been cleared, and one must still be due. X answers a refused archive with a refusal each time, and with more such contacts than six hours can take the runs would never end (#183).
 
-`cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain` boolean in `ProfilePipelineRunInput` may override per-run).
+`cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain: false` in `ProfilePipelineRunInput` turns it off for that run). A request with `scheduleDrain: true` never queues the job: the job takes everybody whom the template's own filters let through, and such a request has chosen its contacts and often shown their number. It goes on itself (§9.4), or, for named contacts, ends after them.
 
 ### 9.3 `runUntilCaughtUp` (dev/CLI only)
 
@@ -498,6 +514,18 @@ export async function runProfilePipelineUntilCaughtUp(
 ```
 
 Loops `runPipelineTemplate` until `complete`, errors, `cleared === 0`, or `maxBatches` — the `runContactProfileEmbedSweepUntilCaughtUp` shape. Not exposed over HTTP in v1.
+
+### 9.4 Direct continuation (#183)
+
+Installed apps run with `SIGNALS_SCHEDULER_ENABLED=0`, so the queued job of §9.1 never runs there. A run goes on with the next batch itself **iff** its own request says `scheduleDrain: true`, its trigger is `template`, and it names no contacts. This is the same with a scheduler and without one. The template's own `scheduleDrain` is not enough: callers that send no choice get one batch, and the job of §9.1 where a scheduler runs.
+
+- The first batch notes the ids of the whole backlog in memory, in the order of the queue and no more than `maxContacts`: more contacts may have come due since a person read the number, and those beyond it wait for the next press. A run of one batch ignores `maxContacts`. Every batch takes from that list, so a contact is taken at most once, and contacts that arrive later wait for the next press. Contacts that were deleted, archived or merged in the meantime are skipped (`contact_gone`).
+- Batch size, filters and `forcePersona` stay those of the first run. `maxEnrichmentScore` only chooses the contacts of the press: once chosen, a contact is taken and counted (`cleared`, contacts left, after a restart too) without that limit, because a found profile raises its score. Each batch is a run of its own, and there is no `await` between the end of one and the creation of the next, so no other start comes in between. A run for named contacts that is still at work does not keep the next batch from starting; without an X account both need the one anonymous browser, so its lookup waits until the batch has no lookup left or X has refused one (the browser is given back then), and Stop on it counts only after that wait; a new press for the whole backlog is refused as before.
+- The chain ends when no contact is left, when a run was aborted or cleared nothing (the message then gives the last error of a step), when a person pressed Stop, when X refuses lookups in general (not connected, login, permission, credits, limit, challenge), or after two batches in a row in which no name was found because X did not answer or its public pages could not be read. Two batches in a row that wrote no persona because writing them failed end it too, with the last error. A refusal counts only on a contact whose X profile is still to be looked up: an expired login does not end a run over contacts without an X account. It also counts when X had answered for another account of the same contact (`alsoSkipped` in the outcome). `x_web_deferred` is one of these refusals. Signals starts the 15-minute cooldown when three lookups in a row in one batch end at a profile page that takes too long to load or that it can't read. If it tries the account number after a handle fails, only the result of that second attempt counts. If the number leads to no profile, that lookup doesn't count toward the three. The next batch that needs a lookup during the cooldown is the last. Its contacts still go through their other steps.
+- A batch in which every contact failed in one step, but was cleared by another, does not end the chain. When a picture host answers 429, no batch of this press asks it again. All hosts of unavatar.io count as one here, and so do all of Gravatar. Contacts that depend on it are skipped as `picture_host_limited` and wait 6 hours like one that was refused.
+- A next batch that breaks between the creation of its run and its work ends as `failed`, so it does not block the next start.
+- A message that RealTimeX does not take is recorded in `errors` and does not end the chain.
+- The reason and the number of contacts left are in `result.continuation`, on the run page and in the thread. A run that broke off, or that a restart cut off, has them in the result and on its page too, and only the short reason in `errors`. After a run with a platform or score filter, such as the offer after an X archive import, the text also says that a run from the agent gallery takes the contacts that are due under the template's own filters. It names the switch only as "if it is shown": the dialog has it only when more contacts are due than one batch takes.
 
 ---
 

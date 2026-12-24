@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/rtx/cli-provisioning", async (importOriginal) => ({
@@ -47,7 +47,7 @@ import {
 import { getDueJobs, getScheduledJob } from "@/lib/db/queries/scheduled-jobs";
 import { getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
-import { contactIdentities, platformAccounts, scheduledJobs } from "@/lib/db/schema";
+import { contactIdentities, platformAccounts, scheduledJobs, workflowRuns } from "@/lib/db/schema";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { createAnonHandleResolver } from "@/lib/platforms/x/anon-browser-resolver";
 import { resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
@@ -81,10 +81,17 @@ const missing = new Set<string>();
 /** The ids of every lookup X got, one list for each request. */
 let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
+/** Whether unavatar.io has a picture of everybody. */
+let hasUnavatar = false;
+/** The HTTP status that unavatar.io and Gravatar answer with, by host. */
+let pictureAnswers: Record<string, number> = {};
 let refusePictures = false;
-let refuseXPictures = false;
+/** The HTTP status that X's picture server refuses with, or 0. */
+let xPictureRefusal = 0;
 /** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
 let pictureRequests: string[] = [];
+/** Without it, no persona can be written. */
+let hasPersonaAgent = true;
 let threadMessages: string[] = [];
 let unexpected: string[] = [];
 
@@ -121,15 +128,16 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
     return refuse?.(lookups.length) ?? xAnswer(ids);
   }
   if (url.href === "https://api.x.com/2/oauth2/token") return json({ error: "invalid_grant" }, 400);
-  if (url.hostname === "pbs.twimg.com" && refuseXPictures) return new Response(null, { status: 503 });
-  if (url.hostname === "pbs.twimg.com") {
+  if (url.hostname === "pbs.twimg.com" && xPictureRefusal) return new Response(null, { status: xPictureRefusal });
+  if (url.hostname === "pbs.twimg.com" || (hasUnavatar && url.hostname === "unavatar.io")) {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
-  if (url.hostname === "unavatar.io" || url.hostname === "www.gravatar.com") {
+  if (/(^|\.)(unavatar\.io|gravatar\.com)$/.test(url.hostname)) {
     pictureRequests.push(url.href);
-    return new Response(null, { status: refusePictures ? 503 : 404 });
+    return new Response(null, { status: pictureAnswers[url.hostname] ?? (refusePictures ? 503 : 404) });
   }
   if (url.origin === RTX_ENV.RTX_API_BASE_URL) {
+    if (url.pathname === "/sdk/llm/chat" && !hasPersonaAgent) return json({ success: false, error: "No model" }, 503);
     if (url.pathname === "/sdk/llm/chat") {
       return json({ success: true, response: {
         content: JSON.stringify(PERSONA), provider: "openai", model: "test",
@@ -279,8 +287,11 @@ beforeEach(() => {
   missing.clear();
   lookups = [];
   refuse = undefined;
+  hasUnavatar = false;
+  pictureAnswers = {};
   refusePictures = false;
-  refuseXPictures = false;
+  xPictureRefusal = 0;
+  hasPersonaAgent = true;
   pictureRequests = [];
   threadMessages = [];
   unexpected = [];
@@ -373,6 +384,187 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(report).toMatchObject({ batchesExecuted: 3, complete: true, errors: [] });
     expect(lookups.map((request) => request.length)).toEqual([50, 50, 1]);
     for (const id of ids) expectNamed(contacts[id], id);
+  }, 60_000);
+
+  /** What the button after the import sends for all contacts. */
+  const ALL = { filters: { platform: "x", maxEnrichmentScore: 40 }, batchSize: 50, scheduleDrain: true };
+  const pipelineRuns = () => db.select().from(workflowRuns).where(eq(workflowRuns.templateId, template().id))
+    .orderBy(sql`rowid`).all();
+
+  it("works through 120 contacts with one press", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    const ids = Array.from({ length: 120 }, (_, index) => String(4000 + index));
+    const contacts = await importFollowers(ids);
+
+    await runPipeline(ALL);
+
+    expect(lookups.map((request) => request.length)).toEqual([50, 50, 20]);
+    expect(new Set(lookups.flat()).size).toBe(120);
+    for (const id of ids) expectNamed(contacts[id], id);
+    expect(pipelineRuns().map((run) => [run.status, run.processedItems])).toEqual([
+      ["completed", 50], ["completed", 50], ["completed", 20],
+    ]);
+    expect(planProfilePipelineRun({ filters: ALL.filters }).backlogTotal).toBe(0);
+  }, 60_000);
+
+  it("stops when X limits the second batch, and says how many contacts are left", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    await importFollowers(Array.from({ length: 120 }, (_, index) => String(5000 + index)));
+    refuse = (request) => request === 2 ? json({ title: "Too Many Requests" }, 429) : undefined;
+
+    await runPipeline(ALL);
+
+    expect(lookups).toHaveLength(2);
+    expect(pipelineRuns()).toHaveLength(2);
+    const { continuation } = JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult;
+    expect(continuation).toMatchObject({ outcome: "stopped", remaining: 20 });
+    expect(continuation!.message).toContain("X limits profile lookups for now.");
+    expect(threadMessages.join("\n")).toContain(continuation!.message);
+  }, 60_000);
+
+  /** Contacts with a picture and without an X account, before all others in the queue. */
+  const seedWithoutX = (count: number) => Array.from({ length: count }, (_, index) => {
+    const contact = createContact({ name: `Colleague ${index}` });
+    seedActiveIdentity(contact.id, { platform: "linkedin" });
+    seedCachedAvatar(contact.id);
+    setContactOrdering(contact.id, 0, 1000 + index);
+    return contact.id;
+  });
+  const personaCount = () => pipelineRuns()
+    .reduce((sum, run) => sum + (JSON.parse(run.result!) as PipelineRunResult).personasGenerated, 0);
+
+  it.each([
+    ["unavatar.io", { "unavatar.io": 429 }],
+    ["gravatar.com", { "unavatar.io": 404, "www.gravatar.com": 429 }],
+  ])("goes on without %s for the rest of the press once its limit is reached", async (host, answers) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    pictureAnswers = answers;
+    const contactIds = Array.from({ length: 7 }, (_, index) => {
+      const contact = createContact({ name: `Colleague ${index}` });
+      createIdentity({ contactId: contact.id, platform: "linkedin", platformUserId: `colleague-${index}`, isActive: 1 });
+      createContactChannel({
+        contactId: contact.id, channelType: "email", value: `colleague${index}@example.com`, isPrimary: true, source: "test",
+      });
+      return contact.id;
+    });
+
+    const first = await runPipeline({ batchSize: 3, scheduleDrain: true });
+
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(host))).toHaveLength(1);
+    expect(personaCount()).toBe(7);
+    expect(pipelineRuns().map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
+    expect((JSON.parse(pipelineRuns()[2].result!) as PipelineRunResult).continuation)
+      .toMatchObject({ outcome: "finished", message: "No contact of this run is waiting for its turn any more." });
+    expect(first.advice).toEqual([
+      `The picture service ${host} has reached its limit, so it was not asked for 2 contacts. A run 6 hours from now or later can ask again.`,
+    ]);
+
+    // They wait for the picture, and the next press asks again.
+    expect(planProfilePipelineRun({ contactIds }).selectedContactIds).toHaveLength(7);
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([]);
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    pictureRequests = [];
+    await runPipeline({ batchSize: 3, scheduleDrain: true });
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(host))).toHaveLength(1);
+  });
+
+  it.each([
+    ["gravatar.com", ["secure.gravatar.com", "www.gravatar.com", "gravatar.com", "0.gravatar.com"], "/avatar/0123456789abcdef0123456789abcdef"],
+    ["unavatar.io", ["unavatar.io", "www.unavatar.io"], "/x/somebody"],
+  ])("counts a limit of %s for all of its hosts", async (service, hosts, path) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    pictureAnswers = Object.fromEntries(hosts.map((host) => [host, 429]));
+    for (const host of hosts) {
+      const contact = createContact({ name: `Friend at ${host}` });
+      createIdentity({
+        contactId: contact.id, platform: "whatsapp", platformUserId: `friend-${host}`, isActive: 1,
+        avatarUrl: `https://${host}${path}`,
+      });
+    }
+
+    const run = await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(service))).toHaveLength(1);
+    expect(run.advice.join(" ")).toContain(`The picture service ${service} has reached its limit`);
+  });
+
+  it("stops after two batches when a connected X does not answer, also with a contact that needs no lookup", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    const ids = Array.from({ length: 6 }, (_, index) => String(7000 + index));
+    const contacts = await importFollowers(ids);
+    const others = seedWithoutX(3);
+    // One contact without X in each batch of three.
+    others.forEach((id, batch) => setContactOrdering(id, 1, 1000 + batch * 10));
+    ids.forEach((id, index) => setContactOrdering(contacts[id], 1, 1001 + Math.floor(index / 2) * 10 + index % 2));
+    refuse = () => json({ detail: "Over capacity" }, 503);
+
+    await runPipeline({ batchSize: 3, scheduleDrain: true });
+
+    expect(pipelineRuns()).toHaveLength(2);
+    expect(personaCount()).toBe(6);
+    expect((JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult).continuation)
+      .toMatchObject({ outcome: "stopped", remaining: 3 });
+  }, 60_000);
+
+  it.each([
+    ["limits lookups", () => json({ title: "Too Many Requests" }, 429), "X limits profile lookups for now."],
+    ["has no credits left", () => json({ title: "CreditsDepleted" }, 402), "Add credits at X to look up more profiles."],
+    ["refuses the expired login", undefined, "Reconnect X to resume profile hydration."],
+  ])("stops after the first batch when X %s, also when the picture came from elsewhere", async (_case, answer, advice) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    const account = connectX();
+    if (!answer) updatePlatformAccount(account, { status: "needs_reauth" });
+    refuse = answer;
+    hasUnavatar = true;
+    // Number, handle and name are known. Only the picture is missing, and the picture step finds it.
+    for (let index = 0; index < 6; index++) {
+      const contact = createContact({ name: `Known ${index}` });
+      updateIdentity(seedActiveIdentity(contact.id).id, {
+        platformUserId: String(8800 + index), platformHandle: `known${index}`, displayName: `Known ${index}`,
+      });
+      setContactOrdering(contact.id, 1, 1000 + index);
+    }
+
+    await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    expect(pipelineRuns()).toHaveLength(1);
+    expect(lookups).toHaveLength(answer ? 1 : 0);
+    const result = JSON.parse(pipelineRuns()[0].result!) as PipelineRunResult;
+    expect(result).toMatchObject({ avatarsUpdated: 2, continuation: { outcome: "stopped", remaining: 4 } });
+    expect(result.continuation!.message).toContain(advice);
+  }, 60_000);
+
+  it("takes all contacts without an X account when the X login has expired", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    updatePlatformAccount(connectX(), { status: "needs_reauth" });
+    seedWithoutX(60);
+
+    await runPipeline({ batchSize: 50, scheduleDrain: true });
+
+    expect(pipelineRuns().map((run) => run.processedItems)).toEqual([50, 10]);
+    expect(personaCount()).toBe(60);
+    expect((JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult).continuation).toMatchObject({ outcome: "finished" });
+  }, 60_000);
+
+  it("stops at the first batch with a contact that needs X when the login has expired", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    updatePlatformAccount(connectX(), { status: "needs_reauth" });
+    const contacts = await importFollowers(["7101"]);
+    const others = seedWithoutX(5);
+    setContactOrdering(contacts["7101"], 0, 1002);
+    setContactOrdering(others[2], 1, 1000);
+
+    await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    // Batch 1: two without X. Batch 2: the archive contact and one without X.
+    expect(pipelineRuns()).toHaveLength(2);
+    const { continuation } = JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult;
+    expect(continuation).toMatchObject({ outcome: "stopped", remaining: 2 });
+    expect(continuation!.message).toContain("Reconnect X to resume profile hydration.");
+    expect(lookups).toEqual([]);
   }, 60_000);
 
   it("keeps the names of the first page when X limits the second, and asks for the rest later", async () => {
@@ -489,7 +681,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(pictureRequests).toHaveLength(8);
   });
 
-  it("lets the others in the queue go first when X refused a large archive", async () => {
+  it("gives the others in the queue their places when X refused a large archive", async () => {
     connectX();
     const contacts = await importFollowers(Array.from({ length: 60 }, (_, index) => String(4000 + index)));
     refuse = () => json({ title: "Too Many Requests" }, 429);
@@ -504,7 +696,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
     const plan = planProfilePipelineRun();
     expect(plan).toMatchObject({ backlogTotal: 61, batchSize: 20 });
-    expect(plan.selectedContactIds[0]).toBe(other.id);
+    expect(plan.selectedContactIds).toContain(other.id);
     expect(plan.selectedContactIds).toHaveLength(20);
     // The picture sweep can do nothing for those that wait for X, so it leaves them out.
     expect(planAvatarCacheSweep()).toEqual({ contactIds: [other.id], backlogTotal: 1 });
@@ -535,6 +727,28 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(asked).toHaveLength(20);
     expect(others.filter((id) => getActivePersona(id))).toHaveLength(60);
   }, 60_000);
+
+  it("gives contacts that wait for X their turn in a run that stops because no persona can be written", async () => {
+    connectX();
+    const waiting = Object.values(await importFollowers(["1001", "1002", "1003"]));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    for (let index = 0; index < 20; index++) {
+      const contact = createContact({ name: `Colleague ${index}` });
+      seedActiveIdentity(contact.id, { platform: "linkedin" });
+      seedCachedAvatar(contact.id);
+    }
+    expect(planProfilePipelineRun().selectedContactIds).toEqual(expect.arrayContaining(waiting));
+    hasPersonaAgent = false;
+
+    const { result, pictures } = await runPipeline();
+
+    expect(result.aborted).toBeGreaterThan(0);
+    expect(Object.keys(pictures)).toEqual(expect.arrayContaining(waiting));
+    // They were asked for at X, so they wait again like any other that X refused.
+    expect(planProfilePipelineRun().selectedContactIds.filter((id) => waiting.includes(id))).toEqual([]);
+  });
 
   it("asks X first about the contacts that have waited longest", async () => {
     connectX();
@@ -596,7 +810,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
       expect(pictures[stuck.id]).toMatchObject({ status: "failed" });
       expect(result).toMatchObject({ processed: 20, cleared: 19 });
-      expect(planProfilePipelineRun().selectedContactIds[0]).toBe(stuck.id);
+      expect(planProfilePipelineRun().selectedContactIds).toContain(stuck.id);
       expect(isNextRunQueued()).toBe(false);
     });
   });
@@ -664,7 +878,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     await runPipeline();
 
     refuse = undefined;
-    refuseXPictures = true;
+    xPictureRefusal = 503;
     passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
     expect((await runPipeline()).pictures[contactId]).toMatchObject({ status: "failed" });
     expect(getContactById(contactId)!.name).toBe("Person 1001");
@@ -672,9 +886,48 @@ describe("from an X archive to contacts with names (#183)", () => {
     passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
     expect(planProfilePipelineRun().selectedContactIds).toEqual([contactId]);
     expect(planAvatarCacheSweep().contactIds).toEqual([contactId]);
-    refuseXPictures = false;
+    xPictureRefusal = 0;
     await runPipeline();
     expectNamed(contactId, "1001");
+  });
+
+  it("comes back for a picture it leaves out because X's picture server limits it for another contact", async () => {
+    connectX();
+    const contactIds = Object.values(await importFollowers(["1001", "1002"]));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+
+    refuse = undefined;
+    xPictureRefusal = 429;
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    const { pictures } = await runPipeline();
+    expect(contactIds.map((id) => pictures[id].status).sort()).toEqual(["failed", "skipped"]);
+
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect(planProfilePipelineRun().selectedContactIds.sort()).toEqual([...contactIds].sort());
+  });
+
+  it.each([503, 429])("gives contacts six hours when X answers without a picture and Gravatar says %i", async (status) => {
+    connectX();
+    const contactIds = Object.values(await importFollowers(["1001", "1002"]));
+    for (const [index, contactId] of contactIds.entries()) {
+      createContactChannel({
+        contactId, channelType: "email", value: `ada${index}@example.com`, isPrimary: true, source: "test",
+      });
+    }
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+
+    refuse = () => json({ data: ["1001", "1002"].map((id) => ({ id, name: `Person ${id}`, username: `person${id}` })) });
+    pictureAnswers["www.gravatar.com"] = status;
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    const { pictures } = await runPipeline();
+    expect(contactIds.map((id) => pictures[id].status)).toContain("failed");
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([]);
+
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect(planProfilePipelineRun().selectedContactIds.sort()).toEqual([...contactIds].sort());
+    expect(planAvatarCacheSweep().contactIds.sort()).toEqual([...contactIds].sort());
   });
 
   it("looks the contacts up in a later run when X was down", async () => {
