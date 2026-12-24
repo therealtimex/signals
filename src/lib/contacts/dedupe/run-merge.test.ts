@@ -1,15 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { archiveContact, createContact, deleteContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { contacts } from "@/lib/db/schema";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { contactChannels, contactIdentities, contacts } from "@/lib/db/schema";
 import * as provisioning from "@/lib/rtx/cli-provisioning";
 import * as sessions from "@/lib/rtx/runtime-sessions";
 import * as threads from "@/lib/rtx/template-thread";
 import { resetCoreTables } from "@/test/db";
+import { googleWays, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 import { mergeContacts, resolveSurvivingContactId } from "./merge";
+import { buildDedupeReview } from "./review";
 import { runDedupeMerge } from "./run-merge";
 import { runScheduledDedupeMerge } from "./scheduled-merge";
+
+const google = vi.hoisted(() => ({ people: [] as unknown[] }));
+vi.mock("@/lib/platforms/gmail/client", () => ({ getGoogleContacts: vi.fn(async () => ({ connections: google.people })) }));
 
 const add = (name: string, email?: string) => createContact({ name, email }).id;
 /** Whether the contact is there, and which one it is by now. */
@@ -115,4 +123,114 @@ describe("a contact that was merged, archived or deleted since the search", () =
     archiveContact("many-32999", "test");
     expect(await runDedupeMerge({ groups: [{ primaryContactId: "many-0", secondaryContactIds: rows.slice(1).map(({ id }) => id) }] })).toMatchObject({ merged: 0, groups: [changed] });
   }, 60_000);
+});
+
+describe("a contact that can be somebody else since the search", () => {
+  const HOME = "home@example.com";
+  const bringCard = (given: string, extra: Partial<GoogleCard> = {}) => googleWays(google)[0]!.bring({ shown: `${given} Hill`, given, family: "Hill", emails: [HOME], company: "Newco", id: given, ...extra });
+  const name = (id: string) => getContactById(id)!.name;
+
+  beforeEach(() => {
+    resetGoogleTables();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /** Searches, lets something happen, and merges what was found: this group alone, all, or as the schedule. */
+  async function searchThenMerge(from: "one card" | "Merge all" | "schedule", happens: () => unknown, contactId: string) {
+    if (from !== "schedule") {
+      const groups = buildDedupeReview({ tiers: [1] });
+      await happens();
+      return runDedupeMerge({ groups: from === "Merge all" ? groups : groups.filter(({ members }) => members.some((member) => member.contactId === contactId)) });
+    }
+    const template = createTemplate({ name: "Deduplicate", templateType: "pruning", config: JSON.stringify({ tiers: [1] }) });
+    vi.stubEnv("RTX_APP_ID", "signals-test");
+    vi.spyOn(provisioning, "ensureRtxWorkspace").mockResolvedValue("signals");
+    vi.spyOn(sessions, "appendRtxThreadMessage").mockResolvedValue(undefined as never);
+    vi.spyOn(threads, "getOrCreateTemplateThread").mockImplementation(async () => {
+      await happens();
+      return { threadSlug: "thread" } as never;
+    });
+    return (await runScheduledDedupeMerge({ templateId: template.id }))!;
+  }
+
+  type Change = [what: string, happens: (ids: { alice: string; nameless: string }) => unknown];
+  const others: Change[] = [
+    ["an import names it", async ({ nameless }) => {
+      await bringCard("Bob");
+      expect(name(nameless)).toBe("Bob Hill");
+    }],
+    ["another person was merged into it", ({ nameless }) => mergeContacts({ primaryContactId: nameless, secondaryContactIds: [add("Bob Hill")] })],
+    ["another person was merged into it through somebody", ({ nameless }) => {
+      const between = add("Unknown");
+      mergeContacts({ primaryContactId: between, secondaryContactIds: [add("Bob Hill")] });
+      mergeContacts({ primaryContactId: nameless, secondaryContactIds: [between] });
+    }],
+    ["it got another name as an alias", ({ nameless }) => updateContact(nameless, { aliases: JSON.stringify(["Bob Hill"]) })],
+    ["another person was merged into the one with a name", ({ alice }) => {
+      mergeContacts({ primaryContactId: alice, secondaryContactIds: [add("Bob Hill")] });
+      expect(getContactById(alice)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill" });
+    }],
+    ["another first name was entered", ({ alice }) => {
+      db.update(contacts).set({ firstName: "Bob", lastName: "Hill" }).where(eq(contacts.id, alice)).run();
+      expect(name(alice)).toBe("Alice Hill");
+    }],
+    ["it doesn't have the address any more", ({ nameless }) => db.delete(contactChannels).where(and(eq(contactChannels.contactId, nameless), eq(contactChannels.valueNormalized, HOME))).run()],
+  ];
+  const sameAsBefore: Change[] = [
+    ["a new company, title and picture", ({ alice }) => updateContact(alice, { company: "Newco", title: "CEO", avatarUrl: "https://example.com/a.png" })],
+    ["another address and a phone number", ({ nameless }) => {
+      createContactChannel({ contactId: nameless, channelType: "email", value: "new@example.com", source: "test" });
+      createContactChannel({ contactId: nameless, channelType: "phone", value: "+1 555 0100", source: "test" });
+    }],
+    ["an import that enters the first and last name of the same name", async ({ alice }) => {
+      expect(getContactById(alice)).toMatchObject({ firstName: null, lastName: null });
+      await bringCard("Alice");
+      expect(getContactById(alice)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill", company: "Newco" });
+    }],
+  ];
+  const ways = ["one card", "Merge all", "schedule"] as const;
+  const couple = () => ({ alice: add("Alice Hill", HOME), nameless: add(HOME, HOME), ann: pair("one@example.com") });
+
+  it.each(ways.flatMap((from) => others.map(([what, happens]) => ({ from, what, happens }))))("$from: $what", async ({ from, happens }) => {
+    const { ann, ...ids } = couple();
+    const result = await searchThenMerge(from, () => happens(ids), ids.alice);
+    expect(result).toMatchObject({ merged: from === "one card" ? 0 : 1, failed: 1, groups: expect.arrayContaining([expect.objectContaining(changed)]) });
+    expect([isLive(ids.alice), isLive(ids.nameless)]).toEqual([true, true]);
+    expect(isLive(ann.primaryContactId) && isLive(ann.secondaryContactIds[0]!)).toBe(from === "one card");
+  });
+
+  it.each(ways.flatMap((from) => sameAsBefore.map(([what, happens]) => ({ from, what, happens }))))("$from, still merged: $what", async ({ from, happens }) => {
+    const { ann: _, ...ids } = couple();
+    db.update(contacts).set({ firstName: null, lastName: null }).where(eq(contacts.id, ids.alice)).run();
+    expect(await searchThenMerge(from, () => happens(ids), ids.alice)).toMatchObject({ merged: from === "one card" ? 1 : 2, failed: 0 });
+    expect(isLive(ids.alice)).not.toBe(isLive(ids.nameless));
+  });
+
+  it.each(ways)("%s: one of them doesn't have the account any more", async (from) => {
+    const ids = ["Alice Hill", "Bob Stone"].map((who, i) => {
+      const id = add(who);
+      createIdentity({ contactId: id, platform: "x", platformUserId: `u${i}`, platformHandle: "@alice" });
+      return id;
+    });
+    const loses = () => db.update(contactIdentities).set({ platformHandle: "@bob" }).where(eq(contactIdentities.contactId, ids[1]!)).run();
+    expect(await searchThenMerge(from, loses, ids[0]!)).toMatchObject({ merged: 0, failed: 1, groups: [changed] });
+    expect(ids.every(isLive)).toBe(true);
+  });
+
+  it("the same request again is only reported, and merges nobody who came in the meantime", async () => {
+    const { alice } = couple();
+    const groups = buildDedupeReview({ tiers: [1] });
+    expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 2, failed: 0 });
+    mergeContacts({ primaryContactId: alice, secondaryContactIds: [add("Zoe Adler")] });
+    expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 0, alreadyMerged: 2, failed: 0 });
+  });
+
+  it("without a state only looks whether they are there, as for whoever decides without a search", async () => {
+    const { alice, nameless } = couple();
+    updateContact(nameless, { name: "Bob Hill", firstName: "Bob", lastName: "Hill" });
+    expect(await runDedupeMerge({ groups: [{ primaryContactId: alice, secondaryContactIds: [nameless] }] })).toMatchObject({ merged: 1, failed: 0 });
+  });
 });

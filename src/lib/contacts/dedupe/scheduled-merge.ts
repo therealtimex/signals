@@ -1,4 +1,4 @@
-import { findDuplicateContacts } from "./detect";
+import { findDuplicateContacts, readGroupStates } from "./detect";
 import { runDedupeMerge, type RunDedupeMergeResult } from "./run-merge";
 
 export const DEDUPE_MERGE_JOB_TYPE = "dedupe-merge";
@@ -33,12 +33,14 @@ export async function runScheduledDedupeMerge(
   });
   if (candidates.length === 0) return null;
 
+  const states = readGroupStates(candidates.map(({ members }) => members.map(({ contactId }) => contactId)));
   return runDedupeMerge({
     startedBy: "schedule",
     templateId: typeof payload.templateId === "string" ? payload.templateId : undefined,
-    groups: candidates.map((candidate) => ({
+    groups: candidates.map((candidate, i) => ({
       primaryContactId: candidate.primaryContactId,
       secondaryContactIds: candidate.secondaryContactIds,
+      state: states[i],
     })),
   });
 }

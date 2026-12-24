@@ -2,6 +2,7 @@ import { getContactsByIds } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import {
   findDuplicateContacts,
+  readGroupStates,
   type DuplicateCandidate,
   type DuplicateGroupMember,
   type DuplicateTier,
@@ -30,6 +31,8 @@ export interface DedupeReviewGroup {
   tier: DuplicateTier;
   confidence: number;
   reason: string;
+  /** Goes back with the merge, so that it can tell whether these are still the same people. */
+  state: string;
   members: DedupeReviewMember[];
 }
 
@@ -63,6 +66,7 @@ function sortMembers(
 
 function hydrateGroup(
   candidate: DuplicateCandidate,
+  state: string,
   byId: Map<string, ContactDTO>
 ): DedupeReviewGroup {
   const members = candidate.members.map<DedupeReviewMember>((member) => {
@@ -84,6 +88,7 @@ function hydrateGroup(
     tier: candidate.tier,
     confidence: candidate.confidence,
     reason: candidate.reason,
+    state,
     members: sortMembers(members, candidate.primaryContactId),
   };
 }
@@ -93,8 +98,10 @@ export function buildDedupeReview(options: FindDuplicatesOptions = {}): DedupeRe
   const candidates = findDuplicateContacts(options);
   if (candidates.length === 0) return [];
 
-  const ids = [...new Set(candidates.flatMap((c) => c.members.map((m) => m.contactId)))];
+  const groups = candidates.map((candidate) => candidate.members.map((member) => member.contactId));
+  const states = readGroupStates(groups);
+  const ids = [...new Set(groups.flat())];
   const byId = new Map(getContactsByIds(ids).map((contact) => [contact.id, contact]));
 
-  return candidates.map((candidate) => hydrateGroup(candidate, byId));
+  return candidates.map((candidate, i) => hydrateGroup(candidate, states[i]!, byId));
 }

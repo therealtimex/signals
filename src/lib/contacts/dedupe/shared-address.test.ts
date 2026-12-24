@@ -353,11 +353,21 @@ it("an agent is told to search again after a merge, because a second group can b
   expect(buildDedupeReview({ tiers: [1] }).map(({ members }) => members.map(({ contactId }) => contactId).sort())).toEqual([[alice.id, bob.id].sort()]);
 });
 
+it("counts who was merged into a contact through somebody else", () => {
+  const [alice] = [1, 2].map(() => createContact({ name: "Alice Hill", email: "home@example.com" }).id) as [string];
+  const [between, bob] = ["Alice Hill", "Bob Hill"].map((name) => createContact({ name }).id) as [string, string];
+  expect(buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence)).toEqual([1]);
+  mergeContacts({ primaryContactId: between, secondaryContactIds: [bob] });
+  mergeContacts({ primaryContactId: alice, secondaryContactIds: [between] });
+  expect(buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence)).toEqual([0.8]);
+});
+
 describe("Merge all", () => {
   it("merges nobody whose names don't fit", async () => {
     const families = KINDS.map((kind) => family(["same", "other person", kind]));
     const all = buildDedupeReview({ tiers: [1, 2, 3], limit: 200 }).filter((group) => !needsOwnDecision(group));
-    await runDedupeMerge({ groups: all });
+    // An earlier merge of the same batch doesn't stop a later one.
+    expect(await runDedupeMerge({ groups: all })).toMatchObject({ failed: 0 });
     expect(wronglyMerged(families)).toEqual([]);
   });
 });

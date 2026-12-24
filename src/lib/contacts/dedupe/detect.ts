@@ -10,6 +10,7 @@
  * Detection is read-only and returns *candidates*. Nothing merges until
  * `mergeContacts` is called with an explicit primary.
  */
+import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { parseContactAliases } from "@/lib/contact-aliases";
 import { db } from "@/lib/db/client";
@@ -21,7 +22,7 @@ import {
   interactions,
   orgs,
 } from "@/lib/db/schema";
-import type { PersonName } from "@/lib/platforms/gmail/same-person";
+import { isSplitAtFirstSpace, type PersonName } from "@/lib/platforms/gmail/same-person";
 import {
   identityClaimKey,
   isRoleAccountEmail,
@@ -305,7 +306,7 @@ function loadOthersWithAddress(facts: Map<string, ContactFacts>): { claims: Shar
 
 /** The contacts that were merged into another one, by the contact they were merged into. */
 function loadMerged(): Map<string, NamedContact[]> {
-  const into = sql<string | null>`CASE WHEN json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
+  const into = sql<string | null>`CASE WHEN instr(${contacts.metadata}, '"mergedIntoContactId"') AND json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
   const merged = db.select({ ...NAME_COLUMNS, into }).from(contacts).where(sql`${into} IS NOT NULL`).all();
   const byTarget = new Map<string, NamedContact[]>();
   for (const { into: target, ...contact } of merged) {
@@ -316,17 +317,22 @@ function loadMerged(): Map<string, NamedContact[]> {
   return byTarget;
 }
 
+/** The contact and all that were merged into it, also through others. */
+function withMerged(contact: NamedContact, merged: Map<string, NamedContact[]>): NamedContact[] {
+  // The set grows while it is read.
+  const all = new Set([contact]);
+  for (const one of all) for (const other of merged.get(one.id) ?? []) all.add(other);
+  return [...all];
+}
+
 /**
  * All names known of a contact: its own and its aliases, and those of the contacts merged into it, also
  * through others. An alias can be the real name that research found for a contact without one. Null when it can't be told who one of them is.
  */
 function knownNames(contact: NamedContact, merged: Map<string, NamedContact[]>): PersonName[] | null {
-  const mergedInto = (id: string) => merged.get(id) ?? [];
-  // The set grows while it is read.
-  const all = new Set([contact]);
-  for (const one of all) for (const other of mergedInto(one.id)) all.add(other);
-  const names = [...all].map((one) => ownNames(one, mergedInto(one.id)));
-  const aliases = [...all].flatMap((one) => parseContactAliases(one.aliases).map((name) => ({ name })));
+  const all = withMerged(contact, merged);
+  const names = all.map((one) => ownNames(one, merged.get(one.id) ?? []));
+  const aliases = all.flatMap((one) => parseContactAliases(one.aliases).map((name) => ({ name })));
   return names.includes(null) ? null : [...names.flatMap((own) => own!), ...aliases];
 }
 
@@ -506,6 +512,35 @@ function toCandidate(
   const primaryContactId = pickPrimary(members);
   const secondaryContactIds = ids.filter((id) => id !== primaryContactId).sort();
   return { primaryContactId, secondaryContactIds, tier, confidence, reason, members };
+}
+
+/**
+ * What says for each group that its contacts are one person, as a short text that is another one when it
+ * has changed: every name known of them, who was merged into them, and the addresses and accounts that
+ * several of them have. Nothing else counts, so a new company or picture doesn't change it.
+ */
+export function readGroupStates(groups: string[][]): string[] {
+  const facts = loadContactFacts([...new Set(groups.flat())]);
+  const merged = loadMerged();
+  const text = (value: string | null) => value?.trim() ?? "";
+  // An import enters the first and the last name of "Alice Hill" too, which says nothing new.
+  const entered = (one: NamedContact) => (isSplitAtFirstSpace(one) ? ["", ""] : [text(one.firstName), text(one.lastName)]);
+  return groups.map((ids) => {
+    const members = [...new Set(ids)].sort().flatMap((id) => facts.get(id) ?? []);
+    const names = members.map(({ row }) =>
+      withMerged(row, merged)
+        .map((one) => JSON.stringify([one.id, text(one.name), entered(one), parseContactAliases(one.aliases).sort()]))
+        .sort(),
+    );
+    const owners = new Map<string, string[]>();
+    for (const { id, emailKeys, handleKeys, claimKeys } of members) {
+      for (const [kind, keys] of Object.entries({ emailKeys, handleKeys, claimKeys })) {
+        for (const key of keys) owners.set(`${kind} ${key}`, [...(owners.get(`${kind} ${key}`) ?? []), id]);
+      }
+    }
+    const shared = [...owners].flatMap((one) => (one[1].length > 1 ? [JSON.stringify(one)] : [])).sort();
+    return createHash("sha256").update(JSON.stringify([names, shared])).digest("hex");
+  });
 }
 
 export function findDuplicateContacts(options: FindDuplicatesOptions = {}): DuplicateCandidate[] {

@@ -41,7 +41,7 @@ interface DedupeReviewDialogProps {
 }
 
 type MergeOutcome = {
-  /** "changed": the server found one of the contacts merged, archived or deleted since the scan. */
+  /** "changed": the server found that the contacts aren't there any more, or can be other people since the scan. */
   status: "merged" | "failed" | "changed";
   detail: string;
 };
@@ -153,6 +153,7 @@ export function DedupeReviewDialog({
             groups: batch.map((group) => ({
               primaryContactId: group.primaryContactId,
               secondaryContactIds: group.secondaryContactIds,
+              state: group.state,
             })),
           }),
         });

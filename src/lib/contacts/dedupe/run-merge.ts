@@ -20,7 +20,7 @@ import {
   resolveTemplateThreadName,
 } from "@/lib/workflows/template-brief";
 import { GROUP_CHANGED } from "@/lib/workflows/dedupe-template";
-import { LIVE_FILTERS } from "./detect";
+import { LIVE_FILTERS, readGroupStates } from "./detect";
 import {
   MergeContactsError,
   mergeContacts,
@@ -31,6 +31,8 @@ import {
 export interface DedupeMergeGroupInput {
   primaryContactId: string;
   secondaryContactIds: string[];
+  /** From the search that found the group (`readGroupStates`). Without it nobody checks that the contacts are the same people. */
+  state?: string;
 }
 
 export type DedupeMergeGroupResult =
@@ -116,22 +118,37 @@ function formatThreadMessage(
 /** So few contacts are read at a time that a very large group doesn't have more values than SQLite takes. */
 const PAGE_SIZE = 500;
 
+const contactsOf = ({ primaryContactId, secondaryContactIds }: DedupeMergeGroupInput) => [...new Set([primaryContactId, ...secondaryContactIds])];
+
 /**
- * Whether every contact of the group is there. When one was merged somewhere else or archived since the
- * search, a merge would follow it to where it went, and that can be somebody the group never had. Only
- * one that went into the contact that is kept can be gone, as when the same merge is asked for again.
+ * The contacts of the group that are still there, or null when one is missing. When one was merged
+ * somewhere else or archived since the search, a merge would follow it to where it went, and that can
+ * be somebody the group never had. Only one that went into the contact that is kept can be gone, as
+ * when the same merge is asked for again.
  */
-function isEverybodyThere({ primaryContactId, secondaryContactIds }: DedupeMergeGroupInput): boolean {
-  const all = [...new Set([primaryContactId, ...secondaryContactIds])];
+function readThere(group: DedupeMergeGroupInput): Set<string> | null {
+  const { primaryContactId } = group;
+  const all = contactsOf(group);
   const live = new Set<string>();
   for (let at = 0; at < all.length; at += PAGE_SIZE) {
     const page = inArray(contacts.id, all.slice(at, at + PAGE_SIZE));
     for (const { id } of db.select({ id: contacts.id }).from(contacts).where(and(page, ...LIVE_FILTERS)).all()) live.add(id);
   }
-  return live.has(primaryContactId) && all.every((id) => live.has(id) || resolveSurvivingContactId(id) === primaryContactId);
+  return live.has(primaryContactId) && all.every((id) => live.has(id) || resolveSurvivingContactId(id) === primaryContactId) ? live : null;
 }
 
 class GroupChanged extends Error {}
+
+/** Throws when the group isn't the one any more that somebody or the schedule decided about. */
+function checkUnchanged(group: DedupeMergeGroupInput): void {
+  const live = readThere(group);
+  if (!live) throw new GroupChanged("One of these contacts was merged, archived or deleted since the search. Scan again to decide.");
+  // Only the one that is kept is left when the same merge is asked for again: nothing happens then.
+  if (group.state === undefined || live.size === 1) return;
+  if (readGroupStates([contactsOf(group)])[0] !== group.state) {
+    throw new GroupChanged("The names of these contacts, or what they have in common, changed since the search. Scan again to decide.");
+  }
+}
 
 function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: string): DedupeMergeGroupResult {
   try {
@@ -141,16 +158,14 @@ function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: strin
         primaryContactId: group.primaryContactId,
         secondaryContactIds: group.secondaryContactIds,
         options: { dryRun, reason },
-      }, () => {
-        if (!isEverybodyThere(group)) throw new GroupChanged();
-      }),
+      }, () => checkUnchanged(group)),
     };
   } catch (error) {
     if (error instanceof GroupChanged) {
       return {
         ok: false,
         primaryContactId: group.primaryContactId,
-        error: "One of these contacts was merged, archived or deleted since the search. Scan again to decide.",
+        error: error.message,
         errorCode: GROUP_CHANGED,
       };
     }
@@ -172,7 +187,8 @@ function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: strin
  * `rtxRuntimeSessionId: null` marking that no terminal agent was involved.
  *
  * Groups merge sequentially — each one re-points rows the next may also touch. A group is left alone
- * when one of its contacts was merged somewhere else or archived since the search.
+ * when one of its contacts was merged somewhere else or archived since the search, or can be another
+ * person by now.
  */
 export async function runDedupeMerge(
   input: RunDedupeMergeInput
@@ -189,6 +205,7 @@ export async function runDedupeMerge(
 
   const template = input.templateId ? getTemplate(input.templateId) : undefined;
   const startedAt = Math.floor(Date.now() / 1000);
+  const asked = input.groups.map(({ primaryContactId, secondaryContactIds }) => ({ primaryContactId, secondaryContactIds }));
   const run = createWorkflowRun({
     templateId: template?.id ?? null,
     workflowType: "prune",
@@ -196,7 +213,7 @@ export async function runDedupeMerge(
     trigger: "template",
     startedAt,
     totalItems: input.groups.length,
-    config: JSON.stringify({ source, groups: input.groups }),
+    config: JSON.stringify({ source, groups: asked }),
   });
 
   let threadPath: string | null = null;
@@ -221,7 +238,7 @@ export async function runDedupeMerge(
       updateWorkflowRun(run.id, {
         config: JSON.stringify({
           source,
-          groups: input.groups,
+          groups: asked,
           rtxWorkspaceSlug: workspaceSlug,
           rtxThreadSlug: threadSlug,
           // No terminal agent runs this — the merge already happened in-process.
