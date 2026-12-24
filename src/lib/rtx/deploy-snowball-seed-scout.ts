@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import SCOUT_SCRIPT_FILES from "./scout-script-files.json";
 import { getRtxAppId, type EnvLike } from "@/lib/rtx/env";
@@ -110,6 +110,32 @@ async function readWorkspaceBytes(workspaceDir: string, relativePath: string): P
 
 const readWorkspaceFile = async (workspaceDir: string, relativePath: string) =>
   (await readWorkspaceBytes(workspaceDir, relativePath))?.toString("utf8") ?? null;
+
+const isSame = (one: Buffer | null, other: Buffer | null) =>
+  one === null || other === null ? one === other : one.equals(other);
+
+/**
+ * Make a file again what it was before Signals wrote `written`, and say whether it is that now. When
+ * somebody else changed it since, it stays as it is. `isCutOff`: that write itself failed, so the file
+ * can also hold only the beginning of the text.
+ */
+async function putBack(
+  workspaceDir: string,
+  relativePath: string,
+  { before, written, isCutOff }: { before: Buffer | null; written: string; isCutOff: boolean },
+): Promise<boolean> {
+  try {
+    const now = await readWorkspaceBytes(workspaceDir, relativePath);
+    if (isSame(now, before)) return true;
+    const own = Buffer.from(written, "utf8");
+    if (now === null || !now.equals(isCutOff ? own.subarray(0, now.length) : own)) return false;
+    const path = join(workspaceDir, relativePath);
+    await (before === null ? unlink(path) : writeFile(path, before));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const describeReadError = (error: unknown) =>
   `Signals could not read HEARTBEAT.md${error instanceof Error ? ` (${error.message})` : ""}`;
@@ -281,10 +307,9 @@ export async function deploySnowballSeedScout(
   }
   const preflightDir = resolveRtxWorkspaceWorkingDir(preflightSlug, env);
   const unsupported = (error: string) => ({ success: false, error, errorCode: "unsupported_heartbeat" }) as const;
-  const unreadable = (error: unknown) => {
-    const saved = change.isSettingsSave ? " The settings were not saved." : "";
-    return { success: false, error: `${describeReadError(error)}, so it did not change the file.${saved}` } as const;
-  };
+  const notSaved = change.isSettingsSave ? "The settings were not saved. " : "";
+  const unreadable = (error: unknown) =>
+    unsupported(`${notSaved}${describeReadError(error)}, so it did not change the file.`);
   if (preflightDir) {
     try {
       const bytes = await readWorkspaceBytes(preflightDir, HEARTBEAT_FILENAME);
@@ -343,11 +368,10 @@ export async function deploySnowballSeedScout(
     } catch (error) {
       return unreadable(error);
     }
-    if (now === null ? existing === null : existing !== null && now.equals(existing)) break;
+    if (isSame(now, existing)) break;
     if (isRetry) {
-      const saved = change.isSettingsSave ? "The settings were not saved. " : "";
       return unsupported(
-        `${saved}Signals did not change HEARTBEAT.md, because something else keeps changing the file. Try again when that is done.`,
+        `${notSaved}Signals did not change HEARTBEAT.md, because something else keeps changing the file. Try again when that is done.`,
       );
     }
     existing = now;
@@ -355,14 +379,20 @@ export async function deploySnowballSeedScout(
     if ("error" in heartbeat) return unsupported(heartbeat.error);
   }
 
+  const heartbeatText = heartbeat.content;
   const heartbeatWrite = await writeRtxWorkspaceBriefFile(
     workspaceSlug,
     HEARTBEAT_FILENAME,
-    heartbeat.content,
+    heartbeatText,
     env,
   );
+  const undoHeartbeat = (isCutOff: boolean) =>
+    putBack(workspaceDir, HEARTBEAT_FILENAME, { before: existing, written: heartbeatText, isCutOff });
   if (!heartbeatWrite.success) {
-    return { success: false, error: heartbeatWrite.error };
+    const state = (await undoHeartbeat(true))
+      ? "The file is as it was before."
+      : "The file was changed and may be incomplete. Check it, then try again.";
+    return { success: false, error: `${notSaved}Signals could not write HEARTBEAT.md (${heartbeatWrite.error}). ${state}` };
   }
 
   const deployment = toDeploymentState(scoutConfig, {
@@ -373,14 +403,24 @@ export async function deploySnowballSeedScout(
     signalsLocalAppId: getRtxAppId(env),
   });
 
+  // Undefined when they can't be read; then there is nothing to put back.
+  const settingsBefore = await readWorkspaceBytes(workspaceDir, scoutConfigRelativePath()).catch(() => undefined);
+  const settingsText = `${JSON.stringify(deployment, null, 2)}\n`;
   const scoutConfigWrite = await writeRtxWorkspaceBriefFile(
     workspaceSlug,
     scoutConfigRelativePath(),
-    `${JSON.stringify(deployment, null, 2)}\n`,
+    settingsText,
     env,
   );
   if (!scoutConfigWrite.success) {
-    return { success: false, error: scoutConfigWrite.error };
+    // Without its settings the scout would run differently from what the page says.
+    if (settingsBefore !== undefined) {
+      await putBack(workspaceDir, scoutConfigRelativePath(), { before: settingsBefore, written: settingsText, isCutOff: true });
+    }
+    const state = (await undoHeartbeat(false))
+      ? "HEARTBEAT.md is as it was before."
+      : "HEARTBEAT.md was already changed. Check it, then try again.";
+    return { success: false, error: `Signals could not save the scout's settings (${scoutConfigWrite.error}). ${state}` };
   }
 
   return {
