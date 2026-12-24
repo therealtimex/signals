@@ -93,6 +93,7 @@ export interface ExactMatches {
   /** One pair for every two parts with an address in common that aren't certainly one person. */
   uncertain: PairEvidence[];
   leftOut: LeftOut;
+  leftOutAddresses: Set<string>;
   /** Whether two contacts are certainly one person by what they have in common, and not only through others. */
   isCertain(a: ContactFacts, b: ContactFacts): boolean;
   /** Whether tier 1 has said what there is to say about two contacts. */
@@ -258,6 +259,7 @@ export function* findExactMatches(all: ContactFacts[], isWhole: boolean): Paused
     certain,
     uncertain,
     leftOut: { addresses: leftOutAddresses.size, contacts: leftOutContacts.size },
+    leftOutAddresses,
     isCertain: (a, b) => isOnePart(a, b) && (!!sharedAccount(a, b) || (hasOneAddress(a, b) && fit(a, b))),
     isSettled: (a, b) => !!sharedAccount(a, b) || (hasOneAddress(a, b) && (!isOnePart(a, b) || fit(a, b))),
     *doubts(groupOf) {

@@ -1,7 +1,8 @@
+import { MAX_NAMES_AT_ADDRESS } from "@/lib/workflows/dedupe-template";
 import { findExactMatches } from "./exact-matches";
 import { pauseCounter, type Paused } from "./in-slices";
 import { Linked } from "./linked";
-import { readAccountHolders, readFacts, readNewHolders, type ContactFacts } from "./scan-facts";
+import { readAccountHolders, readFacts, readHoldersOfFewNames, readNewHolders, type ContactFacts } from "./scan-facts";
 
 /** Says with whom some contacts have to be compared. Reads what is new each time it is asked. */
 export type Around = (contactIds: string[]) => Paused<string[]>;
@@ -22,8 +23,8 @@ export function* findAround(): Paused<Around> {
   const isTime = pauseCounter();
   const since = Math.floor(Date.now() / 1000);
   const { all } = yield* readFacts(new Set([1]));
-  // It takes the addresses away that too many names have. They link nobody.
-  yield* findExactMatches(all, true);
+  // It takes the addresses away that too many names have. They link nobody, as long as nothing changes that.
+  const { leftOutAddresses } = yield* findExactMatches(all, true);
 
   const linked = new Linked(all.length);
   const firstWith = new Map<string, number>();
@@ -72,6 +73,8 @@ export function* findAround(): Paused<Around> {
         next = newOnes([...roots].flatMap((root) => around.get(root) ?? []));
       }
       next = newOnes([...(yield* readNewHolders(keys.address, since)), ...(yield* readAccountHolders(keys.account, keys.handle))]);
+      // A merge or a deletion can take the one name away that was too many.
+      for (const email of keys.address) if (leftOutAddresses.has(email)) next = [...next, ...newOnes(yield* readHoldersOfFewNames(email, MAX_NAMES_AT_ADDRESS))];
     }
     return found;
   };

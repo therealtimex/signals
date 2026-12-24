@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { contactChannels, contactEmployments, contactIdentities, contacts, interactions, orgs } from "@/lib/db/schema";
 import type { DuplicateGroupMember } from "./detect";
 import type { Paused } from "./in-slices";
+import { shownName } from "./known-names";
 import { identityClaimKey, isRoleAccountEmail, nameWords, orgNameKey, personNameKey } from "./normalize";
 
 /** So few contacts are read at a time that a single query doesn't hold up the server. */
@@ -223,6 +224,23 @@ export function* readNewHolders(emails: Iterable<string>, since: number): Paused
     yield;
   }
   return [...holders];
+}
+
+/** Everybody who has the address, or nobody when more different names than `most` are shown there. */
+export function* readHoldersOfFewNames(email: string, most: number): Paused<string[]> {
+  const isHere = and(eq(contactChannels.channelType, "email"), eq(contactChannels.valueNormalized, email));
+  const ids = db.selectDistinct({ id: contactChannels.contactId }).from(contactChannels).where(isHere).all().map(({ id }) => id);
+  const names = new Set<string>();
+  const holders: string[] = [];
+  for (const page of pagesOf(ids)) {
+    for (const { id, name } of db.select({ id: contacts.id, name: contacts.name }).from(contacts).where(and(inArray(contacts.id, page), ...LIVE_FILTERS)).all()) {
+      names.add(shownName(name));
+      holders.push(id);
+    }
+    if (names.size > most) return [];
+    yield;
+  }
+  return holders;
 }
 
 /** So many accounts are looked through at a time. SQLite leaves almost all of them out itself. */

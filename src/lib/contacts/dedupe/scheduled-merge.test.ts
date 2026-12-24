@@ -18,7 +18,7 @@ import { searchDuplicates } from "./detect";
 import { inSlices } from "./in-slices";
 import { mergeContacts, resolveSurvivingContactId } from "./merge";
 import { runDedupeMerge } from "./run-merge";
-import { readAccountHolders, readNames, readNewHolders } from "./scan-facts";
+import { readAccountHolders, readHoldersOfFewNames, readNames, readNewHolders } from "./scan-facts";
 import { runScheduledDedupeMerge } from "./scheduled-merge";
 
 function seedSharedEmailPair(): { primaryId: string; secondaryId: string } {
@@ -528,6 +528,14 @@ describe("right before each merge", () => {
     const holders = async (since: number) => (await inSlices(readNewHolders(["one@example.com"], since))).sort();
     expect(await holders(2000)).toEqual([address, contact].sort());
     expect(await holders(1000)).toEqual([none, address, contact].sort());
+  });
+
+  it("reads who has an address with few names", async () => {
+    const [ann, again, bob, gone] = ["Ann Lee", "ann  lee", "Bob Hill", "Zoe Adler"].map((name) => createContact({ name, email: "one@example.com" }).id);
+    createContact({ name: "Carl Moss", email: "two@example.com" });
+    archiveContact(gone!, "test");
+    expect((await inSlices(readHoldersOfFewNames("one@example.com", 2))).sort()).toEqual([ann, again, bob].sort());
+    expect(await inSlices(readHoldersOfFewNames("one@example.com", 1))).toEqual([]);
   });
 
   it("reads who has an account, however its handle is written", async () => {

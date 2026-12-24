@@ -153,6 +153,36 @@ describe("an address with very many contacts", () => {
   }, 60_000);
 });
 
+describe("an address that too many names had, until a merge took one away", () => {
+  const VERY_MANY = "none@example.com";
+  /** The contact in the middle has that address too, and through it others who say that it can be somebody else. */
+  const people = () => {
+    add([...strangers(198, VERY_MANY), { id: "a", name: "Alice Beth Hill", email: "w@example.com" }, { id: "b", name: "Alice Hill", email: "w@example.com" },
+      { id: "c", name: "Alice Hill", email: VERY_MANY }, { id: "e", name: "Alice Carl Hill", email: "u@example.com" }, { id: "zoe1", name: "Zoe Adler", email: VERY_MANY }, { id: "zoe2", name: "Z. Adler", email: VERY_MANY }]);
+    db.insert(contactChannels).values([["b", VERY_MANY], ["c", "u@example.com"]].map(([contactId, value]) => ({ id: `more-${contactId}`, contactId: contactId!, channelType: "email" as const, value: value!, valueNormalized: value!, source: "test" }))).run();
+    for (const contactId of ["zoe1", "zoe2"]) createIdentity({ contactId, platform: "x", platformUserId: contactId, platformHandle: "zoe" });
+    // All of this was there long before.
+    for (const table of [contacts, contactChannels]) db.update(table).set({ updatedAt: 1000 }).run();
+  };
+  const alice = { primaryContactId: "a", secondaryContactIds: ["b"] };
+  const zoe = { primaryContactId: "zoe1", secondaryContactIds: ["zoe2"] };
+
+  it("counts again for the next group", async () => {
+    people();
+    expect((await searchDuplicates({ tiers: [1], minConfidence: 1 })).candidates.map(({ confidence, members }) => [confidence, members.length])).toEqual([[1, 2], [1, 2], [1, 2]]);
+    expect(await runDedupeMerge({ groups: [zoe, alice], foundWith: { tiers: [1] } })).toMatchObject({ groups: [{ ok: true }, { ok: false, errorCode: "group_changed" }] });
+    // As a new search says.
+    expect((await searchDuplicates({ tiers: [1], minConfidence: 1 })).leftOut.addresses).toBe(0);
+    expect((await searchDuplicates({ tiers: [1] })).candidates.find(({ members }) => members.some(({ contactId }) => contactId === "a"))!.confidence).toBeLessThan(1);
+  });
+
+  it("stays out as long as there are too many", async () => {
+    people();
+    add([{ id: "one more", name: "Bob Hill", email: VERY_MANY }]);
+    expect(await runDedupeMerge({ groups: [zoe, alice], foundWith: { tiers: [1] } })).toMatchObject({ merged: 2, failed: 0 });
+  });
+});
+
 describe("a contact that changes during the search", () => {
   const people = () => ["Ann Lee", "Ann Lee", "Bo Dahl", "Bo Dahl"].map((name, i) => createContact({ name, email: `p${i >> 1}@example.com` }).id);
   const change = {
