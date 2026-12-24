@@ -30,7 +30,7 @@ import { contentActivities, contentPosts, engagementMetrics, platformAccounts, p
 import type { PublishJobPayload } from "@/lib/publish/types";
 import { getXCredentials } from "@/lib/platforms/x/auth";
 import { resetCoreTables } from "@/test/db";
-import { checkPublishedPost, listPostChecks, type PostCheck } from "./check-published-post";
+import { checkPublishedPost, listCheckablePosts, listPostChecks, type PostCheck } from "./check-published-post";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
@@ -354,6 +354,31 @@ describe("checkPublishedPost", () => {
     })).toMatchObject({ status: "completed" });
     x({ data: tweet() });
     expect(await check(item.id)).toMatchObject({ text: { state: "right" }, links: { state: "right" } });
+  });
+
+  it("still checks a dashboard reply that its own content reposted later, but not what else that reposts", async () => {
+    connect();
+    const item = createContentItem({
+      body: text, contentType: "reply", status: "published", platformData: JSON.stringify({ xUser: "@brand" }),
+    });
+    createContentPost({
+      contentItemId: item.id, platformAccountId: "account-@brand", platformPostId: ID, status: "published",
+      publishedAt: now() - 60,
+    });
+    for (const sourcePostId of [ID, "55", "55"]) {
+      const repost = createPublishJob({
+        contentItemId: item.id,
+        payload: { kind: "repost", text: "", mediaAssetIds: [], platforms: ["x"], composedAt: 1, sourcePostId },
+        platforms: ["x"],
+      });
+      expect(await handleCompletePublish({
+        jobId: repost.id, platform: "x", success: true, handle: "@brand", platformPostId: sourcePostId,
+      })).toMatchObject({ status: "completed" });
+    }
+    expect(db.select().from(contentPosts).all()).toHaveLength(2);
+    expect(listCheckablePosts(item.id)).toMatchObject([{ platformPostId: ID, handle: "brand", sent: null }]);
+    x({ data: tweet() });
+    expect(await check(item.id)).toMatchObject({ read: true, askedAs: "@brand", text: { state: "not_checked" } });
   });
 
   it("asks only as the user who published, also after X was connected as another one", async () => {

@@ -123,7 +123,8 @@ export function sentByJob(payload: PublishJobPayload): SentPost {
 
 /**
  * The X posts Signals published for a content item. A repost isn't one: the post it reports is
- * someone else's or an earlier one. An earlier one of the same item stays, with the job that sent it.
+ * someone else's or an earlier one. An earlier one of the same item stays, with the job that sent it
+ * or, like a reply from the dashboard, without one.
  */
 export function listCheckablePosts(contentItemId: string): CheckablePost[] {
   const jobs = listPublishJobsForContentItem(contentItemId);
@@ -140,12 +141,14 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
       const reports = jobs.flatMap((job) =>
         job.targetsParsed.flatMap((target) =>
           target.platform === "x" && target.status === "published" && target.platformPostId === platformPostId
-            ? [{ payload: job.payloadParsed, target }]
+            ? [{ payload: job.payloadParsed, target, createdAt: job.createdAt }]
             : []
         )
       );
       const reported = reports.find(({ payload }) => normalizePublishJobKind(payload.kind) !== "repost");
-      if (!reported && reports.length > 0) return [];
+      // A repost job stores its post with the time of the report. One that is older was here before.
+      const isFromRepost = reports.some(({ createdAt }) => post.publishedAt !== null && post.publishedAt >= createdAt);
+      if (!reported && isFromRepost) return [];
       const target = post.targetId
         ? db.select().from(platformTargets).where(eq(platformTargets.id, post.targetId)).get()
         : undefined;
