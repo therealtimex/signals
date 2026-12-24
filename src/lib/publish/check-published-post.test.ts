@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +26,7 @@ import {
 } from "@/lib/db/queries/content";
 import { createMediaAsset } from "@/lib/db/queries/media";
 import { createPublishJob, getPublishJobById } from "@/lib/db/queries/publish-jobs";
-import { contentActivities, contentPosts, engagementMetrics, platformAccounts } from "@/lib/db/schema";
+import { contentActivities, contentPosts, engagementMetrics, platformAccounts, publishJobs } from "@/lib/db/schema";
 import type { PublishJobPayload } from "@/lib/publish/types";
 import { getXCredentials } from "@/lib/platforms/x/auth";
 import { resetCoreTables } from "@/test/db";
@@ -335,6 +336,24 @@ describe("checkPublishedPost", () => {
     expect(await check(item.id)).toMatchObject({
       live: { state: "right" }, text: { state: "not_checked" }, media: { state: "not_checked" }, numbers: { likes: 7 },
     });
+  });
+
+  it("still checks a post that the same content reposted later", async () => {
+    connect();
+    const { item } = await publish();
+    updateContentItem(item.id, { status: "draft" });
+    const repost = createPublishJob({
+      contentItemId: item.id,
+      payload: { kind: "repost", text: "", mediaAssetIds: [], platforms: ["x"], composedAt: 1, sourcePostId: ID },
+      platforms: ["x"],
+    });
+    // Newer than the job that sent the post, so it is the first one Signals finds.
+    db.update(publishJobs).set({ createdAt: now() + 60 }).where(eq(publishJobs.id, repost.id)).run();
+    expect(await handleCompletePublish({
+      jobId: repost.id, platform: "x", success: true, handle: "@brand", platformPostId: ID,
+    })).toMatchObject({ status: "completed" });
+    x({ data: tweet() });
+    expect(await check(item.id)).toMatchObject({ text: { state: "right" }, links: { state: "right" } });
   });
 
   it("asks only as the user who published, also after X was connected as another one", async () => {

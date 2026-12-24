@@ -117,7 +117,7 @@ export function sentByJob(payload: PublishJobPayload): SentPost {
 
 /**
  * The X posts Signals published for a content item. A repost isn't one: the post it reports is
- * someone else's or an earlier one.
+ * someone else's or an earlier one. An earlier one of the same item stays, with the job that sent it.
  */
 export function listCheckablePosts(contentItemId: string): CheckablePost[] {
   const jobs = listPublishJobsForContentItem(contentItemId);
@@ -131,15 +131,15 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
       const { platformPostId } = post;
       if (post.status !== "published" || !platformPostId) return [];
       if (getPlatformAccountById(post.platformAccountId)?.platform !== "x") return [];
-      const reported = jobs.flatMap((job) =>
+      const reports = jobs.flatMap((job) =>
         job.targetsParsed.flatMap((target) =>
           target.platform === "x" && target.status === "published" && target.platformPostId === platformPostId
             ? [{ payload: job.payloadParsed, target }]
             : []
         )
-      )[0];
-      const kind = normalizePublishJobKind(reported?.payload.kind);
-      if (kind === "repost") return [];
+      );
+      const reported = reports.find(({ payload }) => normalizePublishJobKind(payload.kind) !== "repost");
+      if (!reported && reports.length > 0) return [];
       const target = post.targetId
         ? db.select().from(platformTargets).where(eq(platformTargets.id, post.targetId)).get()
         : undefined;
