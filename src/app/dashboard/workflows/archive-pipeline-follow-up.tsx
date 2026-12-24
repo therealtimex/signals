@@ -102,6 +102,7 @@ export function ArchivePipelineFollowUp({
   const [backlog, setBacklog] = useState<Backlog | null>(null);
   const [starting, setStarting] = useState<"all" | "first" | null>(null);
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- counted anew after each import; an older count is aborted
   useEffect(() => {
     const controller = new AbortController();
     loadBacklog(controller.signal).then(setBacklog).catch((error: unknown) => {

@@ -34,7 +34,8 @@ function contactsTakenByPress(run: typeof workflowRuns.$inferSelect): string[] {
   const taken: string[] = [];
   let batch: Pick<typeof run, "id" | "config"> | undefined = run;
   while (batch) {
-    taken.push(...((JSON.parse(batch.config!) as StoredConfig).selectedContactIds ?? []));
+    const config = JSON.parse(batch.config!) as StoredConfig;
+    taken.push(...(config.selectedContactIds ?? []));
     const id: string = batch.id;
     batch = before.get(id);
     before.delete(id);
