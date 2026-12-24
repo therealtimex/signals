@@ -144,11 +144,13 @@ import type {
   removeContactIdentitySchema,
   attestSnowballLinkedInIdentitySchema,
   listSnowballCandidatesSchema,
+  updateSnowballCandidatesSchema,
 } from "@/lib/agent-tools/schemas";
 import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
 import { assertPlatform } from "@/lib/db/platforms";
 import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import type { ProfileValueColumn } from "@/lib/db/identity-profile-values";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
@@ -210,6 +212,10 @@ import {
   recordSnowballCandidateFailure,
   summarizeSnowballCandidates,
 } from "@/lib/workflows/snowball-candidates";
+import {
+  reviewSnowballCandidates,
+  type SnowballCandidateReviewOutcome,
+} from "@/lib/workflows/snowball-candidate-bulk";
 import {
   isNetworkSnowballTemplateConfig,
 } from "@/lib/workflows/network-snowball";
@@ -532,6 +538,22 @@ export async function handleListSnowballCandidates(
   input: z.infer<typeof listSnowballCandidatesSchema>,
 ) {
   return listSnowballCandidates(input);
+}
+
+export async function handleUpdateSnowballCandidates(
+  input: z.infer<typeof updateSnowballCandidatesSchema>,
+) {
+  const results = reviewSnowballCandidates(
+    input.action,
+    input.candidateIds.map((id) => ({ id })),
+  );
+  const counts: Partial<Record<SnowballCandidateReviewOutcome, number>> = {};
+  for (const { outcome } of results) counts[outcome] = (counts[outcome] ?? 0) + 1;
+  return {
+    action: input.action,
+    counts,
+    results: results.map(({ id, ...result }) => ({ candidateId: id, ...result })),
+  };
 }
 
 export async function handleGetContact(input: z.infer<typeof getContactSchema>) {
@@ -1421,6 +1443,11 @@ function upsertContactIdentityWithEvidence(
     lastSyncedAt: input.lastSyncedAt,
   };
 
+  // What the attestation read on the LinkedIn page is the platform's; the rest the agent decided.
+  const fromPlatform: ProfileValueColumn[] = snowballEvidence
+    ? [...(snowballEvidence.headline ? ["headline" as const] : []), "avatarUrl"]
+    : [];
+
   let identity: ContactIdentity | undefined;
   if (input.id) {
     const existing = existingIdentity!;
@@ -1437,7 +1464,7 @@ function upsertContactIdentityWithEvidence(
       ...sharedFields,
       ...(input.platform || snowballEvidence ? { platform } : {}),
       ...(suppliedPlatformUserId ? { platformUserId } : {}),
-    });
+    }, fromPlatform);
   } else {
     const platform = assertPlatform(identityPlatform!);
     const platformUserId = suppliedPlatformUserId!;
@@ -1456,14 +1483,14 @@ function upsertContactIdentityWithEvidence(
         ...sharedFields,
         platform,
         platformUserId,
-      });
+      }, fromPlatform);
     } else {
       identity = createIdentity({
         contactId: input.contactId,
         platform,
         platformUserId,
         ...sharedFields,
-      });
+      }, fromPlatform);
     }
   }
 

@@ -26,13 +26,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatCandidateTimestamp } from "./quarantine-utils";
+import { failureReasonLabel, formatCandidateTimestamp } from "./quarantine-utils";
 import type { QuarantineCandidateItem } from "./types";
 import type { LinkedInObservedProfileSnapshot } from "@/lib/workflows/snowball-identity-evidence";
-
-function formatReason(reason: string): string {
-  return reason.replaceAll("_", " ");
-}
 
 function readObservedProfile(
   failureDetails: Record<string, unknown>,
@@ -137,8 +133,8 @@ function CandidateIdentityContext({ candidate }: { candidate: QuarantineCandidat
           <ShieldAlert className="size-4 text-warning" /> Identity gate
         </div>
         <p className="break-words text-sm">{candidate.failureMessage}</p>
-        <p className="mt-2 text-xs capitalize text-muted-foreground">
-          {formatReason(candidate.failureReason)} · {candidate.attemptCount}{" "}
+        <p className="mt-2 text-xs text-muted-foreground">
+          {failureReasonLabel(candidate.failureReason)} · {candidate.attemptCount}{" "}
           {candidate.attemptCount === 1 ? "attempt" : "attempts"}
         </p>
       </section>
@@ -322,7 +318,7 @@ function CandidateAttemptHistory({ candidate }: { candidate: QuarantineCandidate
             className="rounded-lg bg-muted/50 p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium capitalize">{formatReason(event.reason)}</p>
+              <p className="text-xs font-medium">{failureReasonLabel(event.reason)}</p>
               <p className="text-xs text-muted-foreground">
                 {formatCandidateTimestamp(event.at)}
               </p>

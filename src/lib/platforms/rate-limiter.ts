@@ -8,7 +8,9 @@ import type { RateLimitState, RateLimitInfo } from "@/lib/platforms/adapter";
 export class RateLimitError extends Error {
   constructor(
     public readonly endpoint: string,
-    public readonly retryAfter: number
+    public readonly retryAfter: number,
+    /** False when the platform did not say when its limit ends and `retryAfter` is our own default. */
+    public readonly isRetryAfterKnown = true
   ) {
     super(`Rate limited on ${endpoint}. Retry after ${retryAfter}s`);
     this.name = "RateLimitError";

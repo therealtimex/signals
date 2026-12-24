@@ -14,6 +14,7 @@ import {
   normalizeTagList,
   type SliderBounds,
 } from "@/lib/workflows/template-field-utils";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 
 export const SOCIAL_INTENT_PATROL_TEMPLATE_NAME = "Social Intent Patrol";
 
@@ -170,7 +171,7 @@ export function buildSocialPatrolBriefSection(input: {
   const lines = [
     "Social Intent Patrol execution contract:",
     "P0. This shift is outbound only: lurk, reply in other people's threads, and capture engagers. Never publish, quote, or repost to the acting profile's own timeline — that is the \"Profile Publishing & Repost\" template's job.",
-    `P1. Acquire the acting lease: signals-pp-cli targets prepare ${target} --intent browse --ttl ${ttl}`,
+    `P1. Acquire the acting lease: ${signalsCliCommand(`targets prepare ${target} --intent browse --ttl ${ttl}`)}`,
     `    Lease TTL defaults to ${MAX_LEASE_TTL_SECONDS}s — for longer shifts, renew with --lease <leaseId> before the lease expires.`,
     "P2. Connect over CDP to the RealTimeX Browser session named in the `sessionName` field of that prepare response (commonly `signals-publish`, but a target on a dedicated connection returns its own session — never assume). Confirm the live identity matches the returned `expectedHandle` before acting, and drive the platform through agent-browser, not agent-tools.",
     `P3. ${keywordScope}: ${communities}`,
@@ -187,9 +188,9 @@ export function buildSocialPatrolBriefSection(input: {
     `P7. Mine human engagers (post authors, likers, and repliers) from the threads you engage with, targeting up to ${patrol.maxScrapedContacts} contact(s). Extract full profile data including profile picture URL (avatar_url) from post and user elements.`,
     "    Bot / Clone Rule: Engage with popular bot, curator, or aggregator accounts if their thread has high human visibility, but DO NOT ingest automated bots, mirror clones, or news feeds into contacts.csv (save the reply with contactId: null). Identify bots by handles ending in *bot/*_agent/*digest, automated bio disclosures, or zero-conversation link scraping.",
     `P8. Write back: stage workflow-runs/${input.workflowRunId}/contacts.csv (header: name,company,title,email,platform,platform_handle,profile_url,avatar_url,notes) containing only real human prospects, then commit with`,
-    `    .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe${attributionFlags}`,
+    `    ${signalsCliCommand(`import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe${attributionFlags}`)}`,
     "    X replies are already recorded by the script. Do not create a second content item. For other platforms, record every published reply as a Signals content_item attributed to this workflow run (linking contactId for human prospects, or contactId: null for bot/aggregator threads).",
-    "P9. Release the lease when the shift ends: signals-pp-cli targets release --lease <leaseId>, then summarize comments and ingested contacts with links in this thread.",
+    `P9. Release the lease when the shift ends: ${signalsCliCommand("targets release --lease <leaseId>")}, then summarize comments and ingested contacts with links in this thread.`,
   ];
 
   return lines.filter((line) => line !== null).join("\n");

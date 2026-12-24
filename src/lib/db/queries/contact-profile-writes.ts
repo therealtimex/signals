@@ -10,7 +10,8 @@ import {
   updateContact,
   type ContactUpdateInput,
 } from "@/lib/db/queries/contacts";
-import { removeIdentityForContact } from "@/lib/db/queries/identities";
+import { resolveProfileValues } from "@/lib/db/identity-profile-values";
+import { getIdentityById, removeIdentityForContact } from "@/lib/db/queries/identities";
 import {
   CONTACT_PROFILE_COLUMNS,
   CONTACT_PROFILE_FIELDS,
@@ -78,7 +79,7 @@ export function updateContactWithProfile(
         // Not `updateIdentity`: its claim guard refuses an account an organization also holds.
         db.update(contactIdentities)
           .set({
-            [CONTACT_PROFILE_COLUMNS[field]]: value,
+            ...resolveProfileValues(getIdentityById(identity.id), { [CONTACT_PROFILE_COLUMNS[field]]: value }),
             updatedAt: Math.floor(Date.now() / 1000),
           })
           .where(eq(contactIdentities.id, identity.id))

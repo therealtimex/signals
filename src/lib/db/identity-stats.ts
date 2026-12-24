@@ -85,12 +85,13 @@ export function liftIdentityStatsFromPlatformData(
 ): Partial<IdentityStatFields> {
   if (!platformData) return {};
 
-  let parsed: Record<string, unknown>;
+  let parsed: Record<string, unknown> | null;
   try {
-    parsed = JSON.parse(platformData) as Record<string, unknown>;
+    parsed = JSON.parse(platformData) as Record<string, unknown> | null;
   } catch {
     return {};
   }
+  if (!parsed) return {};
 
   const stats: Partial<IdentityStatFields> = {};
 

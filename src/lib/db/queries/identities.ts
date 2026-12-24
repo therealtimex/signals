@@ -4,12 +4,12 @@ import { db } from "@/lib/db/client";
 import { assertPlatformAccountUnclaimed, PlatformAccountConflictError } from "@/lib/db/identity-claims";
 import { contactIdentities } from "@/lib/db/schema";
 import { liftIdentityStatsFromPlatformData } from "@/lib/db/identity-stats";
-import { normalizePlatformHandle } from "@/lib/contact-identity-handle";
 import {
-  CONTACT_PROFILE_COLUMNS,
-  CONTACT_PROFILE_FIELDS,
-  profileValueOrNull,
-} from "@/lib/db/queries/resolve-contact-profile";
+  PROFILE_VALUE_COLUMNS,
+  resolveProfileValues,
+  type ProfileValueColumn,
+} from "@/lib/db/identity-profile-values";
+import { normalizePlatformHandle } from "@/lib/contact-identity-handle";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
 
 /**
@@ -34,14 +34,11 @@ function normalizeHandleForWrite(
   return normalizePlatformHandle(platform, handle) || null;
 }
 
-/** The profile columns sent with only spaces, as null. `""` is already empty and stays as sent. */
-function blankProfileColumns(data: Partial<NewContactIdentity>): Partial<NewContactIdentity> {
-  const blank: Partial<NewContactIdentity> = {};
-  for (const field of CONTACT_PROFILE_FIELDS) {
-    const column = CONTACT_PROFILE_COLUMNS[field];
-    if (data[column] && profileValueOrNull(data[column]) === null) blank[column] = null;
-  }
-  return blank;
+/** The stats in `platform_data`. The profile values in it go through `resolveProfileValues`. */
+function liftStats(platformData: string | null | undefined, statsUpdatedAt: number | undefined) {
+  const lifted = liftIdentityStatsFromPlatformData(platformData, { statsUpdatedAt });
+  for (const column of PROFILE_VALUE_COLUMNS) delete lifted[column];
+  return lifted;
 }
 
 function guardContactIdentityClaim(
@@ -63,16 +60,17 @@ export function getIdentityById(id: string): ContactIdentity | undefined {
   return db.select().from(contactIdentities).where(eq(contactIdentities.id, id)).get();
 }
 
-export function createIdentity(data: Omit<NewContactIdentity, "id">): ContactIdentity {
+/** `fromPlatform` names the profile columns of `data` that the platform sent; the others are set here. */
+export function createIdentity(
+  data: Omit<NewContactIdentity, "id">,
+  fromPlatform?: readonly ProfileValueColumn[],
+): ContactIdentity {
   guardContactIdentityClaim(data.platform, data.platformUserId);
   const id = nanoid();
-  const lifted = liftIdentityStatsFromPlatformData(data.platformData, {
-    statsUpdatedAt: data.lastSyncedAt ?? undefined,
-  });
+  const lifted = liftStats(data.platformData, data.lastSyncedAt ?? undefined);
   db.insert(contactIdentities)
     .values({
-      ...data,
-      ...blankProfileColumns(data),
+      ...resolveProfileValues(undefined, data, fromPlatform),
       platformHandle: normalizeHandleForWrite(data.platform, data.platformHandle),
       ...lifted,
       id,
@@ -81,9 +79,14 @@ export function createIdentity(data: Omit<NewContactIdentity, "id">): ContactIde
   return getIdentityById(id)!;
 }
 
+/**
+ * `fromPlatform` names the profile columns of `data` that the platform sent. Those, and the values
+ * in `data.platformData`, never replace one that was typed or cleared here (#754).
+ */
 export function updateIdentity(
   id: string,
-  data: Partial<Omit<NewContactIdentity, "id">>
+  data: Partial<Omit<NewContactIdentity, "id">>,
+  fromPlatform?: readonly ProfileValueColumn[],
 ): ContactIdentity | undefined {
   const existing = getIdentityById(id);
   if (!existing) return undefined;
@@ -94,15 +97,12 @@ export function updateIdentity(
 
   const lifted =
     data.platformData !== undefined
-      ? liftIdentityStatsFromPlatformData(data.platformData, {
-          statsUpdatedAt: data.lastSyncedAt ?? existing.lastSyncedAt ?? undefined,
-        })
+      ? liftStats(data.platformData, data.lastSyncedAt ?? existing.lastSyncedAt ?? undefined)
       : {};
 
   db.update(contactIdentities)
     .set({
-      ...data,
-      ...blankProfileColumns(data),
+      ...resolveProfileValues(existing, data, fromPlatform),
       ...(data.platformHandle === undefined
         ? {}
         : { platformHandle: normalizeHandleForWrite(nextPlatform, data.platformHandle) }),

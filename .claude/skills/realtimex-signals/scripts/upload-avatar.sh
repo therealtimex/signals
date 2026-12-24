@@ -8,7 +8,7 @@ set -euo pipefail
 # Returns JSON with mediaAssetId and resolvedAvatarUrl path.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE_URL="${SIGNALS_BASE_URL:-$("${SCRIPT_DIR}/resolve-base-url.sh")}"
+BASE_URL="${SIGNALS_BASE_URL:-$(bash "${SCRIPT_DIR}/resolve-base-url.sh")}"
 
 CONTACT_ID="${1:?contactId required}"
 FILE_PATH="${2:?image file path required}"

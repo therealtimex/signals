@@ -40,7 +40,7 @@ describe("events UI (#564)", () => {
   it("shows an empty state that says how events get in", async () => {
     const html = await renderList();
     expect(html).toContain("No events yet");
-    expect(html).toContain("signals-pp-cli import contacts --file guests.csv --event &lt;event-id&gt;");
+    expect(html).toContain("You can also give it a guest list to import.");
   });
 
   it("renders when a query parameter is repeated, using the first value (PR #594 review)", async () => {
@@ -144,8 +144,7 @@ describe("events UI (#564)", () => {
     const event = upsertEvent({ name: "Empty" }).event;
     const html = await renderDetail(event.id);
     expect(html).toContain("No sponsors or organizers linked yet.");
-    // A runnable command: --file is required by the CLI (PR #594 review).
-    expect(html).toContain(`signals-pp-cli import contacts --file guests.csv --event ${event.id}`);
+    expect(html).toContain(`Ask your terminal agent to import a guest list for event ${event.id}.`);
     await expect(renderDetail("no-such-event")).rejects.toThrow("NEXT_NOT_FOUND");
   });
 

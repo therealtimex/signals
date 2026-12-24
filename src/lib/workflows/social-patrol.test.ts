@@ -196,7 +196,7 @@ describe("buildSocialPatrolBriefSection", () => {
     });
 
     expect(section).toContain(
-      `signals-pp-cli targets prepare tgt_fb --intent browse --ttl ${MAX_LEASE_TTL_SECONDS}`,
+      `bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh targets prepare tgt_fb --intent browse --ttl ${MAX_LEASE_TTL_SECONDS}`,
     );
     expect(section).toContain("`sessionName` field of that prepare response");
     expect(section).toContain("expectedHandle");
@@ -216,9 +216,9 @@ describe("buildSocialPatrolBriefSection", () => {
     expect(section).toContain("Bot / Clone Rule");
     expect(section).toContain("DO NOT ingest automated bots");
     expect(section).toContain(
-      ".claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/run_9/contacts.csv --dedupe --workflow-run-id run_9 --template-id tpl_patrol_9",
+      "bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/run_9/contacts.csv --dedupe --workflow-run-id run_9 --template-id tpl_patrol_9",
     );
-    expect(section).toContain("signals-pp-cli targets release --lease <leaseId>");
+    expect(section).toContain("bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh targets release --lease <leaseId>");
   });
 
   it("forbids posting to the acting profile's own timeline", () => {

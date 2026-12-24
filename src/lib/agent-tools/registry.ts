@@ -36,6 +36,7 @@ import {
   recordWorkflowRunContactsSchema,
   attestSnowballLinkedInIdentitySchema,
   listSnowballCandidatesSchema,
+  updateSnowballCandidatesSchema,
 } from "@/lib/agent-tools/schemas";
 import {
   logInteractionSchema,
@@ -198,6 +199,7 @@ import {
   handleRecordWorkflowRunContacts,
   handleAttestSnowballLinkedInIdentity,
   handleListSnowballCandidates,
+  handleUpdateSnowballCandidates,
 } from "@/lib/agent-tools/handlers";
 import { handleListMailAccounts } from "@/lib/agent-tools/mail-handlers";
 import { handleScoreContactFit } from "@/lib/agent-tools/contact-fit-handlers";
@@ -307,6 +309,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: listSnowballCandidatesSchema,
     parameters: zodToParameters(listSnowballCandidatesSchema),
     execute: handleListSnowballCandidates,
+  },
+  update_snowball_candidates: {
+    name: "update_snowball_candidates",
+    description:
+      "Dismiss or reopen quarantined Network Snowball candidates by id, 1 to 100 per call. Returns one result per distinct id, in order: dismissed, reopened, unchanged (already in that state), already_promoted (left alone) or not_found, plus counts per outcome. Dismissing is reversible with reopen and never creates or removes a contact. Promotion is not available here: a person decides it on the dashboard's Quarantine page.",
+    category: "contacts",
+    schema: updateSnowballCandidatesSchema,
+    parameters: zodToParameters(updateSnowballCandidatesSchema),
+    execute: handleUpdateSnowballCandidates,
   },
   get_contact: {
     name: "get_contact",
@@ -958,7 +969,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_event: {
     name: "upsert_event",
     description:
-      "Create or update an event (#564): a conference, hackathon or meetup. With id: update it (unknown id → NOT_FOUND). Without id: the event with the same sourceUrl (normalized) is updated, else a new one is created; created says which. A sourceUrl another event holds is a VALIDATION_ERROR naming that event. Omitted fields keep their values, null clears one. provider is luma, eventbrite, meetup or other. The phase (unscheduled, upcoming, live, past) comes from startsAt/endsAt; without endsAt an event is live for 24 h from startsAt; status cancelled is reported beside it. Link members with upsert_edge (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) or signals-pp-cli import contacts --event.",
+      "Create or update an event (#564): a conference, hackathon or meetup. With id: update it (unknown id → NOT_FOUND). Without id: the event with the same sourceUrl (normalized) is updated, else a new one is created; created says which. A sourceUrl another event holds is a VALIDATION_ERROR naming that event. Omitted fields keep their values, null clears one. provider is luma, eventbrite, meetup or other. The phase (unscheduled, upcoming, live, past) comes from startsAt/endsAt; without endsAt an event is live for 24 h from startsAt; status cancelled is reported beside it. Link members with upsert_edge (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) or, for a guest list, the CLI command import contacts --file <file> --event <id> (run through the launcher of the realtimex-signals skill, run-signals-pp-cli.sh).",
     category: "graph",
     schema: upsertEventSchema,
     parameters: zodToParameters(upsertEventSchema),

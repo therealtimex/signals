@@ -35,6 +35,7 @@ import type {
 } from "@/lib/workflows/snowball-sources/types";
 import { resolveSnowballSourceUrl } from "@/lib/workflows/snowball-sources/url";
 import { serializeUntrustedData } from "@/lib/untrusted-data";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 
 export const NETWORK_SNOWBALL_TEMPLATE_NAME = "Network Snowball";
 
@@ -411,11 +412,14 @@ export function buildNetworkSnowballBriefSection(input: {
     : [
         "S4. Public-Only Enrichment: Do not scrape authenticated social profiles or resolve avatars for unverified people. Preserve visible names and public source links in the report as awaiting verification.",
       ];
+  const importCommand = signalsCliCommand(
+    `import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe${attributionFlags}`,
+  );
   const writeBackInstruction = !hasIdentityTarget
     ? `S5. Public-Only Write Back: Do not import or directly create profile-backed people. You may query or create the Hop 0 organization from corroborated public/server evidence and record organization-only facts; list all people as awaiting verification. Call complete_workflow_run with partial=true when authenticated identity evidence was needed but unavailable.`
     : snowball.requireApproval
-      ? `S5. Approval & Write Back: Candidate roster must be presented in this thread for operator review before bulk committing. Once confirmed, re-attest LinkedIn candidates as needed, stage workflow-runs/${input.workflowRunId}/contacts.csv (header: name,company,title,email,platform,platform_user_id,platform_handle,profile_url,avatar_url,identity_evidence_token,notes), and commit with:\n    .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe${attributionFlags}\n    In the notes field, explicitly record the causal relationship (e.g., 'role: Lead Investor in Acme Seed round' or 'role: Co-Founder & CTO'). Include the Hop 0 author in the same CSV when they were ingested.\n${graphLinkingInstruction}`
-      : `S5. Auto-commit & Graph Edge Linking: Keep Auto-commit enabled. For each accepted candidate, attest first, then stage workflow-runs/${input.workflowRunId}/contacts.csv (header: name,company,title,email,platform,platform_user_id,platform_handle,profile_url,avatar_url,identity_evidence_token,notes) and commit with:\n    .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/${input.workflowRunId}/contacts.csv --dedupe${attributionFlags}\n    For a LinkedIn-backed run, every row must contain the LinkedIn identity and its valid evidence token; omitting platform/profile fields does not create a bare-contact fallback. The server rejects an unattested candidate before persistence and rejects completion when any accepted cohort contact lacks run-bound evidence. In the notes field, explicitly record the causal relationship (e.g., 'role: Lead Investor in Acme Seed round' or 'role: Co-Founder & CTO'). Include the Hop 0 author in the same CSV when they were ingested.\n${graphLinkingInstruction}`;
+      ? `S5. Approval & Write Back: Candidate roster must be presented in this thread for operator review before bulk committing. Once confirmed, re-attest LinkedIn candidates as needed, stage workflow-runs/${input.workflowRunId}/contacts.csv (header: name,company,title,email,platform,platform_user_id,platform_handle,profile_url,avatar_url,identity_evidence_token,notes), and commit with:\n    ${importCommand}\n    In the notes field, explicitly record the causal relationship (e.g., 'role: Lead Investor in Acme Seed round' or 'role: Co-Founder & CTO'). Include the Hop 0 author in the same CSV when they were ingested.\n${graphLinkingInstruction}`
+      : `S5. Auto-commit & Graph Edge Linking: Keep Auto-commit enabled. For each accepted candidate, attest first, then stage workflow-runs/${input.workflowRunId}/contacts.csv (header: name,company,title,email,platform,platform_user_id,platform_handle,profile_url,avatar_url,identity_evidence_token,notes) and commit with:\n    ${importCommand}\n    For a LinkedIn-backed run, every row must contain the LinkedIn identity and its valid evidence token; omitting platform/profile fields does not create a bare-contact fallback. The server rejects an unattested candidate before persistence and rejects completion when any accepted cohort contact lacks run-bound evidence. In the notes field, explicitly record the causal relationship (e.g., 'role: Lead Investor in Acme Seed round' or 'role: Co-Founder & CTO'). Include the Hop 0 author in the same CSV when they were ingested.\n${graphLinkingInstruction}`;
 
   const lines = [
     "Network Snowball execution contract:",

@@ -12,12 +12,12 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 if [[ -x "${REPO_ROOT}/scripts/invoke-agent-tool.sh" ]]; then
   # Plain assignment, then export: `export VAR="$(cmd)"` hides cmd's failure from `set -e`, and the
   # repo helper would fall back to its own default URL instead of stopping.
-  SIGNALS_BASE_URL="${SIGNALS_BASE_URL:-$("${SCRIPT_DIR}/resolve-base-url.sh")}"
+  SIGNALS_BASE_URL="${SIGNALS_BASE_URL:-$(bash "${SCRIPT_DIR}/resolve-base-url.sh")}"
   export SIGNALS_BASE_URL
   exec "${REPO_ROOT}/scripts/invoke-agent-tool.sh" "$@"
 fi
 
-BASE_URL="${SIGNALS_BASE_URL:-$("${SCRIPT_DIR}/resolve-base-url.sh")}"
+BASE_URL="${SIGNALS_BASE_URL:-$(bash "${SCRIPT_DIR}/resolve-base-url.sh")}"
 TOOL="${1:?tool name required}"
 INPUT="${2:-"{}"}"
 

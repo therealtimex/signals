@@ -159,10 +159,12 @@ export function readContactNurtureConfig(config: Record<string, unknown>): Conta
  * The writing-intent opt-in nurture carries.
  *
  * Kept as its own export so `seedTemplates` can merge it into an existing install's config without
- * clobbering operator-tuned sliders.
+ * clobbering operator-tuned sliders. `surfaces` keeps a list the operator shortened.
  */
-export function buildContactNurtureWritingComposition(): Record<string, unknown> {
-  return buildWritingIntentCompositionConfig({ consumer: "contact_relationship_nurture" });
+export function buildContactNurtureWritingComposition(
+  surfaces?: readonly SurfaceId[],
+): Record<string, unknown> {
+  return buildWritingIntentCompositionConfig({ consumer: "contact_relationship_nurture", surfaces });
 }
 
 export function buildContactNurtureRunConfig(

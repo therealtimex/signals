@@ -107,7 +107,7 @@ describe("template-brief", () => {
     });
 
     expect(brief).toContain("Social Intent Patrol execution contract");
-    expect(brief).toContain("signals-pp-cli targets prepare");
+    expect(brief).toContain("run-signals-pp-cli.sh targets prepare");
     expect(brief).not.toContain("Profile Publishing & Repost execution contract");
     // The shared execution requirements still apply.
     expect(brief).toContain("Do not call legacy in-process workflow runners.");

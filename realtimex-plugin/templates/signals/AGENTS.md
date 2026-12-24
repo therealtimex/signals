@@ -14,7 +14,7 @@ This workspace is provisioned by the **Signals** RealtimeX plugin (`com.realtime
 ## Session checklist
 
 1. Confirm Signals Local App is **running** (embedded in RealTimeX or standalone dev).
-2. Load the `realtimex-signals` skill, run `.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health`, and call CRM tools through that launcher. It runs the CLI bundled with that Signals, else the health-pinned npm package (`npx @realtimex/signals-pp-cli@<cliVersion>`). Use skill-bundled shell helpers only when the CLI does not cover the operation or is unavailable.
+2. Load the `realtimex-signals` skill, run `bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health`, and call CRM tools through that launcher. It runs the CLI bundled with that Signals, else the health-pinned npm package (`npx @realtimex/signals-pp-cli@<cliVersion>`). Use skill-bundled shell helpers only when the CLI does not cover the operation or is unavailable.
 3. For platform-native writing runs, load `signals-writing`, preserve its audit/approval contract, and treat the workspace Personality as the canonical voice (read the files below first). Never publish without a separate explicit instruction. X and Facebook publish direct; LinkedIn is beta; all other surfaces are draft/export-only.
 4. For enrichment or publish, use **agent-browser** / RealTimeX Browser — then write results back via agent-tools.
 5. Do not use deprecated in-app chat (`/api/chat`); intelligence stays in the terminal agent.

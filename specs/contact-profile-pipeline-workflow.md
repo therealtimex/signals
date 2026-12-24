@@ -181,7 +181,7 @@ Posts a plain chat message to the thread **without** dispatching an agent. The e
 Exactly **2 + N messages per run** (N = step count; never per-contact — per-contact detail belongs in `workflow_steps`):
 
 1. **Kickoff:** `**Contact profile pipeline** — backlog **300**, processing **20** this run (weakest scores first).`
-2. **Per step:** hydration reports `hydrated`, `not found`, other skips, and failures; avatar/persona retain their existing aggregates. Credential-wide hydration skips add an actionable connect/reconnect/retry hint.
+2. **Per step:** hydration reports `hydrated`, `not found`, other skips, and failures; avatar/persona retain their existing aggregates. When X refused a lookup for any contact, the hydration message says what to do about it (connect, reconnect, tier, credits, limit); the avatar message counts the contacts that wait for their X profile (§6.1.6). The same sentence is the `message` of the step's `profile_pipeline_step_summary` output, so the run page shows it too.
 3. **Final:** `Processed **20** · hydrated **12** · avatars **14** · personas **8** · **280** remaining. Run <workflowRunId> completed.`
 
 ### 3.5 Degradation policy
@@ -212,6 +212,8 @@ A contact is **in the backlog** when any enabled predicate matches:
 - no media attachment with `role = 'avatar'` for the contact (the upload path, cf. `loadContactAvatarUploadAssetId`);
 - `json_extract(metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL` (§6.2 — a verified gravatar resolves on the read path already);
 - `json_extract(metadata, '$.avatarEnrich.exhaustedAt')` is `NULL` **or** older than `AVATAR_ENRICH_RETRY_SECONDS` (30 days, exported constant) — exhausted contacts must not loop through every run (§6.4).
+
+A contact whose lookup X refused is in the backlog for `needsAvatar` also while `exhaustedAt` is recent, once `json_extract(metadata, '$.avatarEnrich.xProfileDueAt')` has passed (§6.1, `x_profile_pending`; #183).
 
 **`needsPersona`** — both of:
 - no active `contact_personas` row of **any** scope (an active `local_only` persona means generation is blocked by `PersonaScopeError` — persona spec §5.1 — so those contacts are *not* backlog);
@@ -252,7 +254,7 @@ ORDER BY c.enrichment_score ASC, c.updated_at ASC, c.id ASC
 LIMIT :batchSize
 ```
 
-Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs.
+Weakest, stalest profiles first; `contacts.id ASC` as the stable tie-breaker across runs. Contacts that are in the backlog for no other reason than `xProfileDueAt` are read with a query of their own and get a quarter of the places of a batch, rounded down, at least one: 5 of 20. Among them, who has waited longest goes first (`xProfileDueAt`, then as above). They stand after the others of the batch. By score alone they would come first, since contacts from an X archive have the lowest scores, and a large archive that X keeps refusing would come due again before the others had their turn; behind all others they would never have one while the others fill every batch. Places that one side does not need go to the other, and a batch of one goes to the others (#183).
 
 ```ts
 export type ProfilePipelineRunPlan = {
@@ -344,7 +346,7 @@ This deterministic first step resolves X identities to public profile data. Iden
 - A hydrated handle-keyed identity is promoted to the resolved numeric `platformUserId` so later runs take the indexed numeric path. `(platform, platform_user_id)` is globally unique and the owner's own platform account is reserved, so promotion can lose: the hydrated profile fields are kept, `platformData.userIdPromotion = { status: "conflict", resolvedUserId, at, reason }` records why, and the contact outcome carries `detail.userIdConflicts`. The identity stays keyed by its handle and is re-attempted after the 30-day freshness window.
 - The two empty cases are distinguishable. `no_x_identity` means the contact has no active X identity at all; `x_identity_unresolved` means it has active X identities carrying neither a numeric ID nor a usable handle. A handle the API reports as unknown is an explicit not-found and caches the 30-day miss like any other.
 - `platformData.profileHydratedAt` and `platformData.profileHydrationMiss = { at, status: "not_found" | "suspended" }` are 30-day success/miss caches. Explicit API not-found and confidently classified anonymous-web terminal states create the miss marker. Transient, credential, tier, challenge, rate-limit, and parse errors do not.
-- No OAuth credentials engage the anonymous fallback (unless `webFallback:false` explicitly preserves `x_not_connected`); expired credentials → `x_reauth_required`; rate limit → `x_rate_limited` with `retryAfter`; unavailable API tier → `x_access_restricted`. Anonymous-web outcomes use the bounded `x_web_*` taxonomy in the linked spec. These are skips so avatar/persona work can continue, `x_web_deferred` included: the backlog predicate is needsAvatar/needsPersona/personaStale only, so a contact is never queued *for* hydration. Ending its work bought nothing and cost every avatar it could have cached during the 15-minute cooldown (#436); the deferred count is reported as `hydrationOutcomes.deferred`. Other request/write failures are contact-scoped failures.
+- No OAuth credentials engage the anonymous fallback (unless `webFallback:false` explicitly preserves `x_not_connected`); expired credentials → `x_reauth_required`; rate limit → `x_rate_limited` with `retryAfter`; unavailable API tier → `x_access_restricted`; used-up API credits (HTTP 402) → `x_credits_depleted`. Anonymous-web outcomes use the bounded `x_web_*` taxonomy in the linked spec. These are skips so avatar/persona work can continue, `x_web_deferred` included: the backlog predicate is needsAvatar/needsPersona/personaStale only, so a contact is never queued *for* hydration. Ending its work bought nothing and cost every avatar it could have cached during the 15-minute cooldown (#436); the deferred count is reported as `hydrationOutcomes.deferred`. Other request/write failures are contact-scoped failures.
 - The handler never writes `contacts.metadata.avatarEnrich`; the existing avatar step remains the sole owner of that retry contract.
 
 The X client stores batch-lookup rate limits under the stable `/users` endpoint key and preserves typed `RateLimitError` / `TierRestrictedError` behavior. Seed migration version 5 replaces pipeline structural fields (`version`, `planner`, `steps`) while preserving customized `batchSize`, `filters`, and `scheduleDrain` values.
@@ -366,12 +368,13 @@ The X client stores batch-lookup rate limits under the stable `/users` endpoint 
    - **404** → record `metadata.avatarEnrich.gravatarMissAt = now`, fall through.
    - Network error → outcome `failed` with the message; **no** `exhaustedAt` marker (transient failures must retry next run).
 6. **All sources exhausted** → skip `no_source`: set `metadata.avatarEnrich.exhaustedAt = now`. The §4.2 TTL (30 days) re-admits the contact later — a future platform sync may repopulate `avatar_url` at any time and clears the predicate anyway.
+   - **Exception, `x_profile_pending`:** an active X identity with a numeric ID and neither handle nor avatar, whose lookup X has neither answered nor declared not found in the last 30 days, says nothing about a picture yet. Besides `exhaustedAt`, the step sets `xProfileDueAt = now + 6 hours`, so a later run asks X again (#183). A quarter of each batch is for such contacts (§4.4). Only a run whose X profile step has just run for the contact starts this wait. The background picture sweep does not ask X: it leaves out contacts that only wait for X, and when it looks for another picture of such a contact it keeps the time that is there, or sets `now` when there is none. In a planned run, unavatar.io and Gravatar, also as a picture address stored on an account, are not asked again for a contact that waits for X while `exhaustedAt` is less than 30 days old or `throttledAt` less than 6 hours; `exhaustedAt` then stays as it is. When X has answered and a picture source refuses at that moment, `exhaustedAt` goes: it was set while nobody knew who the contact is, and the contact comes back after the six hours of `throttledAt`.
 
 After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contributes to `enrichmentScore` via `calculateEnrichmentScore`).
 
 ### 6.2 Metadata contract
 
-`contacts.metadata.avatarEnrich = { gravatarVerifiedAt?: number, gravatarMissAt?: number, exhaustedAt?: number }`. `contacts.metadata` is already in the persona-evidence deny list (persona spec §3.2) — no privacy surface change.
+`contacts.metadata.avatarEnrich = { gravatarVerifiedAt?: number, gravatarMissAt?: number, exhaustedAt?: number, throttledAt?: number, xProfileDueAt?: number }`. `xProfileDueAt` is the time from which a run may ask X again who the contact is; the others are times of something that happened. `contacts.metadata` is already in the persona-evidence deny list (persona spec §3.2) — no privacy surface change.
 
 ### 6.3 Outcome taxonomy
 
@@ -382,6 +385,7 @@ After any `updated` outcome: `recalcContactEnrichment(contactId)` (avatar contri
 | Already resolvable | `skipped` | `avatar_present` | already clear |
 | No active identity | `skipped` | `no_identity` | n/a (outside backlog) |
 | Nothing found | `skipped` | `no_source` | ✅ for 30 days (marker) |
+| X lookup still to come | `skipped` | `x_profile_pending` | ✅ for 6 hours (marker) |
 | Probe/write error | `failed` | message | ❌ (retries next run) |
 
 ### 6.4 Loop safety
@@ -480,6 +484,8 @@ After **any** pipeline run (manual or drain) for a template with `config.pipelin
 remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
 ```
 
+Contacts that only wait for X (§4.4) count for neither side: at least one contact with other work must have been cleared, and one must still be due. X answers a refused archive with a refusal each time, and with more such contacts than six hours can take the runs would never end (#183).
+
 `cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain` boolean in `ProfilePipelineRunInput` may override per-run).
 
 ### 9.3 `runUntilCaughtUp` (dev/CLI only)
@@ -505,7 +511,7 @@ Loops `runPipelineTemplate` until `complete`, errors, `cleared === 0`, or `maxBa
 | `agent` step in pipeline declaration | template validation | 400 `PIPELINE_STEP_UNSUPPORTED` |
 | Unknown handler key | template validation | 400 `PIPELINE_STEP_UNSUPPORTED` |
 | Thread provisioning / message append fails | runner | non-fatal, §3.5 |
-| X disconnected / reauth / tier / rate limit | hydration handler | actionable skip; no hydration cache marker (§5.4) |
+| X disconnected / reauth / tier / credits / rate limit | hydration handler | actionable skip; no hydration cache marker (§5.4) |
 | X partial not-found response | hydration handler | cache only the explicit missing IDs for 30 days; hydrate successes (§5.4) |
 | Other X request/write failure | hydration handler | per-contact failure; unresolved profiles retry (§5.4) |
 | Gravatar probe network error | avatar handler | per-contact `failed`, retry next run (§6.1.5) |
