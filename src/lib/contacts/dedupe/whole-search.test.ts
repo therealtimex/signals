@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { db } from "@/lib/db/client";
 import { createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
@@ -7,8 +8,10 @@ import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
 import { resetCoreTables } from "@/test/db";
 import { findDuplicateContacts as oldSearch } from "@/test/duplicate-search/old-search";
 import { search, searchDuplicates, type DuplicateCandidate } from "./detect";
+import { readGroupStates } from "./group-state";
+import { atOnce } from "./in-slices";
 import { mergeContacts, resolveSurvivingContactId } from "./merge";
-import { buildDedupeReview, review } from "./review";
+import { buildDedupeReview, review, type DedupeReviewGroup } from "./review";
 import { runDedupeMerge } from "./run-merge";
 
 const HOME = "home@example.com";
@@ -204,6 +207,53 @@ describe("a contact that changes during the search", () => {
       expect([at, resolveSurvivingContactId(alice), resolveSurvivingContactId(nameless)]).toEqual([at, alice, nameless]);
     }
     expect(pauses).toBeGreaterThan(8);
+  });
+
+  const uncertain: [string, (nameless: string) => void][] = [
+    ["loses the address", (nameless) => db.delete(contactChannels).where(eq(contactChannels.contactId, nameless)).run()],
+    ["gets another alias", (nameless) => updateContact(nameless, { aliases: JSON.stringify(["Carl Moss"]) })],
+    ["gets another name", (nameless) => updateContact(nameless, { name: "Bob Hill", firstName: "Bob", lastName: "Hill" })],
+    ["takes somebody over", (nameless) => mergeContacts({ primaryContactId: nameless, secondaryContactIds: [createContact({ name: "Carl Moss" }).id] })],
+    ["gets an account of the other one", (nameless) => createIdentity({ contactId: nameless, platform: "x", platformUserId: "2", platformHandle: "alice" })],
+  ];
+  // When something else is written first, all is compared a second time, and the change can come then too.
+  const cases = uncertain.flatMap(([what, change]) => [false, true].map((isBusy) => ({ what, change, isBusy })));
+  it.each(cases)("isn't on a card to decide about as the one it was when it $what in any pause of the review, other writes: $isBusy", ({ what, change, isBusy }) => {
+    let pauses = Infinity;
+    let shown = 0;
+    for (let at = 0; at < pauses; at++) {
+      resetCoreTables();
+      const [alice, nameless, bob] = ["Alice Hill", "Unknown", "Bob Hill"].map((name) => createContact({ name, email: HOME }).id) as [string, string, string];
+      createIdentity({ contactId: alice, platform: "x", platformUserId: "1", platformHandle: "alice" });
+      const work = review({ tiers: [1] });
+      let step = work.next();
+      let done = 0;
+      while (!step.done) {
+        if (isBusy && done === 0) updateContact(bob, { headline: "New" });
+        if (done++ === at) change(nameless);
+        step = work.next();
+      }
+      pauses = done;
+      expect([at, step.value.found]).toEqual([at, step.value.groups.length]);
+      const cardOf = (groups: DedupeReviewGroup[]) => groups.find(({ members }) => members.length === 2 && [alice, nameless].every((id) => members.some(({ contactId }) => contactId === id)));
+      const card = cardOf(step.value.groups);
+      if (!card || !needsOwnDecision(card)) continue;
+      // Either it is what a new search shows now, or its state is an older one, and the merge refuses it.
+      if (atOnce(readGroupStates([[alice, nameless]]))[0] !== card.state) continue;
+      shown += 1;
+      const now = cardOf(atOnce(review({ tiers: [1] })).groups);
+      expect({ at, reason: card.reason, confidence: card.confidence, state: card.state }).toEqual({ at, reason: now?.reason, confidence: now?.confidence, state: now?.state });
+    }
+    expect(pauses).toBeGreaterThan(8);
+    if (what === "gets another alias") expect(shown).toBeGreaterThan(0);
+  });
+
+  it("the other cards to decide about stay when something is written all the time", () => {
+    const [alice] = ["Alice Hill", "Bob Hill"].map((name) => createContact({ name, email: HOME }).id);
+    const work = review({ tiers: [1] });
+    let step = work.next();
+    for (let n = 0; !step.done; n++, step = work.next()) updateContact(alice!, { headline: `Headline ${n}` });
+    expect([step.value.groups.length, step.value.found]).toEqual([1, 1]);
   });
 });
 

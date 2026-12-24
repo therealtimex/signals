@@ -1,3 +1,4 @@
+import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import {
@@ -10,7 +11,7 @@ import {
 } from "./detect";
 import { readGroupStates } from "./group-state";
 import { inSlices, type Paused } from "./in-slices";
-import { pagesOf, readLive } from "./scan-facts";
+import { pagesOf, readLive, readVersion } from "./scan-facts";
 
 /**
  * Display shape for the in-app dedupe review panel.
@@ -101,7 +102,7 @@ export interface DedupeReview extends Pick<DuplicateSearch, "found" | "searched"
 }
 
 /** A group can have thousands of contacts, so they are read in pages too. */
-export function* review(options: FindDuplicatesOptions): Paused<DedupeReview> {
+function* reviewOnce(options: FindDuplicatesOptions): Paused<DedupeReview> {
   const { candidates, found, searched, leftOut } = yield* search(options);
   yield;
 
@@ -125,6 +126,22 @@ export function* review(options: FindDuplicatesOptions): Paused<DedupeReview> {
   const isSame = ({ contactId, name }: DedupeReviewMember) => live.has(contactId) && byId.get(contactId)?.name === name;
   const shown = groups.filter(({ members }) => members.every(isSame));
   return { groups: shown, found: found - (groups.length - shown.length), searched, leftOut };
+}
+
+/**
+ * What the panel shows. A merge doesn't compare a group again that a person decided about, so its state has to be
+ * from before its comparison. When something was written meanwhile, all is compared once more, and such a group is
+ * left out if its state isn't the one from the first time.
+ */
+export function* review(options: FindDuplicatesOptions): Paused<DedupeReview> {
+  const version = readVersion();
+  const first = yield* reviewOnce(options);
+  if (readVersion() === version || !first.groups.some(needsOwnDecision)) return first;
+
+  const states = new Set(first.groups.map(({ state }) => state));
+  const { groups, ...numbers } = yield* reviewOnce(options);
+  const shown = groups.filter((group) => !needsOwnDecision(group) || states.has(group.state));
+  return { ...numbers, groups: shown, found: numbers.found - (groups.length - shown.length) };
 }
 
 /** Detect duplicates and hydrate each member for review. Read-only. */
