@@ -81,6 +81,8 @@ const missing = new Set<string>();
 /** The ids of every lookup X got, one list for each request. */
 let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
+/** Whether unavatar.io has a picture of everybody. */
+let hasUnavatar = false;
 let refusePictures = false;
 let refuseXPictures = false;
 /** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
@@ -122,7 +124,7 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
   }
   if (url.href === "https://api.x.com/2/oauth2/token") return json({ error: "invalid_grant" }, 400);
   if (url.hostname === "pbs.twimg.com" && refuseXPictures) return new Response(null, { status: 503 });
-  if (url.hostname === "pbs.twimg.com") {
+  if (url.hostname === "pbs.twimg.com" || (hasUnavatar && url.hostname === "unavatar.io")) {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
   if (url.hostname === "unavatar.io" || url.hostname === "www.gravatar.com") {
@@ -279,6 +281,7 @@ beforeEach(() => {
   missing.clear();
   lookups = [];
   refuse = undefined;
+  hasUnavatar = false;
   refusePictures = false;
   refuseXPictures = false;
   pictureRequests = [];
@@ -441,6 +444,34 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(personaCount()).toBe(6);
     expect((JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult).continuation)
       .toMatchObject({ outcome: "stopped", remaining: 3 });
+  }, 60_000);
+
+  it.each([
+    ["limits lookups", () => json({ title: "Too Many Requests" }, 429), "X limits profile lookups for now."],
+    ["has no credits left", () => json({ title: "CreditsDepleted" }, 402), "Add credits at X to look up more profiles."],
+    ["refuses the expired login", undefined, "Reconnect X to resume profile hydration."],
+  ])("stops after the first batch when X %s, also when the picture came from elsewhere", async (_case, answer, advice) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    const account = connectX();
+    if (!answer) updatePlatformAccount(account, { status: "needs_reauth" });
+    refuse = answer;
+    hasUnavatar = true;
+    // Number, handle and name are known. Only the picture is missing, and the picture step finds it.
+    for (let index = 0; index < 6; index++) {
+      const contact = createContact({ name: `Known ${index}` });
+      updateIdentity(seedActiveIdentity(contact.id).id, {
+        platformUserId: String(8800 + index), platformHandle: `known${index}`, displayName: `Known ${index}`,
+      });
+      setContactOrdering(contact.id, 1, 1000 + index);
+    }
+
+    await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    expect(pipelineRuns()).toHaveLength(1);
+    expect(lookups).toHaveLength(answer ? 1 : 0);
+    const result = JSON.parse(pipelineRuns()[0].result!) as PipelineRunResult;
+    expect(result).toMatchObject({ avatarsUpdated: 2, continuation: { outcome: "stopped", remaining: 4 } });
+    expect(result.continuation!.message).toContain(advice);
   }, 60_000);
 
   it("takes all contacts without an X account when the X login has expired", async () => {

@@ -11,7 +11,6 @@ import {
   type ProfilePipelineFilters,
   type ProfilePipelineRunPlan,
 } from "@/lib/db/queries/profile-pipeline-backlog";
-import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import type {
   PipelineChainPosition,
   PipelineRunContinuation,
@@ -86,10 +85,10 @@ export function stoppedBecause(reason: string, remaining: number): PipelineRunCo
   return { outcome: "stopped", remaining, message: `${sentence}${contactsLeft(remaining)}` };
 }
 
-/** An expired login is noted on every contact. It counts only on one whose X profile is still to be looked up. */
-function isRefusedForAll(hydration: PipelineStepReport | undefined): boolean {
+/** An expired login is noted on every contact. It counts only on one whose X profile was due. */
+function isRefusedForAll(hydration: PipelineStepReport | undefined, needsXLookup: ReadonlySet<string>): boolean {
   return hydration?.outcomes.some(({ contactId, reason }) =>
-    reason !== undefined && REFUSED_FOR_ALL.has(reason) && needsXProfileLookup(contactId)) ?? false;
+    reason !== undefined && REFUSED_FOR_ALL.has(reason) && needsXLookup.has(contactId)) ?? false;
 }
 
 /**
@@ -115,6 +114,8 @@ export function concludePipelineRun(input: {
   workErrors: readonly string[];
   cleared: number;
   hydration: PipelineStepReport | undefined;
+  /** Contacts whose X profile was due when the batch began. */
+  needsXLookup: ReadonlySet<string>;
   hydrationAdvice: string | null;
 }): PipelineRunContinuation | undefined {
   const { chain } = input;
@@ -145,7 +146,7 @@ export function concludePipelineRun(input: {
       message: `${chain.total === 1 ? "The 1 contact" : `All ${chain.total} contacts`} of this run had their turn.${still}`,
     };
   }
-  if (isRefusedForAll(input.hydration) || (chain.hasUnreadBatchBefore && isUnreadBatch(input.hydration))) {
+  if (isRefusedForAll(input.hydration, input.needsXLookup) || (chain.hasUnreadBatchBefore && isUnreadBatch(input.hydration))) {
     return stoppedBecause(
       `Stopped, because Signals can't look up more X profiles now.${input.hydrationAdvice ? ` ${input.hydrationAdvice}` : ""}`,
       remaining,

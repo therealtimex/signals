@@ -38,6 +38,7 @@ import {
   resolveTemplateThreadName,
 } from "@/lib/workflows/template-brief";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
+import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import {
   concludePipelineRun,
   countContactsLeft,
@@ -833,6 +834,8 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
 
   const hydrationDeferredContactIds = new Set<string>();
   const notReached = new Set(input.plan.selectedContactIds);
+  /** Whose X profile is due now. The picture step can change that during the batch. */
+  const needsXLookup = new Set(input.chain ? input.plan.selectedContactIds.filter(needsXProfileLookup) : []);
 
   try {
     contactLoop: for (const contactId of input.plan.selectedContactIds) {
@@ -986,6 +989,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     workErrors,
     cleared: result.cleared,
     hydration,
+    needsXLookup,
     hydrationAdvice: hydration ? stepAdvice("hydrate_x_profiles", hydration) : null,
   });
   const ending = conclude();
