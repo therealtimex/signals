@@ -12,14 +12,14 @@ import { buildDedupeReview, review } from "./review";
 import { runDedupeMerge } from "./run-merge";
 
 const HOME = "home@example.com";
-type Person = { id: string; name: string; email?: string; createdAt?: number };
+type Person = { id: string; name: string; email?: string; createdAt?: number; firstName?: string; lastName?: string; aliases?: string };
 
 /** Many contacts at once; one by one they would take a minute. */
 function add(people: Person[]): void {
   db.transaction((tx) => {
     for (let at = 0; at < people.length; at += 500) {
       const page = people.slice(at, at + 500);
-      tx.insert(contacts).values(page.map(({ id, name, createdAt = 1000 }) => ({ id, name, createdAt }))).run();
+      tx.insert(contacts).values(page.map(({ email: _, createdAt = 1000, ...one }) => ({ ...one, createdAt }))).run();
       const channels = page.filter(({ email }) => email).map(({ id, email }) => ({ id: `mail-${id}`, contactId: id, channelType: "email" as const, value: email!, valueNormalized: email!, source: "test" }));
       if (channels.length > 0) tx.insert(contactChannels).values(channels).run();
     }
@@ -97,6 +97,34 @@ describe("an address with very many contacts", () => {
     add([{ id: "one more", name: "Bob Hill", email: HOME }]);
     expect((await searchDuplicates({ tiers: [1] })).leftOut).toEqual({ addresses: 1, contacts: 203 });
   });
+
+  it("a name counts once, however it is written and entered", async () => {
+    const people = strangers(190, HOME);
+    const again = people.flatMap(({ id, name, email }) => {
+      const [firstName, lastName] = name.split(" ");
+      return [{ id: `${id}-loud`, name: `${firstName}  ${lastName}`.toUpperCase(), email }, { id: `${id}-full`, name, email, firstName, lastName }];
+    });
+    add([...people, ...again]);
+    const { candidates, leftOut } = await searchDuplicates({ tiers: [1], minConfidence: 1, limit: 200 });
+    expect(leftOut.addresses).toBe(0);
+    const groups = membersOf(candidates);
+    expect(people.filter(({ id }) => !groups.some((ids) => [id, `${id}-loud`, `${id}-full`].every((one) => ids.includes(one))))).toEqual([]);
+  });
+
+  const withAlias = (count: number, name: string) => strangers(count, HOME).map((one) => ({ ...one, name, aliases: JSON.stringify([one.name]) }));
+
+  it("aliases are no names of their own", async () => {
+    // Nobody can be one person with another one of these, because the aliases differ.
+    add([...withAlias(201, "Ann Lee"), { id: "bob1", name: "Bob Hill", email: HOME }, { id: "bob2", name: "Bob Hill", email: HOME }]);
+    const { candidates, leftOut } = await searchDuplicates({ tiers: [1], minConfidence: 1 });
+    expect([membersOf(candidates), leftOut.addresses]).toEqual([[["bob1", "bob2"]], 0]);
+  });
+
+  it.each([[400, 0], [401, 1]])("%i contacts of one name with an alias each", async (count, leftOut) => {
+    add(withAlias(count, "Unknown"));
+    const result = await searchDuplicates({ tiers: [1], limit: 1 });
+    expect(result.leftOut).toEqual({ addresses: leftOut, contacts: leftOut * count });
+  }, 30_000);
 
   it("names count that aren't in the search", async () => {
     add([...twins(HOME, 1), ...strangers(150, HOME), ...strangers(100, HOME, 150).map((one) => ({ ...one, createdAt: 5000 }))]);

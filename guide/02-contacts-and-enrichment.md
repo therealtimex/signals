@@ -117,6 +117,8 @@ consolidates them. It matches on three levels:
   Two people can share an address, so with names such as Alice Hill and Bob Hill it is only a possible
   duplicate: it is listed with a confidence of 0.80 and the reason, and you decide about it alone.
   An address with more than 200 different names, such as a placeholder, is no sign of a duplicate.
+  Aliases and the names of merged contacts count there only when an address has more than 400
+  different combinations of names with them.
 - **Name + company** — the same or a near-identical name at the same organization, which catches
   "Jim Fan" and "Jim Linxi Fan" at NVIDIA.
 - **Graph overlap** — the same employer plus overlapping conversation threads, for cases where the

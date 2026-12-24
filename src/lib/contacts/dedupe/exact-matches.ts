@@ -1,10 +1,10 @@
 import { parseContactAliases } from "@/lib/contact-aliases";
 import type { PersonName } from "@/lib/platforms/gmail/same-person";
-import { MAX_NAMES_AT_ADDRESS } from "@/lib/workflows/dedupe-template";
+import { MAX_COMBINATIONS_AT_ADDRESS, MAX_NAMES_AT_ADDRESS } from "@/lib/workflows/dedupe-template";
 import { findCertainParts, type Address } from "./certain-parts";
 import type { DuplicateGroupMember, DuplicateTier } from "./detect";
 import { pauseCounter, type Paused } from "./in-slices";
-import { NameSets, type NameSet } from "./known-names";
+import { NameSets, shownName, type NameSet } from "./known-names";
 import { ownNames } from "./merge";
 import { readNames, readOthersWithAddress, withMerged, type ContactFacts, type NamedContact } from "./scan-facts";
 
@@ -142,11 +142,19 @@ export function* findExactMatches(all: ContactFacts[], isWhole: boolean): Paused
   }
 
   const leftOutContacts = new Set<number>();
-  let leftOutAddresses = 0;
+  const leftOutAddresses = new Set<string>();
   for (const [email, { searched, others }] of addresses) {
     const members = [...searched, ...others];
-    if (new Set(members.map((at) => namesOf.get(at))).size <= MAX_NAMES_AT_ADDRESS) continue;
-    leftOutAddresses += 1;
+    if (members.length <= MAX_NAMES_AT_ADDRESS) continue;
+    const names = new Set<string>();
+    const combinations = new Set<string>();
+    for (const at of members) {
+      names.add(shownName(rows.get(idOf(at))?.name));
+      combinations.add(namesOf.get(at)!.text);
+      if (isTime()) yield;
+    }
+    if (names.size <= MAX_NAMES_AT_ADDRESS && combinations.size <= MAX_COMBINATIONS_AT_ADDRESS) continue;
+    leftOutAddresses.add(email);
     addresses.delete(email);
     for (const at of members) {
       leftOutContacts.add(at);
@@ -249,7 +257,7 @@ export function* findExactMatches(all: ContactFacts[], isWhole: boolean): Paused
   return {
     certain,
     uncertain,
-    leftOut: { addresses: leftOutAddresses, contacts: leftOutContacts.size },
+    leftOut: { addresses: leftOutAddresses.size, contacts: leftOutContacts.size },
     isCertain: (a, b) => isOnePart(a, b) && (!!sharedAccount(a, b) || (hasOneAddress(a, b) && fit(a, b))),
     isSettled: (a, b) => !!sharedAccount(a, b) || (hasOneAddress(a, b) && (!isOnePart(a, b) || fit(a, b))),
     *doubts(groupOf) {

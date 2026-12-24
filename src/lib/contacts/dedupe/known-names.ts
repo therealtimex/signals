@@ -31,8 +31,16 @@ function canBeOne(a: KnownName, b: KnownName): boolean {
   return namesFit(a.person, b.person) || namesFit(b.person, a.person);
 }
 
+/** The name of a contact as it is shown, in one form for each way to write it. Empty when it is none, such as "Unknown". */
+export const shownName = (name: string | null | undefined): string => (isRealName(name) ? name!.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim() : "");
+
 /** All names known of one contact, or of several with one account. Contacts with the same names have the same set. */
-export type NameSet = { id: number; names: KnownName[] | null };
+export type NameSet = {
+  id: number;
+  names: KnownName[] | null;
+  /** The same for the same names in another case, or with the first and the last name entered too. */
+  text: string;
+};
 
 /**
  * Compares sets of names, every two of them once, however many contacts have them. It takes every
@@ -80,7 +88,11 @@ export class NameSets {
     const byKey = new Map(people?.map((one) => [JSON.stringify([one.name, one.firstName, one.lastName]), one]));
     const key = people ? [...byKey.keys()].sort().join() : "null";
     let set = this.known.get(key);
-    if (!set) this.known.set(key, (set = { id: this.known.size, names: people && [...byKey.values()].map(read) }));
+    if (!set) {
+      const names = people && [...byKey.values()].map(read);
+      const text = JSON.stringify(names && [...new Set(names.map(({ shown, entered }) => `${shown.text}\n${entered?.text ?? ""}`))].sort());
+      this.known.set(key, (set = { id: this.known.size, names, text }));
+    }
     return set;
   }
 }
