@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { db } from "@/lib/db/client";
+import { db, dbPath } from "@/lib/db/client";
 import {
   createContact,
   getOwnerContactId,
@@ -949,6 +950,53 @@ describe("mergeContacts", () => {
     });
 
     expect(result.enrichmentScore).toBe(before);
+  });
+
+  it("asks for a confirmation only when it writes", () => {
+    const [kept, gone] = ["Ada", "Ada"].map((name) => createContact({ name }).id) as [string, string];
+    const confirm = vi.fn(() => { throw new Error("changed"); });
+    const input = { primaryContactId: kept, secondaryContactIds: [gone] };
+    expect(mergeContacts({ ...input, options: { dryRun: true } }, confirm).merged).toMatchObject([{ status: "merged" }]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(() => mergeContacts(input, confirm)).toThrow("changed");
+    expect(mergedIntoContactId(db.select().from(contacts).where(eq(contacts.id, gone)).get()!.metadata)).toBeNull();
+  });
+
+  describe("another process writes right before the merge gets its turn", () => {
+    /** Two contacts, and a write that comes when the merge asks for the lock. */
+    const mergeAfter = (write: (other: Database.Database, ids: { kept: string; gone: string }) => void) => {
+      const [kept, gone] = ["Ada", "Ada Lovelace"].map((name) => createContact({ name }).id) as [string, string];
+      db.update(contacts).set({ tags: JSON.stringify(["mine"]) }).where(eq(contacts.id, kept)).run();
+      db.update(contacts).set({ tags: JSON.stringify(["theirs"]), firstName: "Ada" }).where(eq(contacts.id, gone)).run();
+      const other = new Database(dbPath);
+      onTestFinished(() => void other.close());
+      const transaction = db.transaction.bind(db);
+      const spy = vi.spyOn(db, "transaction").mockImplementationOnce((...args) => {
+        write(other, { kept, gone });
+        return transaction(...args);
+      });
+      onTestFinished(() => spy.mockRestore());
+      const result = mergeContacts({ primaryContactId: kept, secondaryContactIds: [gone] });
+      return { kept, gone, result, row: db.select().from(contacts).where(eq(contacts.id, kept)).get()! };
+    };
+
+    it("and its tags, metadata and name stay", () => {
+      const { row, result } = mergeAfter((other, { kept }) =>
+        other.prepare("UPDATE contacts SET name = 'Ada King', tags = '[\"mine\",\"new\"]', metadata = '{\"note\":1}' WHERE id = ?").run(kept),
+      );
+      expect(JSON.parse(row.tags!)).toEqual(["mine", "new", "theirs"]);
+      expect(JSON.parse(row.metadata!)).toMatchObject({ note: 1 });
+      expect([row.name, result.primaryContactName]).toEqual(["Ada King", "Ada King"]);
+    });
+
+    it("and the merge goes to the contact that the kept one went into", () => {
+      const target = createContact({ name: "Ada King" }).id;
+      const { gone, result } = mergeAfter((other, { kept }) =>
+        other.prepare("UPDATE contacts SET metadata = json_object('archived', 1, 'mergedIntoContactId', ?) WHERE id = ?").run(target, kept),
+      );
+      expect(result.primaryContactId).toBe(target);
+      expect(mergedIntoContactId(db.select().from(contacts).where(eq(contacts.id, gone)).get()!.metadata)).toBe(target);
+    });
   });
 
   it("throws NOT_FOUND for a primary that does not exist", () => {

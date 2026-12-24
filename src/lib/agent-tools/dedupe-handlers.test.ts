@@ -53,6 +53,7 @@ describe("dedupe agent tools", () => {
     };
 
     expect(result.total).toBe(1);
+    expect(result).toMatchObject({ contactsCompared: 2, groupsFound: 1, addressesLeftOut: 0, contactsWithLeftOutAddress: 0 });
     const [candidate] = result.candidates;
     expect(candidate.tier).toBe(1);
     expect(candidate.confidence).toBe(1);

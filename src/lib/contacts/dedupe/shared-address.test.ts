@@ -101,7 +101,7 @@ describe("two contacts with one address", () => {
 
   it("the panel and the agent tool show the others too, with the reason", async () => {
     const families = pairs.map((kinds) => family(kinds));
-    const shown = buildDedupeReview({ tiers: [1], limit: 200 });
+    const shown = (await buildDedupeReview({ tiers: [1], limit: 200 })).groups;
     const { candidates } = (await invokeAgentTool("find_duplicate_contacts", { tiers: [1], minConfidence: 0.8, limit: 200 })) as {
       candidates: { primaryContactId: string; tier: number; confidence: number; reason: string }[];
     };
@@ -125,7 +125,7 @@ describe("two contacts with one address", () => {
 describe.each([0, 1, 2])("three contacts with one address, number %i has the most data", (richest) => {
   it.each(KINDS)("%s and any two others", async (first) => {
     const families = triplesWith(first).map((kinds) => family(kinds, richest));
-    const shown = buildDedupeReview({ tiers: [1], limit: 1000 });
+    const shown = (await buildDedupeReview({ tiers: [1], limit: 1000 })).groups;
     for (const members of families) {
       expect([members.map(({ kind }) => kind), areConnected(members, shown)]).toEqual([members.map(({ kind }) => kind), true]);
       // Contacts of one kind are found together, whoever else has the address.
@@ -163,10 +163,10 @@ describe.each([0, 1, 2])("three contacts with one address, number %i has the mos
 });
 
 type Person = [name: string, firstName?: string, lastName?: string];
-const confidences = (people: [Person, Person]) => {
+const confidences = async (people: [Person, Person]) => {
   resetCoreTables();
   for (const [name, firstName, lastName] of people) createContact({ name, firstName, lastName, email: "home@example.com" });
-  return buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence);
+  return (await buildDedupeReview({ tiers: [1] })).groups.map(({ confidence }) => confidence);
 };
 
 describe("something speaks against one person", () => {
@@ -266,15 +266,15 @@ describe("something speaks against one person", () => {
   it.each(cases)("%j and %j are a %s duplicate", async (a, b, expected) => {
     const confidence = expected === "certain" ? 1 : 0.8;
     for (const people of [[a, b], [b, a]] as [Person, Person][]) {
-      expect(confidences(people)).toEqual([confidence]);
+      expect(await confidences(people)).toEqual([confidence]);
       const { candidates } = (await invokeAgentTool("find_duplicate_contacts", { tiers: [1] })) as { candidates: { confidence: number }[] };
       expect(candidates.map((one) => one.confidence)).toEqual([confidence]);
       // What Merge all takes.
-      const groups = buildDedupeReview({ tiers: [1, 2, 3] }).filter((group) => !needsOwnDecision(group));
+      const groups = (await buildDedupeReview({ tiers: [1, 2, 3] })).groups.filter((group) => !needsOwnDecision(group));
       expect(groups).toHaveLength(expected === "certain" ? 1 : 0);
       if (groups.length > 0) expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 1 });
     }
-    confidences([a, b]);
+    await confidences([a, b]);
     expect(await runScheduledDedupeMerge()).toEqual(expected === "certain" ? expect.anything() : null);
   });
 
@@ -304,13 +304,13 @@ describe("aliases of a contact", () => {
   ];
   const contact = (name: string, alias: string | null) =>
     createContact({ name, email: "home@example.com", ...(alias ? { aliases: JSON.stringify([alias]) } : {}) }).id;
-  const found = () => buildDedupeReview({ tiers: [1] }).map(({ confidence, reason }) => [confidence, reason]);
+  const found = async () => (await buildDedupeReview({ tiers: [1] })).groups.map(({ confidence, reason }) => [confidence, reason]);
 
-  it.each(cases)("%s (also %s) and %s (also %s): %d", (a, aliasOfA, b, aliasOfB, confidence, reason) => {
+  it.each(cases)("%s (also %s) and %s (also %s): %d", async (a, aliasOfA, b, aliasOfB, confidence, reason) => {
     for (const people of [[[a, aliasOfA], [b, aliasOfB]], [[b, aliasOfB], [a, aliasOfA]]] as [string, string | null][][]) {
       resetCoreTables();
       for (const [name, alias] of people) contact(name, alias);
-      expect(found()).toEqual([[confidence, reason]]);
+      expect(await found()).toEqual([[confidence, reason]]);
     }
   });
 
@@ -318,7 +318,7 @@ describe("aliases of a contact", () => {
     const [kept, between] = [contact("Unknown", null), contact("Unknown", "Bob Hill")];
     mergeContacts({ primaryContactId: kept, secondaryContactIds: [between] });
     const alice = contact("Alice Hill", null);
-    expect(found()).toEqual([[0.8, OTHER_NAME]]);
+    expect(await found()).toEqual([[0.8, OTHER_NAME]]);
     expect(await runScheduledDedupeMerge()).toBeNull();
     expect(resolveSurvivingContactId(alice)).toBe(alice);
   });
@@ -345,8 +345,8 @@ describe("an entered first name that the shown name leaves out", () => {
     [["Nguyễn", "Đức", "Nguyễn"], ["Nguyễn Đức"], "one person"],
     [["Dũng Nguyễn", "Dũng", "Nguyễn"], ["Nguyen Dung"], "one person"],
   ];
-  it.each(cases)("%j and %j are %s", (a, b, expected) => {
-    expect([confidences([a, b]), confidences([b, a])]).toEqual(expected === "one person" ? [[1], [1]] : [[0.8], [0.8]]);
+  it.each(cases)("%j and %j are %s", async (a, b, expected) => {
+    expect([await confidences([a, b]), await confidences([b, a])]).toEqual(expected === "one person" ? [[1], [1]] : [[0.8], [0.8]]);
   });
 
   it("isn't one that a merge filled in", () => {
@@ -360,29 +360,29 @@ describe("an entered first name that the shown name leaves out", () => {
   });
 });
 
-it("an agent is told to search again after a merge, because a second group can bring another person into the first", () => {
+it("an agent is told to search again after a merge, because a second group can bring another person into the first", async () => {
   expect(AGENT_TOOLS.find_duplicate_contacts!.description).toContain("after a merge, call this again before you merge another group with one of its contacts");
   // Why: without a new search, Bob goes to Alice through the contact without a name.
   const [alice, nameless, bob] = family(["same", "nameless", "other person"]) as [Added, Added, Added];
-  const groups = buildDedupeReview({ tiers: [1] });
+  const { groups } = await buildDedupeReview({ tiers: [1] });
   expect(groups.map(({ confidence }) => confidence)).toEqual([0.8, 0.8, 0.8]);
   mergeContacts({ primaryContactId: alice.id, secondaryContactIds: [nameless.id] });
-  expect(buildDedupeReview({ tiers: [1] }).map(({ members }) => members.map(({ contactId }) => contactId).sort())).toEqual([[alice.id, bob.id].sort()]);
+  expect((await buildDedupeReview({ tiers: [1] })).groups.map(({ members }) => members.map(({ contactId }) => contactId).sort())).toEqual([[alice.id, bob.id].sort()]);
 });
 
-it("counts who was merged into a contact through somebody else", () => {
+it("counts who was merged into a contact through somebody else", async () => {
   const [alice] = [1, 2].map(() => createContact({ name: "Alice Hill", email: "home@example.com" }).id) as [string];
   const [between, bob] = ["Alice Hill", "Bob Hill"].map((name) => createContact({ name }).id) as [string, string];
-  expect(buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence)).toEqual([1]);
+  expect((await buildDedupeReview({ tiers: [1] })).groups.map(({ confidence }) => confidence)).toEqual([1]);
   mergeContacts({ primaryContactId: between, secondaryContactIds: [bob] });
   mergeContacts({ primaryContactId: alice, secondaryContactIds: [between] });
-  expect(buildDedupeReview({ tiers: [1] }).map(({ confidence }) => confidence)).toEqual([0.8]);
+  expect((await buildDedupeReview({ tiers: [1] })).groups.map(({ confidence }) => confidence)).toEqual([0.8]);
 });
 
 describe("Merge all", () => {
   it("merges nobody whose names don't fit", async () => {
     const families = KINDS.map((kind) => family(["same", "other person", kind]));
-    const all = buildDedupeReview({ tiers: [1, 2, 3], limit: 200 }).filter((group) => !needsOwnDecision(group));
+    const all = (await buildDedupeReview({ tiers: [1, 2, 3], limit: 200 })).groups.filter((group) => !needsOwnDecision(group));
     // An earlier merge of the same batch doesn't stop a later one.
     expect(await runDedupeMerge({ groups: all })).toMatchObject({ failed: 0 });
     expect(wronglyMerged(families)).toEqual([]);
@@ -392,12 +392,12 @@ describe("Merge all", () => {
 describe("chains and accounts", () => {
   const account = (contact: Added, handle: string, id: string) =>
     createIdentity({ contactId: contact.id, platform: "x", platformUserId: id, platformHandle: handle });
-  const groups = () =>
-    buildDedupeReview({ tiers: [1] }).map(({ members, confidence, reason }) => [members.map(({ name }) => name).sort(), confidence, reason]);
+  const groups = async () =>
+    (await buildDedupeReview({ tiers: [1] })).groups.map(({ members, confidence, reason }) => [members.map(({ name }) => name).sort(), confidence, reason]);
 
-  it("keeps the two Alices together and asks about Bob and the nameless contact one by one", () => {
+  it("keeps the two Alices together and asks about Bob and the nameless contact one by one", async () => {
     family(["same", "same", "other person", "nameless"]);
-    expect(groups()).toEqual(
+    expect(await groups()).toEqual(
       expect.arrayContaining([
         [["Alice Hill", "Alice Hill"], 1, "Shared normalized email address"],
         [["Alice Hill", "Bob Hill"], 0.8, "Same email address, but the names differ"],
@@ -405,12 +405,12 @@ describe("chains and accounts", () => {
         [["Bob Hill", "Unknown"], 0.8, "Same email address, but one of them could also be another person"],
       ]),
     );
-    expect(groups()).toHaveLength(4);
+    expect(await groups()).toHaveLength(4);
   });
 
-  it("finds the same groups whatever confidence is asked for", () => {
+  it("finds the same groups whatever confidence is asked for", async () => {
     family(["same", "other person", "nameless"]);
-    expect(buildDedupeReview({ tiers: [1], minConfidence: 1 })).toEqual([]);
+    expect((await buildDedupeReview({ tiers: [1], minConfidence: 1 })).groups).toEqual([]);
   });
 
   it("doesn't join two people through a contact that has an address of each", async () => {
@@ -419,7 +419,7 @@ describe("chains and accounts", () => {
     const bob = add("other person", two);
     const between = createContact({ name: "Unknown", channels: [{ channelType: "email", value: one }, { channelType: "email", value: two }] });
     expect(await runScheduledDedupeMerge()).toBeNull();
-    expect(groups()).toHaveLength(2);
+    expect(await groups()).toHaveLength(2);
     expect(isOne(alice, bob) || isOne(alice, { id: between.id, kind: "nameless" })).toBe(false);
   });
 
@@ -442,7 +442,7 @@ describe("chains and accounts", () => {
     const bob = add("other person", getContactById(nameless.id)!.name);
     expect(await runScheduledDedupeMerge()).toBeNull();
     expect(isOne(nameless, bob)).toBe(false);
-    expect(groups()).toEqual([[["Bob Hill", getContactById(nameless.id)!.name].sort(), 0.8, "Same email address, but an earlier or other name of one of them differs"]]);
+    expect(await groups()).toEqual([[["Bob Hill", getContactById(nameless.id)!.name].sort(), 0.8, "Same email address, but an earlier or other name of one of them differs"]]);
   });
 
   it("doesn't take a last name that came from a merge for the contact's own", async () => {
@@ -464,11 +464,11 @@ describe("chains and accounts", () => {
     expect(resolveSurvivingContactId(anna.id)).toBe(anna.id);
   });
 
-  it("takes a last name for a name when nothing else is known", () => {
+  it("takes a last name for a name when nothing else is known", async () => {
     const email = newAddress();
     const [kim, hill] = ["Kim", "Hill"].map((lastName) => createContact({ name: "Unknown", lastName, email }).id) as [string, string];
     for (const id of [kim, hill]) db.update(contacts).set({ firstName: null }).where(eq(contacts.id, id)).run();
-    expect(groups()).toEqual([[["Unknown", "Unknown"], 0.8, "Same email address, but the names differ"]]);
+    expect(await groups()).toEqual([[["Unknown", "Unknown"], 0.8, "Same email address, but the names differ"]]);
   });
 
   it.each([null, "Unknown"])("notes from whom a merge took the first and last name, next to the first name %s", (firstName) => {
@@ -518,31 +518,44 @@ describe("chains and accounts", () => {
 
     add("other person", email);
     expect(await runScheduledDedupeMerge()).toBeNull();
-    expect(groups()).toEqual([[["Bob Hill", "Robert Hill"], 0.8, "Same email address, but the names differ"]]);
+    expect(await groups()).toEqual([[["Bob Hill", "Robert Hill"], 0.8, "Same email address, but the names differ"]]);
   });
 
-  it("asks about a tier 2 group too when it joins two people with one address", () => {
+  it("keeps two contacts apart that each took over the same two people, next to a nameless one", async () => {
+    const email = newAddress();
+    const both = [add("same", email), add("same", email)];
+    for (const alice of both) mergeContacts({ primaryContactId: alice.id, secondaryContactIds: [add("other person", newAddress()).id] });
+    const nameless = add("nameless", email, 90);
+    const { groups } = await buildDedupeReview({ tiers: [1] });
+    // Each of them can be the nameless one, but who knows which Alice or Bob the other one is.
+    expect(groups).toHaveLength(3);
+    expect(groups.map(({ confidence }) => confidence)).toEqual([0.8, 0.8, 0.8]);
+    await runScheduledDedupeMerge({});
+    expect(new Set([...both, nameless].map(({ id }) => resolveSurvivingContactId(id))).size).toBe(3);
+  });
+
+  it("asks about a tier 2 group too when it joins two people with one address", async () => {
     const org = createOrg({ name: "Acme", source: "test" });
     const [alice, bob] = family(["same", "other person"]) as [Added, Added];
     const both = createContact({ name: "Alice Bob Hill" });
     for (const { id } of [alice, bob, both]) createContactEmployment({ contactId: id, orgId: org.id, source: "test" });
-    const joined = buildDedupeReview({ tiers: [1, 2] });
+    const joined = (await buildDedupeReview({ tiers: [1, 2] })).groups;
     expect(joined.map(({ members }) => members.length).sort()).toEqual([2, 3]);
     expect(joined.map(needsOwnDecision)).toEqual([true, true]);
 
     // Its other pairs have 0.95, but the group as a whole doesn't.
-    expect(buildDedupeReview({ tiers: [1, 2], minConfidence: 0.9 })).toEqual([]);
+    expect((await buildDedupeReview({ tiers: [1, 2], minConfidence: 0.9 })).groups).toEqual([]);
     const secondAlice = createContact({ name: "Alice Hill", email: getContactById(alice.id)!.email! });
-    const certain = buildDedupeReview({ tiers: [1, 2], minConfidence: 0.9 });
+    const certain = (await buildDedupeReview({ tiers: [1, 2], minConfidence: 0.9 })).groups;
     expect(certain.map(({ tier, confidence, members }) => [tier, confidence, members.map(({ contactId }) => contactId).sort()])).toEqual([
       [1, 1, [alice.id, secondAlice.id].sort()],
     ]);
   });
 
-  it.each(["same", "nameless"] as const)("asks for a new scan before Bob goes to a contact of a merged group: %s is kept", (kept) => {
+  it.each(["same", "nameless"] as const)("asks for a new scan before Bob goes to a contact of a merged group: %s is kept", async (kept) => {
     const kinds: Kind[] = ["same", "nameless", "other person"];
     const [alice, nameless] = family(kinds, kinds.indexOf(kept)) as [Added, Added, Added];
-    const groups = buildDedupeReview({ tiers: [1] });
+    const groups = (await buildDedupeReview({ tiers: [1] })).groups;
     const has = (group: (typeof groups)[number], one: Added) => group.members.some(({ contactId }) => contactId === one.id);
     const merged = groups.find((group) => has(group, alice) && has(group, nameless))!;
     expect(merged.primaryContactId).toBe(kept === "same" ? alice.id : nameless.id);
@@ -551,25 +564,25 @@ describe("chains and accounts", () => {
     expect(findOutdatedGroups(groups, (group) => group === merged)).toEqual(others);
   });
 
-  it("knows of a Bob outside of the contacts it compares", () => {
+  it("knows of a Bob outside of the contacts it compares", async () => {
     const [alice, nameless, bob] = family(["same", "nameless", "other person"]) as [Added, Added, Added];
     const compared = [alice.id, nameless.id];
-    expect(buildDedupeReview({ contactIds: compared }).map(({ confidence, members }) => [confidence, members.map(({ contactId }) => contactId).sort()])).toEqual([
+    expect((await buildDedupeReview({ contactIds: compared })).groups.map(({ confidence, members }) => [confidence, members.map(({ contactId }) => contactId).sort()])).toEqual([
       [0.8, [...compared].sort()],
     ]);
     db.delete(contactChannels).where(eq(contactChannels.contactId, bob.id)).run();
-    expect(buildDedupeReview({ contactIds: compared }).map(({ confidence }) => confidence)).toEqual([1]);
+    expect((await buildDedupeReview({ contactIds: compared })).groups.map(({ confidence }) => confidence)).toEqual([1]);
   });
 
-  it("compares contacts with more addresses than SQLite takes values", () => {
+  it("compares contacts with more addresses than SQLite takes values", async () => {
     const [alice, bob] = family(["same", "other person"]) as [Added, Added];
     db.run(sql`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 33000)
       INSERT INTO contact_channels (id, contact_id, channel_type, value, value_normalized, is_primary, source, created_at, updated_at)
       SELECT 'many-' || i, ${alice.id}, 'email', 'many' || i || '@example.com', 'many' || i || '@example.com', 0, 'test', 1, 1 FROM n`);
     const outside = createContact({ name: "Unknown", email: "many33000@example.com" });
-    expect(buildDedupeReview({ tiers: [1], contactIds: [alice.id, bob.id] }).map(({ confidence }) => confidence)).toEqual([0.8]);
-    expect(buildDedupeReview({ tiers: [1], contactIds: [alice.id, outside.id] }).map(({ confidence }) => confidence)).toEqual([1]);
+    expect((await buildDedupeReview({ tiers: [1], contactIds: [alice.id, bob.id] })).groups.map(({ confidence }) => confidence)).toEqual([0.8]);
+    expect((await buildDedupeReview({ tiers: [1], contactIds: [alice.id, outside.id] })).groups.map(({ confidence }) => confidence)).toEqual([1]);
   });
 
   it("still merges any two contacts that somebody chose", () => {

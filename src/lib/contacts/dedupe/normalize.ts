@@ -215,8 +215,16 @@ export function isRoleAccountEmail(email: string | null | undefined): boolean {
  * presence ("Jim Fan" vs "Jim Linxi Fan"), not by typo.
  */
 export function nameSimilarity(a: string | null | undefined, b: string | null | undefined): number {
-  const left = new Set(normalizePersonName(a).split(" ").filter(Boolean));
-  const right = new Set(normalizePersonName(b).split(" ").filter(Boolean));
+  return wordSimilarity(nameWords(a), nameWords(b));
+}
+
+/** The different words of a normalized name. */
+export function nameWords(raw: string | null | undefined): Set<string> {
+  return new Set(normalizePersonName(raw).split(" ").filter(Boolean));
+}
+
+/** `nameSimilarity` of two names whose words are known. */
+export function wordSimilarity(left: Set<string>, right: Set<string>): number {
   if (left.size === 0 || right.size === 0) return 0;
 
   let shared = 0;

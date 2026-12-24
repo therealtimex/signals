@@ -9,6 +9,7 @@ import { contactChannels, contactIdentities, contacts } from "@/lib/db/schema";
 import * as provisioning from "@/lib/rtx/cli-provisioning";
 import * as sessions from "@/lib/rtx/runtime-sessions";
 import * as threads from "@/lib/rtx/template-thread";
+import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
 import { resetCoreTables } from "@/test/db";
 import { googleWays, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 import { mergeContacts, resolveSurvivingContactId } from "./merge";
@@ -81,6 +82,8 @@ describe("a contact that was merged, archived or deleted since the search", () =
 
   it("the schedule: while it waits for RealTimeX between its search and its merges", async () => {
     const { primaryContactId, secondaryContactIds: [other] } = pair("one@example.com");
+    // The schedule keeps the one with the higher score.
+    db.update(contacts).set({ enrichmentScore: 90 }).where(eq(contacts.id, primaryContactId)).run();
     const template = createTemplate({ name: "Deduplicate", templateType: "pruning", config: JSON.stringify({ tiers: [1] }) });
     vi.stubEnv("RTX_APP_ID", "signals-test");
     vi.spyOn(provisioning, "ensureRtxWorkspace").mockResolvedValue("signals");
@@ -99,7 +102,8 @@ describe("a contact that was merged, archived or deleted since the search", () =
   it.each(everyWay)("$from, $size contacts, the same merge again is only reported", async ({ from, size }) => {
     const [kept, ...others] = Array.from({ length: size }, () => add("Ann Lee", "ann@example.com")) as [string, ...string[]];
     const group = { primaryContactId: kept, secondaryContactIds: others };
-    const again = () => runDedupeMerge({ groups: from === "one card" ? [group] : [group, pair("one@example.com")], startedBy: from === "schedule" ? "schedule" : "panel" });
+    let times = 0;
+    const again = () => runDedupeMerge({ groups: from === "one card" ? [group] : [group, pair(`pair-${times++}@example.com`)], foundWith: { tiers: [1] }, startedBy: from === "schedule" ? "schedule" : "panel" });
     const extra = from === "one card" ? 0 : 1;
     mergeContacts({ primaryContactId: kept, secondaryContactIds: others.slice(1) });
     // A part of it was done.
@@ -111,10 +115,17 @@ describe("a contact that was merged, archived or deleted since the search", () =
   });
 
   it("groups that overlap in one request don't pass anybody on", async () => {
-    const [nameless, alice, bob] = ["Unknown", "Alice Hill", "Bob Hill"].map((name) => add(name, "hill@example.com"));
-    const groups = [{ primaryContactId: alice!, secondaryContactIds: [nameless!] }, { primaryContactId: nameless!, secondaryContactIds: [bob!] }];
-    expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 1, failed: 1, groups: [{ ok: true }, changed] });
-    expect(resolveSurvivingContactId(bob!)).toBe(bob);
+    const [ann, both, lee] = [["ann@example.com"], ["ann@example.com", "lee@example.com"], ["lee@example.com"]].map(([first, second]) => {
+      const id = add("Ann Lee", first);
+      if (second) createContactChannel({ contactId: id, channelType: "email", value: second, source: "test" });
+      return id;
+    });
+    // The search shows all three as one group, so neither half is what it shows.
+    const halves = [{ primaryContactId: ann!, secondaryContactIds: [both!] }, { primaryContactId: both!, secondaryContactIds: [lee!] }];
+    expect(await runDedupeMerge({ groups: halves })).toMatchObject({ merged: 0, failed: 2, groups: [changed, changed] });
+    const twice = [{ primaryContactId: ann!, secondaryContactIds: [both!, lee!] }, { primaryContactId: both!, secondaryContactIds: [lee!, add("Bob Hill")] }];
+    expect(await runDedupeMerge({ groups: twice })).toMatchObject({ merged: 2, failed: 1, groups: [{ ok: true }, changed] });
+    expect(resolveSurvivingContactId(twice[1]!.secondaryContactIds[1]!)).toBe(twice[1]!.secondaryContactIds[1]!);
   });
 
   it("reads a group with more contacts than SQLite takes values", async () => {
@@ -138,12 +149,16 @@ describe("a contact that can be somebody else since the search", () => {
     vi.unstubAllEnvs();
   });
 
+  // For the unsure card somebody else has the address from the start, so a person decides about each two.
+  const ways = ["one card", "unsure card", "Merge all", "schedule"] as const;
+  type Way = (typeof ways)[number];
+  const isAlone = (from: Way) => from.endsWith("card");
   /** Searches, lets something happen, and merges what was found: this group alone, all, or as the schedule. */
-  async function searchThenMerge(from: "one card" | "Merge all" | "schedule", happens: () => unknown, contactId: string) {
+  async function searchThenMerge(from: Way, happens: () => unknown, contactIds: string[]) {
     if (from !== "schedule") {
-      const groups = buildDedupeReview({ tiers: [1] });
+      const groups = (await buildDedupeReview({ tiers: [1] })).groups.map((group) => ({ ...group, isClear: !needsOwnDecision(group) }));
       await happens();
-      return runDedupeMerge({ groups: from === "Merge all" ? groups : groups.filter(({ members }) => members.some((member) => member.contactId === contactId)) });
+      return runDedupeMerge({ groups: from === "Merge all" ? groups : groups.filter(({ members }) => members.every((member) => contactIds.includes(member.contactId))) });
     }
     const template = createTemplate({ name: "Deduplicate", templateType: "pruning", config: JSON.stringify({ tiers: [1] }) });
     vi.stubEnv("RTX_APP_ID", "signals-test");
@@ -191,38 +206,70 @@ describe("a contact that can be somebody else since the search", () => {
       expect(getContactById(alice)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill", company: "Newco" });
     }],
   ];
-  const ways = ["one card", "Merge all", "schedule"] as const;
-  const couple = () => ({ alice: add("Alice Hill", HOME), nameless: add(HOME, HOME), ann: pair("one@example.com") });
+  const couple = (from?: Way) => {
+    if (from === "unsure card") add("Carl Hill", HOME);
+    return { alice: add("Alice Hill", HOME), nameless: add(HOME, HOME), ann: pair("one@example.com") };
+  };
 
   it.each(ways.flatMap((from) => others.map(([what, happens]) => ({ from, what, happens }))))("$from: $what", async ({ from, happens }) => {
-    const { ann, ...ids } = couple();
-    const result = await searchThenMerge(from, () => happens(ids), ids.alice);
-    expect(result).toMatchObject({ merged: from === "one card" ? 0 : 1, failed: 1, groups: expect.arrayContaining([expect.objectContaining(changed)]) });
+    const { ann, ...ids } = couple(from);
+    const result = await searchThenMerge(from, () => happens(ids), Object.values(ids));
+    expect(result).toMatchObject({ merged: isAlone(from) ? 0 : 1, failed: 1, groups: expect.arrayContaining([expect.objectContaining(changed)]) });
     expect([isLive(ids.alice), isLive(ids.nameless)]).toEqual([true, true]);
-    expect(isLive(ann.primaryContactId) && isLive(ann.secondaryContactIds[0]!)).toBe(from === "one card");
+    expect(isLive(ann.primaryContactId) && isLive(ann.secondaryContactIds[0]!)).toBe(isAlone(from));
   });
 
   it.each(ways.flatMap((from) => sameAsBefore.map(([what, happens]) => ({ from, what, happens }))))("$from, still merged: $what", async ({ from, happens }) => {
-    const { ann: _, ...ids } = couple();
+    const { ann: _, ...ids } = couple(from);
     db.update(contacts).set({ firstName: null, lastName: null }).where(eq(contacts.id, ids.alice)).run();
-    expect(await searchThenMerge(from, () => happens(ids), ids.alice)).toMatchObject({ merged: from === "one card" ? 1 : 2, failed: 0 });
+    expect(await searchThenMerge(from, () => happens(ids), Object.values(ids))).toMatchObject({ merged: isAlone(from) ? 1 : 2, failed: 0 });
     expect(isLive(ids.alice)).not.toBe(isLive(ids.nameless));
   });
 
-  it.each(ways)("%s: one of them doesn't have the account any more", async (from) => {
+  // Nothing changes in the group itself, but a new search is no longer sure.
+  const outsiders: Change[] = [
+    ["somebody else gets the address", () => createContactChannel({ contactId: add("Bob Hill"), channelType: "email", value: HOME, source: "test" })],
+    ["it gets an address that somebody else has", ({ nameless }) => {
+      add("Bob Hill", "bob@example.com");
+      createContactChannel({ contactId: nameless, channelType: "email", value: "bob@example.com", source: "test" });
+    }],
+  ];
+  it.each(ways.filter((from) => from !== "unsure card").flatMap((from) => outsiders.map(([what, happens]) => ({ from, what, happens }))))("$from: $what", async ({ from, happens }) => {
+    const { ann, ...ids } = couple(from);
+    const result = await searchThenMerge(from, () => happens(ids), Object.values(ids));
+    expect(result).toMatchObject({ merged: isAlone(from) ? 0 : 1, failed: 1, groups: expect.arrayContaining([expect.objectContaining(changed)]) });
+    expect([isLive(ids.alice), isLive(ids.nameless)]).toEqual([true, true]);
+    expect([ann.primaryContactId, ...ann.secondaryContactIds].filter(isLive)).toHaveLength(isAlone(from) ? 2 : 1);
+  });
+
+  it("one card that the search wasn't sure about is merged as somebody decided, whoever else comes to the address", async () => {
+    const [alice, bob] = [add("Alice Hill", HOME), add("Bob Hill", HOME)];
+    expect(await searchThenMerge("one card", () => add("Carl Hill", HOME), [alice, bob])).toMatchObject({ merged: 1, failed: 0 });
+    expect(isLive(alice)).not.toBe(isLive(bob));
+  });
+
+  it.each(ways.filter((from) => from !== "unsure card"))("%s: one of them doesn't have the account any more", async (from) => {
     const ids = ["Alice Hill", "Bob Stone"].map((who, i) => {
       const id = add(who);
       createIdentity({ contactId: id, platform: "x", platformUserId: `u${i}`, platformHandle: "@alice" });
       return id;
     });
     const loses = () => db.update(contactIdentities).set({ platformHandle: "@bob" }).where(eq(contactIdentities.contactId, ids[1]!)).run();
-    expect(await searchThenMerge(from, loses, ids[0]!)).toMatchObject({ merged: 0, failed: 1, groups: [changed] });
+    expect(await searchThenMerge(from, loses, ids)).toMatchObject({ merged: 0, failed: 1, groups: [changed] });
     expect(ids.every(isLive)).toBe(true);
+  });
+
+  it.each(ways.filter((from) => from !== "unsure card"))("%s: both got the same other name", async (from) => {
+    const { ann: _, ...ids } = couple();
+    // They are found as one person again, but as another one than was shown.
+    const renames = () => Object.values(ids).forEach((id) => updateContact(id, { name: "Bob Hill", firstName: "Bob", lastName: "Hill" }));
+    expect(await searchThenMerge(from, renames, Object.values(ids))).toMatchObject({ failed: 1, groups: expect.arrayContaining([expect.objectContaining(changed)]) });
+    expect(Object.values(ids).every(isLive)).toBe(true);
   });
 
   it("the same request again is only reported, and merges nobody who came in the meantime", async () => {
     const { alice } = couple();
-    const groups = buildDedupeReview({ tiers: [1] });
+    const { groups } = await buildDedupeReview({ tiers: [1] });
     expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 2, failed: 0 });
     mergeContacts({ primaryContactId: alice, secondaryContactIds: [add("Zoe Adler")] });
     expect(await runDedupeMerge({ groups })).toMatchObject({ merged: 0, alreadyMerged: 2, failed: 0 });

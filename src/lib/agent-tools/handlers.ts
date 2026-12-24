@@ -76,7 +76,7 @@ import {
 } from "@/lib/agents/run-agent-workflow";
 import { enrichContact, enrichContactSync } from "@/lib/agents/tools/enrich-contact";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
-import { findDuplicateContacts } from "@/lib/contacts/dedupe/detect";
+import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
 import { personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
@@ -155,7 +155,7 @@ import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
-import { AgentToolError, type AgentToolErrorCode } from "@/lib/agent-tools/types";
+import { AgentToolError, type AgentToolContext, type AgentToolErrorCode } from "@/lib/agent-tools/types";
 import {
   resolveIdentityProvenanceWrite,
   serializeIdentityProvenance,
@@ -1648,8 +1648,9 @@ export async function handleFindDuplicateOrgs(
 
 export async function handleFindDuplicateContacts(
   input: z.infer<typeof findDuplicateContactsSchema>,
+  context?: AgentToolContext,
 ) {
-  const candidates = findDuplicateContacts(input);
+  const { candidates, searched, found, leftOut } = await searchDuplicates(input, context?.signal);
   return {
     candidates: candidates.map((candidate) => ({
       primaryContactId: candidate.primaryContactId,
@@ -1668,6 +1669,10 @@ export async function handleFindDuplicateContacts(
       })),
     })),
     total: candidates.length,
+    contactsCompared: searched,
+    groupsFound: found,
+    addressesLeftOut: leftOut.addresses,
+    contactsWithLeftOutAddress: leftOut.contacts,
   };
 }
 
