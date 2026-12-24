@@ -250,6 +250,32 @@ describe("a contact that changes during the search", () => {
     expect(pauses).toBeGreaterThan(8);
   });
 
+  it("isn't on a card under its old name with the state of its new one, in any pause of the review and however sure the search is", () => {
+    let pauses = Infinity;
+    let shown = 0;
+    for (let at = 0; at < pauses; at++) {
+      resetCoreTables();
+      const both = ["Alice Hill", "Alice Hill"].map((name) => createContact({ name, email: HOME }).id);
+      const work = review({ tiers: [1] });
+      let step = work.next();
+      let done = 0;
+      while (!step.done) {
+        if (done++ === at) updateContact(both[1]!, { name: "Alice Mary Hill", firstName: "Alice Mary", lastName: "Hill" });
+        step = work.next();
+      }
+      pauses = done;
+      const { groups, found } = step.value;
+      expect([at, found, groups.some(needsOwnDecision)]).toEqual([at, groups.length, false]);
+      const [stateNow] = atOnce(readGroupStates([both]));
+      for (const { members, state } of groups) {
+        shown += 1;
+        if (state === stateNow) expect([at, members.find(({ contactId }) => contactId === both[1])?.name]).toEqual([at, "Alice Mary Hill"]);
+      }
+    }
+    expect(pauses).toBeGreaterThan(8);
+    expect(shown).toBeGreaterThan(0);
+  });
+
   const uncertain: [string, (nameless: string) => void][] = [
     ["loses the address", (nameless) => db.delete(contactChannels).where(eq(contactChannels.contactId, nameless)).run()],
     ["gets another alias", (nameless) => updateContact(nameless, { aliases: JSON.stringify(["Carl Moss"]) })],

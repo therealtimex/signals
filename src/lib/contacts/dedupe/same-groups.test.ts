@@ -53,7 +53,7 @@ const both: Ann = { emails: ["home@example.com"], handles: ["ann"] };
 const third: [string, Ann[]][] = [
   ["address", [both, both, { handles: ["ann"] }, { emails: ["home@example.com"] }]],
   ["handle", [both, both, { emails: ["home@example.com"] }, { handles: ["ann"] }]],
-  ["account number", [{ emails: ["home@example.com"], number: "Same" }, { emails: ["home@example.com"], number: "SAME" }, { emails: ["home@example.com"] }, { number: "same" }]],
+  ["account number", [{ emails: ["home@example.com"], number: "Same" }, { emails: ["home@example.com"], number: "SAME" }, { emails: ["home@example.com"], handles: ["ann"] }, { number: "same" }]],
   ["alias", [both, both, { ...both, alias: "Bob Hill" }, { emails: ["home@example.com"], handles: ["lee"] }]],
 ];
 it.each(third)("compares the third contact too when it has another %s than the first two", async (what, anns) => {
