@@ -536,6 +536,24 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(others.filter((id) => getActivePersona(id))).toHaveLength(60);
   }, 60_000);
 
+  it("asks X first about the contacts that have waited longest", async () => {
+    connectX();
+    const contactIds = Object.values(await importFollowers(Array.from({ length: 50 }, (_, index) => String(4000 + index))));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline({ batchSize: 50 });
+    contactIds.forEach((id, score) => setContactOrdering(id, score, 1000));
+
+    const taken: string[][] = [];
+    for (let run = 1; run <= 3; run++) {
+      passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 60);
+      taken.push(Object.keys((await runPipeline({ batchSize: 20 })).profiles));
+    }
+
+    expect(taken.map((ids) => ids.length)).toEqual([20, 20, 20]);
+    expect(new Set(taken.slice(0, 2).flat()).size).toBe(40);
+    expect(new Set(taken.flat()).size).toBe(50);
+  }, 60_000);
+
   describe("the automatic next run, with 60 contacts that X refused and may be asked about again", () => {
     beforeEach(async () => {
       connectX();

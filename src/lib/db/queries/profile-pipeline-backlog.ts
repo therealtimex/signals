@@ -349,11 +349,15 @@ function listBacklogPart(
 ): string[] {
   const whereClause = buildWhereClause(resolved, now, undefined, part);
   if (!whereClause) return [];
+  // Who has waited longest for X goes first. By score, the same few would come due again every six
+  // hours and take the places each time.
+  const waitedLongest = part === "onlyXRetry"
+    ? [sql`json_extract(${contacts.metadata}, '$.avatarEnrich.xProfileDueAt')`] : [];
   return db
     .select({ id: contacts.id })
     .from(contacts)
     .where(whereClause)
-    .orderBy(asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
+    .orderBy(...waitedLongest, asc(contacts.enrichmentScore), asc(contacts.updatedAt), asc(contacts.id))
     .limit(limit)
     .all()
     .map((row) => row.id);
