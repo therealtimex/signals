@@ -41,9 +41,10 @@ export async function PUT(req: NextRequest) {
     });
 
     if (!result.success) {
+      const status = { not_deployed: 409, unsupported_heartbeat: 422 };
       return NextResponse.json(
         { error: result.error, errorCode: result.errorCode },
-        { status: result.errorCode === "not_deployed" ? 409 : 500 },
+        { status: result.errorCode ? status[result.errorCode] : 500 },
       );
     }
 

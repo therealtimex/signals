@@ -76,19 +76,55 @@ describe("readYaml", () => {
     expect(read(text)).toBe(value);
   });
 
-  it("says that RealTimeX rejects a text only when it is plain up to the mistake", () => {
-    expect(() => readYaml("a: b: c")).toThrow(YamlRejected);
-    expect(() => readYaml("a: b: c\nd: &x 1")).toThrow(YamlRejected);
-    for (const text of ["d: &x 1\na: b: c", '"d": 1\na: b: c', "a: [b", 'a: "b', 'd: "\\x41"\na: b: c']) {
-      expect(() => readYaml(text), text).toThrow(YamlUnknown);
+  it.each([
+    ["a: b: c", 0, "a text has a colon with a blank behind it"],
+    ["d: &x 1\na: b: c", 1, "a text has a colon with a blank behind it"],
+    ["a: b\nc", 1, "there is a text where RealTimeX expects a field"],
+    ["a: b\na: c", 1, "the field `a` stands twice"],
+    ["a: 1\nb: [c\nd: e", 2, "a list in brackets or braces is not right"],
+    ["a: 1\nb: [c,\n", 1, "a bracket or brace opens there and isn't closed"],
+    ['a: 1\nb: "c\n\nd', 1, "a quote opens there and isn't closed"],
+    ['a: "\\q"', 0, "a text in double quotes has a backslash"],
+    ["a: b\n\tc: d", 1, "a line is indented with a tab"],
+    ["a:\n- b\nc: *d", 2, "a text begins with `*`"],
+    ["a: b\n<<: c", 1, "`<<:` needs a mapping"],
+  ])("says at which line RealTimeX rejects %j, and why", (text, line, message) => {
+    let error: unknown;
+    try {
+      readYaml(text);
+    } catch (thrown) {
+      error = thrown;
     }
-    expect(() => readYaml("a: b: c", false)).toThrow(YamlUnknown);
+    expect(error).toBeInstanceOf(YamlRejected);
+    expect(error).toMatchObject({ line, begin: null, message: expect.stringContaining(message) });
+  });
+
+  it("says where a text begins that goes on until the mistake", () => {
+    expect(() => readYaml("a: b\nc: x\n  - d\n  e: f")).toThrow(expect.objectContaining({ line: 3, begin: 1 }));
+  });
+
+  it("notes a quote that may have been left open", () => {
+    const lineOf = (text: string) => {
+      let found: number | null = null;
+      readYaml(text, (line) => (found = line));
+      return found;
+    };
+    expect(lineOf('a: 1\nb: "x\n  c:d"')).toBeNull();
+    expect(lineOf('a: 1\nb: "x\n  c: y"')).toBe(1);
+    expect(lineOf("a: 1\nb: 'x\n  - '")).toBe(1);
+    expect(lineOf('a: 1\nb: "one\n  two"\nc: "d: e"')).toBeNull();
   });
 
   it("leaves out what HEARTBEAT.md has no use for", () => {
     for (const text of ["%YAML 1.2\n---\na: b", "a: !!binary aGk=", "a: { __proto__: 1 }"]) {
       expect(() => readYaml(text), text).toThrow(YamlUnknown);
     }
+  });
+
+  it("gives up on values that nest too deep", () => {
+    const nested = (depth: number) => readYaml(`a: ${"[".repeat(depth)}${"]".repeat(depth)}`);
+    expect(describeYaml(nested(400))).toContain("[".repeat(400));
+    expect(() => describeYaml(nested(600))).toThrow(YamlUnknown);
   });
 
   it("gives up on aliases that stand for too much", () => {

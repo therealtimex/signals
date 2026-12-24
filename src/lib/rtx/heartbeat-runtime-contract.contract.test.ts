@@ -9,9 +9,9 @@ import {
   readHeartbeatSwitch,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
-import { readHeartbeatDocument } from "@/lib/rtx/heartbeat-document";
-import { describeYaml, readYaml, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
-import { ENTRY_FORMS, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
+import { isCronExpression, readHeartbeat } from "@/lib/rtx/heartbeat-document";
+import { describeYaml, readYaml, YamlRejected, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
+import { ENTRY_FORMS, RARE_FORMS, generateCronTexts, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
 
 /**
  * Assert the emitted HEARTBEAT.md against RealTimeX's *real* task parser.
@@ -386,11 +386,16 @@ function generateFiles(): GeneratedFile[] {
   return files;
 }
 
-/** Where Signals reads the file as a whole, RealTimeX must accept it and see the same. */
+/** Signals must accept exactly the files that RealTimeX accepts, and see the same in them. */
 function disagreement(content: string, view: RuntimeView): string | null {
-  const reading = readHeartbeatDocument(content);
-  if (!reading) return null;
-  if (view.status === "invalid") return "Signals reads it, RealTimeX rejects it";
+  const file = readHeartbeat(content);
+  if (!file) return "Signals can't tell";
+  const isAccepted = file.mistakes.length === 0;
+  if (isAccepted !== (view.status !== "invalid")) {
+    return `Signals ${isAccepted ? "accepts" : `rejects it (${file.mistakes[0].text})`}, RealTimeX reads ${view.status}`;
+  }
+  const { reading } = file;
+  if (!isAccepted || !reading) return null;
   const mine = [
     reading.enabled,
     reading.tasks.map((task) => task.name),
@@ -428,14 +433,13 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
       all.forEach((file, index) => {
         // RealTimeX takes an indented block for the tasks, and then no list below it.
         const isBelow = /^(?:example first|complete example under its own heading|real list, indented) \| /.test(file.label);
-        // It rejects a file with text right below the list, and an escape above that is reason to refuse.
-        const isEscaped = views[index].status === "invalid" && / \| names in quotes \| prose \| /.test(file.label);
+        const isRejected = views[index].status === "invalid";
         try {
           deployHeartbeatShellTask(file.content, SCOUT, null);
           expect(isBelow, file.label).toBe(false);
         } catch (error) {
           expect(String(error)).toContain("did not change HEARTBEAT.md");
-          expect(isBelow || isEscaped, file.label).toBe(true);
+          expect(isBelow || isRejected, file.label).toBe(true);
           refused.add(file);
         }
       });
@@ -445,7 +449,14 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
       );
       const before = readWithRealtimeX(appRepo as string, dir, files.map((f) => f.content));
       const after = readWithRealtimeX(appRepo as string, dir, edits.map((e) => e.content));
-      const taskOnly = files.map(({ content }) => upsertHeartbeatShellTask(content, SCOUT));
+      // Without the switch, empty front matter stays a mistake.
+      const taskOnly = files.map(({ content }) => {
+        try {
+          return upsertHeartbeatShellTask(content, SCOUT);
+        } catch {
+          return content;
+        }
+      });
       const withTaskOnly = readWithRealtimeX(appRepo as string, dir, taskOnly);
       const states: Record<string, number> = {};
       const failures: string[] = [];
@@ -460,8 +471,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         for (const [text, view] of [[content, was], [edit.content, is]] as const) {
           const reason = disagreement(text, view);
           if (reason) fail(reason);
-          if (view.status !== "invalid" && !readHeartbeatDocument(text)) fail("not read by Signals");
         }
+        if (is.status === "invalid") fail("written, and RealTimeX rejects it");
 
         const runs = is.status === "valid" && is.enabled === true;
         const saysOn = edit.state === "switched_on" || edit.state === "on";
@@ -884,8 +895,8 @@ function generateSettingFiles(): Array<{ content: string; saysOff: boolean }> {
   );
 }
 
-/** What js-yaml makes of each text in RealTimeX: a description, or null when it rejects the text. */
-function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Array<string | null> {
+/** What js-yaml makes of each text in RealTimeX: a description, or the line at which it rejects the text. */
+function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Array<string | number> {
   const script = `
     const fs = require("fs");
     const yaml = require("module").createRequire(process.cwd() + "/${DESIRED_STATE_REL}")("js-yaml");
@@ -902,8 +913,8 @@ function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Arra
       let value;
       try {
         value = yaml.load(text, { json: false });
-      } catch {
-        return null;
+      } catch (error) {
+        return error.mark ? error.mark.line : Number.MAX_SAFE_INTEGER;
       }
       try {
         return describe(value ?? null);
@@ -918,7 +929,7 @@ function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Arra
   writeFileSync(input, JSON.stringify(texts));
   const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`js-yaml failed: ${result.stderr || result.stdout}`);
-  return JSON.parse(readFileSync(output, "utf8")) as Array<string | null>;
+  return JSON.parse(readFileSync(output, "utf8")) as Array<string | number>;
 }
 
 /** Vitest reports an error when a test leaves it no turn for a minute. */
@@ -928,23 +939,29 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
   it("reads every YAML text as RealTimeX does", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-yaml-"));
     try {
-      const seen = { same: 0, rejected: 0, unsure: 0, leftOut: 0, endless: 0 };
+      const seen = { same: 0, rejected: 0, above: 0, leftOut: 0, endless: 0 };
       const failures: string[] = [];
       for (let part = 0; part < 10; part += 1) {
         await giveVitestATurn();
         const texts = generateYamlTexts(20_000, 330 + part);
         const theirs = readYamlWithRealtimeX(appRepo as string, dir, texts);
         texts.forEach((text, index) => {
-          let mine: string | null = null;
+          let mine: string | number | null = null;
           let isUnknown = false;
           try {
             mine = describeYaml(readYaml(text));
           } catch (error) {
             isUnknown = error instanceof YamlUnknown;
+            if (error instanceof YamlRejected) mine = error.line;
           }
           const their = theirs[index];
           if (their === "endless") seen.endless += 1;
-          else if (their === null && mine === null) seen[isUnknown ? "unsure" : "rejected"] += 1;
+          else if (typeof their === "number" && typeof mine === "number") {
+            seen.rejected += 1;
+            // The user is told that the mistake is at or above that line.
+            if (mine > their) failures.push(`${JSON.stringify(text)}: Signals names line ${mine}, RealTimeX ${their}`);
+            if (mine < their) seen.above += 1;
+          }
           else if (mine === their) seen.same += 1;
           // The forms that are left out on purpose. Signals then refuses to edit the file.
           else if (isUnknown && /%|!!binary|__proto__/.test(text)) seen.leftOut += 1;
@@ -974,9 +991,12 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       };
       const isScout = (task: string) => JSON.parse(task).name === SCOUT.name;
       const others = (view: RuntimeView) => JSON.stringify(view.full.filter((task) => !isScout(task)));
-      const seen = { refused: 0, written: 0, unread: 0 };
+      const seen = { refused: 0, written: 0 };
       const failures: string[] = [];
-      for (const content of files) if (!readHeartbeatDocument(content)) seen.unread += 1;
+      all.forEach((content, index) => {
+        const reason = disagreement(content, readings[index]);
+        if (reason && !/__proto__/.test(content)) failures.push(`${reason}: ${JSON.stringify(content)}`);
+      });
       for (const [action, run] of Object.entries(actions)) {
         await giveVitestATurn();
         const edits = files.map((content) => {
@@ -1014,65 +1034,137 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       expect(files.length).toBeGreaterThan(all.length / 3);
       expect(seen.written).toBeGreaterThan(files.length);
       expect(seen.refused).toBeGreaterThan(files.length / 2);
-      expect(seen.unread).toBeGreaterThan(files.length / 2);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 180_000);
 
-  it("is right too once somebody corrects the mistake that was in the file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "hb-mended-"));
+  it("writes no file that RealTimeX rejects, and says on which line a mistake is", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-mistakes-"));
     try {
       const plain = generateTaskFiles().map(({ content }) => content).filter((_content, index) => index % 2 === 0);
       const whole = [...plain, ...generateRareFiles(SCOUT.name, 331).filter((_content, index) => index % 4 === 0)];
-      const mistakes = [["prompt: zq zq", "prompt: zq: zq"], ["prompt: zq zq", "prompt zq zq"], ["model: zq", "color: zq"], ["  model: zq", " model: zq"], ["model: zq", 'model: "zq']];
+      const mistakes = [
+        { right: "prompt: zq zq", wrong: "prompt: zq: zq", below: 1, says: "at or above line" },
+        { right: "prompt: zq zq", wrong: "prompt zq zq", below: 1, says: "at or above line" },
+        { right: "  model: zq", wrong: " model: zq", below: 2, says: "at or above line" },
+        { right: "model: zq", wrong: "color: zq", below: 2, says: "on line" },
+        { right: "model: zq", wrong: "timeout: zq\n  default: zq", below: 3, says: "on line" },
+        // It closes at the next quote, so the message has to name the line where it opens.
+        { right: "model: zq", wrong: 'model: "zq', below: 2, says: "at or above line", isQuote: true },
+      ];
       const files = whole.flatMap((content, index) => {
         const at = content.search(/^- /m);
-        const [right, wrong] = mistakes[index % mistakes.length];
+        const mistake = mistakes[index % mistakes.length];
         const eol = content.includes("\r\n") ? "\r\n" : "\n";
         const item = ["- name: zz", "  prompt: zq zq", "  model: zq", ""].join(eol);
-        return at < 0 || content.includes("zq") ? [] : [{ right, wrong, content: content.slice(0, at) + item + content.slice(at) }];
+        // Signals can't tell anything about `__proto__`, and says that instead.
+        if (at < 0 || /zq|__proto__/.test(content)) return [];
+        const right = content.slice(0, at) + item + content.slice(at);
+        const line = content.slice(0, at).split("\n").length + mistake.below;
+        const spoiled = right.replace(mistake.right, () => mistake.wrong.replace("\n", eol));
+        return [{ right, spoiled, line, mistake }];
       });
-      const views = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.content));
+      const views = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.right));
       // A comment right below `tasks:` hides the list, and then the mistake is none.
-      const spoiled = readWithRealtimeX(appRepo as string, dir, files.map(({ content, right, wrong }) => content.replace(right, () => wrong)));
+      const spoiled = readWithRealtimeX(appRepo as string, dir, files.map((file) => file.spoiled));
       const paused = { ...SCOUT, interval: "disabled" };
       const actions: Record<string, (content: string) => string> = {
         deploy: (content) => deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh").content,
+        pause: (content) => upsertHeartbeatShellTask(content, paused),
         remove: (content) => retireHeartbeatShellTask(content, paused),
       };
-      const others = (view: RuntimeView) => JSON.stringify(view.full.filter((task) => JSON.parse(task).name !== SCOUT.name));
-      const seen = { written: 0, refused: 0 };
+      const seen = { refused: 0, wrongLine: 0 };
       const failures: string[] = [];
       for (const [action, run] of Object.entries(actions)) {
         await giveVitestATurn();
-        const mended = files.map(({ content, right, wrong }) => {
-          try {
-            return run(content.replace(right, () => wrong)).replace(wrong, () => right);
-          } catch {
-            return null;
-          }
-        });
-        const after = readWithRealtimeX(appRepo as string, dir, mended.map((next, index) => next ?? files[index].content));
-        files.forEach(({ content, wrong }, index) => {
+        files.forEach((file, index) => {
           if (views[index].status === "invalid" || spoiled[index].status !== "invalid") return;
-          seen[mended[index] === null ? "refused" : "written"] += 1;
-          if (mended[index] === null) return;
-          const view = after[index];
-          const scouts = view.full.filter((task) => JSON.parse(task).name === SCOUT.name).length;
-          const isRight = view.status !== "invalid" && others(view) === others(views[index]) && view.settings === views[index].settings;
-          if (!isRight || scouts > 1 || (action === "remove" && view.scheduled.includes(SCOUT.name))) {
-            failures.push(`${action}, ${view.status}, ${scouts} scouts, ${wrong}: ${JSON.stringify(content)}`);
+          let message = "";
+          try {
+            // Nothing is there to remove, so nothing is written.
+            if (run(file.spoiled) === file.spoiled && action === "remove") return;
+          } catch (error) {
+            message = String(error);
           }
+          seen.refused += 1;
+          const { mistake, line } = file;
+          if (message.includes(`There is a mistake ${mistake.says} ${line}: `)) return;
+          if (mistake.isQuote && message.includes(` Look at line ${line} first: a quote opens there`)) return;
+          seen.wrongLine += 1;
+          failures.push(`${action}, mistake on line ${line}, ${message || "written"}: ${JSON.stringify(file.spoiled)}`);
         });
       }
       expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
-      expect(seen.written).toBeGreaterThan(2_000);
-      expect(seen.refused).toBeGreaterThan(1_000);
+      expect(seen.refused).toBeGreaterThan(5_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it("takes every value of every field as RealTimeX does", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-fields-"));
+    try {
+      const values = [
+        "", "~", '""', '" "', "0", "-1", "1", "4.5", ".nan", "true", "false", "yes", "x", "shell", " Shell", "agent", "disabled", "DISABLED",
+        "[]", "[x]", "[~]", "[[x]]", "[a, b]", "{}", "{ a: b }", "{ pluginId: x }", "{ pluginId: ' ' }", "{ pluginId: 1 }", "{ start: 08:00 }",
+        "2026-12-23", "30m", "1D2h", "0m", "[30m]", "h", "1h 2m", "08:00", "24:00", "[24:00]", "8:00", "UTC", "[UTC]", "gmt", "UTC+3", "utc-14:00",
+        "Asia/Ho_Chi_Minh", "asia/tokyo", "Mars/Base", "+02:00", "local", "0 8 * * *", "@daily", "durable", "ephemeral", "[durable]",
+      ];
+      const taskFields =
+        "id name default interval cron executor command cwd timeout agent agent-type agent-provider provider model runtime-options " +
+        "runtime-option-values preferred-skills skills prompt thread-id thread-slug use-provided-thread-slug direct-prompt resume-session " +
+        "auto-close-terminal-on-stop owner prompt-artifact-category prompt-artifact-retention unknown constructor autoPilot auto-pilot";
+      const settingFields =
+        "enabled every check-interval timezone active-hours llm-provider llm-model auto-pilot auto-pilot-enabled resume-session " +
+        "auto-close-terminal-on-stop custom-instructions executor shell unknown start";
+      const others: Record<string, string> = { name: "prompt: p\n  executor: agent", prompt: "name: a", command: "name: a\n  executor: shell", executor: "name: a\n  command: c\n  prompt: p" };
+      const files = values.flatMap((value) => [
+        ...taskFields.split(" ").map((field) => `tasks:\n- ${others[field] ?? "name: a\n  prompt: p"}\n  ${field}: ${value}\n`),
+        ...settingFields.split(" ").map((field) => `heartbeat:\n  ${field}: ${value}\n`),
+        ...["start", "end", "other"].map((field) => `heartbeat:\n  active-hours:\n    ${field}: ${value}\n`),
+        ...["heartbeat", "main-task", "tasks", "Tasks"].map((field) => `main-task: x\n${field === "main-task" ? "tasks" : field}: ${value}\n`),
+        `---\n${value}\n---\n`,
+        `---\n{}\n---\n\ntasks: ${value}\n`,
+        `tasks:\n- ${value}\n`,
+      ]);
+      for (const form of Object.values(RARE_FORMS)) files.push(/^-/.test(form) ? `tasks:\n${form}` : form);
+      const views = readWithRealtimeX(appRepo as string, dir, files);
+      const failures = files.flatMap((content, index) => {
+        const reason = disagreement(content, views[index]);
+        return reason ? [`${reason}: ${JSON.stringify(content)}`] : [];
+      });
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      const accepted = views.filter((view) => view.status !== "invalid").length;
+      expect(accepted).toBeGreaterThan(500);
+      expect(files.length - accepted).toBeGreaterThan(500);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("takes the same texts for a cron expression", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-cron-"));
+    try {
+      const texts = generateCronTexts(60_000, 330);
+      const script = `
+        const fs = require("fs");
+        const { isCronExpression } = require("./${PARSER_REL}");
+        fs.writeFileSync(process.argv[2], JSON.stringify(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).map(isCronExpression)));
+      `;
+      const [input, output] = [join(dir, "in.json"), join(dir, "out.json")];
+      writeFileSync(input, JSON.stringify(texts));
+      const result = spawnSync("node", ["-e", script, input, output], { cwd: appRepo as string, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      const theirs = JSON.parse(readFileSync(output, "utf8")) as boolean[];
+      const wrong = texts.filter((text, index) => isCronExpression(text) !== theirs[index]);
+      expect(wrong.length, JSON.stringify(wrong.slice(0, 20))).toBe(0);
+      expect(theirs.filter(Boolean).length).toBeGreaterThan(5_000);
+      expect(theirs.filter((one) => !one).length).toBeGreaterThan(5_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("leaves a heartbeat setting as it is, in whatever form its key is written", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-setting-"));
@@ -1172,12 +1264,13 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         JSON.stringify(view.full.filter((task) => JSON.parse(task).name !== SCOUT.name));
       const isTaken = (view: RuntimeView) =>
         view.full.map((task) => JSON.parse(task)).some((task) => task.name !== SCOUT.name && task.id === SCOUT.name);
-      const seen = { refused: 0, written: 0, rejected: 0, unread: 0 };
+      const seen = { refused: 0, written: 0, rejected: 0 };
       const failures: string[] = [];
       files.forEach(({ content }, index) => {
         if (twins[index].status === "invalid") failures.push(`RealTimeX rejects the plain form: ${JSON.stringify(content)}`);
         if (before[index].status === "invalid") seen.rejected += 1;
-        else if (!readHeartbeatDocument(content)) seen.unread += 1;
+        const reason = disagreement(content, before[index]);
+        if (reason) failures.push(`${reason}: ${JSON.stringify(content)}`);
       });
       for (const [action, run] of Object.entries(actions)) {
         await giveVitestATurn();
@@ -1192,7 +1285,6 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         files.forEach(({ content }, index) => {
           const isRefused = edits[index] === null;
           seen[isRefused ? "refused" : "written"] += 1;
-          // Beside a mistake the name in the first task's prompt is reason enough.
           if (isRefused !== (isTaken(twins[index]) || before[index].status === "invalid")) {
             failures.push(`${action}, ${isRefused ? "refused" : "written"}: ${JSON.stringify(content)}`);
           }
@@ -1266,7 +1358,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         edits.map((edit, index) => edit?.content ?? files[index].content),
       );
       const failures: string[] = [];
-      const seen = { accepted: 0, rejected: 0, unsure: [] as string[], refused: [] as string[] };
+      const seen = { accepted: 0, rejected: 0 };
 
       files.forEach(({ label, content }, index) => {
         const fail = (reason: string) => failures.push(`${label}: ${reason}`);
@@ -1276,15 +1368,16 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         for (const [text, view] of [[content, was], [edit?.content ?? content, is]] as const) {
           const reason = disagreement(text, view);
           if (reason) fail(reason);
-          if (view.status !== "invalid" && !readHeartbeatDocument(text)) seen.unsure.push(label);
         }
         seen[was.status === "invalid" ? "rejected" : "accepted"] += 1;
         if (!edit) {
-          seen.refused.push(label);
-          if (was.status !== "invalid") fail("refused");
+          // An open quote in the scout's entry can hide a task of the user in a list RealTimeX doesn't read.
+          const isUnclear = was.tasks.length === 0 && / \| scout with /.test(label);
+          if (was.status !== "invalid" && !isUnclear) fail("refused");
           return;
         }
 
+        if (is.status === "invalid") fail("written, and RealTimeX rejects it");
         const others = (view: RuntimeView) =>
           view.full.filter((task) => !["ex", SCOUT.name].includes(JSON.parse(task).name));
         if (was.status !== "invalid" && others(was).some((task) => !is.full.includes(task))) {
@@ -1297,13 +1390,10 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         // Outside front matter a `#` line ends the list, and only above it RealTimeX finds the scout.
         const cut = /\ntasks:(?:\r?\n(?!## Notes).*)*\n#/.test(`\n${content.replace(/[\uFEFF\r]/g, "")}`);
         const inFrontMatter = /^\uFEFF?---\r?\n(?:heartbeat:\r?\n {2}enabled: true\r?\n)?tasks:/.test(content);
-        if (first && first !== SCOUT.name && first !== is.defaultTask && (inFrontMatter || !cut || !readHeartbeatDocument(edit.content))) {
+        if (first && first !== SCOUT.name && first !== is.defaultTask && (inFrontMatter || !cut)) {
           fail(`the default task was ${first} and is ${is.defaultTask}`);
         }
-        if (["on", "switched_on"].includes(edit.state) !== runs) {
-          // Not being sure is allowed, a wrong claim is not.
-          if (!runs || readHeartbeatDocument(edit.content)) fail(`says ${edit.state}, runs: ${runs}`);
-        }
+        if (["on", "switched_on"].includes(edit.state) !== runs) fail(`says ${edit.state}, runs: ${runs}`);
         if (deployHeartbeatShellTask(edit.content, SCOUT).content !== edit.content) {
           fail("a second deploy changes the file");
         }
@@ -1324,33 +1414,6 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       expect(failures.length, failures.slice(0, 60).join("\n")).toBe(0);
       expect(seen.accepted).toBeGreaterThan(0);
       expect(seen.rejected).toBeGreaterThan(0);
-      const kinds = (labels: string[]) => [...new Set(labels.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")))].sort();
-      // Files RealTimeX rejects, with a rare form or an open quote or bracket at the mistake.
-      expect(kinds(seen.refused)).toEqual([
-        '"prompt: [a"',
-        '"prompt: p\\n  cron: */5 * * * *"',
-        ...UNCLOSED.flatMap(([open]) => ["", ", below", ", between"].map((at) => `scout with ${JSON.stringify(open)}${at}`)).sort(),
-      ]);
-      // Forms Signals does not read although RealTimeX does. It then says so and adds no switch.
-      const unread = seen.unsure.filter((label) => !/^[^|]*\| (?:.*, model (?:&m x|2026-12-23)|"prompt: &p \\"one)/.test(label));
-      const unsure = new Set(unread.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")));
-      expect([...unsure].sort()).toEqual([
-        '"prompt: &p text"',
-        '"prompt: \\"caf\\\\xe9\\""',
-        '"prompt: \\"one \\n    two\\""',
-        '"prompt: \\"one\\\\\\n    two\\""',
-        '"prompt: \\"one\\ttwo\\""',
-        '"prompt: p\\n  cron: 0 8 *,1 * *"',
-        '"prompt: p\\n  model: +1"',
-        '"prompt: p\\n  model: 01"',
-        '"prompt: p\\n  model: 12345678901234567"',
-        '"prompt: p\\n  model: 1e3"',
-        '"prompt: p\\n  model: 2026-12-23"',
-        '"prompt: p\\n  thread-id: 0x10"',
-        // A comment inside the braces.
-        "braces, model m",
-        "braces, model m, scout below",
-      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

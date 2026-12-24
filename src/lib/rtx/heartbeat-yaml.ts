@@ -1,5 +1,5 @@
 /**
- * Reads YAML as RealTimeX does, to compare HEARTBEAT.md before and after an edit.
+ * Reads YAML as RealTimeX does, and says on which line a mistake is.
  *
  * RealTimeX uses js-yaml 4.1.0. This follows its loader step by step, oddities included, so
  * what this rejects RealTimeX rejects too, and what it reads has the same value there.
@@ -30,18 +30,46 @@
 export type YamlValue = string | number | boolean | null | Date | YamlValue[] | YamlMap;
 export type YamlMap = { [key: string]: YamlValue };
 
-/** RealTimeX rejects the text. */
-export class YamlRejected extends Error {}
+/** RealTimeX rejects the text. The message says for a person what is wrong. */
+export class YamlRejected extends Error {
+  /** The line, from 0 on, at which the reader stopped. The mistake is there or above it. */
+  readonly line: number;
+  /** Where the text with the mistake begins, when that is a line above. */
+  readonly begin: number | null;
+
+  constructor(message: string, line: number, begin = line) {
+    super(message);
+    this.line = line;
+    this.begin = begin < line ? begin : null;
+  }
+}
 /** This reader can't tell what RealTimeX makes of the text. */
 export class YamlUnknown extends Error {}
-
-function reject(): never {
-  throw new YamlRejected();
-}
 
 function unknown(): never {
   throw new YamlUnknown();
 }
+
+const WRONG_LAYOUT =
+  "RealTimeX expects something else there. Often a line is indented too far or not far enough, or a task has lost its dash";
+const NO_COLON =
+  "there is a text where RealTimeX expects a field such as `prompt:`. Often a colon is missing, or a heading above a paragraph";
+const WRONG_LIST = "a list in brackets or braces is not right. Often a comma or the closing bracket is missing";
+const CONTROL_CHARACTER = "there is a control character, which can't be seen, in a text";
+const beginsWith = (mark: string) =>
+  `a text begins with \`${mark}\`, which has a meaning of its own there. Put such a text in quotes`;
+
+/** The line on which each entry of a mapping or list begins, from 0 on. */
+const LINES = new WeakMap<object, Map<string, number>>();
+
+function keepLine(collection: object, key: string, line: number): void {
+  const lines = LINES.get(collection) ?? new Map<string, number>();
+  LINES.set(collection, lines.set(key, line));
+}
+
+/** Where the entry `key` of a mapping, or the item `key` of a list, begins in the text it was read from. */
+export const lineOfEntry = (collection: object, key: string | number): number | undefined =>
+  LINES.get(collection)?.get(String(key));
 
 /** Stands behind the last character, as in the original. */
 const END = "\0";
@@ -118,18 +146,49 @@ class YamlReader {
   private readonly text: string;
   /** Aliases can stand for far more than the text holds. */
   private budget = 4 * 1024 * 1024;
-  /** Set at the first anchor, alias, tag, escape, `?`, merged key, or key or long text in quotes. */
-  isRare = false;
-  /** How many brackets and braces are open. */
-  open = 0;
+  /** Where the last text without quotes begins. */
+  private plainLine = 0;
+  /** Where the first text in quotes opens that holds a line like a field or a list item. */
+  oddQuote: number | null = null;
 
   constructor(text: string) {
     const ended = text === "" || isLineEnd(text[text.length - 1]) ? text : `${text}\n`;
     this.text = ended.replace(/^\ufeff/, "") + END;
   }
 
+  private reject(message: string, line = this.line, begin = line): never {
+    throw new YamlRejected(message, line, begin);
+  }
+
+  private rejectTab(): never {
+    return this.reject("a line is indented with a tab. Use blanks");
+  }
+
+  /** What is wrong when something else stands where a line should end or an entry begin. */
+  private rejectHere(otherwise = WRONG_LAYOUT): never {
+    const char = this.char();
+    if (char === ":" && isGap(this.char(1))) {
+      return this.reject(
+        "a text has a colon with a blank behind it. Put such a text in quotes, or correct the indentation if that line is a field of its own",
+        this.line,
+        this.plainLine,
+      );
+    }
+    if ("@`%&*!|>".includes(char)) return this.reject(beginsWith(char));
+    const above = this.text.slice(this.lineStart, this.at).trimEnd();
+    if (/["'\]}]$/.test(above)) {
+      return this.reject(
+        "a text goes on behind a closing quote or bracket. Put the whole text in quotes, or look for a quote above that isn't closed",
+      );
+    }
+    return this.reject(otherwise);
+  }
+
   document(): YamlValue {
-    if (this.text.indexOf(END) < this.text.length - 1) reject();
+    const hidden = this.text.indexOf(END);
+    if (hidden < this.text.length - 1) {
+      this.reject(CONTROL_CHARACTER, this.text.slice(0, hidden).split(/\r\n?|\n/).length - 1);
+    }
     while (this.char() === " ") {
       this.lineIndent += 1;
       this.at += 1;
@@ -149,7 +208,7 @@ class YamlReader {
       this.skip(true);
     }
     // Whatever follows is either a mistake or a second document.
-    return this.isDone() ? result : reject();
+    return this.isDone() ? result : this.rejectHere();
   }
 
   private isDone(): boolean {
@@ -166,7 +225,7 @@ class YamlReader {
   }
 
   private lineBreak(): void {
-    if (!isLineEnd(this.char())) reject();
+    if (!isLineEnd(this.char())) this.rejectHere();
     this.at += this.char() === "\r" && this.char(1) === "\n" ? 2 : 1;
     this.line += 1;
     this.lineStart = this.at;
@@ -207,7 +266,7 @@ class YamlReader {
     const wrong = isQuoted
       ? /[\x00-\x08\x0a-\x1f]/
       : /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ufffe\uffff]/;
-    return wrong.test(text) ? reject() : text;
+    return wrong.test(text) ? this.reject(CONTROL_CHARACTER) : text;
   }
 
   private folded(breaks: number): string {
@@ -224,6 +283,7 @@ class YamlReader {
     let to = this.at;
     let isPending = false;
     let line = this.line;
+    this.plainLine = line;
     while (this.char() !== END) {
       const char = this.char();
       if (char === ":") {
@@ -267,12 +327,15 @@ class YamlReader {
     const quote = this.char();
     if (quote !== "'" && quote !== '"') return false;
     const parts: string[] = [];
+    const opened = this.line;
+    const isOpen = "a quote opens there and isn't closed";
+    const start = this.at;
     this.at += 1;
     let from = this.at;
     let to = this.at;
     for (;;) {
       const char = this.char();
-      if (char === END) return reject();
+      if (char === END) return this.reject(isOpen, opened);
       if (char === quote) {
         parts.push(this.slice(from, this.at, true));
         this.at += 1;
@@ -281,23 +344,24 @@ class YamlReader {
         this.at += 1;
         to = this.at;
       } else if (quote === '"' && char === "\\") {
-        this.isRare = true;
         parts.push(this.slice(from, this.at, true));
         this.at += 1;
         parts.push(this.escape());
         from = this.at;
         to = this.at;
       } else if (isLineEnd(char)) {
-        this.isRare = true;
         parts.push(this.slice(from, to, true), this.folded(this.skip(false)));
         from = this.at;
         to = this.at;
       } else if (this.at === this.lineStart && this.isSeparator()) {
-        return reject();
+        return this.reject(isOpen, opened);
       } else {
         this.at += 1;
         to = this.at;
       }
+    }
+    if (this.line > opened && /[\n\r][ ]*(?:- |(?:- +)?[\w-]+:[ \n\r])/.test(this.text.slice(start, this.at))) {
+      this.oddQuote ??= opened;
     }
     this.kind = "scalar";
     this.result = parts.join("");
@@ -313,9 +377,11 @@ class YamlReader {
     }
     this.at += 1;
     if (Object.hasOwn(ESCAPES, char)) return ESCAPES[char];
-    const length = { x: 2, u: 4, U: 8 }[char] ?? reject();
+    const wrong =
+      "a text in double quotes has a backslash that means nothing there. Write two backslashes, or use single quotes";
+    const length = { x: 2, u: 4, U: 8 }[char] ?? this.reject(wrong);
     const digits = this.text.slice(this.at, this.at + length);
-    if (digits.length < length || !/^[\da-fA-F]+$/.test(digits)) reject();
+    if (digits.length < length || !/^[\da-fA-F]+$/.test(digits)) this.reject(wrong);
     this.at += length;
     const code = parseInt(digits, 16);
     // The original makes nonsense of a number that is no character.
@@ -331,24 +397,23 @@ class YamlReader {
     const collection = isMap ? map : list;
     const merged = new Set<string>();
     if (anchor !== null) this.anchors.set(anchor, collection);
+    const opened = this.line;
     this.at += 1;
-    this.open += 1;
     let isNext = true;
     while (this.char() !== END) {
       this.skip(true);
       if (this.char() === (isMap ? "}" : "]")) {
         this.at += 1;
-        this.open -= 1;
         this.tag = tag;
         this.anchor = anchor;
         this.kind = isMap ? "mapping" : "sequence";
         this.result = collection;
         return true;
       }
-      if (!isNext || this.char() === ",") return reject();
+      if (this.char() === END) break;
+      if (!isNext || this.char() === ",") return this.reject(WRONG_LIST);
       const isExplicit = this.char() === "?" && isGap(this.char(1));
       if (isExplicit) {
-        this.isRare = true;
         this.at += 1;
         this.skip(true);
       }
@@ -364,14 +429,15 @@ class YamlReader {
         this.node(indent, "flow in", false, true);
         value = this.result;
       }
-      if (isMap) this.store(map, merged, keyTag, key, value);
-      else if (isPair || isExplicit) list.push(this.store({}, merged, keyTag, key, value));
+      if (!isMap) keepLine(list, String(list.length), line);
+      if (isMap) this.store(map, merged, keyTag, key, value, line);
+      else if (isPair || isExplicit) list.push(this.store({}, merged, keyTag, key, value, line));
       else list.push(key);
       this.skip(true);
       isNext = this.char() === ",";
       if (isNext) this.at += 1;
     }
-    return reject();
+    return this.reject("a bracket or brace opens there and isn't closed", opened);
   }
 
   private blockText(indent: number): boolean {
@@ -381,14 +447,15 @@ class YamlReader {
     let width = 0;
     for (this.at += 1; ; this.at += 1) {
       const char = this.char();
-      if (char === "+" || char === "-") chomp = chomp ? reject() : char;
-      else if (/\d/.test(char)) width = width || char === "0" ? reject() : Number(char);
+      if (char === "+" || char === "-") chomp = chomp ? this.reject(beginsWith(isFolding ? ">" : "|")) : char;
+      else if (/\d/.test(char)) width = width || char === "0" ? this.reject(beginsWith(isFolding ? ">" : "|")) : Number(char);
       else break;
     }
     if (isSpace(this.char())) {
       while (isSpace(this.char())) this.at += 1;
       if (this.char() === "#") while (!isLineEnd(this.char()) && this.char() !== END) this.at += 1;
     }
+    if (!isLineEnd(this.char())) this.reject(beginsWith(isFolding ? ">" : "|"));
     let isKnown = width > 0;
     let textIndent = isKnown ? indent + width - 1 : indent;
     let hasContent = false;
@@ -441,10 +508,11 @@ class YamlReader {
     if (anchor !== null) this.anchors.set(anchor, list);
     let isFound = false;
     while (this.char() !== END) {
-      if (this.firstTab !== -1) reject();
+      if (this.firstTab !== -1) this.rejectTab();
       if (this.char() !== "-" || !isGap(this.char(1))) break;
       isFound = true;
       this.at += 1;
+      keepLine(list, String(list.length), this.line);
       if (this.skip(true) > 0 && this.lineIndent <= indent) {
         list.push(null);
         continue;
@@ -453,7 +521,7 @@ class YamlReader {
       this.node(indent, "block in", false, true);
       list.push(this.result);
       this.skip(true);
-      if ((this.line === line || this.lineIndent > indent) && this.char() !== END) reject();
+      if ((this.line === line || this.lineIndent > indent) && this.char() !== END) this.rejectHere();
       if (this.lineIndent < indent) break;
     }
     if (!isFound) return false;
@@ -476,41 +544,42 @@ class YamlReader {
     let isAtKey = false;
     let isCompact = false;
     let isFound = false;
+    let keyLine = this.line;
     const store = () => {
-      this.store(map, merged, keyTag, key, value);
+      this.store(map, merged, keyTag, key, value, keyLine);
       keyTag = null;
       key = null;
       value = null;
     };
     while (this.char() !== END) {
-      if (!isAtKey && this.firstTab !== -1) reject();
+      if (!isAtKey && this.firstTab !== -1) this.rejectTab();
       const { line } = this;
       if ((this.char() === "?" || this.char() === ":") && isGap(this.char(1))) {
         if (this.char() === "?") {
-          this.isRare = true;
           if (isAtKey) store();
+          keyLine = line;
           isFound = true;
           isAtKey = true;
         } else if (isAtKey) isAtKey = false;
-        else reject();
+        else this.reject(WRONG_LAYOUT);
         isCompact = true;
         this.at += 1;
       } else {
-        const isQuoted = this.char() === '"' || this.char() === "'";
         if (!this.node(flowIndent, "flow out", false, true)) break;
         if (this.line === line) while (isSpace(this.char())) this.at += 1;
         if (this.line !== line || this.char() !== ":") {
-          if (isFound) reject();
+          if (isFound && this.line === line && !isLineEnd(this.char())) this.rejectHere(NO_COLON);
+          if (isFound) this.reject(NO_COLON, line);
           // It was no key but the whole value.
           this.tag = tag;
           this.anchor = anchor;
           return true;
         }
         this.at += 1;
-        if (!isGap(this.char())) reject();
-        this.isRare ||= isQuoted;
+        if (!isGap(this.char())) this.reject("a blank is missing behind a colon");
         const [nextTag, nextKey] = [this.tag, this.result];
         if (isAtKey) store();
+        keyLine = line;
         isFound = true;
         isAtKey = false;
         isCompact = false;
@@ -525,7 +594,7 @@ class YamlReader {
         if (!isAtKey) store();
         this.skip(true);
       }
-      if ((this.line === line || this.lineIndent > indent) && this.char() !== END) reject();
+      if ((this.line === line || this.lineIndent > indent) && this.char() !== END) this.rejectHere();
       if (this.lineIndent < indent) break;
     }
     if (isAtKey) store();
@@ -537,30 +606,42 @@ class YamlReader {
     return true;
   }
 
-  private store(map: YamlMap, merged: Set<string>, tag: string | null, node: YamlValue, value: YamlValue): YamlMap {
+  private store(
+    map: YamlMap,
+    merged: Set<string>,
+    tag: string | null,
+    node: YamlValue,
+    value: YamlValue,
+    line: number,
+  ): YamlMap {
     if (tag === `${TAG_PREFIX}merge`) {
-      this.isRare = true;
       for (const source of Array.isArray(value) ? value : [value]) {
-        if (source === null || typeof source !== "object") return reject();
+        if (source === null || typeof source !== "object") {
+          return this.reject("`<<:` needs a mapping behind it", line);
+        }
         const keys = source instanceof Date ? [] : Object.keys(source);
         this.spend(keys.length);
         for (const key of keys) {
           if (Object.hasOwn(map, key)) continue;
           map[key] = (source as YamlMap)[key];
+          keepLine(map, key, line);
           merged.add(key);
         }
       }
       return map;
     }
-    if (Array.isArray(node) && node.some(Array.isArray)) reject();
+    if (Array.isArray(node) && node.some(Array.isArray)) this.reject(WRONG_LIST, line);
     const key = Array.isArray(node)
       ? node.map((one) => (one === null ? "" : this.keyText(one))).join(",")
       : this.keyText(node);
     if (node !== null && typeof node === "object") this.spend(key.length);
-    if (!merged.has(key) && Object.hasOwn(map, key)) reject();
+    if (!merged.has(key) && Object.hasOwn(map, key)) {
+      this.reject(`the field \`${key.slice(0, 80)}\` stands twice in the same place`, line);
+    }
     // RealTimeX makes a prototype of it, whose fields it then reads.
     if (key === "__proto__") unknown();
     map[key] = value;
+    keepLine(map, key, line);
     merged.delete(key);
     return map;
   }
@@ -571,12 +652,11 @@ class YamlReader {
 
   private readTag(): boolean {
     if (this.char() !== "!") return false;
-    this.isRare = true;
-    if (this.tag !== null) reject();
+    if (this.tag !== null) this.reject(beginsWith("!"));
     const from = this.at;
     if (this.char(1) === "<") {
       while (this.char() !== END && this.char() !== ">") this.at += 1;
-      if (this.char() === END) reject();
+      if (this.char() === END) this.reject(beginsWith("!"));
       this.at += 1;
     } else {
       while (this.char() !== END && !isGap(this.char())) this.at += 1;
@@ -584,15 +664,15 @@ class YamlReader {
     const text = this.text.slice(from, this.at);
     const verbatim = text.match(/^!<([^>]*)>$/s)?.[1];
     // The original looks for the end one character too late.
-    if (verbatim === "") reject();
+    if (verbatim === "") this.reject(beginsWith("!"));
     const [, handle, suffix] = text.match(/^(!!|!)(.*)$/s) ?? [];
     let name = verbatim ?? suffix;
-    if (verbatim === undefined && /[!,[\]{}]/.test(name)) reject();
-    if (name && !TAG_NAME.test(name)) reject();
+    if (verbatim === undefined && /[!,[\]{}]/.test(name)) this.reject(beginsWith("!"));
+    if (name && !TAG_NAME.test(name)) this.reject(beginsWith("!"));
     try {
       name = decodeURIComponent(name);
     } catch {
-      reject();
+      this.reject(beginsWith("!"));
     }
     this.tag = verbatim !== undefined ? name : handle === "!!" ? TAG_PREFIX + name : `!${name}`;
     return true;
@@ -601,16 +681,15 @@ class YamlReader {
   /** The name behind `&` or `*`. */
   private readName(mark: string): string | null {
     if (this.char() !== mark) return null;
-    this.isRare = true;
     this.at += 1;
     const from = this.at;
     while (this.char() !== END && !isGap(this.char()) && !isFlowMark(this.char())) this.at += 1;
-    return this.at === from ? reject() : this.text.slice(from, this.at);
+    return this.at === from ? this.reject(beginsWith(mark)) : this.text.slice(from, this.at);
   }
 
   private readAnchor(): boolean {
     if (this.char() !== "&") return false;
-    if (this.anchor !== null) reject();
+    if (this.anchor !== null) this.reject(beginsWith("&"));
     this.anchor = this.readName("&");
     return true;
   }
@@ -618,8 +697,8 @@ class YamlReader {
   private readAlias(): boolean {
     const name = this.readName("*");
     if (name === null) return false;
-    if (this.tag !== null || this.anchor !== null) reject();
-    this.result = this.anchors.get(name) ?? (this.anchors.has(name) ? null : reject());
+    if (this.tag !== null || this.anchor !== null) this.reject(beginsWith("*"));
+    this.result = this.anchors.get(name) ?? (this.anchors.has(name) ? null : this.reject(beginsWith("*")));
     this.skip(true);
     return true;
   }
@@ -680,7 +759,7 @@ class YamlReader {
     const { tag, kind, result } = this;
     if (tag !== null && tag !== "!") {
       if (tag === "?") {
-        if (result !== null && kind !== "scalar") reject();
+        if (result !== null && kind !== "scalar") this.reject(WRONG_LAYOUT);
         if (result !== null && typeof result !== "string") unknown();
         const text = result ?? "~";
         const match = SCALARS.find(([, fits]) => fits(text));
@@ -705,39 +784,39 @@ class YamlReader {
     if (name === "map" && isKind("mapping")) return result ?? {};
     if (name === "set" && isKind("mapping")) {
       const set = isYamlMap(result) ? result : {};
-      return Object.values(set).every((value) => value === null) ? set : reject();
+      return Object.values(set).every((value) => value === null) ? set : this.reject(beginsWith("!"));
     }
     if ((name === "omap" || name === "pairs") && isKind("sequence")) {
       const pairs = (Array.isArray(result) ? result : []).map((one) => {
         const entries = isYamlMap(one) ? Object.entries(one) : [];
-        return entries.length === 1 ? entries[0] : reject();
+        return entries.length === 1 ? entries[0] : this.reject(beginsWith("!"));
       });
       if (name === "pairs") return pairs;
-      return new Set(pairs.map(([key]) => key)).size === pairs.length ? (result ?? []) : reject();
+      return new Set(pairs.map(([key]) => key)).size === pairs.length ? (result ?? []) : this.reject(beginsWith("!"));
     }
     const scalar = SCALARS.find(([one]) => one === name);
-    if (!scalar || !isKind("scalar")) return reject();
-    if (result === null) return name === "null" || name === "merge" ? null : reject();
+    if (!scalar || !isKind("scalar")) return this.reject(beginsWith("!"));
+    if (result === null) return name === "null" || name === "merge" ? null : this.reject(beginsWith("!"));
     // On a line below its tag the value was already turned into what it stands for.
-    return typeof result === "string" && scalar[1](result) ? scalar[2](result) : reject();
+    return typeof result === "string" && scalar[1](result) ? scalar[2](result) : this.reject(beginsWith("!"));
   }
 }
 
 /**
  * The value of a YAML text. Throws `YamlRejected` when RealTimeX rejects the text, and
- * `YamlUnknown` when that is not beyond doubt: this reader is only as good as its likeness to
- * another one, so a text it can't read has to be plain, without a rare form before the mistake.
+ * `YamlUnknown` for the few forms that this leaves out. `onOddQuote` gets the line of a quote
+ * that may have been left open, because the text in it looks like other fields.
  */
-export function readYaml(text: string, isPlain = true): YamlValue {
+export function readYaml(text: string, onOddQuote?: (line: number) => void): YamlValue {
   const reader = new YamlReader(text);
   try {
     return reader.document();
   } catch (error) {
+    // Deep nesting or a long run of blank lines can take more than the stack allows.
     if (error instanceof RangeError) throw new YamlUnknown();
-    if (error instanceof YamlRejected && (!isPlain || reader.isRare || reader.open > 0)) {
-      throw new YamlUnknown();
-    }
     throw error;
+  } finally {
+    if (reader.oddQuote !== null) onOddQuote?.(reader.oddQuote);
   }
 }
 
@@ -750,13 +829,15 @@ export function describeYaml(value: YamlValue): string {
     if (budget < 0) unknown();
     parts.push(text);
   };
-  const visit = (one: YamlValue): void => {
+  // How deep the stack reaches differs from call to call, so the limit is a fixed one.
+  const visit = (one: YamlValue, depth = 0): void => {
+    if (depth > 500) unknown();
     if (typeof one === "string") add(JSON.stringify(one));
     else if (one instanceof Date) add(`date ${one.getTime()}`);
     else if (Array.isArray(one)) {
       add("[");
       for (const entry of one) {
-        visit(entry);
+        visit(entry, depth + 1);
         add(",");
       }
       add("]");
@@ -764,7 +845,7 @@ export function describeYaml(value: YamlValue): string {
       add("{");
       for (const key of Object.keys(one)) {
         add(`${JSON.stringify(key)}:`);
-        visit(one[key]);
+        visit(one[key], depth + 1);
         add(",");
       }
       add("}");

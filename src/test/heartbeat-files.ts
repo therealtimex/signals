@@ -106,6 +106,74 @@ export function generateYamlTexts(count: number, seed: number): string[] {
   });
 }
 
+/** Forms that few files have and RealTimeX accepts: an item of the list, or a setting above it. */
+export const RARE_FORMS: Record<string, string> = {
+  "flow, plain over lines": "- { name: x, prompt: do\n    more }\n",
+  "flow ? key": "- { ? name : x, prompt: do }\n",
+  "flow pair in list": "- name: x\n  prompt: p\n  skills: [a: b]\n",
+  "tag str": "- name: !!str x\n  prompt: do\n",
+  "tag int": "- name: x\n  timeout: !!int \"900\"\n  prompt: do\n",
+  "tag bool": "- name: x\n  default: !!bool \"true\"\n  prompt: do\n",
+  "tag set": "- name: x\n  runtime-options: !!set { a, b }\n  prompt: do\n",
+  "tag omap": "- name: x\n  runtime-options: !!omap [ a: 1 ]\n  prompt: do\n",
+  "tag bang": "- name: ! x\n  prompt: do\n",
+  "tag bang date": "- name: x\n  model: ! 2026-01-01\n  prompt: do\n",
+  "tag verbatim": "- name: !<tag:yaml.org,2002:str> x\n  prompt: do\n",
+  "date": "- name: x\n  model: 2026-01-01\n  prompt: do\n",
+  "date id twice": "- name: x\n  id: 2026-01-01\n  prompt: do\n",
+  "prompt list": "- name: x\n  prompt: [a, b]\n",
+  "prompt map": "- name: x\n  prompt: {a: b}\n",
+  "prompt template": "- name: x\n  prompt: {{X}}\n",
+  "interval list": "- name: x\n  interval: [1h]\n  prompt: do\n",
+  "cron ?": "- name: x\n  cron: 0 8 ? * *\n  prompt: do\n",
+  "cron #": "- name: x\n  cron: \"0 8 * * 1#1\"\n  prompt: do\n",
+  "dash anchor map": "- &a\n  name: x\n  prompt: do\n",
+  "alias key": "- name: &k cwd\n  prompt: do\n  *k : y\n",
+  "alias name": "- name: &k x\n  prompt: *k\n",
+  "alias redefinition": "- name: &k x\n  model: &k y\n  prompt: *k\n",
+  "alias in flow tight": "- name: &k x\n  prompt: do\n  skills: [*k,*k]\n",
+  "alias w/ colon": "- name: &k:1 x\n  prompt: *k:1\n",
+  "merge list": "- name: x\n  owner: &m { pluginId: a }\n  prompt: do\n  runtime-options:\n    <<: [*m]\n",
+  "merge override": "- name: x\n  <<: { name: y, prompt: z }\n  prompt: do\n",
+  "merge twice": "- name: x\n  <<: { cwd: y }\n  <<: { model: y }\n  prompt: do\n",
+  "explicit key": "- ? name\n  : x\n  ? prompt\n  : do\n",
+  "explicit key same-line map": "- ? name\n  : x\n  prompt: do\n",
+  "NEL": "- name: x\n  prompt: \"a\u0085b\"\n",
+  "emoji escape": "- name: x\n  prompt: \"\\U0001F680\"\n",
+  "quoted over lines": "- name: x\n  prompt: \"a\n\n    b \\\n    c\"\n",
+  "quoted with trailing blank": "- name: x\n  prompt: \"a \n    b\"\n",
+  "prompt blank": "- name: x\n  prompt: \" \"\n",
+  "name list": "- name: [x]\n  prompt: do\n",
+  "executor list": "- name: x\n  executor: [shell]\n  command: do\n",
+  "zone list": "heartbeat:\n  enabled: true\n  timezone: [UTC]\n",
+  "every list": "heartbeat:\n  enabled: true\n  every: [30m]\n",
+  "hours list": "heartbeat:\n  enabled: true\n  active-hours: { start: [08:00] }\n",
+  "tagged bool": "heartbeat:\n  enabled: !!bool true\n",
+  "tagged bool quoted": "heartbeat:\n  enabled: !!bool \"true\"\n",
+  "zone 0": "heartbeat:\n  enabled: true\n  timezone: 0\n",
+  "zone false": "heartbeat:\n  enabled: true\n  timezone: false\n",
+  "hb flow lines": "heartbeat: { enabled: true,\n  custom-instructions: do\n  more }\n",
+  "mainTask flow lines": "main-task: { prompt: do\n  more }\n",
+};
+
+/** Texts that look like cron expressions, about half of them wrong. */
+export function generateCronTexts(count: number, seed: number): string[] {
+  const { pick, chance } = random(seed);
+  const numbers = ["0", "1", "05", "7", "8", "12", "13", "23", "24", "29", "30", "31", "32", "59", "60", ""];
+  const names = ["MON", "sun", "sat", "jan", "Feb", "dec", "abc", "L", "5L", "?", "x"];
+  const one = () => (chance(0.8) ? pick(numbers) : pick(names));
+  const part = () => {
+    const range = chance(0.35) ? "*" : chance(0.25) ? `${one()}-${one()}` : one();
+    return range + (chance(0.15) ? `/${pick(["2", "5", "0", "", "90", "*", "1/2"])}` : "");
+  };
+  const field = () => part() + (chance(0.12) ? `,${part()}` : "") + (chance(0.04) ? pick(["#2", "#0", "#6", "#1#2", "H", "#1.5"]) : "");
+  const easy = () => pick(["*", "*", "0", "1", "2", "*/5", "1-5", "1,2"]);
+  return Array.from({ length: count }, () => {
+    if (chance(0.01)) return pick(["@daily", "@Daily", "@every", "@yearly", "constructor", "0 8 ? * *", "0 0 30 2 *", "0 0 L 2 *", "0 0 30 2,2 *"]);
+    return Array.from({ length: pick([1, 3, 4, 5, 5, 5, 5, 6, 6, 7]) }, () => (chance(0.6) ? easy() : field())).join(pick([" ", " ", "  "]));
+  });
+}
+
 const hex = (char: string) => `\\x${char.charCodeAt(0).toString(16)}`;
 
 /** Ways to write `key: value` in a task; `at` keeps the anchors of a file apart. */

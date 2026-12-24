@@ -6,7 +6,10 @@ import { ensureRtxWorkspace, getSignalsRtxWorkspaceSlug, resolveSignalsRtxWorksp
 import {
   defaultHeartbeatSkeleton,
   deployHeartbeatShellTask,
+  describeHeartbeatMistake,
+  hasHeartbeatTask,
   HEARTBEAT_FILENAME,
+  HeartbeatRefusal,
   readHeartbeatSwitch,
   retireHeartbeatShellTask,
   upsertHeartbeatShellTask,
@@ -42,6 +45,7 @@ const SWITCH_ON_IN_REALTIMEX =
 function scoutHeartbeatStatus(
   state: ScoutHeartbeatStatus["state"],
   alsoSwitchedOn: string[] = [],
+  mistake: string | null = null,
 ): ScoutHeartbeatStatus {
   const notes: string[] = [];
   if (state === "switched_on") {
@@ -62,7 +66,8 @@ function scoutHeartbeatStatus(
     );
   } else if (state === "unreadable") {
     notes.push(
-      "Signals can't tell from HEARTBEAT.md whether the scout runs by itself, and it doesn't switch the heartbeat on there. You can check it in the workspace's settings in RealTimeX. If RealTimeX shows an error for the file, correct the heartbeat setting and the task list in it, then deploy the scout again.",
+      mistake ??
+        "Signals can't tell from HEARTBEAT.md whether the scout runs by itself, and it doesn't switch the heartbeat on there. You can check it in the workspace's settings in RealTimeX.",
     );
   } else if (state === "no_task") {
     notes.push(
@@ -153,6 +158,38 @@ function buildHeartbeatTask(config: SnowballSeedScoutConfig): HeartbeatShellTask
   };
 }
 
+/** What the user asked for, when that changes what a refusal has to say. */
+interface HeartbeatChange {
+  isRemoval?: boolean;
+  isSettingsSave?: boolean;
+}
+
+/** Why nothing was changed. That the scout is still there comes first for a pause or removal. */
+function describeRefusal(
+  error: unknown,
+  existing: string,
+  enabled: boolean,
+  { isRemoval, isSettingsSave }: HeartbeatChange,
+): string {
+  const isRejected = error instanceof HeartbeatRefusal && error.isRejected;
+  const sentences: string[] = [];
+  if (isRemoval || !enabled) {
+    if (hasHeartbeatTask(existing, SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME)) {
+      sentences.push("The scout is still in the file.");
+      if (isRejected) {
+        sentences.push("After the correction it can run on schedule again, so pause or remove it then.");
+      }
+    } else if (isRejected) {
+      sentences.push(
+        "Signals can't tell whether the scout is still in the file. If it is, it can run on schedule again after the correction, so pause or remove it then.",
+      );
+    }
+  }
+  if (isSettingsSave) sentences.push("The settings were not saved.");
+  sentences.push(error instanceof Error ? error.message : "HEARTBEAT.md cannot be edited");
+  return sentences.join(" ");
+}
+
 /**
  * The new HEARTBEAT.md, or why Signals must not write one. Nothing is written
  * here, so a refusal leaves the workspace as it was.
@@ -163,11 +200,11 @@ function buildHeartbeatTask(config: SnowballSeedScoutConfig): HeartbeatShellTask
 function planHeartbeat(
   existing: string,
   config: SnowballSeedScoutConfig,
-  isRemoval = false,
+  change: HeartbeatChange = {},
 ): { content: string; status?: ScoutHeartbeatStatus } | { error: string } {
   const task = buildHeartbeatTask(config);
   try {
-    if (isRemoval) return { content: retireHeartbeatShellTask(existing, task) };
+    if (change.isRemoval) return { content: retireHeartbeatShellTask(existing, task) };
     if (!config.enabled) return { content: upsertHeartbeatShellTask(existing, task) };
     const edit = deployHeartbeatShellTask(existing, task);
     return {
@@ -175,7 +212,7 @@ function planHeartbeat(
       status: scoutHeartbeatStatus(edit.state, edit.alsoSwitchedOn),
     };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "HEARTBEAT.md cannot be edited" };
+    return { error: describeRefusal(error, existing, config.enabled, change) };
   }
 }
 
@@ -190,11 +227,14 @@ export async function deploySnowballSeedScout(
      * marker rather than being inferred from the run toggle.
      */
     markUndeployed?: boolean;
+    /** The user saved settings, so a refusal has to say that they were not saved. */
+    isSettingsSave?: boolean;
   },
   env: EnvLike = process.env,
 ): Promise<DeploySnowballSeedScoutResult> {
   const scoutConfig = readSnowballSeedScoutConfig(input.config);
   const preferredSlug = getSignalsRtxWorkspaceSlug(env);
+  const change = { isRemoval: input.markUndeployed, isSettingsSave: input.isSettingsSave };
 
   // Refuse an uneditable heartbeat before `ensureRtxWorkspace`, which would
   // otherwise create a remote workspace for a deploy that cannot proceed. The
@@ -215,7 +255,7 @@ export async function deploySnowballSeedScout(
       preflightDir,
       HEARTBEAT_FILENAME,
     );
-    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig, input.markUndeployed) : null;
+    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig, change) : null;
     if (preflight && "error" in preflight) {
       return {
         success: false,
@@ -253,7 +293,7 @@ export async function deploySnowballSeedScout(
   const existingHeartbeat =
     (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ??
     defaultHeartbeatSkeleton();
-  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig, input.markUndeployed);
+  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig, change);
   if ("error" in heartbeat) {
     return {
       success: false,
@@ -364,11 +404,11 @@ export async function readSnowballSeedScoutDeployment(
     const config = readSnowballSeedScoutConfig(parsed);
     let heartbeat: ScoutHeartbeatStatus | undefined;
     if (config.enabled && typeof parsed.deployedAt === "string") {
+      const content = (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? "";
       heartbeat = scoutHeartbeatStatus(
-        readHeartbeatSwitch(
-          (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? "",
-          SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME,
-        ),
+        readHeartbeatSwitch(content, SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME),
+        [],
+        describeHeartbeatMistake(content),
       );
     }
     return {
@@ -425,6 +465,7 @@ export async function saveSnowballSeedScoutSettings(
       templateId: input.templateId || existing.deployment?.templateId || "",
       config: input.config,
       preserveDeployedAt: existing.deployment?.deployedAt ?? null,
+      isSettingsSave: true,
     },
     env,
   );
