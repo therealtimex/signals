@@ -115,6 +115,16 @@ export function publicIdentity(identity: ContactIdentity): ContactIdentity {
   return platformData === identity.platformData ? identity : { ...identity, platformData };
 }
 
+/**
+ * Whether the platform sent the text in this column, so that nobody here typed it. False when that
+ * isn't known. Needs the account as stored: an answer of the API has no notes.
+ */
+export function isTextFromPlatform(stored: ContactIdentity, column: Exclude<ProfileValueColumn, "avatarUrl">): boolean {
+  const notes = readNotes(stored.platformData);
+  const sent = column in notes ? notes[column] : liftIdentityStatsFromPlatformData(stored.platformData)[column];
+  return !!sent && sent === stored[column];
+}
+
 function isPlatformPicture(platform: ContactIdentity["platform"], url: string | null): boolean {
   const host = PICTURE_HOSTS[platform];
   if (!host || !url || !URL.canParse(url)) return false;

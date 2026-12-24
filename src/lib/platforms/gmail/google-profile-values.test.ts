@@ -4,7 +4,7 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
-import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
+import { createIdentity, listIdentitiesByContact, updateIdentity } from "@/lib/db/queries/identities";
 import { contactIdentities } from "@/lib/db/schema";
 import { contactState, googleWays, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 
@@ -28,6 +28,8 @@ const BOB = card("Bob");
 const FIELDS = ["headline", "location", "website", "bio"] as const;
 const all = (value: string | null) => Object.fromEntries(FIELDS.map((field) => [field, value]));
 const CREATED = { headline: "Created headline", location: "Created City", website: "https://created.example", bio: "Created bio" };
+
+const SENT = { headline: "Bob's headline", location: "Bob's City", websiteUrl: "https://bob.example", bio: "About Bob" };
 
 const create = async (input: Record<string, unknown>) =>
   (await invokeAgentTool("create_contact", { name: "Alice Hill", email: HOME, ...input }) as { id: string }).id;
@@ -98,6 +100,21 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
     }
   });
 
+  it.runIf(hasOwnId)("a value cleared in Signals stays cleared after the card came again", async () => {
+    await bring(ALICE);
+    const { id } = listContacts({}).data[0]!;
+    const [account] = listIdentitiesByContact(id);
+    updateIdentity(account!.id, { avatarUrl: AVATAR });
+    updateIdentity(account!.id, { avatarUrl: "" });
+    await edit(id, { bio: "Typed" });
+    await edit(id, { bio: "" });
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(ALICE)).toMatchObject({ updated: 1, errors: [] });
+      updateIdentity(account!.id, { avatarUrl: "https://example.test/found.png", bio: "Found" }, ["avatarUrl", "bio"]);
+      expect(shown(id)).toEqual({ ...all(null), resolvedAvatarUrl: null });
+    }
+  });
+
   describe.runIf(hasOwnId)("Bob's card, which an earlier version put on Alice, goes to Bob", () => {
     /** What 0.2.43 stored: Bob's account on Alice's contact. */
     const putOnAlice = (alice: string, values: Record<string, string> = {}) =>
@@ -165,6 +182,41 @@ describe.each(googleWays(google))("$way: profile values and Google cards", ({ wa
       expect(kept(alice)).toBeUndefined();
       await edit(alice, all(""));
       expect(shown(alice)).toMatchObject(all(null));
+    });
+
+    describe.each([
+      ["noted as sent by the platform", (id: string) => updateIdentity(id, SENT, ["headline", "location", "websiteUrl", "bio"])],
+      ["kept in the account's data by an earlier version", (id: string) => {
+        db.update(contactIdentities).set({ ...SENT, platformData: JSON.stringify(SENT) }).where(eq(contactIdentities.id, id)).run();
+      }],
+    ])("what the platform sent about Bob, %s", (_how, send) => {
+      it("goes with his account, and Alice's other account still follows its platform", async () => {
+        const alice = await create({});
+        send(putOnAlice(alice).id);
+        const x = createIdentity({ contactId: alice, platform: "x", platformUserId: "alice", isPrimary: 1 });
+        expect(shown(alice)).toMatchObject({ bio: "About Bob" });
+        await bobLeaves(alice, all(null));
+        updateIdentity(x.id, { bio: "About Alice" }, ["bio"]);
+        updateIdentity(x.id, { bio: "New about Alice" }, ["bio"]);
+        expect(shown(alice)).toMatchObject({ ...all(null), bio: "New about Alice" });
+      });
+
+      it("stays off Alice, but not what was typed over it", async () => {
+        const alice = await create({});
+        send(putOnAlice(alice).id);
+        await edit(alice, { bio: "Typed", location: "" });
+        const x = createIdentity({ contactId: alice, platform: "x", platformUserId: "alice", isPrimary: 1 });
+        await bobLeaves(alice, { bio: "Typed" });
+        updateIdentity(x.id, { bio: "From X" }, ["bio"]);
+        expect(shown(alice)).toMatchObject({ ...all(null), bio: "Typed" });
+      });
+    });
+
+    it("a text of which nobody knows who wrote it stays with Alice", async () => {
+      const alice = await create({});
+      const { id } = putOnAlice(alice);
+      db.update(contactIdentities).set({ bio: "Old" }).where(eq(contactIdentities.id, id)).run();
+      await bobLeaves(alice, { bio: "Old" });
     });
 
     it("another account's own value is not replaced, and clearing it shows no old one", async () => {
