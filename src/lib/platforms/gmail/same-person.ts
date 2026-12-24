@@ -59,19 +59,20 @@ function spokenWords(name: string | null | undefined): string[] {
 }
 
 /** `text` is what was read; empty when no single text says it. */
-type Reading = { text: string; words: string[]; generation: string | null };
+export type Reading = { text: string; words: string[]; title?: string; generation: string | null };
 
 /** A name without a title in front and the additions behind it. */
-function readName(name: string | null | undefined): Reading {
+export function readName(name: string | null | undefined): Reading {
   let words = spokenWords(name);
   let generation: string | null = null;
-  if (words.length > 1 && isTitle(words[0]!)) words = words.slice(1);
+  const title = words.length > 1 && isTitle(words[0]!) ? words[0] : undefined;
+  if (title) words = words.slice(1);
   while (words.length > 1 && isAddition(words.at(-1)!)) {
     const last = words.at(-1)!;
     if (GENERATIONS.has(last)) generation = last.replace("junior", "jr").replace("senior", "sr");
     words = words.slice(0, -1);
   }
-  return { text: name ?? "", words, generation };
+  return { text: name ?? "", words, title, generation };
 }
 
 const letters = (word: string) => word.normalize("NFD").match(/\P{M}\p{M}*/gu) ?? [];
@@ -134,7 +135,7 @@ function pairWords(left: string[], right: string[], rules: ((a: string, b: strin
 }
 
 /** The words of each side that have no partner on the other one. */
-function withoutPartner(left: string[], right: string[], rules = [...FULL_WORDS, isInitialOfOther]): { left: string[]; right: string[] } {
+export function withoutPartner(left: string[], right: string[], rules = [...FULL_WORDS, isInitialOfOther]): { left: string[]; right: string[] } {
   const pairs = pairWords(left, right, rules);
   const taken = new Set(pairs);
   return { left: left.filter((_, i) => pairs[i]! < 0), right: right.filter((_, at) => !taken.has(at)) };

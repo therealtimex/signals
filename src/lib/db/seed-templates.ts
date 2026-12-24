@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 43;
+export const SEED_VERSION = 44;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -376,15 +376,20 @@ identities. Find those duplicates and merge them into a single surviving record.
 4. Report progress in this thread after each batch.
 
 ## Rules
-- Tier 1 evidence is strong but not proof. A shared *platform handle* is safe to merge directly;
-  a shared *email* still deserves a glance at the two names first, because personal addresses do
-  occasionally get reused. Always verify tier 2 and tier 3 groups before merging.
+- Tier 1 evidence is strong but not proof. A shared *platform handle* is safe to merge directly
+  when the group's confidence is 1. The handle of a Google contact is only its address or name, so
+  never compare those yourself. A shared *email* still deserves a glance at the two names first,
+  because personal addresses do occasionally get reused. Always verify tier 2 and tier 3 groups
+  before merging.
 - Never merge two people who merely share an employer or a common name — check the identities
   and interaction history first.
 - Keep the suggested primary unless a different record clearly holds more complete data. The
   merge is lossless either way: identities, channels, employments, interactions, tasks, and
   content all move to the survivor, and the secondary is archived with
   \`merged_into_contact_id\` pointing at it.
+- One contact can be in several groups. After a merge, every other group with one of its contacts is
+  out of date: call \`find_duplicate_contacts\` again before you merge one of them. Otherwise two
+  people can end up in one record through a contact that fits both.
 - Merging is idempotent — a group that was already merged reports \`already_merged\`, so a
   re-run is safe.`,
     config: { limit: 25, minConfidence: 0.8, tiers: [1, 2] },

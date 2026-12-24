@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { createTemplate, getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
+import { cloneTemplate, createTemplate, getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import {
   CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME,
   CONTACT_WEB_RESEARCH_TEMPLATE_NAME,
@@ -58,7 +58,7 @@ describe("Platform-native writing seed", () => {
     expect(migrated.id).toBe(legacy.id);
     expect(getSystemTemplateByName("Thought Leadership Posts")).toBeUndefined();
     const config = JSON.parse(migrated.config ?? "{}") as Record<string, unknown>;
-    expect(config).toMatchObject({ _seedVersion: 43, topics: ["keep"] });
+    expect(config).toMatchObject({ _seedVersion: 44, topics: ["keep"] });
     expect(isSignalsWritingTemplateConfig(config)).toBe(true);
   });
 });
@@ -76,7 +76,7 @@ describe("Contact profile pipeline seed", () => {
       pipeline?: { version?: number; steps?: Array<{ id: string; handler: string }> };
     };
 
-    expect(config._seedVersion).toBe(43);
+    expect(config._seedVersion).toBe(44);
     expect(config.pipeline?.version).toBe(2);
     expect(config.pipeline?.steps).toEqual([
       { id: "hydrate", executor: "code", handler: "hydrate_x_profiles" },
@@ -120,7 +120,7 @@ describe("Contact profile pipeline seed", () => {
       };
     };
     expect(config).toMatchObject({
-      _seedVersion: 43,
+      _seedVersion: 44,
       customTopLevel: true,
       pipeline: {
         version: 2,
@@ -260,7 +260,7 @@ describe("Contact Web Research seed", () => {
     expect(template.templateType).toBe("enrichment");
     expect(template.estimatedCost).toBe(0.2);
     expect(config).toMatchObject({
-      _seedVersion: 43,
+      _seedVersion: 44,
       contactWebResearch: { version: 2 },
       acceptsContactId: true,
     });
@@ -299,6 +299,7 @@ describe("Deduplicate & Merge Contacts seed", () => {
     expect(template.systemPrompt).toContain("find_duplicate_contacts");
     expect(template.systemPrompt).toContain("merge_contacts");
     expect(template.systemPrompt).toContain("dryRun");
+    expect(template.systemPrompt).toContain("call `find_duplicate_contacts` again before you merge one of them");
 
     const config = JSON.parse(template.config ?? "{}") as {
       tiers?: number[];
@@ -310,6 +311,20 @@ describe("Deduplicate & Merge Contacts seed", () => {
     expect(config.tiers).toEqual([1, 2]);
     expect(config.minConfidence).toBe(0.8);
     expect(config.limit).toBe(25);
+  });
+
+  it("brings the rule about handles to an existing install, and keeps its settings and its own copies", () => {
+    seedTemplates();
+    const { id, config } = getSystemTemplateByName("Deduplicate & Merge Contacts")!;
+    const old = { config: JSON.stringify({ ...JSON.parse(config!), _seedVersion: 42, limit: 10 }), systemPrompt: "The prompt before" };
+    db.update(workflowTemplates).set(old).where(eq(workflowTemplates.id, id)).run();
+    const copy = cloneTemplate(id)!;
+
+    seedTemplates();
+    const updated = getTemplate(id)!;
+    expect(updated.systemPrompt).toContain("The handle of a Google contact is only its address or name");
+    expect(JSON.parse(updated.config!)).toMatchObject({ _seedVersion: 44, limit: 10, tiers: [1, 2] });
+    expect(getTemplate(copy.id)!.systemPrompt).toBe("The prompt before");
   });
 
   it("is idempotent across repeated seeding", () => {
@@ -372,7 +387,7 @@ describe("Social Intent Patrol seed", () => {
 
     expect(config).not.toHaveProperty("maxPosts");
     expect(config).not.toHaveProperty("durationMinutes");
-    expect(config._seedVersion).toBe(43);
+    expect(config._seedVersion).toBe(44);
     expect(config.maxComments).toBe(8);
     // The card copy is structural — an existing install must not keep describing a shift that
     // still posts to your own timeline.
@@ -496,7 +511,7 @@ describe("Contact Relationship Nurture seed", () => {
     const migrated = JSON.parse(
       getSystemTemplateByName("Contact Relationship Nurture")!.config ?? "{}",
     ) as Record<string, unknown>;
-    expect(migrated).toMatchObject({ _seedVersion: 43, requireApproval: true, maxTargets: 42 });
+    expect(migrated).toMatchObject({ _seedVersion: 44, requireApproval: true, maxTargets: 42 });
     expect(info).toHaveBeenCalledTimes(1);
 
     seedTemplates();
@@ -522,7 +537,7 @@ describe("Snowball Seed Scout seed", () => {
       snowballSeedScout?: { version?: number; executionKind?: string };
       maxLinksPerRun?: number;
     };
-    expect(config._seedVersion).toBe(43);
+    expect(config._seedVersion).toBe(44);
     expect(config.snowballSeedScout?.executionKind).toBe("heartbeat_shell");
     expect(config.maxLinksPerRun).toBe(5);
   });
@@ -556,7 +571,7 @@ describe("Network Snowball seed", () => {
       maxContacts?: number;
       maxHops?: number;
     };
-    expect(config._seedVersion).toBe(43);
+    expect(config._seedVersion).toBe(44);
     expect(config.networkSnowball?.version).toBe(1);
     expect(config.focus).toBe("investors_and_angels");
     expect(config.maxContacts).toBe(10);
@@ -580,7 +595,7 @@ describe("Network Snowball seed", () => {
 
     expect(updated.systemPrompt).toContain("--workflow-run-id <runId>");
     expect(updated.systemPrompt).toContain("--template-id <templateId>");
-    expect(updatedConfig._seedVersion).toBe(43);
+    expect(updatedConfig._seedVersion).toBe(44);
   });
 });
 

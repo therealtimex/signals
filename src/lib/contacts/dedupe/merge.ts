@@ -29,6 +29,7 @@ import {
   parseContactMetadata,
   readContactProfile,
 } from "@/lib/db/queries/resolve-contact-profile";
+import { isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
 import {
   contactChannels,
   contactEmailCandidates,
@@ -726,6 +727,34 @@ function absorbedProfileMetadata(
   });
 }
 
+/** The parts of a name that a merge filled in, and the contact each one came from. */
+type FilledNames = { [part in "firstName" | "lastName"]?: { value: string; from: string } };
+
+type Named = Pick<typeof contacts.$inferSelect, "id" | "name" | "firstName" | "lastName" | "metadata">;
+
+/**
+ * The names that say who a contact is, or null when that can't be told. The parts that a merge filled
+ * in don't say it: "Hill" with the last name of A. Hill would suddenly fit Alice. They count again when
+ * the contact they came from isn't merged into this one any more (`mergedInto`), because it was
+ * restored. Then they can be all that is left of it, and a last name alone could be anybody's.
+ */
+export function ownNames(contact: Named, mergedInto: Named[]): PersonName[] | null {
+  const { name, firstName, lastName } = contact;
+  const noted = (parseMetadata(contact.metadata).filledByMerge ?? {}) as FilledNames;
+  const filled = (["firstName", "lastName"] as const).filter((part) => contact[part] && contact[part] === noted[part]?.value);
+  const own = { name, firstName: filled.includes("firstName") ? "" : firstName, lastName: filled.includes("lastName") ? "" : lastName };
+  if (filled.every((part) => mergedInto.some(({ id }) => id === noted[part]?.from))) return [own];
+  if (!isRealName(name) && !isRealName(firstName)) return null;
+  return [own, { name, firstName, lastName }];
+}
+
+/** The metadata with a note which parts of the name came from another contact. */
+function withFilledNames(metadata: string | null, filled: FilledNames): string | undefined {
+  const root = parseContactMetadata(metadata, true);
+  if (!root) return undefined;
+  return JSON.stringify({ ...root, filledByMerge: { ...(root.filledByMerge as FilledNames | undefined), ...filled } });
+}
+
 /**
  * Carry scalar detail the primary is missing. Only fills blanks and unions
  * tags — a merge must never overwrite data the survivor already had.
@@ -765,6 +794,13 @@ function absorbContactFields(
 
   const metadata = absorbedProfileMetadata(primary, secondary);
   if (metadata !== undefined) updates.metadata = metadata;
+  const filled: FilledNames = {
+    ...(updates.firstName ? { firstName: { value: secondary.firstName!, from: secondary.id } } : {}),
+    ...(updates.lastName ? { lastName: { value: secondary.lastName!, from: secondary.id } } : {}),
+  };
+  if (Object.keys(filled).length > 0) {
+    updates.metadata = withFilledNames(metadata ?? primary.metadata, filled) ?? primary.metadata;
+  }
 
   if (Object.keys(updates).length === 0) return;
   updates.updatedAt = nowUnix();
@@ -796,7 +832,8 @@ function tombstone(
     .run();
 }
 
-export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
+/** `confirm` is called at the start of the transaction. When it throws, nothing is merged. */
+export function mergeContacts(input: MergeContactsInput, confirm?: () => void): MergeContactsResult {
   const options = input.options ?? {};
   const dryRun = options.dryRun === true;
   const autoRecalculateScore = options.autoRecalculateScore !== false;
@@ -900,7 +937,10 @@ export function mergeContacts(input: MergeContactsInput): MergeContactsResult {
   if (dryRun) {
     run();
   } else {
-    db.transaction(() => run());
+    db.transaction(() => {
+      confirm?.();
+      run();
+    });
   }
 
   const didMerge = merged.some((member) => member.status === "merged");

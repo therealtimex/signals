@@ -2,6 +2,7 @@ import { and, eq, gte, lt, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import type { ChannelType } from "@/lib/db/channel-types";
 import { listChannelsByNormalizedValue, listContactChannels } from "@/lib/db/queries/contact-channels";
+import { resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { takeAccountOffContact } from "@/lib/db/queries/contact-profile-writes";
 import { getContactById, getContactsByIds, isContactArchived } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
@@ -320,8 +321,10 @@ export function createCardMatcher() {
       const platformData = withNames(isHere && !isSync ? existing.platformData : data.platformData, { cardName });
       if (isHere) {
         const { platformHandle, lastSyncedAt } = data;
+        // Through the rule for profile values, which keeps the note of what was typed or cleared here (#754).
+        const synced = { ...resolveProfileValues(existing, { platformData }), platformHandle, lastSyncedAt };
         db.update(contactIdentities)
-          .set(isSync ? { platformHandle, platformData, lastSyncedAt, updatedAt: Math.floor(Date.now() / 1000) } : { platformData })
+          .set(isSync ? { ...synced, updatedAt: Math.floor(Date.now() / 1000) } : { platformData })
           .where(eq(contactIdentities.id, existing.id))
           .run();
         return;
