@@ -117,7 +117,7 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   tests will fail CI.
 - Touching agent tools? Re-run `npm run generate:agent-tools-openapi`, or
   `check:agent-tools-openapi` fails the gate.
-- **Touching `heartbeat-task-block.ts` or `heartbeat-document.ts`? Run `npm run contract:heartbeat` before you trust it.**
+- **Touching `heartbeat-task-block.ts`, `heartbeat-document.ts` or `heartbeat-yaml.ts`? Run `npm run contract:heartbeat` before you trust it.**
   It walks every `tasks:` representation — block list, `tasks: []`, populated inline (loose and
   front matter), front-matter block, no key, `heartbeat:` document, indented and fenced examples —
   in **both LF and CRLF**, through RealTimeX's *real* `parseTaskBlock`, and asserts each task is
@@ -126,8 +126,13 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   reads it as on (#330), and it puts comments, blank lines and unusual values into every place of a
   user's task: no deploy may change another task, and `readHeartbeatDocument` may only accept a file
   that RealTimeX accepts, with the same tasks. Forms it does not read are listed at the end of that
-  test; `readHeartbeatRoughly` reads most of them too, but only to compare a file before and after an edit. Four P1s shipped from this file because its output *looked* right and the
-  runtime disagreed; a test that reads our own output cannot catch that. It needs a
+  test; `outlineHeartbeat` reads them too, but only to compare a file before and after an edit. It
+  stands on `readYaml`, which follows js-yaml 4.1.0 step by step; the test compares both on 200,000
+  generated texts, so when RealTimeX updates js-yaml, run it. Files that mix two and three rare
+  forms (`src/test/heartbeat-files.ts`) go through deploy, pause and removal, and none that
+  RealTimeX accepts may come out worse; that check has no list of exceptions. Files with a mistake
+  must be right too once somebody corrects it. Four P1s shipped from this file because its output
+  *looked* right and the runtime disagreed; a test that reads our own output cannot catch that. It needs a
   `realtimex-ai-app` checkout (auto-discovered, or set `RTX_APP_REPO`) and skips without one. It
   lives in its own `contract` vitest project whose include is gated on
   `SIGNALS_CONTRACT_PROBES=1`, so no default invocation — including a bare `vitest run`, which

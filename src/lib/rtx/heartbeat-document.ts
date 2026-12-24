@@ -1,4 +1,13 @@
 import { CronExpressionParser } from "cron-parser";
+import {
+  describeYaml,
+  isYamlMap,
+  readYaml,
+  YamlRejected,
+  YamlUnknown,
+  type YamlMap as AnyYamlMap,
+  type YamlValue,
+} from "@/lib/rtx/heartbeat-yaml";
 
 /**
  * Reads HEARTBEAT.md as a whole, the way RealTimeX does before it runs anything
@@ -13,25 +22,39 @@ import { CronExpressionParser } from "cron-parser";
  * tasks. `npm run contract:heartbeat` holds it to that. It shares no code with the
  * line editor in `heartbeat-task-block.ts`, because it is what checks that editor.
  *
- * `readHeartbeatRoughly` also reads most of the forms given up on. It is good enough to notice
- * that an edit would change something, not to say what RealTimeX runs.
+ * `outlineHeartbeat` reads every form (see `heartbeat-yaml.ts`), but checks none of RealTimeX's
+ * rules for the fields. It is there to notice that an edit would change something, not to say
+ * what RealTimeX runs.
  */
 
 type Yaml = string | number | boolean | null | Yaml[] | YamlMap;
 type YamlMap = { [key: string]: Yaml };
 
-export interface HeartbeatTaskReading {
+export interface HeartbeatTaskOutline {
   name: string;
-  /** Whether it runs on a schedule, not only when somebody starts it. */
-  scheduled: boolean;
+  id: string;
   /** Everything the file says about the task, to compare two readings. */
   source: string;
 }
 
-export interface HeartbeatReading {
-  enabled: boolean;
-  /** Everything the file says about the heartbeat itself, to compare two readings. */
+/** What two readings of the same kind are compared by. */
+export interface HeartbeatOutline {
+  /** Whether every task has a name and something to do; RealTimeX rejects the file otherwise. */
+  isWhole: boolean;
+  /** Everything the file says about the heartbeat itself; empty when it has no such setting. */
   settings: string;
+  /** Everything the block says besides its tasks, the setting included. */
+  besides: string;
+  tasks: HeartbeatTaskOutline[];
+}
+
+export interface HeartbeatTaskReading extends HeartbeatTaskOutline {
+  /** Whether it runs on a schedule, not only when somebody starts it. */
+  scheduled: boolean;
+}
+
+export interface HeartbeatReading extends HeartbeatOutline {
+  enabled: boolean;
   tasks: HeartbeatTaskReading[];
 }
 
@@ -57,41 +80,13 @@ const NOT_PLAIN = /^(?:[ \t,[\]{}#&*!|>'"%@`]|[-?:](?:[ \t,[\]{}]|$))/;
 const CONVERTED =
   /^[-+]?(?:0[box][\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|\.[\d_]+(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF|nan|NaN|NAN))$|^\d{4}-\d\d?-\d\d?(?:(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d.*)?$/;
 
-/** What only the rough reading knows: the values that have an anchor. */
-class Rough {
-  private readonly anchors = new Map<string, Yaml>();
-  /** Aliases of aliases can stand for far more text than the file has. */
-  private budget = 1024 * 1024;
-
-  /** Keep what `read` gives under the anchor among its `properties`, if there is one. */
-  define(properties: string, read: () => Yaml): Yaml {
-    const anchor = properties.match(/&(\S+)/)?.[1];
-    if (!anchor) return read();
-    // A mapping merged into itself adds nothing.
-    this.anchors.set(anchor, {});
-    const value = read();
-    this.anchors.set(anchor, value);
-    return value;
-  }
-
-  resolve(alias: string): Yaml {
-    const value = this.anchors.get(alias);
-    if (value === undefined) return giveUp();
-    this.budget -= JSON.stringify(value).length;
-    return this.budget < 0 ? giveUp() : value;
-  }
-}
-
-/** The anchor and tag before a value or a key. */
-const PROPERTIES = /^(?:(?:!<[^\s>]*>|[&!][^\s,[\]{}]*)(?:[ \t]+|$))+/;
-
-function plainValue(text: string, rough: Rough | null): Yaml {
+function plainValue(text: string): Yaml {
   if (NOT_PLAIN.test(text) || /:(?:[ \t]|$)/.test(text)) return giveUp();
   if (/^(?:~|null|Null|NULL)$/.test(text)) return null;
   if (/^(?:true|True|TRUE)$/.test(text)) return true;
   if (/^(?:false|False|FALSE)$/.test(text)) return false;
   if (/^-?(?:0|[1-9]\d{0,14})$|^-?\d{1,9}\.\d{1,6}$/.test(text)) return Number(text);
-  return CONVERTED.test(text) && !rough ? giveUp() : text;
+  return CONVERTED.test(text) ? giveUp() : text;
 }
 
 const isBlank = (char: string | undefined) => char === " " || char === "\t";
@@ -102,30 +97,10 @@ function trimBlanksEnd(text: string): string {
   return text.slice(0, end);
 }
 
-const ESCAPES: Record<string, string> = {
-  "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r",
-  e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\x85", _: "\xa0", L: "\u2028", P: "\u2029",
-};
-
-function unescapeQuoted(text: string): string {
-  return text.slice(1, -1).replace(
-    /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|U([\da-fA-F]{8})|([^]))/g,
-    (_match, two?: string, four?: string, eight?: string, char?: string) => {
-      if (char !== undefined) return ESCAPES[char] ?? giveUp();
-      const code = parseInt(two ?? four ?? eight ?? "", 16);
-      return code > 0x10ffff ? giveUp() : String.fromCodePoint(code);
-    },
-  );
-}
-
 /** The text in quotes, over several lines too: one line end is a space, more are one less. */
-function quotedValue(quoted: string, rough: Rough | null): string {
+function quotedValue(quoted: string): string {
   const newline = quoted.startsWith("'") ? "\n" : "\\n";
-  // A backslash at the end of a line joins it with the next one.
-  const joined = quoted.startsWith("'")
-    ? quoted
-    : quoted.replace(/\\(?:(?:\n[ \t]*)+|[^])/g, (match) => (match[1] === "\n" ? "" : match));
-  const text = joined.replace(/(?:\n[ \t]*)+/g, (gap) => {
+  const text = quoted.replace(/(?:\n[ \t]*)+/g, (gap) => {
     const count = gap.split("\n").length - 1;
     return count === 1 ? " " : newline.repeat(count - 1);
   });
@@ -134,7 +109,7 @@ function quotedValue(quoted: string, rough: Rough | null): string {
     // YAML knows more escapes than JSON.
     return JSON.parse(text) as string;
   } catch {
-    return rough ? unescapeQuoted(text) : giveUp();
+    return giveUp();
   }
 }
 
@@ -155,7 +130,6 @@ function readQuoted(
   line: string,
   at: number,
   more: () => string,
-  rough: Rough | null,
 ): { value: string; line: string; at: number } {
   const quote = line[at];
   const parts: string[] = [];
@@ -163,10 +137,10 @@ function readQuoted(
     const end = quotedEnd(line, from, quote);
     if (end >= 0) {
       parts.push(line.slice(start, end));
-      return { value: quotedValue(parts.join("\n"), rough), line, at: end };
+      return { value: quotedValue(parts.join("\n")), line, at: end };
     }
     // YAML drops a blank before a line end; the YAML reader of RealTimeX keeps it.
-    if (!rough && (isBlank(line.at(-1)) || line.endsWith("\\"))) giveUp();
+    if (isBlank(line.at(-1)) || line.endsWith("\\")) giveUp();
     parts.push(line.slice(start));
     line = more();
   }
@@ -177,46 +151,23 @@ function set(map: YamlMap, key: string, value: Yaml): void {
   map[key] = value;
 }
 
-/** Add what stands behind `<<`; the mapping's own keys and the first source win. */
-function merge(map: YamlMap, sources: Yaml[]): YamlMap {
-  for (const source of sources.flat()) {
-    if (source === null || typeof source !== "object" || Array.isArray(source)) return giveUp();
-    for (const [key, value] of Object.entries(source)) {
-      if (!Object.hasOwn(map, key)) set(map, key, value);
-    }
-  }
-  return map;
-}
-
 /** Split `key: value`, or null when the text is not an entry of a mapping. */
-function splitEntry(text: string, rough: Rough | null): { key: string; rest: string } | null {
-  if (rough && /^[&!]/.test(text)) {
-    const properties = text.match(PROPERTIES)?.[0];
-    const entry = properties ? splitEntry(text.slice(properties.length), rough) : null;
-    if (entry) rough.define(properties ?? "", () => entry.key);
-    return entry;
-  }
-  if (rough && text.startsWith("*")) {
-    const alias = text.match(/^\*(\S+)[ \t]+:(?=[ \t]|$)/);
-    return alias && { key: asText(rough.resolve(alias[1])), rest: text.slice(alias[0].length) };
-  }
+function splitEntry(text: string): { key: string; rest: string } | null {
   const isEnd = (colon: number) => colon + 1 >= text.length || isBlank(text[colon + 1]);
   if (text[0] === '"' || text[0] === "'") {
     const end = quotedEnd(text, 1, text[0]);
     let colon = end;
     while (isBlank(text[colon])) colon += 1;
     if (end < 0 || text[colon] !== ":" || !isEnd(colon)) return null;
-    return { key: quotedValue(text.slice(0, end), rough), rest: text.slice(colon + 1) };
+    return { key: quotedValue(text.slice(0, end)), rest: text.slice(colon + 1) };
   }
   if (NOT_PLAIN.test(text)) return null;
   let colon = text.indexOf(":");
   while (colon >= 0 && !isEnd(colon)) colon = text.indexOf(":", colon + 1);
   const key = trimBlanksEnd(text.slice(0, Math.max(colon, 0)));
   if (colon < 0 || /[ \t]#/.test(key)) return null;
-  return { key: String(plainValue(key, rough)), rest: text.slice(colon + 1) };
+  return { key: String(plainValue(key)), rest: text.slice(colon + 1) };
 }
-
-const EXPLICIT_KEY = /^\?(?:[ \t]|$)/;
 
 /** Deeper nesting is given up on, before it exhausts the stack. */
 const MAX_DEPTH = 100;
@@ -225,11 +176,7 @@ const MAX_DEPTH = 100;
  * `{ a: b }` or `[a, b]` at the start of `line`, and what stands behind it. Only
  * between entries and in quotes may it go on in a line below, which `more` gives.
  */
-function readFlow(
-  line: string,
-  more: () => string,
-  rough: Rough | null,
-): { value: Yaml; rest: string } {
+function readFlow(line: string, more: () => string): { value: Yaml; rest: string } {
   let at = 0;
   let lines = 0;
   let depth = 0;
@@ -239,29 +186,16 @@ function readFlow(
   };
   const skip = () => {
     while (at >= line.length || isBlank(line[at]) || line[at] === "#") {
-      if (line[at] === "#") at = rough ? line.length : giveUp();
+      if (line[at] === "#") giveUp();
       at += 1;
       if (at <= line.length) continue;
       line = nextLine();
       at = 0;
     }
   };
-  /** The value `read` finds behind an anchor or a tag, or without one. */
-  const withProperties = (read: () => Yaml): Yaml => {
-    if (!rough || (line[at] !== "&" && line[at] !== "!")) return read();
-    const properties = line.slice(at).match(PROPERTIES)?.[0] ?? giveUp();
-    at += properties.length;
-    skip();
-    return rough.define(properties, () => (",]}".includes(line[at]) ? null : read()));
-  };
   const scalar = (): Yaml => {
-    if (rough && line[at] === "*") {
-      const alias = line.slice(at + 1).match(/^[^\s,[\]{}]+/)?.[0] ?? giveUp();
-      at += 1 + alias.length;
-      return rough.resolve(alias);
-    }
     if (line[at] === '"' || line[at] === "'") {
-      const quoted = readQuoted(line, at, nextLine, rough);
+      const quoted = readQuoted(line, at, nextLine);
       ({ line, at } = quoted);
       return quoted.value;
     }
@@ -270,7 +204,7 @@ function readFlow(
       if (line[at] === ":" && /^(?:[ \t,[\]{}]|$)/.test(line.slice(at + 1, at + 2))) break;
       if (line[at] === "#" && isBlank(line[at - 1])) break;
     }
-    return at === start ? giveUp() : plainValue(trimBlanksEnd(line.slice(start, at)), rough);
+    return at === start ? giveUp() : plainValue(trimBlanksEnd(line.slice(start, at)));
   };
   const node = (): Yaml => {
     if (line[at] !== "[" && line[at] !== "{") return scalar();
@@ -278,35 +212,33 @@ function readFlow(
     if (depth > MAX_DEPTH) giveUp();
     const list: Yaml[] = [];
     const map: YamlMap = {};
-    const merged: Yaml[] = [];
     const isList = line[at] === "[";
     const close = isList ? "]" : "}";
     at += 1;
     for (skip(); line[at] !== close; skip()) {
       if (isList) {
-        list.push(withProperties(node));
+        list.push(node());
         skip();
       } else {
         const from = lines;
-        const key = asText(withProperties(rough ? node : scalar));
+        const key = String(scalar());
         let value: Yaml = null;
         skip();
         if (line[at] === ":") {
           if (lines !== from) giveUp();
           at += 1;
           skip();
-          if (line[at] !== "," && line[at] !== "}") value = withProperties(node);
+          if (line[at] !== "," && line[at] !== "}") value = node();
           skip();
         }
-        if (rough && key === "<<") merged.push(value);
-        else set(map, key, value);
+        set(map, key, value);
       }
       if (line[at] === ",") at += 1;
       else if (line[at] !== close) giveUp();
     }
     at += 1;
     depth -= 1;
-    return isList ? list : merge(map, merged);
+    return isList ? list : map;
   };
   const value = node();
   return { value, rest: line.slice(at) };
@@ -322,37 +254,16 @@ class BlockReader {
   private at = 0;
   private depth = 0;
   private readonly lines: Line[];
-  private readonly rough: Rough | null;
 
-  constructor(lines: Line[], rough: Rough | null) {
+  constructor(lines: Line[]) {
     this.lines = lines;
-    this.rough = rough;
   }
 
   document(): YamlMap {
     const first = this.next();
-    if (!first || DASH.test(first.text)) return giveUp();
-    const value = this.isEntry(first.text)
-      ? this.mapping(first.indent)
-      : this.rough
-        ? this.node(first, -1)
-        : giveUp();
-    if (this.next() || value === null || typeof value !== "object" || Array.isArray(value)) {
-      return giveUp();
-    }
-    return value;
-  }
-
-  private isEntry(text: string): boolean {
-    return splitEntry(text, this.rough) !== null || (this.rough !== null && EXPLICIT_KEY.test(text));
-  }
-
-  /** The key behind `?`; its value stands behind a `:` below it. */
-  private explicitEntry(text: string, indent: number): { key: string; value: Yaml } {
-    const key = asText(this.value(text.slice(1), indent, false));
-    const line = this.next();
-    if (!line || line.indent !== indent || !/^:(?:[ \t]|$)/.test(line.text)) return { key, value: null };
-    return { key, value: this.value(line.text.slice(1), indent, true) };
+    if (!first || splitEntry(first.text) === null) return giveUp();
+    const value = this.mapping(first.indent);
+    return this.next() ? giveUp() : value;
   }
 
   /** The next line that is neither blank nor a comment. */
@@ -369,21 +280,13 @@ class BlockReader {
 
   private mapping(indent: number): YamlMap {
     const map: YamlMap = {};
-    const merged: Yaml[] = [];
     for (let line = this.next(); line && line.indent >= indent; line = this.next()) {
       if (line.indent > indent || DASH.test(line.text)) return giveUp();
-      if (this.rough && EXPLICIT_KEY.test(line.text)) {
-        const { key, value } = this.explicitEntry(line.text, indent);
-        set(map, key, value);
-        continue;
-      }
-      const entry = splitEntry(line.text, this.rough);
+      const entry = splitEntry(line.text);
       if (!entry) return giveUp();
-      const value = this.value(entry.rest, indent, true);
-      if (this.rough && entry.key === "<<") merged.push(value);
-      else set(map, entry.key, value);
+      set(map, entry.key, this.value(entry.rest, indent, true));
     }
-    return merge(map, merged);
+    return map;
   }
 
   private list(indent: number): Yaml[] {
@@ -412,11 +315,6 @@ class BlockReader {
 
   /** The value behind `key:` or `-`, on the same line or below it. */
   private value(rest: string, parent: number, listAtParent: boolean): Yaml {
-    const properties = this.rough && rest.replace(/^[ \t]+/, "").match(PROPERTIES)?.[0];
-    if (this.rough && properties) {
-      const behind = rest.replace(/^[ \t]+/, "").slice(properties.length);
-      return this.rough.define(properties, () => this.value(behind, parent, listAtParent));
-    }
     if (!NOTHING_MORE.test(rest)) return this.scalar(rest.replace(/^[ \t]+/, ""), parent);
     this.at += 1;
     const below = this.next();
@@ -430,7 +328,7 @@ class BlockReader {
     if (this.depth > MAX_DEPTH) return giveUp();
     const value = DASH.test(line.text)
       ? this.list(line.indent)
-      : this.isEntry(line.text)
+      : splitEntry(line.text) !== null
         ? this.mapping(line.indent)
         : this.value(line.text, parent, false);
     this.depth -= 1;
@@ -440,11 +338,6 @@ class BlockReader {
   private scalar(text: string, parent: number): Yaml {
     if (/^[|>]/.test(text)) return this.blockText(text, parent);
     if (/^["'[{]/.test(text)) return this.closed(text);
-    const alias = this.rough && text.match(/^\*(\S+)[ \t]*(?:$|[ \t]#)/);
-    if (this.rough && alias) {
-      this.at += 1;
-      return this.rough.resolve(alias[1]);
-    }
     // Plain text goes on in deeper lines until a comment.
     const parts: string[] = [];
     let part: string | null = text;
@@ -462,7 +355,7 @@ class BlockReader {
         part = line.text.replace(/^[ \t]+/, "");
       }
     }
-    if (parts.length === 1) return plainValue(parts[0], this.rough);
+    if (parts.length === 1) return plainValue(parts[0]);
     if (NOT_PLAIN.test(text) || parts.some((one) => /:(?:[ \t]|$)/.test(one))) return giveUp();
     return parts.join(" ");
   }
@@ -477,11 +370,11 @@ class BlockReader {
     let value: Yaml;
     let rest: string;
     if (/^["']/.test(text)) {
-      const quoted = readQuoted(text, 0, more, this.rough);
+      const quoted = readQuoted(text, 0, more);
       value = quoted.value;
       rest = quoted.line.slice(quoted.at);
     } else {
-      ({ value, rest } = readFlow(text, more, this.rough));
+      ({ value, rest } = readFlow(text, more));
     }
     this.at += 1;
     return NOTHING_MORE.test(rest) ? value : giveUp();
@@ -539,22 +432,20 @@ function quoteAgentHandles(lines: string[]): string[] {
 
 /** Keys RealTimeX reads as one; it also turns `a-b` into `aB`. */
 const ALIASES: Record<string, string> = { "auto-pilot": "autoPilotEnabled" };
+const fieldName = (key: string) =>
+  ALIASES[key] ?? key.replace(/-([a-z])/g, (_match, char: string) => char.toUpperCase());
 
 function normalizeKeys(value: Yaml): Yaml {
   if (Array.isArray(value)) return value.map(normalizeKeys);
   if (value === null || typeof value !== "object") return value;
   const map: YamlMap = {};
   for (const [key, entry] of Object.entries(value)) {
-    set(
-      map,
-      ALIASES[key] ?? key.replace(/-([a-z])/g, (_match, char: string) => char.toUpperCase()),
-      normalizeKeys(entry),
-    );
+    set(map, fieldName(key), normalizeKeys(entry));
   }
   return map;
 }
 
-function readMap(lines: string[], fields: Set<string>, isRough: boolean): YamlMap {
+function readMap(lines: string[], fields: Set<string>): YamlMap {
   const text = quoteAgentHandles(lines).join("\n");
   // Control characters. RealTimeX takes them in the text around the block.
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]/.test(text)) giveUp();
@@ -568,7 +459,6 @@ function readMap(lines: string[], fields: Set<string>, isRough: boolean): YamlMa
         const indent = line.match(/^ */)?.[0].length ?? 0;
         return { indent, text: line.slice(indent) };
       }),
-    isRough ? new Rough() : null,
   );
   return onlyFields(normalizeKeys(reader.document()), fields);
 }
@@ -603,16 +493,10 @@ const TASK_FIELDS = new Set(
   ).split(" "),
 );
 
-/** What JavaScript makes of a value used as text: `[a]` is `a`, and every mapping looks the same. */
-function asText(value: Yaml): string {
-  if (Array.isArray(value)) return value.map((one) => (one === null ? "" : asText(one))).join(",");
-  return value !== null && typeof value === "object" ? "[object Object]" : String(value);
-}
-
 /** A setting as text; RealTimeX treats an empty one as not set. */
-function textOf(value: Yaml | undefined, isRough = false): string {
+function textOf(value: Yaml | undefined): string {
   if (value === undefined || value === null) return "";
-  return typeof value === "object" && !isRough ? giveUp() : asText(value).trim();
+  return typeof value === "object" ? giveUp() : String(value).trim();
 }
 
 function checkBooleans(map: YamlMap): void {
@@ -664,19 +548,18 @@ function readSettings(value: Yaml | undefined): boolean {
   return settings.enabled === true;
 }
 
-function readTask(value: Yaml, isRough: boolean): HeartbeatTaskReading & { key: string } {
+function readTask(value: Yaml): HeartbeatTaskReading {
   const task = onlyFields(value, TASK_FIELDS);
   checkBooleans(task);
-  const text = (setting: Yaml | undefined) => textOf(setting, isRough);
-  const name = text(task.name);
-  const interval = text(task.interval);
-  const cron = text(task.cron);
-  const executor = text(task.executor).toLowerCase() || "agent";
+  const name = textOf(task.name);
+  const interval = textOf(task.interval);
+  const cron = textOf(task.cron);
+  const executor = textOf(task.executor).toLowerCase() || "agent";
   if (!name || (interval && cron) || !["agent", "shell"].includes(executor)) giveUp();
   const disabled = interval.toLowerCase() === "disabled";
   if (interval && !disabled) checkDuration(interval);
-  if (cron && !isRough) checkCron(cron);
-  if (!text(executor === "shell" ? task.command : task.prompt)) giveUp();
+  if (cron) checkCron(cron);
+  if (!textOf(executor === "shell" ? task.command : task.prompt)) giveUp();
   if (task.owner !== undefined) {
     const { owner } = task;
     if (owner === null || typeof owner !== "object" || Array.isArray(owner)) return giveUp();
@@ -686,9 +569,9 @@ function readTask(value: Yaml, isRough: boolean): HeartbeatTaskReading & { key: 
   if (retention !== undefined && retention !== "ephemeral" && retention !== "durable") giveUp();
   return {
     name,
+    id: textOf(task.id),
     scheduled: Boolean(cron || (interval && !disabled)),
     source: JSON.stringify(task),
-    key: text(task.id) || name,
   };
 }
 
@@ -697,73 +580,206 @@ function blockEnd(lines: string[], start: number): number {
   return heading < 0 ? lines.length : heading;
 }
 
-function read(content: string, isRough: boolean): HeartbeatReading {
+/** The lines RealTimeX reads as one YAML text, null when there are none, and all others. */
+function splitFile(content: string): { block: string[] | null; rest: string[] } {
   if (Buffer.byteLength(content) > 1024 * 1024) giveUp();
-
-  let document: YamlMap | null = null;
-  let rest: string[];
-  if (content.trimStart().startsWith("---")) {
-    const trimmed = content.trimStart();
+  const trimmed = content.trimStart();
+  if (trimmed.startsWith("---")) {
     const lines = trimmed.split("\n");
     const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
     if (close < 0) giveUp();
-    document = readMap(lines.slice(1, close), ROOT_FIELDS, isRough);
     // What stands before the opening `---`, such as a byte-order mark, comes before
     // the first line below the closing one, and can hide a key there.
     const leading = content.slice(0, content.length - trimmed.length);
-    rest = (leading + lines.slice(close + 1).join("\n")).split("\n");
-  } else {
-    const lines = content.split("\n");
-    const start = lines.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
-    if (start < 0) return { enabled: false, settings: "", tasks: [] };
-    const end = blockEnd(lines, start);
-    document = readMap(lines.slice(start, end), ROOT_FIELDS, isRough);
-    rest = [...lines.slice(0, start), ...lines.slice(end)];
+    const rest = (leading + lines.slice(close + 1).join("\n")).split("\n");
+    return { block: lines.slice(1, close), rest };
   }
+  const lines = content.split("\n");
+  const start = lines.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
+  if (start < 0) return { block: null, rest: lines };
+  const end = blockEnd(lines, start);
+  return { block: lines.slice(start, end), rest: [...lines.slice(0, start), ...lines.slice(end)] };
+}
 
-  // A block without `tasks` leaves them to one in the text.
-  let list = document.tasks;
+/** The lines with the tasks when the block has no `tasks`; null when there are none. */
+function findListBelow(rest: string[]): string[] | null {
+  const starts = rest.flatMap((line, index) => (/^tasks\s*:/.test(line) ? [index] : []));
+  if (starts.length > 1) giveUp();
+  return starts.length === 0 ? null : rest.slice(starts[0], blockEnd(rest, starts[0]));
+}
+
+function read(content: string): HeartbeatReading {
+  const { block, rest } = splitFile(content);
+  const { tasks: listed, ...besides } = block ? readMap(block, ROOT_FIELDS) : {};
+  let list = listed;
   if (list === undefined) {
-    const starts = rest.flatMap((line, index) => (/^tasks\s*:/.test(line) ? [index] : []));
-    if (starts.length > 1) giveUp();
-    if (starts.length === 1) {
-      const [start] = starts;
-      const block = rest.slice(start, blockEnd(rest, start));
-      list = readMap(block, new Set(["tasks"]), isRough).tasks;
-    }
+    const below = findListBelow(rest);
+    if (below) list = readMap(below, new Set(["tasks"])).tasks;
   }
-  const enabled = readSettings(document.heartbeat);
-  const settings = JSON.stringify(document.heartbeat) ?? "";
-  if (list === undefined || list === null) return { enabled, settings, tasks: [] };
-  if (!Array.isArray(list)) return giveUp();
-  const tasks = list.map((task) => readTask(task, isRough));
-  if (new Set(tasks.map((task) => task.key)).size !== tasks.length) giveUp();
+  const enabled = readSettings(besides.heartbeat);
+  if (list !== undefined && list !== null && !Array.isArray(list)) return giveUp();
+  const tasks = (list ?? []).map(readTask);
+  if (new Set(tasks.map((task) => task.id || task.name)).size !== tasks.length) giveUp();
   return {
     enabled,
-    settings,
-    tasks: tasks.map(({ name, scheduled, source }) => ({ name, scheduled, source })),
+    isWhole: true,
+    settings: JSON.stringify(besides.heartbeat) ?? "",
+    besides: JSON.stringify(besides),
+    tasks,
   };
 }
 
-function readOrNull(content: string, isRough: boolean): HeartbeatReading | null {
+/** What RealTimeX reads in the file, or null when it rejects the file or this can't tell. */
+export function readHeartbeatDocument(content: string): HeartbeatReading | null {
   try {
-    return read(content, isRough);
+    return read(content);
   } catch (error) {
-    // Aliases of aliases can nest deeper than the stack allows.
+    // A long run of blank lines or deep nesting can take more than the stack allows.
     if (error instanceof Unreadable || error instanceof RangeError) return null;
     throw error;
   }
 }
 
-/** What RealTimeX reads in the file, or null when it rejects the file or this can't tell. */
-export function readHeartbeatDocument(content: string): HeartbeatReading | null {
-  return readOrNull(content, false);
+/** What JavaScript makes of a value used as text: `[a]` is `a`, and every mapping looks the same. */
+function asText(value: YamlValue): string {
+  // Aliases inside lists can stand for far more than the file holds.
+  let budget = 256 * 1024;
+  const spend = (text: string) => {
+    budget -= text.length + 1;
+    if (budget < 0) throw new YamlUnknown();
+    return text;
+  };
+  const visit = (one: YamlValue): string => {
+    if (Array.isArray(one)) return spend(one.map((entry) => (entry === null ? spend("") : visit(entry))).join(","));
+    return spend(one !== null && typeof one === "object" ? "[object Object]" : String(one));
+  };
+  return visit(value);
+}
+
+function outlineTask(task: YamlValue): HeartbeatTaskOutline & { isWhole: boolean } {
+  const text = (key: string) => {
+    const value = isYamlMap(task) && Object.hasOwn(task, key) ? task[key] : null;
+    return value ? asText(value).trim() : "";
+  };
+  const isShell = text("executor").toLowerCase() === "shell";
+  return {
+    name: text("name"),
+    id: text("id"),
+    source: describeYaml(task),
+    isWhole: Boolean((text("name") || text("id")) && text(isShell ? "command" : "prompt")),
+  };
 }
 
 /**
- * The same with anchors, tags, merged keys, dates and rare escapes, to compare a file before
- * and after an edit. Never say on its word that something runs.
+ * Whether a line has one of the forms that are rare in this file and easy to misjudge: an
+ * anchor, alias, tag, `?`, `<<`, a key in quotes, a backslash in quotes, or a quote or bracket
+ * that doesn't close on its line, or a text that keeps its blank lines (`|+`). Lines of a text
+ * below `|` or `>` don't count.
  */
-export function readHeartbeatRoughly(content: string): HeartbeatReading | null {
-  return readOrNull(content, true);
+function hasRareLine(lines: string[]): boolean {
+  let textIndent = -1;
+  return lines.some((line) => {
+    const start = line.match(/^\s*(?:-\s+)*/)?.[0].length ?? 0;
+    if (line.trim() === "" || (textIndent >= 0 && line.search(/\S/) > textIndent)) return false;
+    const opened = line.match(/(?:^|[:\s])[|>]([-+\d]*)\s*(?:#.*)?$/);
+    // A text that keeps its blank lines can lose one of them to an edit.
+    if (opened?.[1].includes("+")) return true;
+    textIndent = opened ? start : -1;
+    const text = line.slice(start).trimEnd();
+    if (/^(?:\?(?:\s|$)|<<|(?:"[^"]*"|'[^']*')\s*:)/.test(text)) return true;
+    const value = text.replace(/^[^\s"'#:[{][^"'#:[{]*:(?:\s+|$)/, "");
+    if (/^[&*!]\S/.test(value)) return true;
+    const isClosed = /^(?:"[^"\\]*"|'(?:[^']|'')*')/.test(value) || !/^["']/.test(value);
+    if (!/^[[{]/.test(value)) return !isClosed;
+    return /[\\&*!?]|<</.test(value) || value.split(/[[{]/).length !== value.split(/[\]}]/).length;
+  });
+}
+
+/** Whether RealTimeX certainly rejects this for its fields, however readable the YAML is. */
+function breaksRule(root: AnyYamlMap, tasks: YamlValue[], outlines: HeartbeatTaskOutline[]): boolean {
+  const isKnown = (value: YamlValue, fields: Set<string>) =>
+    isYamlMap(value) && Object.keys(value).every((key) => fields.has(fieldName(key)));
+  const keys = outlines.map((task) => task.id || task.name);
+  return (
+    !isKnown(root, ROOT_FIELDS) ||
+    !(root.heartbeat === undefined || root.heartbeat === null || isKnown(root.heartbeat, HEARTBEAT_FIELDS)) ||
+    !tasks.every((task) => isKnown(task, TASK_FIELDS)) ||
+    new Set(keys).size !== keys.length
+  );
+}
+
+/**
+ * Whether a text in quotes goes on below its line. In a file with a wrong field the quote may
+ * have been left open by mistake, and then it holds tasks that nobody meant to hide in it.
+ */
+function hasOpenQuote(lines: string[]): boolean {
+  return lines.some((line) => {
+    const value = line.trim().replace(/^(?:-\s+)*(?:[^\s"'#:[{][^"'#:[{]*:\s+)?/, "");
+    return /^["']/.test(value) && !/^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/.test(value);
+  });
+}
+
+function outlineMap(lines: string[]): AnyYamlMap {
+  // Where the file has a mistake, it must be plain which list the scout goes into.
+  const keys = lines.filter((line) => /^tasks\s*:/.test(line));
+  const isPlain = keys.length < 2 && !/^tasks\s+:/.test(keys[0] ?? "");
+  const value = readYaml(quoteAgentHandles(lines).join("\n"), isPlain);
+  // RealTimeX rejects an empty block too, but there is nothing in it that an edit could change.
+  if (value === null || value instanceof Date) return {};
+  return isYamlMap(value) ? value : giveUp();
+}
+
+/**
+ * The same for a file with anything in it that `readHeartbeatDocument` gives up on, to compare
+ * the file before and after an edit. RealTimeX may still reject what this reads, for example for
+ * an unknown field. Never say on its word that something runs.
+ *
+ * `rejected`: RealTimeX can't read the file either, so nothing in it runs.
+ * `unknown`: this can't tell, or the file has a mistake and also a rare form or a second list.
+ * Whoever edits such a file may stop a task without noticing, or break it for the time when the
+ * mistake is corrected.
+ */
+export function outlineHeartbeat(content: string): HeartbeatOutline | "rejected" | "unknown" {
+  const read: string[][] = [];
+  try {
+    const { block, rest } = splitFile(content);
+    if (block) read.push(block);
+    // Below broken front matter the list may stand in the text.
+    if (block && content.trimStart().startsWith("---")) {
+      const start = rest.findIndex((line) => /^tasks\s*:/.test(line));
+      if (start >= 0) read.push(rest.slice(start, blockEnd(rest, start)));
+    }
+    const { tasks: listed, ...besides } = block ? outlineMap(block) : {};
+    let list = listed;
+    let below: string[] | null = null;
+    if (list === undefined) {
+      if (rest.filter((line) => /^tasks\s*:/.test(line)).length > 1) return "unknown";
+      below = findListBelow(rest);
+    }
+    const others = [besides];
+    if (below) {
+      const { tasks, ...more } = outlineMap(below);
+      list = tasks;
+      if (Object.keys(more).length > 0) others.push(more);
+    }
+    // A key RealTimeX doesn't know, such as `Heartbeat`, may be meant as the setting.
+    const { "main-task": _main, mainTask: _alias, ...settings } = besides;
+    const tasks = list === undefined || list === null ? [] : Array.isArray(list) ? list : [list];
+    const outlines = tasks.map(outlineTask);
+    const isWhole = outlines.every((task) => task.isWhole);
+    const hasMistake = !isWhole || breaksRule(Object.assign({}, ...others), tasks, outlines);
+    if (hasMistake && read.some(hasOpenQuote)) return "unknown";
+    return {
+      isWhole,
+      settings: Object.keys(settings).length > 0 ? describeYaml(settings) : "",
+      besides: describeYaml(others),
+      tasks: outlines,
+    };
+  } catch (error) {
+    if (error instanceof YamlUnknown || error instanceof RangeError) return "unknown";
+    if (error instanceof YamlRejected || error instanceof Unreadable) {
+      return read.some(hasRareLine) ? "unknown" : "rejected";
+    }
+    throw error;
+  }
 }

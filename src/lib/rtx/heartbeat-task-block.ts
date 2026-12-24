@@ -1,8 +1,9 @@
 import {
   HEADING_PATTERN,
   LOOSE_START_PATTERN,
+  outlineHeartbeat,
   readHeartbeatDocument,
-  readHeartbeatRoughly,
+  type HeartbeatOutline,
   type HeartbeatReading,
 } from "@/lib/rtx/heartbeat-document";
 
@@ -28,6 +29,8 @@ const TASKS_HEADER = "tasks:";
  * normalized into a real list or Deploy reports success while scheduling nothing.
  */
 const TASKS_KEY_PATTERN = /^tasks\s*:\s*(.*)$/;
+/** RealTimeX finds a key in quotes only in front matter, or in a block that has begun above it. */
+const QUOTED_TASKS_KEY = /^(?:"tasks"|'tasks')\s*:\s*(?:#.*)?$/;
 
 /** Strip a trailing YAML comment so `tasks: [] # none` reads as an empty list. */
 function stripInlineComment(value: string): string {
@@ -439,7 +442,9 @@ function locateTaskSection(
   texts: string[],
   longValues: Map<number, LongValue> = new Map(),
 ): HeartbeatTaskSection {
-  const header = texts.findIndex((line) => {
+  const close = frontMatterClose(texts) ?? -1;
+  const header = texts.findIndex((line, index) => {
+    if (index < close && QUOTED_TASKS_KEY.test(line)) return true;
     const match = line.match(TASKS_KEY_PATTERN);
     return match ? isExpandableTasksValue(match[1]) : false;
   });
@@ -449,7 +454,6 @@ function locateTaskSection(
     return { header, items, indent: "", barrier: last, end: last, inFrontMatter: false };
   }
 
-  const close = frontMatterClose(texts) ?? -1;
   const inFrontMatter = header < close;
   const heading = texts.findIndex((line, index) => index > header && HEADING_PATTERN.test(line));
   const barrier = inFrontMatter || heading < 0 ? last : heading;
@@ -549,82 +553,50 @@ function taskItemName(item: string[]): string | null {
   return null;
 }
 
-/**
- * An `id` or `name` key, also in quotes, with an escape, or behind `?`, an anchor or a tag.
- * An entry of the scout can have its name in a form that `taskItemName` doesn't read.
- */
-const ID_KEY = /^\s*(?:[?&!]\S*\s+)*(?:["']?(?:id|name)["']?|"[^"\\]*\\[^"]*")\s*(?::\s*|$)/;
-/** The same in braces, with its value, or a merged key. */
-const ID_IN_BRACES = /[{,\s](?:["']?(?:id|name)["']?|"[^"\\]*\\[^"]*"|(<<))\s*:\s*([^,}]*)/g;
-
-/**
- * Whether a task other than the scout may have its name as id, because RealTimeX rejects a
- * file with both, or may be an entry of the scout in a form not read here. Only for a file that
- * even the rough reading gives up on, where there are just lines to look at.
- */
-function mayBeTaken(content: string, name: string): boolean {
+/** Whether the name stands anywhere but in the task's own entries, also in a text or a comment. */
+function isNamedElsewhere(content: string, name: string): boolean {
   const texts = splitKeepingEols(splitMark(content).text).map(lineText);
-  const { items: all, barrier, end } = locateTaskSection(texts);
-  const items = all.filter(({ start }) => start < barrier);
-  const ends = items.map((_item, at) => Math.min(items[at + 1]?.start ?? end, end));
-  const lines = items.map(({ start }, at) => texts.slice(start, ends[at]));
-  const isScout = lines.map((item) => taskItemName(item) === name);
-  const isInScout = (index: number) =>
-    items.some(({ start }, at) => isScout[at] && start <= index && index < ends[at]);
-  // An alias, a merged key or an escape can stand for a name that is written elsewhere.
-  const isElsewhere = texts.some(
-    (line, index) => (line.includes(name) || line.includes("\\")) && !isInScout(index),
+  const own = locateTaskSection(texts).items.filter(
+    ({ start, end }) => taskItemName(texts.slice(start, end)) === name,
   );
-  if (!isElsewhere) return false;
-  const isName = (value: string) => {
-    const scalar = value.replace(/^\s*(?:[&!]\S*\s+)*/, "");
-    const text = readScalar(/^["']/.test(scalar) ? scalar : scalar.split(/\s#/)[0]);
-    const words = text.split(/[^\w-]+/).filter((word) => /\w/.test(word));
-    return (words.length === 1 && words[0] === name) || /^\*|\\/.test(text);
-  };
-  return lines.some((item, at) => {
-    if (isScout[at]) return false;
-    const first = item[0]
-      .replace(/^(\s*)-/, "$1 ")
-      .replace(/^\s*(?:[&!]\S*(?:\s+|$))+(?=\{|$)/, "");
-    if (/^\s*\{/.test(first)) {
-      const flow = [first, ...item.slice(1)].join("\n");
-      return [...flow.matchAll(ID_IN_BRACES)].some(([, merged, value]) => merged || isName(value));
-    }
-    const own = [first, ...item.slice(1)].filter((line) => !isBlankOrComment(line));
-    const indent = indentOf(own[0] ?? "");
-    return own.some((line, index) => {
-      if (indentOf(line) !== indent) return false;
-      if (/^\s*<<\s*:/.test(line)) return true;
-      const key = line.match(ID_KEY)?.[0];
-      if (key === undefined) return false;
-      const value = line.slice(key.length).replace(/^#.*/, "");
-      // It can also stand on the line below, alone or behind `|`, `>`, an anchor or a `:`,
-      // or in quotes or a bracket that opens here.
-      const isBelow = value === "" || /^(?:[|>&!]|["'[]\s*$)/.test(value);
-      return isName(value) || (isBelow && isName((own[index + 1] ?? "").replace(/^\s*:/, "")));
-    });
-  });
+  const isOwn = (index: number) => own.some(({ start, tail }) => start <= index && index < tail);
+  return texts.some((line, index) => line.includes(name) && !isOwn(index));
+}
+
+/** Two readings of one kind are comparable; those of two kinds are not. */
+type HeartbeatReader = (content: string) => HeartbeatOutline | "rejected" | "unknown";
+
+/** The reader for an edit of this file: the strict one, or the one that knows every form. */
+function readerFor(content: string): HeartbeatReader {
+  return readHeartbeatDocument(content)
+    ? (text) => readHeartbeatDocument(text) ?? "unknown"
+    : outlineHeartbeat;
 }
 
 /**
  * Whether RealTimeX reads the task in `after` as it was written, and every other
- * one as in `before`, in the same order.
+ * one as in `before`, in the same order, none of them with the task's name as its id.
  */
 function isSafeEdit(
-  before: HeartbeatReading | null,
-  after: HeartbeatReading | null,
+  before: HeartbeatOutline | "rejected",
+  after: HeartbeatOutline | "rejected" | "unknown",
   task: HeartbeatShellTask,
+  read: HeartbeatReader,
 ): boolean {
+  if (after === "unknown") return false;
+  // RealTimeX runs nothing in a file with a mistake, so there is nothing to compare.
+  if (after === "rejected") return before === "rejected";
+  const alone = read(`${TASKS_HEADER}\n${serializeTask(task)}\n`);
+  const written = typeof alone === "string" ? undefined : alone.tasks[0];
+  const isOwn = (one: { name: string }) => one.name === task.name;
+  const own = after.tasks.filter(isOwn);
   // Lines that stood below the list can become part of the task.
-  const [written] = readHeartbeatDocument(`${TASKS_HEADER}\n${serializeTask(task)}\n`)?.tasks ?? [];
-  const own = after?.tasks.filter((one) => one.name === task.name) ?? [];
-  if (own.some((one) => one.source !== written?.source)) return false;
-  // A file with a mistake, or a form that neither reading knows, gives nothing to compare.
-  if (!before) return true;
-  const others = (reading: HeartbeatReading) =>
-    JSON.stringify(reading.tasks.flatMap((one) => (one.name === task.name ? [] : [one.source])));
-  return after !== null && others(after) === others(before);
+  if (own.length > 1 || own.some((one) => one.source !== written?.source)) return false;
+  if (after.tasks.some((one) => !isOwn(one) && one.id === task.name)) return false;
+  if (before === "rejected") return true;
+  const others = ({ tasks }: HeartbeatOutline) =>
+    JSON.stringify(tasks.flatMap((one) => (isOwn(one) ? [] : [one.source])));
+  return others(after) === others(before);
 }
 
 /**
@@ -650,9 +622,10 @@ function placeBesideIndentedList(content: string, name: string): "inside" | "bel
   const block = findIndentedList(texts);
   if (!block) return null;
   const { items } = locateTaskSection(texts);
-  // The name can be written in many ways. Where the file can't be read, any mention counts.
-  const reading = readHeartbeatDocument(content);
-  const isInside = reading
+  // The name can be written in many ways. In a file with a mistake any mention counts.
+  const reading = outlineHeartbeat(content);
+  if (reading === "unknown") return "inside";
+  const isInside = reading !== "rejected"
     ? reading.tasks.some((one) => one.name === name)
     : texts.slice(block.start, block.end).some((line, at) => {
         const index = block.start + at;
@@ -667,6 +640,13 @@ function placeBesideIndentedList(content: string, name: string): "inside" | "bel
 function refusal(name: string): Error {
   return new Error(
     `Signals did not change HEARTBEAT.md, because with the task "${name}" in it RealTimeX would reject the file or read a task in it differently. Check that no other task uses "${name}" as its id, and that all tasks stand under one \`tasks:\` key at the start of a line, each as its own \`- name:\` item. Then try again.`,
+  );
+}
+
+/** For a file with a mistake, or a form Signals doesn't know, in which it can't compare the tasks. */
+function unreadableRefusal(): Error {
+  return new Error(
+    "Signals did not change HEARTBEAT.md, because it can't read the file for certain and could change another task without noticing. If RealTimeX shows an error for the file, correct that first. Often a quote or bracket isn't closed, or a text begins with `*` or `!`; put such a text in quotes. Then try again.",
   );
 }
 
@@ -688,38 +668,66 @@ export function upsertHeartbeatShellTask(
   }
 
   // The one that RealTimeX runs can't be changed there, so don't say that it was.
-  if (placeBesideIndentedList(content, task.name) === "inside") throw refusal(task.name);
+  if (placeBesideIndentedList(content, task.name) === "inside") {
+    throw typeof outlineHeartbeat(content) === "string" ? unreadableRefusal() : refusal(task.name);
+  }
 
-  const reading = readHeartbeatDocument(content);
-  // RealTimeX may accept what Signals can't read for sure, so the edit is compared there too.
-  const read = reading ? readHeartbeatDocument : readHeartbeatRoughly;
-  const before = reading ?? read(content);
+  const read = readerFor(content);
+  const before = read(content);
+  if (before === "unknown") throw unreadableRefusal();
+  // The id of another task is easy to miss in a file with a mistake.
+  if (before === "rejected" && isNamedElsewhere(content, task.name)) throw unreadableRefusal();
   // The scout goes last, because RealTimeX takes the first task for its default one.
   // Only when that would change another task it goes on top, where it can split none.
-  const places: Place[] = reading
-    ? ["last", "close", "closer", "first"]
-    : before
-      ? ["below", "last", "close", "closer", "first"]
-      : ["below", "last", "first"];
+  // A task that a comment line cuts before it says what to do has to stay the first one.
+  const isBroken = before === "rejected";
+  const isCut = isBroken ? !isLastTaskWhole(text) : !before.isWhole;
+  const texts = splitKeepingEols(text).map(lineText);
+  // Where RealTimeX doesn't look, the task may only stand when Signals reads the file for certain
+  // and RealTimeX finds no task at all, which the user is then told, or when an old entry below
+  // an indented block is replaced.
+  const isEmpty = !isBroken && read !== outlineHeartbeat && before.tasks.length === 0;
+  const mayBeUnseen = isEmpty || findIndentedList(texts) !== null;
+  let unseen: string | null = null;
+  const places: Place[] = [
+    ...(isCut ? (["below"] as const) : []),
+    "last",
+    "close",
+    "closer",
+    "first",
+  ];
   for (const place of places) {
-    const next = writeTask(text, task, place);
+    const next = writeTask(text, task, place, isBroken);
     if (next === null) continue;
     const after = read(mark + next);
-    if (!isSafeEdit(before, after, task)) continue;
+    if (!isSafeEdit(before, after, task, read)) continue;
     // A `tasks:` line in a long text of the setting is not the list.
-    if (before && after?.settings !== before.settings) continue;
-    if (before || after || !mayBeTaken(next, task.name)) return mark + next;
+    if (typeof before !== "string" && typeof after !== "string" && after.besides !== before.besides) continue;
+    const isSeen = typeof after === "string" || after.tasks.some((one) => one.name === task.name);
+    if (isSeen || isCut) return mark + next;
+    unseen ??= mark + next;
   }
-  throw refusal(task.name);
+  if (unseen !== null && mayBeUnseen) return unseen;
+  throw isBroken ? unreadableRefusal() : refusal(task.name);
 }
 
 /**
- * Write the paused task for a removal. Beside an indented block it can't be added; when
- * no task in the file has its name, there is nothing to pause and the file stays as it is.
+ * Write the paused task for a removal. Where it can't be added, for example beside an indented
+ * block, and RealTimeX reads no task of its name, there is nothing to pause and the file stays
+ * as it is.
  */
 export function retireHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
   if (placeBesideIndentedList(content, task.name) === "none") return content;
-  return upsertHeartbeatShellTask(content, task);
+  try {
+    return upsertHeartbeatShellTask(content, task);
+  } catch (error) {
+    const reading = outlineHeartbeat(content);
+    const isGone =
+      typeof reading !== "string" &&
+      !reading.tasks.some((one) => one.name === task.name || one.id === task.name);
+    if (isGone) return content;
+    throw error;
+  }
 }
 
 /**
@@ -752,6 +760,20 @@ function endOfCutItem(texts: string[], last: HeartbeatTaskItem, section: Heartbe
 }
 
 /**
+ * Whether words that belong to the task above slipped to the start of a line: `goesOn` when
+ * more of that task follows them, `maybe` when they stand right below it. After a blank line
+ * they are a paragraph of their own.
+ */
+function findSlip(texts: string[], at: number): "goesOn" | "maybe" | null {
+  const isText = (line: string) => line.trim() !== "";
+  const index = texts.findIndex((line, one) => one >= at && isText(line));
+  if (index < 0 || /^(?:\s|#|-(?:\s|$)|---|[\w-]+\s*:)/.test(texts[index])) return null;
+  const next = texts.slice(index + 1).find(isText) ?? "";
+  if (/^\s/.test(next) && !isDash(next)) return "goesOn";
+  return index === at ? "maybe" : null;
+}
+
+/**
  * Where a new task goes: `last` with a blank line above it. A text that keeps its
  * blank lines (`|+`) at the end of the list would get that one too, so `close` goes
  * below the blank lines that are there, and `closer` above the last of them. `below`
@@ -759,8 +781,29 @@ function endOfCutItem(texts: string[], last: HeartbeatTaskItem, section: Heartbe
  */
 type Place = "below" | "last" | "close" | "closer" | "first";
 
-/** The file with the task in it, or null when it would run into other text there. */
-function writeTask(content: string, task: HeartbeatShellTask, place: Place): string | null {
+/** Whether the last task RealTimeX can see says what to do above a comment line that cuts it. */
+function isLastTaskWhole(content: string): boolean {
+  const texts = splitKeepingEols(content).map(lineText);
+  const { items, barrier, inFrontMatter } = locateTaskSection(texts);
+  const last = items.filter((item) => item.start < barrier).at(-1);
+  if (!last) return true;
+  // RealTimeX goes on below the comment line in front matter, and when it is no heading.
+  if (inFrontMatter || last.tail < barrier) return false;
+  return texts
+    .slice(last.start, Math.min(last.tail, barrier))
+    .some((line) => /^\s*(?:-\s+)?(?:prompt|command)\s*:/.test(line));
+}
+
+/**
+ * The file with the task in it, or null when it would run into other text there. In a file
+ * with a mistake (`isBroken`) the task also has to stand right once the mistake is corrected.
+ */
+function writeTask(
+  content: string,
+  task: HeartbeatShellTask,
+  place: Place,
+  isBroken: boolean,
+): string | null {
   const eol = detectEol(content);
   const lines = splitKeepingEols(content);
   const texts = lines.map(lineText);
@@ -799,6 +842,11 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
   const own = items.filter(
     (item) => !item.doubtful && taskItemName(texts.slice(item.start, item.end)) === task.name,
   );
+  // Lines below a comment inside the old entry would be left behind. In a file that can be read
+  // the comparison notices that.
+  const isRest = ({ end: from, tail }: HeartbeatTaskItem) =>
+    texts.slice(from, tail).some((line) => !isBlankOrComment(line));
+  if (isBroken && own.some(isRest)) return null;
   const last = items.filter((item) => item.start < barrier).at(-1);
   const cutEnd =
     place === "below" && last ? endOfCutItem(texts, last, section) : null;
@@ -820,6 +868,7 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
 
   if (kept) {
     const { start, end } = kept;
+    if (isBroken && findSlip(texts, end) === "goesOn") return null;
     if (texts.slice(start, end).join("\n") !== serialized.join("\n")) {
       const lastEol = lines[end - 1].slice(texts[end - 1].length);
       lines.splice(
@@ -847,6 +896,7 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
     const follows = texts.slice(at, end).find((line) => !isBlankOrComment(line)) ?? "";
     if (indentOf(follows) >= Math.max(indent.length, 1) && !isDash(follows)) return null;
     if (place !== "first" && isDash(follows) && indentOf(follows) > indent.length) return null;
+    if (place !== "first" && isBroken && findSlip(texts, at)) return null;
     if (!lines[at - 1].endsWith("\n")) lines[at - 1] += eol;
     const next = texts[at];
     const separate = next !== undefined && next.trim() !== "" && next.trim() !== "---";
@@ -1080,8 +1130,11 @@ export function deployHeartbeatShellTask(
   const now = describeSwitch(place, reading, content, task.name);
   if (place.state !== "missing" && now !== "missing") return unchanged(now);
   // New front matter would hide a mapping in the block, so nothing in it may be unknown.
-  const known = reading ?? readHeartbeatRoughly(content);
-  if (known ? known.settings : asFrontMatter) return unchanged(now === "missing" ? "unreadable" : now);
+  const read = readerFor(content);
+  const known = read(content);
+  if (known === "unknown" || (known === "rejected" ? asFrontMatter : known.settings)) {
+    return unchanged(now === "missing" ? "unreadable" : now);
+  }
 
   const eol = detectEol(original);
   const mapping = [
@@ -1102,7 +1155,7 @@ export function deployHeartbeatShellTask(
     after = readHeartbeatDocument(switched);
   }
   if (after && !isScheduled(after, task.name)) return unchanged(reading ? "no_task" : "unreadable");
-  if (!after?.enabled || !isSafeEdit(known, after, task)) {
+  if (!after?.enabled || !isSafeEdit(known, read(switched), task, read)) {
     return unchanged("unreadable");
   }
   return {

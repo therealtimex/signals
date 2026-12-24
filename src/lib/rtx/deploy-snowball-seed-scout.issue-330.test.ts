@@ -607,19 +607,16 @@ describe("the follow-up on whole files (#330)", () => {
     const nameLast = `- executor: shell\n  ${open}\n  name: snowball-seed-scout\n`;
     const list = `- name: b\n  agent: claude\n  ${closes}\n  interval: 1h\n`;
     for (const item of [scoutItem, nameLast]) {
-      for (const [text, state, also] of [
-        [`tasks:\n${item}${list}`, "switched_on", ["b"]],
-        [`---\ntasks:\n${item}${list}---\n`, "switched_on", ["b"]],
-        [`tasks:\n${list}${item}`, "switched_on", ["b"]],
-        [`tasks:\n${item}${ON}${list}`, undefined, undefined],
-      ] as const) {
+      // What stands behind the open quote can't be told, so nothing is written.
+      for (const text of [
+        `tasks:\n${item}${list}`,
+        `---\ntasks:\n${item}${list}---\n`,
+        `tasks:\n${list}${item}`,
+        `tasks:\n${item}${ON}${list}`,
+      ]) {
         const ws = await workspace(text);
-        const result = await ws.deploy();
-        const next = await ws.read();
-        expect(next).toContain(list);
-        expect(count(next, "snowball-seed-scout\n")).toBe(1);
-        if (state) expect(result).toMatchObject({ heartbeat: { state, alsoSwitchedOn: also } });
-        else expect(next).toContain(ON);
+        await ws.deploy(true, false);
+        expect(await ws.read()).toBe(text);
       }
     }
   });
@@ -707,12 +704,10 @@ describe("the follow-up on whole files (#330)", () => {
     expect(await ws.read()).toContain(list);
   });
 
-  it("does not take quotes in a text, or ones that never close, for a longer task", async () => {
+  it("does not take quotes in a text for a longer task", async () => {
     for (const [lines, below] of [
       ['prompt: |\n    "Dear team', 'prompt: 5"'],
       ['prompt: one\n    "two', 'prompt: 5"'],
-      ['prompt: "one', "prompt: p"],
-      ['prompt: "one', 'prompt: "p"'],
     ]) {
       const list = `- name: a\n  agent: claude\n  ${lines}\n`;
       const old = "- name: snowball-seed-scout\n  executor: shell\n  command: old\n  interval: 1h\n";
@@ -848,10 +843,12 @@ describe("the follow-up on whole files (#330)", () => {
     );
   });
 
-  it("gives up on a file that is nested too deeply", () => {
-    for (const deep of ["[".repeat(20_000), "- ".repeat(20_000), "{a: ".repeat(20_000)]) {
+  it("does not fail for a file that is nested too deeply", () => {
+    // A dash behind a key is a plain mistake, so nothing below it is read.
+    expect(deployHeartbeatShellTask(task(`  prompt: p\n  skills: ${"- ".repeat(20_000)}\n`), scout, "UTC").state).toBe("unreadable");
+    for (const deep of ["[".repeat(20_000), "{a: ".repeat(20_000)]) {
       const text = task(`  prompt: p\n  skills: ${deep}\n`);
-      expect(deployHeartbeatShellTask(text, scout, "UTC").state).toBe("unreadable");
+      expect(() => deployHeartbeatShellTask(text, scout, "UTC")).toThrow("did not change HEARTBEAT.md");
     }
   });
 });
@@ -887,7 +884,9 @@ describe("a file that Signals can't read stays whole (#330)", () => {
         if (!result.success) {
           expect(result).toMatchObject({
             errorCode: "unsupported_heartbeat",
-            error: expect.stringContaining(`no other task uses "${NAME}" as its id`),
+            error: expect.stringMatching(
+              new RegExp(`no other task uses "${NAME}" as its id|^Signals did not change HEARTBEAT.md, because it can't read`),
+            ),
           });
           expect(after).toBe(before);
           // Nor is anything else written.
@@ -900,6 +899,12 @@ describe("a file that Signals can't read stays whole (#330)", () => {
   }
   const refused = async (text: string) =>
     expect(new Set(Object.values(await changes(text)))).toEqual(new Set([null]));
+  /** The scout can't be added, and as it isn't there, a removal has nothing to do. */
+  const notAdded = async (text: string) => {
+    for (const [change, next] of Object.entries(await changes(text))) {
+      expect(next, change).toBe(change.startsWith("remove") ? text : null);
+    }
+  };
   const written = async (text: string, kept: string) => {
     for (const [change, next] of Object.entries(await changes(text))) {
       expect(next, change).toContain(kept);
@@ -961,11 +966,11 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     ["none, but the line in a text", `custom: |\n    id: ${NAME}`.replace("custom", "model")],
   ])("adds the scout beside a task with an id that is not its name: %s", async (_name, id) => {
     const first = `- name: a\n  prompt: Run ${NAME} by hand\n  cwd: &o x2\n`;
-    for (const prompt of PROMPTS) {
-      const list = `tasks:\n${first}${task(id, prompt)}`;
-      await written(`heartbeat:\n  enabled: true\n${list}`, list);
-      await written(`---\n${list}---\n`, list);
-    }
+    const list = `tasks:\n${first}${task(id, "prompt: &p do")}`;
+    await written(`heartbeat:\n  enabled: true\n${list}`, list);
+    await written(`---\n${list}---\n`, list);
+    // Beside a mistake the name may be an id that is not recognized.
+    await refused(`tasks:\n${first}${task(id, "prompt: Check this: the inbox")}`);
   });
 
   it("looks an alias up where the file has no mistake", async () => {
@@ -978,27 +983,47 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     await written(list, list);
   });
 
-  it("takes no alias for the name when that stands nowhere else", async () => {
-    for (const id of ["id: *o", "<<: *o"]) {
-      const list = `tasks:\n${task(id, "prompt: Check this: the inbox")}`;
-      await written(list, list);
+  it("adds no scout below a list that hides it from RealTimeX", async () => {
+    await notAdded("main-task: x\n&t tasks:\n- name: b\n  prompt: p\n\n## Notes\n\nText.\n");
+    await notAdded("---\n? tasks\n:\n- name: b\n  prompt: p\n---\n\n## Notes\n");
+  });
+
+  it.each(['"tasks":', "'tasks' : # mine"])("adds the scout to a front matter list under %s", async (key) => {
+    const list = `${key}\n- name: b\n  prompt: &p do\n  interval: 1h\n`;
+    await written(`---\n${list}---\n\n# H\n`, list);
+  });
+
+  it.each([
+    ["an escape", 'prompt: "caf\\xe9"'],
+    ["an anchor", "prompt: &p do"],
+    ["a tag", "prompt: !!str do"],
+    ["a date", "prompt: do\n  model: 2026-12-23"],
+  ])("puts the scout where RealTimeX reads it when a comment cuts a task with %s", async (_name, lines) => {
+    const item = `- name: a\n  ${lines}\n  interval: 1h\n`;
+    const list = `${item}# x\n  cwd: /x\n`;
+    for (const next of Object.values(await changes(`tasks:\n${list}`))) {
+      expect(next).toContain(list);
+      expect(next?.indexOf(`- name: ${NAME}\n`)).toBeLessThan(next?.indexOf("# x") ?? 0);
     }
   });
 
-  it("adds no switch that would stop the tasks of another list", async () => {
-    const text = "main-task: x\n&t tasks:\n- name: b\n  prompt: p\n\n## Notes\n\nText.\n";
-    const ws = await workspace(text);
-    expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "unreadable" } });
-    expect((await ws.read()).startsWith(text)).toBe(true);
+  it("does not say that it removed a scout that still runs in an indented block", async () => {
+    const block = (name: string) => `  tasks:\n    - name: ${name}\n      executor: shell\n      command: x\n      interval: 1h\n`;
+    for (const name of ['"snowball\\x2dseed-scout"', `&s ${NAME}`, `!!str ${NAME}`]) await refused(block(name));
+    await notAdded(block('"caf\\xe9"'));
+  });
+
+  it("gives up on an id of nested aliases that would take all memory", async () => {
+    let values = "    a0: &a0 [x, x]\n";
+    for (let at = 1; at < 27; at += 1) values += `    a${at}: &a${at} [*a${at - 1}, *a${at - 1}]\n`;
+    await refused(`tasks:\n- name: b\n  prompt: p\n  runtime-options:\n${values}  id: *a26\n`);
   });
 
   it("adds the scout above a comment when only a task below it has the id", async () => {
-    for (const prompt of PROMPTS) {
-      const below = `# later\n${task(`id: ${NAME}`, "prompt: p")}`;
-      const list = `tasks:\n${task("", prompt)}`;
-      await written(`${list}${below}`, below);
-      await written(`${list}${below}`, list);
-    }
+    const below = `# later\n${task(`id: ${NAME}`, "prompt: p")}`;
+    const list = `tasks:\n${task("", "prompt: &p do")}`;
+    await written(`${list}${below}`, below);
+    await written(`${list}${below}`, list);
   });
 
   it("does not drop an anchor in the scout's old entry that another task uses", async () => {
@@ -1009,12 +1034,12 @@ describe("a file that Signals can't read stays whole (#330)", () => {
   });
 
   it.each(['"tasks":', "? tasks\n:", "&t tasks:"])("adds no second list beside one under %s", async (key) => {
-    await refused(`heartbeat:\n  enabled: true\n${key}\n- name: b\n  prompt: &p do\n`);
+    await notAdded(`heartbeat:\n  enabled: true\n${key}\n- name: b\n  prompt: &p do\n`);
   });
 
   it("does not write into a text of the heartbeat setting", async () => {
     for (const prompt of ["p", "&p do"]) {
-      await refused(
+      await notAdded(
         `heartbeat:\n  enabled: true\n  custom-instructions: "Look at\ntasks:\nfirst"\ntasks:\n- name: b\n  prompt: ${prompt}\n`,
       );
     }
@@ -1025,8 +1050,8 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     await written(`tasks:\n${list}`, `${list}- name: ${NAME}\n`);
   });
 
-  describe("when even the rough reading gives up on a file that RealTimeX accepts", () => {
-    /** It makes RealTimeX read a list of one mapping, and both readings give up. */
+  describe("when the file has a second rare form", () => {
+    /** RealTimeX reads a list of one mapping there. */
     const last = "- name: y\n  prompt: q\n  skills: [ name: a ]\n";
 
     it.each([
@@ -1076,6 +1101,163 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     ])("adds the scout beside a task that only mentions it: %s", async (_name, item) => {
       await written(`tasks:\n${item}${last}`, item + last);
     });
+
+    it.each([
+      ["behind a question mark, below a colon", "? id\n  :\n    ID"],
+      ["under an alias as its key", "cwd: &k id\n  *k : ID"],
+      ["under a key with a tag, behind a question mark", "? !!str id\n  : ID"],
+      ["under a key as text on its own line", "? |-\n    id\n  : ID"],
+      ["merged from a list", "<<: [{ cwd: x }, { id: ID }]"],
+      ["behind a tag, in quotes", 'id: !!str "ID"'],
+    ])("sees the id of another task %s, with a comment between the tasks", async (_name, id) => {
+      const list = (value: string) =>
+        `tasks:\n- name: x\n  ${id.replace("ID", value)}\n  prompt: do\n  interval: 1h\n# later\n${next}`;
+      for (const setting of ['heartbeat:\n  enabled: !!bool "true"\n', "heartbeat:\n  enabled: true\n  timezone: [UTC]\n"]) {
+        await refused(setting + list(NAME));
+        const other = setting + list("different");
+        const [above, below] = other.split("# later\n");
+        await written(other, above);
+        await written(other, `# later\n${below}`);
+      }
+    });
+  });
+
+  describe("when RealTimeX rejects the file for a mistake", () => {
+    const list = (lines: string) => `tasks:\n- name: a\n  ${lines}\n  interval: 1h\n${next}`;
+
+    it.each([
+      ["a colon in a text", "prompt: Check this: the inbox"],
+      ["a missing colon", "prompt Check"],
+      ["a wrong indentation", "prompt: p\n   model: m"],
+      ["a tab", "prompt: p\n\tmodel: m"],
+      ["text behind quotes", 'prompt: "Check" the inbox'],
+      ["the same key twice", "prompt: p\n  prompt: q"],
+      ["an unknown field", "prompt: p\n  description: x"],
+      ["no prompt", "model: m"],
+      ["a colon behind a text with stars", "prompt: |\n    **Do** *it*\n  model: a: b"],
+    ])("adds the scout to a plain file with %s", async (_name, lines) => {
+      await written(list(lines), list(lines));
+      const old = `- name: ${NAME}\n  executor: shell\n  command: old/${NAME}.sh\n  interval: 2h\n`;
+      for (const change of Object.values(await changes(`${list(lines)}${old}`))) {
+        expect(change?.split(`name: ${NAME}\n`)).toHaveLength(2);
+        expect(change).not.toContain("old/");
+      }
+    });
+
+    it.each([
+      ["the scout's name in a comment", `prompt: a: b\n  # after ${NAME}`],
+      ["the scout's name in a prompt", `prompt: Run ${NAME}: now`],
+      ["an anchor", "model: &m m\n  prompt: a: b"],
+      ["an alias", "prompt: *p"],
+      ["a tag", "model: !!str m\n  prompt: a: b"],
+      ["a question mark", "? model\n  : m\n  prompt: a: b"],
+      ["a merged key", "<<: { model: m }\n  prompt: a: b"],
+      ["a backslash in quotes", 'prompt: "C:\\dir"'],
+      ["a key in quotes", '"model": m\n  prompt: a: b'],
+      ["a text in quotes over two lines", 'model: "one\n    two"\n  prompt: a: b'],
+      ["a quote left open", 'prompt: "Check the inbox'],
+      ["a bracket left open", "skills: [a, b\n  prompt: p"],
+      ["a second list", "prompt: p\ntasks:\n- name: c\n  prompt: p"],
+      ["an escaped id below the mistake", 'prompt: a: b\n- name: c\n  id: "snowball\\x2dseed-scout"'],
+      ["a merged key below the mistake", "prompt: a: b\n- name: c\n  <<: { model: m }"],
+      ["an open bracket below the mistake", "prompt: a: b\n  skills: [a,\n    b]"],
+    ])("changes nothing when it also has %s", async (_name, lines) => {
+      await refused(list(lines));
+    });
+
+    it("does not drop an anchor of the old scout that a task below the mistake uses", async () => {
+      const old = `- name: ${NAME}\n  executor: shell\n  command: old\n  timeout: &t 900\n`;
+      await refused(`tasks:\n- name: a\n  prompt: a: b\n${old}- name: c\n  prompt: p\n  timeout: *t\n`);
+    });
+
+    it.each([
+      ["in braces", "prompt: {{X}} first"],
+      ["in brackets", "prompt: [x] first"],
+      ["with Markdown in a text", 'prompt: |\n    **Do** it\n    ? why\n    "C:\\dir\n  model: a: b'],
+    ])("takes a mistake for a plain one: %s", async (_name, lines) => {
+      await written(list(lines), list(lines));
+    });
+
+    it("stands right too when words that slipped to the left are indented again", async () => {
+      const slip = "-\n  prompt: >-\nsome text\n    hi\n  name: a\n  interval: 1h\n";
+      for (const next of Object.values(await changes(`tasks:\n${slip}`))) {
+        expect(next).toMatch(/^tasks:\n\n- name: snowball-seed-scout\n/);
+        expect(next?.endsWith(`\n\n${slip}`)).toBe(true);
+      }
+      await refused(`tasks:\n- name: ${NAME}\n  executor: shell\n  command: >-\nsome text\n    hi\n  interval: 1h\n`);
+    });
+
+    it("stays last above a paragraph below the list, also when it is deployed again", async () => {
+      const item = "- name: a\n  prompt: p\n";
+      for (const next of Object.values(await changes(`tasks:\n${item}\nText right below.\n`))) {
+        expect(next?.startsWith(`tasks:\n${item}\n- name: ${NAME}\n`)).toBe(true);
+        expect(next?.endsWith("\n\nText right below.\n")).toBe(true);
+        await written(next ?? "", item);
+      }
+    });
+
+    it("leaves no rest of the old scout behind when a comment stands inside it", async () => {
+      const old = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n`;
+      for (const rest of ["  skills:\n    - x\n    # c\n    - z\n", "  prompt: |\n    one\n    # c\n    two\n"]) {
+        await refused(`tasks:\n- name: a\n  prompt: b: c\n${old}${rest}`);
+        await refused(`tasks:\n${old}${rest}- name: a\n  prompt: b: c\n`);
+      }
+      const item = "- name: a\n  prompt: b: c\n";
+      await written(`tasks:\n${item}${old}    # c\n`, item);
+      const ws = await workspace(`tasks:\n${item}${old}  skills:\n    - x\n    # c\n    - z\n`);
+      expect(await save(ws, true)).toMatchObject({ error: expect.stringContaining("can't read the file for certain") });
+    });
+
+    it("looks for rare forms in every block RealTimeX reads", async () => {
+      const id = 'id: "snowball\\x2dseed-scout"';
+      const item = `- name: a\n  prompt: p\n  ${id}\n`;
+      await refused(`---\nheartbeat: a: b\n---\n\ntasks:\n${item}`);
+      await refused(`tasks:\n- name: a\n  prompt: b: c\n- name: z\n  prompt: |+\n    one\n\n\n`);
+      await refused(`  tasks:\n  - name: a\n    prompt: !!binary aGk=\n    ${id}\n`);
+    });
+
+    it("writes nothing into a text of the heartbeat setting when the scout stands in the list already", async () => {
+      const ws = await workspace("tasks:\n");
+      expect(await save(ws, true)).toMatchObject({ success: true });
+      const own = (await ws.read()).replace(/^[^]*?(?=- name: snowball)/, "");
+      await refused(`---\nheartbeat:\n  custom-instructions: "x\ntasks:\ny"\n---\n\ntasks:\n${own}`);
+    });
+
+    it("does not take a line in another task's quoted text for the scout", async () => {
+      await refused(`tasks:\n- name: a\n  prompt: b: c\n- name: b\n  prompt: "x\n- name: ${NAME}\n  y"\n`);
+      await refused(`---\nheartbeat:\n  custom-instructions: "x\ntasks:\ny"\n  every: a: b\n---\n\ntasks:\n- name: a\n  prompt: p\n`);
+    });
+
+    it.each(["prompt: **Be kind** to people", "prompt: !important: now", 'prompt: "Check', "skills: [a"])(
+      "says what often is wrong: %s",
+      async (lines) => {
+        const ws = await workspace(list(lines));
+        expect(await save(ws, true)).toMatchObject({
+          error: expect.stringMatching(/can't read the file for certain.*quote or bracket isn't closed, or a text begins with/),
+        });
+      },
+    );
+
+    it("sees a quote left open in a file that is readable YAML all the same", async () => {
+      // The quotes close at the next task's key, and RealTimeX then finds an unknown field.
+      await refused(`tasks:\n- name: a\n  prompt: p\n  model: "m\n- name: b\n  prompt: p\n  "id": ${NAME}\n`);
+      // With only a wrong field the tasks can be compared, whatever form they are written in.
+      const list = `tasks:\n- name: a\n  prompt: "say \\"hi\\""\n  color: red\n`;
+      await written(list, list);
+      await written(`---\ntitle: x\n---\n\n${list}`, list);
+    });
+
+    it("goes above a comment that cuts a whole task", async () => {
+      const cut = "- name: a\n  prompt: a: b\n# x\n  cwd: /x\n";
+      for (const next of Object.values(await changes(`tasks:\n${cut}`))) {
+        expect(next).toContain(cut);
+        expect(next?.indexOf(NAME)).toBeLessThan(next?.indexOf("# x") ?? 0);
+      }
+    });
+
+    it("changes nothing when two lists stand below front matter without one", async () => {
+      await refused(`---\nheartbeat:\n  enabled: true\n---\n\n${list("prompt: p")}\n## T\n\n${list("prompt: p")}`);
+    });
   });
 
   it.each([
@@ -1121,7 +1303,7 @@ describe("a file that Signals can't read stays whole (#330)", () => {
       ["behind a question mark", "? heartbeat\n:"],
       ["with an escape", '"heart\\x62eat":'],
     ])("is not switched on or replaced when the key is written %s", async (_name, key) => {
-      // The third value makes both readings give up.
+      // The third value is one that only the reading for comparison knows.
       for (const value of ["enabled: false", 'enabled: true\n  active-hours: { start: "08:00" }', "enabled: false\n  every: [30m]"]) {
         const setting = `${key}\n  ${value}\n`;
         const either = [value.includes("true") ? "on" : "off", "unreadable"];
@@ -1209,11 +1391,18 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     });
   });
 
-  it("gives up on aliases that stand for more than the file may hold", () => {
+  it("adds no switch above an indented block with a key like the setting", async () => {
+    const text = "  main-task: x\n  Heartbeat:\n    enabled: false\n\n## T\n\ntasks:\n- name: b\n  prompt: p\n  interval: 1h\n";
+    const ws = await workspace(text);
+    expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "unreadable" } });
+    expect((await ws.read()).startsWith(text)).toBe(true);
+  });
+
+  it("changes nothing when aliases stand for more than the file may hold", () => {
     const scout = { name: "scout", executor: "shell" as const, command: "echo s", interval: "4h" };
     let values = "    a0: &a0 [x, x]\n";
     for (let at = 1; at < 60; at += 1) values += `    a${at}: &a${at} [*a${at - 1}, *a${at - 1}]\n`;
     const text = `tasks:\n- name: b\n  prompt: p\n  runtime-options:\n${values}`;
-    expect(deployHeartbeatShellTask(text, scout, "UTC").state).toBe("unreadable");
+    expect(() => deployHeartbeatShellTask(text, scout, "UTC")).toThrow("did not change HEARTBEAT.md");
   });
 });
