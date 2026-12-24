@@ -372,7 +372,18 @@ describe("what the page of a run says at its end (#183)", () => {
     }]);
   });
 
-  it("says so when every contact failed, and when none was finished", async () => {
+  it("goes on when every contact failed in one step but was finished by another", async () => {
+    const contacts = seedContacts(5);
+    hydrate = (id) => contacts.indexOf(id) === 2 ? { status: "updated" } : { status: "failed", reason: "odd profile" };
+
+    await press();
+
+    expect(runs()[0].result).toMatchObject({ processed: 2, failed: 2, cleared: 2 });
+    expect(personas).toEqual(contacts);
+    expect(endings().at(-1)).toMatchObject({ outcome: "finished" });
+  });
+
+  it("gives the last error when a batch finished nobody", async () => {
     seedContacts(3);
     persona = () => ({ status: "failed", reason: "bad answer" });
     await press();
@@ -380,7 +391,7 @@ describe("what the page of a run says at its end (#183)", () => {
     await press();
 
     expect(endings().map((ending) => ending!.message)).toEqual([
-      "Stopped, because every contact in this batch failed. 1 contact is left. Run this workflow again to take it.",
+      "Stopped, because this batch finished no contact. The last error: bad answer. 1 contact is left. Run this workflow again to take it.",
       "Stopped, because this batch finished no contact. 1 contact is left. Run this workflow again to take it.",
     ]);
   });

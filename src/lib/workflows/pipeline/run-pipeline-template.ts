@@ -38,6 +38,7 @@ import {
   resolveTemplateThreadName,
 } from "@/lib/workflows/template-brief";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
+import { PICTURE_HOST_LIMITED_REASON } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import {
   concludePipelineRun,
@@ -198,11 +199,18 @@ function stepAdvice(handler: string, report: PipelineStepReport): string | null 
   const withReason = (reason: string) => skipped.find((outcome) => outcome.reason === reason);
 
   if (handler === "enrich_contact_avatars") {
-    const pending = skipped.filter((outcome) => outcome.reason === "x_profile_pending").length;
-    if (pending === 0) return null;
     const hours = AVATAR_THROTTLE_COOLDOWN_SECONDS / 3600;
-    return `X has not said yet who ${pending === 1 ? "1 contact is" : `${pending} contacts are`}. ` +
-      `A run ${hours} hours from now or later can ask again.`;
+    const later = `A run ${hours} hours from now or later can ask again.`;
+    const pending = skipped.filter((outcome) => outcome.reason === "x_profile_pending").length;
+    const limited = skipped.filter((outcome) => outcome.reason === PICTURE_HOST_LIMITED_REASON);
+    const hosts = [...new Set(limited.map((outcome) => outcome.detail?.host))].join(" and ");
+    const advice = [
+      pending === 0 ? null
+        : `X has not said yet who ${pending === 1 ? "1 contact is" : `${pending} contacts are`}. ${later}`,
+      limited.length === 0 ? null
+        : `The picture service ${hosts} has reached its limit, so it was not asked for ${limited.length === 1 ? "1 contact" : `${limited.length} contacts`}. ${later}`,
+    ].filter((text) => text !== null);
+    return advice.length > 0 ? advice.join(" ") : null;
   }
   if (handler !== "hydrate_x_profiles") return null;
 
@@ -793,6 +801,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   const runScope: PipelineRunScope = {
     contactIds: input.plan.selectedContactIds,
     resources: new Map<string, unknown>(),
+    limitedPictureHosts: input.chain?.limitedPictureHosts ?? new Set(),
     deferCleanup: (cleanup) => cleanupTasks.push(cleanup),
   };
   const stepStates = input.pipeline.steps.map((stepDecl) => {
@@ -986,7 +995,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     selected: input.plan.selectedContactIds.length,
     notReached: [...notReached],
     isStopRequested: isPipelineRunStopRequested(input.workflowRunId),
-    hasFailed: computeRunStatus(result, runErrors) === "failed",
+    stepReports,
     workErrors,
     cleared: result.cleared,
     hydration,

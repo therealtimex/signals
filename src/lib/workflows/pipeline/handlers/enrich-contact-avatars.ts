@@ -24,6 +24,7 @@ import type {
 } from "@/lib/workflows/pipeline/types";
 
 export const ENRICH_CONTACT_AVATARS_HANDLER = "enrich_contact_avatars";
+export const PICTURE_HOST_LIMITED_REASON = "picture_host_limited";
 const GRAVATAR_PROBE_TIMEOUT_MS = 5_000;
 const AVATAR_PROBE_TIMEOUT_MS = 5_000;
 
@@ -272,7 +273,15 @@ function buildAvatarCandidates(
 type AvatarCommit =
   | { status: "cached"; candidate: AvatarCandidate; mediaAssetId: string }
   | { status: "none" }
-  | { status: "transient"; message: string };
+  | { status: "transient"; message: string }
+  /** The only sources left have reached their limit earlier in this press. */
+  | { status: "limited"; host: string };
+
+const GRAVATAR_HOST = "www.gravatar.com";
+
+function pictureHost(url: string): string {
+  return URL.canParse(url) ? new URL(url).hostname : "";
+}
 
 /**
  * One network round trip per candidate: the download *is* the probe. Probing and then fetching
@@ -282,10 +291,17 @@ async function commitFirstWorkingCandidate(
   contactId: string,
   candidates: AvatarCandidate[],
   fetchImpl: typeof fetch,
+  limitedHosts: Set<string> | undefined,
 ): Promise<AvatarCommit> {
   let transient: string | undefined;
+  let limitedHost: string | undefined;
 
   for (const candidate of candidates) {
+    const host = pictureHost(candidate.avatarUrl);
+    if (limitedHosts?.has(host)) {
+      limitedHost ??= host;
+      continue;
+    }
     const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, fetchImpl);
     if (result.status === "cached") {
       if (candidate.identity && !candidate.identity.avatarUrl?.trim()) {
@@ -296,22 +312,26 @@ async function commitFirstWorkingCandidate(
     }
     if (result.status === "transient") {
       transient ??= result.message;
+      if (result.isLimited) limitedHosts?.add(host);
     }
   }
 
-  return transient ? { status: "transient", message: transient } : { status: "none" };
+  if (transient) return { status: "transient", message: transient };
+  return limitedHost ? { status: "limited", host: limitedHost } : { status: "none" };
 }
 
 function gravatarProbeUrl(email: string): string {
   const normalized = email.trim().toLowerCase();
   const hash = createHash("md5").update(normalized).digest("hex");
-  return `https://www.gravatar.com/avatar/${hash}?d=404`;
+  return `https://${GRAVATAR_HOST}/avatar/${hash}?d=404`;
 }
 
 async function probeGravatar(
   email: string,
   fetchImpl: typeof fetch,
-): Promise<{ status: "verified" } | { status: "miss" } | { status: "failed"; message: string }> {
+): Promise<
+  { status: "verified" } | { status: "miss" } | { status: "failed"; message: string; isLimited?: boolean }
+> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), GRAVATAR_PROBE_TIMEOUT_MS);
 
@@ -327,13 +347,23 @@ async function probeGravatar(
     if (response.status === 404) {
       return { status: "miss" };
     }
-    return { status: "failed", message: `Gravatar probe returned ${response.status}` };
+    return {
+      status: "failed",
+      message: `Gravatar probe returned ${response.status}`,
+      isLimited: response.status === 429,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gravatar probe failed";
     return { status: "failed", message };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Not asked, because the host refuses everybody now. The contact waits like one that was refused. */
+function leaveOutLimitedHost(contactId: string, host: string, xProfileDueAt?: number): PipelineContactOutcome {
+  patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
+  return { contactId, status: "skipped", reason: PICTURE_HOST_LIMITED_REASON, detail: { host } };
 }
 
 /**
@@ -378,6 +408,7 @@ async function enrichOneContact(
   }
 
   const identities = loadActiveIdentities(contactId);
+  const limitedHosts = ctx.runScope?.limitedPictureHosts;
 
   if (hasAvatarPresent(contactId)) {
     return { contactId, status: "skipped", reason: "avatar_present" };
@@ -399,6 +430,7 @@ async function enrichOneContact(
     contactId,
     isResting ? candidates.filter(({ avatarUrl }) => !isLookupServiceUrl(avatarUrl)) : candidates,
     ctx.fetchImpl,
+    limitedHosts,
   );
   if (commit.status === "cached") {
     recalcContactEnrichment(contactId);
@@ -415,15 +447,14 @@ async function enrichOneContact(
   // Throttling is not a verdict on the contact, so it stays in the backlog — but it must not stay
   // at the *head* of it. The planner orders deterministically, so without a cooldown the same
   // throttled batch is re-selected forever and everything behind it starves.
-  if (commit.status === "transient") {
+  if (commit.status === "transient" || commit.status === "limited") {
     // X has answered since the last search. That search ended without a picture while nobody knew
     // who this is, so it says nothing any more, and the contact must come back for the new picture.
     const hasXAnswered = !isXPending && readAvatarEnrich(contact.metadata).xProfileDueAt !== undefined;
-    patchAvatarEnrichMetadata(contactId, {
-      throttledAt: nowUnix(),
-      xProfileDueAt,
-      ...(hasXAnswered ? { exhaustedAt: undefined } : {}),
-    });
+    if (hasXAnswered) patchAvatarEnrichMetadata(contactId, { exhaustedAt: undefined });
+  }
+  if (commit.status === "transient") {
+    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
     return {
       contactId,
       status: "failed",
@@ -431,6 +462,7 @@ async function enrichOneContact(
       detail: { source: "avatar_cache" },
     };
   }
+  if (commit.status === "limited") return leaveOutLimitedHost(contactId, commit.host, xProfileDueAt);
 
   if (isResting) {
     patchAvatarEnrichMetadata(contactId, { xProfileDueAt });
@@ -439,12 +471,17 @@ async function enrichOneContact(
 
   const email = resolveContactPrimaryEmail(contactId);
   if (email) {
+    if (limitedHosts?.has(GRAVATAR_HOST)) return leaveOutLimitedHost(contactId, GRAVATAR_HOST, xProfileDueAt);
     const probe = await probeGravatar(email, ctx.fetchImpl);
     if (probe.status === "verified") {
       patchAvatarEnrichMetadata(contactId, { gravatarVerifiedAt: nowUnix() });
       return { contactId, status: "verified", detail: { source: "gravatar" } };
     }
     if (probe.status === "failed") {
+      if (probe.isLimited) {
+        limitedHosts?.add(GRAVATAR_HOST);
+        patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
+      }
       return { contactId, status: "failed", reason: probe.message, detail: { source: "gravatar" } };
     }
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });

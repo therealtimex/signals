@@ -48,6 +48,8 @@ export type PipelineRunScope = {
   contactIds: readonly string[];
   /** Handler-owned state that lives for exactly one pipeline run. */
   resources: Map<string, unknown>;
+  /** Picture hosts that said their limit is reached. No batch of this press asks them again. */
+  limitedPictureHosts?: Set<string>;
   /** Registers best-effort teardown that runs even when execution throws. */
   deferCleanup: (cleanup: () => void | Promise<void>) => void;
 };

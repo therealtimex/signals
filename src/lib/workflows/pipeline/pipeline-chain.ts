@@ -23,6 +23,8 @@ export type PipelineChain = PipelineChainPosition & {
   taken: number;
   /** The batch before found no name, because X did not answer or no public X page could be read. */
   hasUnreadBatchBefore?: boolean;
+  /** Picture hosts whose limit one of the batches has met. All batches share this set. */
+  limitedPictureHosts: Set<string>;
 };
 
 /** X answers these for the connected account, or for this computer, so the next contact gets the same. */
@@ -58,6 +60,7 @@ export function takePipelineBatch(
       batches: previous?.batches ?? Math.ceil(contactIds.length / plan.batchSize),
       total: contactIds.length,
       hasUnreadBatchBefore: previous?.hasUnreadBatchBefore,
+      limitedPictureHosts: previous?.limitedPictureHosts ?? new Set(),
     },
   };
 }
@@ -101,6 +104,13 @@ export function isUnreadBatch(hydration: PipelineStepReport | undefined): boolea
     && hydration.outcomes.some(({ status, reason }) => status === "failed" || reason?.startsWith("x_web_"));
 }
 
+/** Why the batch finished nobody, with the last error a step gave. */
+function finishedNobody(stepReports: readonly PipelineStepReport[]): string {
+  const failed = stepReports.flatMap(({ outcomes }) => outcomes.filter(({ status }) => status === "failed"));
+  const reason = failed.findLast((outcome) => outcome.reason)?.reason;
+  return `Stopped, because this batch finished no contact.${reason ? ` The last error: ${reason}` : ""}`;
+}
+
 /** What follows after a run: the next batch, or the reason why there is none. */
 export function concludePipelineRun(input: {
   chain: PipelineChain | undefined;
@@ -109,7 +119,7 @@ export function concludePipelineRun(input: {
   /** Selected contacts that no step reached. */
   notReached: readonly string[];
   isStopRequested: boolean;
-  hasFailed: boolean;
+  stepReports: readonly PipelineStepReport[];
   /** Errors of the work itself. A message that RealTimeX did not take is none. */
   workErrors: readonly string[];
   cleared: number;
@@ -132,9 +142,6 @@ export function concludePipelineRun(input: {
   if (input.workErrors.length > 0) {
     return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, remaining);
   }
-  if (input.hasFailed) {
-    return stoppedBecause("Stopped, because every contact in this batch failed.", remaining);
-  }
   if (remaining === 0) {
     const open = keepProfilePipelineBacklog(chain.contactIds, input.filters).length;
     const still = open === 0 ? ""
@@ -153,7 +160,7 @@ export function concludePipelineRun(input: {
     );
   }
   if (input.cleared === 0) {
-    return stoppedBecause("Stopped, because this batch finished no contact.", remaining);
+    return stoppedBecause(finishedNobody(input.stepReports), remaining);
   }
   return {
     outcome: "continued",

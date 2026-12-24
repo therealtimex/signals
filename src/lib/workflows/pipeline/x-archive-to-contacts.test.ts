@@ -83,8 +83,11 @@ let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
 /** Whether unavatar.io has a picture of everybody. */
 let hasUnavatar = false;
+/** The HTTP status that unavatar.io and Gravatar answer with, by host. */
+let pictureAnswers: Record<string, number> = {};
 let refusePictures = false;
-let refuseXPictures = false;
+/** The HTTP status that X's picture server refuses with, or 0. */
+let xPictureRefusal = 0;
 /** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
 let pictureRequests: string[] = [];
 let threadMessages: string[] = [];
@@ -123,13 +126,13 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
     return refuse?.(lookups.length) ?? xAnswer(ids);
   }
   if (url.href === "https://api.x.com/2/oauth2/token") return json({ error: "invalid_grant" }, 400);
-  if (url.hostname === "pbs.twimg.com" && refuseXPictures) return new Response(null, { status: 503 });
+  if (url.hostname === "pbs.twimg.com" && xPictureRefusal) return new Response(null, { status: xPictureRefusal });
   if (url.hostname === "pbs.twimg.com" || (hasUnavatar && url.hostname === "unavatar.io")) {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
   if (url.hostname === "unavatar.io" || url.hostname === "www.gravatar.com") {
     pictureRequests.push(url.href);
-    return new Response(null, { status: refusePictures ? 503 : 404 });
+    return new Response(null, { status: pictureAnswers[url.hostname] ?? (refusePictures ? 503 : 404) });
   }
   if (url.origin === RTX_ENV.RTX_API_BASE_URL) {
     if (url.pathname === "/sdk/llm/chat") {
@@ -282,8 +285,9 @@ beforeEach(() => {
   lookups = [];
   refuse = undefined;
   hasUnavatar = false;
+  pictureAnswers = {};
   refusePictures = false;
-  refuseXPictures = false;
+  xPictureRefusal = 0;
   pictureRequests = [];
   threadMessages = [];
   unexpected = [];
@@ -426,6 +430,41 @@ describe("from an X archive to contacts with names (#183)", () => {
   });
   const personaCount = () => pipelineRuns()
     .reduce((sum, run) => sum + (JSON.parse(run.result!) as PipelineRunResult).personasGenerated, 0);
+
+  it.each([
+    ["unavatar.io", { "unavatar.io": 429 }],
+    ["www.gravatar.com", { "unavatar.io": 404, "www.gravatar.com": 429 }],
+  ])("goes on without %s for the rest of the press once its limit is reached", async (host, answers) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    pictureAnswers = answers;
+    const contactIds = Array.from({ length: 7 }, (_, index) => {
+      const contact = createContact({ name: `Colleague ${index}` });
+      createIdentity({ contactId: contact.id, platform: "linkedin", platformUserId: `colleague-${index}`, isActive: 1 });
+      createContactChannel({
+        contactId: contact.id, channelType: "email", value: `colleague${index}@example.com`, isPrimary: true, source: "test",
+      });
+      return contact.id;
+    });
+
+    const first = await runPipeline({ batchSize: 3, scheduleDrain: true });
+
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname === host)).toHaveLength(1);
+    expect(personaCount()).toBe(7);
+    expect(pipelineRuns().map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
+    expect((JSON.parse(pipelineRuns()[2].result!) as PipelineRunResult).continuation)
+      .toMatchObject({ outcome: "finished", message: "All 7 contacts of this run had their turn." });
+    expect(first.advice).toEqual([
+      `The picture service ${host} has reached its limit, so it was not asked for 2 contacts. A run 6 hours from now or later can ask again.`,
+    ]);
+
+    // They wait for the picture, and the next press asks again.
+    expect(planProfilePipelineRun({ contactIds }).selectedContactIds).toHaveLength(7);
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([]);
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    pictureRequests = [];
+    await runPipeline({ batchSize: 3, scheduleDrain: true });
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname === host)).toHaveLength(1);
+  });
 
   it("stops after two batches when a connected X does not answer, also with a contact that needs no lookup", async () => {
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
@@ -793,7 +832,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     await runPipeline();
 
     refuse = undefined;
-    refuseXPictures = true;
+    xPictureRefusal = 503;
     passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
     expect((await runPipeline()).pictures[contactId]).toMatchObject({ status: "failed" });
     expect(getContactById(contactId)!.name).toBe("Person 1001");
@@ -801,9 +840,25 @@ describe("from an X archive to contacts with names (#183)", () => {
     passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
     expect(planProfilePipelineRun().selectedContactIds).toEqual([contactId]);
     expect(planAvatarCacheSweep().contactIds).toEqual([contactId]);
-    refuseXPictures = false;
+    xPictureRefusal = 0;
     await runPipeline();
     expectNamed(contactId, "1001");
+  });
+
+  it("comes back for a picture it leaves out because X's picture server limits it for another contact", async () => {
+    connectX();
+    const contactIds = Object.values(await importFollowers(["1001", "1002"]));
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+
+    refuse = undefined;
+    xPictureRefusal = 429;
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    const { pictures } = await runPipeline();
+    expect(contactIds.map((id) => pictures[id].status).sort()).toEqual(["failed", "skipped"]);
+
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect(planProfilePipelineRun().selectedContactIds.sort()).toEqual([...contactIds].sort());
   });
 
   it("looks the contacts up in a later run when X was down", async () => {
