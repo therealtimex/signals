@@ -817,6 +817,37 @@ describe.each(googleWays(google))("$way: a card that says less than the whole na
     expect(count()).toBe(2);
   });
 
+  it.runIf(hasOwnId).each([
+    [parts("Alice", "Hill"), parts("Alice H.", "King")],
+    [parts("Mary Ann", "Lee"), parts("Mary A.", "Smith")],
+    [parts("Alice Ann", "Hill"), parts("Alice A.", "King")],
+    [parts("John Paul", "Smith"), parts("John P.", "Smith Miller")],
+    [parts("Bob", "Hill"), parts("Alice B.", "King")],
+  ])("a new name that keeps an initial of the old one arrives: %j, %j", async (before, now) => {
+    for (const isOnlyShown of [false, true]) {
+      resetGoogleTables();
+      const id = add(before);
+      for (const names of [before, now, now]) {
+        expect(await bring({ emails: [HOME], id: "x", ...names, ...(isOnlyShown && names === now ? { given: undefined, family: undefined } : {}) })).toMatchObject({ added: 0, updated: 1 });
+      }
+      expect(listContacts({}).data).toMatchObject([{ id }]);
+      if (!isOnlyShown) expect(getContactById(id)).toMatchObject({ name: now.shown, firstName: now.given, lastName: now.family });
+    }
+  });
+
+  it.each([
+    [parts("Bob", "Hill"), parts("Robert B.", "Hill"), parts("Robert", "Hill")],
+    [parts("Alice", "Hill"), parts("Alice H.", "King"), parts("Alice Helen", "King")],
+  ])("after a merge of %j and %j, the card %j makes no second contact", async (one, other, next) => {
+    for (const [kept, gone] of [[one, other], [other, one]] as const) {
+      resetGoogleTables();
+      const id = add(kept);
+      mergeContacts({ primaryContactId: id, secondaryContactIds: [add(gone)] });
+      expect(await bring({ emails: [HOME], id: "x", ...next })).toMatchObject({ added: 0, updated: 1 });
+      expect(listContacts({}).data).toMatchObject([{ id }]);
+    }
+  });
+
   it.runIf(hasOwnId)("a card with the contact's whole name still renames it, and one that says less changes nothing", async () => {
     const id = add(parts("Alice", "Hill"));
     const now = async (names: Partial<GoogleCard>) => {

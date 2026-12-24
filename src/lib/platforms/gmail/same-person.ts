@@ -180,15 +180,18 @@ export function hasRealName(card: PersonName): boolean {
 }
 
 /**
- * Whether a name says less than another one: it has only the first letter of one of the other's words, or has nothing
- * else than some of them. "Hill", "Mrs. Hill" and "A. Hill" say less than "Alice Hill", and "王" less than "王伟".
+ * Whether a name says less than another one: it has only the first letter of one of the other's words, or fewer words,
+ * and no word of its own. "Hill", "Mrs. Hill" and "A. Hill" say less than "Alice Hill", and "王" less than "王伟".
+ * "Alice H. King" is a new name. But when the first name is only a letter, a new word doesn't make up for it: with
+ * "A. King" in place of Alice Hill, the contact could be Anna King's.
  */
 export function saysLess(name: PersonName, other: PersonName): boolean {
   const [less, more] = [readName(fullNameOf(name)).words, readName(fullNameOf(other)).words];
   const [inFull, rest] = [withoutPartner(less, more, FULL_WORDS), withoutPartner(less, more)];
   const written = ({ right }: typeof rest) => right.filter((word) => !isInitial(word)).length;
-  if (written(inFull) > written(rest)) return true;
-  return less.length > 0 && inFull.left.every(isInitial) && rest.left.length === 0 && rest.right.length > 0;
+  const [first] = less;
+  if (!first || (!inFull.left.every(isInitial) && !isInitial(first))) return false;
+  return written(inFull) > written(rest) || (rest.left.length === 0 && rest.right.length > 0);
 }
 
 /** The first and the last name Signals makes of a full name, split at its first space. */
