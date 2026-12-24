@@ -40,7 +40,7 @@ export const counted = (count: number, one: string, many = `${one}s`) => `${coun
 /** Says which addresses a search didn't use, or nothing. The addresses themselves are never named. */
 export function describeLeftOut({ addresses, contacts }: { addresses: number; contacts: number }): string {
   if (addresses === 0) return "";
-  return `${counted(addresses, "email address", "email addresses")} with more than ${MAX_NAMES_AT_ADDRESS} different names (${counted(contacts, "contact")}) not used as a sign of a duplicate.`;
+  return `${counted(addresses, "email address", "email addresses")} with too many different names (${counted(contacts, "contact")}) not used as a sign of a duplicate.`;
 }
 
 /**
