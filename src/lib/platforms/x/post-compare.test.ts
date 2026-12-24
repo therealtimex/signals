@@ -49,6 +49,47 @@ describe("text", () => {
     expect(result.links.state).toBe("right");
   });
 
+  describe("with punctuation right behind a link", () => {
+    const addresses = [
+      "https://example.com", "https://example.com/", "https://example.com/page", "https://example.com/blog/",
+      "https://example.com/page?a=1", "https://example.com/blog/?a=1&b=2", "example.com", "example.com/page",
+    ];
+    const marks = ["?", "!", ".", ",", ")", "#", ":", '"', "'", "”", "’", "»", "?!", "...", '?"', ").", "?)"];
+    const cases = addresses.flatMap((address) => marks.map((mark) => [address, mark] as const));
+
+    it.each(cases)("%s followed by %s is right", (address, mark) => {
+      const urls = [link("https://t.co/1", address.startsWith("http") ? address : `http://${address}`)];
+      const escape = (value: string) => value.replace(/&/g, "&amp;");
+      for (const [before, after] of [["", ""], ["See ", " now"], ["See ", "\n\nNow"]]) {
+        const result = compare(`${before}${address}${mark}${after}`, escape(`${before}https://t.co/1${mark}${after}`), { urls });
+        expect([result.text, result.links]).toEqual([
+          { state: "right", detail: "The text on X is the text that was sent." },
+          { state: "right", detail: "X has the links that were sent. Signals didn't open them." },
+        ]);
+      }
+    });
+
+    it("is right when X took the mark for a part of the link", () => {
+      for (const address of ["https://example.com/page#", "https://example.com/page?"]) {
+        expect(compare(`See ${address} now`, "See https://t.co/1 now", { urls: [link("https://t.co/1", address)] }).text.state)
+          .toBe("right");
+      }
+    });
+
+    it("is right with a second link right behind the mark", () => {
+      expect(compare("https://a.io/x?https://b.io/y? Yes", "https://t.co/1?https://t.co/2? Yes", {
+        urls: [link("https://t.co/1", "https://a.io/x"), link("https://t.co/2", "https://b.io/y")],
+      }).text.state).toBe("right");
+    });
+
+    it("is not right when the mark is missing or another one on X", () => {
+      const urls = [link("https://t.co/1", "https://example.com/page")];
+      for (const onX of ["Seen https://t.co/1", "Seen https://t.co/1!", "Seen https://t.co/1??"]) {
+        expect(compare("Seen https://example.com/page?", onX, { urls }).text.state).toBe("not_right");
+      }
+    });
+  });
+
   it("leaves out the link X adds for a picture", () => {
     expect(compare({ text: "Look", mediaTypes: ["image/png"] }, "Look https://t.co/pic", {
       urls: [photoLink], media: [photo()],

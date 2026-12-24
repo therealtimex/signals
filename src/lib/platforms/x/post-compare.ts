@@ -53,13 +53,22 @@ function isSameLink(written: string, expanded: string): boolean {
   return siteOf(a) === siteOf(b) && a.pathname === b.pathname && a.search === b.search && a.hash === b.hash;
 }
 
+/**
+ * Whether the last character belongs to the sentence. "example.com/a?" is the same address as
+ * "example.com/a", but X keeps the "?" in the text and not in the link.
+ */
+function endsWithMark(written: string, expanded: string): boolean {
+  const last = written.slice(-1);
+  return last !== "/" && !expanded.endsWith(last) && isSameLink(written.slice(0, -1), expanded);
+}
+
 /** The link as it is written at this position of the text, or null when it isn't there. */
 function linkWrittenAt(text: string, position: number, expanded: string): string | null {
   const word = /^\S+/.exec(text.slice(position))?.[0] ?? "";
   // A sentence can end right after the link, so a shorter part of the word can be the link.
   for (let end = word.length; end > 0; end--) {
     const written = word.slice(0, end);
-    if (isSameLink(written, expanded)) return written;
+    if (isSameLink(written, expanded) && !endsWithMark(written, expanded)) return written;
   }
   return null;
 }
