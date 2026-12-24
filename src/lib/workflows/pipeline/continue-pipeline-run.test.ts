@@ -439,6 +439,28 @@ describe("what the page of a run says at its end (#183)", () => {
     }]);
   });
 
+  it("ends a next batch that breaks before its work begins, so that a new press can start", async () => {
+    const contacts = seedContacts(5);
+    // The second run of the template can't be counted there, after its row was made.
+    db.run(sql`CREATE TRIGGER second_run_breaks BEFORE UPDATE OF total_runs ON workflow_templates
+      WHEN NEW.total_runs = 2 BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    try {
+      await press();
+    } finally {
+      db.run(sql`DROP TRIGGER second_run_breaks`);
+    }
+
+    expect(personas).toEqual(contacts.slice(0, 2));
+    expect(runs().map((run) => run.status)).toEqual(["completed", "failed"]);
+    expect(runs()[1].completedAt).toBeTypeOf("number");
+    const errors = JSON.parse(runs()[1].errors!) as string[];
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^This batch could not start: .*disk full/);
+    expect(errors[0]).toContain(`3 contacts are left. ${GO_ON_FROM_OFFER}`);
+    expect(await press()).toMatchObject({ success: true });
+    expect(personas).toEqual(contacts);
+  });
+
   it("says how many contacts are left when a run broke off", async () => {
     const contacts = seedContacts(5);
     persona = (id) => {

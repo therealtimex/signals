@@ -1110,12 +1110,24 @@ async function startNextBatch(
   } catch (error) {
     refusal = error instanceof Error ? error.message : String(error);
   }
-  if (refusal !== undefined && !getWorkflowRun(nextRunId)) {
-    saveContinuation(stoppedBecause(
-      `Stopped, because the next batch could not start: ${refusal}`,
-      countContactsOfPress([], chain, input.plan.filters),
-    ));
+  if (refusal === undefined) return;
+
+  const contacts = countContactsOfPress([], chain, input.plan.filters);
+  const nextRun = getWorkflowRun(nextRunId);
+  if (!nextRun) {
+    saveContinuation(stoppedBecause(`Stopped, because the next batch could not start: ${refusal}`, contacts));
+    return;
   }
+  // It broke between the making of its row and its work. Left running, it would block every new start.
+  updateWorkflowRun(nextRunId, {
+    status: "failed",
+    completedAt: Math.floor(Date.now() / 1000),
+    errors: JSON.stringify([
+      ...parseRunErrors(nextRun.errors),
+      stoppedBecause(`This batch could not start: ${refusal}`, contacts).message,
+    ]),
+    errorItems: 1,
+  });
 }
 
 function summarizeStepReport(report: PipelineStepReport): Record<string, number> {
