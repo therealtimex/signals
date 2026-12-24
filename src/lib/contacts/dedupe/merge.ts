@@ -832,22 +832,23 @@ function tombstone(
     .run();
 }
 
-/** `confirm` is called at the start of the transaction. When it throws, nothing is merged. */
+/** `confirm` is called in the transaction, before anything is written. When it throws, nothing is merged. */
 export function mergeContacts(input: MergeContactsInput, confirm?: () => void): MergeContactsResult {
   const options = input.options ?? {};
   const dryRun = options.dryRun === true;
   const autoRecalculateScore = options.autoRecalculateScore !== false;
 
-  const primaryId = resolveSurvivingContactId(input.primaryContactId);
-  const primary = db.select().from(contacts).where(eq(contacts.id, primaryId)).get();
-  if (!primary) {
-    throw new MergeContactsError("NOT_FOUND", `Primary contact not found: ${input.primaryContactId}`);
-  }
-
   const counters: Counters = { moved: {}, dropped: {} };
   const merged: MergedMember[] = [];
 
-  const run = (): void => {
+  const run = (): typeof contacts.$inferSelect => {
+    const primaryId = resolveSurvivingContactId(input.primaryContactId);
+    const primary = db.select().from(contacts).where(eq(contacts.id, primaryId)).get();
+    if (!primary) {
+      throw new MergeContactsError("NOT_FOUND", `Primary contact not found: ${input.primaryContactId}`);
+    }
+    if (!dryRun) confirm?.();
+
     // De-duplicated so a file listing the same secondary twice does not double-count.
     for (const rawSecondaryId of [...new Set(input.secondaryContactIds)]) {
       if (rawSecondaryId === primaryId) {
@@ -932,18 +933,13 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
 
       merged.push({ contactId: secondary.id, name: secondary.name, status: "merged" });
     }
+    return primary;
   };
 
-  if (dryRun) {
-    run();
-  } else {
-    // It takes the write lock before `confirm` reads. Otherwise a write by another process between that
-    // and the first write here would end the merge with an error.
-    db.transaction(() => {
-      confirm?.();
-      run();
-    }, { behavior: "immediate" });
-  }
+  // It takes the write lock before anything is read. Otherwise a write by another process between that
+  // and the first write here would end the merge with an error, or be undone by it.
+  const primary = dryRun ? run() : db.transaction(run, { behavior: "immediate" });
+  const primaryId = primary.id;
 
   const didMerge = merged.some((member) => member.status === "merged");
   if (!dryRun && didMerge) {
