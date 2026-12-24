@@ -11,6 +11,7 @@
  * `mergeContacts` is called with an explicit primary.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { parseContactAliases } from "@/lib/contact-aliases";
 import { db } from "@/lib/db/client";
 import {
   contactChannels,
@@ -80,6 +81,7 @@ const NAME_COLUMNS = {
   name: contacts.name,
   firstName: contacts.firstName,
   lastName: contacts.lastName,
+  aliases: contacts.aliases,
   metadata: contacts.metadata,
 };
 type NamedContact = Pick<typeof contacts.$inferSelect, keyof typeof NAME_COLUMNS>;
@@ -315,8 +317,8 @@ function loadMerged(): Map<string, NamedContact[]> {
 }
 
 /**
- * All names known of a contact: its own, and those of the contacts merged into it, also through others.
- * Null when it can't be told who one of them is.
+ * All names known of a contact: its own and its aliases, and those of the contacts merged into it, also
+ * through others. An alias can be the real name that research found for a contact without one. Null when it can't be told who one of them is.
  */
 function knownNames(contact: NamedContact, merged: Map<string, NamedContact[]>): PersonName[] | null {
   const mergedInto = (id: string) => merged.get(id) ?? [];
@@ -324,7 +326,8 @@ function knownNames(contact: NamedContact, merged: Map<string, NamedContact[]>):
   const all = new Set([contact]);
   for (const one of all) for (const other of mergedInto(one.id)) all.add(other);
   const names = [...all].map((one) => ownNames(one, mergedInto(one.id)));
-  return names.includes(null) ? null : names.flatMap((own) => own!);
+  const aliases = [...all].flatMap((one) => parseContactAliases(one.aliases).map((name) => ({ name })));
+  return names.includes(null) ? null : [...names.flatMap((own) => own!), ...aliases];
 }
 
 /** An address two contacts share without being certainly one person, and the certain part each of them is in. */
@@ -351,6 +354,7 @@ function tier1Evidence(facts: Map<string, ContactFacts>): { certain: PairEvidenc
   const others = loadOthersWithAddress(facts);
   const merged = loadMerged();
   const fits = createNameCheck((id) => knownNames((facts.get(id)?.row ?? others.rows.get(id))!, merged));
+  const shownNamesFit = createNameCheck((id) => [facts.get(id)!.row]);
   const partOf = findCertainParts([...claims, ...others.claims], fits);
 
   const certain = new Map<string, PairEvidence>();
@@ -361,7 +365,9 @@ function tier1Evidence(facts: Map<string, ContactFacts>): { certain: PairEvidenc
     if (parts[0] !== parts[1]) {
       const reason = fits(a, b)
         ? "Same email address, but one of them could also be another person"
-        : "Same email address, but the names differ";
+        : shownNamesFit(a, b)
+          ? "Same email address, but an earlier or other name of one of them differs"
+          : "Same email address, but the names differ";
       uncertain.push({ evidence: { a, b, tier: 1, confidence: UNCERTAIN_CONFIDENCE, reason }, parts });
     } else if (by === "account" || fits(a, b)) {
       // Email last, because it is the stronger signal and its reason replaces the other one.

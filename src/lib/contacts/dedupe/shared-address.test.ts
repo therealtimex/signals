@@ -207,6 +207,40 @@ describe("something speaks against one person", () => {
   });
 });
 
+describe("aliases of a contact", () => {
+  const OTHER_NAME = "Same email address, but an earlier or other name of one of them differs";
+  const cases: [string, string | null, string, string | null, number, string][] = [
+    ["home@example.com", "Bob Hill", "Alice Hill", null, 0.8, OTHER_NAME],
+    ["Unknown", "Bob Hill", "Unknown", "Alice Hill", 0.8, OTHER_NAME],
+    ["J. Hill", "Jane Hill", "John Hill", null, 0.8, OTHER_NAME],
+    ["Robert Hill", "Bob", "Robert Hill", null, 0.8, OTHER_NAME],
+    ["home@example.com", "Bob Hill", "Bob Hill", null, 1, "Shared normalized email address"],
+    ["J. Hill", "Jane Hill", "Jane Hill", null, 1, "Shared normalized email address"],
+    ["Alice Hill", "home@example.com", "Alice Hill", "Unknown", 1, "Shared normalized email address"],
+    ["Alice Hill", "Alice", "Bob Hill", "Bob", 0.8, "Same email address, but the names differ"],
+  ];
+  const contact = (name: string, alias: string | null) =>
+    createContact({ name, email: "home@example.com", ...(alias ? { aliases: JSON.stringify([alias]) } : {}) }).id;
+  const found = () => buildDedupeReview({ tiers: [1] }).map(({ confidence, reason }) => [confidence, reason]);
+
+  it.each(cases)("%s (also %s) and %s (also %s): %d", (a, aliasOfA, b, aliasOfB, confidence, reason) => {
+    for (const people of [[[a, aliasOfA], [b, aliasOfB]], [[b, aliasOfB], [a, aliasOfA]]] as [string, string | null][][]) {
+      resetCoreTables();
+      for (const [name, alias] of people) contact(name, alias);
+      expect(found()).toEqual([[confidence, reason]]);
+    }
+  });
+
+  it("count after their contact was merged into another one", async () => {
+    const [kept, between] = [contact("Unknown", null), contact("Unknown", "Bob Hill")];
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [between] });
+    const alice = contact("Alice Hill", null);
+    expect(found()).toEqual([[0.8, OTHER_NAME]]);
+    expect(await runScheduledDedupeMerge()).toBeNull();
+    expect(resolveSurvivingContactId(alice)).toBe(alice);
+  });
+});
+
 describe("an entered first name that the shown name leaves out", () => {
   const robert: Person = ["Müller", "Robert", "Müller"];
   const cases: [Person, Person, "one person" | "two people"][] = [
@@ -305,7 +339,7 @@ describe("chains and accounts", () => {
     const bob = add("other person", getContactById(nameless.id)!.name);
     expect(await runScheduledDedupeMerge()).toBeNull();
     expect(isOne(nameless, bob)).toBe(false);
-    expect(groups()).toEqual([[["Bob Hill", getContactById(nameless.id)!.name].sort(), 0.8, "Same email address, but the names differ"]]);
+    expect(groups()).toEqual([[["Bob Hill", getContactById(nameless.id)!.name].sort(), 0.8, "Same email address, but an earlier or other name of one of them differs"]]);
   });
 
   it("doesn't take a last name that came from a merge for the contact's own", async () => {
