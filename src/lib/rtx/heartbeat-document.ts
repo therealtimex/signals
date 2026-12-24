@@ -6,6 +6,9 @@ import { CronExpressionParser } from "cron-parser";
  *
  * Signals ships no YAML parser, so this reads the part of YAML such a file uses
  * and gives up on the rest (anchors, tags, dates).
+ *
+ * A file may have 1 MB and is read on every deploy, so every line is gone over a
+ * fixed number of times. No pattern here may start again at each blank of a run.
  * It errs one way only: a file it can read is one RealTimeX accepts, with the same
  * tasks. `npm run contract:heartbeat` holds it to that. It shares no code with the
  * line editor in `heartbeat-task-block.ts`, because it is what checks that editor.
@@ -46,13 +49,13 @@ const DASH = /^-(?:[ \t]|$)/;
 /** What may follow a value on its line. */
 const NOTHING_MORE = /^[ \t]*(?:#|$)/;
 /** Characters that can't start plain text. */
-const NOT_PLAIN = /^(?:[\s,[\]{}#&*!|>'"%@`]|[-?:](?:[\s,[\]{}]|$))/;
+const NOT_PLAIN = /^(?:[ \t,[\]{}#&*!|>'"%@`]|[-?:](?:[ \t,[\]{}]|$))/;
 /** Numbers and dates whose value differs from how they are written. */
 const CONVERTED =
   /^[-+]?(?:0[box][\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|\.[\d_]+(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF|nan|NaN|NAN))$|^\d{4}-\d\d?-\d\d?(?:(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d.*)?$/;
 
 function plainValue(text: string): Yaml {
-  if (NOT_PLAIN.test(text) || /:(?:\s|$)/.test(text)) return giveUp();
+  if (NOT_PLAIN.test(text) || /:(?:[ \t]|$)/.test(text)) return giveUp();
   if (/^(?:~|null|Null|NULL)$/.test(text)) return null;
   if (/^(?:true|True|TRUE)$/.test(text)) return true;
   if (/^(?:false|False|FALSE)$/.test(text)) return false;
@@ -60,12 +63,18 @@ function plainValue(text: string): Yaml {
   return CONVERTED.test(text) ? giveUp() : text;
 }
 
+const isBlank = (char: string | undefined) => char === " " || char === "\t";
+
+function trimBlanksEnd(text: string): string {
+  let end = text.length;
+  while (isBlank(text[end - 1])) end -= 1;
+  return text.slice(0, end);
+}
+
 /** The text in quotes, over several lines too: one line end is a space, more are one less. */
 function quotedValue(quoted: string): string {
-  // YAML drops a blank before a line end; the YAML reader of RealTimeX keeps it.
-  if (/[ \t]\n/.test(quoted)) giveUp();
   const newline = quoted.startsWith("'") ? "\n" : "\\n";
-  const text = quoted.replace(/[ \t]*(?:\n[ \t]*)+/g, (gap) => {
+  const text = quoted.replace(/(?:\n[ \t]*)+/g, (gap) => {
     const count = gap.split("\n").length - 1;
     return count === 1 ? " " : newline.repeat(count - 1);
   });
@@ -78,7 +87,38 @@ function quotedValue(quoted: string): string {
   }
 }
 
-const QUOTED = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/s;
+/** The index behind the closing quote, looked for from `from` on, or -1. */
+function quotedEnd(text: string, from: number, quote: string): number {
+  for (let at = from; at < text.length; at += 1) {
+    if (quote === '"' && text[at] === "\\") at += 1;
+    else if (text[at] === quote) {
+      if (quote === '"' || text[at + 1] !== quote) return at + 1;
+      at += 1;
+    }
+  }
+  return -1;
+}
+
+/** The quoted text that opens at `at`; `more` gives the lines below, where it may end. */
+function readQuoted(
+  line: string,
+  at: number,
+  more: () => string,
+): { value: string; line: string; at: number } {
+  const quote = line[at];
+  const parts: string[] = [];
+  for (let start = at, from = at + 1; ; start = 0, from = 0) {
+    const end = quotedEnd(line, from, quote);
+    if (end >= 0) {
+      parts.push(line.slice(start, end));
+      return { value: quotedValue(parts.join("\n")), line, at: end };
+    }
+    // YAML drops a blank before a line end; the YAML reader of RealTimeX keeps it.
+    if (isBlank(line.at(-1)) || line.endsWith("\\")) giveUp();
+    parts.push(line.slice(start));
+    line = more();
+  }
+}
 
 function set(map: YamlMap, key: string, value: Yaml): void {
   if (key === "<<" || key === "__proto__" || Object.hasOwn(map, key)) giveUp();
@@ -87,68 +127,95 @@ function set(map: YamlMap, key: string, value: Yaml): void {
 
 /** Split `key: value`, or null when the text is not an entry of a mapping. */
 function splitEntry(text: string): { key: string; rest: string } | null {
-  const quoted = text.match(QUOTED)?.[0];
-  if (quoted) {
-    const rest = text.slice(quoted.length).match(/^[ \t]*:((?:[ \t].*)?)$/s);
-    return rest && { key: quotedValue(quoted), rest: rest[1] };
+  const isEnd = (colon: number) => colon + 1 >= text.length || isBlank(text[colon + 1]);
+  if (text[0] === '"' || text[0] === "'") {
+    const end = quotedEnd(text, 1, text[0]);
+    let colon = end;
+    while (isBlank(text[colon])) colon += 1;
+    if (end < 0 || text[colon] !== ":" || !isEnd(colon)) return null;
+    return { key: quotedValue(text.slice(0, end)), rest: text.slice(colon + 1) };
   }
-  const plain = text.match(/^(.*?)[ \t]*:((?:[ \t].*)?)$/s);
-  if (!plain || NOT_PLAIN.test(text) || /[ \t]#/.test(plain[1])) return null;
-  return { key: String(plainValue(plain[1])), rest: plain[2] };
+  if (NOT_PLAIN.test(text)) return null;
+  let colon = text.indexOf(":");
+  while (colon >= 0 && !isEnd(colon)) colon = text.indexOf(":", colon + 1);
+  const key = trimBlanksEnd(text.slice(0, Math.max(colon, 0)));
+  if (colon < 0 || /[ \t]#/.test(key)) return null;
+  return { key: String(plainValue(key)), rest: text.slice(colon + 1) };
 }
 
-/** `{ a: b }` or `[a, b]` at the start of the text. Only between entries may a new line start. */
-function readFlow(text: string): { value: Yaml; rest: string } {
+/** Deeper nesting is given up on, before it exhausts the stack. */
+const MAX_DEPTH = 100;
+
+/**
+ * `{ a: b }` or `[a, b]` at the start of `line`, and what stands behind it. Only
+ * between entries and in quotes may it go on in a line below, which `more` gives.
+ */
+function readFlow(line: string, more: () => string): { value: Yaml; rest: string } {
   let at = 0;
+  let lines = 0;
+  let depth = 0;
+  const nextLine = () => {
+    lines += 1;
+    return more();
+  };
   const skip = () => {
-    while (/[ \t\n]/.test(text[at] ?? "")) at += 1;
-    if (at >= text.length || text[at] === "#") giveUp();
+    while (at >= line.length || isBlank(line[at])) {
+      at += 1;
+      if (at <= line.length) continue;
+      line = nextLine();
+      at = 0;
+    }
+    if (line[at] === "#") giveUp();
   };
   const scalar = (): Yaml => {
-    const rest = text.slice(at);
-    const quoted = rest.match(QUOTED)?.[0];
-    const raw = quoted ?? rest.match(/^(?:[^,[\]{}:#\n]|:(?![\s,[\]{}]|$)|(?<![ \t])#)+/)?.[0];
-    if (!raw) return giveUp();
-    at += raw.length;
-    return quoted ? quotedValue(quoted) : plainValue(raw.replace(/[ \t]+$/, ""));
+    if (line[at] === '"' || line[at] === "'") {
+      const quoted = readQuoted(line, at, nextLine);
+      ({ line, at } = quoted);
+      return quoted.value;
+    }
+    const start = at;
+    for (; at < line.length && !",[]{}".includes(line[at]); at += 1) {
+      if (line[at] === ":" && /^(?:[ \t,[\]{}]|$)/.test(line.slice(at + 1, at + 2))) break;
+      if (line[at] === "#" && isBlank(line[at - 1])) break;
+    }
+    return at === start ? giveUp() : plainValue(trimBlanksEnd(line.slice(start, at)));
   };
   const node = (): Yaml => {
-    if (text[at] === "[") {
-      const list: Yaml[] = [];
-      at += 1;
-      for (skip(); text[at] !== "]"; skip()) {
+    if (line[at] !== "[" && line[at] !== "{") return scalar();
+    depth += 1;
+    if (depth > MAX_DEPTH) giveUp();
+    const list: Yaml[] = [];
+    const map: YamlMap = {};
+    const isList = line[at] === "[";
+    const close = isList ? "]" : "}";
+    at += 1;
+    for (skip(); line[at] !== close; skip()) {
+      if (isList) {
         list.push(node());
         skip();
-        if (text[at] === ",") at += 1;
-        else if (text[at] !== "]") giveUp();
-      }
-      at += 1;
-      return list;
-    }
-    if (text[at] !== "{") return scalar();
-    const map: YamlMap = {};
-    at += 1;
-    for (skip(); text[at] !== "}"; skip()) {
-      const key = String(scalar());
-      const end = at;
-      let value: Yaml = null;
-      skip();
-      if (text[at] === ":") {
-        if (text.slice(end, at).includes("\n")) giveUp();
-        at += 1;
+      } else {
+        const from = lines;
+        const key = String(scalar());
+        let value: Yaml = null;
         skip();
-        if (!/[,}]/.test(text[at])) value = node();
-        skip();
+        if (line[at] === ":") {
+          if (lines !== from) giveUp();
+          at += 1;
+          skip();
+          if (line[at] !== "," && line[at] !== "}") value = node();
+          skip();
+        }
+        set(map, key, value);
       }
-      set(map, key, value);
-      if (text[at] === ",") at += 1;
-      else if (text[at] !== "}") giveUp();
+      if (line[at] === ",") at += 1;
+      else if (line[at] !== close) giveUp();
     }
     at += 1;
-    return map;
+    depth -= 1;
+    return isList ? list : map;
   };
   const value = node();
-  return { value, rest: text.slice(at) };
+  return { value, rest: line.slice(at) };
 }
 
 interface Line {
@@ -159,6 +226,7 @@ interface Line {
 /** Block mappings, block lists and what stands in them. `parent` is the indentation of the owner. */
 class BlockReader {
   private at = 0;
+  private depth = 0;
   private readonly lines: Line[];
 
   constructor(lines: Line[]) {
@@ -230,20 +298,26 @@ class BlockReader {
   }
 
   private node(line: Line, parent: number): Yaml {
-    if (DASH.test(line.text)) return this.list(line.indent);
-    return splitEntry(line.text) ? this.mapping(line.indent) : this.scalar(line.text, parent);
+    this.depth += 1;
+    if (this.depth > MAX_DEPTH) return giveUp();
+    const value = DASH.test(line.text)
+      ? this.list(line.indent)
+      : splitEntry(line.text)
+        ? this.mapping(line.indent)
+        : this.scalar(line.text, parent);
+    this.depth -= 1;
+    return value;
   }
 
   private scalar(text: string, parent: number): Yaml {
     if (/^[|>]/.test(text)) return this.blockText(text, parent);
-    if (/^["']/.test(text)) return this.quotedText(text);
-    if (/^[[{]/.test(text)) return this.flow(text);
+    if (/^["'[{]/.test(text)) return this.closed(text);
     // Plain text goes on in deeper lines until a comment.
     const parts: string[] = [];
     let part: string | null = text;
     while (part !== null) {
       const comment = part.search(/[ \t]#/);
-      parts.push((comment < 0 ? part : part.slice(0, comment)).replace(/[ \t]+$/, ""));
+      parts.push(trimBlanksEnd(comment < 0 ? part : part.slice(0, comment)));
       this.at += 1;
       part = null;
       if (comment >= 0) break;
@@ -256,38 +330,28 @@ class BlockReader {
       }
     }
     if (parts.length === 1) return plainValue(parts[0]);
-    if (NOT_PLAIN.test(text) || parts.some((one) => /:(?:\s|$)/.test(one))) return giveUp();
+    if (NOT_PLAIN.test(text) || parts.some((one) => /:(?:[ \t]|$)/.test(one))) return giveUp();
     return parts.join(" ");
   }
 
-  private flow(start: string): Yaml {
-    let text = start;
-    for (let more = 0; ; more += 1) {
+  /** A value with an end of its own, in quotes or brackets, which may stand in a line below. */
+  private closed(text: string): Yaml {
+    const more = () => {
       this.at += 1;
-      try {
-        const { value, rest } = readFlow(text);
-        return NOTHING_MORE.test(rest) ? value : giveUp();
-      } catch (error) {
-        // It may end further down.
-        const line = this.lines[this.at];
-        if (!line || more === 50 || /^(?:---|\.\.\.)/.test(line.text)) throw error;
-        text += `\n${line.text}`;
-      }
-    }
-  }
-
-  private quotedText(start: string): string {
-    let text = start;
-    for (;;) {
-      this.at += 1;
-      const quoted = text.match(QUOTED)?.[0];
-      if (quoted) {
-        return NOTHING_MORE.test(text.slice(quoted.length)) ? quotedValue(quoted) : giveUp();
-      }
       const line = this.lines[this.at];
-      if (!line || /^(?:---|\.\.\.)/.test(line.text) || /\\$/.test(text)) return giveUp();
-      text += `\n${line.text}`;
+      return !line || /^(?:---|\.\.\.)/.test(line.text) ? giveUp() : line.text;
+    };
+    let value: Yaml;
+    let rest: string;
+    if (/^["']/.test(text)) {
+      const quoted = readQuoted(text, 0, more);
+      value = quoted.value;
+      rest = quoted.line.slice(quoted.at);
+    } else {
+      ({ value, rest } = readFlow(text, more));
     }
+    this.at += 1;
+    return NOTHING_MORE.test(rest) ? value : giveUp();
   }
 
   /** `|` and `>`. The line ends of folded text are kept: nothing here depends on them. */
@@ -322,9 +386,10 @@ class BlockReader {
 function quoteAgentHandles(lines: string[]): string[] {
   let block: number | null = null;
   return lines.map((line) => {
+    if (!line.trim()) return line;
     const indent = line.length - line.trimStart().length;
     if (block !== null) {
-      if (!line.trim() || indent > block) return line;
+      if (indent > block) return line;
       block = null;
     }
     if (/^[^#]*:\s*[>|][-+]?\s*(?:#.*)?$/.test(line.trim())) {
@@ -357,10 +422,14 @@ function normalizeKeys(value: Yaml): Yaml {
 }
 
 function readMap(lines: string[], fields: Set<string>): YamlMap {
+  const text = quoteAgentHandles(lines).join("\n");
+  // Control characters. RealTimeX takes them in the text around the block.
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]/.test(text)) giveUp();
   const reader = new BlockReader(
-    quoteAgentHandles(lines)
-      .join("\n")
+    text
       .replace(/^\ufeff/, "")
+      // The end of the last line begins no other one.
+      .replace(/(?:\r\n?|\n)$/, "")
       .split(/\r\n?|\n/)
       .map((line) => {
         const indent = line.match(/^ */)?.[0].length ?? 0;
@@ -428,6 +497,16 @@ function checkCron(text: string): void {
   }
 }
 
+function checkTimeZone(name: string): void {
+  // RealTimeX's date library knows these besides the names of zones.
+  if (/^(?:default|local|system|utc[-+]\d{1,2}(?::\d{2})?)$/i.test(name)) return;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: name });
+  } catch {
+    giveUp();
+  }
+}
+
 function readSettings(value: Yaml | undefined): boolean {
   if (value === undefined || value === null) return false;
   const settings = onlyFields(value, HEARTBEAT_FIELDS);
@@ -436,11 +515,7 @@ function readSettings(value: Yaml | undefined): boolean {
     const text = textOf(settings[key]);
     if (text) checkDuration(text);
   }
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: textOf(settings.timezone) || "UTC" });
-  } catch {
-    giveUp();
-  }
+  checkTimeZone(textOf(settings.timezone) || "UTC");
   if (settings.activeHours !== undefined && settings.activeHours !== null) {
     const { start, end } = onlyFields(settings.activeHours, new Set(["start", "end"]));
     if (!/^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/.test(textOf(start))) giveUp();
@@ -482,19 +557,21 @@ function blockEnd(lines: string[], start: number): number {
 }
 
 function read(content: string): HeartbeatReading {
-  // Control characters.
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]/.test(content)) giveUp();
   if (Buffer.byteLength(content) > 1024 * 1024) giveUp();
 
   let document: YamlMap | null = null;
   let rest: string[];
   let fromExample = false;
   if (content.trimStart().startsWith("---")) {
-    const lines = content.trimStart().split("\n");
+    const trimmed = content.trimStart();
+    const lines = trimmed.split("\n");
     const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
     if (close < 0) giveUp();
     document = readMap(lines.slice(1, close), ROOT_FIELDS);
-    rest = lines.slice(close + 1);
+    // What stands before the opening `---`, such as a byte-order mark, comes before
+    // the first line below the closing one, and can hide a key there.
+    const leading = content.slice(0, content.length - trimmed.length);
+    rest = (leading + lines.slice(close + 1).join("\n")).split("\n");
   } else {
     const lines = content.split("\n");
     const start = lines.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));

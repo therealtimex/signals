@@ -61,7 +61,11 @@ function scoutHeartbeatStatus(
     );
   } else if (state === "unreadable") {
     notes.push(
-      "Signals can't read HEARTBEAT.md as a whole, so it can't switch the heartbeat on or tell whether the scout runs by itself. RealTimeX may reject the file, and then it runs none of the tasks in it. Correct the heartbeat setting and the task list in the file, then deploy the scout again.",
+      "Signals can't read HEARTBEAT.md as a whole, so it can't switch the heartbeat on or tell whether the scout runs by itself. RealTimeX may still read it. If RealTimeX shows an error for the file, correct the heartbeat setting and the task list in it, then deploy the scout again.",
+    );
+  } else if (state === "no_task") {
+    notes.push(
+      "RealTimeX finds no scheduled task for the scout in HEARTBEAT.md, so the scout won't run by itself. Deploy the scout again to add it. If this message comes back, put an empty line above `tasks:` in the file.",
     );
   }
   // RealTimeX starts a shell task only after its owner approved the command.
@@ -358,7 +362,10 @@ export async function readSnowballSeedScoutDeployment(
     let heartbeat: ScoutHeartbeatStatus | undefined;
     if (config.enabled && typeof parsed.deployedAt === "string") {
       heartbeat = scoutHeartbeatStatus(
-        readHeartbeatSwitch((await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? ""),
+        readHeartbeatSwitch(
+          (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ?? "",
+          SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME,
+        ),
       );
     }
     return {

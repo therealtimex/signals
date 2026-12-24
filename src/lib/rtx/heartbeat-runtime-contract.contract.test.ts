@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   deployHeartbeatShellTask,
+  readHeartbeatSwitch,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
 import { readHeartbeatDocument } from "@/lib/rtx/heartbeat-document";
@@ -25,6 +26,7 @@ import { readHeartbeatDocument } from "@/lib/rtx/heartbeat-document";
  * unusable, so an intentional run cannot silently degrade into a skip.
  */
 const PARSER_REL = "server/utils/heartbeat/taskBlock.js";
+const SELECTION_REL = "server/utils/heartbeat/taskSelection.js";
 /** Decides since RealTimeX 1.1.600-dev whether the workspace runs, from the file alone (#330). */
 const DESIRED_STATE_REL = "server/utils/heartbeat/desiredState.js";
 
@@ -242,6 +244,8 @@ interface RuntimeView {
   full: string[];
   /** What the older task reader sees; approval of shell tasks uses it. */
   listed: string[];
+  /** The task of a run that names none; undefined when RealTimeX finds no tasks for it. */
+  defaultTask?: string;
 }
 
 /** Read each file with the reader that decides whether RealTimeX runs the workspace. */
@@ -251,6 +255,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
     console.warn = () => {};
     const { parseHeartbeatDesiredState } = require("./${DESIRED_STATE_REL}");
     const { parseTaskBlock } = require("./${PARSER_REL}");
+    const { resolveDefaultHeartbeatTask } = require("./${SELECTION_REL}");
     const out = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).map((content) => {
       const { status, snapshot } = parseHeartbeatDesiredState(content);
       const tasks = snapshot ? snapshot.tasks : [];
@@ -264,6 +269,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
           .filter((task) => task.cron || (task.interval && task.interval !== "disabled"))
           .map((task) => task.name),
         listed: (parseTaskBlock(content) || []).map((task) => task.name),
+        defaultTask: resolveDefaultHeartbeatTask(content).task?.name,
       };
     });
     fs.writeFileSync(process.argv[2], JSON.stringify(out));
@@ -483,7 +489,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 180_000);
 });
 
 /** A task that uses every kind of value, one line each, so a comment can go between any two. */
@@ -522,6 +528,16 @@ const TASK_LINES = [
   "prompt: \"one\n    two\"",
   "prompt: >-\n    one\n    two",
   "prompt: |2\n    one",
+  "prompt: |+\n    one",
+  "prompt: |+\n    one\n\n",
+  "prompt: see:\u00a0two",
+  "prompt: \u00a0one",
+  "prompt: \"one \n    two\"",
+  "prompt: \"one\\\n    two\"",
+  "prompt: \"one\ttwo\"",
+  "prompt: \"caf\\xe9\"",
+  "prompt: \"caf\\u00e9\"",
+  "prompt: \"one\n\n    two\"",
   "prompt:\n    one\n    two",
   "prompt: [a",
   "prompt: 'a' b",
@@ -554,6 +570,13 @@ const TASK_LINES = [
   "prompt: p\n  executor: shell",
   "prompt: p\n  thread-id: 0x10",
   "prompt: p\n  model: 4.5",
+  "prompt: p\n  model: 01",
+  "prompt: p\n  model: +1",
+  "prompt: p\n  model: 1e3",
+  "prompt: p\n  model: 12345678901234567",
+  "prompt: p\n  cron: 0 8 L * *",
+  "prompt: p\n  cron: 0 8 *,1 * *",
+  "prompt: p\n zzz: 1\n  model: m",
   "prompt: p\n  model: 2026-12-23",
   "prompt: p\n   model: m",
   "prompt: p\n model: m",
@@ -574,6 +597,11 @@ const SETTING_LINES = [
   "check-interval: 0m",
   "timezone: Asia/Ho_Chi_Minh",
   "timezone: Mars/Base",
+  "timezone: UTC+3",
+  "timezone: utc-03:30",
+  "timezone: UTC+3:3",
+  "timezone: local",
+  "timezone: System",
   "active-hours:\n    start: 08:00\n    end: 24:00",
   "active-hours:\n    start: 24:00",
   "active-hours: 08:00-17:00",
@@ -589,6 +617,10 @@ const PLACES: Record<string, (list: string) => string> = {
   "loose, on": (list) => `heartbeat:\n  enabled: true\ntasks:\n${list}\n## Notes\n\nText.\n`,
   "front matter": (list) => `---\ntasks:\n${list}---\n\n# H\n`,
   "front matter, on": (list) => `---\nheartbeat:\n  enabled: true\ntasks:\n${list}---\n`,
+  "front matter, comment only": (list) => `---\n# c\n---\n\ntasks:\n${list}`,
+  "mark, tasks first": (list) => `\uFEFFtasks:\n${list}heartbeat:\n  enabled: true\n`,
+  "mark, front matter, on": (list) => `\uFEFF---\nheartbeat:\n  enabled: true\ntasks:\n${list}---\n`,
+  "mark, tasks right below the front matter": (list) => `\uFEFF---\nheartbeat:\n  enabled: true\n---\ntasks:\n${list}`,
   "front matter, tasks in the text": (list) => `---\nheartbeat:\n  enabled: true\n---\n\ntasks:\n${list}`,
 };
 const OLD_SCOUT = `- name: ${SCOUT.name}\n  executor: shell\n  command: bash old.sh\n  interval: 1h\n`;
@@ -613,6 +645,9 @@ function generateTaskFiles(): Array<{ label: string; content: string }> {
     files.push({ label: line, content: `heartbeat:\n  enabled: true\n  ${line}\ntasks:\n${AGENT_TASK}` });
     files.push({ label: `${line}, alone`, content: `heartbeat:\n  ${line}\ntasks:\n${AGENT_TASK}` });
   }
+  const text = `# H \u0007\n\nheartbeat:\n  enabled: true\ntasks:\n${AGENT_TASK}`;
+  files.push({ label: "control character in the text", content: text });
+  files.push({ label: "control character in the list", content: text.replace("prompt: p", "prompt: p\u0007") });
   return files.flatMap(({ label, content }) => [
     { label: `${label} | lf`, content },
     { label: `${label} | crlf`, content: content.replace(/\n/g, "\r\n") },
@@ -659,6 +694,15 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           fail(`a task changed; RealTimeX reads ${is.status}`);
         }
         const runs = is.status === "valid" && is.enabled === true && is.tasks.includes(SCOUT.name);
+        const opened = readHeartbeatSwitch(edit.content, SCOUT.name);
+        if (opened === "on" && !runs) fail("says on when opened");
+        const first = was.defaultTask;
+        // Outside front matter a `#` line ends the list, and only above it RealTimeX finds the scout.
+        const cut = /\ntasks:(?:\r?\n(?!## Notes).*)*\n#/.test(`\n${content.replace(/[\uFEFF\r]/g, "")}`);
+        const inFrontMatter = /^\uFEFF?---\r?\n(?:heartbeat:\r?\n {2}enabled: true\r?\n)?tasks:/.test(content);
+        if (first && first !== is.defaultTask && (inFrontMatter || !cut || !readHeartbeatDocument(edit.content))) {
+          fail(`the default task was ${first} and is ${is.defaultTask}`);
+        }
         if (["on", "switched_on"].includes(edit.state) !== runs) {
           // Not being sure is allowed, a wrong claim is not.
           if (!runs || readHeartbeatDocument(edit.content)) fail(`says ${edit.state}, runs: ${runs}`);
@@ -670,6 +714,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         const own = /^- name: snowball-seed-scout\r?\n(?: {2}[a-z].*\r?\n)+/gm;
         const rest = (text: string) =>
           text
+            // The mark stays the first character, whatever comes to stand behind it.
+            .replace(/^\uFEFF/, "")
             .replace(own, "")
             .split(/(?<=\n)/)
             .filter((line) => line.trim() !== "")
@@ -685,11 +731,20 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       const unsure = new Set(seen.unsure.map((label) => label.replace(/^.*? \| | \| (?:cr)?lf$/g, "")));
       expect([...unsure].sort()).toEqual([
         '"prompt: &p text"',
+        '"prompt: \\"caf\\\\xe9\\""',
+        '"prompt: \\"one \\n    two\\""',
+        '"prompt: \\"one\\\\\\n    two\\""',
+        '"prompt: \\"one\\ttwo\\""',
+        '"prompt: p\\n  cron: 0 8 *,1 * *"',
+        '"prompt: p\\n  model: +1"',
+        '"prompt: p\\n  model: 01"',
+        '"prompt: p\\n  model: 12345678901234567"',
+        '"prompt: p\\n  model: 1e3"',
         '"prompt: p\\n  model: 2026-12-23"',
         '"prompt: p\\n  thread-id: 0x10"',
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 180_000);
 });
