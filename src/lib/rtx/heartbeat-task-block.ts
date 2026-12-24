@@ -1019,7 +1019,7 @@ function runsUnseen(content: string, name: string): boolean {
 export function retireHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
   const before = readKnown(content);
   const mayBeHidden = before.mistakes.length > 0 && content.includes(task.name);
-  if (!mayBeHidden && placeBesideIndentedList(content, before.reading, task.name) === "none") return content;
+  if (!mayBeHidden && !runsUnseen(content, task.name) && placeBesideIndentedList(content, before.reading, task.name) === "none") return content;
   try {
     return upsertHeartbeatShellTask(content, task);
   } catch (error) {
@@ -1056,6 +1056,8 @@ function goesOnBelow(texts: string[], { start, tail }: HeartbeatTaskItem, barrie
   const column = first === "" || first.startsWith("#") ? indentOf(next ?? "") : dash.length;
   const below = texts.slice(barrier + 1, tail).filter((line) => !isBlankOrComment(line));
   if (below.some((line) => indentOf(line) === column && isTaskField(line.trim().match(/^(["']?)([\w-]+)\1\s*:(?:\s|$)/)?.[2] ?? ""))) return true;
+  // With a blank line above it, it begins a part of its own.
+  if (texts[barrier - 1].trim() === "") return false;
   return below.length > 0 && indentOf(below[0]) > column && indentOf(texts[endAbove(texts, barrier) - 1]) > column;
 }
 

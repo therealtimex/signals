@@ -710,6 +710,13 @@ describe("a text below a heading (#330)", () => {
     });
   }
 
+  it.each(["  prompt: |\n    One\n    two\n", "  prompt: p\n  skills:\n    - mail\n"])("counts as a part of its own below a blank line: %j", (end) => {
+    for (const below of ["    tasks:\n      - name: ex\n        prompt: p\n", "    title: x\n"]) {
+      const text = `tasks:\n- name: morning-brief\n  interval: 24h\n${end}\n## Example\n\n${below}`;
+      for (const edit of Object.values(EDITS)) expect(readSchedule(edit(text))?.map((task) => task.name)).toEqual(["morning-brief", "snowball-seed-scout"]);
+    }
+  });
+
   it("still goes above a task that the line with # cuts in two", () => {
     const text = `tasks:\n${BRIEF}# later\n  timeout: 60\n`;
     expect(EDITS.pause(text)).toContain(`  timeout: 900\n\n${BRIEF}# later\n  timeout: 60\n`);
@@ -717,6 +724,14 @@ describe("a text below a heading (#330)", () => {
 });
 
 describe("a scout in a second list that only the scheduler reads (#330)", () => {
+  it.each(["tasks: []\n", "tasks: # none yet\n\n## More\n"])("is not reported as removed beside an indented list either: %j", (top) => {
+    for (const first of ["  tasks:\n", "  tasks: []\n"]) {
+      const text = `${first}\n## Mine\n\n${top}\ntasks:\n${OWN}`;
+      expect(readSchedule(text)?.some((task) => task.name === scout.name && isDue(task))).toBe(true);
+      expect(() => EDITS.removal(text)).toThrow("Signals did not change HEARTBEAT.md");
+    }
+  });
+
   const TOPS = ["tasks: []\n", "tasks: # none yet\n", `tasks: # mine\n${BRIEF}`, "\uFEFFtasks: []\n"];
   it.each(TOPS)("is never reported as paused or removed while it runs: %j", (top) => {
     for (const eol of ["\n", "\r\n"]) {
