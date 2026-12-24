@@ -396,6 +396,21 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     expect(matcher.find(owner("Bob Andrew Hill"))).toMatchObject({ kind: "known", contact: { id: andrew } });
   });
 
+  it("a card that shows only its address has the name in its fields", async () => {
+    const nameless: GoogleCard = { shown: HOME, given: "Bob", family: "Hill", emails: [HOME], company: "Newco", id: "bob" };
+    const { id } = createContact({ name: HOME, email: HOME });
+    const names = { name: "Bob Hill", firstName: "Bob", lastName: "Hill" };
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring(nameless)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(getContactById(id)).toMatchObject(names);
+    }
+    resetGoogleTables();
+    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
+      expect(await bring(nameless)).toMatchObject({ ...result, errors: [] });
+      expect(listContacts({}).data).toMatchObject([names]);
+    }
+  });
+
   it("a name with quotation marks arrives as it is", async () => {
     await bring({ shown: 'Bob "Bo" Hill', given: 'Bob "Bo"', family: "Hill", emails: [HOME], id: "bob" });
     expect(listContacts({}).data).toMatchObject([{ name: 'Bob "Bo" Hill', firstName: 'Bob "Bo"', lastName: "Hill", email: HOME }]);

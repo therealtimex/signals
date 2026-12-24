@@ -2,6 +2,7 @@ import type { NewContact, NewContactIdentity } from "@/lib/db/types";
 import type { ContactWriteExtras } from "@/lib/db/queries/contacts";
 import type { GooglePerson, GoogleUserInfo } from "@/lib/platforms/gmail/client";
 import type { PlatformUserProfile } from "@/lib/platforms/adapter";
+import { fullNameOf } from "@/lib/platforms/gmail/same-person";
 import type { CardOwner } from "@/lib/platforms/gmail/find-known-contact";
 
 /** Find the primary entry or the first entry from an array of Google person fields. */
@@ -40,7 +41,8 @@ export function mapGooglePersonToContact(
 
   const firstName = primaryName?.givenName ?? "";
   const lastName = primaryName?.familyName ?? "";
-  const name = given(primaryName?.displayName) ?? `${firstName} ${lastName}`.trim();
+  const shown = given(primaryName?.displayName);
+  const name = fullNameOf({ name: shown, firstName: firstName.trim(), lastName: lastName.trim() }) || shown;
 
   return {
     name: name || "Unknown",

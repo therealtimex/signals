@@ -7,7 +7,7 @@ import { getContactById, getContactsByIds, isContactArchived } from "@/lib/db/qu
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
-import { hasRealName, isRealName, isSameName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { fullNameOf, hasRealName, isRealName, isSameName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
 import { takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
 
 type KnownContact = NonNullable<ReturnType<typeof getContactById>>;
@@ -100,9 +100,6 @@ function namesByMerge(): Map<string, string[]> {
   }
   return names;
 }
-
-const fullNameOf = (card: PersonName) =>
-  isRealName(card.name) ? card.name : [card.firstName, card.lastName].filter(Boolean).join(" ");
 
 /** Whether two cards have the same name, also when one of them shows less than its first and last name say. */
 const haveOneName = (a: PersonName, b: PersonName) =>

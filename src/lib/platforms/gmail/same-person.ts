@@ -144,6 +144,10 @@ export function isRealName(name: string | null | undefined): boolean {
   return /[\p{L}\p{N}]/u.test(text) && text !== "Unknown" && !/^\S+@\S+$/.test(text);
 }
 
+/** The full name of a card: the shown one, or its first and last name when it shows none, such as only its address. */
+export const fullNameOf = ({ name, firstName, lastName }: PersonName): string =>
+  isRealName(name) ? name! : [firstName, lastName].filter(Boolean).join(" ");
+
 /** Whether a card has any name, shown or in its fields. */
 export function hasRealName(card: PersonName): boolean {
   return isRealName(card.name) || isRealName([card.firstName, card.lastName].filter(Boolean).join(" "));

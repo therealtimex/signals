@@ -3,13 +3,14 @@ import { ensureContactChannel } from "@/lib/db/queries/contact-channel-writes";
 import { applyLegacyCompanyTitle } from "@/lib/db/queries/contact-employment-writes";
 import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
+import { fullNameOf } from "@/lib/platforms/gmail/same-person";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import type { CardAccount, CardMatcher, CardOwner } from "@/lib/platforms/gmail/find-known-contact";
 import type { TakeoutContactRow } from "@/lib/platforms/gmail/takeout-parse";
 
 function mapTakeoutRowToContact(row: TakeoutContactRow) {
   return {
-    name: row.displayName,
+    name: fullNameOf({ name: row.displayName, firstName: row.firstName, lastName: row.lastName }) || row.displayName,
     // Takeout parses an empty cell as null or "". That is no value, not "clear it": a re-import
     // never deletes a phone number, ends the current employment or clears a title (#584).
     firstName: row.firstName || undefined,
