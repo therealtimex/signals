@@ -1,4 +1,145 @@
-import type { QuarantineStatusFilter } from "./types";
+import type { SnowballCandidatePromotionBlocker } from "@/lib/workflows/snowball-candidate-bulk";
+import type { SnowballCandidateReasonCount } from "@/lib/workflows/snowball-candidates";
+import type { QuarantineCandidateItem, QuarantineStatusFilter } from "./types";
+
+const REASON_GROUPS: Array<{ label: string; reasons: Record<string, string> }> = [
+  {
+    label: "About the profile",
+    reasons: {
+      profile_name_mismatch: "Different name on the profile",
+      profile_corroboration_missing: "Company or role not on the profile",
+      profile_name_missing: "No name on the profile",
+      profile_url_invalid: "Not a LinkedIn profile address",
+    },
+  },
+  {
+    label: "The check could not finish",
+    reasons: {
+      profile_unavailable: "Profile was unavailable",
+      profile_not_authenticated: "Not signed in to LinkedIn",
+      browser_target_unavailable: "Browser was unavailable",
+      attestation_execution_error: "The check stopped with an error",
+    },
+  },
+];
+
+const REASON_LABELS = Object.assign({}, ...REASON_GROUPS.map(({ reasons }) => reasons)) as
+  Record<string, string>;
+
+export function failureReasonLabel(reason: string): string {
+  if (Object.hasOwn(REASON_LABELS, reason)) return REASON_LABELS[reason];
+  const words = reason.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export type ReasonOptionGroup = {
+  label: string;
+  options: Array<{ reason: string; label: string; count: number }>;
+};
+
+/** The filter's choices. The current one stays, with 0, after its last row is gone. */
+export function groupReasonCounts(
+  counts: SnowballCandidateReasonCount[],
+  current?: string,
+): ReasonOptionGroup[] {
+  const remaining = new Map(counts.map(({ reason, count }) => [reason, count]));
+  if (current && !remaining.has(current)) remaining.set(current, 0);
+  const take = (reason: string) => {
+    const count = remaining.get(reason);
+    if (count === undefined) return [];
+    remaining.delete(reason);
+    return [{ reason, label: failureReasonLabel(reason), count }];
+  };
+  const groups = REASON_GROUPS.map(({ label, reasons }) => ({
+    label,
+    options: Object.keys(reasons).flatMap(take),
+  }));
+  groups.push({ label: "Other", options: [...remaining.keys()].flatMap(take) });
+  return groups.filter(({ options }) => options.length > 0);
+}
+
+export const PROMOTION_BLOCKER_LABELS: Record<SnowballCandidatePromotionBlocker, string> = {
+  dismissed: "it is dismissed; reopen it first",
+  name_missing: "it has no name",
+  profile_address: "its address is not a LinkedIn profile",
+  company_profile: "a company already uses this LinkedIn profile",
+};
+
+export function countCandidates(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "candidate" : "candidates"}`;
+}
+
+const NAMED_OTHERS = 5;
+
+/** The open rows a promotion closes although they were not selected. */
+export function describeAlsoPromoted(rows: Array<{ name: string }>): string {
+  const names = rows.slice(0, NAMED_OTHERS).map(({ name }) => name).join(", ");
+  const more = rows.length > NAMED_OTHERS ? ` and ${rows.length - NAMED_OTHERS} more` : "";
+  return `${rows.length} other open ${rows.length === 1 ? "candidate" : "candidates"} with the same LinkedIn profile: ${names}${more}`;
+}
+
+export type PromotePreview = {
+  ready: Array<{ candidate: QuarantineCandidateItem; notes: string[] }>;
+  leftOut: Array<{ candidate: QuarantineCandidateItem; blocker: SnowballCandidatePromotionBlocker }>;
+  /** What the promotion does to Contacts as a whole. */
+  summary: string;
+};
+
+/** What a bulk promotion will do, in the order it runs. */
+export function buildPromotePreview(candidates: QuarantineCandidateItem[]): PromotePreview {
+  const ready: PromotePreview["ready"] = [];
+  const leftOut: PromotePreview["leftOut"] = [];
+  const selected = new Set(candidates.map(({ id }) => id));
+  const firstByProfile = new Map<string, { name: string; hasContact: boolean }>();
+  const names = new Set<string>();
+  // Rows ticked at different times can disagree, and promoting one closes the others of its profile.
+  const companyProfiles = new Set(candidates.flatMap(({ promotion }) =>
+    promotion.blocker === "company_profile" ? [promotion.profileKey] : []
+  ));
+  for (const candidate of candidates) {
+    const { promotion } = candidate;
+    if (promotion.blocker !== null) {
+      leftOut.push({ candidate, blocker: promotion.blocker });
+      continue;
+    }
+    if (companyProfiles.has(promotion.profileKey)) {
+      leftOut.push({ candidate, blocker: "company_profile" });
+      continue;
+    }
+    const { profileKey, contact } = promotion;
+    const notes: string[] = [];
+    const first = firstByProfile.get(profileKey);
+    if (first) {
+      notes.push(first.hasContact
+        ? `Same LinkedIn profile as ${first.name} above, so it goes to the same contact.`
+        : `Same LinkedIn profile as ${first.name} above. They become one contact; a new contact takes its details from that row.`);
+    } else {
+      firstByProfile.set(profileKey, {
+        name: candidate.proposedName,
+        hasContact: contact !== null,
+      });
+      if (contact) {
+        notes.push(`This LinkedIn profile is already on the contact ${contact.name || "without a name"}${contact.archived ? ", which is archived" : ""}. No new contact is added.`);
+      }
+      if (names.has(candidate.proposedNameKey)) {
+        notes.push("Same name as a row above, but another LinkedIn profile. Check whether these profiles belong to the same person.");
+      }
+      const others = promotion.closes.filter(({ id }) => !selected.has(id));
+      if (others.length > 0) notes.push(`This also promotes ${describeAlsoPromoted(others)}.`);
+    }
+    names.add(candidate.proposedNameKey);
+    ready.push({ candidate, notes });
+  }
+  const profiles = [...firstByProfile.values()];
+  const summary = ready.length === 0
+    ? "None of these candidates can be promoted."
+    : !profiles.some(({ hasContact }) => hasContact)
+      ? "Each person is added to Contacts, with their company."
+      : profiles.every(({ hasContact }) => hasContact)
+        ? "Nobody is added to Contacts, because these LinkedIn profiles are already on contacts."
+        : "Each person who is not in Contacts yet is added, with their company.";
+  return { ready, leftOut, summary };
+}
 
 type QuarantineFilterState = {
   status: QuarantineStatusFilter;

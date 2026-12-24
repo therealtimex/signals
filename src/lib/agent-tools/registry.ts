@@ -36,6 +36,7 @@ import {
   recordWorkflowRunContactsSchema,
   attestSnowballLinkedInIdentitySchema,
   listSnowballCandidatesSchema,
+  updateSnowballCandidatesSchema,
 } from "@/lib/agent-tools/schemas";
 import {
   logInteractionSchema,
@@ -198,6 +199,7 @@ import {
   handleRecordWorkflowRunContacts,
   handleAttestSnowballLinkedInIdentity,
   handleListSnowballCandidates,
+  handleUpdateSnowballCandidates,
 } from "@/lib/agent-tools/handlers";
 import { handleListMailAccounts } from "@/lib/agent-tools/mail-handlers";
 import { handleScoreContactFit } from "@/lib/agent-tools/contact-fit-handlers";
@@ -307,6 +309,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: listSnowballCandidatesSchema,
     parameters: zodToParameters(listSnowballCandidatesSchema),
     execute: handleListSnowballCandidates,
+  },
+  update_snowball_candidates: {
+    name: "update_snowball_candidates",
+    description:
+      "Dismiss or reopen quarantined Network Snowball candidates by id, 1 to 100 per call. Returns one result per distinct id, in order: dismissed, reopened, unchanged (already in that state), already_promoted (left alone) or not_found, plus counts per outcome. Dismissing is reversible with reopen and never creates or removes a contact. Promotion is not available here: a person decides it on the dashboard's Quarantine page.",
+    category: "contacts",
+    schema: updateSnowballCandidatesSchema,
+    parameters: zodToParameters(updateSnowballCandidatesSchema),
+    execute: handleUpdateSnowballCandidates,
   },
   get_contact: {
     name: "get_contact",

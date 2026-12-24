@@ -144,6 +144,7 @@ import type {
   removeContactIdentitySchema,
   attestSnowballLinkedInIdentitySchema,
   listSnowballCandidatesSchema,
+  updateSnowballCandidatesSchema,
 } from "@/lib/agent-tools/schemas";
 import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
@@ -211,6 +212,10 @@ import {
   recordSnowballCandidateFailure,
   summarizeSnowballCandidates,
 } from "@/lib/workflows/snowball-candidates";
+import {
+  reviewSnowballCandidates,
+  type SnowballCandidateReviewOutcome,
+} from "@/lib/workflows/snowball-candidate-bulk";
 import {
   isNetworkSnowballTemplateConfig,
 } from "@/lib/workflows/network-snowball";
@@ -533,6 +538,22 @@ export async function handleListSnowballCandidates(
   input: z.infer<typeof listSnowballCandidatesSchema>,
 ) {
   return listSnowballCandidates(input);
+}
+
+export async function handleUpdateSnowballCandidates(
+  input: z.infer<typeof updateSnowballCandidatesSchema>,
+) {
+  const results = reviewSnowballCandidates(
+    input.action,
+    input.candidateIds.map((id) => ({ id })),
+  );
+  const counts: Partial<Record<SnowballCandidateReviewOutcome, number>> = {};
+  for (const { outcome } of results) counts[outcome] = (counts[outcome] ?? 0) + 1;
+  return {
+    action: input.action,
+    counts,
+    results: results.map(({ id, ...result }) => ({ candidateId: id, ...result })),
+  };
 }
 
 export async function handleGetContact(input: z.infer<typeof getContactSchema>) {

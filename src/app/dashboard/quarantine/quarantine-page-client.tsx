@@ -16,18 +16,26 @@ import { PaginationControls } from "@/components/pagination-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import type { SnowballCandidateReasonCount } from "@/lib/workflows/snowball-candidates";
 import { CandidateReviewDialog } from "./candidate-review-dialog";
+import { QuarantineBulkBar } from "./quarantine-bulk-bar";
 import {
   buildQuarantineFilterParams,
+  failureReasonLabel,
   failureReasonFilterParam,
+  groupReasonCounts,
   quarantineFiltersActive,
   quarantinePageUrl,
   statusFilterParam,
@@ -38,6 +46,7 @@ import type {
   QuarantinePageStats,
   QuarantineStatusFilter,
 } from "./types";
+import { useQuarantineBulk } from "./use-quarantine-bulk";
 
 const STATUS_FILTERS: Array<{
   value: QuarantineStatusFilter;
@@ -50,10 +59,6 @@ const STATUS_FILTERS: Array<{
   { value: "all", label: "All" },
 ];
 
-function formatReason(reason: string): string {
-  return reason.replaceAll("_", " ");
-}
-
 function CandidateStatusBadge({ status }: { status: QuarantineCandidateItem["status"] }) {
   if (status === "promoted") return <Badge variant="success">Promoted</Badge>;
   if (status === "dismissed") return <Badge variant="neutral">Dismissed</Badge>;
@@ -62,14 +67,31 @@ function CandidateStatusBadge({ status }: { status: QuarantineCandidateItem["sta
 
 export function CandidateCard({
   candidate,
+  selected = false,
+  onSelect,
   onReview,
 }: {
   candidate: QuarantineCandidateItem;
+  selected?: boolean;
+  /** Omit for a row that can't be selected. */
+  onSelect?: (candidate: QuarantineCandidateItem) => void;
   onReview: (candidate: QuarantineCandidateItem) => void;
 }) {
   return (
-    <Card className="gap-4 p-5" data-testid={`quarantine-candidate-${candidate.id}`}>
+    <Card
+      className={cn("gap-4 p-5", selected && "border-primary")}
+      data-testid={`quarantine-candidate-${candidate.id}`}
+    >
       <div className="flex items-start gap-3">
+        {onSelect ? (
+          <Checkbox
+            checked={selected}
+            onCheckedChange={() => onSelect(candidate)}
+            aria-label={`Select ${[candidate.proposedName, candidate.proposedCompany].filter(Boolean).join(", ")}`}
+            // The padding makes the small box easy to hit on a phone.
+            className="relative mt-2 after:absolute after:-inset-3 after:content-['']"
+          />
+        ) : null}
         <div className="rounded-lg bg-warning/10 p-2 text-warning">
           <ShieldAlert className="size-4" />
         </div>
@@ -85,7 +107,7 @@ export function CandidateCard({
         </div>
       </div>
       <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-        <p className="capitalize">Gate: {formatReason(candidate.failureReason)}</p>
+        <p>{failureReasonLabel(candidate.failureReason)}</p>
         <p className="sm:text-right">
           {candidate.attemptCount} {candidate.attemptCount === 1 ? "attempt" : "attempts"}
         </p>
@@ -171,7 +193,7 @@ function QuarantineFiltersCard({
   currentSearch,
   currentFailureReason,
   currentWorkflowRunId,
-  failureReasons,
+  reasonCounts,
   stats,
   filtersActive,
   onFilter,
@@ -180,7 +202,7 @@ function QuarantineFiltersCard({
   currentSearch?: string;
   currentFailureReason?: string;
   currentWorkflowRunId?: string;
-  failureReasons: string[];
+  reasonCounts: SnowballCandidateReasonCount[];
   stats: QuarantinePageStats;
   filtersActive: boolean;
   onFilter: FilterUpdate;
@@ -190,6 +212,7 @@ function QuarantineFiltersCard({
     const data = new FormData(event.currentTarget);
     onFilter("search", String(data.get("search") ?? "").trim());
   }
+  const allReasons = reasonCounts.reduce((sum, { count }) => sum + count, 0);
 
   return (
     <Card className="gap-4 p-4">
@@ -216,15 +239,20 @@ function QuarantineFiltersCard({
           value={currentFailureReason ?? "all"}
           onValueChange={(reason) => onFilter("reason", failureReasonFilterParam(reason))}
         >
-          <SelectTrigger className="w-full" aria-label="Filter by gate failure">
-            <SelectValue placeholder="All gate failures" />
+          <SelectTrigger className="w-full" aria-label="Filter by reason">
+            <SelectValue placeholder="All reasons" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All gate failures</SelectItem>
-            {failureReasons.map((reason) => (
-              <SelectItem key={reason} value={reason} className="capitalize">
-                {formatReason(reason)}
-              </SelectItem>
+            <SelectItem value="all">All reasons ({allReasons.toLocaleString("en-US")})</SelectItem>
+            {groupReasonCounts(reasonCounts, currentFailureReason).map((group) => (
+              <SelectGroup key={group.label}>
+                <SelectLabel>{group.label}</SelectLabel>
+                {group.options.map(({ reason, label, count }) => (
+                  <SelectItem key={reason} value={reason}>
+                    {label} ({count.toLocaleString("en-US")})
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
           </SelectContent>
         </Select>
@@ -242,17 +270,27 @@ function QuarantineFiltersCard({
 function QuarantineCandidateResults({
   candidates,
   filtersActive,
+  isSelected,
+  onSelect,
   onReview,
 }: {
   candidates: QuarantineCandidateItem[];
   filtersActive: boolean;
+  isSelected: (id: string) => boolean;
+  onSelect: (candidate: QuarantineCandidateItem) => void;
   onReview: (candidate: QuarantineCandidateItem) => void;
 }) {
   if (candidates.length > 0) {
     return (
       <div className="grid gap-4 lg:grid-cols-2">
         {candidates.map((candidate) => (
-          <CandidateCard key={candidate.id} candidate={candidate} onReview={onReview} />
+          <CandidateCard
+            key={candidate.id}
+            candidate={candidate}
+            selected={isSelected(candidate.id)}
+            onSelect={candidate.status === "promoted" ? undefined : onSelect}
+            onReview={onReview}
+          />
         ))}
       </div>
     );
@@ -272,13 +310,65 @@ function QuarantineCandidateResults({
   );
 }
 
+/** Keyed by the filter: the selection lasts across pages, and never outlives the filter it was made in. */
+function QuarantineQueue({
+  candidates,
+  total,
+  page,
+  pageSize,
+  selectableTotal,
+  filterParams,
+  filtersActive,
+}: {
+  candidates: QuarantineCandidateItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  selectableTotal: number;
+  filterParams: URLSearchParams;
+  filtersActive: boolean;
+}) {
+  const [reviewed, setReviewed] = useState<QuarantineCandidateItem | null>(null);
+  const bulk = useQuarantineBulk(filterParams);
+  return (
+    <>
+      <QuarantineBulkBar bulk={bulk} selectableTotal={selectableTotal} />
+
+      <QuarantineCandidateResults
+        candidates={candidates}
+        filtersActive={filtersActive}
+        isSelected={(id) => bulk.state.rows.has(id)}
+        onSelect={(candidate) => bulk.dispatch({ type: "toggle", candidate })}
+        onReview={setReviewed}
+      />
+
+      <PaginationControls
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        createPageUrl={(nextPage) => quarantinePageUrl(filterParams, nextPage)}
+      />
+
+      <CandidateReviewDialog
+        key={reviewed?.id ?? "none"}
+        candidate={reviewed}
+        open={reviewed !== null}
+        onOpenChange={(open) => {
+          if (!open) setReviewed(null);
+        }}
+      />
+    </>
+  );
+}
+
 export function QuarantinePageClient({
   candidates,
   total,
   page,
   pageSize,
   stats,
-  failureReasons,
+  selectableTotal,
+  reasonCounts,
   currentStatus,
   currentSearch,
   currentFailureReason,
@@ -289,14 +379,14 @@ export function QuarantinePageClient({
   page: number;
   pageSize: number;
   stats: QuarantinePageStats;
-  failureReasons: string[];
+  selectableTotal: number;
+  reasonCounts: SnowballCandidateReasonCount[];
   currentStatus: QuarantineStatusFilter;
   currentSearch?: string;
   currentFailureReason?: string;
   currentWorkflowRunId?: string;
 }) {
   const router = useRouter();
-  const [selectedCandidate, setSelectedCandidate] = useState<QuarantineCandidateItem | null>(null);
   const filterState = useMemo(() => ({
     status: currentStatus,
     search: currentSearch,
@@ -308,11 +398,6 @@ export function QuarantinePageClient({
   const updateFilter = useCallback((key: string, value?: string) => {
     router.push(updateQuarantineFilterUrl(filterParams, key, value));
   }, [filterParams, router]);
-
-  const createPageUrl = useCallback(
-    (nextPage: number) => quarantinePageUrl(filterParams, nextPage),
-    [filterParams],
-  );
   const filtersActive = quarantineFiltersActive(filterState);
 
   return (
@@ -328,32 +413,21 @@ export function QuarantinePageClient({
         currentSearch={currentSearch}
         currentFailureReason={currentFailureReason}
         currentWorkflowRunId={currentWorkflowRunId}
-        failureReasons={failureReasons}
+        reasonCounts={reasonCounts}
         stats={stats}
         filtersActive={filtersActive}
         onFilter={updateFilter}
       />
 
-      <QuarantineCandidateResults
+      <QuarantineQueue
+        key={filterParams.toString()}
         candidates={candidates}
-        filtersActive={filtersActive}
-        onReview={setSelectedCandidate}
-      />
-
-      <PaginationControls
+        total={total}
         page={page}
         pageSize={pageSize}
-        total={total}
-        createPageUrl={createPageUrl}
-      />
-
-      <CandidateReviewDialog
-        key={selectedCandidate?.id ?? "none"}
-        candidate={selectedCandidate}
-        open={selectedCandidate !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedCandidate(null);
-        }}
+        selectableTotal={selectableTotal}
+        filterParams={filterParams}
+        filtersActive={filtersActive}
       />
     </div>
   );
