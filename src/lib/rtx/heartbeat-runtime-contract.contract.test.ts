@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   deployHeartbeatShellTask,
+  retireHeartbeatShellTask,
   readHeartbeatSwitch,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
@@ -99,9 +100,9 @@ const SHAPES: Array<{ name: string; content: string; expect: string[] | null }> 
     expect: [EXISTING, SCOUT.name],
   },
   {
-    name: "indented example (inert to the locator)",
+    name: "indented example (RealTimeX reads it as the list, so refused)",
     content: `# H\n\nExample:\n\n    tasks: [{ name: ex }]\n\ntasks:\n\n- name: ${EXISTING}\n  agent: claude\n  prompt: p\n`,
-    expect: [EXISTING, SCOUT.name],
+    expect: null,
   },
   {
     name: "fenced example (live to the parser, so refused)",
@@ -411,8 +412,9 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
     const dir = mkdtempSync(join(tmpdir(), "hb-switch-"));
     try {
       const all = generateFiles();
-      // An indented block that can't be read may hold the user's tasks when no other list is there.
-      const isRefused = ({ label }: GeneratedFile) => /^example first \| .* \| no key \| /.test(label);
+      // RealTimeX takes an indented block for the tasks, and then no list below it.
+      const isRefused = ({ label }: GeneratedFile) =>
+        /^(?:example first|complete example under its own heading|real list, indented) \| /.test(label);
       for (const { content } of all.filter(isRefused)) {
         expect(() => deployHeartbeatShellTask(content, SCOUT, null)).toThrow("did not change HEARTBEAT.md");
       }
@@ -444,8 +446,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         const saysOn = edit.state === "switched_on" || edit.state === "on";
         if (saysOn !== runs) fail(`says ${edit.state}, RealTimeX reads ${is.status}/${is.enabled}`);
         if (runs) {
-          // An indented example is a task only as long as nothing else is found.
-          const expected = [...was.tasks, ...was.listed, SCOUT.name].filter((name) => name !== "ex");
+          const expected = [...was.tasks, ...was.listed, SCOUT.name];
           for (const name of expected) {
             if (!is.tasks.includes(name)) fail(`lost task ${name}`);
           }
@@ -702,11 +703,11 @@ function generateIndentedFiles(): string[] {
   const models = ["m", "&a m", "2026-12-23", "!!str m", "0x10", "1e3", "{{X}}"];
   const texts = ["", "# H\n\n", "# H\n\n## Mission\n\nDo it.\n\n", "\uFEFF"];
   const switches = ["", "heartbeat:\n  enabled: true\n", "heartbeat:\n  enabled: false\n"];
-  const ends = ["", "\n## Notes\n\nText.\n", "\n## N\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n"];
+  const ends = ["", "\n## Notes\n\nText.\n", "\n## N\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n", `\n## N\n\ntasks:\n${OLD_SCOUT}`];
   return models.flatMap((model) =>
     ["", "- name: a2\n  agent: claude\n  prompt: p\n", OLD_SCOUT].flatMap((more) =>
       switches.flatMap((mapping) =>
-        [" ", "  "].flatMap((pad) => {
+        [" ", "  ", "    "].flatMap((pad) => {
           const item = `- name: a\n  agent: claude\n  model: ${model}\n  prompt: p\n`;
           const block = `${mapping}tasks:\n${item}${more}`.replace(/^(?=.)/gm, pad);
           return texts.flatMap((text) =>
@@ -726,26 +727,35 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-indented-"));
     try {
       const files = generateIndentedFiles();
-      const edits = files.map((content) => {
-        try {
-          return deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh");
-        } catch {
-          return null;
-        }
-      });
+      const paused = { ...SCOUT, interval: "disabled" };
+      const actions: Record<string, (content: string) => string> = {
+        deploy: (content) => deployHeartbeatShellTask(content, SCOUT, "Asia/Ho_Chi_Minh").content,
+        pause: (content) => upsertHeartbeatShellTask(content, paused),
+        remove: (content) => retireHeartbeatShellTask(content, paused),
+      };
       const before = readWithRealtimeX(appRepo as string, dir, files);
-      const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit?.content ?? files[index]));
-      const failures = files.flatMap((content, index) => {
-        const others = before[index].full.filter((task) => JSON.parse(task).name !== SCOUT.name);
-        const isKept = others.length > 0 && others.every((task) => after[index].full.includes(task));
-        const says = edits[index]?.state ?? "refused";
-        const runs = after[index].status === "valid" && after[index].enabled === true && after[index].tasks.includes(SCOUT.name);
-        const isRight = says === "refused" || ["on", "switched_on"].includes(says) === runs;
-        return isKept && isRight ? [] : [`${says}, RealTimeX ${after[index].status}: ${JSON.stringify(content)}`];
-      });
+      const failures: string[] = [];
+      for (const [action, run] of Object.entries(actions)) {
+        const edits = files.map((content) => {
+          try {
+            return run(content);
+          } catch {
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit ?? files[index]));
+        files.forEach((content, index) => {
+          const users = before[index].full.filter((task) => JSON.parse(task).name !== SCOUT.name);
+          const isKept = users.length > 0 && users.every((task) => after[index].full.includes(task));
+          // The scout in the block goes on running, so only a refusal is a true answer.
+          const isRefused = action === "deploy" || before[index].tasks.includes(SCOUT.name) || (action === "pause" && !content.includes(SCOUT.name));
+          if (!isKept || isRefused !== (edits[index] === null)) {
+            failures.push(`${action}, ${edits[index] === null ? "refused" : "written"}: ${JSON.stringify(content)}`);
+          }
+        });
+      }
       expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
-      expect(edits.filter((edit) => edit === null).length).toBeGreaterThan(0);
-      expect(files).toHaveLength(7 * 3 * 3 * 2 * 4 * 3 * 2);
+      expect(files).toHaveLength(7 * 3 * 3 * 3 * 4 * 4 * 2);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

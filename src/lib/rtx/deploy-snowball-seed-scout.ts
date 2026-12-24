@@ -8,6 +8,7 @@ import {
   deployHeartbeatShellTask,
   HEARTBEAT_FILENAME,
   readHeartbeatSwitch,
+  retireHeartbeatShellTask,
   upsertHeartbeatShellTask,
   type HeartbeatDeployEdit,
   type HeartbeatShellTask,
@@ -162,9 +163,11 @@ function buildHeartbeatTask(config: SnowballSeedScoutConfig): HeartbeatShellTask
 function planHeartbeat(
   existing: string,
   config: SnowballSeedScoutConfig,
+  isRemoval = false,
 ): { content: string; status?: ScoutHeartbeatStatus } | { error: string } {
   const task = buildHeartbeatTask(config);
   try {
+    if (isRemoval) return { content: retireHeartbeatShellTask(existing, task) };
     if (!config.enabled) return { content: upsertHeartbeatShellTask(existing, task) };
     const edit = deployHeartbeatShellTask(existing, task);
     return {
@@ -212,7 +215,7 @@ export async function deploySnowballSeedScout(
       preflightDir,
       HEARTBEAT_FILENAME,
     );
-    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig) : null;
+    const preflight = preflightHeartbeat ? planHeartbeat(preflightHeartbeat, scoutConfig, input.markUndeployed) : null;
     if (preflight && "error" in preflight) {
       return {
         success: false,
@@ -250,7 +253,7 @@ export async function deploySnowballSeedScout(
   const existingHeartbeat =
     (await readWorkspaceFile(workspaceDir, HEARTBEAT_FILENAME)) ??
     defaultHeartbeatSkeleton();
-  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig);
+  const heartbeat = planHeartbeat(existingHeartbeat, scoutConfig, input.markUndeployed);
   if ("error" in heartbeat) {
     return {
       success: false,

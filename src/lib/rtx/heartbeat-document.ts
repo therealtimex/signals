@@ -28,8 +28,6 @@ export interface HeartbeatTaskReading {
 export interface HeartbeatReading {
   enabled: boolean;
   tasks: HeartbeatTaskReading[];
-  /** The tasks come from a Markdown example (four spaces), read for want of a real list. */
-  fromExample: boolean;
 }
 
 /** RealTimeX ends a block outside front matter at such a line, also when it is meant as a comment. */
@@ -561,7 +559,6 @@ function read(content: string): HeartbeatReading {
 
   let document: YamlMap | null = null;
   let rest: string[];
-  let fromExample = false;
   if (content.trimStart().startsWith("---")) {
     const trimmed = content.trimStart();
     const lines = trimmed.split("\n");
@@ -575,11 +572,10 @@ function read(content: string): HeartbeatReading {
   } else {
     const lines = content.split("\n");
     const start = lines.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
-    if (start < 0) return { enabled: false, tasks: [], fromExample };
+    if (start < 0) return { enabled: false, tasks: [] };
     const end = blockEnd(lines, start);
     document = readMap(lines.slice(start, end), ROOT_FIELDS);
     rest = [...lines.slice(0, start), ...lines.slice(end)];
-    fromExample = /^ {4}/.test(lines[start]);
   }
 
   // A block without `tasks` leaves them to one in the text.
@@ -593,14 +589,13 @@ function read(content: string): HeartbeatReading {
     }
   }
   const enabled = readSettings(document.heartbeat);
-  if (list === undefined || list === null) return { enabled, tasks: [], fromExample };
+  if (list === undefined || list === null) return { enabled, tasks: [] };
   if (!Array.isArray(list)) return giveUp();
   const tasks = list.map(readTask);
   if (new Set(tasks.map((task) => task.key)).size !== tasks.length) giveUp();
   return {
     enabled,
     tasks: tasks.map(({ name, scheduled, source }) => ({ name, scheduled, source })),
-    fromExample,
   };
 }
 

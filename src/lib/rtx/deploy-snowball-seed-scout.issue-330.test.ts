@@ -147,18 +147,6 @@ describe("deploying the scout switches the workspace heartbeat on (#330)", () =>
     expect(next.replace(added?.[1] ?? "", "").replace(added?.[2] ?? "", "")).toBe(other);
   });
 
-  it("puts the switch in front matter when an example hides the tasks key", async () => {
-    const text = `# H\n\n    tasks: [{ name: ex }]\n\ntasks:\n\n${BRIEF}`;
-    const ws = await workspace(text);
-    await ws.deploy();
-
-    const next = await ws.read();
-    // The file with the example can't be read as a whole, so the scout goes on top of the list.
-    const [scout = ""] = next.match(/\n- name: snowball-seed-scout\n(?: {2}.*\n)+/) ?? [];
-    expect(scout).not.toBe("");
-    expect(next.replace(scout, "")).toBe(`---\n${MAPPING}---\n\n${text}`);
-  });
-
   it("writes the task but no switch into a file RealTimeX rejects, and says so", async () => {
     const text = `# H\n\ntasks:\n\n${BRIEF}\nProse without a heading.\n`;
     const ws = await workspace(text);
@@ -643,10 +631,58 @@ describe("the follow-up on whole files (#330)", () => {
     ["four spaces and no other list", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        model: &a m\n        prompt: p\n"],
     ["brackets", "text\n\n tasks: [{ name: b, agent: claude, model: &a m, prompt: p }]\n"],
     ["a list at the start of a line too", " tasks:\n  - name: b\n    agent: claude\n    model: &a m\n    prompt: p\n\n## N\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n"],
-  ])("changes nothing when an indented block that can't be read holds the tasks: %s", async (_name, text) => {
+    ["four spaces, a heading below", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        prompt: p\n        interval: 1h\n\n## Notes\n\nText.\n"],
+    ["an example above a list with items", `# H\n\n    tasks: [{ name: ex }]\n\ntasks:\n\n${BRIEF}`],
+    ["four spaces above a list with items", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        prompt: p\n        interval: 1h\n\n## T\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n"],
+    ["two spaces, a heading below", "  tasks:\n    - name: b\n      agent: claude\n      prompt: p\n\n## Notes\n"],
+    ["four spaces above an empty list", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        prompt: p\n        interval: 1h\n\n## T\n\ntasks: []\n"],
+    ["four spaces above the scout alone", "# H\n\n    tasks:\n      - name: b\n        agent: claude\n        prompt: p\n        interval: 1h\n\n## T\n\ntasks:\n\n- name: snowball-seed-scout\n  executor: shell\n  command: bash old.sh\n  interval: 1h\n"],
+  ])("changes nothing when an indented block holds the tasks: %s", async (_name, text) => {
     const ws = await workspace(text);
     expect(await ws.deploy(true, false)).toMatchObject({
       error: expect.stringContaining("Signals did not change HEARTBEAT.md"),
+    });
+    expect(await ws.read()).toBe(text);
+  });
+
+  it.each([
+    ["four spaces", "    ", "prompt: p", "\n## T\n"],
+    ["two spaces, nothing between", "  ", "prompt: p", ""],
+    ["a form that can't be read", " ", "prompt: p\n    model: &a m", "\n## T\n"],
+    ["a comment above the scout", " ", "prompt: p", "\n## T\n\ntasks:\n- name: c\n  agent: claude\n  prompt: p\n# c\n"],
+  ])("pauses and removes a scout below an indented block, and adds none: %s", async (_name, pad, last, between) => {
+    const block = `tasks:\n  - name: b\n    agent: claude\n    ${last}\n`.replace(/^(?=.)/gm, pad);
+    const scout = "- name: snowball-seed-scout\n  executor: shell\n  command: bash old.sh\n  interval: 1h\n";
+    const above = `# H\n\n${block}${between}${between.includes("tasks:") ? "" : "\ntasks:\n"}`;
+    const remove = (env: Parameters<typeof undeploySnowballSeedScout>[1]) => undeploySnowballSeedScout({ config: buildSnowballSeedScoutTemplateConfig() }, env);
+
+    for (const change of ["pause", "remove"]) {
+      const ws = await workspace(above + scout);
+      if (change === "pause") await ws.deploy(false);
+      else expect(await remove(ws.env)).toMatchObject({ success: true });
+      const next = await ws.read();
+      expect(next.startsWith(above)).toBe(true);
+      expect(next.slice(above.length)).toMatch(/^- name: snowball-seed-scout\n(?: {2}.*\n)* {2}interval: disabled\n(?: {2}.*\n)*$/);
+    }
+
+    // Without the scout there is nothing to pause, and a new list would stop the tasks.
+    const ws = await workspace(above);
+    await ws.deploy(false, false);
+    expect(await ws.read()).toBe(above);
+    expect(await remove(ws.env)).toMatchObject({ success: true });
+    expect(await ws.read()).toBe(above);
+  });
+
+  it.each([
+    ["alone", ""],
+    ["and in a list below", "\n## T\n\ntasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: x\n  interval: 1h\n"],
+  ])("does not claim to pause or remove a scout inside the indented block: %s", async (_name, below) => {
+    const text = `  tasks:\n    - executor: shell\n      name: "snowball-seed-scout"\n      command: x\n      interval: 1h\n${below}`;
+    const ws = await workspace(text);
+    await ws.deploy(false, false);
+    expect(await undeploySnowballSeedScout({ config: buildSnowballSeedScoutTemplateConfig() }, ws.env)).toMatchObject({
+      success: false,
+      errorCode: "unsupported_heartbeat",
     });
     expect(await ws.read()).toBe(text);
   });

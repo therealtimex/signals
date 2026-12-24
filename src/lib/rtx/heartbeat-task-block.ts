@@ -561,30 +561,50 @@ function isSafeEdit(
   const [written] = readHeartbeatDocument(`${TASKS_HEADER}\n${serializeTask(task)}\n`)?.tasks ?? [];
   const own = after?.tasks.filter((one) => one.name === task.name) ?? [];
   if (own.some((one) => one.source !== written?.source)) return false;
-  // A file that can't be read as a whole gives nothing to compare, and an example
-  // counts as a task only as long as there is no real list.
-  if (!before || before.fromExample) return true;
+  // A file that can't be read as a whole gives nothing to compare.
+  if (!before) return true;
   const others = (reading: HeartbeatReading) =>
     JSON.stringify(reading.tasks.flatMap((one) => (one.name === task.name ? [] : [one.source])));
   return after !== null && others(after) === others(before);
 }
 
 /**
- * Whether RealTimeX takes its tasks from a block that is indented as a whole. It reads
- * only one block, so a list at the start of a line is either not read or hides that one.
- * Four spaces above such a list make an example, which may give way to it.
+ * The block RealTimeX takes its tasks from when it is indented as a whole, or null. It
+ * reads only one block, so a list at the start of a line is either not read or hides it.
  */
-function hasIndentedList(text: string): boolean {
-  const texts = splitKeepingEols(text).map(lineText);
+function findIndentedList(texts: string[]): { start: number; end: number } | null {
   const start = texts.findIndex((line) => LOOSE_START_PATTERN.test(line.trim()));
-  if (start < 0 || frontMatterClose(texts) !== null) return false;
+  if (start < 0 || frontMatterClose(texts) !== null) return null;
   const indent = indentOf(texts[start]);
-  const isExample = /^ {4}/.test(texts[start]) && texts.some((line) => /^tasks\s*:/.test(line));
-  if (indent === 0 || isExample) return false;
+  if (indent === 0) return null;
   const heading = texts.findIndex((line, index) => index > start && HEADING_PATTERN.test(line));
-  return texts
-    .slice(start, heading < 0 ? undefined : heading)
+  const end = heading < 0 ? texts.length : heading;
+  const isList = texts
+    .slice(start, end)
     .some((line) => indentOf(line) === indent && /^\s*tasks\s*:/.test(line));
+  return isList ? { start, end } : null;
+}
+
+/** Where a task stands when the file has such a block: `inside` RealTimeX runs it, `below` not. */
+function placeBesideIndentedList(content: string, name: string): "inside" | "below" | "none" | null {
+  const texts = splitKeepingEols(splitMark(content).text).map(lineText);
+  const block = findIndentedList(texts);
+  if (!block) return null;
+  const { items } = locateTaskSection(texts);
+  const isInside = texts.slice(block.start, block.end).some((line, at) => {
+    const index = block.start + at;
+    if (items.some((item) => index >= item.start && index < item.end)) return false;
+    return line.match(/(?:^|[\s{,])name\s*:\s*(?:[&!]\S*\s+)*["']?([^\s"',}]+)/)?.[1] === name;
+  });
+  if (isInside) return "inside";
+  const isBelow = items.some((item) => taskItemName(texts.slice(item.start, item.end)) === name);
+  return isBelow ? "below" : "none";
+}
+
+function refusal(name: string): Error {
+  return new Error(
+    `Signals did not change HEARTBEAT.md, because with the task "${name}" in it RealTimeX would reject the file or read a task in it differently. Check that no other task uses "${name}" as its id, and that all tasks stand under one \`tasks:\` key at the start of a line, each as its own \`- name:\` item. Then try again.`,
+  );
 }
 
 /**
@@ -604,23 +624,31 @@ export function upsertHeartbeatShellTask(
     throw new Error(unsupported);
   }
 
+  // The one that RealTimeX runs can't be changed there, so don't say that it was.
+  if (placeBesideIndentedList(content, task.name) === "inside") throw refusal(task.name);
+
   const before = readHeartbeatDocument(content);
   // The scout goes last, because RealTimeX takes the first task for its default one.
   // Only when that would change another task it goes on top, where it can split none.
   const places: Place[] = before
     ? ["last", "close", "closer", "first"]
     : ["below", "last", "first"];
-  // A block that can be read is compared below. In this one the tasks can't be told.
-  const isHopeless = !before && hasIndentedList(text);
-  for (const place of isHopeless ? [] : places) {
+  for (const place of places) {
     const next = writeTask(text, task, place);
     if (next !== null && isSafeEdit(before, readHeartbeatDocument(mark + next), task)) {
       return mark + next;
     }
   }
-  throw new Error(
-    `Signals did not change HEARTBEAT.md, because with the task "${task.name}" in it RealTimeX would reject the file or read a task in it differently. Check that no other task uses "${task.name}" as its id, and that all tasks stand under one \`tasks:\` key at the start of a line, each as its own \`- name:\` item. Then try again.`,
-  );
+  throw refusal(task.name);
+}
+
+/**
+ * Write the paused task for a removal. Beside an indented block it can't be added; when
+ * no task in the file has its name, there is nothing to pause and the file stays as it is.
+ */
+export function retireHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
+  if (placeBesideIndentedList(content, task.name) === "none") return content;
+  return upsertHeartbeatShellTask(content, task);
 }
 
 /**
@@ -678,8 +706,11 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
   const section = locateTaskSection(texts, longValues);
   const { header, items, indent, barrier, end } = section;
   const serialized = serializeTask(task, indent).split("\n");
+  // Beside an indented block a list must not get a new item, whoever asks for it.
+  const canAdd = findIndentedList(texts) === null;
 
   if (header < 0) {
+    if (!canAdd) return null;
     // Append the key after the existing document rather than guessing a spot
     // inside it; nothing follows, so the block cannot be cut short by a heading.
     const added = [TASKS_HEADER, "", ...serialized].map((line) => line + eol).join("");
@@ -703,7 +734,9 @@ function writeTask(content: string, task: HeartbeatShellTask, place: Place): str
   if (place === "below" && cutEnd === null) return null;
   const kept =
     own.find((item) => item.start < barrier) ??
-    own.find(({ start }) => cutEnd !== null && !texts.slice(cutEnd, start).join("").trim());
+    own.find(({ start }) => cutEnd !== null && !texts.slice(cutEnd, start).join("").trim()) ??
+    (canAdd ? undefined : own[0]);
+  if (!kept && !canAdd) return null;
   for (const duplicate of own.filter((item) => item !== kept).reverse()) {
     let end = duplicate.end;
     // Take the blank lines below it along only when there are some above as well.
@@ -916,6 +949,9 @@ export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwi
  * mapping yet. Call it only for a deploy or a settings save: a mapping makes the
  * file win over settings RealTimeX may still hold in its database.
  *
+ * Throws beside a task block that is indented as a whole, even when the task is in the
+ * file already: RealTimeX would not read it, or no longer read the tasks in the block.
+ *
  * An existing mapping is never changed. Where the mapping can't be added, the
  * task is written all the same and `state` says so.
  */
@@ -924,6 +960,7 @@ export function deployHeartbeatShellTask(
   task: HeartbeatShellTask,
   timeZone: string | null = heartbeatTimeZone(),
 ): HeartbeatDeployEdit {
+  if (placeBesideIndentedList(original, task.name)) throw refusal(task.name);
   const content = upsertHeartbeatShellTask(original, task);
   const { mark, text } = splitMark(content);
   const lines = splitKeepingEols(text);
