@@ -861,6 +861,29 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(planProfilePipelineRun().selectedContactIds.sort()).toEqual([...contactIds].sort());
   });
 
+  it.each([503, 429])("gives contacts six hours when X answers without a picture and Gravatar says %i", async (status) => {
+    connectX();
+    const contactIds = Object.values(await importFollowers(["1001", "1002"]));
+    for (const [index, contactId] of contactIds.entries()) {
+      createContactChannel({
+        contactId, channelType: "email", value: `ada${index}@example.com`, isPrimary: true, source: "test",
+      });
+    }
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+
+    refuse = () => json({ data: ["1001", "1002"].map((id) => ({ id, name: `Person ${id}`, username: `person${id}` })) });
+    pictureAnswers["www.gravatar.com"] = status;
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    const { pictures } = await runPipeline();
+    expect(contactIds.map((id) => pictures[id].status)).toContain("failed");
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([]);
+
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect(planProfilePipelineRun().selectedContactIds.sort()).toEqual([...contactIds].sort());
+    expect(planAvatarCacheSweep().contactIds.sort()).toEqual([...contactIds].sort());
+  });
+
   it("looks the contacts up in a later run when X was down", async () => {
     connectX();
     const contacts = await importFollowers(["1001"]);

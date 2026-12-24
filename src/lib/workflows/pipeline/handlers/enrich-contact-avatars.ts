@@ -361,8 +361,12 @@ async function probeGravatar(
 }
 
 /** Not asked, because the host refuses everybody now. The contact waits like one that was refused. */
-function leaveOutLimitedHost(contactId: string, host: string, xProfileDueAt?: number): PipelineContactOutcome {
-  patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
+function leaveOutLimitedHost(
+  contactId: string,
+  host: string,
+  wait: Partial<AvatarEnrichMetadata>,
+): PipelineContactOutcome {
+  patchAvatarEnrichMetadata(contactId, wait);
   return { contactId, status: "skipped", reason: PICTURE_HOST_LIMITED_REASON, detail: { host } };
 }
 
@@ -422,6 +426,15 @@ async function enrichOneContact(
   // (#183). It gets a wait of its own for X, after which a run can ask again.
   const isXPending = identities.some((identity) => isAwaitingXProfile(identity, nowUnix()));
   const xProfileDueAt = isXPending ? nextXProfileDueAt(contact, ctx) : undefined;
+  // X has answered since the last search. That search ended without a picture while nobody knew who
+  // this is, so it says nothing any more: when a source refuses now, the contact must come back.
+  const hasXAnswered = !isXPending && readAvatarEnrich(contact.metadata).xProfileDueAt !== undefined;
+  // Counted from the refusal, not from the start: a request can take a while.
+  const waitAfterRefusal = (): Partial<AvatarEnrichMetadata> => ({
+    throttledAt: nowUnix(),
+    xProfileDueAt,
+    ...(hasXAnswered ? { exhaustedAt: undefined } : {}),
+  });
 
   const isResting = isXPending && areLookupServicesResting(contact, ctx);
 
@@ -447,14 +460,8 @@ async function enrichOneContact(
   // Throttling is not a verdict on the contact, so it stays in the backlog — but it must not stay
   // at the *head* of it. The planner orders deterministically, so without a cooldown the same
   // throttled batch is re-selected forever and everything behind it starves.
-  if (commit.status === "transient" || commit.status === "limited") {
-    // X has answered since the last search. That search ended without a picture while nobody knew
-    // who this is, so it says nothing any more, and the contact must come back for the new picture.
-    const hasXAnswered = !isXPending && readAvatarEnrich(contact.metadata).xProfileDueAt !== undefined;
-    if (hasXAnswered) patchAvatarEnrichMetadata(contactId, { exhaustedAt: undefined });
-  }
   if (commit.status === "transient") {
-    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
+    patchAvatarEnrichMetadata(contactId, waitAfterRefusal());
     return {
       contactId,
       status: "failed",
@@ -462,7 +469,7 @@ async function enrichOneContact(
       detail: { source: "avatar_cache" },
     };
   }
-  if (commit.status === "limited") return leaveOutLimitedHost(contactId, commit.host, xProfileDueAt);
+  if (commit.status === "limited") return leaveOutLimitedHost(contactId, commit.host, waitAfterRefusal());
 
   if (isResting) {
     patchAvatarEnrichMetadata(contactId, { xProfileDueAt });
@@ -471,17 +478,15 @@ async function enrichOneContact(
 
   const email = resolveContactPrimaryEmail(contactId);
   if (email) {
-    if (limitedHosts?.has(GRAVATAR_HOST)) return leaveOutLimitedHost(contactId, GRAVATAR_HOST, xProfileDueAt);
+    if (limitedHosts?.has(GRAVATAR_HOST)) return leaveOutLimitedHost(contactId, GRAVATAR_HOST, waitAfterRefusal());
     const probe = await probeGravatar(email, ctx.fetchImpl);
     if (probe.status === "verified") {
       patchAvatarEnrichMetadata(contactId, { gravatarVerifiedAt: nowUnix() });
       return { contactId, status: "verified", detail: { source: "gravatar" } };
     }
     if (probe.status === "failed") {
-      if (probe.isLimited) {
-        limitedHosts?.add(GRAVATAR_HOST);
-        patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
-      }
+      if (probe.isLimited) limitedHosts?.add(GRAVATAR_HOST);
+      if (probe.isLimited || hasXAnswered) patchAvatarEnrichMetadata(contactId, waitAfterRefusal());
       return { contactId, status: "failed", reason: probe.message, detail: { source: "gravatar" } };
     }
     patchAvatarEnrichMetadata(contactId, { gravatarMissAt: nowUnix() });
