@@ -182,7 +182,7 @@ export function createCardMatcher() {
   const isRemembered = (card: CardOwner, contact: KnownContact) => {
     if (!card.idIsAddress) return rememberedCard(card.id)?.contactId === contact.id;
     const here = rememberedByAddress(card.id).find((identity) => identity.contactId === contact.id);
-    return !!here && !!savedNames(here).cardNames?.includes(fullNameOf(card.name) ?? "");
+    return !!here && !!savedNames(here).cardNames?.some((name) => haveOneName(card.name, { name }));
   };
 
   /**
@@ -247,7 +247,8 @@ export function createCardMatcher() {
       const fitting = [...candidates.values()].filter((one) => fits(card.name, one));
       const free = fitting.filter((one) => !isOfAnotherCard(card, one));
       if (free.length === 0) return { kind: "new", knownAddress: withAddress.length > 0 };
-      // A remembered contact that was archived is still known, but one that is in use comes first.
+      // A remembered contact that was archived is still known, but one that is in use comes first. The contact of
+      // another card counts here too: that it is taken doesn't make the one that is left over the right one.
       const possible = free.some(isInUse) ? fitting.filter(isInUse) : free;
       // With several, only the card's own name decides, never an initial, another spelling or who is left over.
       const named =

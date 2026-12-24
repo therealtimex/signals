@@ -361,6 +361,41 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     expect(namesAndCompanies()).toEqual(["Alice Hill, null", "Bob Hill, null"]);
   });
 
+  describe("Bob Andrew Hill had the card Bob Hill, and now Google has Bob A. Hill too", () => {
+    const other = card("Bob", { shown: "Bob A. Hill", company: "Other", id: "other" });
+    const typed = async (name: string, shown: string) => {
+      const [given, family] = shown.split(" ");
+      const id = contact(name, "Acme");
+      expect(await bring(card(given!, { shown, family, id: "bob" }))).toMatchObject({ added: 0, updated: 1 });
+      updateContact(id, { name });
+      return id;
+    };
+
+    it.each(["Bob Hill", "BOB HILL", "bob hill", "Bob  Hill"])("written as %j, the card still goes to its contact", async (shown) => {
+      const [given, family] = shown.split(/ +/);
+      const id = await typed("Bob Andrew Hill", "Bob Hill");
+      expect(await bring(card(given!, { shown, family, company: "Again", id: "bob" }), other)).toMatchObject({ added: 1, updated: 1, skipped: 0, errors: [] });
+      expect(getContactById(id)!.company).toBe("Again");
+      expect(count()).toBe(2);
+    });
+
+    it.runIf(!hasOwnId)("with other accents it is another name, because the card has no id of its own", async () => {
+      const id = await typed("Bùi Văn Hà", "Hà Bùi");
+      const cards = [["Ha Bui", "Ha", "Bui"], ["Hà V. Bùi", "Hà", "Bùi"]].map(([shown, given, family]) => card(given!, { shown, family, company: "Other" }));
+      expect(await bring(...cards)).toMatchObject({ added: 2, updated: 0, errors: [] });
+      expect(getContactById(id)!.company).toBe("Newco");
+    });
+  });
+
+  it("the contact with the card's name went to another card: the one that is left over isn't taken for it", async () => {
+    const matcher = createCardMatcher();
+    const owner = (name: string) => ({ id: name, idIsAddress: false, name: { name }, emails: [HOME], phones: [] });
+    const [bob, andrew] = [contact("Bob Hill", "Acme"), contact("Bob Andrew Hill", "Globex")];
+    matcher.remember(owner("Bob Hill Jr."), bob, { platform: "gmail", platformData: "{}" });
+    expect(matcher.find(owner("Bob Hill"))).toEqual({ kind: "unclear" });
+    expect(matcher.find(owner("Bob Andrew Hill"))).toMatchObject({ kind: "known", contact: { id: andrew } });
+  });
+
   it("a name with quotation marks arrives as it is", async () => {
     await bring({ shown: 'Bob "Bo" Hill', given: 'Bob "Bo"', family: "Hill", emails: [HOME], id: "bob" });
     expect(listContacts({}).data).toMatchObject([{ name: 'Bob "Bo" Hill', firstName: 'Bob "Bo"', lastName: "Hill", email: HOME }]);
