@@ -82,6 +82,7 @@ const missing = new Set<string>();
 let lookups: string[][] = [];
 let refuse: ((request: number) => Response | undefined) | undefined;
 let refusePictures = false;
+let refuseXPictures = false;
 /** Requests to unavatar.io and Gravatar, which know no picture unless they refuse. */
 let pictureRequests: string[] = [];
 let threadMessages: string[] = [];
@@ -120,6 +121,7 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
     return refuse?.(lookups.length) ?? xAnswer(ids);
   }
   if (url.href === "https://api.x.com/2/oauth2/token") return json({ error: "invalid_grant" }, 400);
+  if (url.hostname === "pbs.twimg.com" && refuseXPictures) return new Response(null, { status: 503 });
   if (url.hostname === "pbs.twimg.com") {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
@@ -278,6 +280,7 @@ beforeEach(() => {
   lookups = [];
   refuse = undefined;
   refusePictures = false;
+  refuseXPictures = false;
   pictureRequests = [];
   threadMessages = [];
   unexpected = [];
@@ -633,6 +636,27 @@ describe("from an X archive to contacts with names (#183)", () => {
 
     await runPipeline({ contactIds: [contactId] });
     expect(pictureRequests).toEqual([avatarUrl, avatarUrl]);
+  });
+
+  it("comes back for the picture when X answers later and its picture server refuses then", async () => {
+    connectX();
+    const contacts = await importFollowers(["1001"]);
+    const contactId = contacts["1001"];
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+    await runPipeline();
+
+    refuse = undefined;
+    refuseXPictures = true;
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect((await runPipeline()).pictures[contactId]).toMatchObject({ status: "failed" });
+    expect(getContactById(contactId)!.name).toBe("Person 1001");
+
+    passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([contactId]);
+    expect(planAvatarCacheSweep().contactIds).toEqual([contactId]);
+    refuseXPictures = false;
+    await runPipeline();
+    expectNamed(contactId, "1001");
   });
 
   it("looks the contacts up in a later run when X was down", async () => {

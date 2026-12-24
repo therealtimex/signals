@@ -416,7 +416,14 @@ async function enrichOneContact(
   // at the *head* of it. The planner orders deterministically, so without a cooldown the same
   // throttled batch is re-selected forever and everything behind it starves.
   if (commit.status === "transient") {
-    patchAvatarEnrichMetadata(contactId, { throttledAt: nowUnix(), xProfileDueAt });
+    // X has answered since the last search. That search ended without a picture while nobody knew
+    // who this is, so it says nothing any more, and the contact must come back for the new picture.
+    const hasXAnswered = !isXPending && readAvatarEnrich(contact.metadata).xProfileDueAt !== undefined;
+    patchAvatarEnrichMetadata(contactId, {
+      throttledAt: nowUnix(),
+      xProfileDueAt,
+      ...(hasXAnswered ? { exhaustedAt: undefined } : {}),
+    });
     return {
       contactId,
       status: "failed",
