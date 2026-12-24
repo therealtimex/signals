@@ -277,10 +277,15 @@ type AvatarCommit =
   /** The only sources left have reached their limit earlier in this press. */
   | { status: "limited"; host: string };
 
-const GRAVATAR_HOST = "www.gravatar.com";
+const GRAVATAR = "gravatar.com";
+/** Services that know pictures of many people. All hosts below such a name share one limit. */
+const LOOKUP_SERVICES = ["unavatar.io", GRAVATAR];
 
+/** The name under which a limit counts: that of the lookup service, or else the host itself. */
 function pictureHost(url: string): string {
-  return URL.canParse(url) ? new URL(url).hostname : "";
+  if (!URL.canParse(url)) return "";
+  const { hostname } = new URL(url);
+  return LOOKUP_SERVICES.find((service) => hostname === service || hostname.endsWith(`.${service}`)) ?? hostname;
 }
 
 /**
@@ -323,7 +328,7 @@ async function commitFirstWorkingCandidate(
 function gravatarProbeUrl(email: string): string {
   const normalized = email.trim().toLowerCase();
   const hash = createHash("md5").update(normalized).digest("hex");
-  return `https://${GRAVATAR_HOST}/avatar/${hash}?d=404`;
+  return `https://www.${GRAVATAR}/avatar/${hash}?d=404`;
 }
 
 async function probeGravatar(
@@ -381,9 +386,7 @@ function nextXProfileDueAt(contact: { metadata: string | null }, ctx: PipelineSt
 
 /** By host, because an account can also hold an address of unavatar.io or Gravatar as its picture. */
 function isLookupServiceUrl(url: string): boolean {
-  if (!URL.canParse(url)) return false;
-  const { hostname } = new URL(url);
-  return ["unavatar.io", "gravatar.com"].some((host) => hostname === host || hostname.endsWith(`.${host}`));
+  return LOOKUP_SERVICES.includes(pictureHost(url));
 }
 
 /**
@@ -478,14 +481,14 @@ async function enrichOneContact(
 
   const email = resolveContactPrimaryEmail(contactId);
   if (email) {
-    if (limitedHosts?.has(GRAVATAR_HOST)) return leaveOutLimitedHost(contactId, GRAVATAR_HOST, waitAfterRefusal());
+    if (limitedHosts?.has(GRAVATAR)) return leaveOutLimitedHost(contactId, GRAVATAR, waitAfterRefusal());
     const probe = await probeGravatar(email, ctx.fetchImpl);
     if (probe.status === "verified") {
       patchAvatarEnrichMetadata(contactId, { gravatarVerifiedAt: nowUnix() });
       return { contactId, status: "verified", detail: { source: "gravatar" } };
     }
     if (probe.status === "failed") {
-      if (probe.isLimited) limitedHosts?.add(GRAVATAR_HOST);
+      if (probe.isLimited) limitedHosts?.add(GRAVATAR);
       if (probe.isLimited || hasXAnswered) patchAvatarEnrichMetadata(contactId, waitAfterRefusal());
       return { contactId, status: "failed", reason: probe.message, detail: { source: "gravatar" } };
     }

@@ -132,7 +132,7 @@ const network = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Prom
   if (url.hostname === "pbs.twimg.com" || (hasUnavatar && url.hostname === "unavatar.io")) {
     return new Response(new Uint8Array(PIXEL), { headers: { "content-type": "image/png" } });
   }
-  if (url.hostname === "unavatar.io" || url.hostname === "www.gravatar.com") {
+  if (/(^|\.)(unavatar\.io|gravatar\.com)$/.test(url.hostname)) {
     pictureRequests.push(url.href);
     return new Response(null, { status: pictureAnswers[url.hostname] ?? (refusePictures ? 503 : 404) });
   }
@@ -437,7 +437,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
   it.each([
     ["unavatar.io", { "unavatar.io": 429 }],
-    ["www.gravatar.com", { "unavatar.io": 404, "www.gravatar.com": 429 }],
+    ["gravatar.com", { "unavatar.io": 404, "www.gravatar.com": 429 }],
   ])("goes on without %s for the rest of the press once its limit is reached", async (host, answers) => {
     vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
     pictureAnswers = answers;
@@ -452,7 +452,7 @@ describe("from an X archive to contacts with names (#183)", () => {
 
     const first = await runPipeline({ batchSize: 3, scheduleDrain: true });
 
-    expect(pictureRequests.filter((asked) => new URL(asked).hostname === host)).toHaveLength(1);
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(host))).toHaveLength(1);
     expect(personaCount()).toBe(7);
     expect(pipelineRuns().map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
     expect((JSON.parse(pipelineRuns()[2].result!) as PipelineRunResult).continuation)
@@ -467,7 +467,27 @@ describe("from an X archive to contacts with names (#183)", () => {
     passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
     pictureRequests = [];
     await runPipeline({ batchSize: 3, scheduleDrain: true });
-    expect(pictureRequests.filter((asked) => new URL(asked).hostname === host)).toHaveLength(1);
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(host))).toHaveLength(1);
+  });
+
+  it.each([
+    ["gravatar.com", ["secure.gravatar.com", "www.gravatar.com", "gravatar.com", "0.gravatar.com"], "/avatar/0123456789abcdef0123456789abcdef"],
+    ["unavatar.io", ["unavatar.io", "www.unavatar.io"], "/x/somebody"],
+  ])("counts a limit of %s for all of its hosts", async (service, hosts, path) => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    pictureAnswers = Object.fromEntries(hosts.map((host) => [host, 429]));
+    for (const host of hosts) {
+      const contact = createContact({ name: `Friend at ${host}` });
+      createIdentity({
+        contactId: contact.id, platform: "whatsapp", platformUserId: `friend-${host}`, isActive: 1,
+        avatarUrl: `https://${host}${path}`,
+      });
+    }
+
+    const run = await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    expect(pictureRequests.filter((asked) => new URL(asked).hostname.endsWith(service))).toHaveLength(1);
+    expect(run.advice.join(" ")).toContain(`The picture service ${service} has reached its limit`);
   });
 
   it("stops after two batches when a connected X does not answer, also with a contact that needs no lookup", async () => {
