@@ -165,7 +165,7 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
     linkedMedia: new Set(written.map((link) => link.media_key)),
     /** The files X names on its own link to this post's pictures or video: they are attached for sure. */
     ownMedia: new Set(
-      all.filter((link) => !isWritten(link) && statusIdInUrl(link.expanded_url) === tweet.id).map((link) => link.media_key)
+      all.flatMap((link) => (!isWritten(link) && statusIdInUrl(link.expanded_url) === tweet.id ? [link.media_key] : []))
     ),
     /** A link to a post's picture or video, without X saying whether it counts that as attached. */
     unclearMedia: written.some((link) => !link.media_key && leadsToMedia(link)),
