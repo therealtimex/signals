@@ -364,7 +364,7 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
             normalized.platform as PublishPlatformTarget,
             handle
           );
-        const { id: targetId, handle: targetHandle } = actingTarget;
+        const { id: targetId } = actingTarget;
 
         // A repost reports the post it repeats, which can already be here under its own item.
         const repeatsKnownPost =
@@ -384,8 +384,8 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
             },
             (post, item) =>
               whyNotPublishedByJob(
-                post, item, { createdAt: job.createdAt, payload: job.payloadParsed }, account,
-                [handle, targetHandle, existingTarget.expectedHandle]
+                post, item, { createdAt: job.createdAt, payload: job.payloadParsed },
+                [handle, existingTarget.expectedHandle]
               ),
             (post) => whyPublishedEarlier(post, job)
           );

@@ -8,10 +8,12 @@ import { createContentPost, getContentItem, getContentPostByPlatformId } from "@
 import { createEngagement } from "@/lib/db/queries/engagements";
 import { resolveEngagementTargetContact } from "@/lib/db/queries/engagement-target-contact";
 import { getLaunchById } from "@/lib/db/queries/launches";
+import { getPlatformAccountById } from "@/lib/db/queries/platform-accounts";
 import { getPlatformTargetById } from "@/lib/db/queries/platform-targets";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { assertExternalEffectAllowed } from "@/lib/instance/guard";
+import { X_USER_KEY } from "@/lib/platforms/x/mappers";
 import { ensureXPlatformAccount } from "@/lib/publish/ensure-platform-account";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { readContentWriting } from "@/lib/writing/content-writing";
@@ -120,7 +122,11 @@ export async function beginXReply(
     const id = item?.id ?? "xreply_" + sha256Canonical([targetId, tweetId, text]);
     const fields = {
       platformAccountId: accountId, contactId, status: "publishing" as const,
-      platformData: JSON.stringify({ ...parseTemplateConfig(item?.platformData), xReply: attempt }),
+      platformData: JSON.stringify({
+        ...parseTemplateConfig(item?.platformData), xReply: attempt,
+        // The X API sends as whoever is connected now. A browser reply has its target instead.
+        [X_USER_KEY]: browser ? undefined : getPlatformAccountById(accountId)?.displayName,
+      }),
     };
     if (item) {
       const changed = db.update(contentItems).set(fields)
@@ -201,7 +207,11 @@ export function confirmXReply(id: string, platformPostId: string, attemptId: str
       templateId: null, threadId: null,
       platformData: JSON.stringify({ action: "reply", tweetId: approval.tweetId, contentItemId: id, approval }),
     });
-    db.update(contentItems).set({ status: "published", updatedAt: now }).where(eq(contentItems.id, id)).run();
+    const data = parseTemplateConfig(item.platformData);
+    // X was connected as another user meanwhile: who sent the reply isn't known.
+    if (data[X_USER_KEY] !== getPlatformAccountById(item.platformAccountId)?.displayName) delete data[X_USER_KEY];
+    db.update(contentItems).set({ status: "published", updatedAt: now, platformData: JSON.stringify(data) })
+      .where(eq(contentItems.id, id)).run();
     return engagement.id;
   });
 }

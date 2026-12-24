@@ -4,7 +4,8 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/platforms/x/engage/route";
 import { encrypt } from "@/lib/auth/crypto";
 import { db } from "@/lib/db/client";
-import { platformAccounts } from "@/lib/db/schema";
+import { contentItems, contentPosts, platformAccounts } from "@/lib/db/schema";
+import { listCheckablePosts } from "@/lib/publish/check-published-post";
 import { resetCoreTables } from "@/test/db";
 
 function seedConnectedXAccount() {
@@ -76,5 +77,28 @@ describe("POST /api/platforms/x/engage", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ success: true, action: "like", result: { liked: true } });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["keeps who sent a reply", "@owner", "owner"],
+    ["doesn't guess who sent a reply when X was connected as another user meanwhile", "@another", null],
+  ])("%s", async (_name, displayName, handle) => {
+    seedConnectedXAccount();
+    const { id: targetId } = db.select().from(platformAccounts).get()!;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      db.update(platformAccounts).set({ displayName }).run();
+      return Response.json({ data: { id: "900", text: "Thanks!" } });
+    }));
+    const reply = { tweetId: "800", text: "Thanks!", targetId };
+
+    const res = await engage({
+      action: "reply", ...reply,
+      approval: { ...reply, by: "user", at: 1, evidence: { kind: "ui", route: "/dashboard" } },
+    });
+
+    expect(await res.json()).toMatchObject({ success: true });
+    expect(db.select().from(contentPosts).get()).toMatchObject({ platformPostId: "900", targetId: null });
+    const { id } = db.select().from(contentItems).get()!;
+    expect(listCheckablePosts(id)).toMatchObject([{ platformPostId: "900", handle }]);
   });
 });

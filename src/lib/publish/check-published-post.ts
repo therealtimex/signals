@@ -12,7 +12,7 @@ import { getPlatformAccountById, listPlatformAccounts } from "@/lib/db/queries/p
 import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
 import { contentActivities, contentPosts, platformTargets } from "@/lib/db/schema";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
-import type { ContentPost, PlatformAccount } from "@/lib/db/types";
+import type { ContentItem, ContentPost, PlatformAccount } from "@/lib/db/types";
 import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
 import { checkRateLimit, RateLimitError } from "@/lib/platforms/rate-limiter";
 import {
@@ -23,7 +23,7 @@ import {
   type XLookupError,
   type XTweet,
 } from "@/lib/platforms/x/client";
-import { extractTweetMetrics } from "@/lib/platforms/x/mappers";
+import { extractTweetMetrics, X_USER_KEY } from "@/lib/platforms/x/mappers";
 import {
   comparePost,
   type CheckFinding,
@@ -33,6 +33,7 @@ import {
 } from "@/lib/platforms/x/post-compare";
 import { normalizePublishJobKind } from "@/lib/publish/payload";
 import type { PublishJobPayload } from "@/lib/publish/types";
+import { parseTemplateConfig } from "@/lib/workflows/template-config";
 
 /** The numbers a check reports, by the name X's own page uses, and X's counter for each. */
 const NUMBERS = {
@@ -94,6 +95,12 @@ const now = () => Math.floor(Date.now() / 1000);
 export const plainHandle = (handle: string | null | undefined) =>
   handle?.trim().replace(/^@/, "").toLowerCase() || null;
 
+/** The X user whose post an item is, as a sync or a reply through the X API stored it. */
+export function xUserOf(item: ContentItem | undefined): string | null {
+  const user = parseTemplateConfig(item?.platformData)[X_USER_KEY];
+  return typeof user === "string" ? plainHandle(user) : null;
+}
+
 /** What a publish job told the publisher to send. */
 export function sentByJob(payload: PublishJobPayload): SentPost {
   return {
@@ -113,6 +120,7 @@ export function sentByJob(payload: PublishJobPayload): SentPost {
  */
 export function listCheckablePosts(contentItemId: string): CheckablePost[] {
   const jobs = listPublishJobsForContentItem(contentItemId);
+  const xUser = xUserOf(getContentItem(contentItemId));
   return db
     .select()
     .from(contentPosts)
@@ -138,7 +146,7 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
         {
           post,
           platformPostId,
-          handle: plainHandle(reported?.target.handle) ?? plainHandle(target?.handle),
+          handle: plainHandle(reported?.target.handle) ?? plainHandle(target?.handle) ?? xUser,
           sent: reported ? sentByJob(reported.payload) : null,
         },
       ];
@@ -146,15 +154,13 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
 }
 
 /** The connected account that published the post, or why it can't be asked. */
-function accountThatPublished({ post, handle }: CheckablePost): PlatformAccount | string {
+function accountThatPublished({ handle }: CheckablePost): PlatformAccount | string {
   const connected = listPlatformAccounts().filter((a) => a.platform === "x" && a.credentialsEncrypted);
   if (connected.length === 0) return "X isn't connected, so Signals can't read the post.";
-  // A post sent through the X API has no browser profile: its own account sent it.
+  // The account row of the post proves nothing: connecting X as another user keeps the row.
   const account = handle
     ? connected.find((candidate) => plainHandle(candidate.displayName) === handle)
-    : post.targetId
-      ? undefined
-      : connected.find((candidate) => candidate.id === post.platformAccountId);
+    : undefined;
   if (!account) {
     const others = connected.map((candidate) => candidate.displayName).join(", ");
     return handle

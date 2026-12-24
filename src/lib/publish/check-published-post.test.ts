@@ -324,7 +324,9 @@ describe("checkPublishedPost", () => {
 
   it("has nothing to compare for a post sent without a publish job", async () => {
     connect();
-    const item = createContentItem({ body: text, contentType: "post", status: "published" });
+    const item = createContentItem({
+      body: text, contentType: "reply", status: "published", platformData: JSON.stringify({ xUser: "@Brand" }),
+    });
     createContentPost({
       contentItemId: item.id, platformAccountId: "account-@brand", platformPostId: ID, status: "published",
     });
@@ -332,6 +334,32 @@ describe("checkPublishedPost", () => {
     expect(await check(item.id)).toMatchObject({
       live: { state: "right" }, text: { state: "not_checked" }, media: { state: "not_checked" }, numbers: { likes: 7 },
     });
+  });
+
+  it("asks only as the user who published, also after X was connected as another one", async () => {
+    connect();
+    const fetchMock = x({ data: tweet() });
+    const stored = (platformData: string, id: string) => {
+      const item = createContentItem({ body: text, contentType: "post", status: "published", platformData });
+      createContentPost({ contentItemId: item.id, platformAccountId: "account-@brand", platformPostId: id, status: "published" });
+      return item.id;
+    };
+    const known = stored(JSON.stringify({ xUser: "@brand" }), "1");
+    const unknown = stored("{}", "2");
+    db.update(platformAccounts).set({ displayName: "@another" }).run();
+
+    expect(await check(known)).toMatchObject({
+      askedAs: null, live: {
+        state: "not_checked", detail: "The post was published by @brand, but the connected X account is @another.",
+      },
+    });
+    expect(await check(unknown)).toMatchObject({
+      askedAs: null, live: {
+        state: "not_checked",
+        detail: "Signals doesn't know which X account published the post. The connected one is @another.",
+      },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("refuses what isn't a post published here, without asking X", async () => {

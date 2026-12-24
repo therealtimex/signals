@@ -1,8 +1,8 @@
-import type { ContentItem, ContentPost, PlatformAccount } from "@/lib/db/types";
+import type { ContentItem, ContentPost } from "@/lib/db/types";
 import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
 import type { XLinkEntity } from "@/lib/platforms/x/client";
 import { hasSentText } from "@/lib/platforms/x/post-compare";
-import { plainHandle, sentByJob } from "@/lib/publish/check-published-post";
+import { plainHandle, sentByJob, xUserOf } from "@/lib/publish/check-published-post";
 import type { PublishJobPayload } from "@/lib/publish/types";
 
 /** How far the clocks of X and of this computer may be apart, in seconds. */
@@ -44,16 +44,18 @@ export function whyNotPublishedByJob(
   post: ContentPost,
   item: ContentItem,
   job: { createdAt: number; payload: PublishJobPayload },
-  account: PlatformAccount,
-  /** Every name the job has for the profile that published. */
+  /** The profile that published, as the publisher reports it and as the job expected it. */
   handles: (string | null | undefined)[]
 ): string | null {
-  if (item.origin !== "authored" || item.direction !== "outbound") {
-    return "Signals didn't import it as one of the connected account's own posts.";
+  // The feed it came from says nothing: a post that names its own author can come in as a mention.
+  const xUser = xUserOf(item);
+  if (!xUser) {
+    return "It isn't known as a post of the connected X user: someone else wrote it, or an earlier version imported it.";
   }
-  const own = plainHandle(account.displayName);
-  const other = handles.map(plainHandle).find((handle) => handle && handle !== own);
-  if (other) return `It is a post of ${account.displayName}, and this job publishes as @${other}.`;
+  const names = handles.map(plainHandle).filter((handle) => handle !== null);
+  if (names.length === 0) return "The report doesn't say which X user published.";
+  const other = names.find((handle) => handle !== xUser);
+  if (other) return `It is a post of @${xUser}, and this job publishes as @${other}.`;
   if (post.publishedAt === null) return "Signals doesn't know when it was published.";
   if (post.publishedAt < job.createdAt - CLOCK_ALLOWANCE) {
     return "It was published before this publish job was created.";

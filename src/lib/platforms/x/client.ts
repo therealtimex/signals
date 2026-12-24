@@ -366,7 +366,7 @@ export async function getUserMentions(
   opts?: { maxResults?: number; paginationToken?: string }
 ): Promise<XApiResponse<XTweet[]>> {
   const params = new URLSearchParams({
-    "tweet.fields": "created_at,public_metrics,author_id",
+    "tweet.fields": "created_at,public_metrics,author_id,entities",
     max_results: String(opts?.maxResults ?? 10),
   });
   if (opts?.paginationToken) params.set("pagination_token", opts.paginationToken);

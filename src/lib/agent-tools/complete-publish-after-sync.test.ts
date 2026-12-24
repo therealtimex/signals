@@ -7,6 +7,7 @@ import { createContact } from "@/lib/db/queries/contacts";
 import {
   createContentItem,
   createContentPost,
+  deleteContentItem,
   getContentItem,
   getContentItemDetail,
   updateContentItem,
@@ -42,19 +43,23 @@ async function syncPublishedPost(
   likes = 4,
   mentions: string[] = [],
   post: Record<string, unknown> = {},
-  sync: typeof syncTweetsFromX = syncTweetsFromX
+  sync: typeof syncTweetsFromX = syncTweetsFromX,
+  username = "brand"
 ) {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-    Response.json(url.includes("/users/me?")
-      ? { data: { id: "100", username: "brand", name: "Brand" } }
-      : {
-          data: [{
-            id: POST_ID, text, created_at: at(now), author_id: "100",
-            public_metrics: { like_count: likes, reply_count: 2, retweet_count: 1, quote_count: 0 },
-            entities: { mentions: mentions.map((id) => ({ id })) },
-            ...post,
-          }],
-        })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/users/me?")) return Response.json({ data: { id: "100", username, name: "Brand" } });
+    const full: Record<string, unknown> = {
+      created_at: at(now), author_id: "100",
+      public_metrics: { like_count: likes, reply_count: 2, retweet_count: 1, quote_count: 0 },
+      entities: { mentions: mentions.map((id) => ({ id })) },
+      ...post,
+    };
+    // Like X: beside the ID and the text a post has only the fields that were asked for.
+    const asked = new URL(url).searchParams.get("tweet.fields")!.split(",");
+    return Response.json({
+      data: [{ id: POST_ID, text: post.text ?? text, ...Object.fromEntries(asked.map((name) => [name, full[name]])) }],
+    });
+  }));
   return sync(ACCOUNT, { maxPages: 1 });
 }
 
@@ -189,6 +194,26 @@ describe("complete_publish after a sync already imported the post", () => {
     expect(items().map((row) => row.id)).toEqual([item.id]);
   });
 
+  it("joins an own post that names its author, when the mentions were synced first", async () => {
+    const { item, job } = draftWithJob({ text: "Follow @brand today: https://example.com/a" });
+    await syncPublishedPost(4, [], {
+      text: "Follow @brand today: https://t.co/1",
+      entities: {
+        mentions: [{ id: "100" }], urls: [{ url: "https://t.co/1", expanded_url: "https://example.com/a" }],
+      },
+    }, syncMentionsFromX);
+    expect(items().find((row) => row.id !== item.id)).toMatchObject({ origin: "received", status: "imported" });
+    expect(await report(job.id)).toMatchObject({ status: "completed" });
+    expect(items()).toEqual([expect.objectContaining({ id: item.id, origin: "authored", direction: "outbound" })]);
+  });
+
+  it("joins a post of a user who took another name on X after connecting", async () => {
+    const { item, job } = draftWithJob();
+    await syncPublishedPost(4, [], {}, syncTweetsFromX, "brand_new");
+    expect(await report(job.id, "@brand_new")).toMatchObject({ status: "completed" });
+    expect(items().map((row) => row.id)).toEqual([item.id]);
+  });
+
   it("moves writing that draws on the imported copy", async () => {
     const { item, job } = draftWithJob();
     await syncPublishedPost(4);
@@ -232,14 +257,7 @@ describe("complete_publish after a sync already imported the post", () => {
     it("a mention by someone else", async () => {
       const { job } = draftWithJob();
       await syncPublishedPost(4, [], { author_id: "200" }, syncMentionsFromX);
-      await refused(job.id, "own posts");
-    });
-
-    it("a post without a known origin", async () => {
-      const { job } = draftWithJob();
-      await syncPublishedPost();
-      db.update(contentItems).set({ origin: null }).where(eq(contentItems.status, "imported")).run();
-      await refused(job.id, "own posts");
+      await refused(job.id, "someone else wrote it");
     });
 
     it("an older post with the same text", async () => {
@@ -258,6 +276,25 @@ describe("complete_publish after a sync already imported the post", () => {
       const { job } = draftWithJob();
       await syncPublishedPost();
       await refused(job.id, "It is a post of @brand, and this job publishes as @second.", "@second");
+    });
+
+    it("a post of the user X was connected as before", async () => {
+      const { job } = draftWithJob();
+      db.update(platformAccounts).set({ displayName: "@old" }).run();
+      await syncPublishedPost(4, [], {}, syncTweetsFromX, "old");
+      db.update(platformAccounts).set({ displayName: "@brand" }).run();
+      await refused(job.id, "It is a post of @old, and this job publishes as @brand.");
+    });
+
+    it("a post imported before Signals stored who wrote it, until that entry is deleted", async () => {
+      const { item, job } = draftWithJob();
+      await syncPublishedPost();
+      db.update(contentItems).set({ platformData: JSON.stringify({ authorId: "100" }) })
+        .where(eq(contentItems.status, "imported")).run();
+      await refused(job.id, "or an earlier version imported it");
+
+      deleteContentItem(items().find((row) => row.id !== item.id)!.id);
+      expect(await report(job.id)).toMatchObject({ status: "completed" });
     });
 
     it("a post with another text", async () => {
