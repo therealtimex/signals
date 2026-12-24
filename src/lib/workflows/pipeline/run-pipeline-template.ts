@@ -4,6 +4,7 @@ import {
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
   countProfilePipelineBacklog,
   countProfilePipelineBacklogAmong,
+  listContactsOnlyWaitingForX,
   PIPELINE_PLANNERS,
   ProfilePipelineValidationError,
   resolveProfilePipelineFilters,
@@ -706,6 +707,9 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     .get();
   if (!run) return;
 
+  const onlyWaitingForX = new Set(
+    input.scheduleDrain ? listContactsOnlyWaitingForX(input.plan.selectedContactIds, input.plan.filters) : [],
+  );
   let runErrors = parseRunErrors(run.errors);
   // Runs of one template share a thread, so every message is labelled with its ordinal.
   const runLabel = formatRunLabelPrefix(input.runNumber);
@@ -930,11 +934,17 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     completedAt: Math.floor(Date.now() / 1000),
   });
 
+  // A contact that only waited for X is done for now as soon as X was asked, so it says nothing
+  // about the others: a next run could be stuck on them for good.
+  const hasClearedOtherWork = () => {
+    const others = [...new Set(input.plan.selectedContactIds)].filter((id) => !onlyWaitingForX.has(id));
+    return countProfilePipelineBacklogAmong(others, input.plan.filters) < others.length;
+  };
   if (
     input.scheduleDrain &&
     result.remainingBacklog > 0 &&
     runErrors.length === 0 &&
-    result.cleared > 0
+    hasClearedOtherWork()
   ) {
     ensureProfilePipelineDrainJob(input.templateId);
   }

@@ -312,6 +312,21 @@ export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): n
   return result?.value ?? 0;
 }
 
+/** Whether anybody is due for more than another request to X. Only that starts a next run by itself (#183). */
+export function hasProfilePipelineWorkBesidesX(filters?: ProfilePipelineFilters): boolean {
+  return listBacklogPart(resolveProfilePipelineFilters(filters), 1, nowUnix(), "otherWork").length > 0;
+}
+
+/** Those of `contactIds` that only wait for X. */
+export function listContactsOnlyWaitingForX(contactIds: string[], filters?: ProfilePipelineFilters): string[] {
+  if (contactIds.length === 0) return [];
+  const whereClause = buildWhereClause(
+    resolveProfilePipelineFilters(filters), nowUnix(), [inArray(contacts.id, contactIds)], "onlyXRetry",
+  );
+  if (!whereClause) return [];
+  return db.select({ id: contacts.id }).from(contacts).where(whereClause).all().map((row) => row.id);
+}
+
 /** Count backlog matches restricted to a set of contact ids (explicit-mode remaining/cleared). */
 export function countProfilePipelineBacklogAmong(
   contactIds: string[],

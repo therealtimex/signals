@@ -484,6 +484,8 @@ After **any** pipeline run (manual or drain) for a template with `config.pipelin
 remainingBacklog > 0  AND  errors.length === 0  AND  cleared > 0
 ```
 
+Contacts that only wait for X (§4.4) count for neither side: at least one contact with other work must have been cleared, and one must still be due. X answers a refused archive with a refusal each time, and with more such contacts than six hours can take the runs would never end (#183).
+
 `cleared > 0` is the progress guard: a batch that only skipped (nothing left the backlog) must not schedule itself into an infinite skip-loop — the §4.2/§6.4 predicate design makes this state rare, and the guard makes it terminal. Opt-in switch: `scheduleDrain` in template config (default `false`, editable via existing template editing; a run-level `scheduleDrain` boolean in `ProfilePipelineRunInput` may override per-run).
 
 ### 9.3 `runUntilCaughtUp` (dev/CLI only)

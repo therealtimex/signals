@@ -29,7 +29,10 @@ import {
   planAvatarCacheSweep,
 } from "@/lib/db/avatar-cache-sweep";
 import { db } from "@/lib/db/client";
-import { runProfilePipelineUntilCaughtUp } from "@/lib/db/profile-pipeline-drain";
+import {
+  getPendingProfilePipelineDrainJobId,
+  runProfilePipelineUntilCaughtUp,
+} from "@/lib/db/profile-pipeline-drain";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
@@ -44,7 +47,7 @@ import {
 import { getDueJobs, getScheduledJob } from "@/lib/db/queries/scheduled-jobs";
 import { getSystemTemplateByName, getTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
-import { contactIdentities, platformAccounts } from "@/lib/db/schema";
+import { contactIdentities, platformAccounts, scheduledJobs } from "@/lib/db/schema";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { createAnonHandleResolver } from "@/lib/platforms/x/anon-browser-resolver";
 import { resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
@@ -53,7 +56,12 @@ import { executePipelineRun, runPipelineTemplate } from "@/lib/workflows/pipelin
 import type { PipelineRunResult } from "@/lib/workflows/pipeline/types";
 import { getValidatedPipelineFromTemplate } from "@/lib/workflows/pipeline/validate-pipeline-config";
 import { resetCoreTables } from "@/test/db";
-import { seedActiveIdentity, seedCachedAvatar, setContactOrdering } from "@/test/profile-pipeline-fixture";
+import {
+  seedActiveIdentity,
+  seedCachedAvatar,
+  seedSharedPersona,
+  setContactOrdering,
+} from "@/test/profile-pipeline-fixture";
 
 const RTX_ENV = { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
 const DAY = 24 * 60 * 60;
@@ -524,6 +532,53 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(asked).toHaveLength(20);
     expect(others.filter((id) => getActivePersona(id))).toHaveLength(60);
   }, 60_000);
+
+  describe("the automatic next run, with 60 contacts that X refused and may be asked about again", () => {
+    beforeEach(async () => {
+      connectX();
+      await importFollowers(Array.from({ length: 60 }, (_, index) => String(4000 + index)));
+      refuse = () => json({ title: "Too Many Requests" }, 429);
+      await runProfilePipelineUntilCaughtUp(template().id, { batchSize: 50, fetchImpl: network, env: RTX_ENV });
+      // The runs until here had other work, so they queued one.
+      db.delete(scheduledJobs).run();
+      passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 2);
+    }, 60_000);
+    const isNextRunQueued = () => getPendingProfilePipelineDrainJobId(template().id) !== null;
+    const createColleague = (index: number) => {
+      const contact = createContact({ name: `Colleague ${index}` });
+      seedCachedAvatar(contact.id);
+      seedActiveIdentity(contact.id, { platform: "linkedin" });
+      return contact.id;
+    };
+
+    it("does not start for them", async () => {
+      const { result } = await runPipeline();
+      expect(result).toMatchObject({ processed: 20, cleared: 20, remainingBacklog: 40 });
+      expect(isNextRunQueued()).toBe(false);
+    });
+
+    it("starts for other work, as long as that gets done", async () => {
+      Array.from({ length: 16 }, (_, index) => createColleague(index));
+      await runPipeline();
+      expect(isNextRunQueued()).toBe(true);
+    });
+
+    it("does not start when the other work is stuck and only they were asked about", async () => {
+      // Gravatar never answers for this contact, so it stays due.
+      refusePictures = true;
+      const stuck = createContact({ name: "Ada Byron" });
+      createIdentity({ contactId: stuck.id, platform: "gmail", platformUserId: "ada@example.com", isActive: 1 });
+      createContactChannel({ contactId: stuck.id, channelType: "email", value: "ada@example.com", isPrimary: true, source: "test" });
+      seedSharedPersona(stuck.id);
+
+      const { result, pictures } = await runPipeline();
+
+      expect(pictures[stuck.id]).toMatchObject({ status: "failed" });
+      expect(result).toMatchObject({ processed: 20, cleared: 19 });
+      expect(planProfilePipelineRun().selectedContactIds[0]).toBe(stuck.id);
+      expect(isNextRunQueued()).toBe(false);
+    });
+  });
 
   it("asks the other picture services once in 30 days while a merged contact waits for X", async () => {
     connectX();
