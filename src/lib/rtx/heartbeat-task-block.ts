@@ -1,13 +1,13 @@
 import {
   findDoubtfulClose,
   HEADING_PATTERN,
-  listScheduledTasks,
   LOOSE_START_PATTERN,
   readHeartbeat,
   type HeartbeatFile,
   type HeartbeatMistake,
   type HeartbeatReading,
 } from "@/lib/rtx/heartbeat-document";
+import { isDue, readSchedule, toSchedule, type ScheduledTask } from "@/lib/rtx/heartbeat-scheduler";
 
 export interface HeartbeatShellTask {
   name: string;
@@ -499,7 +499,13 @@ type KnownFile = HeartbeatFile & { reading: HeartbeatReading };
 
 const isKnown = (file: HeartbeatFile | null): file is KnownFile => Boolean(file?.reading);
 
-function readKnown(content: string): KnownFile {
+/** The file before the edit. */
+interface OriginalFile extends KnownFile {
+  /** The tasks as RealTimeX's scheduler reads them; null when Signals can't tell. */
+  schedule: ScheduledTask[] | null;
+}
+
+function readKnown(content: string): OriginalFile {
   const file = readHeartbeat(content);
   const line = findDoubtfulClose(content);
   if (line !== null) {
@@ -508,7 +514,7 @@ function readKnown(content: string): KnownFile {
       Boolean(file?.mistakes.length),
     );
   }
-  if (isKnown(file)) return file;
+  if (isKnown(file)) return { ...file, schedule: readSchedule(content) };
   if (file) throw mistakeRefusal(file.mistakes[0]);
   throw new HeartbeatRefusal(
     "Signals did not change HEARTBEAT.md, because it can't read one of the forms in it, so it couldn't tell whether another task stays as it was. Such forms are `!!binary`, a field called `__proto__`, a line that begins with `%`, and aliases (`*name`) that stand for very much text. Write that part in another way, then try again.",
@@ -544,13 +550,65 @@ function isSafeEdit(before: HeartbeatReading, after: HeartbeatReading, task: Hea
   return others(after) === others(before);
 }
 
-const isListed = (content: string, reading: HeartbeatReading, name: string) =>
-  listScheduledTasks(content, reading).some((one) => one.name === name);
+/** Whether both readers of RealTimeX find the task: the one for the whole file, and its scheduler. */
+const isListed = (content: string, { tasks }: HeartbeatReading, name: string) =>
+  tasks.some((one) => one.name === name) && Boolean(readSchedule(content)?.some((one) => one.name === name));
+const isScheduled = (content: string, { tasks }: HeartbeatReading, name: string) =>
+  tasks.some((one) => one.name === name && one.scheduled) &&
+  Boolean(readSchedule(content)?.some((one) => one.name === name && isDue(one)));
 
-/** Whether RealTimeX's scheduler still finds every other task that it found before the edit. */
-function keepsTasks(before: string, { reading }: KnownFile, after: string, edited: HeartbeatReading, name: string) {
-  const listed = new Set(listScheduledTasks(after, edited).map((one) => one.name));
-  return listScheduledTasks(before, reading).every((one) => one.name === name || listed.has(one.name));
+/**
+ * What an edit would do to another task in the scheduler's eyes. `starts`: it finds the task only
+ * then, reads it wrongly and runs it on schedule. `name` is null when Signals can't tell.
+ */
+interface Harm {
+  name: string | null;
+  kind: "lost" | "changed" | "starts";
+}
+
+const withoutComment = (value: unknown) => (typeof value === "string" ? value.replace(/\s+#.*$/, "") : value);
+const isSame = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+
+/** The tasks but for `name`, under their names; a second one of a name gets a key of its own. */
+function othersByName(tasks: ScheduledTask[], name: string): Map<string, ScheduledTask> {
+  const seen = new Map<string, number>();
+  const others = new Map<string, ScheduledTask>();
+  for (const task of tasks) {
+    if (task.name === name) continue;
+    const nth = (seen.get(task.name) ?? 0) + 1;
+    seen.set(task.name, nth);
+    // The kind of line end in a prompt doesn't count, nor do those at its end: the scheduler keeps
+    // or changes them depending on how it reads the file and what stands below the task.
+    const prompt = typeof task.prompt === "string" ? task.prompt.replace(/\r/g, "").trimEnd() : task.prompt;
+    others.set(nth === 1 ? task.name : `${task.name}\n${nth}`, { ...task, prompt });
+  }
+  return others;
+}
+
+/**
+ * The first other task that RealTimeX's scheduler has before the edit and would lose or read
+ * differently after it; null when there is none. Where it reads a field wrongly before, such as only
+ * the first line of a text in quotes, it may read it as the file means it.
+ */
+function findHarm({ reading, schedule }: OriginalFile, after: string, name: string): Harm | null {
+  const [is, right] = [readSchedule(after), toSchedule(reading)];
+  if (!schedule || !is || !right) return { name: null, kind: "changed" };
+  const [old, now, meant] = [schedule, is, right].map((tasks) => othersByName(tasks, name));
+  if (isSame([...now], [...meant])) return null;
+  for (const [key, task] of old) if (!now.has(key)) return { name: task.name, kind: "lost" };
+  for (const [key, task] of now) {
+    const [was, goal] = [old.get(key), meant.get(key) ?? meant.get(String(withoutComment(key)))];
+    const isKept = (field: string) => {
+      if (isSame(task[field], goal?.[field])) return true;
+      if (was) return isSame(task[field], was[field]);
+      // It didn't find this one before. It must not start with half of its text now, or too often.
+      return !/^(interval|cron)$/.test(field) && isSame(withoutComment(task[field]), goal?.[field]);
+    };
+    if (Object.keys({ ...was, ...goal, ...task }).every(isKept)) continue;
+    if (was) return { name: task.name, kind: "changed" };
+    if (isDue(task)) return { name: task.name, kind: "starts" };
+  }
+  return null;
 }
 
 /**
@@ -594,46 +652,115 @@ export function hasHeartbeatTask(content: string, name: string): boolean {
   );
 }
 
+/** Every edit would do harm to another task in the scheduler's eyes. */
+class HarmRefusal extends HeartbeatRefusal {
+  constructor({ name, kind }: Harm) {
+    const effects = {
+      lost: `no longer find the task "${name}"`,
+      changed: `read the task "${name}" differently`,
+      starts: `start the task "${name}", which it doesn't find now, and read it wrongly`,
+    };
+    const what =
+      name === null
+        ? "it couldn't tell whether RealTimeX's scheduler would still read every other task as before"
+        : `RealTimeX's scheduler would then ${effects[kind]}`;
+    super(`Signals did not change HEARTBEAT.md, because ${what}.`);
+  }
+}
+
+/** The file without its `main-task:` entry, and without each of the first lines with `#` at their start. */
+function* withoutSuspects(content: string): Generator<{ content: string; what: string }> {
+  const lines = splitKeepingEols(content);
+  const without = (start: number, end: number) => [...lines.slice(0, start), ...lines.slice(end)].join("");
+  const main = lines.findIndex((line) => /^\uFEFF?main-?[tT]ask\s*:/.test(line));
+  if (main >= 0) {
+    let end = main + 1;
+    while (end < lines.length && /^\s+\S/.test(lines[end])) end += 1;
+    const key = lines[main].replace(/^\uFEFF/, "").split(":")[0].trim();
+    const what = end === main + 1 ? `line ${main + 1}, which begins with \`${key}:\`,` : `lines ${main + 1} to ${end}, the entry \`${key}:\`,`;
+    yield { content: without(main, end), what };
+  }
+  const comments = lines.flatMap((line, index) => (HEADING_PATTERN.test(line) ? [index] : []));
+  for (const index of comments.slice(0, 5)) {
+    yield { content: without(index, index + 1), what: `line ${index + 1}, which begins with \`#\`,` };
+  }
+}
+
+/** Does the edit. When it is refused for the sake of another task, the message says what helps. */
+function withAdvice<T>(content: string, { name, interval }: HeartbeatShellTask, edit: (content: string) => T): T {
+  try {
+    return edit(content);
+  } catch (error) {
+    if (!(error instanceof HarmRefusal)) throw error;
+    for (const suspect of withoutSuspects(content)) {
+      try {
+        edit(suspect.content);
+      } catch {
+        continue;
+      }
+      throw new HeartbeatRefusal(`${error.message} Take ${suspect.what} out of the file, then try again.`);
+    }
+    const isPause = interval === "disabled" && readHeartbeat(content)?.reading?.tasks.some((one) => one.name === name);
+    if (!isPause) throw error;
+    throw new HeartbeatRefusal(
+      `${error.message} To pause the scout all the same, write \`interval: disabled\` into its entry in the file, in place of its \`interval\` or \`cron\`.`,
+    );
+  }
+}
+
 /**
- * The file with the task in its `tasks:` list and every other line left alone. `isMended` says
- * which mistakes the caller will still mend; with any other one the file is refused.
+ * The file with the task in its `tasks:` list and every other line left alone, for each place where
+ * RealTimeX accepts that and finds every other task and setting as before. `isMended` says which
+ * mistakes the caller will still mend; with any other one the file is refused.
  */
-function placeTask(
+function* findEdits(
   content: string,
-  before: KnownFile,
+  before: OriginalFile,
   task: HeartbeatShellTask,
   isMended: (mistake: HeartbeatMistake) => boolean = () => false,
-): string {
+): Generator<{ content: string; reading: HeartbeatReading }> {
   if (findLasting(before, task.name)) throw refusalFor(before, task.name);
   const { mark, text } = splitMark(content);
+  for (const keepsComment of [false, true]) {
+    // The scout goes last, because RealTimeX takes the first task for its default one.
+    // Only when that would change another task it goes on top, where it can split none.
+    for (const place of ["last", "close", "closer", "first"] as const) {
+      const next = writeTask(text, task, place, before, keepsComment);
+      if (next === null) continue;
+      const after = readHeartbeat(mark + next);
+      if (!isKnown(after) || !isSafeEdit(before.reading, after.reading, task)) continue;
+      // A `tasks:` line in a long text of the setting is not the list.
+      if (after.reading.besides !== before.reading.besides) continue;
+      if (!after.mistakes.every(isMended)) continue;
+      yield { content: mark + next, reading: after.reading };
+    }
+  }
+}
+
+/** The best of these edits, or a refusal when each would do harm to another task. */
+function placeTask(...[content, before, task, isMended]: Parameters<typeof findEdits>): string {
   // Where RealTimeX doesn't look, the task may only stand when RealTimeX finds no task at all,
   // which the user is then told, or when an old entry below an indented block is replaced.
-  const texts = splitKeepingEols(text).map(lineText);
+  const texts = splitKeepingEols(splitMark(content).text).map(lineText);
   const mayBeUnseen = before.reading.tasks.length === 0 || findIndentedList(texts) !== null;
   let unseen: string | null = null;
   let unlisted: string | null = null;
-  // The scout goes last, because RealTimeX takes the first task for its default one.
-  // Only when that would change another task it goes on top, where it can split none.
-  for (const place of ["last", "close", "closer", "first"] as const) {
-    const next = writeTask(text, task, place, before);
-    if (next === null) continue;
-    const after = readHeartbeat(mark + next);
-    if (!isKnown(after) || !isSafeEdit(before.reading, after.reading, task)) continue;
-    // A `tasks:` line in a long text of the setting is not the list.
-    if (after.reading.besides !== before.reading.besides) continue;
-    if (!after.mistakes.every(isMended)) continue;
-    if (!keepsTasks(content, before, mark + next, after.reading, task.name)) continue;
-    if (isListed(mark + next, after.reading, task.name)) return mark + next;
-    if (after.reading.tasks.some((one) => one.name === task.name)) unlisted ??= mark + next;
-    else unseen ??= mark + next;
+  let harm: Harm | null = null;
+  for (const edit of findEdits(content, before, task, isMended)) {
+    const found = findHarm(before, edit.content, task.name);
+    harm ??= found;
+    if (found) continue;
+    if (isListed(edit.content, edit.reading, task.name)) return edit.content;
+    if (edit.reading.tasks.some((one) => one.name === task.name)) unlisted ??= edit.content;
+    else unseen ??= edit.content;
   }
   if (unlisted !== null) return unlisted;
   if (unseen !== null && mayBeUnseen) return unseen;
-  throw refusalFor(before, task.name);
+  throw harm ? new HarmRefusal(harm) : refusalFor(before, task.name);
 }
 
 /** The file as it is, or a refusal when no edit of its list can be right. */
-function readEditable(content: string, name: string): KnownFile {
+function readEditable(content: string, name: string): OriginalFile {
   const before = readKnown(content);
   const unsupported = findUnsupportedTasksRepresentation(splitMark(content).text);
   if (!unsupported) return before;
@@ -647,7 +774,7 @@ function readEditable(content: string, name: string): KnownFile {
  * rejects, or one in which another task or a setting is changed.
  */
 export function upsertHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
-  return placeTask(content, readEditable(content, task.name), task);
+  return withAdvice(content, task, (one) => placeTask(one, readEditable(one, task.name), task));
 }
 
 /**
@@ -684,6 +811,7 @@ function writeTask(
   task: HeartbeatShellTask,
   place: Place,
   { reading: { tasks } }: KnownFile,
+  keepsComment: boolean,
 ): string | null {
   const eol = detectEol(content);
   const lines = splitKeepingEols(content);
@@ -700,6 +828,11 @@ function writeTask(
   const longValues = findLongValues(texts, locateTaskSection(texts));
   const section = locateTaskSection(texts, longValues);
   const { header, items, indent, barrier, end } = section;
+  // `tasks: []` hides the list from RealTimeX, and so does a comment after the colon when its
+  // scheduler goes line by line. The comment then moves to a line of its own. That can also make the
+  // scheduler go line by line and miss a part of another task, so the comment can stay as well.
+  const value = header < 0 ? "" : (texts[header].match(TASKS_KEY_PATTERN)?.[1].trim() ?? "");
+  if (keepsComment && !value.startsWith("#")) return null;
   const serialized = serializeTask(task, indent).split("\n");
   // Beside an indented block a list must not get a new item, whoever asks for it.
   const canAdd = findIndentedList(texts) === null;
@@ -787,10 +920,7 @@ function writeTask(
     );
   }
 
-  // `tasks: []` hides the list from RealTimeX, and so does a comment after the
-  // colon in its older reader. The comment moves to a line of its own.
-  const value = texts[header].match(TASKS_KEY_PATTERN)?.[1].trim() ?? "";
-  if (value !== "") {
+  if (value !== "" && !keepsComment) {
     const comment = value.match(/(?:^|\s)(#.*)$/)?.[1];
     const headerEol = lines[header].slice(texts[header].length) || eol;
     lines[header] = TASKS_HEADER + headerEol + (comment ? `  ${comment}${headerEol}` : "");
@@ -911,9 +1041,6 @@ export interface HeartbeatDeployEdit {
   alsoSwitchedOn: string[];
 }
 
-const isScheduled = (content: string, reading: HeartbeatReading, name: string) =>
-  listScheduledTasks(content, reading).some((task) => task.name === name && task.scheduled);
-
 /** Read-only view of the switch and the task, for a page that shows an existing deployment. */
 export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwitch {
   const file = readHeartbeat(content);
@@ -930,6 +1057,27 @@ export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwi
   return state === "unclear" ? "unreadable" : state;
 }
 
+/** The file with a heartbeat setting that says on, or null when none can be added. */
+function addSwitch(content: string, timeZone: string | null): string | null {
+  const { mark, text } = splitMark(content);
+  const lines = splitKeepingEols(text);
+  const texts = lines.map(lineText);
+  const place = locateMapping(texts);
+  if (place.state !== "missing") return null;
+  const { insertAt, asFrontMatter } = place;
+  const mapping = [
+    "heartbeat:",
+    "  enabled: true",
+    ...(timeZone ? [`  timezone: ${timeZone}`] : []),
+  ];
+  const added = asFrontMatter
+    ? ["---", ...mapping, "---", ""]
+    : [...mapping, ...(texts[insertAt]?.trim() === "---" ? [] : [""])];
+  const eol = detectEol(content);
+  lines.splice(insertAt, 0, ...added.map((line) => line + eol));
+  return mark + lines.join("");
+}
+
 /**
  * Upsert the task and switch the workspace's heartbeat on when the file has no
  * mapping yet. Call it only for a deploy or a settings save: a mapping makes the
@@ -943,40 +1091,29 @@ export function readHeartbeatSwitch(content: string, name: string): HeartbeatSwi
  * task is written all the same and `state` says so.
  */
 export function deployHeartbeatShellTask(
-  original: string,
+  content: string,
   task: HeartbeatShellTask,
   timeZone: string | null = heartbeatTimeZone(),
 ): HeartbeatDeployEdit {
+  return withAdvice(content, task, (one) => deployTask(one, task, timeZone));
+}
+
+function deployTask(original: string, task: HeartbeatShellTask, timeZone: string | null): HeartbeatDeployEdit {
   const before = readEditable(original, task.name);
   if (placeBesideIndentedList(original, before.reading, task.name)) throw refusalFor(before, task.name);
-  const content = placeTask(original, before, task, (mistake) => Boolean(mistake.isEmptyFrontMatter));
-  const { mark, text } = splitMark(content);
-  const lines = splitKeepingEols(text);
-  const texts = lines.map(lineText);
-  const place = locateMapping(texts);
-  if (before.reading.settings === "" && place.state === "missing") {
-    const eol = detectEol(original);
-    const { insertAt, asFrontMatter } = place;
-    const mapping = [
-      "heartbeat:",
-      "  enabled: true",
-      ...(timeZone ? [`  timezone: ${timeZone}`] : []),
-    ];
-    const added = asFrontMatter
-      ? ["---", ...mapping, "---", ""]
-      : [...mapping, ...(texts[insertAt]?.trim() === "---" ? [] : [""])];
-    lines.splice(insertAt, 0, ...added.map((line) => line + eol));
-    const switched = mark + lines.join("");
-    const after = readHeartbeat(switched);
-    if (isKnown(after) && after.mistakes.length === 0 && isSafeEdit(before.reading, after.reading, task)) {
-      const { enabled } = after.reading;
-      const isKept = keepsTasks(original, before, switched, after.reading, task.name);
-      if (enabled && isKept && isScheduled(switched, after.reading, task.name)) {
-        const others = listScheduledTasks(switched, after.reading).filter((one) => one.scheduled && one.name !== task.name);
-        return { content: switched, state: "switched_on", alsoSwitchedOn: others.map((one) => one.name) };
-      }
+  const isMended = (mistake: HeartbeatMistake) => Boolean(mistake.isEmptyFrontMatter);
+  if (before.reading.settings === "") {
+    for (const edit of findEdits(original, before, task, isMended)) {
+      const content = addSwitch(edit.content, timeZone);
+      if (content === null) continue;
+      const after = readHeartbeat(content);
+      if (!isKnown(after) || after.mistakes.length > 0 || !isSafeEdit(before.reading, after.reading, task)) continue;
+      if (!after.reading.enabled || findHarm(before, content, task.name) || !isScheduled(content, after.reading, task.name)) continue;
+      const others = (readSchedule(content) ?? []).filter((one) => isDue(one) && one.name !== task.name);
+      return { content, state: "switched_on", alsoSwitchedOn: others.map((one) => one.name) };
     }
   }
+  const content = placeTask(original, before, task, isMended);
   // Without the switch, empty front matter stays the mistake it is.
   const written = readHeartbeat(content);
   if (!written || written.mistakes.length > 0) throw refusalFor(before, task.name);

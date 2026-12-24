@@ -26,6 +26,8 @@ export interface HeartbeatTaskReading {
   scheduled: boolean;
   /** Everything the file says about the task, to compare two readings. */
   source: string;
+  /** Its fields under the names RealTimeX gives them. */
+  fields: YamlValue;
   /** Where it begins in the file, from 1 on. */
   line: number;
 }
@@ -91,6 +93,14 @@ const ALIASES: Record<string, string> = { "auto-pilot": "autoPilotEnabled" };
 const fieldName = (key: string) =>
   String(ALIASES[key] ?? key.replace(/-([a-z])/g, (_match, char: string) => char.toUpperCase()));
 
+/** A value with those names in it, also for a date, which has no fields for RealTimeX. */
+export function renameFields(value: YamlValue): YamlValue {
+  if (Array.isArray(value)) return value.map(renameFields);
+  if (value === null || typeof value !== "object") return value;
+  const entries = isYamlMap(value) ? Object.entries(value) : [];
+  return Object.fromEntries(entries.map(([key, entry]) => [fieldName(key), renameFields(entry)]));
+}
+
 const fields = (names: string) => new Set(names.split(" "));
 const ROOT_FIELDS = fields("heartbeat mainTask tasks");
 const HOUR_FIELDS = fields("start end");
@@ -108,7 +118,7 @@ const HEARTBEAT_SWITCHES = ["enabled", "autoPilotEnabled", "resumeSession", "aut
 const TASK_SWITCHES = ["default", "useProvidedThreadSlug", "directPrompt", "resumeSession", "autoCloseTerminalOnStop"];
 
 /** What JavaScript makes of a value used as text: `[a]` is `a`, and every mapping looks the same. */
-function asText(value: YamlValue): string {
+export function asText(value: YamlValue): string {
   // Aliases inside lists can stand for far more than the file holds.
   let budget = 256 * 1024;
   const spend = (text: string) => {
@@ -316,7 +326,7 @@ class HeartbeatChecker {
     const line = this.places.get(list)?.get(String(index))?.line ?? 0;
     if (!isYamlMap(value)) {
       this.note(line, "a task must be a list of fields such as `name: …` and `prompt: …`");
-      return { name: "", id: "", scheduled: false, source, line };
+      return { name: "", id: "", scheduled: false, source, fields: value, line };
     }
     const name = orText(value.name);
     const id = orText(value.id);
@@ -348,7 +358,7 @@ class HeartbeatChecker {
     if (retention !== undefined && retention !== "ephemeral" && retention !== "durable") {
       wrong("promptArtifactRetention", `FIELD ${ofTask} must be \`ephemeral\` or \`durable\``);
     }
-    return { name, id, scheduled: Boolean(cron || (interval && !isDisabled)), source, line };
+    return { name, id, scheduled: Boolean(cron || (interval && !isDisabled)), source, fields: value, line };
   }
 
   /** RealTimeX tells tasks apart by their id, or their name when they have none. */
@@ -385,31 +395,6 @@ export function findDoubtfulClose(content: string): number | null {
 function findFrontMatter(lines: string[]): number | null {
   const open = lines.findIndex((line) => line.trim() !== "");
   return open >= 0 && lines[open].trim().startsWith("---") ? open : null;
-}
-
-/** With one of these the older reader prefers its YAML reading to its line by line one, as with a heartbeat setting. */
-const YAML_ONLY = /^\s+(?:runtime-options|runtimeOptions|runtime-option-values|runtimeOptionValues|skills)\s*:\s*(?:$|[[{])/m;
-
-/**
- * The tasks that RealTimeX's scheduler finds, of those that `readHeartbeat` does. Its older reader
- * can't read front matter as YAML when `agent: @name` stands in it without quotes. It then reads
- * the block as if there were no front matter, so it stops at a line with `#` when it can read the
- * part above and finds a whole task there. One that the line cuts before its prompt is none.
- */
-export function listScheduledTasks(content: string, { tasks }: HeartbeatReading): HeartbeatTaskReading[] {
-  const lines = content.split("\n");
-  const open = findFrontMatter(lines);
-  if (open === null) return tasks;
-  const close = lines.findIndex((line, index) => index > open && line.trim() === "---");
-  const inside = lines.slice(open + 1, close);
-  const start = inside.findIndex((line) => /^(?:heartbeat|main-task|tasks)\s*:/.test(line));
-  const stop = inside.findIndex((line, index) => index > start && HEADING_PATTERN.test(line));
-  const handle = quoteAgentHandles(inside).findIndex((line, index) => line !== inside[index]);
-  if (start < 0 || stop < 0 || handle < stop) return tasks;
-  if (!inside.slice(start, stop).some((line) => /^heartbeat\s*:/.test(line)) && !YAML_ONLY.test(content)) return tasks;
-  const part = readHeartbeat(inside.slice(start, stop).join("\n"));
-  const above = part?.reading?.tasks.filter(({ name }) => !part.mistakes.some(({ task }) => task === name)) ?? [];
-  return above.length > 0 ? above : tasks;
 }
 
 /** Lines RealTimeX reads as one YAML text, and where each stands in the file, from 1 on. */

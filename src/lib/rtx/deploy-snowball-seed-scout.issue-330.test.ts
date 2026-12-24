@@ -420,9 +420,10 @@ describe("the follow-up on whole files (#330)", () => {
     );
 
   it.each([
-    ["tasks on the first line", `${MARK}tasks:\n${BRIEF}${ON}`, "on"],
+    // RealTimeX's scheduler doesn't see a key directly behind the mark; the note says to put an empty line there.
+    ["tasks on the first line", `${MARK}tasks:\n${BRIEF}${ON}`, "no_task"],
     ["front matter", `${MARK}---\n${ON}tasks:\n${BRIEF}---\n`, "on"],
-    ["an anchor", `${MARK}tasks:\n${BRIEF.replace("prompt: ", "prompt: &p ")}${ON}`, "on"],
+    ["an anchor", `${MARK}tasks:\n${BRIEF.replace("prompt: ", "prompt: &p ")}${ON}`, "no_task"],
   ])("deploys, pauses, saves and removes behind a byte-order mark: %s", async (_name, text, expected) => {
     const ws = await workspace(text);
     expect(await ws.deploy()).toMatchObject({ heartbeat: { state: expected } });
@@ -1288,6 +1289,131 @@ describe("a file that Signals can't read stays whole (#330)", () => {
           expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
           expect(await ws.read(), change).toBe(text.replace("interval: 4h", "interval: disabled"));
         }
+      }
+    });
+  });
+
+  describe("when an edit would change another task for RealTimeX's scheduler", () => {
+    // It reads a file line by line when it finds neither a heartbeat setting nor a list of skills or
+    // options. It then keeps only the first line of this prompt, and drops lists.
+    const LONG = '- name: a\n  prompt: "One\n    two"\n  interval: 1h\n';
+    const SKILLS = "  skills:\n    - mail\n";
+    const UNNAMED = "- prompt: Hi\n  name: a\n  interval: 1h\n";
+    const own = (more = "") => `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n${more}`;
+    const PAUSE_BY_HAND = "To pause the scout all the same, write `interval: disabled` into its entry in the file, in place of its `interval` or `cron`.";
+
+    it.each([
+      ["a task that doesn't begin with its name", `mainTask: a\n# Tasks\ntasks:\n${UNNAMED}${SKILLS}`],
+      ["a prompt over two lines", `mainTask: a\n# Tasks\ntasks:\n${LONG}${SKILLS}`],
+      ["the same with a byte order mark", `\uFEFF# Plan\n\nmainTask: a\n# Tasks\ntasks:\n${LONG}${SKILLS}`],
+      ["a list of skills in front matter", `---\n# c\ntasks:\n- name: a\n  prompt: Hi\n  interval: 1h\n${SKILLS}# d\n- name: b\n  agent: @x\n  prompt: p\n  interval: 1h\n---\n`],
+    ])("deploys without the switch: %s", async (_label, text) => {
+      const ws = await workspace(text);
+      const result = await ws.deploy();
+      expect(result).toMatchObject({ heartbeat: { state: "unreadable" } });
+      expect(result).not.toMatchObject({ heartbeat: { alsoSwitchedOn: [expect.anything()] } });
+      const after = await ws.read();
+      expect(after).not.toContain("heartbeat:");
+      expect(after).toContain(NAME);
+      expect(after).toContain(text.slice(text.indexOf("tasks:") + 7, text.indexOf(SKILLS) + SKILLS.length));
+    });
+
+    it("pauses and removes a scout with skills of its own when the task beside it stays whole", async () => {
+      for (const prompt of ["Hi", "|\n    One\n\n    two"]) {
+        const other = `- name: a\n  prompt: ${prompt}\n  interval: 1h\n`;
+        for (const [change, after] of Object.entries(await changes(`tasks:\n${own(SKILLS)}${other}`))) {
+          expect(after, change).toContain(other);
+          expect(after, change).not.toContain("skills:");
+        }
+      }
+    });
+
+    it.each([
+      ["read the task \"a\" differently", LONG],
+      ["no longer find the task \"a\"", UNNAMED],
+    ])("refuses to pause or remove it when the scheduler would then %s, and says what helps", async (effect, other) => {
+      const text = `tasks:\n${own(SKILLS)}${other}`;
+      const refusal = `Signals did not change HEARTBEAT.md, because RealTimeX's scheduler would then ${effect}. ${PAUSE_BY_HAND}`;
+      for (const change of ["pause", "remove"]) {
+        const ws = await workspace(text);
+        expect(await CHANGES[change](ws), change).toMatchObject({ success: false, error: expect.stringContaining(refusal) });
+        expect(await ws.read(), change).toBe(text);
+      }
+      // A deploy adds the setting, with which the scheduler reads every field.
+      const ws = await workspace(text);
+      expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["a"] } });
+      expect(await CHANGES.pause(ws)).toMatchObject({ success: true });
+      expect(await ws.read()).toContain(other);
+    });
+
+    it.each([
+      ["line 1, which begins with `mainTask:`,", "mainTask: a\n", "\n## Tasks\n\n"],
+      ["lines 1 to 2, the entry `mainTask:`,", "mainTask:\n  prompt: hi\n", "\n## Tasks\n\n"],
+    ])("names %s when a deploy works without it", async (what, main, between) => {
+      const list = `tasks:\n${own(SKILLS)}${UNNAMED}`;
+      const ws = await workspace(`${main}${between}${list}`);
+      expect(await ws.deploy(true, false)).toMatchObject({
+        errorCode: "unsupported_heartbeat",
+        error: expect.stringContaining(`no longer find the task "a". Take ${what} out of the file, then try again.`),
+      });
+      expect(await ws.read()).toBe(`${main}${between}${list}`);
+      await ws.write(`${between}${list}`);
+      expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["a"] } });
+    });
+
+    it("names the line with # when a deploy works without it", async () => {
+      const lines = ["---", "heartbeat:", "  enabled: true", "tasks:", ...own().trimEnd().split("\n").slice(0, 3)];
+      const text = [...lines, "  interval: disabled", "  agent: @bob", "# off", "- name: a", "  prompt: |", "    x", "    --- b", "  interval: 1h", "  agent: @bob", "---", ""].join("\n");
+      const ws = await workspace(text);
+      const result = await ws.deploy(true, false);
+      expect(result).toMatchObject({ error: expect.stringContaining('find the task "a". Take line 10, which begins with `#`, out of the file') });
+      await ws.write(text.replace("# off\n", ""));
+      expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "on" } });
+    });
+
+    describe("a task that the scheduler finds only after the edit", () => {
+      // The agent without quotes keeps the scheduler from the YAML, so it stops at a line with #.
+      const file = (field: string) =>
+        `---\ntasks:\n${own()}# later\n  runtime-options:\n    effort: high\n- name: a\n  prompt: Hi\n${field}  agent: claude\n# --- off\nheartbeat:\n  enabled: true\n  agent: @claude\n---\n`;
+
+      it("must not start with a part of it read wrongly", async () => {
+        const text = file("  cron: 0 9 * * *\n");
+        for (const change of ["deploy", "pause", "remove"]) {
+          const ws = await workspace(text);
+          expect(await CHANGES[change](ws), change).toMatchObject({
+            error: expect.stringContaining('would then start the task "a", which it doesn\'t find now, and read it wrongly.'),
+          });
+          expect(await ws.read(), change).toBe(text);
+        }
+      });
+
+      it("may be read wrongly when only somebody can start it", async () => {
+        for (const [change, after] of Object.entries(await changes(file("  interval: disabled\n")))) {
+          expect(after, change).toContain("- name: a\n");
+        }
+      });
+
+      it("may start with a comment behind its text", async () => {
+        const list = 'tasks:\n\n- name: a\n  prompt: read # c\n  cron: "0 9 * * *"\n';
+        const ws = await workspace(`\uFEFF${list}`);
+        expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["a"] } });
+        expect(await ws.read()).toContain(list);
+      });
+
+      it("but not behind its interval", async () => {
+        const text = "heartbeat:\n  enabled: false\nmainTask: x\n# Tasks\ntasks: # mine\n- name: a\n  prompt: Hi\n  interval: 1h # c\n";
+        const ws = await workspace(text);
+        expect(await ws.deploy(false)).toMatchObject({ success: true });
+        expect(await ws.read()).toContain(text);
+      });
+    });
+
+    it("leaves a comment behind `tasks:` where moving it would do that", async () => {
+      for (const change of ["pause", "remove"]) {
+        const ws = await workspace(`tasks: # mine\n${own()}${LONG}`);
+        expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
+        expect(await ws.read(), change).toContain("tasks: # mine\n");
+        expect(await ws.read(), change).toContain(LONG);
       }
     });
   });

@@ -117,7 +117,7 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   tests will fail CI.
 - Touching agent tools? Re-run `npm run generate:agent-tools-openapi`, or
   `check:agent-tools-openapi` fails the gate.
-- **Touching `heartbeat-task-block.ts`, `heartbeat-document.ts` or `heartbeat-yaml.ts`? Run `npm run contract:heartbeat` before you trust it.**
+- **Touching `heartbeat-task-block.ts`, `heartbeat-document.ts`, `heartbeat-scheduler.ts` or `heartbeat-yaml.ts`? Run `npm run contract:heartbeat` before you trust it.**
   It walks every `tasks:` representation — block list, `tasks: []`, populated inline (loose and
   front matter), front-matter block, no key, `heartbeat:` document, indented and fenced examples —
   in **both LF and CRLF**, through RealTimeX's *real* `parseTaskBlock`, and asserts each task is
@@ -130,8 +130,13 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   `readHeartbeat` must accept exactly the files that RealTimeX accepts, see the same tasks in them,
   and never name a line below the one where RealTimeX stops. RealTimeX's scheduler picks the due
   tasks with its older `parseTaskBlock`, which can end front matter at another `---` line
-  (`findDoubtfulClose`: such a file is refused) and can stop at a comment in it
-  (`listScheduledTasks`). It stands on `readYaml`, which follows
+  (`findDoubtfulClose`: such a file is refused), and which goes line by line in some files: it then
+  misses tasks that don't begin with `name`, lists of skills and options, and long texts in quotes.
+  An edit elsewhere can bring that about, so `readSchedule` follows that function with every field,
+  and `findHarm` compares each other task before and after an edit. Only the kind of line end in a
+  prompt and those at its end don't count. A deploy that would do harm goes without the switch;
+  any other such edit is refused, and the message names the task. `readHeartbeat` stands on
+  `readYaml`, which follows
   js-yaml 4.1.0 step by step; the test compares both on 200,000 generated texts, so when RealTimeX
   updates js-yaml or cron-parser, run it. Files that mix two and three rare forms
   (`src/test/heartbeat-files.ts`) go through deploy, pause and removal, and none that RealTimeX

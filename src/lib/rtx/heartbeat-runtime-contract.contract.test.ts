@@ -9,7 +9,8 @@ import {
   readHeartbeatSwitch,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
-import { findDoubtfulClose, isCronExpression, listScheduledTasks, readHeartbeat } from "@/lib/rtx/heartbeat-document";
+import { findDoubtfulClose, isCronExpression, readHeartbeat } from "@/lib/rtx/heartbeat-document";
+import { readSchedule } from "@/lib/rtx/heartbeat-scheduler";
 import { describeYaml, readYaml, YamlRejected, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
 import { ENTRY_FORMS, RARE_FORMS, generateCronTexts, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
 
@@ -389,6 +390,77 @@ function generateFiles(): GeneratedFile[] {
   return files;
 }
 
+type Task = Record<string, unknown> & { name: string };
+
+/**
+ * A task with every field; what isn't set is as RealTimeX takes it. The scheduler keeps or drops a
+ * line end at the end of a prompt depending on what comes below it, and `\r` depending on how it reads.
+ */
+const wholeTask = (task: Task): Task => ({
+  id: null, threadId: null, threadSlug: null, useProvidedThreadSlug: false, directPrompt: false, resumeSession: false,
+  autoCloseTerminalOnStop: true, promptArtifactCategory: null, promptArtifactRetention: "ephemeral", default: null,
+  runtimeOptionValues: null, preferredSkills: null, owner: null,
+  ...task, taskKey: null, executor: task.executor ?? "agent", agent: task.agent === null ? null : String(task.agent),
+  prompt: String(task.prompt ?? "").replace(/\r/g, "").trimEnd(),
+});
+
+/** Each other task by its name, or by its place among those of that name. */
+function othersOf(tasks: string[]): Map<string, Task> {
+  const map = new Map<string, Task>();
+  for (const task of tasks.map((one) => JSON.parse(one) as Task)) {
+    if (task.name === SCOUT.name) continue;
+    let key = task.name;
+    while (map.has(key)) key += "+";
+    map.set(key, wholeTask(task));
+  }
+  return map;
+}
+
+const isRunOnSchedule = ({ cron, interval }: Task) => Boolean(cron || (interval && interval !== "disabled"));
+
+/**
+ * What a write did to another task in the eyes of the scheduler, or null. It has to hold every task
+ * with every field as before; only a field that it read wrongly it may read as the exact reader does.
+ * One that it didn't find before it has to read as that reader does, but for a comment behind a text.
+ */
+function harmDone(was: RuntimeView, is: RuntimeView): string | null {
+  const [old, now, right] = [othersOf(was.listedFull), othersOf(is.listedFull), othersOf(was.full)];
+  const bare = (text: unknown) => String(text).replace(/\s+#.*$/, "");
+  if ([...now.keys()].join("\n") !== [...right.keys()].join("\n")) {
+    for (const key of old.keys()) if (!now.has(key)) return `loses the task ${key} for the scheduler`;
+  }
+  for (const [key, task] of now) {
+    const [before, meant] = [old.get(key), right.get(key) ?? right.get(bare(key))];
+    // It finds this one only now, and nobody but a person can start it.
+    if (!before && !isRunOnSchedule(task)) continue;
+    for (const [field, value] of Object.entries(task)) {
+      const text = JSON.stringify(value);
+      if (text === JSON.stringify(meant?.[field]) || (before && text === JSON.stringify(before[field]))) continue;
+      if (!before && field !== "interval" && field !== "cron" && bare(value) === String(meant?.[field])) continue;
+      return `${before ? `changes ${field} of` : `starts with a wrong ${field}`} the task ${key} for the scheduler: ${text}`;
+    }
+  }
+  return null;
+}
+
+/** The other tasks that the scheduler runs on schedule. */
+const dueOthers = ({ listedFull }: RuntimeView) =>
+  listedFull
+    .map((task) => JSON.parse(task) as Task)
+    .filter((task) => task.name !== SCOUT.name && isRunOnSchedule(task))
+    .map(({ name }) => name);
+
+/** Whether the scheduler has the tasks that Signals says it has, with the same fields. */
+function scheduleDisagreement(content: string, view: RuntimeView): string | null {
+  const text = (tasks: Task[]) => JSON.stringify(tasks.map((task) => Object.entries(task).sort(([a], [b]) => (a < b ? -1 : 1))));
+  const mine = readSchedule(content);
+  const theirs = view.listedFull.map((task) => JSON.parse(task) as Task);
+  if (!mine) return "Signals can't tell what the scheduler reads";
+  return text(JSON.parse(JSON.stringify(mine)) as Task[]) === text(theirs)
+    ? null
+    : `the scheduler has ${JSON.stringify(theirs)}, Signals says ${JSON.stringify(mine)}`;
+}
+
 /** Signals must accept exactly the files that RealTimeX accepts, and see the same in them. */
 function disagreement(content: string, view: RuntimeView): string | null {
   const file = readHeartbeat(content);
@@ -406,7 +478,7 @@ function disagreement(content: string, view: RuntimeView): string | null {
   ];
   const theirs = [view.enabled, view.tasks, view.scheduled];
   return JSON.stringify(mine) === JSON.stringify(theirs)
-    ? null
+    ? scheduleDisagreement(content, view)
     : `Signals reads ${JSON.stringify(mine)}, RealTimeX ${JSON.stringify(theirs)}`;
 }
 
@@ -476,6 +548,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
           if (reason) fail(reason);
         }
         if (is.status === "invalid") fail("written, and RealTimeX rejects it");
+        const harm = harmDone(was, is);
+        if (harm) fail(harm);
 
         const runs = is.status === "valid" && is.enabled === true;
         const saysOn = edit.state === "switched_on" || edit.state === "on";
@@ -495,7 +569,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md switch contract", () => 
         }
         if (edit.state === "switched_on") {
           if (is.timezone !== "Asia/Ho_Chi_Minh") fail(`time zone ${is.timezone}`);
-          const also = is.scheduled.filter((name) => name !== SCOUT.name);
+          const also = dueOthers(is);
           if (JSON.stringify(also) !== JSON.stringify(edit.alsoSwitchedOn)) {
             fail(`names [${edit.alsoSwitchedOn}], RealTimeX schedules [${also}]`);
           }
@@ -1021,6 +1095,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           const fail = (reason: string) => failures.push(`${action} ${reason}: ${JSON.stringify(content)}`);
           if (is.status === "invalid") return fail("makes RealTimeX reject the file");
           if (others(is) !== others(was)) fail("changes another task");
+          const harm = harmDone(was, is);
+          if (harm) fail(harm);
           if (is.full.filter(isScout).length > 1) fail("leaves two scouts");
           if (action === "deploy" && edit.state !== "no_task" && !is.full.some(isScout)) {
             fail("doesn't say that RealTimeX finds no scout");
@@ -1240,6 +1316,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
             ((before[index].isSet || edit?.state !== "switched_on") &&
               after[index].settings !== before[index].settings);
           if (isBroken) failures.push(`${action}: ${JSON.stringify(content)}`);
+          const harm = harmDone(before[index], after[index]);
+          if (harm) failures.push(`${action} ${harm}: ${JSON.stringify(content)}`);
         });
       }
       expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
@@ -1295,6 +1373,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           if (after[index].status === "invalid" || others(after[index]) !== others(before[index])) {
             failures.push(`${action} broke it: ${JSON.stringify(content)}`);
           }
+          const harm = harmDone(before[index], after[index]);
+          if (harm) failures.push(`${action} ${harm}: ${JSON.stringify(content)}`);
         });
       }
       expect(failures.length, `${JSON.stringify(seen)}\n${failures.slice(0, 5).join("\n")}`).toBe(0);
@@ -1327,6 +1407,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         });
         const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit ?? files[index]));
         files.forEach((content, index) => {
+          const harm = harmDone(before[index], after[index]);
+          if (harm) failures.push(`${action} ${harm}: ${JSON.stringify(content)}`);
           const users = before[index].full.filter((task) => JSON.parse(task).name !== SCOUT.name);
           const isKept = users.length > 0 && users.every((task) => after[index].full.includes(task));
           // The scout in the block goes on running, so only a refusal is a true answer.
@@ -1379,9 +1461,9 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       const compare = (content: string, view: RuntimeView, label: string) => {
         const reading = readHeartbeat(content)?.reading;
         if (view.status === "invalid" || !reading || findDoubtfulClose(content) !== null) return;
-        const listed = listScheduledTasks(content, reading).map((one) => one.name);
-        if (listed.length < reading.tasks.length) seen.unlisted += 1;
-        if (listed.join() !== view.listed.join()) failures.push(`${label}: Signals ${listed}, RealTimeX ${view.listed}: ${JSON.stringify(content)}`);
+        if (view.listed.length < reading.tasks.length) seen.unlisted += 1;
+        const reason = scheduleDisagreement(content, view);
+        if (reason) failures.push(`${label}: ${reason}: ${JSON.stringify(content)}`);
       };
       files.forEach((content, index) => compare(content, before[index], "before"));
       for (const [action, run] of Object.entries(actions)) {
@@ -1402,7 +1484,8 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           if (edit === null) return;
           seen.written += 1;
           compare(edit, is, action);
-          if (was.listed.some((name) => !is.listed.includes(name))) failures.push(`${action} stops a task: ${JSON.stringify(files[index])}`);
+          const harm = harmDone(was, is);
+          if (harm) failures.push(`${action} ${harm}: ${JSON.stringify(files[index])}`);
           if (!is.listed.includes(SCOUT.name)) failures.push(`${action}, scout not found: ${JSON.stringify(files[index])}`);
         });
       }
@@ -1446,13 +1529,9 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
           if (is.status === "invalid") failures.push(`${label}, rejected: ${JSON.stringify(content)}`);
           const scout = is.listedFull.map((task) => JSON.parse(task)).find((task) => task.name === SCOUT.name);
           if (scout?.interval !== interval) failures.push(`${label}, scout ${scout?.interval}: ${JSON.stringify(content)}`);
-          // Without a list the scheduler reads line by line, and a text in quotes only in part. A deploy mends that.
-          const prompts = was.full.map((task) => JSON.parse(task).prompt);
-          const right = was.listedFull.filter((task) => prompts.includes(JSON.parse(task).prompt));
-          whole += right.length;
-          if (right.some((task) => !is.listedFull.includes(task))) {
-            failures.push(`${label} changes a task: ${JSON.stringify(content)} => ${is.listedFull}`);
-          }
+          whole += was.listedFull.length;
+          const harm = harmDone(was, is);
+          if (harm) failures.push(`${label} ${harm}: ${JSON.stringify(content)}`);
         });
       };
       check("deploy", deployed, SCOUT.interval);
@@ -1460,6 +1539,88 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       check("remove", deployed.map((content) => retireHeartbeatShellTask(content, paused)), "disabled");
       expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
       expect(whole).toBeGreaterThan(1000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("keeps every other task whole for the scheduler, or writes nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-whole-"));
+    try {
+      const MAINS = ["", "mainTask: x\n", "mainTask:\n  prompt: hi\n", "main-task: x\n"];
+      const BETWEEN = ["", "\n## Tasks\n\n", "# mine\n"];
+      const KEYS = ["tasks:\n", "tasks: # mine\n", "# mine\ntasks:\n"];
+      const NAMED = "- name: a\n  prompt: Hi\n  interval: 1h\n";
+      const OTHERS: Record<string, string> = {
+        plain: NAMED,
+        skills: `${NAMED}  skills:\n    - mail\n`,
+        options: `${NAMED}  runtime-options:\n    effort: high\n`,
+        "text in quotes": '- name: a\n  prompt: "One\n    two"\n  interval: 1h\n',
+        "name not first": "- interval: 1h\n  name: a\n  prompt: Hi\n",
+        "text in quotes, and skills": '- name: a\n  prompt: "One\n    two"\n  interval: 1h\n  skills:\n    - mail\n',
+        "name not first, and skills": "- prompt: Hi\n  name: a\n  interval: 1h\n  skills:\n    - mail\n",
+        "# and an agent without quotes": `${NAMED}  skills:\n    - mail\n# later\n- name: b\n  agent: @claude\n  prompt: p\n  cron: 0 8 * * *\n`,
+      };
+      const own = (more = "") => `- name: ${SCOUT.name}\n  executor: shell\n  command: bash old.sh\n  interval: 1h\n${more}`;
+      const OWNS = ["", own(), own("  skills:\n    - mail\n")];
+      const files: { content: string; isOrdinary: boolean }[] = [];
+      for (const main of MAINS) {
+        for (const between of BETWEEN) {
+          for (const key of KEYS) {
+            for (const [kind, others] of Object.entries(OTHERS)) {
+              for (const mine of OWNS) {
+                for (const list of [`${others}${mine}`, `${mine}${others}`]) {
+                  const block = `${main}${between}${key}${list}`;
+                  const isOrdinary = main === "" && kind === "plain";
+                  for (const text of [`# Plan\n\n${block}`, `${block}\n## Notes\n\nText.\n`, `---\n${block}---\n\n# Plan\n`]) {
+                    for (const mark of ["", "\uFEFF"]) {
+                      files.push({ content: mark + text, isOrdinary }, { content: mark + text.replace(/\n/g, "\r\n"), isOrdinary });
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      const paused = { ...SCOUT, interval: "disabled" };
+      const failures: string[] = [];
+      const seen = { switched: 0, withoutSwitch: 0, named: 0, refused: 0 };
+      const before = readWithRealtimeX(appRepo as string, dir, files.map(({ content }) => content));
+      for (const action of ["deploy", "pause", "remove"]) {
+        const edits = files.map(({ content, isOrdinary }) => {
+          try {
+            if (action === "deploy") return deployHeartbeatShellTask(content, SCOUT, "UTC");
+            const edit = action === "pause" ? upsertHeartbeatShellTask : retireHeartbeatShellTask;
+            return { content: edit(content, paused) };
+          } catch (error) {
+            seen.refused += 1;
+            if (isOrdinary) failures.push(`${action} refused: ${JSON.stringify(content)}`);
+            if (!/the task "[ab]"/.test(String(error))) failures.push(`${action}, no task named (${String(error)}): ${JSON.stringify(content)}`);
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit?.content ?? files[index].content));
+        edits.forEach((edit, index) => {
+          const fail = (reason: string) => failures.push(`${action} ${reason}: ${JSON.stringify(files[index].content)}`);
+          const [was, is] = [before[index], after[index]];
+          if (!edit) return;
+          if (is.status === "invalid") return fail("written, and RealTimeX rejects it");
+          const harm = harmDone(was, is) ?? scheduleDisagreement(edit.content, is);
+          if (harm) fail(harm);
+          if (!("state" in edit)) return;
+          if (edit.state !== "switched_on") {
+            seen.withoutSwitch += 1;
+            return;
+          }
+          seen.switched += 1;
+          seen.named += edit.alsoSwitchedOn.length;
+          if (edit.alsoSwitchedOn.join("\n") !== dueOthers(is).join("\n")) fail(`names ${edit.alsoSwitchedOn}, the scheduler runs ${dueOthers(is)}`);
+          if (!is.listed.includes(SCOUT.name) || !is.enabled) fail("says on");
+        });
+      }
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      for (const [what, count] of Object.entries(seen)) expect(count, what).toBeGreaterThan(20);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1503,12 +1664,14 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
         }
 
         if (is.status === "invalid") fail("written, and RealTimeX rejects it");
+        const harm = harmDone(was, is);
+        if (was.status !== "invalid" && harm) fail(harm);
         const others = (view: RuntimeView) =>
           view.full.filter((task) => !["ex", SCOUT.name].includes(JSON.parse(task).name));
         if (was.status !== "invalid" && others(was).some((task) => !is.full.includes(task))) {
           fail(`a task changed; RealTimeX reads ${is.status}`);
         }
-        const runs = is.status === "valid" && is.enabled === true && is.tasks.includes(SCOUT.name);
+        const runs = is.status === "valid" && is.enabled === true && is.tasks.includes(SCOUT.name) && is.listed.includes(SCOUT.name);
         const opened = readHeartbeatSwitch(edit.content, SCOUT.name);
         if (opened === "on" && !runs) fail("says on when opened");
         const first = was.defaultTask;
