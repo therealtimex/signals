@@ -591,11 +591,15 @@ function placeBesideIndentedList(content: string, name: string): "inside" | "bel
   const block = findIndentedList(texts);
   if (!block) return null;
   const { items } = locateTaskSection(texts);
-  const isInside = texts.slice(block.start, block.end).some((line, at) => {
-    const index = block.start + at;
-    if (items.some((item) => index >= item.start && index < item.end)) return false;
-    return line.match(/(?:^|[\s{,])name\s*:\s*(?:[&!]\S*\s+)*["']?([^\s"',}]+)/)?.[1] === name;
-  });
+  // The name can be written in many ways. Where the file can't be read, any mention counts.
+  const reading = readHeartbeatDocument(content);
+  const isInside = reading
+    ? reading.tasks.some((one) => one.name === name)
+    : texts.slice(block.start, block.end).some((line, at) => {
+        const index = block.start + at;
+        const isInItem = items.some((item) => index >= item.start && index < item.end);
+        return line.includes(name) && !isInItem;
+      });
   if (isInside) return "inside";
   const isBelow = items.some((item) => taskItemName(texts.slice(item.start, item.end)) === name);
   return isBelow ? "below" : "none";

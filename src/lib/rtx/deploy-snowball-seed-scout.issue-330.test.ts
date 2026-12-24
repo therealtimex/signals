@@ -674,10 +674,12 @@ describe("the follow-up on whole files (#330)", () => {
   });
 
   it.each([
-    ["alone", ""],
-    ["and in a list below", "\n## T\n\ntasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: x\n  interval: 1h\n"],
-  ])("does not claim to pause or remove a scout inside the indented block: %s", async (_name, below) => {
-    const text = `  tasks:\n    - executor: shell\n      name: "snowball-seed-scout"\n      command: x\n      interval: 1h\n${below}`;
+    ["alone", 'name: "snowball-seed-scout"', ""],
+    ["its key in quotes", '"name": snowball-seed-scout', ""],
+    ["its name on the next line, in a block that can't be read", "name: >-\n        snowball-seed-scout\n      model: &a m", ""],
+    ["and in a list below", "name: snowball-seed-scout", "\n## T\n\ntasks:\n- name: snowball-seed-scout\n  executor: shell\n  command: x\n  interval: 1h\n"],
+  ])("does not claim to pause or remove a scout inside the indented block: %s", async (_name, name, below) => {
+    const text = `  tasks:\n    - name: b\n      agent: claude\n      prompt: p\n    - executor: shell\n      ${name}\n      command: x\n      interval: 1h\n${below}`;
     const ws = await workspace(text);
     await ws.deploy(false, false);
     expect(await undeploySnowballSeedScout({ config: buildSnowballSeedScoutTemplateConfig() }, ws.env)).toMatchObject({
