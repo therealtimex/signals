@@ -658,6 +658,68 @@ describe("checkPublishedPost", () => {
       .toEqual([true, true, true, true]);
   });
 
+  describe("two checks at once end before the command-line client gives up", () => {
+    const CLIENT_LIMIT = 60_000;
+    let requests: string[];
+
+    /** X answers the first read after this time, if at all, and no other one. */
+    function silentX(firstAnswerAfter?: number) {
+      vi.useFakeTimers();
+      // Node's own timeout signal doesn't follow the test's clock.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const limit = new AbortController();
+        setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), ms);
+        return limit.signal;
+      });
+      requests = [];
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+        const id = new URL(url).pathname.split("/").at(-1)!;
+        requests.push(id);
+        init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+        if (requests.length === 1 && firstAnswerAfter) {
+          setTimeout(() => resolve(Response.json({ data: tweet({ id }) })), firstAnswerAfter);
+        }
+      })));
+      connect();
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    /** The results of the checks, and after how many milliseconds each was there. */
+    async function together(ids: string[]) {
+      const items = [];
+      for (const id of ids) items.push((await publish({ id })).item.id);
+      const start = Date.now();
+      const all = Promise.all(items.map((id) => check(id).then((result) => ({ result, after: Date.now() - start }))));
+      await vi.advanceTimersByTimeAsync(2 * CLIENT_LIMIT);
+      return all;
+    }
+
+    it("with one read when X is silent", async () => {
+      silentX();
+      const checks = await together(["1", "2", "3"]);
+      expect(requests).toEqual(["1"]);
+      for (const { after } of checks) expect(after).toBeLessThanOrEqual(30_000);
+      expect(checks[0].result.live.detail).toBe("X didn't answer within 30 seconds.");
+      for (const { result } of checks.slice(1)) {
+        expect(result).toMatchObject({ read: false, askedAs: null, text: { detail: "Signals didn't ask X." } });
+      }
+      // Nothing is left behind for a check that starts later.
+      x({ data: tweet({ id: "2" }) });
+      expect((await checkPublishedPost({ contentItemId: checks[1].result.contentItemId }, "manual")).read).toBe(true);
+    });
+
+    it("also when the second had to wait long before X went silent", async () => {
+      silentX(25_000);
+      const [first, second] = await together(["1", "2"]);
+      expect(requests).toEqual(["1", "2"]);
+      expect(first.result.read).toBe(true);
+      expect(second.result).toMatchObject({
+        read: false, askedAs: "@brand", live: { detail: "X didn't answer within 25 seconds." },
+      });
+      expect(second.after).toBeLessThanOrEqual(50_000);
+    });
+  });
+
   it("is not counted as engagement in Analytics", async () => {
     connect();
     const { item } = await publish();

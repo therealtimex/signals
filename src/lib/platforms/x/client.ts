@@ -97,7 +97,7 @@ export interface XApiError {
 
 const X_API_BASE = "https://api.x.com/2";
 
-/** How long a read of one post waits for X. */
+/** How long a read of one post waits for X at most. */
 export const X_POST_READ_TIMEOUT_MS = 30_000;
 export const X_USER_LOOKUP_MAX_IDS = 100;
 export const X_USER_LOOKUP_MAX_USERNAMES = 100;
@@ -380,7 +380,8 @@ export async function getUserMentions(
  */
 export async function getTweetById(
   accountId: string,
-  tweetId: string
+  tweetId: string,
+  timeoutMs = X_POST_READ_TIMEOUT_MS
 ): Promise<Partial<XApiResponse<XTweet>>> {
   const params = new URLSearchParams({
     "tweet.fields": "created_at,public_metrics,author_id,entities,attachments,note_tweet",
@@ -390,7 +391,7 @@ export async function getTweetById(
   return xApiFetch<XTweet>(
     accountId,
     `/tweets/${encodeURIComponent(tweetId)}?${params.toString()}`,
-    { signal: AbortSignal.timeout(X_POST_READ_TIMEOUT_MS) },
+    { signal: AbortSignal.timeout(timeoutMs) },
     { retryUnauthorized: false }
   );
 }
