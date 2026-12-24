@@ -345,6 +345,13 @@ function nextXProfileDueAt(contact: { metadata: string | null }, ctx: PipelineSt
   return readAvatarEnrich(contact.metadata).xProfileDueAt ?? nowUnix();
 }
 
+/** By host, because an account can also hold an address of unavatar.io or Gravatar as its picture. */
+function isLookupServiceUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { hostname } = new URL(url);
+  return ["unavatar.io", "gravatar.com"].some((host) => hostname === host || hostname.endsWith(`.${host}`));
+}
+
 /**
  * A contact that waits for X comes back every few hours, but unavatar.io and Gravatar were asked
  * already: they rest for 30 days when there was no picture, and for six hours after a picture source
@@ -390,7 +397,7 @@ async function enrichOneContact(
   const candidates = buildAvatarCandidates(contact.metadata, identities);
   const commit = await commitFirstWorkingCandidate(
     contactId,
-    isResting ? candidates.filter(({ source }) => source !== "identity_platform") : candidates,
+    isResting ? candidates.filter(({ avatarUrl }) => !isLookupServiceUrl(avatarUrl)) : candidates,
     ctx.fetchImpl,
   );
   if (commit.status === "cached") {

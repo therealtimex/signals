@@ -612,6 +612,29 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(pictureRequests).toHaveLength(3 * once.length);
   }, 60_000);
 
+  it.each([
+    "https://unavatar.io/linkedin/ada-byron",
+    "https://www.gravatar.com/avatar/0123456789abcdef0123456789abcdef?d=404",
+  ])("lets %s rest too when an account holds it as its picture", async (avatarUrl) => {
+    connectX();
+    const contacts = await importFollowers(["1001"]);
+    const contactId = contacts["1001"];
+    createIdentity({ contactId, platform: "linkedin", platformUserId: "ada-byron", avatarUrl, isActive: 1 });
+    refuse = () => json({ title: "Too Many Requests" }, 429);
+
+    await runPipeline();
+    expect(pictureRequests).toEqual([avatarUrl]);
+    for (let round = 2; round <= 4; round++) {
+      passSeconds(AVATAR_THROTTLE_COOLDOWN_SECONDS + 60);
+      expect((await runPipeline()).pictures[contactId]).toMatchObject({ reason: "x_profile_pending" });
+      expect(lookups).toHaveLength(round);
+    }
+    expect(pictureRequests).toEqual([avatarUrl]);
+
+    await runPipeline({ contactIds: [contactId] });
+    expect(pictureRequests).toEqual([avatarUrl, avatarUrl]);
+  });
+
   it("looks the contacts up in a later run when X was down", async () => {
     connectX();
     const contacts = await importFollowers(["1001"]);
