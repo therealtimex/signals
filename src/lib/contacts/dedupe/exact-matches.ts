@@ -98,6 +98,8 @@ export interface ExactMatches {
   isCertain(a: ContactFacts, b: ContactFacts): boolean;
   /** Whether tier 1 has said what there is to say about two contacts. */
   isSettled(a: ContactFacts, b: ContactFacts): boolean;
+  /** The same text for contacts about which tier 1 says the same next to everybody. Empty for those without a match. */
+  kindOf(fact: ContactFacts): string;
   /** The first pair in every group that has one address without being certainly one person. */
   doubts(groupOf: (at: number) => number): Paused<Map<number, PairEvidence>>;
 }
@@ -111,10 +113,9 @@ export interface ExactMatches {
  */
 export function* findExactMatches(all: ContactFacts[], isWhole: boolean): Paused<ExactMatches> {
   const isTime = pauseCounter();
-  const accounts: ContactFacts[][] = [];
-  for (const keysOf of [(fact: ContactFacts) => fact.claimKeys, (fact: ContactFacts) => fact.handleKeys]) {
-    accounts.push(...(yield* sharedBy(all, keysOf)).values());
-  }
+  const byClaim = yield* sharedBy(all, ({ claimKeys }) => claimKeys);
+  const byHandle = yield* sharedBy(all, ({ handleKeys }) => handleKeys);
+  const accounts = [...byClaim.values(), ...byHandle.values()];
   const byEmail = yield* sharedBy(all, ({ emailKeys }) => emailKeys, isWhole ? 2 : 1);
 
   // A part of the contacts is searched, but who else has their addresses counts too.
@@ -262,6 +263,11 @@ export function* findExactMatches(all: ContactFacts[], isWhole: boolean): Paused
     leftOutAddresses,
     isCertain: (a, b) => isOnePart(a, b) && (!!sharedAccount(a, b) || (hasOneAddress(a, b) && fit(a, b))),
     isSettled: (a, b) => !!sharedAccount(a, b) || (hasOneAddress(a, b) && (!isOnePart(a, b) || fit(a, b))),
+    kindOf(fact) {
+      if (!involved.has(fact.at)) return "";
+      const shared = [[fact.emailKeys, addresses], [fact.claimKeys, byClaim], [fact.handleKeys, byHandle]] as const;
+      return JSON.stringify([namesOf.get(fact.at)!.id, ...shared.map(([keys, having]) => [...keys].filter((key) => having.has(key)).sort())]);
+    },
     *doubts(groupOf) {
       const found = new Map<number, PairEvidence>();
       for (const { searched } of addresses.values()) {

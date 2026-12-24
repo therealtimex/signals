@@ -1,8 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { db } from "@/lib/db/client";
 import { createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
+import { createOrg } from "@/lib/db/queries/orgs";
 import { contactChannels, contacts } from "@/lib/db/schema";
 import { needsOwnDecision } from "@/lib/workflows/dedupe-template";
 import { resetCoreTables } from "@/test/db";
@@ -181,6 +182,16 @@ describe("an address that too many names had, until a merge took one away", () =
     add([{ id: "one more", name: "Bob Hill", email: VERY_MANY }]);
     expect(await runDedupeMerge({ groups: [zoe, alice], foundWith: { tiers: [1] } })).toMatchObject({ merged: 2, failed: 0 });
   });
+});
+
+it.each([undefined, "Acme"])("10,000 contacts called LinkedIn Member are one group, employer %s", async (employer) => {
+  add(Array.from({ length: 10_000 }, (_, i) => ({ id: `m${i}`, name: "LinkedIn Member" })));
+  if (employer) {
+    const { id: orgId } = createOrg({ name: employer, source: "test" });
+    db.run(sql`INSERT INTO contact_employments (id, contact_id, org_id, is_current, source) SELECT 'job-' || id, id, ${orgId}, 1, 'test' FROM contacts`);
+  }
+  const { candidates, found } = await searchDuplicates({ tiers: [1, 2] });
+  expect([found, candidates[0]!.members.length, candidates[0]!.confidence]).toEqual([1, 10_000, employer ? 0.95 : 0.85]);
 });
 
 describe("a contact that changes during the search", () => {

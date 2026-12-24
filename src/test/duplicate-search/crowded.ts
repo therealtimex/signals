@@ -82,6 +82,26 @@ export function crowded(n: number, seed: number): People {
   return all;
 }
 
+/** The same people, and many of them several times: with all they have, or without a part of it. */
+export function repeated(n: number, seed: number): People {
+  const r = random(seed ^ 0xc0b1);
+  const all = (r.chance(0.5) ? crowded : doubtful)(Math.ceil(n / 4), seed);
+  for (const contact of [...all.contacts]) {
+    const owned = <T extends { contactId?: string | null }>(rows: T[]) => rows.filter(({ contactId }) => contactId === contact.id);
+    const mine = { identities: owned(all.identities), channels: owned(all.channels), employments: owned(all.employments), interactions: owned(all.interactions) };
+    const keep = r.pick([1, 0.9, 0.6]);
+    for (let k = r.below(8); k > 0; k--) {
+      const id = `r${all.contacts.length}_${r.below(1e6).toString(36)}`;
+      all.contacts.push({ ...contact, id, createdAt: 1000 + r.below(40), isSelf: false, enrichmentScore: r.below(3) * 10 });
+      if (r.chance(keep)) all.identities.push(...mine.identities.map((one, i) => ({ ...one, id: `${id}n${i}`, contactId: id, platformUserId: `${id}u${i}` })));
+      if (r.chance(keep)) all.channels.push(...mine.channels.map((one, i) => ({ ...one, id: `${id}h${i}`, contactId: id })));
+      if (r.chance(keep)) all.employments.push(...mine.employments.map((one, i) => ({ ...one, id: `${id}e${i}`, contactId: id })));
+      if (r.chance(keep)) all.interactions.push(...mine.interactions.map((one, i) => ({ ...one, id: `${id}a${i}`, contactId: id })));
+    }
+  }
+  return all;
+}
+
 export function store(all: People): void {
   const rows = [[contacts, all.contacts], [orgs, all.orgs], [contentItems, all.items], [contactIdentities, all.identities], [contactChannels, all.channels], [contactEmployments, all.employments], [interactions, all.interactions]] as const;
   db.run(sql`PRAGMA foreign_keys = OFF`);

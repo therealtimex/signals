@@ -188,6 +188,24 @@ function* everyTwo(facts: ContactFacts[], visit: (a: ContactFacts, b: ContactFac
   }
 }
 
+/**
+ * Contacts that the rules of tier 2 and 3 can't tell apart, the oldest first. Two of them are linked to
+ * the same others, so thousands of contacts called "LinkedIn Member" don't have to be compared with each other.
+ */
+function* alike(all: ContactFacts[], exact: ExactMatches | null): Paused<ContactFacts[][]> {
+  const kinds = new Map<string, ContactFacts[]>();
+  const isTime = pauseCounter();
+  for (const fact of all) {
+    const sets = [fact.orgIds, fact.threadKeys].map((keys) => [...keys].sort());
+    const kind = JSON.stringify([fact.nameKey, fact.identityCount === 0, ...sets, exact?.kindOf(fact)]);
+    const others = kinds.get(kind);
+    if (others) others.push(fact);
+    else kinds.set(kind, [fact]);
+    if (isTime()) yield;
+  }
+  return [...kinds.values()];
+}
+
 /** Puts linked contacts into groups. Links can come in any order, and more than once. */
 class LinkedGroups {
   private readonly linked: Linked;
@@ -316,19 +334,37 @@ export function* search(options: FindDuplicatesOptions): Paused<DuplicateSearch>
   yield;
 
   if (tiers.has(2) || tiers.has(3)) {
+    const kinds = yield* alike(all, exact);
+    const compared = kinds.flatMap((kind) => kind.slice(0, 2)).sort((a, b) => a.at - b.at);
+    /** For the second one of a kind the oldest contact it is linked to. That one is it for all after it too. */
+    const oldestFor = new Map(kinds.flatMap((kind) => (kind.length > 2 ? [[kind[1]!, null as ContactFacts | null]] : [])));
     const compare = (one: ContactFacts, other: ContactFacts) => {
       const [a, b] = one.at < other.at ? [one, other] : [other, one];
       const found = (tiers.has(2) ? tier2Evidence(a, b) : null) ?? (tiers.has(3) ? tier3Evidence(a, b) : null);
-      if (found && isWanted(found) && !exact?.isSettled(a, b)) linked.add(found);
+      if (!found || !isWanted(found) || exact?.isSettled(a, b)) return;
+      linked.add(found);
+      for (const [mine, theirs] of [[a, b], [b, a]] as const) {
+        const known = oldestFor.get(mine);
+        if (known === null || (known && theirs.at < known.at)) oldestFor.set(mine, theirs);
+      }
     };
     if (tiers.has(2)) {
-      for (const colleagues of (yield* sharedBy(all, ({ orgKeys }) => orgKeys)).values()) yield* pairsWithSimilarNames(colleagues, compare);
-      for (const namesakes of (yield* sharedBy(all, ({ nameKey }) => (nameKey.includes(" ") ? [nameKey] : []))).values()) yield* everyTwo(namesakes, compare);
+      for (const colleagues of (yield* sharedBy(compared, ({ orgKeys }) => orgKeys)).values()) yield* pairsWithSimilarNames(colleagues, compare);
+      for (const namesakes of (yield* sharedBy(compared, ({ nameKey }) => (nameKey.includes(" ") ? [nameKey] : []))).values()) yield* everyTwo(namesakes, compare);
     }
     if (tiers.has(3)) {
-      for (const colleagues of (yield* sharedBy(all, ({ orgIds }) => orgIds)).values()) {
+      for (const colleagues of (yield* sharedBy(compared, ({ orgIds }) => orgIds)).values()) {
         for (const inThread of (yield* sharedBy(colleagues, ({ threadKeys }) => threadKeys)).values()) yield* everyTwo(inThread, compare);
         yield;
+      }
+    }
+    const isTime = pauseCounter();
+    for (const [, second, ...others] of kinds) {
+      const oldest = second ? oldestFor.get(second) : null;
+      if (!oldest) continue;
+      for (const fact of others) {
+        compare(oldest, fact);
+        if (isTime()) yield;
       }
     }
   }
