@@ -10,6 +10,7 @@ import {
   isTitle,
   nameField,
   namesFit,
+  saysLess,
   type PersonName,
 } from "@/lib/platforms/gmail/same-person";
 import { nameWords } from "@/lib/platforms/gmail/takeout-parse";
@@ -53,7 +54,7 @@ function splitBeside(shown: string, { firstName, lastName }: PersonName): Pick<N
 function nameOfUnnamed(stored: PersonName, card: PersonName): Names | undefined {
   const own = { firstName: nameField(stored.firstName) ?? null, lastName: nameField(stored.lastName) ?? null };
   const isWhole = isRealName(own.firstName) && isRealName(own.lastName);
-  if (!hasRealName(card)) return isWhole ? { name: fullNameOf(own), ...own } : undefined;
+  if (!hasRealName(card) || (isWhole && saysLess(card, own))) return isWhole ? { name: fullNameOf(own), ...own } : undefined;
 
   const shown = fullNameOf(card);
   const shownWords = wordsOf(shown);
@@ -100,8 +101,10 @@ export function updateKnownContact(
   const stored = getContactById(contactId);
   if (!stored) return;
   const { name: _name, ...details } = card;
-  const { name, firstName, lastName } =
+  const change: Partial<Names> =
     (isRealName(stored.name) ? undefined : nameOfUnnamed(stored, card)) ?? nameChange(stored, card, seen, isFromCard);
+  // An import never makes a name say less: with "A. Hill" on a card, Alice Hill stays Alice Hill.
+  const { name, firstName, lastName } = saysLess({ name: change.name }, stored) ? {} : change;
 
   db.transaction(() => {
     updateContact(contactId, { ...details, firstName, lastName }, source);

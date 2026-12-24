@@ -343,9 +343,9 @@ describe.each([
     }
   });
 
-  it.each([[{ given: "Đức" }], [{ family: "Nguyễn" }]])("a name typed with the family name in front stays when the card has only %j first and both later", async (card) => {
+  it("a name typed with the family name in front stays when the card has only the first name first and both later", async () => {
     createContact({ name: "Nguyễn Văn Đức", email: EMAIL });
-    await bring({ ...card, email: EMAIL });
+    await bring({ given: "Đức", email: EMAIL });
     await bring({ display: "Đức Nguyễn", given: "Đức", family: "Nguyễn", email: EMAIL });
     expect(listContacts({}).data).toMatchObject([{ name: "Nguyễn Văn Đức", firstName: "Đức", lastName: "Nguyễn" }]);
   });

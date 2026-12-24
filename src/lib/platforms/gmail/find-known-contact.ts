@@ -7,8 +7,8 @@ import { getContactById, getContactsByIds, isContactArchived } from "@/lib/db/qu
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
-import { fullNameOf, hasRealName, isRealName, isSameName, isSameWord, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
-import { nameWords, takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
+import { fullNameOf, hasRealName, isRealName, isSameName, namesFit, saysLess, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
 
 type KnownContact = NonNullable<ReturnType<typeof getContactById>>;
 
@@ -109,25 +109,6 @@ const haveOneName = (a: PersonName, b: PersonName) =>
   isSameName(a, { name: fullNameOf(b) }, "accents count") ||
   isSameName(b, { name: fullNameOf(a) }, "accents count");
 
-const wordsOf = (name: PersonName) => nameWords(fullNameOf(name)).split(" ").filter(Boolean);
-
-const hasAll = (words: string[], wanted: string[]) => wanted.every((word) => words.some((other) => isSameWord(word, other)));
-
-/**
- * Whether a card that went to a contact is somebody else's, now that it has a name the contact doesn't have.
- * "Hill" and "A. Hill" went to Alice Hill, but they never said that it is her: now they are Bob, or Anna Hill.
- */
-function neverSaidWho(now: PersonName, before: PersonName, contact: PersonName): boolean {
-  const [known, said] = [wordsOf(contact), wordsOf(before)];
-  // By its full name alone, because a card with only the last name can have left a wrong first name (#767).
-  if (known.length < 2 || namesFit(now, { name: fullNameOf(contact) })) return false;
-  const isOpen = said.length === 1 || said.some((word) => /^[a-z]$/.test(word));
-  if (isOpen && namesFit(now, before)) return true;
-  const wasOnlyLastName = said.length === 1 && !before.firstName && (!!before.lastName || hasAll(nameWords(contact.lastName ?? "").split(" "), said));
-  const first = now.firstName ?? (now.lastName ? undefined : now.name);
-  return wasOnlyLastName && !!first && !hasAll(known, nameWords(first).split(" "));
-}
-
 const addressKey = (email: string) => email.trim().toLowerCase();
 
 function sharesChannel(card: CardOwner, contactId: string): boolean {
@@ -195,19 +176,20 @@ export function createCardMatcher() {
       ...(names.length > 0 ? rememberedNames(contact.id) : []),
     ];
   };
-  /**
-   * Only a contact that has no name at all fits everybody. An address among its other names says nothing, and
-   * neither does one word that a longer name has too: a contact called "Hill" that Alice Hill was merged into isn't Bob Hill.
-   */
-  const fits = (card: PersonName, contact: KnownContact) => {
-    const names = [contact, ...otherNames(contact)].filter(hasRealName);
-    const words = names.map(wordsOf);
-    const saysLess = ([word, ...more]: string[]) =>
-      more.length === 0 && words.some((longer) => longer.length > 1 && longer.some((other) => isSameWord(word!, other)));
-    return names.length === 0 || names.some((name, i) => !saysLess(words[i]!) && namesFit(card, name));
-  };
+  /** All names of a contact. An address among them says nothing. */
+  const namesOf = (contact: KnownContact) => [contact, ...otherNames(contact)].filter(hasRealName);
   const isItsName = (card: PersonName, contact: KnownContact) =>
-    [contact, ...otherNames(contact)].some((name) => isSameName(card, { name: fullNameOf(name) }, "accents count"));
+    namesOf(contact).some((name) => isSameName(card, { name: fullNameOf(name) }, "accents count"));
+
+  /** After a merge of "Hill" and Alice Hill, "Hill" alone doesn't say whose contact it is: it isn't Bob Hill's. */
+  const isOnlyPart = (name: PersonName, contact: KnownContact) => namesOf(contact).some((other) => saysLess(name, other));
+
+  /** Only a contact that has no name at all fits everybody. */
+  const fits = (card: PersonName, contact: KnownContact) => {
+    const names = namesOf(contact);
+    if (names.length === 0 || isItsName(card, contact)) return true;
+    return names.some((name) => namesFit(card, name) && !isOnlyPart(name, contact));
+  };
 
   /** Whether a card was put on this contact before: by its own id, or with this name when its id is only the address. */
   const isRemembered = (card: CardOwner, contact: KnownContact) => {
@@ -262,8 +244,10 @@ export function createCardMatcher() {
         const seen = savedNames(own).cardName;
         const isFromCard = seen?.name === contact.name;
         if (fits(card.name, contact)) return { kind: "known", contact, seen, isFromCard };
-        // Renamed in Google: the contact still has the card's old name, and an address or a number of it.
-        if (seen && fits(seen, contact) && !neverSaidWho(card.name, seen, contact) && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
+        // Renamed in Google: the contact still is called exactly like the card before, and has an address or a number of
+        // it. A card that said less, such as "Hill" on Alice Hill, never said who it is, so it is looked up like a new one.
+        const hadItsName = !!seen && haveOneName(seen, { name: fullNameOf(contact) }) && !isOnlyPart(contact, contact);
+        if (hadItsName && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
       }
       if (card.match) {
         const known = findContactByNameAndPhone(card.match);

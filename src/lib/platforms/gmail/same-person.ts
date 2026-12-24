@@ -168,14 +168,27 @@ export const fullNameOf = ({ name, firstName, lastName }: PersonName): string =>
 export function cleanCardName({ name, firstName, lastName }: PersonName): { name: string; firstName?: string; lastName?: string } {
   const parts = { firstName: nameField(firstName), lastName: nameField(lastName) };
   const notNames = new Set([firstName, lastName].flatMap((part) => (part?.trim() && !nameField(part) ? [part.trim()] : [])));
-  const words = (name ?? "").split(/\s+/).filter((word) => !notNames.has(word.replace(/,$/, "")));
-  const shown = notNames.size > 0 && words.length > 0 ? words.join(" ") : (name ?? "");
-  return { name: fullNameOf({ name: shown, ...parts }) || (name ?? ""), ...parts };
+  if (notNames.size === 0) return { name: fullNameOf({ name, ...parts }) || (name ?? ""), ...parts };
+  const words = (name ?? "").split(/\s+/).filter((word) => word && !notNames.has(word.replace(/,$/, "")));
+  const shown = words.join(" ").replace(/,$/, "") || [...notNames][0]!;
+  return { name: fullNameOf({ name: shown, ...parts }) || shown, ...parts };
 }
 
 /** Whether a card has any name, shown or in its fields. */
 export function hasRealName(card: PersonName): boolean {
   return isRealName(fullNameOf(card));
+}
+
+/**
+ * Whether a name says less than another one: it has only the first letter of one of the other's words, or has nothing
+ * else than some of them. "Hill", "Mrs. Hill" and "A. Hill" say less than "Alice Hill", and "王" less than "王伟".
+ */
+export function saysLess(name: PersonName, other: PersonName): boolean {
+  const [less, more] = [readName(fullNameOf(name)).words, readName(fullNameOf(other)).words];
+  const [inFull, rest] = [withoutPartner(less, more, FULL_WORDS), withoutPartner(less, more)];
+  const written = ({ right }: typeof rest) => right.filter((word) => !isInitial(word)).length;
+  if (written(inFull) > written(rest)) return true;
+  return less.length > 0 && inFull.left.every(isInitial) && rest.left.length === 0 && rest.right.length > 0;
 }
 
 /** The first and the last name Signals makes of a full name, split at its first space. */

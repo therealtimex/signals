@@ -694,10 +694,15 @@ describe.each(googleWays(google))("$way: a card with something else in place of 
     },
   );
 
-  it("a contact called like its address shows its first and last name, also when its card has none", async () => {
+  it.each<Partial<GoogleCard>>([
+    {},
+    { family: "Hill" },
+    { given: "A.", family: "Hill" },
+    { shown: "A. Hill" },
+  ])("a contact called like its address shows its first and last name, also when its card says only %j", async (fields) => {
     const { id } = createContact({ name: HOME, firstName: "Alice", lastName: "Hill", email: HOME });
     for (let round = 1; round <= 2; round++) {
-      expect(await bring({ emails: [HOME], id: "alice" })).toEqual(known);
+      expect(await bring({ emails: [HOME], id: "alice", ...fields })).toEqual(known);
       expect(getContactById(id)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill" });
     }
   });
@@ -717,20 +722,111 @@ describe.each(googleWays(google))("$way: a card with something else in place of 
     expect(listContacts({}).data).toMatchObject([{ name: "Đức Văn Nguyễn", firstName: "Đức Văn", lastName: "Nguyễn" }]);
   });
 
-  it.runIf(hasOwnId).each([
-    ["Alice Hill", { shown: "Hill", family: "Hill" }, BOB],
-    ["Alice Hill", { shown: "Hill" }, { ...BOB, given: undefined, family: undefined }],
-    ["Alice Hill", { shown: "A. Hill" }, card("Anna")],
-    ["Mary Ann Lee", { shown: "Lee", family: "Lee" }, card("Ann", { shown: "Ann Lee", family: "Lee" })],
-    ["Alice Hill", { shown: "Hill" }, { ...BOB, shown: "Bob", family: undefined }],
-  ])("%s keeps her name when her card said only %j and now says who it is", async (name, before, now) => {
-    const id = contact(name, "Acme");
-    expect(await bring({ emails: [HOME], company: "Acme", id: "x", ...before })).toMatchObject(known);
-    const state = contactState(id);
-    for (const result of [{ added: 1, updated: 0 }, { added: 0, updated: 1 }]) {
-      expect(await bring({ ...now, id: "x" })).toMatchObject({ ...result, skipped: 0, errors: [] });
-      expect(contactState(id)).toEqual(state);
+  it.each<[Partial<GoogleCard>, string]>([
+    [{ shown: "Hill, Unknown", given: "Unknown", family: "Hill" }, "Hill"],
+    [{ shown: `Hill, ${HOME}`, given: HOME, family: "Hill" }, "Hill"],
+    [{ given: HOME, family: "Unknown" }, HOME],
+    [{ given: "Unknown", family: "Unknown" }, "Unknown"],
+  ])("a new contact from %j is called %s", async (fields, name) => {
+    await bring({ emails: [HOME], id: "x", ...fields });
+    expect(listContacts({}).data).toMatchObject([{ name }]);
+  });
+});
+
+/** A contact, what its card says of the name, and another person of whom it could say the same. The last word or character in front is the family name. */
+const parts = (first: string, last: string, full = `${first} ${last}`) => ({ shown: full, given: first, family: last });
+const ANNA = parts("Anna", "Hill");
+const TITLED = ["Mrs. Hill", "Dr. Hill", "Prof. Dr. Hill", "Hill Jr.", "Hill, MD"].flatMap((shown) => [{ shown }, { shown, family: "Hill" }]);
+const LESS: [who: ReturnType<typeof parts>, less: Partial<GoogleCard>[], other: ReturnType<typeof parts>][] = [
+  [parts("Alice", "Hill"), [{ shown: "Hill" }, { family: "Hill" }, { shown: "HILL" }, ...TITLED], parts("Bob", "Hill")],
+  [parts("Alice", "Hill"), [{ shown: "A. Hill" }, { given: "A.", family: "Hill" }, { given: "A", family: "Hill" }, { shown: "Hill, A." }], ANNA],
+  [parts("Alice", "Hill"), [{ shown: "Alice" }, { given: "Alice" }], parts("Bob", "Hill")],
+  [parts("Mary Ann", "Lee"), [{ shown: "Lee" }, { family: "Lee" }], parts("Ann", "Lee")],
+  [parts("Alice", "van Berg"), [{ shown: "van Berg" }, { family: "van Berg" }], parts("Bob", "van Berg")],
+  [parts("Ana", "García López"), [{ shown: "García López" }, { family: "García López" }], parts("Luis", "García López")],
+  [parts("Alice", "O'Brien"), [{ shown: "O'Brien" }, { family: "O'Brien" }], parts("Bob", "O'Brien")],
+  [parts("Đức", "Nguyễn"), [{ shown: "Đ. Nguyễn" }, { given: "Đ.", family: "Nguyễn" }, { shown: "Nguyễn" }], parts("Đạt", "Nguyễn")],
+  [parts("Émile", "Roux"), [{ shown: "É. Roux" }, { given: "É.", family: "Roux" }], parts("Éric", "Roux")],
+  [parts("Øystein", "Dahl"), [{ shown: "Ø. Dahl" }, { given: "Ø.", family: "Dahl" }], parts("Øyvind", "Dahl")],
+  [parts("Анна", "Иванова"), [{ shown: "А. Иванова" }, { given: "А.", family: "Иванова" }], parts("Алла", "Иванова")],
+  [parts("伟", "王", "王伟"), [{ shown: "王" }, { family: "王" }], parts("芳", "王", "王芳")],
+  [parts("민준", "김", "김민준"), [{ shown: "김" }, { family: "김" }], parts("서준", "김", "김서준")],
+];
+const ROWS = LESS.flatMap(([who, less, other]) => less.map((said) => [who.shown, said, other.shown, who, other] as const));
+
+describe.each(googleWays(google))("$way: a card that says less than the whole name", ({ bring, hasOwnId }) => {
+  const add = ({ shown, given, family }: ReturnType<typeof parts>, extra = {}) =>
+    createContact({ name: shown, firstName: given, lastName: family, email: HOME, company: "Acme", ...extra }).id;
+
+  it.each(ROWS)("%s keeps the name with a card %j, and %s doesn't take the contact over", async (_who, said, _other, who, other) => {
+    for (const id of ["x", "other"]) {
+      resetGoogleTables();
+      const contactId = add(who);
+      await bring({ emails: [HOME], company: "Acme", id: "x", ...said });
+      const state = contactState(contactId);
+      expect(state).toMatchObject({ name: who.shown, firstName: who.given, lastName: who.family });
+      for (let round = 1; round <= 2; round++) {
+        await bring({ emails: [HOME], company: "Newco", id, ...other });
+        expect(contactState(contactId)).toEqual(state);
+        expect(listContacts({}).data.filter(({ name }) => name === other.shown)).toHaveLength(1);
+      }
     }
+  });
+
+  it.runIf(hasOwnId).each(ROWS)("the whole name %s arrives at the contact that a card %j made", async (_who, said, _other, who) => {
+    await bring({ emails: [HOME], id: "x", ...said });
+    for (let round = 1; round <= 2; round++) {
+      expect(await bring({ emails: [HOME], id: "x", ...who })).toMatchObject({ added: 0, updated: 1, skipped: 0, errors: [] });
+      expect(listContacts({}).data).toMatchObject([{ firstName: who.given, lastName: who.family }]);
+    }
+  });
+
+  it.each(LESS.map(([who, , other]) => [who.shown, other.shown, who, other] as const))(
+    "%s was merged into a contact without a name, and %s doesn't take it over",
+    async (_who, _other, who, other) => {
+      const { id } = createContact({ name: HOME, email: HOME, company: "Acme" });
+      mergeContacts({ primaryContactId: id, secondaryContactIds: [add(who)] });
+      const state = contactState(id);
+      for (let round = 1; round <= 2; round++) {
+        await bring({ emails: [HOME], company: "Newco", id: "other", ...other });
+        expect(contactState(id)).toEqual(state);
+        expect(listContacts({}).data).toHaveLength(2);
+      }
+    },
+  );
+
+  it("a contact that Brian Hill was merged into isn't Anna's, also after both cards said only Hill", async () => {
+    const { id } = createContact({ name: HOME, email: HOME, company: "Acme" });
+    mergeContacts({ primaryContactId: id, secondaryContactIds: [add(parts("Brian", "Hill"))] });
+    for (const own of ["brian", "anna"]) await bring({ family: "Hill", emails: [HOME], id: own });
+    const state = contactState(id);
+    for (let round = 1; round <= 2; round++) {
+      await bring({ ...ANNA, emails: [HOME], company: "Newco", id: "anna" });
+      expect(contactState(id)).toEqual(state);
+      expect(count()).toBe(2);
+    }
+  });
+
+  it("a contact called only Alice doesn't become A. Hill, so Anna Hill doesn't take it over", async () => {
+    await bring({ given: "Alice", emails: [HOME], id: "x" });
+    expect(await bring({ ...parts("A.", "Hill"), emails: [HOME], id: "x" })).toMatchObject({ added: 0, updated: 1 });
+    const [alice] = listContacts({}).data;
+    expect(alice).toMatchObject({ name: "Alice" });
+    await bring({ ...ANNA, emails: [HOME], id: "anna" });
+    expect(getContactById(alice!.id)!.name).toBe("Alice");
+    expect(count()).toBe(2);
+  });
+
+  it.runIf(hasOwnId)("a card with the contact's whole name still renames it, and one that says less changes nothing", async () => {
+    const id = add(parts("Alice", "Hill"));
+    const now = async (names: Partial<GoogleCard>) => {
+      expect(await bring({ emails: [HOME], id: "x", ...names })).toMatchObject({ added: 0, updated: 1 });
+      return getContactById(id)!.name;
+    };
+    expect(await now(parts("Alice", "Hill"))).toBe("Alice Hill");
+    expect(await now(parts("Carol", "Hill"))).toBe("Carol Hill");
+    expect(await now(parts("C.", "Hill"))).toBe("Carol Hill");
+    expect(await now({ family: "Hill" })).toBe("Carol Hill");
   });
 });
 

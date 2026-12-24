@@ -64,7 +64,7 @@ it.each([
   // Stored name, first, last; what the card shows, first, last; the full name afterwards.
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary Ann", "Ann", "Mary Ann Ann"],
   ["Mary Ann Lee", "Mary Ann", "Lee", "Mia", "Mary", "Lee", "Mary Ann Lee"],
-  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "Smith", "Ann Smith Jr."],
+  ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "Smith", "Ann Smith-Jones Jr."],
   ["Ann Smith-Jones Jr.", "Ann", "Smith-Jones", "Annie", "Ann", "King", "Ann King Jr."],
   // Li, Wu and Chen: the new first name is the old last name.
   ["Li Wu Jr.", "Li", "Wu", "Zed", "Wu", "Chen", "Wu Chen Jr."],
@@ -76,7 +76,7 @@ it.each([
   ["Mary Ann Lee Jr.", "Mary", "Ann Lee Jr.", "Mary Ann", "Mary Ann", undefined, "Mary Ann Lee Jr."],
   ["John Smith Jr.", null, null, "John Smith", "John", "Smith", "John Smith Jr."],
   ["Li Wu", null, null, "Li, Li", "Li", "Li", "Li, Li"],
-  ["李伟明", "伟明", "李", "李伟", "伟", "李", "李伟"],
+  ["李伟明", "伟明", "李", "李伟", "伟", "李", "李伟明"],
   ["李伟明", "李伟明", null, "伟明", "伟明", undefined, "李伟明"],
   ["王小伟", "王小伟", null, "王伟", "伟", "王", "王小伟"],
   ["王伟", "王伟", null, "小王", "伟", "王", "王伟"],

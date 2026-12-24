@@ -12,13 +12,13 @@ const HOME = "home@example.com";
 type Names = Pick<GoogleCard, "shown" | "given" | "family">;
 const card = (names: Names): GoogleCard => ({ ...names, emails: [HOME], id: "x" });
 
-/** The rows of the issue: the name typed as one, what the card had, what is new, the correct name. */
-const ROWS: [name: string, had: Names, has: Names, correct: string][] = [
-  ["Nguyễn Văn Đức", { given: "Đức" }, { given: "Dũng" }, "Nguyễn Văn Dũng"],
-  ["Nguyễn Văn Đức", { family: "Nguyễn" }, { family: "Trần" }, "Trần Văn Đức"],
-  ["王 伟", { given: "伟" }, { given: "芳" }, "王 芳"],
-  ["王 伟", { family: "王" }, { family: "李" }, "李 伟"],
-  ["김 민준", { given: "민준" }, { given: "서준" }, "김 서준"],
+/** The rows of the issue: the name typed as one, what the card had, what is new. */
+const ROWS: [name: string, had: Names, has: Names][] = [
+  ["Nguyễn Văn Đức", { given: "Đức" }, { given: "Dũng" }],
+  ["Nguyễn Văn Đức", { family: "Nguyễn" }, { family: "Trần" }],
+  ["王 伟", { given: "伟" }, { given: "芳" }],
+  ["王 伟", { family: "王" }, { family: "李" }],
+  ["김 민준", { given: "민준" }, { given: "서준" }],
 ];
 
 /** How a contact with only a full name came to Signals. All of them store the same guessed parts. */
@@ -37,26 +37,26 @@ beforeEach(resetGoogleTables);
 
 describe.each(googleWays(google))("$way: a full name that Signals split by a guess", ({ bring, hasOwnId }) => {
   describe.each(SOURCES)("%s", (_source, add) => {
-    it.each(ROWS)("%s: a card with only a new name never makes a mix", async (name, _had, has, correct) => {
+    it.each(ROWS)("%s: a card with only a new name never makes a mix", async (name, _had, has) => {
       const id = add(name);
       const before = getContactById(id)!;
       for (let round = 1; round <= 2; round++) {
         expect((await bring(card(has))).errors).toEqual([]);
-        expect([name, correct]).toContain(nameOf(id));
+        expect(nameOf(id)).toBe(name);
       }
       // Without a sign which part it is, nothing of the name changes.
       expect(getContactById(id)).toMatchObject({ name, firstName: before.firstName, lastName: before.lastName });
     });
 
-    it.each(ROWS)("%s: a card that had the old name before replaces that part", async (name, had, has, correct) => {
+    it.each(ROWS)("%s: a card that said only a part of the name is another person when it says another part", async (name, had, has) => {
       const id = add(name);
       await bring(card(had));
       expect(nameOf(id)).toBe(name);
       for (let round = 1; round <= 2; round++) {
         await bring(card(has));
-        // Another name is another person, unless the card has an id of its own and is known to be the same.
-        expect(nameOf(id)).toBe(hasOwnId ? correct : name);
-        expect(listContacts({}).data).toHaveLength(hasOwnId ? 1 : 2);
+        // Such a card never said that it is this person.
+        expect(nameOf(id)).toBe(name);
+        expect(listContacts({}).data).toHaveLength(2);
       }
     });
 
@@ -138,8 +138,8 @@ describe.each(googleWays(google))("$way: a full name that Signals split by a gue
 
   it.runIf(hasOwnId)("names entered separately are never swapped", async () => {
     const { id } = createContact({ name: "Nguyễn Văn Đức", firstName: "Đức", lastName: "Nguyễn", email: HOME });
-    await bring(card({ family: "Nguyễn" }));
-    await bring(card({ family: "Trần" }));
+    await bring(card({ shown: "Nguyễn Văn Đức", given: "Đức", family: "Nguyễn" }));
+    await bring(card({ shown: "Trần Văn Đức", given: "Đức", family: "Trần" }));
     expect(getContactById(id)).toMatchObject({ name: "Trần Văn Đức", firstName: "Đức", lastName: "Trần" });
 
     updateContact(id, { firstName: "Kim", lastName: "Hill" });
