@@ -456,7 +456,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(personaCount()).toBe(7);
     expect(pipelineRuns().map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
     expect((JSON.parse(pipelineRuns()[2].result!) as PipelineRunResult).continuation)
-      .toMatchObject({ outcome: "finished", message: "All 7 contacts of this run had their turn." });
+      .toMatchObject({ outcome: "finished", message: "No contact of this run is waiting for its turn any more." });
     expect(first.advice).toEqual([
       `The picture service ${host} has reached its limit, so it was not asked for 2 contacts. A run 6 hours from now or later can ask again.`,
     ]);

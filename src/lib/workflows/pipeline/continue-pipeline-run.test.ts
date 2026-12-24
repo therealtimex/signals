@@ -194,7 +194,7 @@ describe("one press with the scheduler off (#183)", () => {
     expect(new Set(personas).size).toBe(5);
     expect(runs().map((run) => run.config.selectedContactIds.length)).toEqual([2, 2, 1]);
     expect(endings().at(-1)).toEqual({
-      outcome: "finished", remaining: 0, message: "All 5 contacts of this run had their turn.",
+      outcome: "finished", remaining: 0, message: "No contact of this run is waiting for its turn any more.",
     });
     // The others wait for the next press.
     await press({ filters, maxContacts: countProfilePipelineBacklog(filters) });
@@ -364,7 +364,7 @@ describe("what the page of a run says at its end (#183)", () => {
     expect(endings()).toEqual([
       { outcome: "continued", remaining: 3, nextRunId: ids[1], message: "Goes on with batch 2 of 3. 3 contacts are left." },
       { outcome: "continued", remaining: 1, nextRunId: ids[2], message: "Goes on with batch 3 of 3. 1 contact is left." },
-      { outcome: "finished", remaining: 0, message: "All 5 contacts of this run had their turn. 1 of them still needs profile work." },
+      { outcome: "finished", remaining: 0, message: "No contact of this run is waiting for its turn any more. 1 contact had its turn and still needs profile work." },
     ]);
     expect(runs().map((run) => JSON.parse(db.select().from(workflowRuns).where(eq(workflowRuns.id, run.id)).get()!.config!).chain))
       .toEqual([1, 2, 3].map((batch) => ({ batch, batches: 3, total: 5 })));
@@ -458,7 +458,7 @@ describe("what the page of a run says at its end (#183)", () => {
     persona = (id) => id === contacts[0] ? { status: "failed", reason: "bad answer" } : generated(id);
     await press();
     expect(runs()[0].result).toMatchObject({ cleared: 1 });
-    expect(endings().at(-1)!.message).toBe("All 3 contacts of this run had their turn. 1 of them still needs profile work.");
+    expect(endings().at(-1)!.message).toBe("No contact of this run is waiting for its turn any more. 1 contact had its turn and still needs profile work.");
   });
 
   it("says why the next batch could not start", async () => {
@@ -516,6 +516,21 @@ describe("what the page of a run says at its end (#183)", () => {
 });
 
 describe("contacts that change while it runs (#183)", () => {
+  it("does not say that archived contacts had their turn", async () => {
+    const contacts = seedContacts(6);
+    persona = (id) => {
+      if (id === contacts[1]) contacts.slice(2).forEach((archived) => archiveContact(archived, "test"));
+      return generated(id);
+    };
+
+    await press();
+
+    expect(personas).toEqual(contacts.slice(0, 2));
+    expect(endings()).toEqual([
+      { outcome: "finished", remaining: 0, message: "No contact of this run is waiting for its turn any more." },
+    ]);
+  });
+
   it("skips deleted, archived and merged contacts without an error, and takes edited ones", async () => {
     const contacts = seedContacts(9);
     persona = (id) => {

@@ -107,15 +107,18 @@ export function countContactsOfPress(
   return { remaining, stillOpen: chain ? count(chain.contactIds) - remaining : 0, filters };
 }
 
+function describeStillOpen(stillOpen: number): string {
+  if (stillOpen === 0) return "";
+  return stillOpen === 1 ? " 1 contact had its turn and still needs profile work."
+    : ` ${stillOpen} contacts had their turn and still need profile work.`;
+}
+
 export function stoppedBecause(reason: string, { remaining, stillOpen, filters }: ContactsOfPress): PipelineRunContinuation {
   // Error texts often come without a full stop.
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
-  const open = stillOpen === 0 ? ""
-    : stillOpen === 1 ? " 1 contact had its turn and still needs profile work."
-    : ` ${stillOpen} contacts had their turn and still need profile work.`;
   const left = remaining === 0 ? ""
     : ` ${remaining === 1 ? "1 contact is" : `${remaining} contacts are`} left. ${runAgainAdvice(remaining, filters)}`;
-  return { outcome: "stopped", remaining, message: `${sentence}${open}${left}` };
+  return { outcome: "stopped", remaining, message: `${sentence}${describeStillOpen(stillOpen)}${left}` };
 }
 
 /**
@@ -185,13 +188,11 @@ export function concludePipelineRun(input: {
     return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, contacts);
   }
   if (remaining === 0) {
-    const still = stillOpen === 0 ? ""
-      : stillOpen === 1 ? " 1 of them still needs profile work."
-      : ` ${stillOpen} of them still need profile work.`;
+    // Not "all had their turn": some may have been archived, or finished elsewhere, before that.
     return {
       outcome: "finished",
       remaining,
-      message: `${chain.total === 1 ? "The 1 contact" : `All ${chain.total} contacts`} of this run had their turn.${still}`,
+      message: `No contact of this run is waiting for its turn any more.${describeStillOpen(stillOpen)}`,
     };
   }
   if (isRefusedForAll(input.hydration, input.needsXLookup) || (chain.hasUnreadBatchBefore && isUnreadBatch(input.hydration))) {
