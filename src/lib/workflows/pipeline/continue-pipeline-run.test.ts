@@ -368,7 +368,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 4,
-      message: `Stopped because of an error: No model is set. 4 contacts are left. ${GO_ON}`,
+      message: `Stopped because of an error: No model is set. 1 contact had its turn and still needs profile work. 4 contacts are left. ${GO_ON}`,
     }]);
   });
 
@@ -391,9 +391,34 @@ describe("what the page of a run says at its end (#183)", () => {
     await press();
 
     expect(endings().map((ending) => ending!.message)).toEqual([
-      "Stopped, because this batch finished no contact. The last error: bad answer. 1 contact is left. Run this workflow again to take it.",
-      "Stopped, because this batch finished no contact. 1 contact is left. Run this workflow again to take it.",
+      "Stopped, because this batch finished no contact. The last error: bad answer. 2 contacts had their turn and still need profile work. 1 contact is left. Run this workflow again to take it.",
+      "Stopped, because this batch finished no contact. 2 contacts had their turn and still need profile work. 1 contact is left. Run this workflow again to take it.",
     ]);
+  });
+
+  it("counts contacts whose score the run itself has raised above the limit", async () => {
+    const contacts = seedContacts(5);
+    // The first lookup brings the profiles of the whole batch, so all three pass the limit of 40.
+    hydrate = (id) => {
+      if (id === contacts[0]) contacts.slice(0, 3).forEach((raised, index) => setContactOrdering(raised, 41, 1000 + index));
+      return { status: "updated" };
+    };
+    persona = (id) => id === contacts[0] ? "abort" : generated(id);
+    await press({ batchSize: 3 });
+    expect(endings()[0]).toMatchObject({ outcome: "stopped", remaining: 4 });
+    expect(runs()[0].result).toMatchObject({ cleared: 0 });
+  });
+
+  it("does not call a contact done whose persona failed after its score had passed the limit", async () => {
+    const contacts = seedContacts(3);
+    hydrate = (id) => {
+      setContactOrdering(id, 41, 1000);
+      return { status: "updated" };
+    };
+    persona = (id) => id === contacts[0] ? { status: "failed", reason: "bad answer" } : generated(id);
+    await press();
+    expect(runs()[0].result).toMatchObject({ cleared: 1 });
+    expect(endings().at(-1)!.message).toBe("All 3 contacts of this run had their turn. 1 of them still needs profile work.");
   });
 
   it("says why the next batch could not start", async () => {
@@ -435,7 +460,6 @@ describe("contacts that change while it runs (#183)", () => {
       if (id === contacts[0]) {
         deleteContact(contacts[1]);
         archiveContact(contacts[2], "test");
-        setContactOrdering(contacts[3], 90, 1);
         updateContact(contacts[4], { name: "New name" });
         deleteContact(contacts[7]);
         mergeContacts({ primaryContactId: contacts[0], secondaryContactIds: [contacts[8]] });
@@ -445,7 +469,7 @@ describe("contacts that change while it runs (#183)", () => {
 
     await press();
 
-    expect(personas).toEqual([contacts[0], contacts[4], contacts[5], contacts[6]]);
+    expect(personas).toEqual([contacts[0], contacts[3], contacts[4], contacts[5], contacts[6]]);
     expect(runs().every((run) => run.status === "completed" && run.errors === "[]")).toBe(true);
     expect(runs()[0].result!.skipped).toMatchObject({ contact_gone: 1 });
     expect(endings().at(-1)).toMatchObject({ outcome: "finished", remaining: 0 });

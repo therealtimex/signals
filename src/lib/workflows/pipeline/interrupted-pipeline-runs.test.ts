@@ -10,7 +10,12 @@ import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import { failInterruptedPipelineRuns } from "@/lib/workflows/pipeline/interrupted-pipeline-runs";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { resetCoreTables } from "@/test/db";
-import { seedActiveIdentity, seedCachedAvatar } from "@/test/profile-pipeline-fixture";
+import {
+  seedActiveIdentity,
+  seedCachedAvatar,
+  seedSharedPersona,
+  setContactOrdering,
+} from "@/test/profile-pipeline-fixture";
 
 const STARTED = 1_900_000_000;
 const pipeline = {
@@ -65,6 +70,23 @@ describe("pipeline runs that a restart cut off (#183)", () => {
       'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.',
     ]);
     expect(await press()).toMatchObject({ success: true });
+  });
+
+  it("counts the contacts of the press whose score its work has raised above the limit", () => {
+    const [failedBefore, doneBefore, begun, waiting] = Array.from({ length: 4 }, seedContact);
+    [failedBefore, doneBefore, begun].forEach((id) => setContactOrdering(id, 41, 1000));
+    setContactOrdering(waiting, 20, 1000);
+    seedSharedPersona(doneBefore);
+    const filters = { maxEnrichmentScore: 40 };
+    const second = startedRun(STARTED - 60, { pipeline: {}, explicit: false, filters, selectedContactIds: [begun] });
+    const first = startedRun(STARTED - 90, { pipeline: {}, explicit: false, filters, selectedContactIds: [failedBefore, doneBefore] });
+    db.update(workflowRuns)
+      .set({ status: "completed", result: JSON.stringify({ continuation: { nextRunId: second } }) })
+      .where(eq(workflowRuns.id, first)).run();
+
+    failInterruptedPipelineRuns(STARTED);
+
+    expect(JSON.parse(getWorkflowRun(second)!.errors!).at(-1)).toContain("3 contacts still need profile work.");
   });
 
   it("starts nothing itself", () => {

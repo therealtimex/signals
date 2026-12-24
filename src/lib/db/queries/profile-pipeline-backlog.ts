@@ -314,6 +314,14 @@ function validateExplicitContactIds(contactIds: string[]): string[] {
   return validated;
 }
 
+/**
+ * The filters for contacts that a press has chosen already. Its own work raises their score, so the
+ * score limit would drop those whose profile was found but whose picture or persona is missing.
+ */
+export function withoutScoreLimit(filters?: ProfilePipelineFilters): ProfilePipelineFilters {
+  return { ...filters, maxEnrichmentScore: undefined };
+}
+
 export function countProfilePipelineBacklog(filters?: ProfilePipelineFilters): number {
   const resolved = resolveProfilePipelineFilters(filters);
   const whereClause = buildWhereClause(resolved, nowUnix());

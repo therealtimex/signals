@@ -1,8 +1,10 @@
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
-  countProfilePipelineBacklog,
+  keepProfilePipelineBacklog,
+  listProfilePipelineBacklog,
   type ProfilePipelineFilters,
+  withoutScoreLimit,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { personaJobs, workflowRuns } from "@/lib/db/schema";
 
@@ -16,6 +18,35 @@ function storedErrors(raw: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+type StoredConfig = { explicit?: boolean; filters?: ProfilePipelineFilters; selectedContactIds?: string[] };
+
+/** The contacts that this run and the batches before it have taken. */
+function contactsTakenByPress(run: typeof workflowRuns.$inferSelect): string[] {
+  const nextRunId = sql<string | null>`CASE WHEN json_valid(${workflowRuns.result}) THEN json_extract(${workflowRuns.result}, '$.continuation.nextRunId') END`;
+  const runs = db.select({ id: workflowRuns.id, config: workflowRuns.config, nextRunId })
+    .from(workflowRuns)
+    .where(and(eq(workflowRuns.templateId, run.templateId!), isPipelineRun))
+    .all();
+  const before = new Map(runs.map((other) => [other.nextRunId, other]));
+  const taken: string[] = [];
+  let batch: Pick<typeof run, "id" | "config"> | undefined = run;
+  while (batch) {
+    taken.push(...((JSON.parse(batch.config!) as StoredConfig).selectedContactIds ?? []));
+    const id: string = batch.id;
+    batch = before.get(id);
+    before.delete(id);
+  }
+  return taken;
+}
+
+/** What is due for the filters, and what this press has begun: its own work raises the score. */
+function countLeft(run: typeof workflowRuns.$inferSelect, filters: ProfilePipelineFilters | undefined): number {
+  return new Set([
+    ...listProfilePipelineBacklog(filters),
+    ...keepProfilePipelineBacklog(contactsTakenByPress(run), withoutScoreLimit(filters)),
+  ]).size;
 }
 
 /**
@@ -38,8 +69,8 @@ export function failInterruptedPipelineRuns(
     .where(and(eq(workflowRuns.id, id), eq(workflowRuns.status, "running")))
     .run();
   for (const run of interrupted) {
-    const config = JSON.parse(run.config!) as { explicit?: boolean; filters?: ProfilePipelineFilters };
-    const left = config.explicit ? 0 : countProfilePipelineBacklog(config.filters);
+    const config = JSON.parse(run.config!) as StoredConfig;
+    const left = config.explicit ? 0 : countLeft(run, config.filters);
     const advice = left === 0 ? ""
       : left === 1 ? " 1 contact still needs profile work. Run this workflow again to take it."
       : ` ${left} contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.`;

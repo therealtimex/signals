@@ -8,6 +8,7 @@
 import {
   keepProfilePipelineBacklog,
   listProfilePipelineBacklog,
+  withoutScoreLimit,
   type ProfilePipelineFilters,
   type ProfilePipelineRunPlan,
 } from "@/lib/db/queries/profile-pipeline-backlog";
@@ -48,7 +49,7 @@ export function takePipelineBatch(
 ): { plan: ProfilePipelineRunPlan; chain: PipelineChain } | null {
   const contactIds = previous?.contactIds ?? listProfilePipelineBacklog(plan.filters);
   const waiting = contactIds.slice(previous?.taken ?? 0);
-  const selectedContactIds = keepProfilePipelineBacklog(waiting, plan.filters, plan.batchSize);
+  const selectedContactIds = keepProfilePipelineBacklog(waiting, withoutScoreLimit(plan.filters), plan.batchSize);
   const last = selectedContactIds.at(-1);
   if (last === undefined) return null;
   return {
@@ -79,13 +80,25 @@ export function countContactsLeft(
   filters: ProfilePipelineFilters,
 ): number {
   const waiting = chain ? chain.contactIds.slice(chain.taken) : [];
-  return keepProfilePipelineBacklog([...notReached, ...waiting], filters).length;
+  return keepProfilePipelineBacklog([...notReached, ...waiting], withoutScoreLimit(filters)).length;
 }
 
-export function stoppedBecause(reason: string, remaining: number): PipelineRunContinuation {
+/** The contacts of this press that had their turn and still need work, because their persona failed for example. */
+export function countContactsStillOpen(
+  remaining: number,
+  chain: PipelineChain | undefined,
+  filters: ProfilePipelineFilters,
+): number {
+  return chain ? keepProfilePipelineBacklog(chain.contactIds, withoutScoreLimit(filters)).length - remaining : 0;
+}
+
+export function stoppedBecause(reason: string, remaining: number, stillOpen = 0): PipelineRunContinuation {
   // Error texts often come without a full stop.
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
-  return { outcome: "stopped", remaining, message: `${sentence}${contactsLeft(remaining)}` };
+  const open = stillOpen === 0 ? ""
+    : stillOpen === 1 ? " 1 contact had its turn and still needs profile work."
+    : ` ${stillOpen} contacts had their turn and still need profile work.`;
+  return { outcome: "stopped", remaining, message: `${sentence}${open}${contactsLeft(remaining)}` };
 }
 
 /** An expired login is noted on every contact. It counts only on one whose X profile was due. */
@@ -132,21 +145,21 @@ export function concludePipelineRun(input: {
   if (!chain && !input.isStopRequested) return undefined;
 
   const remaining = countContactsLeft(input.notReached, chain, input.filters);
+  const stillOpen = countContactsStillOpen(remaining, chain, input.filters);
   if (input.isStopRequested && (remaining > 0 || input.notReached.length > 0)) {
     const finished = input.selected - input.notReached.length;
     const message = `This run was stopped. It finished ${finished} of its ${input.selected} contacts.`;
-    return chain ? stoppedBecause(message, remaining) : { outcome: "stopped", message, remaining };
+    return chain ? stoppedBecause(message, remaining, stillOpen) : { outcome: "stopped", message, remaining };
   }
   if (!chain) return undefined;
 
   if (input.workErrors.length > 0) {
-    return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, remaining);
+    return stoppedBecause(`Stopped because of an error: ${input.workErrors[0]}`, remaining, stillOpen);
   }
   if (remaining === 0) {
-    const open = keepProfilePipelineBacklog(chain.contactIds, input.filters).length;
-    const still = open === 0 ? ""
-      : open === 1 ? " 1 of them still needs profile work."
-      : ` ${open} of them still need profile work.`;
+    const still = stillOpen === 0 ? ""
+      : stillOpen === 1 ? " 1 of them still needs profile work."
+      : ` ${stillOpen} of them still need profile work.`;
     return {
       outcome: "finished",
       remaining,
@@ -157,10 +170,11 @@ export function concludePipelineRun(input: {
     return stoppedBecause(
       `Stopped, because Signals can't look up more X profiles now.${input.hydrationAdvice ? ` ${input.hydrationAdvice}` : ""}`,
       remaining,
+      stillOpen,
     );
   }
   if (input.cleared === 0) {
-    return stoppedBecause(finishedNobody(input.stepReports), remaining);
+    return stoppedBecause(finishedNobody(input.stepReports), remaining, stillOpen);
   }
   return {
     outcome: "continued",

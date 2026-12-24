@@ -6,6 +6,7 @@ import {
   countProfilePipelineBacklog,
   countProfilePipelineBacklogAmong,
   listContactsOnlyWaitingForX,
+  withoutScoreLimit,
   isProfilePipelineContact,
   PIPELINE_PLANNERS,
   ProfilePipelineValidationError,
@@ -43,6 +44,7 @@ import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x
 import {
   concludePipelineRun,
   countContactsLeft,
+  countContactsStillOpen,
   isUnreadBatch,
   stoppedBecause,
   takePipelineBatch,
@@ -355,13 +357,14 @@ function aggregateRunResult(input: {
     ? input.plan.selectedContactIds.filter((contactId) => !touchedContactIds.has(contactId)).length
     : 0;
   const processed = Math.max(0, selected - aborted);
+  const selectionFilters = withoutScoreLimit(input.filters);
   const remainingBacklog = input.plan.explicit
-    ? countProfilePipelineBacklogAmong(input.plan.selectedContactIds, input.filters)
+    ? countProfilePipelineBacklogAmong(input.plan.selectedContactIds, selectionFilters)
     : countProfilePipelineBacklog(input.filters);
 
   const cleared = input.plan.selectedContactIds.filter(
     (contactId) =>
-      countProfilePipelineBacklogAmong([contactId], input.filters) === 0,
+      countProfilePipelineBacklogAmong([contactId], selectionFilters) === 0,
   ).length;
 
   return {
@@ -717,7 +720,8 @@ export async function runPipelineTemplate(
     const errors = [...parseRunErrors(run.errors), `Pipeline execution failed: ${message}`];
     if (chain) {
       const left = countContactsLeft(plan.selectedContactIds, chain, plan.filters);
-      errors.push(stoppedBecause("No further batch was started.", left).message);
+      const stillOpen = countContactsStillOpen(left, chain, plan.filters);
+      errors.push(stoppedBecause("No further batch was started.", left, stillOpen).message);
     }
     updateWorkflowRun(run.id, {
       status: "failed",
@@ -1048,7 +1052,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   // about the others: a next run could be stuck on them for good.
   const hasClearedOtherWork = () => {
     const others = [...new Set(input.plan.selectedContactIds)].filter((id) => !onlyWaitingForX.has(id));
-    return countProfilePipelineBacklogAmong(others, input.plan.filters) < others.length;
+    return countProfilePipelineBacklogAmong(others, withoutScoreLimit(input.plan.filters)) < others.length;
   };
   if (nextChain && continuation) {
     // No await since this run ended, so no other start can come in between.
