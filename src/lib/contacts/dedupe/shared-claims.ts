@@ -18,9 +18,10 @@ interface KnownName {
 }
 
 function readKnownName(person: PersonName): KnownName {
-  const isEntered = !!person.firstName && !!person.lastName && !isSplitAtFirstSpace(person);
+  // A first name alone counts too: two contacts shown as Hill can be Bob and Alice.
+  const parts = isSplitAtFirstSpace(person) ? "" : [person.firstName, person.lastName].filter(isRealName).join(" ");
   const shown = readClearName(person.name ?? "");
-  const entered = isEntered ? readClearName(`${person.firstName} ${person.lastName}`) : null;
+  const entered = parts ? readClearName(parts) : null;
   if (!entered || isPartOf(entered, shown)) return { person, shown, entered, telling: [shown] };
   return { person, shown, entered, telling: isPartOf(shown, entered) ? [entered] : [shown, entered] };
 }

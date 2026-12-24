@@ -15,7 +15,8 @@ export interface ClearName {
   title: string | undefined;
   generation: string;
   signs: string;
-  hasComma: boolean;
+  /** The words in front of the comma of "Hill, Alice". Empty without one. */
+  beforeComma: Set<string>;
   /** The words written with a hyphen, such as Mary and Ann in "Mary-Ann". */
   hyphened: Set<string>;
 }
@@ -48,19 +49,20 @@ export function readClearName(name: string): ClearName {
   const words = [...all];
   const generations = generation ? [generation] : [];
   while (words.length > 1 && generationOf(words.at(-1)!)) generations.push(generationOf(words.pop()!)!);
-  // The comma of "Bob Hill, Jr." says nothing about the order.
+  // The comma of "Bob Hill, Jr." says nothing about the order, and "Hill, Alice, Bob" is a list.
   const parts = text.split(",").filter((part) => readName(`x ${part}`).words.length > 1);
   return {
     text: text.toLowerCase().replace(/\s+/g, " "),
     words,
     title,
     generation: generations.map((one) => GENERATIONS.get(one) ?? one).join(" "),
-    signs: [...(text.match(SIGN) ?? []), ...(text.match(AND) ?? [])].join(" "),
-    hasComma: parts.length > 1,
+    signs: [...(text.match(SIGN) ?? []), ...(text.match(AND) ?? []), ...(parts.length > 2 ? [","] : [])].join(" "),
+    beforeComma: new Set(parts.length > 1 ? readName(`x ${parts[0]}`).words.slice(1) : []),
     hyphened: new Set((text.match(HYPHENED) ?? []).flatMap((word) => readName(`x ${word.replace(/[-‐‑]/g, " ")}`).words.slice(1))),
   };
 }
 
+const hasComma = ({ beforeComma }: ClearName) => beforeComma.size > 0;
 const titleOfCouple = ({ title }: ClearName) => (title && FORMS_OF_ADDRESS.has(title) ? title : "");
 
 /**
@@ -92,7 +94,13 @@ function isOneMiddleName(leftOut: string[] | null, long: ClearName): boolean {
   const isVietnamese = isIn(VIETNAMESE_FAMILY_NAMES, front);
   // Vietnamese names often have two: Nguyễn Thị Minh Khai is Khai Nguyễn. In a Chinese or Korean name each word is the given name.
   if (leftOut.length > (isVietnamese ? 2 : 1) || (!isVietnamese && isIn(FAMILY_NAMES_IN_FRONT, front))) return false;
-  return leftOut.every((word) => !CHARACTER.test(word) && !generationOf(word) && !long.hyphened.has(word));
+  // In "Nguyễn Đức Nguyễn Lan" and "Nguyễn Đức Trần Lan" a second person begins with a last name.
+  if (leftOut.some((word, i) => isSameWord(word, front) || (i > 0 && isIn(VIETNAMESE_FAMILY_NAMES, word)))) return false;
+  // With the last name behind, Anh Thu Nguyễn has two words for the first name too, and isn't Anh Nguyễn.
+  const isFamilyBehind = isIn(isVietnamese ? VIETNAMESE_FAMILY_NAMES : FAMILY_NAMES_IN_FRONT, long.words.at(-1)!);
+  if (isFamilyBehind && !leftOut.every((word) => isSameWord(word, "văn") || isSameWord(word, "thị"))) return false;
+  // "Alice Hill, Bob" leaves out Alice in front of the comma, so she is no middle name.
+  return leftOut.every((word) => !CHARACTER.test(word) && !generationOf(word) && !long.hyphened.has(word) && !long.beforeComma.has(word));
 }
 
 /** Whether the words say the same name in the same order, except for one middle name and initials of other names than the last. */
@@ -120,7 +128,7 @@ function isSameTurned(short: ClearName, long: ClearName): boolean {
   const isSame = (words: string[]) =>
     words.length === theirs.length && words.every((word, i) => word === theirs[i] || (!isInitial(word) && !isInitial(theirs[i]!) && isSameWord(word, theirs[i]!)));
   // "Alice, Bob Hill" has the comma of "Hill, Alice Beth", but isn't Alice Bob Hill.
-  const isClear = mine.length === 2 || short.hasComma === long.hasComma || [mine[0]!, theirs[0]!].some((word) => isIn(FAMILY_NAMES_IN_FRONT, word));
+  const isClear = mine.length === 2 || hasComma(short) === hasComma(long) || [mine[0]!, theirs[0]!].some((word) => isIn(FAMILY_NAMES_IN_FRONT, word));
   return isClear && mine.some((_, i) => i > 0 && isSame([...mine.slice(i), ...mine.slice(0, i)]));
 }
 

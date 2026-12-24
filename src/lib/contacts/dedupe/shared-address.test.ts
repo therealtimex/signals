@@ -236,7 +236,24 @@ describe("something speaks against one person", () => {
     ["Hill", "Alice Hill"], ["Dr. Hill", "Hill"], ["Dr. Alice Hill", "Prof. Alice Hill"], ["Alice & Bob Hill", "Alice & Hill"], ["Thomas Kay James", "James Kay Thomas"], ["Alice", "Alice Hill"], ["Alice H.", "Alice Hill"], ["Familie Hill", "Hill"], ["Alice de la Cruz", "Alice Cruz"], ["Mary Alice Hill", "Alice Mary Hill"], ["Jean-Luc Picard", "Jean Picard"],
     ["Nguyễn Văn", "Nguyễn Văn Đức"], ["Nguyễn Văn Đ.", "Đức Nguyễn"], ["Đ. Nguyễn", "Nguyễn Văn Đức"], ["Nguyễn Đ.", "Đức Nguyễn"], ["王明", "王小明"], ["Wang Xiao Ming", "Wang Ming"], ["Kim Min Jun", "Jun Kim"],
   ];
+  /** Typed as one name, and with the first and last name entered. */
+  const entered = (first: string, last: string): Person[] => [[`${first} ${last}`], [`${first} ${last}`, first, last], [last, first, last]];
+  const isPartOfFirstName: [[string, string], [string, string]][] = [
+    [["Anh Thu", "Nguyễn"], ["Anh", "Nguyễn"]], [["Hoàng Anh", "Nguyễn"], ["Hoàng", "Nguyễn"]], [["Lan Anh", "Trần"], ["Lan", "Trần"]], [["Min Jun", "Kim"], ["Min", "Kim"]],
+    [["Ming Xiao", "Wang"], ["Ming", "Wang"]], [["Jia Hui", "Tan"], ["Jia", "Tan"]], [["Mary Ann", "Lee"], ["Mary", "Lee"]], [["Alice Mary", "Lee"], ["Alice", "Lee"]],
+  ];
+  for (const [[longer, last], [first]] of isPartOfFirstName) {
+    for (const a of entered(longer, last)) for (const b of [...entered(first, last), [`${last} ${first}`] satisfies Person]) cases.push([a, b, "possible"]);
+  }
   cases.push(
+    ...([["Đức Văn Nguyễn", "Đức Nguyễn"], ["Đức Văn Nguyễn", "Nguyễn Đức"], ["Duc Van Nguyen", "Đức Nguyễn"], ["Lan Thị Hồ", "Lan Hồ"], ["Nguyễn Anh Thu", "Nguyễn Thu"], ["Nguyễn Thị Minh Mai", "Mai Nguyễn"], ["Bob Hill, Jr.", "Bob Hill Jr."], ["Hill, Alice", "Alice Hill"], ["Garcia Lopez, Maria", "Maria Garcia Lopez"]]
+      .map(([a, b]): [Person, Person, "certain"] => [[a!], [b!], "certain"])),
+    ...([["Đức Vân Nguyễn", "Đức Nguyễn"], ["Alice Hill, Bob", "Bob Hill"], ["Alice Hill, Bob", "Alice Hill"], ["Hill, Alice, Bob", "Alice Hill"], ["Hill, Alice, Bob", "Hill, Alice"], ["Hill, Alice, Bob", "Alice Bob Hill"],
+      ["Nguyễn Đức, Nguyễn Lan", "Nguyễn Đức"], ["Nguyễn Đức, Nguyễn Lan", "Lan Nguyễn"], ["Nguyễn Đức Nguyễn Lan", "Nguyễn Lan"], ["Nguyễn Đức Trần Lan", "Nguyễn Lan"], ["Nguyễn Nguyễn Đức", "Nguyễn Đức"]]
+      .map(([a, b]): [Person, Person, "possible"] => [[a!], [b!], "possible"])),
+    [["Hill", "Bob"], ["Hill", "Alice"], "possible"],
+    [["Hill", "Bob"], ["Hill", "Bob"], "certain"],
+    [["Alice Hill", "Alice"], ["Alice Hill"], "certain"],
     ...isSame.map(([a, b]): [Person, Person, "certain"] => [[a], [b], "certain"]),
     ...canBeAnother.map(([a, b]): [Person, Person, "possible"] => [[a], [b], "possible"]),
     [["Mrs. Hill", "B.", "Hill"], ["Hill", "Bob", "Hill"], "possible"],
