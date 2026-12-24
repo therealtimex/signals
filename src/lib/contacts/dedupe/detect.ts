@@ -471,8 +471,8 @@ function onePairPerPart(uncertain: UncertainPair[], facts: Map<string, ContactFa
   const best = (ids: string[]) => pickPrimary([...new Set(ids)].map((id) => toMember(facts.get(id)!)));
   return [...byParts.values()].flatMap((pairs) => {
     const a = best(pairs.map((pair) => pair.a));
-    const b = best(pairs.filter((pair) => pair.a === a).map((pair) => pair.b));
-    return pairs.filter((pair) => pair.a === a && pair.b === b).map((pair) => pair.evidence);
+    const b = best(pairs.flatMap((pair) => (pair.a === a ? [pair.b] : [])));
+    return pairs.flatMap((pair) => (pair.a === a && pair.b === b ? [pair.evidence] : []));
   });
 }
 
@@ -525,9 +525,9 @@ export function findDuplicateContacts(options: FindDuplicatesOptions = {}): Dupl
       }
     }
   }
-  const candidates = onePairPerPart(uncertain, facts)
-    .filter(isWanted)
-    .map((pair) => toCandidate([pair.a, pair.b], pair, facts));
+  const candidates = onePairPerPart(uncertain, facts).flatMap((pair) =>
+    isWanted(pair) ? [toCandidate([pair.a, pair.b], pair, facts)] : [],
+  );
 
   // Union-find so a 3-way duplicate collapses into one merge, not two.
   const parent = new Map<string, string>();

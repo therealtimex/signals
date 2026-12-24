@@ -51,7 +51,7 @@ export function createNameCheck(namesOf: (contactId: string) => PersonName[] | n
   const known = new Map<string, KnownName[] | null>();
   const checked = new Map<string, boolean>();
   const realNames = (id: string) => {
-    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap(withRealName).map(readWords) ?? null);
+    if (!known.has(id)) known.set(id, namesOf(id)?.flatMap((person) => withRealName(person).map(readWords)) ?? null);
     return known.get(id)!;
   };
   return (a, b) => {
@@ -109,16 +109,16 @@ export function groupLinked<T>(all: Iterable<T>, links: Iterable<readonly [T, T]
  */
 export function findCertainParts(claims: SharedClaim[], fits: (a: string, b: string) => boolean): (contactId: string) => number {
   const contacts = new Set(claims.flatMap(({ a, b }) => [a, b]));
-  const byAccount = claims.filter(({ by }) => by === "account").map(({ a, b }) => [a, b] as const);
+  const byAccount = claims.flatMap(({ a, b, by }) => (by === "account" ? [[a, b] as const] : []));
   // One unit is everybody with the same account.
   const units = groupLinked(contacts, byAccount);
   const unitOf = new Map(units.flatMap((unit) => unit.map((id) => [id, unit] as const)));
 
   const unitsFit = (left: string[], right: string[]) => left === right || left.every((a) => right.every((b) => fits(a, b)));
-  const links = claims
-    .filter(({ by }) => by === "address")
-    .map(({ a, b }) => [unitOf.get(a)!, unitOf.get(b)!] as const)
-    .filter(([left, right]) => left !== right && unitsFit(left, right));
+  const links = claims.flatMap(({ a, b, by }) => {
+    const [left, right] = [unitOf.get(a)!, unitOf.get(b)!];
+    return by === "address" && left !== right && unitsFit(left, right) ? [[left, right] as const] : [];
+  });
 
   const partOf = new Map<string, number>();
   let parts = 0;

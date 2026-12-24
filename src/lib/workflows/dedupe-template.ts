@@ -33,7 +33,7 @@ export function needsOwnDecision({ tier, confidence }: { tier: DuplicateTier; co
  * that was kept too: a nameless one that took over Alice is still shown as nameless next to Bob.
  */
 export function findOutdatedGroups<Group extends { members: { contactId: string }[] }>(groups: Group[], isMerged: (group: Group) => boolean): Group[] {
-  const touched = new Set(groups.filter(isMerged).flatMap((group) => group.members.map((member) => member.contactId)));
+  const touched = new Set(groups.flatMap((group) => (isMerged(group) ? group.members.map((member) => member.contactId) : [])));
   return groups.filter((group) => !isMerged(group) && group.members.some((member) => touched.has(member.contactId)));
 }
 
