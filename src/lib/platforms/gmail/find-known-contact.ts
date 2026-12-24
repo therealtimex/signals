@@ -24,7 +24,7 @@ export interface CardOwner {
   name: PersonName;
   emails: string[];
   phones: string[];
-  /** Only on a card with neither an email address nor an id of its own. */
+  /** Only on a card with neither an id of its own nor an email address in the first place. */
   match?: { names: string[]; phones: string[] };
 }
 
@@ -236,7 +236,8 @@ export function createCardMatcher() {
       }
       if (card.match) {
         const known = findContactByNameAndPhone(card.match);
-        return known ? { kind: "known", contact: known } : { kind: "new", knownAddress: false };
+        if (known) return { kind: "known", contact: known };
+        if (card.emails.length === 0) return { kind: "new", knownAddress: false };
       }
 
       const remembered = card.idIsAddress ? rememberedByAddress(card.id) : [];
