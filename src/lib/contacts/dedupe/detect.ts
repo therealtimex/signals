@@ -2,7 +2,8 @@
  * Multi-tier duplicate contact detection (#209).
  *
  * Tier 1 - exact claim: same normalized email, or same (platform, handle). Two people can share an
- *          address, so with names that don't fit it is reported below certainty (#766).
+ *          address, so with names that don't fit it is reported below certainty (#766). A handle
+ *          that is only an address or a name is no claim (`accountHandle`).
  * Tier 2 - fuzzy identity: same/near name plus the same employer.
  * Tier 3 - graph overlap: shared employment node plus overlapping interaction threads.
  *
@@ -118,6 +119,29 @@ const LIVE_FILTERS = [
   sql`json_extract(${contacts.metadata}, '$.platformActor') IS NOT 1`,
 ];
 
+const sentName = (part: "firstName" | "lastName") =>
+  sql`coalesce(json_extract(${contactIdentities.platformData}, ${`$.${part}`}), '')`;
+/** The name LinkedIn sent with the account. The contact can have been renamed since. */
+const ACCOUNT_NAME = sql<string | null>`CASE WHEN ${contactIdentities.platform} = 'linkedin' AND json_valid(${contactIdentities.platformData}) THEN ${sentName("firstName")} || ' ' || ${sentName("lastName")} END`;
+
+/**
+ * The handle, when it says which account it is. The imports store something else when there is none:
+ * for Google always the address, or the name without one, and for LinkedIn the name. Two people
+ * can share both, so those are left to the rules for addresses and names.
+ */
+function accountHandle(
+  identity: { platform: string; platformHandle: string | null; accountName: string | null },
+  { name, firstName, lastName }: NamedContact,
+): string | null {
+  const handle = identity.platformHandle?.trim().replace(/^@/, "").toLowerCase();
+  if (!handle || identity.platform === "gmail" || /\s/.test(handle)) return null;
+  if (identity.platform === "linkedin" && !handle.includes("/in/")) {
+    const plain = (text: string | null) => (text ?? "").normalize("NFC").trim().toLowerCase();
+    if ([name, `${firstName ?? ""} ${lastName ?? ""}`, identity.accountName].map(plain).includes(plain(handle))) return null;
+  }
+  return handle;
+}
+
 function loadContactFacts(contactIds?: string[]): Map<string, ContactFacts> {
   const where = contactIds?.length
     ? and(inArray(contacts.id, contactIds), ...LIVE_FILTERS)
@@ -167,6 +191,7 @@ function loadContactFacts(contactIds?: string[]): Map<string, ContactFacts> {
       platform: contactIdentities.platform,
       platformUserId: contactIdentities.platformUserId,
       platformHandle: contactIdentities.platformHandle,
+      accountName: ACCOUNT_NAME,
     })
     .from(contactIdentities)
     .where(inArray(contactIdentities.contactId, ids))
@@ -175,10 +200,8 @@ function loadContactFacts(contactIds?: string[]): Map<string, ContactFacts> {
     if (!fact) continue;
     fact.identityCount += 1;
     fact.claimKeys.add(identityClaimKey(identity.platform, identity.platformUserId));
-    if (identity.platformHandle) {
-      const handle = identity.platformHandle.trim().replace(/^@/, "").toLowerCase();
-      if (handle) fact.handleKeys.add(`${identity.platform}:${handle}`);
-    }
+    const handle = accountHandle(identity, fact.row);
+    if (handle) fact.handleKeys.add(`${identity.platform}:${handle}`);
   }
 
   for (const channel of db
