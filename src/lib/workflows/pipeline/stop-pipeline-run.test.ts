@@ -90,7 +90,7 @@ describe("Stop (#183)", () => {
       processedItems: 1, successItems: 1,
       result: { selected: 2, processed: 1, continuation: {
         outcome: "stopped", remaining: 4,
-        message: "This run was stopped. It finished 1 of its 2 contacts. 4 contacts are left. Run this workflow again to take them.",
+        message: 'This run was stopped. It finished 1 of its 2 contacts. 4 contacts are left. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.',
       } },
     });
     // The rest is there for the next press.
@@ -185,6 +185,27 @@ describe("Stop (#183)", () => {
     expect(runs()[0].status).toBe("cancelled");
     expect(db.select().from(scheduledJobs).all()).toEqual([]);
   });
+
+  it.each(["template", "scheduled"] as const)(
+    "queues no job when it comes with the last contact of a batch and the scheduler is on (%s)", async (trigger) => {
+      vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "1");
+      const contacts = seedContacts(5);
+      const start = () => runPipelineTemplate({
+        templateId, env: {}, trigger, waitForCompletion: true, input: { batchSize: 2, scheduleDrain: true },
+      });
+      onPersona = async (id) => {
+        if (id === contacts[1]) expect((await pressStop(running().id)).status).toBe(202);
+      };
+
+      await start();
+
+      expect(personas).toEqual(contacts.slice(0, 2));
+      expect(db.select().from(scheduledJobs).all()).toEqual([]);
+      // Without Stop the next batch is queued as before.
+      onPersona = async () => undefined;
+      await start();
+      expect(db.select().from(scheduledJobs).all()).toHaveLength(1);
+    });
 
   it("refuses runs that ended, runs of agents and unknown runs, and changes nothing in them", async () => {
     seedContacts(1);

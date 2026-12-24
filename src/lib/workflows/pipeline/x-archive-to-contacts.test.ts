@@ -413,6 +413,66 @@ describe("from an X archive to contacts with names (#183)", () => {
     expect(threadMessages.join("\n")).toContain(continuation!.message);
   }, 60_000);
 
+  /** Contacts with a picture and without an X account, before all others in the queue. */
+  const seedWithoutX = (count: number) => Array.from({ length: count }, (_, index) => {
+    const contact = createContact({ name: `Colleague ${index}` });
+    seedActiveIdentity(contact.id, { platform: "linkedin" });
+    seedCachedAvatar(contact.id);
+    setContactOrdering(contact.id, 0, 1000 + index);
+    return contact.id;
+  });
+  const personaCount = () => pipelineRuns()
+    .reduce((sum, run) => sum + (JSON.parse(run.result!) as PipelineRunResult).personasGenerated, 0);
+
+  it("stops after two batches when a connected X does not answer, also with a contact that needs no lookup", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    connectX();
+    const ids = Array.from({ length: 6 }, (_, index) => String(7000 + index));
+    const contacts = await importFollowers(ids);
+    const others = seedWithoutX(3);
+    // One contact without X in each batch of three.
+    others.forEach((id, batch) => setContactOrdering(id, 1, 1000 + batch * 10));
+    ids.forEach((id, index) => setContactOrdering(contacts[id], 1, 1001 + Math.floor(index / 2) * 10 + index % 2));
+    refuse = () => json({ detail: "Over capacity" }, 503);
+
+    await runPipeline({ batchSize: 3, scheduleDrain: true });
+
+    expect(pipelineRuns()).toHaveLength(2);
+    expect(personaCount()).toBe(6);
+    expect((JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult).continuation)
+      .toMatchObject({ outcome: "stopped", remaining: 3 });
+  }, 60_000);
+
+  it("takes all contacts without an X account when the X login has expired", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    updatePlatformAccount(connectX(), { status: "needs_reauth" });
+    seedWithoutX(60);
+
+    await runPipeline({ batchSize: 50, scheduleDrain: true });
+
+    expect(pipelineRuns().map((run) => run.processedItems)).toEqual([50, 10]);
+    expect(personaCount()).toBe(60);
+    expect((JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult).continuation).toMatchObject({ outcome: "finished" });
+  }, 60_000);
+
+  it("stops at the first batch with a contact that needs X when the login has expired", async () => {
+    vi.stubEnv("SIGNALS_SCHEDULER_ENABLED", "0");
+    updatePlatformAccount(connectX(), { status: "needs_reauth" });
+    const contacts = await importFollowers(["7101"]);
+    const others = seedWithoutX(5);
+    setContactOrdering(contacts["7101"], 0, 1002);
+    setContactOrdering(others[2], 1, 1000);
+
+    await runPipeline({ batchSize: 2, scheduleDrain: true });
+
+    // Batch 1: two without X. Batch 2: the archive contact and one without X.
+    expect(pipelineRuns()).toHaveLength(2);
+    const { continuation } = JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult;
+    expect(continuation).toMatchObject({ outcome: "stopped", remaining: 2 });
+    expect(continuation!.message).toContain("Reconnect X to resume profile hydration.");
+    expect(lookups).toEqual([]);
+  }, 60_000);
+
   it("keeps the names of the first page when X limits the second, and asks for the rest later", async () => {
     connectX();
     const ids = Array.from({ length: 101 }, (_, index) => String(3000 + index));

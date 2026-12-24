@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -145,12 +145,18 @@ type StoredPipelineRunConfig = {
   rtxRuntimeSessionId?: string | null;
 };
 
-function hasActivePipelineRun(templateId: string): boolean {
+function hasActivePipelineRun(templateId: string, opts: { ignoreNamed: boolean }): boolean {
+  // A run for named contacts may work next to a chain, also across the end of a batch.
+  const isNamed = sql`CASE WHEN json_valid(${workflowRuns.config}) THEN json_extract(${workflowRuns.config}, '$.explicit') END`;
   const active = db
     .select({ id: workflowRuns.id })
     .from(workflowRuns)
     .where(
-      and(eq(workflowRuns.templateId, templateId), eq(workflowRuns.status, "running")),
+      and(
+        eq(workflowRuns.templateId, templateId),
+        eq(workflowRuns.status, "running"),
+        opts.ignoreNamed ? sql`${isNamed} IS NOT 1` : undefined,
+      ),
     )
     .limit(1)
     .get();
@@ -542,7 +548,7 @@ export async function runPipelineTemplate(
     throw error;
   }
 
-  if (!plan.explicit && hasActivePipelineRun(template.id)) {
+  if (!plan.explicit && hasActivePipelineRun(template.id, { ignoreNamed: input.next !== undefined })) {
     return {
       success: false,
       error: "A pipeline run is already active for this template",
@@ -1036,7 +1042,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   } else if (
     input.scheduleDrain &&
     !input.chain &&
-    !isStopped &&
+    !isPipelineRunStopRequested(input.workflowRunId) &&
     result.remainingBacklog > 0 &&
     runErrors.length === 0 &&
     hasClearedOtherWork()

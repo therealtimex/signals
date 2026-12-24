@@ -62,7 +62,7 @@ describe("pipeline runs that a restart cut off (#183)", () => {
     expect(run.completedAt).toBeTypeOf("number");
     expect(JSON.parse(run.errors!)).toEqual([
       "thread is busy",
-      "Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to take them.",
+      'Signals was closed or restarted during this run. 2 contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.',
     ]);
     expect(await press()).toMatchObject({ success: true });
   });

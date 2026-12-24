@@ -146,6 +146,20 @@ function identityNeedsHydration(
   );
 }
 
+function isXLookupDue(identity: ContactIdentity, contactName: string, now: number): boolean {
+  if (!isNumericUserId(identity.platformUserId) && resolvableHandle(identity) === undefined) return false;
+  const data = readPlatformData(identity.platformData);
+  return !isRecentTimestamp(data.profileHydratedAt, now) && !hasRecentMiss(data, now) &&
+    identityNeedsHydration(identity, contactName, data);
+}
+
+/** Whether this contact has an X account whose profile is still to be looked up. */
+export function needsXProfileLookup(contactId: string): boolean {
+  const contact = getContactById(contactId);
+  return contact != null && listIdentitiesByContact(contactId).some((identity) =>
+    identity.isActive && identity.platform === "x" && isXLookupDue(identity, contact.name, nowUnix()));
+}
+
 function splitName(name: string): { firstName: string; lastName: string } {
   const trimmed = name.trim();
   const splitAt = trimmed.indexOf(" ");
@@ -468,21 +482,12 @@ async function hydrateXProfilesBatch(
       continue;
     }
 
-    const lookupIdentities: ContactIdentity[] = [];
-    let recentMisses = 0;
-    for (const identity of identities) {
-      const platformData = readPlatformData(identity.platformData);
-      if (isRecentTimestamp(platformData.profileHydratedAt, now)) continue;
-      if (hasRecentMiss(platformData, now)) {
-        recentMisses++;
-        continue;
-      }
-      if (identityNeedsHydration(identity, contact.name, platformData)) {
-        lookupIdentities.push(identity);
-      }
-    }
-
+    const lookupIdentities = identities.filter((identity) => isXLookupDue(identity, contact.name, now));
     if (lookupIdentities.length === 0) {
+      const recentMisses = identities.filter((identity) => {
+        const platformData = readPlatformData(identity.platformData);
+        return !isRecentTimestamp(platformData.profileHydratedAt, now) && hasRecentMiss(platformData, now);
+      }).length;
       outcomes.set(contactId, {
         contactId,
         status: "skipped",

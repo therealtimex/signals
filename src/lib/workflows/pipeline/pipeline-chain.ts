@@ -11,6 +11,7 @@ import {
   type ProfilePipelineFilters,
   type ProfilePipelineRunPlan,
 } from "@/lib/db/queries/profile-pipeline-backlog";
+import { needsXProfileLookup } from "@/lib/workflows/pipeline/handlers/hydrate-x-profiles";
 import type {
   PipelineChainPosition,
   PipelineRunContinuation,
@@ -21,7 +22,7 @@ export type PipelineChain = PipelineChainPosition & {
   contactIds: readonly string[];
   /** How far into `contactIds` the batches have come, this one included. */
   taken: number;
-  /** The batch before found no name, because no public X page could be read. */
+  /** The batch before found no name, because X did not answer or no public X page could be read. */
   hasUnreadBatchBefore?: boolean;
 };
 
@@ -66,7 +67,7 @@ function contactsLeft(remaining: number): string {
   if (remaining === 0) return "";
   return remaining === 1
     ? " 1 contact is left. Run this workflow again to take it."
-    : ` ${remaining} contacts are left. Run this workflow again to take them.`;
+    : ` ${remaining} contacts are left. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.`;
 }
 
 /** The contacts of this press that need work and that no batch has reached. */
@@ -85,18 +86,20 @@ export function stoppedBecause(reason: string, remaining: number): PipelineRunCo
   return { outcome: "stopped", remaining, message: `${sentence}${contactsLeft(remaining)}` };
 }
 
+/** An expired login is noted on every contact. It counts only on one whose X profile is still to be looked up. */
 function isRefusedForAll(hydration: PipelineStepReport | undefined): boolean {
-  return hydration?.outcomes.some(({ reason }) => reason !== undefined && REFUSED_FOR_ALL.has(reason)) ?? false;
+  return hydration?.outcomes.some(({ contactId, reason }) =>
+    reason !== undefined && REFUSED_FOR_ALL.has(reason) && needsXProfileLookup(contactId)) ?? false;
 }
 
 /**
- * Whether a batch found no name because public X pages could not be read, say after a timeout. One
- * such page says nothing about the others, and one such batch may be bad luck: two in a row stop.
+ * Whether a batch found no name because X did not answer or its public pages could not be read. One
+ * such lookup says nothing about the others, and one such batch may be bad luck: two in a row stop.
  */
 export function isUnreadBatch(hydration: PipelineStepReport | undefined): boolean {
   if (!hydration) return false;
   return !hydration.outcomes.some((outcome) => outcome.status === "updated")
-    && hydration.outcomes.some(({ reason }) => reason?.startsWith("x_web_"));
+    && hydration.outcomes.some(({ status, reason }) => status === "failed" || reason?.startsWith("x_web_"));
 }
 
 /** What follows after a run: the next batch, or the reason why there is none. */

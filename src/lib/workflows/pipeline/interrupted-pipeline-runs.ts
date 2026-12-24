@@ -42,7 +42,7 @@ export function failInterruptedPipelineRuns(
     const left = config.explicit ? 0 : countProfilePipelineBacklog(config.filters);
     const advice = left === 0 ? ""
       : left === 1 ? " 1 contact still needs profile work. Run this workflow again to take it."
-      : ` ${left} contacts still need profile work. Run this workflow again to take them.`;
+      : ` ${left} contacts still need profile work. Run this workflow again to go on, and switch on "Go on until all are done" to take them all.`;
     end(run.id, [...storedErrors(run.errors), `Signals was closed or restarted during this run.${advice}`]);
   }
 

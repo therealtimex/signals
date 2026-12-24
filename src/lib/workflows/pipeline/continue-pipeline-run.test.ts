@@ -10,6 +10,7 @@ import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { getPendingProfilePipelineDrainJobId } from "@/lib/db/profile-pipeline-drain";
 import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
+import { updateIdentity } from "@/lib/db/queries/identities";
 import { createTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
 import { platformAccounts, scheduledJobs, workflowRuns, workflowSteps } from "@/lib/db/schema";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
@@ -30,8 +31,10 @@ import {
 
 type Outcome = Omit<PipelineContactOutcome, "contactId">;
 
+const GO_ON = 'Run this workflow again to go on, and switch on "Go on until all are done" to take them all.';
 const FILTERS = { platform: "x", maxEnrichmentScore: 40 };
 let templateId = "";
+let nextXId = 9_000_000;
 /** Every contact that got to the persona step, in order. */
 let personas: string[] = [];
 let personaContexts: PipelineStepContext[] = [];
@@ -42,7 +45,9 @@ let persona: (contactId: string) => Outcome | "abort" | Promise<Outcome | "abort
 function seedContacts(count: number, opts: { platform?: "x" | "linkedin"; score?: number } = {}): string[] {
   return Array.from({ length: count }, (_, index) => {
     const contact = createContact({ name: `Contact ${index}` });
-    seedActiveIdentity(contact.id, { platform: opts.platform });
+    const identity = seedActiveIdentity(contact.id, { platform: opts.platform });
+    // Known by a number, as after an archive import. X can look that up.
+    if (identity.platform === "x") updateIdentity(identity.id, { platformUserId: String(nextXId++) });
     seedCachedAvatar(contact.id);
     setContactOrdering(contact.id, opts.score ?? index, 1000 + index);
     return contact.id;
@@ -237,6 +242,30 @@ describe("one press with the scheduler off (#183)", () => {
     expect(runs()).toHaveLength(3);
   });
 
+  it("goes on while a run for named contacts works, and still refuses a second press then", async () => {
+    const contacts = seedContacts(5);
+    const [named] = seedContacts(1, { platform: "linkedin" });
+    let finishNamed = () => {};
+    const isNamedDone = new Promise<void>((resolve) => { finishNamed = resolve; });
+    persona = async (id) => {
+      if (id === named) await isNamedDone;
+      if (id === contacts[0]) {
+        // As "Enrich profile" on a contact page does.
+        expect(await runPipelineTemplate({ templateId, env: {}, input: { contactIds: [named] } })).toMatchObject({ success: true });
+      }
+      return generated(id);
+    };
+
+    await press();
+
+    expect(personas.filter((id) => id !== named)).toEqual(contacts);
+    expect(endings().at(-1)).toMatchObject({ outcome: "finished", remaining: 0 });
+    expect(runs().filter((run) => run.status === "running").map((run) => run.config.selectedContactIds)).toEqual([[named]]);
+    expect(await press()).toMatchObject({ success: false, errorCode: "PIPELINE_RUN_ACTIVE", httpStatus: 409 });
+    finishNamed();
+    await vi.waitFor(() => expect(runs().every((run) => run.status === "completed")).toBe(true));
+  });
+
   it.each([
     ["the request says no", { scheduleDrain: false }],
     ["the request says nothing", { scheduleDrain: undefined }],
@@ -327,7 +356,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 3,
-      message: `Stopped, because Signals can't look up more X profiles now. ${advice} 3 contacts are left. Run this workflow again to take them.`,
+      message: `Stopped, because Signals can't look up more X profiles now. ${advice} 3 contacts are left. ${GO_ON}`,
     }]);
   });
 
@@ -339,7 +368,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 4,
-      message: "Stopped because of an error: No model is set. 4 contacts are left. Run this workflow again to take them.",
+      message: `Stopped because of an error: No model is set. 4 contacts are left. ${GO_ON}`,
     }]);
   });
 
@@ -367,7 +396,7 @@ describe("what the page of a run says at its end (#183)", () => {
 
     expect(endings()).toEqual([{
       outcome: "stopped", remaining: 3,
-      message: "Stopped, because the next batch could not start: Template has no pipeline configuration. 3 contacts are left. Run this workflow again to take them.",
+      message: `Stopped, because the next batch could not start: Template has no pipeline configuration. 3 contacts are left. ${GO_ON}`,
     }]);
   });
 
@@ -383,7 +412,7 @@ describe("what the page of a run says at its end (#183)", () => {
     expect(runs().map((run) => run.status)).toEqual(["completed", "failed"]);
     expect(JSON.parse(runs()[1].errors!)).toEqual([
       "Pipeline execution failed: disk full",
-      "No further batch was started. 3 contacts are left. Run this workflow again to take them.",
+      `No further batch was started. 3 contacts are left. ${GO_ON}`,
     ]);
   });
 });
@@ -447,6 +476,34 @@ describe("public X pages that can't be read (#183)", () => {
 
     expect(personas).toEqual(contacts.slice(0, 4));
     expect(endings().at(-1)).toMatchObject({ outcome: "stopped", remaining: 4 });
+  });
+});
+
+describe("a connected X that does not answer (#183)", () => {
+  const failure = { status: "failed" as const, reason: "X API error 503" };
+
+  it("stops after two batches in a row without a name, also when a contact needed no lookup", async () => {
+    const contacts = seedContacts(8);
+    hydrate = (id) => contacts.indexOf(id) % 2 === 0 ? { status: "skipped", reason: "fresh" } : failure;
+
+    await press();
+
+    expect(personas).toEqual(contacts.slice(0, 4));
+    expect(endings().at(-1)).toEqual({
+      outcome: "stopped", remaining: 4,
+      message: `Stopped, because Signals can't look up more X profiles now. 4 contacts are left. ${GO_ON}`,
+    });
+  });
+
+  it("goes on when a batch in between found a name", async () => {
+    const contacts = seedContacts(8);
+    hydrate = (id) => contacts.indexOf(id) === 3 ? { status: "updated" }
+      : contacts.indexOf(id) % 2 === 0 ? { status: "skipped", reason: "fresh" } : failure;
+
+    await press();
+
+    // Batch 1 without, batch 2 with, batches 3 and 4 without: the last one has nothing after it.
+    expect(personas).toEqual(contacts);
   });
 });
 
