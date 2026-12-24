@@ -132,7 +132,7 @@ function phoneNumbers(values: string[]): Map<string, string> {
 
 /** Email addresses without blanks and repetitions. */
 function addresses(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean))];
+  return [...new Set(values.flatMap((value) => value.trim().toLowerCase() || []))];
 }
 
 /**

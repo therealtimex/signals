@@ -43,9 +43,9 @@ export type FoundContact =
 
 /** Every contact that isn't archived and has one of these phone numbers or email addresses. */
 function contactsWithChannel(type: ChannelType, values: string[]): KnownContact[] {
-  const ids = values
-    .filter((value) => value.trim())
-    .flatMap((value) => listChannelsByNormalizedValue(type, value).map((channel) => channel.contactId));
+  const ids = values.flatMap((value) =>
+    value.trim() ? listChannelsByNormalizedValue(type, value).map((channel) => channel.contactId) : [],
+  );
   return getContactsByIds([...new Set(ids)]).filter((contact) => !isContactArchived(contact.metadata));
 }
 
@@ -142,10 +142,11 @@ function withNames(platformData: string | null | undefined, names: CardNames): s
 
 /** The names of all cards that are remembered on a contact. */
 function rememberedNames(contactId: string): PersonName[] {
-  return listIdentitiesByContact(contactId)
-    .filter((identity) => identity.platform === "gmail")
-    .map(savedNames)
-    .flatMap(({ cardName, cardNames = [] }) => [...(cardName ? [cardName] : []), ...cardNames.map((name) => ({ name }))]);
+  return listIdentitiesByContact(contactId).flatMap((identity) => {
+    if (identity.platform !== "gmail") return [];
+    const { cardName, cardNames = [] } = savedNames(identity);
+    return [...(cardName ? [cardName] : []), ...cardNames.map((name) => ({ name }))];
+  });
 }
 
 /**

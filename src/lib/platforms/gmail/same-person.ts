@@ -82,8 +82,8 @@ function sameButForMissingAccents(a: string, b: string): boolean {
   const [left, right] = [letters(a), letters(b)];
   if (left.length !== right.length) return true;
   return left.every((letter, i) => {
-    const [mine, other] = [[...letter].slice(1), [...right[i]!].slice(1)];
-    return mine.every((mark) => other.includes(mark)) || other.every((mark) => mine.includes(mark));
+    const [mine, other] = [new Set([...letter].slice(1)), new Set([...right[i]!].slice(1))];
+    return mine.isSubsetOf(other) || other.isSubsetOf(mine);
   });
 }
 
@@ -122,9 +122,12 @@ const FULL_WORDS = [
 /** For every word on the left the place of its partner on the right, or -1. No word has two partners. */
 function pairWords(left: string[], right: string[], rules: ((a: string, b: string) => boolean)[], pairs = left.map(() => -1)): number[] {
   const found = [...pairs];
+  const taken = new Set(found);
   for (const isPair of rules) {
     left.forEach((word, i) => {
-      if (found[i]! < 0) found[i] = right.findIndex((other, at) => !found.includes(at) && isPair(word, other));
+      if (found[i]! >= 0) return;
+      found[i] = right.findIndex((other, at) => !taken.has(at) && isPair(word, other));
+      taken.add(found[i]!);
     });
   }
   return found;
@@ -133,7 +136,8 @@ function pairWords(left: string[], right: string[], rules: ((a: string, b: strin
 /** The words of each side that have no partner on the other one. */
 function withoutPartner(left: string[], right: string[], rules = [...FULL_WORDS, isInitialOfOther]): { left: string[]; right: string[] } {
   const pairs = pairWords(left, right, rules);
-  return { left: left.filter((_, i) => pairs[i]! < 0), right: right.filter((_, at) => !pairs.includes(at)) };
+  const taken = new Set(pairs);
+  return { left: left.filter((_, i) => pairs[i]! < 0), right: right.filter((_, at) => !taken.has(at)) };
 }
 
 const hasAll = (words: string[], wanted: string[]) => withoutPartner(words, wanted).right.length === 0;
@@ -307,7 +311,7 @@ function vietnameseNames(name: PersonName, { text, words }: Reading, isGuess: bo
 
 /** Whether two people have the same Vietnamese family name and different first names, such as Anh and Anh Thu. */
 function areTwoVietnamese(mine: ReturnType<typeof vietnameseNames>, theirs: ReturnType<typeof vietnameseNames>): boolean {
-  const pairs = mine.flatMap((one) => theirs.filter(({ family }) => isSameWord(family, one.family)).map(({ given }) => [one.given, given] as const));
+  const pairs = mine.flatMap((one) => theirs.flatMap(({ family, given }) => (isSameWord(family, one.family) ? [[one.given, given] as const] : [])));
   return pairs.length > 0 && !pairs.some(([a, b]) => isInitial(a) || isInitial(b) || isSameWord(a, b));
 }
 
@@ -336,18 +340,21 @@ function isSameInFull(left: string[], mine: Given, right: string[], theirs: Give
 function isSameWithInitials(left: string[], mine: Given, right: string[], theirs: Given): boolean {
   const full = pairWords(left, right, FULL_WORDS);
   const start = [...full];
+  const taken = new Set(full);
   // The given names come first, so that "A. Hill" is Alice Ann Hill by the right one of the two.
   for (const at of mine.places) {
     if (start[at]! >= 0) continue;
-    start[at] = theirs.places.find((place) => !start.includes(place) && isInitialOfOther(left[at]!, right[place]!)) ?? -1;
+    start[at] = theirs.places.find((place) => !taken.has(place) && isInitialOfOther(left[at]!, right[place]!)) ?? -1;
+    taken.add(start[at]!);
   }
   const pairs = pairWords(left, right, [isInitialOfOther], start);
+  const paired = new Set(pairs);
 
-  const over = { left: left.filter((_, i) => pairs[i]! < 0), right: right.filter((_, at) => !pairs.includes(at)) };
+  const over = { left: left.filter((_, i) => pairs[i]! < 0), right: right.filter((_, at) => !paired.has(at)) };
   if (over.left.length > 0 && over.right.length > 0) return false;
   const hasLetterFor = {
     left: left.some((word, i) => pairs[i]! >= 0 && isInitial(word) && !isInitial(right[pairs[i]!]!)),
-    right: right.some((word, at) => pairs.includes(at) && isInitial(word) && !isInitial(left[pairs.indexOf(at)]!)),
+    right: left.some((word, i) => pairs[i]! >= 0 && !isInitial(word) && isInitial(right[pairs[i]!]!)),
   };
   // One name has a letter for a word of the other and still a word more: "Bob A Hill" and "Alice Hill". Only
   // next to a single name such as "Alice" that word can be the family name.
@@ -358,7 +365,8 @@ function isSameWithInitials(left: string[], mine: Given, right: string[], theirs
   const isLastSame = full[left.length - 1] === right.length - 1;
   const canBeFamily = !mine.isSure && !theirs.isSure && !isLastSame && over.left.length + over.right.length > 0;
   const isOpen = mine.isOpen || theirs.isOpen;
-  return mine.places.some((at) => theirs.places.includes(pairs[at]!) && !(full[at]! >= 0 ? canBeFamily : isOpen));
+  const theirPlaces = new Set(theirs.places);
+  return mine.places.some((at) => theirPlaces.has(pairs[at]!) && !(full[at]! >= 0 ? canBeFamily : isOpen));
 }
 
 /**
