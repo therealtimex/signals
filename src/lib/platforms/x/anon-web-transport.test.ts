@@ -351,6 +351,23 @@ describe("hydrateXProfilesViaAnonWeb", () => {
     expect(sleep.mock.calls).toEqual([[700], [1_000]]);
   });
 
+  it("asks no profile when the start page of X can't be opened, and gives the browser back", async () => {
+    const { browser, factory, dispose } = browserFactory({ fetchProfile: async () => okPage() });
+    browser.openStartPage = async () => { throw new Error("RealTimeX Browser did not start"); };
+
+    const outcomes = await hydrateXProfilesViaAnonWeb(
+      [{ userId: "a", knownHandle: "one", handleOnly: true }, { userId: "b", knownHandle: "two", handleOnly: true }],
+      deps(factory),
+    );
+
+    expect([...outcomes.values()]).toMatchObject([
+      { status: "skip", reason: "x_web_unavailable", detail: { message: "RealTimeX Browser did not start" } },
+      { status: "skip", reason: "x_web_unavailable" },
+    ]);
+    expect(browser.fetchProfile).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
   it("skips the batch when the anonymous browser cannot start", async () => {
     const factory: XAnonHandleResolverFactory = vi.fn(async () => {
       throw new Error("RTX browser session unavailable");

@@ -223,6 +223,12 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     if (browser) return browser;
     try {
       browser = await (deps.resolver ?? createAnonHandleResolver)(deps.env, deps.fetchImpl);
+      if (browser.openStartPage) {
+        await pace();
+        await browser.openStartPage();
+        // The browser asks X only once it runs, and it can take seconds to start.
+        lastRequestAt = now();
+      }
       return browser;
     } catch (error) {
       return {

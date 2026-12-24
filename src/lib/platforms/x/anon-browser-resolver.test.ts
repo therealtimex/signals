@@ -32,6 +32,7 @@ import {
   shouldAllowXBrowserRequest,
 } from "@/lib/platforms/x/anon-browser-resolver";
 import { X_ANON_SESSION_NAME } from "@/lib/platforms/x/anon-web-constants";
+import { createXAnonWebSession, resetXAnonWebCooldownForTests } from "@/lib/platforms/x/anon-web-transport";
 
 /** A logged-out standalone Chromium that always lands on https://x.com/tri_dao. */
 function standaloneBrowser() {
@@ -182,6 +183,39 @@ describe("anonymous X browser safety", () => {
     } finally {
       await resolver.dispose();
     }
+  });
+
+  it("inside RealTimeX, pauses between the start page of X and the profiles, in every batch", async () => {
+    resetXAnonWebCooldownForTests();
+    rtx.isEmbedded.mockReturnValue(true);
+    rtx.list.mockResolvedValue([{ sessionName: X_ANON_SESSION_NAME, remoteDebugPort: 9222 }]);
+    let clock = 1_000_000;
+    const requests: Array<[string, number]> = [];
+    // RealTimeX starts the browser first, and that takes longer than the pause.
+    rtx.start.mockImplementation(async ({ url }: { url: string }) => { clock += 3_000; requests.push([url, clock]); });
+    const { page, browser } = standaloneBrowser();
+    page.goto.mockImplementation(async (url) => { requests.push([url, clock]); return null; });
+    page.url.mockReturnValue("https://x.com/tri_dao");
+    playwright.connectOverCDP.mockResolvedValue({ ...browser, contexts: () => [{ pages: () => [page] }] });
+
+    for (const handles of [["one", "two"], ["three"]]) {
+      const session = createXAnonWebSession({
+        fetchImpl: fetch, env: { RTX_APP_ID: "app-1" }, minRequestGapMs: 1_000,
+        now: () => clock, random: () => 0, sleep: async (ms) => { clock += ms; },
+      });
+      for (const handle of handles) {
+        await session.hydrate([{ userId: handle, knownHandle: handle, handleOnly: true }]);
+      }
+      await session.dispose();
+    }
+
+    expect(requests).toEqual([
+      ["https://x.com/", 1_003_000],
+      ["https://x.com/one", 1_004_000],
+      ["https://x.com/two", 1_005_000],
+      ["https://x.com/", 1_009_000],
+      ["https://x.com/three", 1_010_000],
+    ]);
   });
 
   it("uses only signals-x-anon for every RTX browser lifecycle call", async () => {

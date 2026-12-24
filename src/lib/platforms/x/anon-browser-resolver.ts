@@ -49,6 +49,11 @@ export type XAnonPageResult =
   | { status: "timeout" };
 
 export type XAnonBrowser = {
+  /**
+   * Only inside RealTimeX, where the shared browser starts on a page of X. That is a request to X as
+   * well, so whoever keeps a pause between requests opens it first, and pauses before a profile.
+   */
+  openStartPage?(): Promise<void>;
   /** Numeric X user ID to handle, via the redirect X itself performs on `/i/user/<id>`. */
   resolve(userId: string): Promise<XAnonResolveResult>;
   /** The rendered profile page for a handle. */
@@ -358,6 +363,8 @@ export async function createAnonHandleResolver(
     parseCanonicalXProfileUrl(answer?.url() ?? "") ? readRefusalOfAll(tab) : null;
 
   return {
+    ...(embedded ? { openStartPage: async () => { await ensurePage(); } } : {}),
+
     async resolve(userId: string): Promise<XAnonResolveResult> {
       if (!/^\d+$/.test(userId)) return { status: "unavailable", message: "X user ID must be numeric" };
       try {
@@ -401,7 +408,7 @@ export async function createAnonHandleResolver(
         await page.waitForLoadState("domcontentloaded", { timeout: X_ANON_NAV_TIMEOUT_MS });
         const refusal = await readRefusalOfProfile(page);
         if (refusal) return refusal;
-        // For every other status the markup carries the verdict.
+        // In every other case the markup carries the verdict.
         return await readLandedPage(page, expectedHandle, 200);
       } catch (error) {
         const refusal = readRefusalOfFailedLoad(error);
