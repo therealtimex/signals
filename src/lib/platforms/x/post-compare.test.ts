@@ -104,6 +104,28 @@ describe("text", () => {
       .toBe("not_right");
   });
 
+  describe("when the text of a quote names the quoted post itself", () => {
+    const quoted = "https://x.com/ada/status/77";
+    const short = (n: number) => link(`https://t.co/${n}`, "https://twitter.com/ada/status/77");
+    const quote = (text: string) => ({ text, quotedPostId: "77" });
+
+    it.each([
+      ["once, and X adds nothing", `See ${quoted} now`, "See https://t.co/1 now", [short(1)], 1],
+      ["once, and X adds its own", `See ${quoted} now`, "See https://t.co/1 now https://t.co/2", [short(1), short(2)], 1],
+      ["once, and X adds the same short link", `See ${quoted} now`, "See https://t.co/1 now https://t.co/1", [short(1), short(1)], 1],
+      ["at the end, and X adds its own", `See ${quoted}`, "See https://t.co/1 https://t.co/2", [short(1), short(2)], 1],
+      ["twice, and X adds its own", `${quoted} or ${quoted}`, "https://t.co/1 or https://t.co/2 https://t.co/3", [short(1), short(2), short(3)], 2],
+    ])("%s", (_name, sent, onX, urls, count) => {
+      const result = compare(quote(sent), onX, { urls });
+      expect(result).toMatchObject({ text: { state: "right" }, links: { state: "right" } });
+      expect(result.linkTargets).toHaveLength(count);
+    });
+
+    it("still finds a missing one", () => {
+      expect(compare(quote(`${quoted} or ${quoted}`), "https://t.co/1 or", { urls: [short(1)] }).text.state).toBe("not_right");
+    });
+  });
+
   it("names the first difference and shows both texts there", () => {
     const { text } = compare("We ship on Friday 🚀 and rest", "We ship on Monday 🚀 and rest");
     expect(text).toEqual({

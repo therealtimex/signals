@@ -139,7 +139,14 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
     !!link.media_key || (statusIdInUrl(link.expanded_url) === tweet.id && leadsToMedia(link));
   const isQuoteLink = (link: XLinkEntity) =>
     !!sent?.quotedPostId && statusIdInUrl(link.expanded_url) === sent.quotedPostId;
-  const added = new Set(entities.filter((link) => (isMediaLink(link) || isQuoteLink(link)) && !isWritten(link)));
+  // X can add its own link to the quoted post behind the one in the text: only as many stay as were sent.
+  let quotesLeft = [...(sent?.text ?? "").matchAll(/\/status\/(\d+)/g)].filter(([, id]) => id === sent?.quotedPostId).length;
+  const added = new Set(
+    entities.filter((link) => {
+      if (!isMediaLink(link) && !isQuoteLink(link)) return false;
+      return !isWritten(link) || (isQuoteLink(link) && --quotesLeft < 0);
+    })
+  );
   const links = entities.filter((link) => !added.has(link));
   // X ends the short form of a long post with a link to the post itself.
   const gap = !long && links.some((link) => statusIdInUrl(link.expanded_url) === tweet.id)
@@ -178,8 +185,15 @@ function writeOutLinks(
     ? raw.split(new RegExp(`(${shortUrls.map(escapeRegExp).join("|")})`))
     : [raw];
   let text = "";
+  // The link X added can have the same short form as the one in the text, and stands behind it.
+  const kept = new Map<string, number>();
+  for (const { url } of links) kept.set(url, (kept.get(url) ?? 0) + 1);
   for (const part of parts) {
-    if (addedUrls.has(part)) continue;
+    if (addedUrls.has(part)) {
+      const left = kept.get(part) ?? 0;
+      if (left === 0) continue;
+      kept.set(part, left - 1);
+    }
     const target = expanded.get(part);
     text += target
       ? linkWrittenAt(sentText, text.length, target) ?? linkWrittenIn(sentText, target) ?? target
