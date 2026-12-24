@@ -423,13 +423,15 @@ before giving up for the run.
   request is module-level like the cooldown, so the pause also holds between two batches of one
   press and between two runs, each with a session of its own (#183). Inside RealTimeX the shared
   browser starts on X's start page; that counts as a request, with the pause before and after it.
+  X's answer to that page is not looked at: a `429` there does not end the lookups.
   Injectable clock/sleep so tests run instantly.
 - **Run volume bound:** the profile pipeline's existing `PROFILE_PIPELINE_MAX_BATCH = 50` cap is
   the only per-run contact limit. Anonymous resolutions are not truncated below that visible cap.
 - **Circuit breaker (per run, in the transport):**
   - trip immediately on `login_wall`, `contaminated`, `x_web_challenged`, `x_web_rate_limited`;
   - trip after `X_ANON_PARSE_FAILURE_BREAK_THRESHOLD = 3` consecutive
-    `parse_failed`/`shell`/`x_web_http_*`/`x_web_id_mismatch` outcomes;
+    `parse_failed`/`shell`/`x_web_http_*`/`x_web_id_mismatch` outcomes. This starts the cooldown too,
+    so the next batch of a press that needs a lookup in that time is its last (#183);
   - once tripped, all unprocessed candidates skip with the tripping reason (so run totals show
     what actually happened), no further anonymous traffic is sent, and the resolver is disposed
     by the run's guaranteed cleanup.
