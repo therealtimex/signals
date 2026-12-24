@@ -15,6 +15,8 @@ const settingsSchema = z.object({
   config: z.record(z.unknown()),
 });
 
+const STATUS = { not_deployed: 409, unsupported_heartbeat: 422 };
+
 /**
  * PUT /api/snowball-seed-scout/settings
  */
@@ -41,10 +43,9 @@ export async function PUT(req: NextRequest) {
     });
 
     if (!result.success) {
-      const status = { not_deployed: 409, unsupported_heartbeat: 422 };
       return NextResponse.json(
         { error: result.error, errorCode: result.errorCode },
-        { status: result.errorCode ? status[result.errorCode] : 500 },
+        { status: result.errorCode ? STATUS[result.errorCode] : 500 },
       );
     }
 

@@ -507,6 +507,7 @@ function scheduleDisagreement(content: string, view: RuntimeView): string | null
   const mine = readSchedule(content);
   const theirs = view.listedFull.map((task) => JSON.parse(task) as Task);
   if (!mine) return "Signals can't tell what the scheduler reads";
+  // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- not a copy: it drops the fields without a value, as the scheduler's own output does
   return text(JSON.parse(JSON.stringify(mine)) as Task[]) === text(theirs)
     ? null
     : `the scheduler has ${JSON.stringify(theirs)}, Signals says ${JSON.stringify(mine)}`;

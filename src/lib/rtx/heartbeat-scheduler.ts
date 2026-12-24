@@ -129,7 +129,7 @@ function fromYaml(task: YamlValue): ScheduledTask | null {
   return toTask(read);
 }
 
-const isTask = (task: ScheduledTask | null): task is ScheduledTask => task !== null;
+const toTasks = (values: YamlValue[]) => values.flatMap((value) => fromYaml(value) ?? []);
 
 /** Where an entry stands that was read line by line, and what the YAML on that line calls it. */
 interface EntryPlace {
@@ -241,7 +241,7 @@ function read(content: string): ScheduledTask[] {
   const lines = content.split("\n");
   const start = lines.findIndex((line) => LINE_START.test(line));
   const map = readMap(frontMatter) ?? readMap(start < 0 ? null : toHeading(lines, start).join("\n"));
-  const exact = Array.isArray(map?.tasks) ? map.tasks.map(fromYaml).filter(isTask) : null;
+  const exact = Array.isArray(map?.tasks) ? toTasks(map.tasks) : null;
   if (exact?.length && (map?.heartbeat || YAML_ONLY.test(content))) return exact;
   const inside = frontMatter?.split("\n") ?? [];
   const above = inside.findIndex((line) => /^tasks\s*:/.test(line));
@@ -265,7 +265,7 @@ export const readSchedule = (content: string): ScheduledTask[] | null => unlessU
 
 /** The tasks as the file means them, in the form in which the scheduler holds them; null as above. */
 export const toSchedule = ({ tasks }: HeartbeatReading): ScheduledTask[] | null =>
-  unlessUnknown(() => tasks.map(({ fields }) => fromYaml(fields)).filter(isTask));
+  unlessUnknown(() => toTasks(tasks.map(({ fields }) => fields)));
 
 /** Whether it runs on a schedule, not only when somebody starts it. */
 export const isDue = ({ cron, interval }: ScheduledTask) => Boolean(cron || (interval && interval !== "disabled"));
