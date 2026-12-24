@@ -124,7 +124,7 @@ Contacts you promoted without a picture can still get one: run **Contact profile
 
 After you import an X archive, the Automation page offers the same workflow for the new contacts: **Work through all** takes every X contact with a low enrichment score that needs profile work, and **Only the first 20** takes one batch. Several hundred contacts can take many hours, and Signals has to stay open until the run is done. Without a connected X account, Signals reads the public X pages one by one, which is slower.
 
-The page of a running batch has a **Stop** button. Signals finishes the contact in progress, then ends the run. When a run ends before all contacts had their turn, its page says why and how many are left. If you close or restart Signals during a run, the run ends as failed. Run the workflow again to take the rest.
+The page of a running batch has a **Stop** button. Signals finishes the contact in progress, then ends the run. When a run ends before all contacts had their turn, its page says why and how many are left. If you close or restart Signals during a run, the run ends as failed. To take the contacts that are left, run the workflow again with **Go on until all are done** switched on.
 
 ### Timeline vs. Graph View
 
