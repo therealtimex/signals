@@ -24,11 +24,29 @@ import {
   SNOWBALL_SEED_SCOUT_TEMPLATE_NAME,
   buildSnowballSeedScoutTemplateConfig,
 } from "@/lib/workflows/snowball-seed-scout";
-import { buildWritingTemplateConfig } from "@/lib/workflows/signals-writing";
+import {
+  WRITING_CONFIG_KEY,
+  buildWritingTemplateConfig,
+  readSignalsWritingTemplateConfig,
+} from "@/lib/workflows/signals-writing";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
+import { parseSurfaceId, type SurfaceId } from "@/lib/writing/surfaces";
+import {
+  WRITING_INTENT_CONFIG_KEY,
+  WRITING_INTENT_CONSUMER_SURFACES,
+} from "@/lib/writing/writing-intent";
 
-/** Bump this when seed template prompts change to trigger updates on existing installs. */
-const SEED_VERSION = 42;
+/**
+ * Bump this when seed template prompts change to trigger updates on existing installs, and add the
+ * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
+ */
+export const SEED_VERSION = 43;
+
+/** The seed version that switched nurture's approval on for installs that had it off (#414). */
+const NURTURE_APPROVAL_SEED_VERSION = 30;
+/** The seed version that switched batch chaining on in the contact profile pipeline (#429). */
+const SCHEDULE_DRAIN_SEED_VERSION = 31;
 
 export const CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME = "Contact profile pipeline";
 export const DEDUPE_MERGE_ORGS_TEMPLATE_NAME = "Deduplicate & Merge Companies";
@@ -49,7 +67,7 @@ interface TemplateSeed {
   platform?: "x" | "linkedin";
 }
 
-const SEED_TEMPLATES: TemplateSeed[] = [
+export const SEED_TEMPLATES: TemplateSeed[] = [
   {
     name: CONTACT_WEB_RESEARCH_TEMPLATE_NAME,
     description:
@@ -559,7 +577,7 @@ lease, connect, patrol, approve, mine, write back, release. Follow it in order.
    d. Scrape the post author plus likers/repliers (extracting profile picture image avatar_url) and stage them into \`contacts.csv\`.
    e. Advance to the next candidate thread.
 4. Methodically continue this hunting chain until the \`maxComments\` shift target is fulfilled or candidate feeds are exhausted.
-5. Ingest staged contacts via \`signals-pp-cli import contacts --file ... --dedupe --workflow-run-id <runId> --template-id <templateId>\`, then release the lease.
+5. Ingest staged contacts via \`${signalsCliCommand("import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>")}\`, then release the lease.
 
 Do NOT ask questions about scope — the runtime config is the scope. Do pause for the approval
 checkpoint when it is enabled.
@@ -705,7 +723,7 @@ Follow the numbered "Network Snowball execution contract" below.
    - Anti-Hallucination: Never guess or synthesize vanity profile URLs (e.g. guessing https://linkedin.com/in/<name> from a person's name). Only attach a profile URL/handle if verified from the page links/DOM or search. If unverified, leave profile_url blank.
    - Bot Gate: Skip automated bots (*bot, *_agent, *digest), scraper clones, and news feeds — including as Hop 0 authors.
 5. For every LinkedIn candidate, use the server-attested identity gate in the execution contract before write-back. Extract avatarUrl only after identity attestation, from the platform DOM/CDN when available.
-6. Ingest contacts via signals-pp-cli import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>. Include the Hop 0 author in that CSV when they were ingested.
+6. Ingest contacts via \`${signalsCliCommand("import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>")}\`. Include the Hop 0 author in that CSV when they were ingested.
 7. Link Hop 1/Hop 2 people to the Hop 0 organization with link_contact_to_org (employment) or upsert_edge (investor_in, advisor_of, board_member). Do not write works_at through upsert_edge.
 8. In the notes column, clearly record the causal anchor (e.g. "role: Lead Investor in Acme Seed round" or "role: Founder of Acme (Hop 0 seed)").
 9. Report the mapped ecosystem cluster with links in this thread, including Hop 0 org id and author outcome.
@@ -754,10 +772,12 @@ export function seedTemplates(): { seeded: number; updated: number; skipped: boo
       const existingVersion = (existingConfig._seedVersion as number) ?? 1;
 
       if (existingVersion < SEED_VERSION) {
-        // Update structural pipeline fields while preserving user-tuned run controls.
+        // A refresh brings new prompts and structure. It never puts back a setting the user changed:
+        // a one-time migration below names the seed version it came with, so it doesn't run again on
+        // an install that already had it.
         let updatedConfig = { ...existingConfig, _seedVersion: SEED_VERSION };
         if (seed.name === PLATFORM_NATIVE_WRITING_TEMPLATE_NAME) {
-          updatedConfig = { ...existingConfig, ...seed.config, _seedVersion: SEED_VERSION };
+          updatedConfig = { ...updatedConfig, ...refreshWritingSettings(existingConfig, seed.config) };
         }
         if (seed.name === SOCIAL_INTENT_PATROL_TEMPLATE_NAME) {
           // The patrol shift dropped personal-profile posting (#241). A stored `maxPosts` from an
@@ -771,9 +791,9 @@ export function seedTemplates(): { seeded: number; updated: number; skipped: boo
           // the prompt above tells the agent to use a contract that is not there.
           updatedConfig = {
             ...updatedConfig,
-            ...buildContactNurtureWritingComposition(),
+            ...buildContactNurtureWritingComposition(readNurtureWritingSurfaces(existingConfig)),
           };
-          if (existingConfig.requireApproval === false) {
+          if (existingVersion < NURTURE_APPROVAL_SEED_VERSION && existingConfig.requireApproval === false) {
             updatedConfig.requireApproval = true;
             console.info(
               `[signals] Normalized stale Contact Relationship Nurture approval gate on template ${existing.id}; assist-only surfaces require explicit approval.`,
@@ -804,15 +824,29 @@ export function seedTemplates(): { seeded: number; updated: number; skipped: boo
           const existingPipeline = readObject(existingConfig.pipeline);
           const seededPipeline = readObject(seed.config.pipeline);
           if (existingPipeline && seededPipeline) {
+            // A pipeline of the seeded version already has its steps, so a step missing from it was
+            // taken out by the user. Changed seeded steps need a higher `pipeline.version`.
+            const hasSeededStructure =
+              existingPipeline.version === seededPipeline.version &&
+              Array.isArray(existingPipeline.steps) &&
+              existingPipeline.steps.length > 0;
+            // Batch chaining makes the backlog drain at all, so older installs gain it once (#426).
+            // After that, switching it off is the user's choice, like `batchSize`.
+            const keepsScheduleDrain =
+              existingVersion >= SCHEDULE_DRAIN_SEED_VERSION &&
+              typeof existingPipeline.scheduleDrain === "boolean";
             updatedConfig.pipeline = {
               ...existingPipeline,
-              version: seededPipeline.version,
-              planner: seededPipeline.planner,
-              steps: seededPipeline.steps,
-              // Structural, like the nurture opt-in above: batch chaining is the mechanism that
-              // makes the backlog drain at all, not an operator-tuned budget. `batchSize` stays
-              // whatever the install chose.
-              scheduleDrain: seededPipeline.scheduleDrain,
+              ...(hasSeededStructure
+                ? {}
+                : {
+                    version: seededPipeline.version,
+                    planner: seededPipeline.planner,
+                    steps: seededPipeline.steps,
+                  }),
+              scheduleDrain: keepsScheduleDrain
+                ? existingPipeline.scheduleDrain
+                : seededPipeline.scheduleDrain,
             };
           }
         }
@@ -862,4 +896,38 @@ function readObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+/**
+ * The stored settings of Platform-native writing, completed from the seed. Approval is always on in
+ * this template. Settings that still don't read are replaced, because the template can't run on them.
+ */
+function refreshWritingSettings(
+  existingConfig: Record<string, unknown>,
+  seededConfig: Record<string, unknown>,
+): Record<string, unknown> {
+  const refreshed = {
+    [WRITING_CONFIG_KEY]: {
+      ...readObject(seededConfig[WRITING_CONFIG_KEY]),
+      ...readObject(existingConfig[WRITING_CONFIG_KEY]),
+      requireApproval: true,
+    },
+  };
+  return readSignalsWritingTemplateConfig(refreshed)
+    ? refreshed
+    : { [WRITING_CONFIG_KEY]: seededConfig[WRITING_CONFIG_KEY] };
+}
+
+/**
+ * The surfaces a stored nurture template may propose on, or undefined for the seeded list. A list
+ * without one usable surface counts as no list: a run without the writing contract isn't held to it.
+ */
+function readNurtureWritingSurfaces(existingConfig: Record<string, unknown>): SurfaceId[] | undefined {
+  const stored = readObject(existingConfig[WRITING_INTENT_CONFIG_KEY])?.surfaces;
+  if (!Array.isArray(stored)) return undefined;
+  const allowed = new Set<SurfaceId>(WRITING_INTENT_CONSUMER_SURFACES.contact_relationship_nurture);
+  const surfaces = stored
+    .map((entry) => parseSurfaceId(entry))
+    .filter((surface): surface is SurfaceId => surface !== null && allowed.has(surface));
+  return surfaces.length > 0 ? surfaces : undefined;
 }

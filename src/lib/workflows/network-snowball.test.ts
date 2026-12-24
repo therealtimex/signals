@@ -257,7 +257,7 @@ describe("buildNetworkSnowballBriefSection", () => {
     expect(brief).toContain("N discovered · X committed · Y awaiting verification");
     expect(brief).toContain("workflow-runs/run_snow_1/contacts.csv");
     expect(brief).toContain(
-      ".claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/run_snow_1/contacts.csv --dedupe --workflow-run-id run_snow_1 --template-id tpl_snow_1",
+      "bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/run_snow_1/contacts.csv --dedupe --workflow-run-id run_snow_1 --template-id tpl_snow_1",
     );
     expect(brief).toContain("Public-only source access is in force");
     expect(brief).toContain("Do not attach agent-browser");

@@ -19,28 +19,28 @@ Operate **Signals** (local-first social GTM CRM) via its stable REST API. Intell
 
 Every session:
 
-1. **Run the CLI through the skill launcher** — it runs the `signals-pp-cli` bundled with the Signals app that answers `/api/health`, and falls back to the health-pinned npm package (do not trust a stale global `signals-pp-cli` on `PATH`):
+1. **Run the CLI through the skill launcher** — it runs the `signals-pp-cli` bundled with the Signals app that answers `/api/health`, and falls back to the health-pinned npm package (do not trust a stale global `signals-pp-cli` on `PATH`). In these commands `<skill>` is the folder of this file. In a Signals workspace that is `realtimex-signals` in `.claude/skills`, so run them from the workspace folder with that relative path. Keep `bash` in front: installed skill files aren't executable. The CLI's own help and hints write `signals-pp-cli …`; run those through the launcher too:
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools list --agent
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh health
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools list --agent
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"search":"acme"}}'
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/<runId>/contacts.csv --dedupe \
+bash <skill>/scripts/run-signals-pp-cli.sh import contacts --file workflow-runs/<runId>/contacts.csv --dedupe \
   --workflow-run-id <runId> --template-id <templateId>
 ```
 
 Pin it to a known instance by setting `SIGNALS_BASE_URL` on every launcher call; the launcher exports it to the CLI. An agent's shell may not keep an `export` between commands, and a call without the setting can go to another Signals:
 
 ```bash
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh health
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/run-signals-pp-cli.sh health
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"search":"acme"}}'
 ```
 
 How the launcher picks the CLI: `/api/health` reports `cliBinary` (`path`, `version`), the CLI inside that Signals install for this computer, to callers that address it as `localhost`, `127.0.0.1`, `[::1]` or a `.localhost` name (others get `null`). The launcher runs it when `SIGNALS_BASE_URL` is such a local address and the binary's `--version` prints `signals-pp-cli <version>`. Otherwise (a Signals on another computer, an older Signals without `cliBinary`, an install without a binary for this platform, or a binary that does not run here) it runs `npx --yes <cliPackage>@<cliVersion>`. No npm download is needed while the bundled CLI runs.
 
-Use `run-signals-pp-cli.sh reconcile --file …` or `import contacts --dedupe --dry-run --file …` to preview dedupe without mutating; both run the same read-only lookups and report the same per-row `rows[]` classification (#568). Every platform identity on a row and its email are checked:
+Use `bash <skill>/scripts/run-signals-pp-cli.sh reconcile --file …` or `import contacts --dedupe --dry-run --file …` to preview dedupe without mutating; both run the same read-only lookups and report the same per-row `rows[]` classification (#568). Every platform identity on a row and its email are checked:
 
 - `match`: one existing contact; import updates it (`contactId`, `matchedBy[]` names the identity that matched, `primary: false` for a secondary one).
 - `conflict`: the matches point at different contacts (identity vs identity, or identity vs email), the email alone matches several, or an org holds the account. Import skips it and never creates it; the note lists every match, so the duplicates can be merged first.
@@ -54,32 +54,32 @@ An archived owner is a `match` with `action: skip` (restore the contact first). 
 When a brief provides a specific Local App URL, pin the CLI to that instance:
 
 ```bash
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"search":"acme"}}'
 ```
 
 2. **Resolve base URL only as a fallback** when the CLI is unavailable:
 
 ```bash
-.claude/skills/realtimex-signals/scripts/resolve-base-url.sh
+bash <skill>/scripts/resolve-base-url.sh
 ```
 
 The helpers in steps 3 and 4 find the app the same way. To use a known instance, set `SIGNALS_BASE_URL` on each call, as with the launcher:
 
 ```bash
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
 ```
 
 3. **Load the tool manifest** only on that fallback path (schemas change — refresh at session start):
 
 ```bash
-.claude/skills/realtimex-signals/scripts/list-tools.sh | jq '.tools[] | {name, description, category}'
+bash <skill>/scripts/list-tools.sh | jq '.tools[] | {name, description, category}'
 ```
 
 4. **Invoke tools via the helper** only when the CLI is unavailable or does not cover the operation:
 
 ```bash
-.claude/skills/realtimex-signals/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
+bash <skill>/scripts/invoke-tool.sh query_contacts '{"search":"acme"}'
 ```
 
 From repo root you can also use `scripts/invoke-agent-tool.sh` with `SIGNALS_BASE_URL` set in the same command.
@@ -97,7 +97,7 @@ From repo root you can also use `scripts/invoke-agent-tool.sh` with `SIGNALS_BAS
 - **In-app Signals chat** (`/api/chat`) — deprecated path; use agent-tools instead
 - **Ad-hoc browser scrape / web search** — use RTX browser/credentials, then write to Signals via agent-tools
 - **Inline server publish** — retired; compose uses **Send to agent** + `get_publish_job` / `complete_publish` (see `signals-publish` skill)
-- **Automated persona briefs** — use only the job brief and return synthesis through `complete_persona_job` with `signals-pp-cli`; do not fetch evidence or write the persona directly
+- **Automated persona briefs** — use only the job brief and return synthesis through `complete_persona_job` with the CLI launcher; do not fetch evidence or write the persona directly
 - **Deterministic scheduled automation** — use Agent Flows in `flows/` instead
 
 ## Discovery order
@@ -137,11 +137,10 @@ correlation token, and the synthesis is validated and persisted by Signals.
 ### Automated persona callbacks
 
 The persona brief supplies the exact job ID and Signals base URL. Build the synthesis from the
-brief evidence only, then submit it with the CLI so callback delivery does not depend on a
-workspace-relative skill path:
+brief evidence only, then submit it with the CLI, as the brief says:
 
 ```bash
-SIGNALS_BASE_URL="<brief-base-url>" signals-pp-cli agent-tools invoke --agent --stdin <<'JSON'
+SIGNALS_BASE_URL="<brief-base-url>" bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent --stdin <<'JSON'
 {"tool":"complete_persona_job","input":{"jobId":"<job-id>","success":true,"synthesis":{"archetype":"...","tone":"...","summary":"...","interests":[],"conversionTriggers":[],"engagementFormats":[],"confidence":0.5}}}
 JSON
 ```
@@ -149,12 +148,11 @@ JSON
 For failure, keep the same command and send
 `{"tool":"complete_persona_job","input":{"jobId":"<job-id>","success":false,"error":"<reason>"}}`.
 
-The command needs `signals-pp-cli` on `PATH`. If it isn't there, send the same JSON to the same URL with
-`run-signals-pp-cli.sh agent-tools invoke --agent --stdin` from this skill's `scripts/` folder. If the CLI
-can't run at all, pass the `tool` and `input` values to `invoke-tool.sh` there:
+If the CLI can't run, send the same JSON as a POST request to `<brief-base-url>/api/agent-tools/invoke`, or
+pass its `tool` and `input` values to `invoke-tool.sh`:
 
 ```bash
-SIGNALS_BASE_URL="<brief-base-url>" .claude/skills/realtimex-signals/scripts/invoke-tool.sh complete_persona_job \
+SIGNALS_BASE_URL="<brief-base-url>" bash <skill>/scripts/invoke-tool.sh complete_persona_job \
   '{"jobId":"<job-id>","success":false,"error":"<reason>"}'
 ```
 
@@ -162,7 +160,7 @@ SIGNALS_BASE_URL="<brief-base-url>" .claude/skills/realtimex-signals/scripts/inv
 
 ```mermaid
 flowchart TD
-  A[User request in chat thread] --> B[signals-pp-cli health]
+  A[User request in chat thread] --> B[CLI launcher: health]
   B --> C[agent-tools list / manifest]
   C --> D{Plan tool calls}
   D --> E[agent-tools invoke per step]
@@ -247,14 +245,14 @@ Every call must reach the same Signals, so set `SIGNALS_BASE_URL` on each one (`
 
 ```bash
 # Find target contact id first:
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"search":"Trung"}}' | jq '.data.result.contacts[] | {id,name}'
 
 # Upload and attach (use absolute path to the image file):
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/upload-avatar.sh "<contactId>" "/path/to/avatar.png"
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/upload-avatar.sh "<contactId>" "/path/to/avatar.png"
 
 # Verify:
-SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"get_contact","input":{"contactId":"<contactId>"}}' | jq '.data.result.resolvedAvatarUrl'
 ```
 
@@ -263,7 +261,7 @@ SIGNALS_BASE_URL="http://127.0.0.1:{port}" .claude/skills/realtimex-signals/scri
 Only when you have a real `https://` URL from sync or public profile:
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"handle","avatarUrl":"https://media.licdn.com/..."}}'
 ```
 
@@ -274,24 +272,24 @@ Only when you have a real `https://` URL from sync or public profile:
 During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields and without the Snowball run’s `workflowRunId`. Without fresh identity evidence, `create_contact` refuses a running LinkedIn Snowball’s `workflowRunId` regardless of the platform fields. For the unrelated manual request, ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"create_contact","input":{"name":"Jane Doe","company":"Acme","channels":[{"channelType":"email","value":"jane@acme.com","isPrimary":true}]}}'
 
 # Only for an unrelated user-supplied account, once there is no active Snowball run:
 # Use contact id from result:
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_contact_identity","input":{"contactId":"<id>","platform":"linkedin","platformUserId":"jane-doe","platformHandle":"jane-doe"}}'
 
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"enrich_contact","input":{"contactId":"<id>","title":"Head of Partnerships"}}'
 ```
 
 ### Find and summarize pipeline
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_contacts","input":{"funnelStage":"qualified","pageSize":20}}'
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"query_analytics","input":{}}'
 ```
 
@@ -299,11 +297,11 @@ During an active Network Snowball, both `create_contact` and `upsert_contact_ide
 
 ```bash
 # Create (or, on a retry, find) the goal and link it to the cohort's niche:
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_goal","input":{"name":"Book 10 meetings from HackwithBay 4.0","goalType":"pipeline_progression","targetValue":10,"unit":"meetings","nicheId":"<niche id>"}}'
 
 # Record the absolute total: three meetings booked so far:
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"upsert_goal","input":{"id":"<goal id>","currentValue":3}}'
 ```
 
@@ -323,16 +321,16 @@ During an active Network Snowball, both `create_contact` and `upsert_contact_ide
 ### Wind Tunnel (variant simulation)
 
 ```bash
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"create_simulation_run","input":{"variantId":"<variant-id>","populationSpec":{"contactIds":["<contact-id>"]}}}'
 
 # After scoring agents externally:
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"record_simulation_results","input":{"runId":"<run-id>","results":[{"agentId":"<agent-id>","engagementScore":72,"outcome":"like"}]}}'
 
 # predictedScore must equal the score Signals works out from predictedMetrics, at most 100:
 # likes*2 + comments*4 + shares*5 + retweets*5 + quotes*4 + bookmarks*3 + clicks*3 + impressions*0.05, rounded
-.claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
+bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
   --body-json '{"tool":"complete_simulation_run","input":{"runId":"<run-id>","predictedScore":78,"predictionConfidence":0.85,"predictedMetrics":{"likes":30,"comments":2,"shares":2}}}'
 ```
 

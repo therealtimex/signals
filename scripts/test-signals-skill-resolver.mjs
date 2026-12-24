@@ -631,6 +631,38 @@ printf 'npx %s|%s\\n' "$SIGNALS_BASE_URL" "$*" >> "${record}"
     }
   }
 
+  // (l2) RealTimeX writes a skill's files into a workspace without execute permission, and the
+  // workspace path may hold a space. Run with `bash`, as the prompts and the skill say, the helpers
+  // still work there: none of them runs another one as a program (#734).
+  {
+    const workspace = join(workDir, "agent workspace");
+    const installed = ".claude/skills/realtimex-signals/scripts";
+    mkdirSync(join(workspace, installed), { recursive: true });
+    const names = ["resolve-base-url.sh", "run-signals-pp-cli.sh", "invoke-tool.sh", "list-tools.sh", "upload-avatar.sh"];
+    for (const name of names) {
+      writeFileSync(join(workspace, installed, name), readFileSync(join(skillScripts, name)));
+      chmodSync(join(workspace, installed, name), 0o644);
+    }
+    const app = await fakeHealth(canonicalWithInstance);
+    const npxDir = join(workDir, "installed npx");
+    writeExecutable(join(npxDir, "npx"), '#!/bin/sh\nprintf "npx %s\\n" "$*"\n');
+    const run = (name, args) =>
+      runScript(join(workspace, installed, name), args, { SIGNALS_RESOLVER_TEST_FALLBACK_PORTS: String(app.port) }, { pathPrefix: [npxDir] });
+
+    const cli = await run("run-signals-pp-cli.sh", ["health"]);
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.match(cli.stdout, /^npx --yes @realtimex\/signals-pp-cli@\S+ health$/m);
+    for (const [name, args] of [["invoke-tool.sh", ["query_contacts", "{}"]], ["list-tools.sh", []]]) {
+      const result = await run(name, args);
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    }
+    // Past the resolver, upload-avatar.sh stops at the missing picture.
+    const avatar = await run("upload-avatar.sh", ["contact-1", join(workDir, "missing.png")]);
+    assert.doesNotMatch(avatar.stderr, /Permission denied/);
+    assert.ok(app.requests.includes("POST /api/agent-tools/invoke"), app.requests.join(", "));
+    assert.ok(app.requests.includes("GET /api/agent-tools"), app.requests.join(", "));
+  }
+
   // (m) upload-avatar.sh uploads and attaches with and without SIGNALS_AGENT_TOOL_TOKEN. macOS's
   // /bin/bash 3.2 treats an empty array as unbound under `set -u`, so the no-token run used to stop
   // there before any request. Newer bash, as on Linux, accepts it, so that run only catches the bug

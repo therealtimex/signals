@@ -287,7 +287,7 @@ Browser scrape, web search, publish, engage — use RTX terminal agent capabilit
 
 **upload-avatar.sh** (generated or local file)
 ```bash
-.claude/skills/realtimex-signals/scripts/upload-avatar.sh "<contactId>" "/absolute/path/to/avatar.png"
+bash <skill>/scripts/upload-avatar.sh "<contactId>" "/absolute/path/to/avatar.png"
 ```
 
 ## Connection edges and imports

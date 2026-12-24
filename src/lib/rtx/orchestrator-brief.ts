@@ -3,6 +3,7 @@ import type { WorkflowCompletedEventPayload } from "@/lib/webhooks/workflow-even
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import { writeRtxWorkspaceBriefFile, orchestratorEventBriefRelativePath } from "@/lib/rtx/workspace-brief-files";
 import type { EnvLike } from "@/lib/rtx/env";
+import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 
 export interface BuildOrchestratorBriefOptions {
   eventPayload: WorkflowCompletedEventPayload;
@@ -74,7 +75,7 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
     `export SIGNALS_BASE_URL="${baseUrl}"`,
     "",
     `# Verify Signals Local App health:`,
-    `signals-pp-cli health`,
+    signalsCliCommand("health"),
     "```",
     "",
     "## Execution Instructions",

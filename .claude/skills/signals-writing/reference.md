@@ -1,7 +1,8 @@
 # Signals Writing payload reference
 
-Send agent-tool calls through the health-pinned `run-signals-pp-cli.sh agent-tools invoke --agent
---stdin < file` path. These tagged examples are validation fixtures; replace IDs and text with the
+Send agent-tool calls with `bash <signals-skill>/scripts/run-signals-pp-cli.sh agent-tools invoke
+--agent --stdin < file`, where `<signals-skill>` is the folder of the `realtimex-signals` skill, next
+to this skill's own folder. It runs the CLI bundled with Signals, else the npm package health names. These tagged examples are validation fixtures; replace IDs and text with the
 current run's server/context values.
 
 ## Call sequence by mode
@@ -43,7 +44,7 @@ audit input never includes Personality. `unbound` uses the separate terminal ske
   `/api/content/send-to-agent`; the publish workspace owns the job and browser lifecycle.
 
 Each agent-tool payload file uses `{"tool":"<name>","input":{...}}` and is sent with
-`run-signals-pp-cli.sh agent-tools invoke --agent --stdin < file`. A retry preserves IDs and the
+`bash <signals-skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent --stdin < file`. A retry preserves IDs and the
 request hash while correcting only the server-reported reason.
 
 ## Launch writing patch

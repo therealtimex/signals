@@ -11,7 +11,7 @@ if [[ -z "${SIGNALS_BASE_URL:-}" ]]; then
   if [[ -n "${SIGNALS_PP_CLI_BASE_URL:-}" ]]; then
     SIGNALS_BASE_URL="$SIGNALS_PP_CLI_BASE_URL"
   else
-    SIGNALS_BASE_URL="$("$SCRIPT_DIR/resolve-base-url.sh")"
+    SIGNALS_BASE_URL="$(bash "$SCRIPT_DIR/resolve-base-url.sh")"
   fi
 fi
 SIGNALS_BASE_URL="${SIGNALS_BASE_URL%/}"
