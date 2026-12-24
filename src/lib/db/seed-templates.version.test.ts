@@ -17,7 +17,7 @@ import { SEED_TEMPLATES, SEED_VERSION } from "@/lib/db/seed-templates";
 const SEED_HISTORY: readonly { version: number; sha256: string }[] = [
   { version: 42, sha256: "52ebb8fd10d7da3748ba23748a4ac49fed2895df2e47fe3930dc1a79afab9cc2" },
   { version: 43, sha256: "a86b5adf936b600669cb7ac1df4bd705f9ecb36c35e35fdcb05934ee052dc9b1" },
-  { version: 44, sha256: "dc30d368bf8815585d2c751f73fe202962f9931ffcc1892b6e3ce5ee02d554e3" },
+  { version: 44, sha256: "c8cb5585cef0b114a6bfb5b2c6a2cb4f35386a247a4c188817b803f95fbd0fae" },
 ];
 
 function hashSeeds(seeds: readonly unknown[]): string {

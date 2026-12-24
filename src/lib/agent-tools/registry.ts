@@ -406,7 +406,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   find_duplicate_contacts: {
     name: "find_duplicate_contacts",
     description:
-      "Scan the contact graph for duplicate records. Tier 1 is an exact email or platform-handle match (a handle that is only an address or a name, as on Google contacts, doesn't count); with confidence below 1 the contacts share an email but can be two people, so decide about each such group alone. Tier 2 is a matching name at the same organization, tier 3 is a shared employment node plus overlapping interaction threads. Read-only — feed the result to merge_contacts.",
+      "Scan the contact graph for duplicate records. Tier 1 is an exact email or platform-handle match (a handle that is only an address or a name, as on Google contacts, doesn't count); with confidence below 1 the contacts share an email but can be two people, so decide about each such group alone. Tier 2 is a matching name at the same organization, tier 3 is a shared employment node plus overlapping interaction threads. Read-only — feed the result to merge_contacts. One contact can be in several groups: after a merge, call this again before you merge another group with one of its contacts.",
     category: "contacts",
     schema: findDuplicateContactsSchema,
     parameters: zodToParameters(findDuplicateContactsSchema),

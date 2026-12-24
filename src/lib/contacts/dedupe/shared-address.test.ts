@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { db } from "@/lib/db/client";
 import { createContact, getContactById, restoreContact } from "@/lib/db/queries/contacts";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
@@ -275,6 +276,16 @@ describe("an entered first name that the shown name leaves out", () => {
     expect(row(lee.id)).toMatchObject({ name: "Lee", firstName: "Zoë", lastName: "Lee" });
     expect(ownNames(row(lee.id), [row(zoe.id)])).toEqual([{ name: "Lee", firstName: "", lastName: "" }]);
   });
+});
+
+it("an agent is told to search again after a merge, because a second group can bring another person into the first", () => {
+  expect(AGENT_TOOLS.find_duplicate_contacts!.description).toContain("after a merge, call this again before you merge another group with one of its contacts");
+  // Why: without a new search, Bob goes to Alice through the contact without a name.
+  const [alice, nameless, bob] = family(["same", "nameless", "other person"]) as [Added, Added, Added];
+  const groups = buildDedupeReview({ tiers: [1] });
+  expect(groups.map(({ confidence }) => confidence)).toEqual([0.8, 0.8, 0.8]);
+  mergeContacts({ primaryContactId: alice.id, secondaryContactIds: [nameless.id] });
+  expect(buildDedupeReview({ tiers: [1] }).map(({ members }) => members.map(({ contactId }) => contactId).sort())).toEqual([[alice.id, bob.id].sort()]);
 });
 
 describe("Merge all", () => {

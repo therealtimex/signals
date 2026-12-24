@@ -299,6 +299,7 @@ describe("Deduplicate & Merge Contacts seed", () => {
     expect(template.systemPrompt).toContain("find_duplicate_contacts");
     expect(template.systemPrompt).toContain("merge_contacts");
     expect(template.systemPrompt).toContain("dryRun");
+    expect(template.systemPrompt).toContain("call `find_duplicate_contacts` again before you merge one of them");
 
     const config = JSON.parse(template.config ?? "{}") as {
       tiers?: number[];

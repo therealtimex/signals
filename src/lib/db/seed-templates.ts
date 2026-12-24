@@ -387,6 +387,9 @@ identities. Find those duplicates and merge them into a single surviving record.
   merge is lossless either way: identities, channels, employments, interactions, tasks, and
   content all move to the survivor, and the secondary is archived with
   \`merged_into_contact_id\` pointing at it.
+- One contact can be in several groups. After a merge, every other group with one of its contacts is
+  out of date: call \`find_duplicate_contacts\` again before you merge one of them. Otherwise two
+  people can end up in one record through a contact that fits both.
 - Merging is idempotent — a group that was already merged reports \`already_merged\`, so a
   re-run is safe.`,
     config: { limit: 25, minConfidence: 0.8, tiers: [1, 2] },
