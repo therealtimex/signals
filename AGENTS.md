@@ -128,7 +128,10 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   the file afterwards and finds every other task and setting as before; otherwise nothing is
   written, and the user is told which mistake is in the file and on which line. For that
   `readHeartbeat` must accept exactly the files that RealTimeX accepts, see the same tasks in them,
-  and never name a line below the one where RealTimeX stops. It stands on `readYaml`, which follows
+  and never name a line below the one where RealTimeX stops. RealTimeX's scheduler picks the due
+  tasks with its older `parseTaskBlock`, which can end front matter at another `---` line
+  (`findDoubtfulClose`: such a file is refused) and can stop at a comment in it
+  (`listScheduledTasks`). It stands on `readYaml`, which follows
   js-yaml 4.1.0 step by step; the test compares both on 200,000 generated texts, so when RealTimeX
   updates js-yaml or cron-parser, run it. Files that mix two and three rare forms
   (`src/test/heartbeat-files.ts`) go through deploy, pause and removal, and none that RealTimeX

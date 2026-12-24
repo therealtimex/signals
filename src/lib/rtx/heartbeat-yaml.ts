@@ -59,6 +59,9 @@ const CONTROL_CHARACTER = "there is a control character, which can't be seen, in
 const beginsWith = (mark: string) =>
   `a text begins with \`${mark}\`, which has a meaning of its own there. Put such a text in quotes`;
 
+const wrongFence = (mark: string) =>
+  `a line of a code fence (${mark}) stands there, and RealTimeX reads it as a part of the settings or tasks. Remove the fence`;
+
 /** The line on which each entry of a mapping or list begins, from 0 on. */
 const LINES = new WeakMap<object, Map<string, number>>();
 
@@ -164,6 +167,12 @@ class YamlReader {
     return this.reject("a line is indented with a tab. Use blanks");
   }
 
+  /** The mark of a code fence, when a line begins with one at `at`. */
+  private fenceAt(at: number): string | null {
+    const isLineStart = this.text.slice(this.text.lastIndexOf("\n", at - 1) + 1, at).trim() === "";
+    return isLineStart ? (this.text.slice(at, at + 3).match(/^(?:```|~~~)$/)?.[0] ?? null) : null;
+  }
+
   /** What is wrong when something else stands where a line should end or an entry begin. */
   private rejectHere(otherwise = WRONG_LAYOUT): never {
     const char = this.char();
@@ -174,6 +183,8 @@ class YamlReader {
         this.plainLine,
       );
     }
+    const fence = this.fenceAt(this.at);
+    if (fence) return this.reject(wrongFence(fence));
     if ("@`%&*!|>".includes(char)) return this.reject(beginsWith(char));
     const above = this.text.slice(this.lineStart, this.at).trimEnd();
     if (/["'\]}]$/.test(above)) {
@@ -553,7 +564,7 @@ class YamlReader {
     };
     while (this.char() !== END) {
       if (!isAtKey && this.firstTab !== -1) this.rejectTab();
-      const { line } = this;
+      const { line, at } = this;
       if ((this.char() === "?" || this.char() === ":") && isGap(this.char(1))) {
         if (this.char() === "?") {
           if (isAtKey) store();
@@ -569,6 +580,8 @@ class YamlReader {
         if (this.line === line) while (isSpace(this.char())) this.at += 1;
         if (this.line !== line || this.char() !== ":") {
           if (isFound && this.line === line && !isLineEnd(this.char())) this.rejectHere(NO_COLON);
+          const fence = isFound && this.fenceAt(at);
+          if (fence) this.reject(wrongFence(fence), line);
           if (isFound) this.reject(NO_COLON, line);
           // It was no key but the whole value.
           this.tag = tag;

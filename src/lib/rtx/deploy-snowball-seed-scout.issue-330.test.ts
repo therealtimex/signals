@@ -729,6 +729,14 @@ describe("the follow-up on whole files (#330)", () => {
     expect(cost(1200) / cost(600)).toBeLessThan(2.3);
   });
 
+  it("goes through a long list with mistakes only once", () => {
+    const scout = { name: "scout", executor: "shell" as const, command: "echo s", interval: "4h" };
+    const reads = vi.spyOn(JSON, "stringify");
+    expect(() => deployHeartbeatShellTask(`tasks:\n${"-\n".repeat(20_000)}`, scout, "UTC")).toThrow("on line 2: a task must be");
+    expect(reads.mock.calls.length).toBeLessThan(20_000);
+    reads.mockRestore();
+  });
+
   it("reads long runs of blanks in one line", () => {
     const blanks = " ".repeat(60_000);
     for (const line of [`prompt: x${blanks}x`, `prompt: "x${blanks}x"`, `prompt${blanks}: x`]) {
@@ -1034,6 +1042,9 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     it.each([
       ["a colon in a text", "prompt: Check this: the inbox", "at or above line 3: a text has a colon with a blank behind it."],
       ["a missing colon", "prompt Check", "at or above line 3: there is a text where RealTimeX expects a field such as `prompt:`."],
+      ["a code fence", "prompt: p\n```", "at or above line 4: a line of a code fence (```) stands there, and RealTimeX reads it as a part of the settings or tasks. Remove the fence."],
+      ["another code fence", "prompt: p\n  ~~~", "at or above line 4: a line of a code fence (~~~) stands there"],
+      ["code marks in a text", "prompt: ```x```", "at or above line 3: a text begins with ```,"],
       ["a wrong indentation", "prompt: p\n   model: m", "at or above line 4: a text has a colon with a blank behind it."],
       ["a tab", "prompt: p\n\tmodel: m", "at or above line 4: a line is indented with a tab."],
       ["text behind quotes", 'prompt: "Check" the inbox', "at or above line 3: a text goes on behind a closing quote"],
@@ -1136,6 +1147,183 @@ describe("a file that Signals can't read stays whole (#330)", () => {
       for (const [change, after] of Object.entries(await changes(text))) {
         if (change.startsWith("deploy")) expect(after).toMatch(/^---\nheartbeat:\n {2}enabled: true\n[^]*# mine\n---\n/);
         else expect(after, change).toBeNull();
+      }
+    });
+  });
+
+  describe("when RealTimeX's two readers end the front matter at different lines", () => {
+    const inTwoWays = (line: number) => `because RealTimeX reads line ${line} in two ways: as the end of the part`;
+    const digest = (mark: string) =>
+      `- name: digest\n  prompt: |\n    Write the digest.\n    ${mark}\n    Sign it.\n  interval: 1h\n`;
+    const old = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n`;
+
+    it.each([
+      ["in a text", `---\ntasks:\n${digest("---")}---\n`, 6],
+      ["in a text above the scout", `---\nheartbeat:\n  enabled: true\ntasks:\n${digest("---")}${old}---\n\n# H\n`, 8],
+      ["in a text above a list below", `---\nmain-task:\n  prompt: |\n    a\n    ---\n    b\n---\n\ntasks:\n${next}`, 5],
+      ["that closes it, but is indented", `---\ntasks:\n${next}  ---\n\n# H\n`, 6],
+      ["with more behind it", `---\ntasks:\n${next}--- # end\n---\n`, 6],
+      ["with a fourth dash, in quotes", `---\nheartbeat:\n  enabled: true\n  custom-instructions: "a\n---- b"\ntasks:\n${next}---\n`, 5],
+      ["below blank lines at the top", `\n\n---\ntasks:\n${digest("---")}---\n`, 8],
+    ])("changes nothing and names the line: a line %s", async (_name, text, line) => {
+      for (const [change, after] of Object.entries(await changes(text, inTwoWays(line)))) expect(after, change).toBeNull();
+    });
+
+    it("still writes when only a text elsewhere has such a line", async () => {
+      await written(`---\ntasks:\n${digest("***")}---\n\nText\n\n  ---\n\n--- x\n`, digest("***"));
+      await written(`---\ntasks:\n${next}---  \n\n# H\n`, next);
+      await written(`# H\n\n---\n\ntasks:\n${digest("---")}`, digest("---"));
+      await written(`---\nheartbeat:\n  enabled: true\n---\n\ntasks:\n${digest("---")}`, digest("---"));
+    });
+
+    it("doesn't say whether the scout is there or runs when it stands below that line", async () => {
+      const ws = await workspace(null);
+      await ws.deploy();
+      await ws.write(`---\nheartbeat:\n  enabled: true\ntasks:\n${digest("---")}${old}---\n`);
+      expect(await CHANGES.remove(ws)).toMatchObject({
+        error: expect.stringMatching(
+          /^Signals can't tell whether the scout is still in the file\. If it is, it may still run on schedule\. Signals did not change/,
+        ),
+      });
+      expect(await readSnowballSeedScoutDeployment(ws.env)).toMatchObject({ heartbeat: { state: "unreadable" } });
+    });
+  });
+
+  describe("when RealTimeX's scheduler stops at a comment in front matter, because of an agent without quotes", () => {
+    const first = "- name: a\n  prompt: p\n  interval: 1h\n";
+    const below = "# later\n- name: c\n  agent: @claude\n  prompt: p\n  interval: 1h\n";
+    const ON = "heartbeat:\n  enabled: true\n";
+    const own = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n`;
+    const deployed = async (text: string) => {
+      const ws = await workspace(text);
+      return { result: await ws.deploy(), text: await ws.read() };
+    };
+
+    it("adds no switch that would stop the task below", async () => {
+      const { result, text } = await deployed(`---\ntasks:\n${first}${below}---\n`);
+      expect(text).not.toContain("heartbeat:");
+      expect(text).toContain(`${first}${below}`);
+      expect(result).toMatchObject({ heartbeat: { state: "unreadable" } });
+    });
+
+    it("also not when the scout stands above it already", async () => {
+      const { result, text } = await deployed(`---\ntasks:\n${own}${below}---\n`);
+      expect(text).not.toContain("heartbeat:");
+      expect(result).toMatchObject({ heartbeat: { state: "unreadable" } });
+    });
+
+    it("doesn't name a task that the switch doesn't start", async () => {
+      // With a list of skills the scheduler stops there without a heartbeat setting too.
+      const { result, text } = await deployed(`---\ntasks:\n${own}${first}  skills:\n    - x\n${below}---\n`);
+      expect(text).toContain("heartbeat:\n  enabled: true\n");
+      expect(result).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["a"] } });
+    });
+
+    it("puts the scout above that comment", async () => {
+      const { result, text } = await deployed(`---\n${ON}tasks:\n${first}${below}---\n`);
+      expect(text.indexOf(NAME)).toBeLessThan(text.indexOf("# later"));
+      expect(text).toContain(`${first}${below}`);
+      expect(result).toMatchObject({ heartbeat: { state: "on" } });
+    });
+
+    it("does not say on for a scout that stands below it", async () => {
+      const { result } = await deployed(`---\n${ON}tasks:\n${first}# mine\n${own}${below}---\n`);
+      expect(result).toMatchObject({ heartbeat: { state: "no_task" } });
+    });
+
+    it.each([
+      ["before its prompt", "- name: a\n  interval: 1h\n# interval: 2h\n  prompt: Hi\n"],
+      ["behind its name", "- name: a\n# off\n  prompt: Hi\n  interval: 1h\n"],
+    ])("goes last when the comment cuts the first task %s, because the scheduler reads on", async (_label, cut) => {
+      const list = `${cut}- name: b\n  agent: @x\n  prompt: p\n  interval: 2h\n`;
+      for (const [change, after] of Object.entries(await changes(`---\n${ON}tasks:\n${list}---\n`))) {
+        expect(after, change).toContain(list);
+        expect(after?.indexOf(NAME), change).toBeGreaterThan(after?.indexOf("name: b") ?? 0);
+      }
+    });
+
+    it("goes last as usual when the scheduler reads on", async () => {
+      for (const list of [`${first}${below.replace("@claude", '"@claude"')}`, below, `${first.replace("  prompt", "  agent: @x\n  prompt")}${below}`]) {
+        const { result, text } = await deployed(`---\n${ON}tasks:\n${list}---\n`);
+        expect(text.indexOf(NAME)).toBeGreaterThan(text.indexOf("name: c"));
+        expect(result).toMatchObject({ heartbeat: { state: "on" } });
+      }
+    });
+  });
+
+  it.each([
+    ["below a heartbeat setting", `heartbeat:\n  enabled: true\nasks:\n- name: ${NAME}\n  command: x\n`],
+    ["in front matter", `---\nasks:\n- name: ${NAME}\n  command: x\n---\n`],
+    ["below an indented block", `  tasks:\n  - name: b\n    prompt: p\n  asks:\n  - name: ${NAME}\n    command: x\n`],
+  ])("doesn't say that it removed a scout under a key with a slip: %s", async (_name, text) => {
+    await rejected(text, "on line ");
+    expect(await CHANGES.remove(await workspace(text))).toMatchObject({
+      error: expect.stringMatching(/^Signals can't tell whether the scout is still in the file\. If it is, it can run on schedule again/),
+    });
+    // Without the scout a removal has nothing to do.
+    await rejected(text.replace(NAME, "other"), "on line ");
+  });
+
+  describe("when a `main-task:` line stands above the tasks", () => {
+    // With front matter of its own above them, RealTimeX's scheduler reads the tasks line by line:
+    // without lists, and a text in quotes only up to the end of its first line.
+    const TASKS = {
+      "a list of skills": "- name: a\n  prompt: Hi\n  interval: 1h\n  skills:\n    - mail\n",
+      "runtime options": "- name: a\n  prompt: Hi\n  interval: 1h\n  runtime-options:\n    effort: high\n",
+      "a prompt in quotes over two lines": '- name: a\n  prompt: "One\n    two"\n  interval: 1h\n  skills: [mail]\n',
+      "another first field than its name": "- prompt: Hi\n  name: a\n  interval: 1h\n  skills:\n    - mail\n",
+    };
+
+    it.each(Object.entries(TASKS))("puts the switch directly above it, with %s", async (_label, task) => {
+      for (const key of ["main-task", "mainTask"]) {
+        const above = "# Plan\n\nSome words.\n\n";
+        const main = `${key}:\n  prompt: hi\n\n`;
+        const ws = await workspace(`${above}${main}tasks:\n${task}`);
+        expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["a"] } });
+        const text = await ws.read();
+        expect(text.startsWith(`${above}${MAPPING}\n${main}tasks:\n${task}`)).toBe(true);
+        expect(text).toContain(`- name: ${NAME}\n`);
+
+        for (const change of ["pause", "remove"]) {
+          expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
+          expect(await ws.read(), change).toBe(text.replace("interval: 4h", "interval: disabled"));
+        }
+      }
+    });
+  });
+
+  describe("when RealTimeX runs the scout above a line with #", () => {
+    const entry = (more = "") => `- name: ${NAME}\n  executor: shell\n  command: bash x.sh\n  interval: 2h\n${more}`;
+    const head = "heartbeat:\n  enabled: true\ntasks:\n";
+
+    it.each([
+      ["has a line too deep", "    cwd: x\n"],
+      ["has a field twice", "  interval: 1h\n"],
+      ["holds another task", '  cwd: "x\n- name: b\n  prompt: say "\n'],
+    ])("pauses and removes it when an old copy below %s, and leaves that copy", async (_name, more) => {
+      const below = `# Old\n${entry(more)}`;
+      for (const [change, after] of Object.entries(await changes(`${head}${entry()}\n${below}`))) {
+        expect(after, change).toContain(below);
+        expect(after, change).toContain(`${head}- name: ${NAME}\n`);
+        expect(after?.split("# Old")[0], change).not.toContain("x.sh");
+        const isStopped = /^(?:pause|remove)/.test(change);
+        expect(/interval: disabled\n/.test(after?.split("# Old")[0] ?? ""), change).toBe(isStopped);
+      }
+    });
+
+    it("can be paused after a deploy above such a copy", async () => {
+      const ws = await workspace(`${head}# - name: news\n  prompt: read\n${entry("    cwd: x\n")}`);
+      await ws.deploy();
+      expect(await ws.read()).toContain("    cwd: x\n");
+      for (const change of ["pause", "deploy", "remove"]) {
+        expect(await CHANGES[change](ws), change).toMatchObject({ success: true });
+      }
+      expect((await ws.read()).split("# - name: news")[0]).toContain("interval: disabled\n");
+    });
+
+    it("still takes away a copy below that is right by itself", async () => {
+      for (const after of Object.values(await changes(`${head}${entry()}\n# Old\n${entry()}`))) {
+        expect(after?.split(NAME)).toHaveLength(2 + (after?.split("snowball-seed-scout/").length ?? 1) - 1);
       }
     });
   });

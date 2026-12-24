@@ -183,6 +183,10 @@ function describeRefusal(
       sentences.push(
         "Signals can't tell whether the scout is still in the file. If it is, it can run on schedule again after the correction, so pause or remove it then.",
       );
+    } else if (existing.includes(SNOWBALL_SEED_SCOUT_HEARTBEAT_TASK_NAME)) {
+      sentences.push(
+        "Signals can't tell whether the scout is still in the file. If it is, it may still run on schedule.",
+      );
     }
   }
   if (isSettingsSave) sentences.push("The settings were not saved.");

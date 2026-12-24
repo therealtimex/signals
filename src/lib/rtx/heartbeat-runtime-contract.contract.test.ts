@@ -9,7 +9,7 @@ import {
   readHeartbeatSwitch,
   upsertHeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
-import { isCronExpression, readHeartbeat } from "@/lib/rtx/heartbeat-document";
+import { findDoubtfulClose, isCronExpression, listScheduledTasks, readHeartbeat } from "@/lib/rtx/heartbeat-document";
 import { describeYaml, readYaml, YamlRejected, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
 import { ENTRY_FORMS, RARE_FORMS, generateCronTexts, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
 
@@ -253,6 +253,8 @@ interface RuntimeView {
   full: string[];
   /** What the older task reader sees; approval of shell tasks uses it. */
   listed: string[];
+  /** Every task with all that the older task reader knows about it. */
+  listedFull: string[];
   /** The task of a run that names none; undefined when RealTimeX finds no tasks for it. */
   defaultTask?: string;
 }
@@ -281,6 +283,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
           .filter((task) => task.cron || (task.interval && task.interval !== "disabled"))
           .map((task) => task.name),
         listed: (parseTaskBlock(content) || []).map((task) => task.name),
+        listedFull: (parseTaskBlock(content) || []).map((task) => JSON.stringify(task)),
         defaultTask: resolveDefaultHeartbeatTask(content).task?.name,
       };
     });
@@ -1335,6 +1338,128 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       }
       expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
       expect(files).toHaveLength(7 * 3 * 3 * 3 * 4 * 4 * 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("knows where RealTimeX's two readers differ in front matter", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-readers-"));
+    try {
+      const task = (name: string, lines: string) => `- name: ${name}\n${lines}  prompt: p\n  interval: 1h\n`;
+      const HANDLES = ["", "  agent: @claude\n", '  agent: "@claude"\n', "  skills:\n    - x\n"];
+      const LINES = ["", "# c\n", "  # c\n", "#\n", "---- x\n", "--- # c\n", "  ---\n"];
+      const TEXTS = ["", "  cwd: |\n    a\n    ---\n    b\n", '  cwd: "a\n---- b"\n'];
+      const TOPS = ["", "heartbeat:\n  enabled: true\n", "main-task: x\n", "# c\n"];
+      const files: string[] = [];
+      for (const top of TOPS) {
+        // The last two have a comment that cuts the task before its prompt.
+        for (const first of [...HANDLES, "# c\n", "  agent: claude\n# c\n"]) {
+          for (const second of HANDLES) {
+            for (const text of TEXTS) {
+              for (const line of LINES) {
+                for (const end of ["---\n", " ---\n", "---  \n"]) {
+                  const file = `---\n${top}tasks:\n${top.startsWith("#") ? line : ""}${task("a", first)}${line}${task("b", second + text)}${end}\n# H\n\n---\n`;
+                  files.push(file, file.replace(/\n/g, "\r\n"));
+                }
+              }
+            }
+          }
+        }
+      }
+      const paused = { ...SCOUT, interval: "disabled" };
+      const actions: Record<string, (content: string) => string> = {
+        deploy: (content) => deployHeartbeatShellTask(content, SCOUT, "UTC").content,
+        pause: (content) => upsertHeartbeatShellTask(content, paused),
+        remove: (content) => retireHeartbeatShellTask(content, paused),
+      };
+      const before = readWithRealtimeX(appRepo as string, dir, files);
+      const seen = { twoWays: 0, unlisted: 0, written: 0 };
+      const failures: string[] = [];
+      const compare = (content: string, view: RuntimeView, label: string) => {
+        const reading = readHeartbeat(content)?.reading;
+        if (view.status === "invalid" || !reading || findDoubtfulClose(content) !== null) return;
+        const listed = listScheduledTasks(content, reading).map((one) => one.name);
+        if (listed.length < reading.tasks.length) seen.unlisted += 1;
+        if (listed.join() !== view.listed.join()) failures.push(`${label}: Signals ${listed}, RealTimeX ${view.listed}: ${JSON.stringify(content)}`);
+      };
+      files.forEach((content, index) => compare(content, before[index], "before"));
+      for (const [action, run] of Object.entries(actions)) {
+        const edits = files.map((content) => {
+          try {
+            return run(content);
+          } catch {
+            return null;
+          }
+        });
+        const after = readWithRealtimeX(appRepo as string, dir, edits.map((edit, index) => edit ?? files[index]));
+        edits.forEach((edit, index) => {
+          const [was, is] = [before[index], after[index]];
+          if (was.status === "invalid") return;
+          const isTwoWays = findDoubtfulClose(files[index]) !== null;
+          if (isTwoWays) seen.twoWays += 1;
+          if (isTwoWays !== (edit === null)) failures.push(`${action} ${edit === null ? "refused" : "written"}: ${JSON.stringify(files[index])}`);
+          if (edit === null) return;
+          seen.written += 1;
+          compare(edit, is, action);
+          if (was.listed.some((name) => !is.listed.includes(name))) failures.push(`${action} stops a task: ${JSON.stringify(files[index])}`);
+          if (!is.listed.includes(SCOUT.name)) failures.push(`${action}, scout not found: ${JSON.stringify(files[index])}`);
+        });
+      }
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      for (const count of Object.values(seen)) expect(count).toBeGreaterThan(100);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("leaves the scheduler every field of the other tasks below a `main-task:` line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-main-task-"));
+    try {
+      const MAINS = ["main-task: x\n", "main-task:\n  prompt: hi\n", "mainTask: x\n", "main-task: x\n\n# c\n\n"];
+      const FIELDS = ["", "  skills:\n    - mail\n", "  skills: [mail]\n", "  runtime-options:\n    effort: high\n", "  agent: @x\n"];
+      const HEADS = ["- name: a\n  prompt: Hi\n", '- name: a\n  prompt: "One\n    two"\n', "- prompt: Hi\n  name: a\n", "- id: q\n  name: a\n  prompt: |\n    One\n\n    two\n"];
+      const files = MAINS.flatMap((main) =>
+        ["", "# Plan\n\nSome words.\n\n"].flatMap((above) =>
+          HEADS.flatMap((head) =>
+            FIELDS.flatMap((first) =>
+              FIELDS.flatMap((second) =>
+                ["", "\n## Notes\n\nText.\n"].flatMap((end) => {
+                  const file = `${above}${main}tasks:\n${head}  interval: 1h\n${first}- name: b\n  prompt: p\n  cron: 0 8 * * *\n${second}${end}`;
+                  return [file, file.replace(/\n/g, "\r\n")];
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const paused = { ...SCOUT, interval: "disabled" };
+      const deployed = files.map((content) => deployHeartbeatShellTask(content, SCOUT, "UTC").content);
+      const before = readWithRealtimeX(appRepo as string, dir, files);
+      const failures: string[] = [];
+      let whole = 0;
+      const check = (label: string, edits: string[], interval: string) => {
+        const after = readWithRealtimeX(appRepo as string, dir, edits);
+        files.forEach((content, index) => {
+          const [was, is] = [before[index], after[index]];
+          if (was.status === "invalid") return;
+          if (is.status === "invalid") failures.push(`${label}, rejected: ${JSON.stringify(content)}`);
+          const scout = is.listedFull.map((task) => JSON.parse(task)).find((task) => task.name === SCOUT.name);
+          if (scout?.interval !== interval) failures.push(`${label}, scout ${scout?.interval}: ${JSON.stringify(content)}`);
+          // Without a list the scheduler reads line by line, and a text in quotes only in part. A deploy mends that.
+          const prompts = was.full.map((task) => JSON.parse(task).prompt);
+          const right = was.listedFull.filter((task) => prompts.includes(JSON.parse(task).prompt));
+          whole += right.length;
+          if (right.some((task) => !is.listedFull.includes(task))) {
+            failures.push(`${label} changes a task: ${JSON.stringify(content)} => ${is.listedFull}`);
+          }
+        });
+      };
+      check("deploy", deployed, SCOUT.interval);
+      check("pause", deployed.map((content) => upsertHeartbeatShellTask(content, paused)), "disabled");
+      check("remove", deployed.map((content) => retireHeartbeatShellTask(content, paused)), "disabled");
+      expect(failures.length, failures.slice(0, 20).join("\n")).toBe(0);
+      expect(whole).toBeGreaterThan(1000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
