@@ -1,4 +1,3 @@
-import type { FindDuplicatesOptions } from "./detect";
 import { findExactMatches } from "./exact-matches";
 import { pauseCounter, type Paused } from "./in-slices";
 import { Linked } from "./linked";
@@ -10,19 +9,16 @@ export type Around = (contactIds: string[]) => Paused<string[]>;
 /** What links two contacts: the kind, how it is named in a key, and its values. */
 const linksOf = ({ emailKeys, handleKeys, claimKeys }: ContactFacts) => [["address", emailKeys], ["handle", handleKeys], ["account", claimKeys]] as const;
 
-const isOlder = (a: ContactFacts, b: ContactFacts) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.contactId < b.contactId);
-
 /**
  * Says for some contacts which ones have to be compared together with them to get the same groups as
  * from a search of all: everybody with a shared address or account, also through others. So it matters
- * who shares an account with somebody who only has the same address. With `oldest` only the contacts of
- * such a search are given, because it knew the others by their address alone.
+ * who shares an account with somebody who only has the same address.
  *
  * Who is linked to whom is read once, because that takes a while for many contacts. Each time it is
  * asked, it reads what the contacts have by now, and who else has got it since. Somebody who isn't
  * linked any more is still given, which changes no group.
  */
-export function* findAround({ oldest = Infinity }: Pick<FindDuplicatesOptions, "oldest">): Paused<Around> {
+export function* findAround(): Paused<Around> {
   const isTime = pauseCounter();
   const since = Math.floor(Date.now() / 1000);
   const { all } = yield* readFacts(new Set([1]));
@@ -44,15 +40,13 @@ export function* findAround({ oldest = Infinity }: Pick<FindDuplicatesOptions, "
   }
 
   const around = new Map<number, string[]>();
-  for (const { at, contactId } of all.slice(0, oldest)) {
+  for (const { at, contactId } of all) {
     const root = linked.rootOf(at);
     const others = around.get(root);
     if (others) others.push(contactId);
     else around.set(root, [contactId]);
     if (isTime()) yield;
   }
-  const last = all[oldest - 1];
-  const isSearched = (fact: ContactFacts) => !last || !isOlder(last, fact);
 
   return function* (contactIds) {
     const isTime = pauseCounter();
@@ -65,7 +59,6 @@ export function* findAround({ oldest = Infinity }: Pick<FindDuplicatesOptions, "
       while (next.length > 0) {
         const roots = new Set<number>();
         for (const fact of (yield* readFacts(new Set([1]), { contactIds: next })).all) {
-          if (!isSearched(fact)) continue;
           found.push(fact.contactId);
           for (const [kind, values] of linksOf(fact)) {
             for (const value of values) {

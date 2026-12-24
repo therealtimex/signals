@@ -193,17 +193,18 @@ function mergeGroup(group: DedupeMergeGroupInput, dryRun: boolean, reason: strin
   }
 }
 
-/** How a group is compared once more: with whom, and with the options of the search that found it. */
+/** How a group is compared once more: with the options of the search that found it, and with whom when that was a search of all. */
 interface Comparison extends Recheck {
-  around: Around;
+  around: Around | null;
 }
 
 /** Whether the search still finds exactly these contacts as a group that can be merged without a look. */
-function* isStillFound(live: Set<string>, { around, tiers, minConfidence }: Comparison): Paused<boolean> {
-  const contactIds = yield* around([...live]);
-  if (contactIds.length === 0) return false;
+function* isStillFound(live: Set<string>, { around, oldest, tiers, minConfidence }: Comparison): Paused<boolean> {
+  // The oldest are all compared again, because others belong to them after each merge.
+  const contactIds = around ? yield* around([...live]) : undefined;
+  if (contactIds?.length === 0) return false;
   for (const setting of tiers ? [tiers] : DEDUPE_TIER_PRESETS.map((preset) => preset.tiers)) {
-    const { candidates } = yield* search({ tiers: setting, minConfidence, contactIds, limit: Infinity });
+    const { candidates } = yield* search({ tiers: setting, minConfidence, contactIds, oldest, limit: Infinity });
     if (candidates.some((found) => found.members.length === live.size && found.members.every(({ contactId }) => live.has(contactId)) && !needsOwnDecision(found))) return true;
   }
   return false;
@@ -239,10 +240,10 @@ async function checkAndMerge(group: DedupeMergeGroupInput, comparison: Compariso
 
 /** Merges one group after another. `isCompared` says which ones have to be found once more. */
 async function mergeGroups(groups: DedupeMergeGroupInput[], foundWith: Recheck, isCompared: (group: DedupeMergeGroupInput) => boolean, reason: string): Promise<DedupeMergeGroupResult[]> {
-  const comparison = groups.some(isCompared) ? { ...foundWith, around: await inSlices(findAround(foundWith)) } : null;
+  const around = foundWith.oldest === undefined && groups.some(isCompared) ? await inSlices(findAround()) : null;
   const results: DedupeMergeGroupResult[] = [];
   for (const group of groups) {
-    const mine = isCompared(group) ? comparison : null;
+    const mine = isCompared(group) ? { ...foundWith, around } : null;
     results.push(mine || group.state !== undefined ? await checkAndMerge(group, mine, reason) : mergeGroup(group, false, reason));
   }
   return results;

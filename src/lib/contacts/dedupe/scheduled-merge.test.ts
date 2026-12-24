@@ -203,6 +203,15 @@ describe("right before each merge", () => {
     expect(await runDedupeMerge({ groups, foundWith: { tiers: [1] } })).toMatchObject({ groups: [{ ok: false, errorCode: "group_changed" }, { ok: true }] });
   });
 
+  it("knows everybody who has had the address for long", async () => {
+    const groups = [pair("one@example.com"), pair("two@example.com")];
+    // The newest one, because the first at an address is found without the others.
+    const third = createContact({ name: "Ann Lee", email: "one@example.com" }).id;
+    db.update(contacts).set({ createdAt: 9_000_000_000 }).where(eq(contacts.id, third)).run();
+    for (const table of [contacts, contactChannels]) db.update(table).set({ updatedAt: 1000 }).run();
+    expect(await runDedupeMerge({ groups, foundWith: { tiers: [1] } })).toMatchObject({ groups: [{ ok: false, errorCode: "group_changed" }, { ok: true }] });
+  });
+
   it("leaves a group alone when one of its contacts is another person now", async () => {
     const groups = [pair("one@example.com"), pair("two@example.com")];
     const third = createContact({ name: "Ann Lee", email: "one@example.com" }).id;
@@ -215,7 +224,7 @@ describe("right before each merge", () => {
   it("knows whom a contact is linked to after a merge earlier in the batch", async () => {
     const add = (email?: string) => createContact({ name: "Ann Lee", email }).id;
     const [kept, merged, atKept, atMerged, stranger] = [add("kept@example.com"), add("merged@example.com"), add("kept@example.com"), add("merged@example.com"), add()];
-    const around = await inSlices(findAround({}));
+    const around = await inSlices(findAround());
     expect(new Set(await inSlices(around([atMerged])))).toEqual(new Set([merged, atMerged]));
     // What the merged one has goes to the kept one.
     mergeContacts({ primaryContactId: kept, secondaryContactIds: [merged] });
@@ -227,18 +236,78 @@ describe("right before each merge", () => {
     let merged = 0;
     for (let seed = 1; seed <= 40; seed++) {
       store(crowded(40, seed));
-      for (const foundWith of [{ tiers: [1], minConfidence: 1, oldest: 25 }, { tiers: [1] }] as const) {
-        const options = { ...foundWith, tiers: [...foundWith.tiers] };
-        const { candidates } = await searchDuplicates({ ...options, limit: 100 });
-        const groups = candidates.filter((group) => !needsOwnDecision(group));
-        if (groups.length < 2) continue;
-        const result = await runDedupeMerge({ groups, foundWith: options });
-        expect({ seed, foundWith, failed: result.groups.filter(({ ok }) => !ok) }).toEqual({ seed, foundWith, failed: [] });
-        merged += result.merged;
-      }
+      const { candidates } = await searchDuplicates({ tiers: [1], limit: 100 });
+      const groups = candidates.filter((group) => !needsOwnDecision(group));
+      if (groups.length < 2) continue;
+      const result = await runDedupeMerge({ groups, foundWith: { tiers: [1] } });
+      expect({ seed, failed: result.groups.filter(({ ok }) => !ok) }).toEqual({ seed, failed: [] });
+      merged += result.merged;
     }
     expect(merged).toBeGreaterThan(100);
   }, 60_000);
+
+  it("merges a group of the oldest when their search still finds it after the merges before", async () => {
+    const options = { tiers: [1 as const], minConfidence: 1, oldest: 25 };
+    const count = { merged: 0, left: 0 };
+    for (let seed = 1; seed <= 60; seed++) {
+      const people = crowded(40, seed);
+      store(people);
+      const { candidates: groups } = await searchDuplicates({ ...options, limit: 100 });
+      if (groups.length < 2) continue;
+      const expected: boolean[] = [];
+      for (const { primaryContactId, secondaryContactIds, members } of groups) {
+        const ids = members.map(({ contactId }) => contactId).sort().join();
+        const { candidates: now } = await searchDuplicates({ ...options, limit: 100 });
+        const isFound = now.some((group) => group.members.map(({ contactId }) => contactId).sort().join() === ids);
+        if (isFound) mergeContacts({ primaryContactId, secondaryContactIds });
+        expected.push(isFound);
+        count[isFound ? "merged" : "left"] += 1;
+      }
+      store(people);
+      const result = await runDedupeMerge({ groups, startedBy: "schedule", foundWith: options });
+      expect({ seed, merged: result.groups.map(({ ok }) => ok) }).toEqual({ seed, merged: expected });
+    }
+    expect(count.merged).toBeGreaterThan(50);
+    expect(count.left).toBeGreaterThan(5);
+  }, 60_000);
+
+  describe("a merge makes room among the oldest", () => {
+    /** Two pairs, and a third contact of the second one that is newer than all others. */
+    const annAndSam = (link: "address" | "handle") => {
+      const all = [["ann-1", 100], ["ann-2", 101], ["sam-1", 102], ["sam-2", 103], ["sam-3", 5000]] as const;
+      db.insert(contacts).values(all.map(([id, createdAt]) => ({ id, name: id.startsWith("ann") ? "Ann Lee" : "Sam Hill", createdAt }))).run();
+      for (const [contactId] of all) {
+        const who = contactId.slice(0, 3);
+        if (link === "address") createContactChannel({ contactId, channelType: "email", value: `${who}@example.com`, source: "test" });
+        else createIdentity({ contactId, platform: "x", platformUserId: contactId, platformHandle: who });
+      }
+      return ["ann", "sam"].map((who) => ({ primaryContactId: `${who}-1`, secondaryContactIds: [`${who}-2`] }));
+    };
+    const foundWith = { tiers: [1 as const], minConfidence: 1, oldest: 4 };
+
+    it.each(["address", "handle"] as const)("for one more contact of the next group, by %s", async (link) => {
+      const groups = annAndSam(link);
+      const result = await runDedupeMerge({ groups, startedBy: "schedule", foundWith });
+      expect(result).toMatchObject({ merged: 1, failed: 1, groups: [{ ok: true }, { ok: false, errorCode: "group_changed" }] });
+      expect(resolveSurvivingContactId("sam-2")).toBe("sam-2");
+    });
+
+    it.each(["address", "handle"] as const)("for somebody else, and the contact of the next group stays outside, by %s", async (link) => {
+      const groups = annAndSam(link);
+      db.insert(contacts).values({ id: "zoe", name: "Zoe Adler", createdAt: 4000 }).run();
+      expect(await runDedupeMerge({ groups, startedBy: "schedule", foundWith })).toMatchObject({ merged: 2, failed: 0 });
+      expect(resolveSurvivingContactId("sam-3")).toBe("sam-3");
+    });
+
+    it.each(["address", "handle"] as const)("of the schedule, and the next run merges the whole group, by %s", async (link) => {
+      annAndSam(link);
+      const others = Array.from({ length: 4996 }, (_, i) => ({ id: `other-${i}`, name: "Unknown", createdAt: 1000 }));
+      for (let at = 0; at < others.length; at += 1000) db.insert(contacts).values(others.slice(at, at + 1000)).run();
+      expect(await runScheduledDedupeMerge()).toMatchObject({ merged: 1, failed: 1, groups: [{ ok: true }, { ok: false, errorCode: "group_changed" }] });
+      expect(await runScheduledDedupeMerge()).toMatchObject({ merged: 2, failed: 0 });
+      expect(["sam-2", "sam-3"].map((id) => resolveSurvivingContactId(id))).toEqual(["sam-1", "sam-1"]);
+    }, 30_000);
+  });
 
   it("leaves a very large group alone without an error", async () => {
     const rows = Array.from({ length: 33_000 }, (_, i) => ({ id: `many-${i}`, name: "Ann Lee", createdAt: 1000 }));
@@ -372,6 +441,8 @@ describe("right before each merge", () => {
     it("somebody gets the address whom the search of the oldest doesn't compare", async () => {
       const groups = [pair("one@example.com"), pair("two@example.com")];
       db.update(contacts).set({ createdAt: 1000 }).run();
+      // The first merge makes room for this one only.
+      db.insert(contacts).values({ id: "zoe", name: "Zoe Adler", createdAt: 2000 }).run();
       const newer = createContact({ name: "Ann Lee" }).id;
       db.update(contacts).set({ createdAt: 9_000_000_000 }).where(eq(contacts.id, newer)).run();
       changeAfterLook(() => {
