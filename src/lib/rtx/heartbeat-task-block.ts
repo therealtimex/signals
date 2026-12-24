@@ -833,28 +833,73 @@ function* withoutSuspects(content: string): Generator<{ content: string; what: s
     const what = end === main + 1 ? `line ${main + 1}, which begins with \`${key}:\`,` : `lines ${main + 1} to ${end}, the entry \`${key}:\`,`;
     yield { content: without(main, end), what };
   }
+  // RealTimeX reads only this empty list, and its scheduler the one below.
+  const empty = lines.findIndex((line) => /^\uFEFF?tasks\s*:/.test(line));
+  const second = lines.findIndex((line, index) => index > empty && /^tasks\s*:/.test(line));
+  if (empty >= 0 && second > empty && lines.slice(empty + 1, second).every((line) => isBlankOrComment(lineText(line)))) {
+    yield { content: without(empty, empty + 1), what: `line ${empty + 1}, the empty \`tasks:\` list,` };
+  }
   const comments = lines.flatMap((line, index) => (HEADING_PATTERN.test(line) ? [index] : []));
   for (const index of comments.slice(0, 5)) {
     yield { content: without(index, index + 1), what: `line ${index + 1}, which begins with \`#\`,` };
   }
 }
 
+/**
+ * Whether the edit of a shortened file leaves everything else as the whole file has it. Without the
+ * line, a task or a setting below can come into view, or the scheduler can read a task differently.
+ */
+function isAsBefore(before: OriginalFile, { content, state }: { content: string; state?: string }, name: string): boolean {
+  const { reading } = readHeartbeat(content) ?? {};
+  if (!reading || findHarm(before, readNamed(content, reading), name)) return false;
+  if (state !== "switched_on" && reading.settings !== before.reading.settings) return false;
+  const known = new Set([...before.reading.tasks, ...(before.schedule ?? []).filter((one) => !one.isText)].map((one) => one.name));
+  const others = (tasks: HeartbeatReading["tasks"]) => tasks.filter((one) => one.name !== name);
+  const now = new Map(reading.tasks.map((one) => [one.name, one.source]));
+  return (
+    others(reading.tasks).every((one) => known.has(one.name)) &&
+    others(before.reading.tasks).every((one) => now.get(one.name) === one.source)
+  );
+}
+
+/** The file in which somebody has written `interval: disabled` into the task's entry, or null. */
+function pauseByHand(content: string, { reading }: OriginalFile, name: string): string | null {
+  const { mark, text } = splitMark(content);
+  const lines = splitKeepingEols(text);
+  const texts = lines.map(lineText);
+  const section = locateTaskSection(texts, findLongValues(texts, locateTaskSection(texts)));
+  const line = reading.tasks.find((one) => one.name === name)?.line;
+  const own = findOwnEntries(texts, section, reading, name).find((one) => one.start + 1 === line);
+  if (!own?.end) return null;
+  const at = texts.findIndex((one, index) => index > own.start && index < Number(own.end) && /^\s+(?:interval|cron)\s*:/.test(one));
+  if (at < 0) return null;
+  lines[at] = `${" ".repeat(indentOf(texts[at]))}interval: disabled${lines[at].slice(texts[at].length)}`;
+  return mark + lines.join("");
+}
+
+/** Above this many characters the advice is not looked for, because each try reads the whole file. */
+const LARGE_FILE = 200_000;
+
 /** Does the edit. When it is refused for the sake of another task, the message says what helps. */
-function withAdvice<T>(content: string, { name, interval }: HeartbeatShellTask, edit: (content: string) => T): T {
+function withAdvice<T extends { content: string; state?: string }>(content: string, { name, interval }: HeartbeatShellTask, edit: (content: string) => T): T {
   try {
     return edit(content);
   } catch (error) {
-    if (!(error instanceof HarmRefusal)) throw error;
+    if (!(error instanceof HarmRefusal) || content.length > LARGE_FILE) throw error;
+    const before = readKnown(content);
     for (const suspect of withoutSuspects(content)) {
       try {
-        edit(suspect.content);
+        if (!isAsBefore(before, edit(suspect.content), name)) continue;
       } catch {
         continue;
       }
       throw new HeartbeatRefusal(`${error.message} Take ${suspect.what} out of the file, then try again.`);
     }
-    const isPause = interval === "disabled" && readHeartbeat(content)?.reading?.tasks.some((one) => one.name === name);
-    if (!isPause) throw error;
+    const paused = interval === "disabled" ? pauseByHand(content, before, name) : null;
+    const after = paused === null ? null : readHeartbeat(paused);
+    if (paused === null || !isKnown(after) || after.mistakes.length > 0) throw error;
+    const isStopped = !readNamed(paused, after.reading)?.some((one) => isNamed(name)(one) && isDue(one.task));
+    if (!isStopped || !isAsBefore(before, { content: paused }, name)) throw error;
     throw new HeartbeatRefusal(
       `${error.message} To pause the scout all the same, write \`interval: disabled\` into its entry in the file, in place of its \`interval\` or \`cron\`.`,
     );
@@ -875,13 +920,16 @@ function* findEdits(
   if (findLasting(before, task.name)) throw refusalFor(before, task.name);
   const { mark, text } = splitMark(content);
   const others = otherLines(text, before.reading, task.name);
+  // An entry that is there already stays in its place, so that every place gives the same text.
+  const tried = new Set<string>();
   if (others.isUnclear) throw before.mistakes.length > 0 ? refusalFor(before, task.name) : unclearRefusal(task.name);
   for (const keepsComment of [false, true]) {
     // The scout goes last, because RealTimeX takes the first task for its default one.
     // Only when that would change another task it goes on top, where it can split none.
     for (const place of ["last", "close", "closer", "first"] as const) {
       const next = writeTask(text, task, place, before, keepsComment);
-      if (next === null) continue;
+      if (next === null || tried.has(next)) continue;
+      tried.add(next);
       const after = readHeartbeat(mark + next);
       if (!isKnown(after) || !isSafeEdit(before.reading, after.reading, task)) continue;
       // A `tasks:` line in a long text of the setting is not the list.
@@ -936,7 +984,8 @@ function readEditable(content: string, name: string): OriginalFile {
  * rejects, or one in which another task or a setting is changed.
  */
 export function upsertHeartbeatShellTask(content: string, task: HeartbeatShellTask): string {
-  return withAdvice(content, task, (one) => placeTask(one, readEditable(one, task.name), task));
+  const edit = (one: string) => ({ content: placeTask(one, readEditable(one, task.name), task) });
+  return withAdvice(content, task, edit).content;
 }
 
 /**

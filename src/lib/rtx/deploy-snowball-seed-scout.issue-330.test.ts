@@ -1503,13 +1503,13 @@ describe("a file that Signals can't read stays whole (#330)", () => {
     it.each([
       ["an empty list", "tasks: []\n"],
       ["an empty list with a comment", "tasks: [] # none\n"],
-    ])("below %s, loses none", async (_label, first) => {
+    ])("below %s, loses none and says what helps", async (_label, first) => {
       const text = `# H\n\n${first}\n## Mine\n\ntasks:\n${MINE}`;
       const says = 'would then no longer find the task "morning-brief".';
       await refused(text, says);
       const ws = await workspace(text);
       expect(await ws.deploy(true, false)).toMatchObject({
-        error: expect.stringContaining(says),
+        error: expect.stringContaining(`${says} Take line 3, the empty \`tasks:\` list, out of the file, then try again.`),
       });
       await ws.write(text.replace(first, ""));
       expect(await ws.deploy()).toMatchObject({ heartbeat: { state: "switched_on", alsoSwitchedOn: ["morning-brief"] } });
@@ -1528,6 +1528,30 @@ describe("a file that Signals can't read stays whole (#330)", () => {
         if (result.success) expect(result).toMatchObject({ heartbeat: { state: "unreadable" } });
       }
     });
+  });
+
+  it("advises to take a line out only when every other task then stays as the whole file has it", async () => {
+    // Without the line with # the pause works, but the scheduler then takes `t1 # n` for the name.
+    const text = `---\n\n## Tasks\n\ntasks: # mine\n  # deep\n- name: t1 # n\n  prompt: read # c\n  interval: 1d2h\n  timeout: 600\n  agentProvider: y\n\n# off\n\n- name: "${NAME}"\n  executor: shell\n  command: old.sh\n  cron: "0 8 * * *"\n  skills: [a, b]\n  agent: @claude\n- name: t3\n  prompt: "interval: 5m"\n  interval: 1h\n  thread-slug: s3\n  prompt-artifact-category: news\n  skills: mail, web\n\n---`;
+    const ws = await workspace(text);
+    const { error } = (await CHANGES.pause(ws)) as { error?: string };
+    expect(error).toContain("because RealTimeX's scheduler would then");
+    expect(error).not.toContain("Take line");
+    expect(await ws.read()).toBe(text);
+  });
+
+  it("looks for no advice in a very large file, because each try reads it whole", async () => {
+    const other = '- name: a\n  prompt: "One\n    two"\n  interval: 1h\n';
+    const own = `- name: ${NAME}\n  executor: shell\n  command: old.sh\n  interval: 1h\n  skills:\n    - mail\n`;
+    const text = `tasks:\n${own}${other}`;
+    const says = "Signals did not change HEARTBEAT.md, because RealTimeX's scheduler would then read the task \"a\" differently.";
+    for (const [notes, isAdvised] of [["", true], [`\n## Notes\n\n${"Some text.\n".repeat(20_000)}`, false]] as const) {
+      const ws = await workspace(text + notes);
+      const { error } = (await CHANGES.pause(ws)) as { error?: string };
+      if (isAdvised) expect(error).toContain(`${says} To pause the scout all the same`);
+      else expect(error?.endsWith(says)).toBe(true);
+      expect(await ws.read()).toBe(text + notes);
+    }
   });
 
   describe("when RealTimeX runs the scout above a line with #", () => {
