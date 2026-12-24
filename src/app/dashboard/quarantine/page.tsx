@@ -1,6 +1,6 @@
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { parsePaginationParams } from "@/lib/pagination";
-import { snowballCandidatePromotionBlocker } from "@/lib/workflows/snowball-candidate-bulk";
+import { previewSnowballCandidatePromotions } from "@/lib/workflows/snowball-candidate-bulk";
 import {
   readCandidateFilterParams,
   readCandidateStatusParam,
@@ -31,12 +31,13 @@ export default async function QuarantinePage({
     page = Math.ceil(result.total / pageSize);
     result = listSnowballCandidates({ ...filter, page, pageSize });
   }
-  const candidates: QuarantineCandidateItem[] = result.data.map((candidate) => {
+  const promotions = previewSnowballCandidatePromotions(result.data);
+  const candidates: QuarantineCandidateItem[] = result.data.map((candidate, index) => {
     const run = getWorkflowRun(candidate.workflowRunId);
     return {
       ...candidate,
       version: snowballCandidateVersion(candidate),
-      promotionBlocker: snowballCandidatePromotionBlocker(candidate),
+      promotion: promotions[index],
       runStatus: run?.status ?? null,
       agentThread: run
         ? resolveWorkflowRunAgentThread(run)

@@ -5,7 +5,11 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { BulkAction, BulkReport, BulkResult } from "./quarantine-bulk-api";
-import { countCandidates, PROMOTION_BLOCKER_LABELS } from "./quarantine-utils";
+import {
+  countCandidates,
+  describeAlsoPromoted,
+  PROMOTION_BLOCKER_LABELS,
+} from "./quarantine-utils";
 
 const NAMED_ROWS = 20;
 
@@ -30,7 +34,9 @@ function describeResult(result: BulkResult, action: BulkAction): string {
     case "not_found":
       return "not changed; the row no longer exists";
     case "promoted":
-      return "promoted";
+      return result.alsoPromoted?.length
+        ? `promoted, and with it ${describeAlsoPromoted(result.alsoPromoted)}`
+        : "promoted";
     case "promoted_together":
       return `promoted together with ${result.togetherWith}; same LinkedIn profile, one contact`;
     case "left_out":

@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { GET, PATCH } from "@/app/api/snowball-candidates/route";
+import QuarantinePage from "@/app/dashboard/quarantine/page";
+import { buildPromotePreview } from "@/app/dashboard/quarantine/quarantine-utils";
+import type { QuarantineCandidateItem } from "@/app/dashboard/quarantine/types";
 import { db } from "@/lib/db/client";
 import { contacts, snowballCandidates } from "@/lib/db/schema";
-import { getContactById } from "@/lib/db/queries/contacts";
+import { archiveContact, getContactById } from "@/lib/db/queries/contacts";
 import { createOrgIdentity } from "@/lib/db/queries/org-identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import {
+  previewSnowballCandidatePromotions,
   promoteSnowballCandidates,
   reviewSnowballCandidates,
   snowballCandidatePromotionBlocker,
@@ -66,6 +70,15 @@ function patch(body: unknown) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }));
+}
+
+/** The confirmation's text for these rows, ticked in this order on the real page. */
+async function confirmationFor(ids: string[]) {
+  const page = await QuarantinePage({ searchParams: Promise.resolve({}) });
+  const { candidates } = page.props as { candidates: QuarantineCandidateItem[] };
+  const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const { ready, ...rest } = buildPromotePreview(ids.map((id) => byId.get(id)!));
+  return { rows: ready.map(({ candidate: _candidate, ...text }) => JSON.stringify(text)), ...rest };
 }
 
 beforeEach(() => {
@@ -237,6 +250,129 @@ describe("Bulk promote", () => {
     expect(statusOf(incomplete)).toBe("identity_unverified");
     expect(getContactById(results[3].contactId!))
       .toMatchObject({ name: "Cat Doe", company: "First" });
+  });
+
+  describe("one profile under several address forms", () => {
+    const forms = {
+      www: "https://www.linkedin.com/in/lan-tran/",
+      vn: "https://vn.linkedin.com/in/lan-tran",
+      // LinkedIn ignores the case of the handle, and so does the row's key.
+      uk: "https://uk.linkedin.com/in/Lan-Tran",
+    };
+    const orders: Array<Array<keyof typeof forms>> = [
+      ["www", "vn"],
+      ["vn", "www"],
+      ["vn", "uk"],
+      ["uk", "vn"],
+      ["www", "vn", "uk"],
+      ["uk", "www", "vn"],
+      ["vn", "uk", "www"],
+    ];
+
+    describe.each(["the same run", "different runs"])("from %s", (runs) => {
+      it.each(orders.map((order) => [order.join(", "), order] as const))(
+        "makes one contact and says so for %s",
+        (_name, order) => {
+          const ids = order.map((form) => quarantine(form, {
+            name: `Lan ${form}`,
+            profileUrl: forms[form],
+            run: runs === "the same run" ? run : newRun(),
+          }));
+          const results = promoteSnowballCandidates(ids.map(target));
+          expect(results.map(({ outcome }) => outcome))
+            .toEqual(["promoted", ...order.slice(1).map(() => "promoted_together")]);
+          expect(results.slice(1).every(({ togetherWith }) => togetherWith === `Lan ${order[0]}`))
+            .toBe(true);
+          expect(new Set(results.map(({ contactId }) => contactId)).size).toBe(1);
+          expect(results[0].alsoPromoted).toEqual([]);
+          expect(ids.map(statusOf)).toEqual(ids.map(() => "promoted"));
+          expect(contactCount()).toBe(1);
+        },
+      );
+    });
+
+    it.each([[["www", "vn"]], [["vn", "www"]]] as const)(
+      "promises one contact in the confirmation, in the order %s",
+      async (order) => {
+        const ids = order.map((form) =>
+          quarantine(form, { name: "Lan Tran", profileUrl: forms[form] })
+        );
+        const { rows } = await confirmationFor(ids);
+        expect(rows[1]).not.toContain("another LinkedIn profile");
+        expect(rows[1]).toContain("They become one contact");
+        expect(rows.join()).not.toContain("This also promotes");
+      },
+    );
+
+    it.each([[["www", "vn"]], [["vn", "www"]]] as const)(
+      "reports a row that changed as what it became, in the order %s",
+      (order) => {
+        const rows = order.map((form) => ({
+          form,
+          id: quarantine(form, { name: `Lan ${form}`, profileUrl: forms[form] }),
+        }));
+        const selected = rows.map(({ id }) => target(id));
+        const changed = rows[0];
+        quarantine(changed.form, { name: "Changed", profileUrl: forms[changed.form] });
+
+        const results = promoteSnowballCandidates(selected);
+        // Promotion closes an open row with the usual address, and leaves another address open.
+        expect(results.map(({ outcome }) => outcome))
+          .toEqual([changed.form === "www" ? "promoted_together" : "changed", "promoted"]);
+        expect(results.map(({ status }) => status)).toEqual(rows.map(({ id }) => statusOf(id)));
+        expect(contactCount()).toBe(1);
+      },
+    );
+  });
+
+  it("knows the contact that already has the profile, and whether it is archived", async () => {
+    const first = quarantine("lan-tran", { name: "Lan Tran" });
+    const contactId = promoteSnowballCandidate(first, { confirmed: true }).promotedContactId!;
+    const again = quarantine("lan-tran", {
+      name: "Tran Lan",
+      profileUrl: "https://vn.linkedin.com/in/lan-tran",
+      run: newRun(),
+    });
+    const fresh = quarantine("ann");
+    const { rows } = await confirmationFor([again, fresh]);
+    expect(rows[0]).toContain("already on the contact Lan Tran.");
+    expect(rows[1]).not.toContain("already on the contact");
+
+    const preview = () => previewSnowballCandidatePromotions(
+      [again, fresh].map((id) => getSnowballCandidate(id)!),
+    );
+    expect(preview()).toMatchObject([
+      { blocker: null, contact: { id: contactId, name: "Lan Tran", archived: false } },
+      { blocker: null, contact: null },
+    ]);
+    archiveContact(contactId, "test");
+    expect(preview()[0]).toMatchObject({ contact: { id: contactId, archived: true } });
+
+    expect(promoteSnowballCandidates([target(again)])).toMatchObject([{ outcome: "promoted", contactId }]);
+    expect(contactCount()).toBe(1);
+  });
+
+  it("names the open rows that were not selected and are closed too, before and after", async () => {
+    const [ticked, open, alsoTicked, gone] = ["Ticked", "Open", "Also Ticked", "Gone"].map((name) =>
+      quarantine("cat", { name, run: newRun() })
+    );
+    updateSnowballCandidateReviewStatus(gone, "dismissed");
+    // Promotion doesn't close a row with another address, so it isn't announced.
+    const country = quarantine("cat", { name: "Country", profileUrl: "https://vn.linkedin.com/in/cat" });
+    quarantine("someone-else");
+
+    const { rows } = await confirmationFor([ticked, alsoTicked]);
+    expect(rows[0]).toContain(
+      "This also promotes 1 other open candidate with the same LinkedIn profile: Open.",
+    );
+    expect(rows[1]).not.toContain("This also promotes");
+
+    expect(promoteSnowballCandidates([ticked, alsoTicked].map(target))).toMatchObject([
+      { outcome: "promoted", alsoPromoted: [{ id: open, name: "Open" }] },
+      { outcome: "promoted_together", togetherWith: "Ticked" },
+    ]);
+    expect([open, gone, country].map(statusOf))
+      .toEqual(["promoted", "dismissed", "identity_unverified"]);
   });
 
   it("makes two contacts for one name on two profiles", () => {

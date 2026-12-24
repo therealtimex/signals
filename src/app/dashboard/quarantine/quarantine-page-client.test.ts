@@ -46,7 +46,7 @@ const candidate: QuarantineCandidateItem = {
   createdAt: 100,
   updatedAt: 200,
   version: "identity_unverified:200:2",
-  promotionBlocker: null,
+  promotion: { blocker: null, profileKey: "linkedin.com/in/jane-doe", contact: null, closes: [] },
   runStatus: "completed",
   agentThread: { state: "none", threadPath: null },
 };
@@ -125,6 +125,18 @@ describe("selecting candidates", () => {
     proposedNameKey: `person ${id}`,
     profileUrl: `https://www.linkedin.com/in/${id}/`,
     profileKey: `linkedin.com/in/${id}`,
+    promotion: { blocker: null, profileKey: `linkedin.com/in/${id}`, contact: null, closes: [] },
+    ...overrides,
+  });
+
+  const ready = (slug: string, overrides: {
+    contact?: { id: string; name: string; archived: boolean };
+    closes?: Array<{ id: string; name: string }>;
+  } = {}) => ({
+    blocker: null,
+    profileKey: `linkedin.com/in/${slug}`,
+    contact: null,
+    closes: [],
     ...overrides,
   });
 
@@ -239,8 +251,8 @@ describe("selecting candidates", () => {
       .map(({ id }) => ({ id, name: `Person ${id}`, status: "promoted", outcome: "promoted", contactId: `c-${id}` })) });
     await render({ candidates: [
       row("a"),
-      row("b", { profileKey: "linkedin.com/in/a", profileUrl: "https://www.linkedin.com/in/a/" }),
-      row("c", { promotionBlocker: "profile_address", proposedCompany: null }),
+      row("b", { profileUrl: "https://www.linkedin.com/in/a/", promotion: ready("a") }),
+      row("c", { promotion: { blocker: "profile_address" }, proposedCompany: null }),
     ] });
     await click("checkbox", "Select Person a, Acme");
     await click("checkbox", "Select Person b, Acme");
@@ -266,6 +278,96 @@ describe("selecting candidates", () => {
     expect(report.textContent).toContain("2 candidates promoted, 1 left as it was");
     expect(report.textContent).toContain("Person c: left out; its address is not a LinkedIn profile");
     expect(report.querySelector("a")?.getAttribute("href")).toBe("/dashboard/contacts/c-a");
+  });
+
+  /** Ticks every row, opens the confirmation, and returns its description and the text per row. */
+  async function confirmation(candidates: QuarantineCandidateItem[]) {
+    await render({ candidates });
+    for (const { id } of candidates) {
+      await act(async () => document
+        .querySelector<HTMLElement>(`[data-testid="quarantine-candidate-${id}"] [role="checkbox"]`)!
+        .click());
+    }
+    await click("button", `Promote ${candidates.length}`);
+    const dialog = byName("alertdialog", /^Promote/);
+    return {
+      summary: document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent,
+      rows: [...dialog.querySelectorAll('[aria-label="Candidates to promote"] > li')]
+        .map((item) => item.textContent ?? ""),
+    };
+  }
+
+  it.each(["country address first", "country address last"])(
+    "promises one contact for two address forms of a profile, %s",
+    async (order) => {
+      const twins = [
+        row("vn", {
+          proposedNameKey: "lan tran",
+          profileUrl: "https://vn.linkedin.com/in/lan-tran",
+          profileKey: "vn.linkedin.com/in/lan-tran",
+          promotion: ready("lan-tran", { closes: [{ id: "www", name: "Person www" }] }),
+        }),
+        row("www", { proposedNameKey: "lan tran", promotion: ready("lan-tran") }),
+      ];
+      const { rows } = await confirmation(
+        order === "country address first" ? twins : [...twins].reverse(),
+      );
+      expect(rows[1]).toContain("Same LinkedIn profile as");
+      expect(rows[1]).toContain("They become one contact");
+      expect(rows.join()).not.toContain("another LinkedIn profile");
+      // The other row is ticked too, so it is no extra row.
+      expect(rows.join()).not.toContain("This also promotes");
+    },
+  );
+
+  it("names the contact a profile is already on, and does not promise a new one", async () => {
+    const known = row("a", {
+      promotion: ready("a", { contact: { id: "c1", name: "Lan Tran", archived: false } }),
+    });
+    const archived = row("b", {
+      proposedNameKey: known.proposedNameKey,
+      promotion: ready("b", { contact: { id: "c2", name: "Old Lan", archived: true } }),
+    });
+    const only = await confirmation([known, archived]);
+    expect(only.summary).toContain("Nobody is added to Contacts");
+    expect(only.rows[0]).toContain("already on the contact Lan Tran. No new contact is added.");
+    expect(only.rows[1]).toContain("already on the contact Old Lan, which is archived.");
+    expect(only.rows[1]).toContain(
+      "Same name as a row above, but another LinkedIn profile. Check whether these profiles belong to the same person.",
+    );
+  });
+
+  it("says that only people who are not in Contacts yet are added", async () => {
+    const { summary, rows } = await confirmation([
+      row("a", { promotion: ready("a", { contact: { id: "c1", name: "Lan Tran", archived: false } }) }),
+      row("b", { promotion: ready("a", { contact: { id: "c1", name: "Lan Tran", archived: false } }) }),
+      row("c"),
+    ]);
+    expect(summary).toContain("Each person who is not in Contacts yet is added");
+    expect(rows[1]).toContain("Same LinkedIn profile as Person a above, so it goes to the same contact.");
+    expect(rows[2]).not.toContain("already on the contact");
+  });
+
+  it("names the rows that were not ticked but are closed too, before and after", async () => {
+    const others = Array.from({ length: 6 }, (_, index) => ({ id: `o${index}`, name: `Other ${index}` }));
+    respond = () => ({ results: [{
+      id: "a",
+      name: "Person a",
+      status: "promoted",
+      outcome: "promoted",
+      contactId: "c-a",
+      alsoPromoted: others.slice(0, 1),
+    }] });
+    const { rows } = await confirmation([row("a", { promotion: ready("a", { closes: others }) })]);
+    expect(rows[0]).toContain(
+      "This also promotes 6 other open candidates with the same LinkedIn profile: Other 0, Other 1, Other 2, Other 3, Other 4 and 1 more.",
+    );
+    await act(async () => byName("alertdialog", /^Promote/)
+      .querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    await click("button", "Promote 1 candidate");
+    expect(region("Result of the last bulk action").textContent).toContain(
+      "Person a: promoted, and with it 1 other open candidate with the same LinkedIn profile: Other 0",
+    );
   });
 
   it("keeps the selection across pages and drops it with the filter", async () => {

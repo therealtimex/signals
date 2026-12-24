@@ -69,33 +69,66 @@ export function countCandidates(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "candidate" : "candidates"}`;
 }
 
+const NAMED_OTHERS = 5;
+
+/** The open rows a promotion closes although they were not selected. */
+export function describeAlsoPromoted(rows: Array<{ name: string }>): string {
+  const names = rows.slice(0, NAMED_OTHERS).map(({ name }) => name).join(", ");
+  const more = rows.length > NAMED_OTHERS ? ` and ${rows.length - NAMED_OTHERS} more` : "";
+  return `${rows.length} other open ${rows.length === 1 ? "candidate" : "candidates"} with the same LinkedIn profile: ${names}${more}`;
+}
+
 export type PromotePreview = {
-  ready: Array<{ candidate: QuarantineCandidateItem; note?: string }>;
+  ready: Array<{ candidate: QuarantineCandidateItem; notes: string[] }>;
   leftOut: Array<{ candidate: QuarantineCandidateItem; blocker: SnowballCandidatePromotionBlocker }>;
+  /** What the promotion does to Contacts as a whole. */
+  summary: string;
 };
 
 /** What a bulk promotion will do, in the order it runs. */
 export function buildPromotePreview(candidates: QuarantineCandidateItem[]): PromotePreview {
-  const preview: PromotePreview = { ready: [], leftOut: [] };
+  const ready: PromotePreview["ready"] = [];
+  const leftOut: PromotePreview["leftOut"] = [];
+  const selected = new Set(candidates.map(({ id }) => id));
+  const firstByProfile = new Map<string, { name: string; hasContact: boolean }>();
+  const names = new Set<string>();
   for (const candidate of candidates) {
-    if (candidate.promotionBlocker) {
-      preview.leftOut.push({ candidate, blocker: candidate.promotionBlocker });
+    const { promotion } = candidate;
+    if (promotion.blocker !== null) {
+      leftOut.push({ candidate, blocker: promotion.blocker });
       continue;
     }
-    const sameProfile = preview.ready.find((row) =>
-      row.candidate.profileKey === candidate.profileKey
-    );
-    const sameName = preview.ready.some((row) =>
-      row.candidate.proposedNameKey === candidate.proposedNameKey
-    );
-    const note = sameProfile
-      ? `Same LinkedIn profile as ${sameProfile.candidate.proposedName} above. They become one contact; a new contact takes its details from that row.`
-      : sameName
-        ? "Same name as a row above, but another LinkedIn profile. This makes a separate contact."
-        : undefined;
-    preview.ready.push({ candidate, note });
+    const { profileKey, contact } = promotion;
+    const notes: string[] = [];
+    const first = firstByProfile.get(profileKey);
+    if (first) {
+      notes.push(first.hasContact
+        ? `Same LinkedIn profile as ${first.name} above, so it goes to the same contact.`
+        : `Same LinkedIn profile as ${first.name} above. They become one contact; a new contact takes its details from that row.`);
+    } else {
+      firstByProfile.set(profileKey, {
+        name: candidate.proposedName,
+        hasContact: contact !== null,
+      });
+      if (contact) {
+        notes.push(`This LinkedIn profile is already on the contact ${contact.name || "without a name"}${contact.archived ? ", which is archived" : ""}. No new contact is added.`);
+      }
+      if (names.has(candidate.proposedNameKey)) {
+        notes.push("Same name as a row above, but another LinkedIn profile. Check whether these profiles belong to the same person.");
+      }
+      const others = promotion.closes.filter(({ id }) => !selected.has(id));
+      if (others.length > 0) notes.push(`This also promotes ${describeAlsoPromoted(others)}.`);
+    }
+    names.add(candidate.proposedNameKey);
+    ready.push({ candidate, notes });
   }
-  return preview;
+  const profiles = [...firstByProfile.values()];
+  const summary = !profiles.some(({ hasContact }) => hasContact)
+    ? "Each person is added to Contacts, with their company."
+    : profiles.every(({ hasContact }) => hasContact)
+      ? "Nobody is added to Contacts, because these LinkedIn profiles are already on contacts."
+      : "Each person who is not in Contacts yet is added, with their company.";
+  return { ready, leftOut, summary };
 }
 
 type QuarantineFilterState = {

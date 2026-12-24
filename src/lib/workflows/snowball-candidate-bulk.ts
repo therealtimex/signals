@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { resolvePlatformClaim } from "@/lib/db/identity-claims";
-import { snowballCandidates } from "@/lib/db/schema";
+import { resolvePlatformClaim, type ContactPlatformClaimant } from "@/lib/db/identity-claims";
+import { contacts, snowballCandidates } from "@/lib/db/schema";
 import type { SnowballCandidate } from "@/lib/db/types";
 import { canonicalLinkedInProfile } from "@/lib/workflows/snowball-identity-evidence";
 import {
@@ -9,6 +9,8 @@ import {
   SnowballCandidatePromoteError,
 } from "@/lib/workflows/snowball-candidate-promote";
 import {
+  listOpenSnowballCandidatesByProfile,
+  normalizeSnowballCandidateProfile,
   SnowballCandidateTransitionError,
   snowballCandidateVersion,
   type SnowballCandidateStatus,
@@ -24,6 +26,20 @@ export type SnowballCandidatePromotionBlocker =
   | "name_missing"
   | "profile_address"
   | "company_profile";
+
+type NamedCandidate = { id: string; name: string };
+
+/** What promoting an open row would do. `profileKey` is the same for every address of a profile. */
+export type SnowballCandidatePromotionPreview =
+  | { blocker: SnowballCandidatePromotionBlocker }
+  | {
+      blocker: null;
+      profileKey: string;
+      /** The contact that already has this profile. Promotion adds none then. */
+      contact: { id: string; name: string; archived: boolean } | null;
+      /** The other open rows that promotion closes with this one. */
+      closes: NamedCandidate[];
+    };
 
 export type SnowballCandidateReviewOutcome =
   | "dismissed"
@@ -54,6 +70,8 @@ export type SnowballCandidatePromoteResult = {
     | "changed"
     | "not_found";
   contactId?: string | null;
+  /** For promoted: open rows of the same profile that were not in the request and are closed too. */
+  alsoPromoted?: NamedCandidate[];
   /** For promoted_together: the name on the row that made the contact. */
   togetherWith?: string;
   blocker?: SnowballCandidatePromotionBlocker;
@@ -111,22 +129,82 @@ export function reviewSnowballCandidates(
   }, { behavior: "immediate" });
 }
 
+/** The profile a promotion of this row goes to: `vn.linkedin.com/in/x` and `www.` are the same. */
+function promotionProfile(candidate: Pick<SnowballCandidate, "profileUrl">) {
+  const identity = canonicalLinkedInProfile(candidate.profileUrl.trim());
+  const profile = identity && normalizeSnowballCandidateProfile(identity.platformUrl);
+  return profile ? { ...profile, platformUserId: identity.platformUserId } : null;
+}
+
+type PromotionCheck =
+  | { blocker: SnowballCandidatePromotionBlocker }
+  | { blocker: null; profileKey: string; claimant: ContactPlatformClaimant | null };
+
+function checkPromotion(
+  candidate: Pick<SnowballCandidate, "status" | "proposedName" | "profileUrl">,
+): PromotionCheck {
+  if (candidate.status === "dismissed") return { blocker: "dismissed" };
+  if (!candidate.proposedName.trim()) return { blocker: "name_missing" };
+  const profile = promotionProfile(candidate);
+  if (!profile) return { blocker: "profile_address" };
+  const claim = resolvePlatformClaim("linkedin", profile.platformUserId);
+  if (!claim.claimed) return { blocker: null, profileKey: profile.profileKey, claimant: null };
+  if (claim.claimant.kind === "org") return { blocker: "company_profile" };
+  return { blocker: null, profileKey: profile.profileKey, claimant: claim.claimant };
+}
+
 /** What `promoteSnowballCandidate` would refuse about this row as it is, or null. */
 export function snowballCandidatePromotionBlocker(
   candidate: Pick<SnowballCandidate, "status" | "proposedName" | "profileUrl">,
 ): SnowballCandidatePromotionBlocker | null {
-  if (candidate.status === "dismissed") return "dismissed";
-  if (!candidate.proposedName.trim()) return "name_missing";
-  const identity = canonicalLinkedInProfile(candidate.profileUrl.trim());
-  if (!identity) return "profile_address";
-  const claim = resolvePlatformClaim("linkedin", identity.platformUserId);
-  return claim.claimed && claim.claimant.kind === "org" ? "company_profile" : null;
+  return checkPromotion(candidate).blocker;
+}
+
+/** What promoting each row on its own would do, for the confirmation. In the order given. */
+export function previewSnowballCandidatePromotions(
+  candidates: Array<Pick<SnowballCandidate, "id" | "status" | "proposedName" | "profileUrl">>,
+): SnowballCandidatePromotionPreview[] {
+  const checks = candidates.map(checkPromotion);
+  const ready = checks.flatMap((check) => check.blocker === null ? [check] : []);
+  const open = listOpenSnowballCandidatesByProfile(ready.map(({ profileKey }) => profileKey));
+  const nameById = new Map(
+    db.select({ id: contacts.id, name: contacts.name }).from(contacts)
+      .where(inArray(
+        contacts.id,
+        ready.flatMap(({ claimant }) => claimant ? [claimant.contactId] : []),
+      ))
+      .all()
+      .map(({ id, name }) => [id, name]),
+  );
+  return checks.map((check, index) => {
+    if (check.blocker !== null) return check;
+    const { profileKey, claimant } = check;
+    return {
+      blocker: null,
+      profileKey,
+      contact: claimant && {
+        id: claimant.contactId,
+        name: nameById.get(claimant.contactId) ?? "",
+        archived: claimant.archived,
+      },
+      closes: open.flatMap((row) =>
+        row.profileKey === profileKey && row.id !== candidates[index].id
+          ? [{ id: row.id, name: row.name }]
+          : []
+      ),
+    };
+  });
 }
 
 function promoteOne(
   target: SnowballCandidateTarget,
   row: SnowballCandidate | undefined,
-  now: number | undefined,
+  options: {
+    now: number | undefined;
+    selected: ReadonlyMap<string, unknown>;
+    /** The address an earlier row of the same profile was promoted with. */
+    profileUrl?: string;
+  },
 ): SnowballCandidatePromoteResult {
   if (!row) return { id: target.id, name: null, status: null, outcome: "not_found" };
   const kept = { id: row.id, name: row.proposedName, status: row.status };
@@ -134,16 +212,25 @@ function promoteOne(
     return { ...kept, outcome: "already_promoted", contactId: row.promotedContactId };
   }
   if (changedSince(target, row)) return { ...kept, outcome: "changed" };
-  const blocker = snowballCandidatePromotionBlocker(row);
-  if (blocker) return { ...kept, outcome: "left_out", blocker };
+  const check = checkPromotion(row);
+  if (check.blocker !== null) return { ...kept, outcome: "left_out", blocker: check.blocker };
   try {
-    const promoted = promoteSnowballCandidate(row.id, { confirmed: true, now });
-    return {
-      ...kept,
-      status: promoted.status,
-      outcome: "promoted",
-      contactId: promoted.promotedContactId,
-    };
+    return db.transaction((): SnowballCandidatePromoteResult => {
+      const alsoPromoted = listOpenSnowballCandidatesByProfile([check.profileKey])
+        .flatMap(({ id, name }) => options.selected.has(id) ? [] : [{ id, name }]);
+      const promoted = promoteSnowballCandidate(row.id, {
+        confirmed: true,
+        now: options.now,
+        profileUrl: options.profileUrl,
+      });
+      return {
+        ...kept,
+        status: promoted.status,
+        outcome: "promoted",
+        contactId: promoted.promotedContactId,
+        alsoPromoted,
+      };
+    }, { behavior: "immediate" });
   } catch (error) {
     const expected = error instanceof SnowballCandidatePromoteError ||
       error instanceof SnowballCandidateTransitionError;
@@ -158,8 +245,10 @@ function promoteOne(
 
 /**
  * Promotes rows a person confirmed one by one. Each goes through `promoteSnowballCandidate` on its
- * own, so one row that fails neither stops nor undoes another. Promoting a row also closes the other
- * open rows of that LinkedIn profile; the ones in this selection are reported as added together.
+ * own, so one row that fails neither stops nor undoes another. Rows of one LinkedIn profile are
+ * reported together with the first of them that is promoted. That promotion closes the open rows
+ * with the usual address; a row with another address of the profile, such as `vn.linkedin.com`,
+ * stays open and is promoted after it, to the same identity.
  */
 export function promoteSnowballCandidates(
   targets: SnowballCandidateTarget[],
@@ -167,33 +256,42 @@ export function promoteSnowballCandidates(
 ): SnowballCandidatePromoteResult[] {
   const unique = uniqueTargets(targets);
   const before = loadCandidates(unique);
-  const nameByProfile = new Map<string, string>();
+  const options = { now, selected: before };
+  const firstByProfile = new Map<string, { name: string; profileUrl: string }>();
   const results = unique.map((target) => {
     const row = before.get(target.id);
-    // A row of the same profile already closed this one: the pass below reports it.
-    if (row && row.status !== "promoted" && nameByProfile.has(row.profileKey)) return null;
-    const result = promoteOne(target, row, now);
-    if (row && result.outcome === "promoted") nameByProfile.set(row.profileKey, row.proposedName);
+    const profile = row && row.status !== "promoted" ? promotionProfile(row) : null;
+    // The pass below settles the other rows of a profile that is promoted already.
+    if (profile && firstByProfile.has(profile.profileKey)) return null;
+    const result = promoteOne(target, row, options);
+    if (row && profile && result.outcome === "promoted") {
+      firstByProfile.set(profile.profileKey, {
+        name: row.proposedName,
+        profileUrl: profile.profileUrl,
+      });
+    }
     return result;
   });
   const after = loadCandidates(unique);
   return unique.map((target, index): SnowballCandidatePromoteResult => {
     const result = results[index];
+    if (result?.outcome === "promoted" || result?.outcome === "already_promoted") return result;
     const row = after.get(target.id);
-    if (result?.outcome === "promoted" || before.get(target.id)?.status === "promoted" || !row) {
+    const first = row && firstByProfile.get(promotionProfile(row)?.profileKey ?? "");
+    if (!row || !first) {
       return result ?? { id: target.id, name: null, status: null, outcome: "not_found" };
     }
-    const togetherWith = nameByProfile.get(row.profileKey);
-    if (row.status === "promoted" && togetherWith !== undefined) {
-      return {
-        id: row.id,
-        name: row.proposedName,
-        status: row.status,
-        outcome: "promoted_together",
-        contactId: row.promotedContactId,
-        togetherWith,
-      };
-    }
-    return result ?? promoteOne(target, row, now);
+    const own = row.status === "promoted"
+      ? null
+      : result ?? promoteOne(target, row, { ...options, profileUrl: first.profileUrl });
+    if (own && own.outcome !== "promoted") return own;
+    return {
+      id: row.id,
+      name: row.proposedName,
+      status: "promoted",
+      outcome: "promoted_together",
+      contactId: own ? own.contactId : row.promotedContactId,
+      togetherWith: first.name,
+    };
   });
 }

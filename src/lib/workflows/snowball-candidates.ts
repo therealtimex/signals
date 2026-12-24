@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
@@ -421,6 +421,24 @@ export function markSnowballCandidatePromoted(
   return getSnowballCandidate(id);
 }
 
+/** The open rows that a promotion to one of these profiles closes. */
+export function listOpenSnowballCandidatesByProfile(
+  profileKeys: string[],
+): Array<{ id: string; name: string; profileKey: string }> {
+  return db.select({
+    id: snowballCandidates.id,
+    name: snowballCandidates.proposedName,
+    profileKey: snowballCandidates.profileKey,
+  }).from(snowballCandidates)
+    .where(and(
+      eq(snowballCandidates.platform, "linkedin"),
+      inArray(snowballCandidates.profileKey, profileKeys),
+      eq(snowballCandidates.status, "identity_unverified"),
+    ))
+    .orderBy(...NEWEST_FIRST)
+    .all();
+}
+
 export function markUnverifiedSnowballCandidatesPromotedByProfile(input: {
   profileUrl: string;
   contactId: string;
@@ -430,11 +448,7 @@ export function markUnverifiedSnowballCandidatesPromotedByProfile(input: {
 }): string[] {
   const profile = normalizeSnowballCandidateProfile(input.profileUrl);
   if (!profile) return [];
-  const matches = db.select().from(snowballCandidates).where(and(
-    eq(snowballCandidates.platform, "linkedin"),
-    eq(snowballCandidates.profileKey, profile.profileKey),
-    eq(snowballCandidates.status, "identity_unverified"),
-  )).all();
+  const matches = listOpenSnowballCandidatesByProfile([profile.profileKey]);
   if (matches.length === 0) return [];
   const now = input.now ?? Math.floor(Date.now() / 1_000);
   for (const candidate of matches) {

@@ -85,7 +85,7 @@ export function ReviewConfirmDialog({
   );
 }
 
-function PromoteRow({ candidate, note }: PromotePreview["ready"][number]) {
+function PromoteRow({ candidate, notes }: PromotePreview["ready"][number]) {
   return (
     <li className="space-y-0.5 p-3 text-sm">
       <p className="font-medium">{candidate.proposedName}</p>
@@ -98,7 +98,7 @@ function PromoteRow({ candidate, note }: PromotePreview["ready"][number]) {
       >
         {candidate.profileUrl}
       </a>
-      {note ? <p className="text-xs text-warning">{note}</p> : null}
+      {notes.map((note) => <p key={note} className="text-xs text-warning">{note}</p>)}
     </li>
   );
 }
@@ -119,8 +119,7 @@ export function PromoteConfirmDialog({
       <AlertDialogHeader>
         <AlertDialogTitle>Promote {countCandidates(count)}?</AlertDialogTitle>
         <AlertDialogDescription>
-          Each person is added to Contacts, with their company. This can&apos;t be undone from
-          Quarantine.
+          {preview.summary} This can&apos;t be undone from Quarantine.
         </AlertDialogDescription>
       </AlertDialogHeader>
       {count > 0 ? (
