@@ -102,6 +102,7 @@ X's inline and modal composers serialize **only the focused active block** if pa
    - **X, `original` or `quote`:** then call `check_published_post` once with the job's `contentItemId` and the `platformPostId`, and report its findings in the thread. The publish result stands whatever the check says: never call `complete_publish` again, publish again, edit or delete because of it.
      - `not_right`: quote the `detail` and the permalink, and let the user decide.
      - `not_checked`: give the reason from `detail`, for example that X isn't connected, and say that this part wasn't checked. Don't call the tool again by yourself.
+     - `notSaved: true`: the result is only in this answer, so give all of it and say that Signals couldn't save it.
 5. Always run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets release --lease <leaseId>` after the completion callback, including failures.
 6. **LinkedIn:** Use `scripts/linkedin-publish.cjs`. For multi-member setups, use dedicated accounts per lease. Verify published URL after completion.
 

@@ -27,6 +27,7 @@ import { extractTweetMetrics } from "@/lib/platforms/x/mappers";
 import {
   comparePost,
   type CheckFinding,
+  type PostComparison,
   type PostLink,
   type SentPost,
 } from "@/lib/platforms/x/post-compare";
@@ -65,6 +66,8 @@ export interface PostCheck {
   notReportedByX: PostNumber[];
   /** What this check leaves out, when that isn't obvious. */
   note?: string;
+  /** Set when the result couldn't be stored: it is only in this answer, and so are its numbers. */
+  notSaved?: true;
 }
 
 export interface CheckablePost {
@@ -236,7 +239,7 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
     ...(sent?.isThread ? { note: "Only the first post of the thread was checked." } : {}),
   };
   const unread = (live: CheckFinding, askedAs: string | null) => {
-    const rest = notChecked("X didn't return the post.");
+    const rest = notChecked("The post wasn't read.");
     const why = askedAs ? rest : notChecked("Signals didn't ask X.");
     return {
       tweet: null,
@@ -265,13 +268,17 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
 
   const askedAs = account.displayName;
   let answer: Awaited<ReturnType<typeof getTweetById>>;
+  let compared: PostComparison | null = null;
   try {
     answer = await withinLimit(account.id, getTweetById(account.id, platformPostId));
+    if (answer?.data?.id === platformPostId && typeof answer.data.text === "string") {
+      compared = comparePost(answer.data, answer.includes?.media ?? [], sent);
+    }
   } catch (error) {
     return unread(notChecked(explainFailure(error)), askedAs);
   }
   const tweet = answer?.data;
-  if (tweet?.id !== platformPostId || typeof tweet.text !== "string") {
+  if (!tweet || !compared) {
     const refusal = refusedToShow(answer?.errors ?? []);
     if (!refusal) return unread(notChecked("X answered without the post and without saying why."), askedAs);
     return unread(
@@ -293,7 +300,7 @@ async function readPost(checkable: CheckablePost, waitedTooLong = false): Promis
       askedAs,
       read: true,
       live: { state: "right", detail: `X shows the post to ${askedAs}.` },
-      ...comparePost(tweet, answer.includes?.media ?? [], sent),
+      ...compared,
       numbers,
       notReportedByX: (Object.keys(numbers) as PostNumber[]).filter((name) => numbers[name] === null),
     },
@@ -375,6 +382,22 @@ function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null
   });
 }
 
+/**
+ * The result, stored if that works. An error here would make the command-line client send the
+ * request again, and with it another read of the post, so the caller gets the result all the same.
+ */
+function keepCheck(contentPostId: string, { check, tweet }: ReadResult, source: string): PostCheck {
+  try {
+    saveCheck(contentPostId, check, tweet, source);
+    return check;
+  } catch (error) {
+    if (error instanceof PostCheckError) throw error;
+    console.error("Post check not saved:", error);
+    const note = "Signals couldn't save this result, so the content page doesn't show it.";
+    return { ...check, note: check.note ? `${check.note} ${note}` : note, notSaved: true };
+  }
+}
+
 /** Routes are bundled apart from each other, so running checks are shared through the process. */
 const shared = globalThis as typeof globalThis & {
   __signalsPostChecks?: Map<string, Promise<PostCheck>>;
@@ -424,10 +447,7 @@ export async function checkPublishedPost(
   const started = running.get(checkable.post.id);
   if (started) return started;
   const check = readInTurn(checkable)
-    .then((result) => {
-      saveCheck(checkable.post.id, result.check, result.tweet, source);
-      return result.check;
-    })
+    .then((result) => keepCheck(checkable.post.id, result, source))
     .finally(() => running.delete(checkable.post.id));
   running.set(checkable.post.id, check);
   return check;

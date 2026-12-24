@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as invoke } from "@/app/api/agent-tools/invoke/route";
 import { POST } from "@/app/api/content/[id]/check/route";
+import { unsavedMessage } from "@/app/dashboard/content/[id]/check-outcome";
 import ContentDetailPage from "@/app/dashboard/content/[id]/page";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { handleCompletePublish } from "@/lib/agent-tools/publish-handlers";
@@ -237,6 +239,50 @@ describe("checkPublishedPost", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(attempts()).toHaveLength(1);
     expect(snapshots()).toHaveLength(1);
+  });
+
+  it("gives the result once when it can't be saved, so that a client doesn't ask X again", async () => {
+    connect();
+    const { item } = await publish({ payload: { threadTexts: ["Second"] } });
+    const fetchMock = x({ data: tweet() });
+    db.$client.exec("CREATE TRIGGER locked BEFORE INSERT ON content_activities BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await invoke(new NextRequest("http://localhost/api/agent-tools/invoke", {
+        method: "POST", headers: { host: "localhost:3999" },
+        body: JSON.stringify({ tool: "check_published_post", input: { contentItemId: item.id } }),
+      }));
+      expect(response.status).toBe(200);
+      const { result } = (await response.json()) as { result: PostCheck };
+      expect(result).toMatchObject({
+        read: true, text: { state: "right" }, numbers: { likes: 7 }, notSaved: true,
+        note:
+          "Only the first post of the thread was checked. " +
+          "Signals couldn't save this result, so the content page doesn't show it.",
+      });
+      expect(unsavedMessage(result)).toBe(
+        "Signals couldn't save this check, so it isn't shown below. Its result: Nothing wrong found"
+      );
+    } finally {
+      db.$client.exec("DROP TRIGGER locked");
+      log.mockRestore();
+    }
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect([attempts(), snapshots()]).toEqual([[], []]);
+
+    const saved = await check(item.id);
+    expect([saved.notSaved, unsavedMessage(saved)]).toEqual([undefined, null]);
+    expect(attempts()).toHaveLength(1);
+  });
+
+  it("reports an answer it can't read instead of failing", async () => {
+    connect();
+    const { item } = await publish();
+    const fetchMock = x({ data: tweet({ entities: { urls: 5 } }) });
+    expect(await check(item.id)).toMatchObject({
+      read: false, askedAs: "@brand", live: { state: "not_checked", detail: "Signals couldn't read the post from X." },
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("adds no second row of the same numbers in the same second, and a new one later", async () => {

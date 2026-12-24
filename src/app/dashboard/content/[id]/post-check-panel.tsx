@@ -3,19 +3,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { CheckFinding, CheckState } from "@/lib/platforms/x/post-compare";
 import type { PostCheck, PostNumber } from "@/lib/publish/check-published-post";
 import { CheckPostButton } from "./check-post-button";
+import { FINDINGS, outcome } from "./check-outcome";
 
 const STATES: Record<CheckState, { label: string; variant: "success" | "danger" | "neutral" }> = {
   right: { label: "Right", variant: "success" },
   not_right: { label: "Not right", variant: "danger" },
   not_checked: { label: "Not checked", variant: "neutral" },
 };
-
-const FINDINGS = [
-  ["live", "On X"],
-  ["text", "Text"],
-  ["media", "Picture or video"],
-  ["links", "Links"],
-] as const;
 
 const NUMBER_LABELS: Record<PostNumber, string> = {
   likes: "Likes",
@@ -77,12 +71,6 @@ function CheckResult({ check }: { check: PostCheck }) {
       {check.note && <p className="text-sm text-muted-foreground">{check.note}</p>}
     </div>
   );
-}
-
-function outcome(check: PostCheck): string {
-  if (!check.read) return check.live.detail;
-  const wrong = FINDINGS.filter(([key]) => check[key].state === "not_right").map(([, label]) => label);
-  return wrong.length ? `Not right: ${wrong.join(", ")}` : "Nothing wrong found";
 }
 
 interface PostCheckPanelProps {
