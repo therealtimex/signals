@@ -16,6 +16,7 @@ import {
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import * as orchestratorThread from "@/lib/rtx/orchestrator-thread";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
+import terminalDispatchRequired from "@/lib/rtx/host-fixtures/send-message-terminal-dispatch-required.json";
 import {
   readWorkflowTerminalLifecycle,
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
@@ -318,6 +319,43 @@ describe("Workflow Events & Agentic Router", () => {
       requested: false,
       state: "not_requested",
     });
+  });
+
+  it("records on the run where to choose an agent when none took the orchestrator's message", async () => {
+    vi.stubEnv("RTX_APP_ID", "app-1");
+    vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
+    vi.spyOn(orchestratorThread, "getOrCreateOrchestratorThread").mockResolvedValue({
+      workspaceSlug: "signals",
+      threadSlug: "signals-orchestrator",
+      threadName: "Signals Orchestrator",
+      resolution: "reused",
+    });
+    const run = createWorkflowRun({
+      workflowType: "search",
+      status: "completed",
+      trigger: "template",
+      config: JSON.stringify({
+        cascadeConfig: buildWorkflowCascadeConfig({ followOnActions: ["agentic_router"] }),
+      }),
+    });
+
+    try {
+      await emitWorkflowCompletedEvent(run.id, {
+        webhookUrl: "",
+        fetchImpl: vi.fn(async () =>
+          Response.json(terminalDispatchRequired, { status: 409 }),
+        ) as unknown as typeof fetch,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect(
+      readWorkflowTerminalLifecycle(
+        getWorkflowRun(run.id)?.config,
+        RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+      )?.dispatch,
+    ).toMatchObject({ state: "failed", lastError: runtimeSessions.NO_TERMINAL_AGENT_MESSAGE });
   });
 
   it("dispatches outbound HTTP POST to configured webhook destination", async () => {

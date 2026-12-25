@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, it, expect } from "vitest";
+import { NO_TERMINAL_AGENT_MESSAGE } from "@/lib/rtx/runtime-sessions";
 import { formatWorkflowError } from "@/lib/workflows/format-error";
 
 describe("formatWorkflowError", () => {
@@ -219,6 +220,13 @@ describe("formatWorkflowError", () => {
     expect(result.category).toBe("sync_error");
     expect(result.title).toBe("Profile enrichment encountered an error");
     expect(result.detail).toBe("Account not connected");
+  });
+
+  it("keeps what to do when no terminal agent took the job (#127)", () => {
+    const result = formatWorkflowError(NO_TERMINAL_AGENT_MESSAGE);
+    expect(result.category).toBe("terminal_agent");
+    expect(result.title).toBe("No terminal agent took this job");
+    expect(`${result.title}. ${result.detail}`).toBe(NO_TERMINAL_AGENT_MESSAGE);
   });
 
   it("formats network errors", () => {
