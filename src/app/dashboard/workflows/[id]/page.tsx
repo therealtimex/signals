@@ -3,6 +3,7 @@ import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { countContactsByCreatedWorkflowRun } from "@/lib/db/queries/contacts";
 import { countOrgsByCreatedWorkflowRun } from "@/lib/db/queries/orgs";
 import {
+  BookOpen,
   RefreshCw,
   Sparkles,
   Search,
@@ -22,6 +23,7 @@ import { listSnowballCandidates } from "@/lib/workflows/snowball-candidates";
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
 import { WorkflowRunCandidates } from "./workflow-run-candidates";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
+import { WORKFLOW_TYPE_LABELS } from "@/lib/workflows/types";
 
 const TYPE_ICONS: Record<string, typeof RefreshCw> = {
   sync: RefreshCw,
@@ -31,6 +33,7 @@ const TYPE_ICONS: Record<string, typeof RefreshCw> = {
   prune: Trash2,
   sequence: Megaphone,
   agent: Bot,
+  runbook: BookOpen,
 };
 
 const IMPORT_SUBTYPE_LABELS: Record<string, string> = {
@@ -59,6 +62,7 @@ function formatTimestamp(unix: number): string {
 }
 
 async function resolveWorkflowTitle(run: WorkflowRunWithSteps): Promise<string> {
+  if (run.workflowType === "runbook") return WORKFLOW_TYPE_LABELS.runbook;
   let title = run.workflowType.charAt(0).toUpperCase() + run.workflowType.slice(1) + " Workflow";
   try {
     const config = JSON.parse(run.config ?? "{}");

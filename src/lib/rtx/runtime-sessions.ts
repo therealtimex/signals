@@ -601,8 +601,16 @@ export type TerminalRuntimeSessionSnapshot = {
   threadSlug?: string;
   sourcePrompt?: string;
   chatLinkedTurnStateKnown?: boolean;
+  /** Its `id` is the `channelTurnId` the sender gave, or one RealTimeX made for a sender without. */
   chatLinkedPendingTurn?: { id?: string; state?: string } | null;
+  /** Turns waiting behind the pending one. */
+  chatLinkedQueuedTurns?: Array<{ id?: string; state?: string }>;
   chatLinkedBackgroundActivity?: { status?: string };
+  /**
+   * RealTimeX can't tell that the work on some input has ended: text typed at the terminal itself, or a
+   * message written while another turn was running. The session can look idle meanwhile.
+   */
+  untrackedInput?: boolean;
 };
 
 export type TerminalRuntimeSessionInspection = {
@@ -668,7 +676,12 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
           ? session.chatLinkedTurnStateKnown
           : undefined,
       chatLinkedPendingTurn: pendingTurn,
+      chatLinkedQueuedTurns: Array.isArray(session.chatLinkedQueuedTurns)
+        ? (session.chatLinkedQueuedTurns as TerminalRuntimeSessionSnapshot["chatLinkedQueuedTurns"])
+        : undefined,
       chatLinkedBackgroundActivity: backgroundActivity,
+      untrackedInput:
+        (session.turnEvidence as { untrackedInput?: unknown } | null | undefined)?.untrackedInput === true,
     });
     sessionsById.set(id, sessions.at(-1)!);
   };

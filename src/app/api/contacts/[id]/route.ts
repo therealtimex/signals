@@ -11,6 +11,7 @@ import {
   getUnsupportedIdentityFieldsError,
 } from "@/lib/api/contact-route-validation";
 import { resolveContactCompanyFields } from "@/lib/contact-org-api";
+import { releaseRunbookJobsBeforeDelete } from "@/lib/runbook/research-release";
 
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -137,6 +138,7 @@ export async function DELETE(
 ) {
   const { id } = await params;
   try {
+    await releaseRunbookJobsBeforeDelete(id);
     const deleted = deleteContact(id);
     if (!deleted) {
       return NextResponse.json({ error: "Contact not found" }, { status: 404 });

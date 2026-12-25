@@ -2,6 +2,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import {
+  BookOpen,
   RefreshCw,
   Sparkles,
   Search,
@@ -28,6 +29,7 @@ const TYPE_ICONS: Record<string, typeof RefreshCw> = {
   prune: Trash2,
   sequence: Megaphone,
   agent: Bot,
+  runbook: BookOpen,
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -38,6 +40,7 @@ const TYPE_LABELS: Record<string, string> = {
   prune: "Prune",
   sequence: "Sequence",
   agent: "Agent",
+  runbook: "Runbook",
 };
 
 const STATUS_COLORS: Record<string, string> = {

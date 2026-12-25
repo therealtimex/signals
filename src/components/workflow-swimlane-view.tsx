@@ -3,6 +3,7 @@
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import {
+  BookOpen,
   RefreshCw,
   Sparkles,
   Search,
@@ -21,6 +22,7 @@ const LANES = [
   { key: "import", label: "Import", icon: Upload },
   { key: "search", label: "Search", icon: Search },
   { key: "enrich", label: "Enrich", icon: Sparkles },
+  { key: "runbook", label: "Runbook", icon: BookOpen },
   { key: "prune", label: "Prune", icon: Trash2 },
   { key: "content", label: "Content", icon: Bot },
   { key: "engagement", label: "Engage", icon: Bot },

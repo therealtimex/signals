@@ -577,7 +577,7 @@ export const queryWorkflowsSchema = z.object({
     .optional()
     .describe("Exact workflow run ID. Returns that run or nothing; other filters still apply."),
   workflowType: z
-    .enum(["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate", "persona"])
+    .enum(["sync", "import", "enrich", "search", "prune", "sequence", "agent", "simulate", "calibrate", "persona", "runbook"])
     .optional(),
   status: z
     .enum(["pending", "running", "paused", "completed", "failed", "cancelled"])
@@ -666,6 +666,32 @@ export const completePersonaJobSchema = z
     synthesis: z.union([z.string(), z.record(z.unknown())]).optional(),
     model: z.string().max(120).optional(),
     error: z.string().max(2000).optional(),
+  })
+  .refine((value) => !value.success || value.synthesis !== undefined, {
+    message: "synthesis is required when success is true",
+    path: ["synthesis"],
+  });
+
+export const generateContactRunbookSchema = z.object({
+  contactId: z.string().min(1),
+  goal: z.enum(RELATIONSHIP_GOAL_ENUM).describe("Relationship goal the runbook is for."),
+  mode: z.literal("live_recon").optional().describe("Research on public sources, the only mode there is."),
+});
+
+export const getRunbookJobSchema = z.object({
+  jobId: z.string().min(1),
+});
+
+export const completeRunbookJobSchema = z
+  .object({
+    jobId: z.string().min(1),
+    success: z.boolean(),
+    synthesis: z
+      .record(z.unknown())
+      .optional()
+      .describe("The runbook object described in the job's brief. Required when success is true."),
+    model: z.string().max(120).optional(),
+    error: z.string().max(1000).optional(),
   })
   .refine((value) => !value.success || value.synthesis !== undefined, {
     message: "synthesis is required when success is true",

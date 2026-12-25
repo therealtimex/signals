@@ -103,7 +103,8 @@ function pickMostRecentlySynced(identities: ContactIdentity[]): ContactIdentity 
   })[0];
 }
 
-function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
+/** The identity marked primary, else the most recently synced one. */
+export function pickPrimaryIdentity(identities: ContactIdentity[]): ContactIdentity | undefined {
   return identities.find((identity) => identity.isPrimary) ?? pickMostRecentlySynced(identities);
 }
 

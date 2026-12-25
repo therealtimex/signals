@@ -15,6 +15,10 @@ export function personaJobBriefRelativePath(jobId: string): string {
   return `persona-jobs/${jobId}/brief.md`;
 }
 
+export function runbookJobBriefRelativePath(jobId: string): string {
+  return `runbook-jobs/${jobId}/brief.md`;
+}
+
 export function orchestratorEventBriefRelativePath(runId: string): string {
   return `orchestrator-events/${runId}/brief.md`;
 }
@@ -139,6 +143,19 @@ export function buildPersonaJobBriefRoutingMessage(
     "Context: Follow workspace guidelines and operating model in AGENTS.md.",
     "Required: Read the brief file before acting and follow its instructions. This job is stateless; ignore all prior jobs and messages in this shared thread.",
     `File: ${targetPath}`,
+  ].join("\n");
+}
+
+/** No contact name here: it is CRM text, and this message is read as instructions. */
+export function buildRunbookJobBriefRoutingMessage(input: { jobId: string; absolutePath: string }): string {
+  return [
+    "Signals contact research handoff",
+    `Job: ${input.jobId}`,
+    "State: ready",
+    "Type: runbook-brief",
+    "Context: Follow workspace guidelines and operating model in AGENTS.md.",
+    "Required: Read the brief file before acting and follow its instructions.",
+    `File: @${input.absolutePath}`,
   ].join("\n");
 }
 

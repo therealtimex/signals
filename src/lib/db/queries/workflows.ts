@@ -155,6 +155,7 @@ export function listWorkflowRuns(opts?: {
           | "simulate"
           | "calibrate"
           | "persona"
+          | "runbook"
       )
     );
   }

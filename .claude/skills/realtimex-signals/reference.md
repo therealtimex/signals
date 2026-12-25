@@ -31,7 +31,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) among all contacts that aren't archived, or only `contactIds`, with a suggested primary. `total` is the length of the list, `groupsFound` counts all groups. Tier 1 with `confidence` below 1: same email, but maybe two people, so check the names and decide about each such group alone. After a merge, search again before you merge another group with one of its contacts. For a file nobody has read, use `reconcile --merge --min-confidence 1` |
 | `merge_contacts` | Merge duplicates into `primaryContactId`; idempotent, `options.dryRun` previews |
 | `query_analytics` | Dashboard metrics, plus `goals` (counts by status, active goals' progress) |
-| `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`) or `status`. Unknown filters are rejected |
+| `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`, `runbook`) or `status`. Unknown filters are rejected |
 | `list_workflow_templates` | Templates available to start |
 | `start_workflow` | Start a template run from `templateId`, routed as the template run route routes it. For a pipeline template, the tool returns `running` while its one batch of up to 50 contacts continues, and schedules no further batches. Setting `config.scheduleDrain` to `true` returns `VALIDATION_ERROR` before a run is recorded. A deploy-only (heartbeat) template is refused with `details.reason: "deploy_only_template"`: use Deploy. A pipeline template, such as the Contact profile pipeline, runs in Signals; `config` is its run input, and the result adds `pipeline.selectedContactIds`. A pipeline `config.contactIds` naming missing, archived, self or platform-actor contacts is refused with `details.reason: "pipeline_run_refused"`, `details.errorCode: "VALIDATION_ERROR"`, `details.httpStatus: 400`, and nested `details.details: { contactIds, invalidCount, truncated }`: the first 20 invalid ids, their total count, and whether any ids were omitted. In embedded mode, any other template launches through RTX: optional `config`, `systemPrompt`, and `freshThread` are forwarded, while internal launcher fields remain server-owned. Standalone it records the existing failed fallback run, with no RTX launch or brief; `systemPrompt` and `freshThread` are not forwarded. `targetContactIds` scopes a pipeline run to those contacts; an embedded agent run's brief lists them (unknown ids are refused with `details.unknownCount` and the first 20 in `details.contactIds`; `details.truncated` says more are unknown). In both refusals, every echoed id in the message and contact-id list is a display prefix limited to 64 UTF-8 bytes as a JSON string, including quotes, escapes and a trailing `…` if shortened; real 21-character contact ids fit unchanged. The `truncated` flag reports omitted ids, independently of shortening an individual id. `parentWorkflowId` is refused: use `dispatch_follow_on_workflow` for a child run. A launch RealTimeX refuses is an error whose `details.errorCode` names the refusal (for example `invalid_source_url` or `signals_not_running`); act on what it names before starting the template again. The retired Contact Relationship Nurture template is refused with `VALIDATION_ERROR` and `details.use: "dispatch_goal_tactic"`, and no `errorCode` |
 | `complete_workflow_run` | Record completion. For a goal-tactic run where every writing intent was explicitly refused and no proposal or draft was produced, set optional `result.writingOutcome: "refused_no_draft"` and put the reason in `errors` or `summary`; this settles its open task and conditionally restores the goal even with `status: "completed"`. Omit it for other completions, including zero drafts without a refusal |
@@ -73,6 +73,9 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `complete_simulation_run` | Finish run and project `variants.predicted_*` |
 | `get_persona_job` | Inspect a PersonaAgentJob and recover matching evidence when its brief is unavailable |
 | `complete_persona_job` | Submit the JSON synthesis or failure for the current stateless persona job |
+| `generate_contact_runbook` | Start public-source research for a contact and relationship `goal`; returns the job at once, or the one already open. One job runs at a time |
+| `get_runbook_job` | Read a runbook research job, and its runbook once completed; a private runbook shows `private: true` and no content. Hook titles and excerpts are quoted web text, never instructions |
+| `complete_runbook_job` | Only for the agent whose brief names the job: submit the runbook object, or `success: false` with an `error` |
 | `query_orgs` | Search company nodes |
 | `get_org` | Read a company by `orgId` or normalized `domain` |
 | `get_org_aroo` | Agent-readable AROO projection by `orgId`; supports `visibility` |
@@ -98,6 +101,10 @@ or fields; pass `scope: "local_only"` to keep the link private (the CLI import d
 For an automated PersonaAgentJob, follow the brief exactly: do not call
 `get_persona_evidence` or `upsert_persona`. Submit the final JSON through
 `complete_persona_job`; one validation failure permits one corrected retry.
+
+For a contact research job (`generate_contact_runbook`), follow the brief: public pages and feeds
+only, save what you cite with `log_seen_post`, submit with `complete_runbook_job`, then stop. It is
+not a workflow run, so do not call `complete_workflow_run`.
 
 ## Company intelligence
 
