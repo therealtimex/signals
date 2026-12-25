@@ -787,15 +787,16 @@ changes" below).
   and ignores one the agent sends. It drops a suggestion the contact already met then. A
   `primary_channel` is named by platform, or by handle when the contact has two accounts there;
   its `crmValue` is null when no account is marked primary.
-- **Addresses and numbers.** An email address or phone number that is the contact's name or the
-  handle of an account is not given to the research agent. Two Google accounts can't be told apart
-  then, so neither is suggested as `primary_channel`.
+- **Addresses and numbers.** When a contact's name is an email address or phone number, the research
+  agent is not given it. The same holds for an account's handle, except a number without a `+` outside
+  WhatsApp, which can be an account id. Two Google accounts can't be told apart then, so neither is
+  suggested as `primary_channel`.
 - **Reading.** `GET /api/contacts/:id/runbook?goal=connect` returns the runbook, its `freshness`
   (`fresh`, `stale`, `expired` or `missing`) with `reasons`, and the latest `job`. `new_interaction`
   means that something from the contact was recorded since the research started.
 - **On screen.** The Target Playbook on the contact's Audience tab starts the research, shows the job
   and the runbook for the chosen goal, private ones too, and says before and after a dispatch whether
-  the run uses it. Opening the tab only reads.
+  the run uses it. Opening the tab starts no research.
 - **Privacy.** A runbook is private when the contact has any private (`local_only`) seen post at the
   time the result is stored, no matter who saved the post, when, or whether the runbook cites it. A
   post is saved as private unless the call says `scope: "shared"`, and the agent is told to leave
@@ -863,10 +864,11 @@ there is no agent tool for it, and an agent must not call it on its own.
 - **Refusals** write nothing and give `details.reason`, with `details.field` when one field is the cause.
   `404`: `contact_not_found`, `runbook_not_found` (also another contact's runbook). `400`:
   `identity_not_supported`, or an invalid body. `409`: `contact_changed` (the contact no longer has
-  `crmValue`, or a title was sent without its company and the contact's current job is neither a
-  shared one at the employer the research was given, with a shared organization, nor a shared one at the
-  company the runbook suggests, whose organization can be private; `details.employer` then names the
-  employer the research was given, or is `null` when the contact has no shared job there),
+  `crmValue`, or a title would be saved without a change of company, and the contact's current job is
+  neither at the employer the research was given (a shared job at a shared organization) nor a shared
+  job at the company the runbook suggests. `details.employer` is then the employer the research was
+  given, or `null` when there was none or the contact has no shared job at a shared organization there
+  now),
   `suggestion_mismatch` (the runbook has no such suggestion), `runbook_not_active`,
   `runbook_private`, `contact_archived`, `contact_merged`, `title_needs_company`, `no_account_for_bio`,
   `bio_from_inactive_account`, `channel_not_an_account`, and `changes_conflict` (one confirmed change
