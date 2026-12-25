@@ -22,8 +22,8 @@ vi.mock("@/lib/platforms/gmail/client", () => ({ getGoogleContacts: vi.fn() }));
 beforeEach(resetGoogleTables);
 
 function start(contactId: string) {
-  const { evidence } = assembleRunbookEvidence(contactId, "connect")!;
-  const started = startRunbookJob({ contactId, goal: "connect", trigger: "user", promptVersion: 1, evidence, provenance: { scope: "shared" } });
+  const { evidence, orgIds } = assembleRunbookEvidence(contactId, "connect")!;
+  const started = startRunbookJob({ contactId, goal: "connect", trigger: "user", promptVersion: 1, evidence, provenance: { scope: "shared", orgIds } });
   if (started.outcome !== "started") throw new Error(started.outcome);
   return started.job.id;
 }

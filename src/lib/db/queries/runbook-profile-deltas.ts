@@ -12,9 +12,11 @@ import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import {
   getContactRunbookState,
   serializeContactRunbook,
+  type ContactRunbookView,
   type RunbookFreshness,
 } from "@/lib/db/queries/contact-runbooks";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
+import { isSharedEmployment, resolveCurrentEmployment } from "@/lib/db/queries/contact-employments";
 import { getContactById, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { updateIdentity } from "@/lib/db/queries/identities";
 import { findOrgByName } from "@/lib/db/queries/orgs";
@@ -22,7 +24,8 @@ import { pickPrimaryIdentity, pickProfileFieldIdentity } from "@/lib/db/queries/
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
 import { contactBlock } from "@/lib/db/queries/runbook-jobs";
 import { contactRunbooks } from "@/lib/db/schema";
-import type { ContactIdentity } from "@/lib/db/types";
+import type { ContactEmployment, ContactIdentity } from "@/lib/db/types";
+import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { normalizeHttpUrl, RUNBOOK_MAX_PROFILE_DELTAS } from "@/lib/runbook/contract";
 import { PROFILE_DELTA_FIELD_ENUM } from "@/lib/runbook/enums";
 
@@ -139,6 +142,19 @@ function hasCrmValue(contact: ContactDTO, { field, crmValue }: ConfirmedChange):
   }
 }
 
+/**
+ * Whether the job that a title would be written to is the one the title is about: a shared job at the
+ * employer the research was given, or at the company that the same runbook suggests.
+ */
+function isResearchedJob(job: ContactEmployment, runbook: ContactRunbookView): boolean {
+  if (!isSharedEmployment(job)) return false;
+  const { orgIds } = runbook.sourceWindow as { orgIds?: string[] };
+  return (
+    (orgIds ?? []).some((orgId) => resolveSurvivingOrgId(orgId) === job.orgId) ||
+    runbook.profileDeltas.some(({ field, liveValue }) => field === "company" && findOrgByName(liveValue)?.id === job.orgId)
+  );
+}
+
 function writePrimaryChannel(contact: ContactDTO, channel: string): void {
   const target = identityNamed(channel, activeIdentities(contact));
   if (!target) {
@@ -188,7 +204,8 @@ export function applyRunbookDeltas(input: {
         refuse("CONFLICT", "runbook_private", "This runbook is private. Set includeLocalOnly=true to apply its suggestions.");
       }
 
-      const suggestions = serializeContactRunbook(row).profileDeltas;
+      const runbook = serializeContactRunbook(row);
+      const suggestions = runbook.profileDeltas;
       const contact = getContactById(contactId)!;
       const toWrite = new Set<DeltaField>();
       for (const change of changes) {
@@ -224,13 +241,24 @@ export function applyRunbookDeltas(input: {
       const { freshness } = readState();
       if (toWrite.size > 0) {
         const live = (field: DeltaField) => changes.find((change) => change.field === field)?.liveValue;
-        if (toWrite.has("title") && !toWrite.has("company") && !contact.currentEmployment) {
-          refuse(
-            "CONFLICT",
-            "title_needs_company",
-            "A title is kept with the contact's current company, and it has none. Set the company first.",
-            "title",
-          );
+        if (toWrite.has("title") && !toWrite.has("company")) {
+          const job = resolveCurrentEmployment(contactId);
+          if (!job) {
+            refuse(
+              "CONFLICT",
+              "title_needs_company",
+              "A title is kept with the contact's current company, and it has none. Set the company first.",
+              "title",
+            );
+          }
+          if (!isResearchedJob(job, runbook)) {
+            refuse(
+              "CONFLICT",
+              "contact_changed",
+              "The contact's current job is not the one this suggestion was made against. Review it again.",
+              "title",
+            );
+          }
         }
         // A bio given when the contact was created is on no account, so an edit may replace it (#561).
         const bioAccount = pickProfileFieldIdentity(contact.identities, "bio");

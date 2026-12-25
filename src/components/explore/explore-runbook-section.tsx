@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ExploreProfileChanges } from "@/components/explore/explore-profile-changes";
 import { ExploreRunbookDetails } from "@/components/explore/explore-runbook-details";
-import { isResearchOpen, type RunbookRead } from "@/components/explore/explore-runbook-format";
+import { CONTACT_GONE, isResearchOpen, type RunbookRead } from "@/components/explore/explore-runbook-format";
 import { ExploreRunbookStatus } from "@/components/explore/explore-runbook-status";
 import type { ContactRunbookController } from "@/components/explore/use-contact-runbook";
 
@@ -122,7 +122,9 @@ function researchLabel(read: RunbookRead): string {
 }
 
 /** Changes only when the research starts or ends, so a screen reader isn't told about every poll. */
-function announcement({ read, starting, watchedJobId }: ContactRunbookController, name: string): string {
+function announcement({ read, starting, watchedJobId, gone, overdue }: ContactRunbookController, name: string): string {
+  if (gone) return CONTACT_GONE;
+  if (overdue && isResearchOpen(read)) return "Signals could not load the state of the research.";
   if (isResearchOpen(read)) return `Researching ${name}.`;
   if (starting) return "Starting the research.";
   if (!read?.job || read.job.jobId !== watchedJobId) return "";

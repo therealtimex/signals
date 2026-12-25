@@ -9,10 +9,23 @@ import {
   type ProfileField,
 } from "@/components/explore/explore-profile-change-format";
 
-type ContactValues = Partial<Record<"company" | "title" | "bio", string | null>>;
+type ContactValues = Partial<Record<"company" | "title" | "bio", string | null>> & {
+  /** Employer names, one for each current job. */
+  currentJobs: string[];
+  primaryAccountId: string | null;
+};
+type ContactAnswer = Pick<ContactValues, "company" | "title" | "bio"> & {
+  employments?: Array<{ isCurrent: boolean; orgName: string }>;
+  identities?: Array<{ id: string; isPrimary: number | boolean | null }>;
+};
+/** A value this page saved, and what the contact held right after that; not known until it was loaded. */
+type Confirmed = { liveValue: string; stored?: string | null };
 export type SaveResult = { saved: boolean; message: string };
 
 const plain = (value: string | null | undefined) => value?.trim() || null;
+
+const storedValue = (values: ContactValues, field: "company" | "primary_channel") =>
+  field === "company" ? plain(values.company) : values.primaryAccountId;
 
 /**
  * The profile changes of one runbook: what the person chose, and the confirmation. Mount it anew for
@@ -29,8 +42,8 @@ export function useProfileChanges(input: {
   const { contactId, runbookId, deltas, revision, onSettled } = input;
   /** One suggestion for each field at most, as the server takes them. */
   const [chosen, setChosen] = useState<Partial<Record<ProfileField, ProfileDelta>>>({});
-  /** Values this page saved that can't be told from the contact's own text: a company keeps its own spelling. */
-  const [confirmed, setConfirmed] = useState<Partial<Record<ProfileField, string>>>({});
+  /** Saved values that can't be told from the contact's own text: a company keeps its own spelling. */
+  const [confirmed, setConfirmed] = useState<Partial<Record<"company" | "primary_channel", Confirmed>>>({});
   const [values, setValues] = useState<ContactValues | null>(null);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
@@ -40,10 +53,24 @@ export function useProfileChanges(input: {
   const loadValues = useCallback(async () => {
     const load = ++newestLoad.current;
     const response = await fetch(`/api/contacts/${contactId}`).catch(() => null);
-    const contact = response?.ok ? ((await response.json().catch(() => null)) as ContactValues | null) : null;
+    const contact = response?.ok ? ((await response.json().catch(() => null)) as ContactAnswer | null) : null;
     // A load sent before the changes were saved must not bring the old values back.
     if (contact && load === newestLoad.current) {
-      setValues({ company: contact.company, title: contact.title, bio: contact.bio });
+      const loaded: ContactValues = {
+        company: contact.company,
+        title: contact.title,
+        bio: contact.bio,
+        currentJobs: (contact.employments ?? []).flatMap((job) => (job.isCurrent ? [job.orgName] : [])),
+        primaryAccountId: contact.identities?.find((account) => account.isPrimary)?.id ?? null,
+      };
+      setValues(loaded);
+      const settle = (field: "company" | "primary_channel", saved: Confirmed | undefined) =>
+        saved && saved.stored === undefined ? { [field]: { ...saved, stored: storedValue(loaded, field) } } : {};
+      setConfirmed((before) => ({
+        ...before,
+        ...settle("company", before.company),
+        ...settle("primary_channel", before.primary_channel),
+      }));
     }
   }, [contactId]);
 
@@ -58,7 +85,13 @@ export function useProfileChanges(input: {
   }
 
   function hasValue({ field, liveValue }: ProfileDelta): boolean {
-    return confirmed[field] === liveValue || currentValue(field) === plain(liveValue);
+    if (field === "company" || field === "primary_channel") {
+      const saved = confirmed[field];
+      // Somebody can have put the old value back since.
+      const kept = !values || saved?.stored === undefined || saved.stored === storedValue(values, field);
+      if (saved?.liveValue === liveValue && kept) return true;
+    }
+    return currentValue(field) === plain(liveValue);
   }
 
   function choose(delta: ProfileDelta, on: boolean) {
@@ -72,8 +105,14 @@ export function useProfileChanges(input: {
 
   // A new company starts without a title. One that the contact already has from this runbook goes along,
   // or it would be lost.
+  const newCompany = chosenDeltas.find((delta) => delta.field === "company");
+  const newTitle = chosenDeltas.find((delta) => delta.field === "title");
   const keptTitle =
-    chosen.company && !chosen.title ? deltas.find((delta) => delta.field === "title" && hasValue(delta)) : undefined;
+    newCompany && !newTitle ? deltas.find((delta) => delta.field === "title" && hasValue(delta)) : undefined;
+  /** A new company ends every current job at another one. */
+  const endingJobs = newCompany
+    ? (values?.currentJobs ?? []).filter((name) => plain(name)?.toLowerCase() !== plain(newCompany.liveValue)?.toLowerCase()).length
+    : 0;
 
   async function apply() {
     if (saving || chosenDeltas.length === 0) return;
@@ -96,8 +135,8 @@ export function useProfileChanges(input: {
         const { company, primary_channel: channel } = chosen;
         setConfirmed((before) => ({
           ...before,
-          ...(company ? { company: company.liveValue } : {}),
-          ...(channel ? { primary_channel: channel.liveValue } : {}),
+          ...(company ? { company: { liveValue: company.liveValue } } : {}),
+          ...(channel ? { primary_channel: { liveValue: channel.liveValue } } : {}),
         }));
       } else {
         outcome = { saved: false, message: describeSaveRefusal(await response.json().catch(() => null), fields) };
@@ -111,7 +150,7 @@ export function useProfileChanges(input: {
     onSettled();
   }
 
-  return { chosen, chosenDeltas, keptTitle, choose, currentValue, hasValue, saving, result, apply };
+  return { chosen, chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, choose, currentValue, hasValue, saving, result, apply };
 }
 
 function describeSaved(changes: ApplyRunbookDeltasResult["changes"]): string {

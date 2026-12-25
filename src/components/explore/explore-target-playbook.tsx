@@ -287,7 +287,7 @@ export function ExploreTargetPlaybook({
           isDispatching={isDispatching}
           dispatchError={outcome?.error ?? null}
           runbook={{
-            forecast: runbook.read || runbook.loadFailed ? dispatchForecast(runbook.read) : null,
+            forecast: runbook.read || runbook.loadFailed ? dispatchForecast(runbook.overdue && isResearchOpen(runbook.read) ? null : runbook.read) : null,
             report: outcome?.report ?? null,
             onRefresh: canRefresh ? () => void runbook.start() : null,
             isRefreshing: runbook.starting,

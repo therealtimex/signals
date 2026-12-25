@@ -25,7 +25,7 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
   const headingId = useId();
   const resultRef = useRef<HTMLParagraphElement>(null);
   const changes = useProfileChanges({ contactId, runbookId, deltas, revision, onSettled });
-  const { chosen, chosenDeltas, keptTitle, result, saving } = changes;
+  const { chosen, chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, result, saving } = changes;
   const ordered = PROFILE_FIELDS.flatMap((field) => deltas.filter((delta) => delta.field === field));
   const choosable = deltas.flatMap((delta) => (delta.field === "identity" ? [] : [delta.field]));
   const hasTwoForOneField = new Set(choosable).size < choosable.length;
@@ -61,10 +61,16 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
           />
         ))}
       </ul>
-      {chosen.company && !chosen.title ? (
+      {newCompany && (!newTitle || endingJobs > 1) ? (
         <p>
-          {keptTitle ? "The contact keeps its new job title." : "The contact gets the new company without a job title."} The
-          old job stays in its history.
+          {newTitle
+            ? null
+            : keptTitle
+              ? "The contact keeps its new job title. "
+              : "The contact gets the new company without a job title. "}
+          {endingJobs > 1
+            ? `This ends the contact's ${endingJobs} current jobs. They stay in its history.`
+            : "The old job stays in its history."}
         </p>
       ) : null}
       {count > 0 || saving ? (

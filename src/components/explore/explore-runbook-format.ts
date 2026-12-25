@@ -12,6 +12,7 @@ type ResearchJob = NonNullable<RunbookRead["job"]>;
 /** Why the research didn't start. `contactId` is the other contact being researched. */
 export type ResearchRefusal = { message: string; contactId?: string; jobId?: string };
 
+export const CONTACT_GONE = "This contact no longer exists.";
 export const CANNOT_RESEARCH_ARCHIVED = "This contact is archived or was merged into another one, so it can't be researched.";
 
 export const STEP_ACTION_LABELS: Record<RunbookStep["actionType"], string> = {
@@ -121,7 +122,7 @@ export function describeResearchRefusal(body: unknown, contactId: string): Resea
     };
   }
   if (reason === "contact_archived" || reason === "contact_merged") return { message: CANNOT_RESEARCH_ARCHIVED };
-  if (reason === "contact_not_found") return { message: "This contact no longer exists." };
+  if (reason === "contact_not_found") return { message: CONTACT_GONE };
   if (PLAIN_SERVER_CODES.has(reason) && typeof error === "string") return { message: error, jobId: details?.jobId };
   return details?.jobId
     ? { message: NO_AGENT, jobId: details.jobId }

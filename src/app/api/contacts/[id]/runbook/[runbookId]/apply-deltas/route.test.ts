@@ -10,7 +10,8 @@ import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { getContactRunbookState } from "@/lib/db/queries/contact-runbooks";
 import { archiveContact, createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
-import { createOrg } from "@/lib/db/queries/orgs";
+import { createOrg, ensureOrgByName } from "@/lib/db/queries/orgs";
+import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
 import { completeRunbookJob, startRunbookJob } from "@/lib/db/queries/runbook-jobs";
 import { contactEmployments, contactIdentities, contactRunbooks, interactions, orgIdentities, orgs } from "@/lib/db/schema";
@@ -61,13 +62,14 @@ function ann() {
 }
 
 function research(contactId: string, deltas: readonly Change[] = FIELDS, scope: "shared" | "local_only" = "shared") {
+  const { evidence, orgIds } = assembleRunbookEvidence(contactId, "connect")!;
   const started = startRunbookJob({
     contactId,
     goal: "connect",
     trigger: "user",
     promptVersion: 1,
-    evidence: assembleRunbookEvidence(contactId, "connect")!.evidence,
-    provenance: { scope },
+    evidence,
+    provenance: { scope, orgIds },
   });
   if (started.outcome !== "started") throw new Error(started.outcome);
   const synthesis = runbookSynthesis({ profileDeltas: deltas.map((delta) => profileDelta(delta)) });
@@ -358,6 +360,59 @@ it("a title of only spaces counts as none", async () => {
   await expectSameAsOrdinaryEdit({ ...TITLE, crmValue: null }, ({ contactId }) =>
     db.update(contactEmployments).set({ title: "  " }).where(eq(contactEmployments.contactId, contactId)).run(),
   );
+});
+
+describe("a title belongs to the job the research was about", () => {
+  const NEW_TITLE = { ...TITLE, crmValue: null };
+  const REFUSED = { reason: "contact_changed", field: "title" };
+  const untitled = ({ contactId }: { contactId: string }) => updateContact(contactId, { title: null });
+  const job = (contactId: string, name: string, over: Partial<Parameters<typeof createContactEmployment>[0]> = {}) =>
+    createContactEmployment({ contactId, orgId: ensureOrgByName(name).id, title: null, isCurrent: true, source: "test", ...over });
+
+  it("is refused when the contact has another employer by now", async () => {
+    const { contactId, runbookId } = researched([NEW_TITLE], "shared", untitled);
+    updateContact(contactId, { company: "Other Corp" });
+    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, REFUSED);
+  });
+
+  it("is refused when the contact had no job at the time of the research", async () => {
+    const contactId = createContact({ name: "Bo" }).id;
+    const runbookId = research(contactId, [NEW_TITLE]);
+    job(contactId, "Other Corp");
+    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, REFUSED);
+  });
+
+  it.each(["Other Corp", "Daily Test"])("never goes to a newer private job (at %s), and the answer doesn't tell of one", async (name) => {
+    const employed = () => {
+      const contactId = createContact({ name: "Bo" }).id;
+      job(contactId, "Daily Test");
+      return { contactId, runbookId: research(contactId, [NEW_TITLE]) };
+    };
+    const changed = employed();
+    updateContact(changed.contactId, { company: "Third Corp" });
+    const ordinary = await apply(changed.contactId, changed.runbookId, [NEW_TITLE]);
+
+    const { contactId, runbookId } = employed();
+    job(contactId, name, { scope: "local_only", startedAt: NOW });
+    const { body } = await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, REFUSED);
+    expect(body).toEqual(ordinary.body);
+  });
+
+  it("is stored after the company of the same runbook", async () => {
+    const first = researched([COMPANY, NEW_TITLE], "shared", untitled);
+    await apply(first.contactId, first.runbookId, [COMPANY]);
+    expect(await apply(first.contactId, first.runbookId, [NEW_TITLE])).toMatchObject({ status: 200 });
+    expect(getContactById(first.contactId)).toMatchObject({ company: COMPANY.liveValue, title: TITLE.liveValue });
+  });
+
+  it("is stored when the organization was merged into another one", async () => {
+    const { contactId, runbookId } = researched([NEW_TITLE], "shared", untitled);
+    const kept = createOrg({ name: "Daily Test Inc" }).id;
+    mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [getContactById(contactId)!.currentEmployment!.orgId] });
+    expect(getContactById(contactId)!.currentEmployment!.orgId).toBe(kept);
+    expect(await apply(contactId, runbookId, [NEW_TITLE])).toMatchObject({ status: 200 });
+    expect(getContactById(contactId)!.title).toBe(TITLE.liveValue);
+  });
 });
 
 describe("which account is primary", () => {

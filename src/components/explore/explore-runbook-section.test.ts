@@ -293,6 +293,50 @@ describe("the runbook on the Target Playbook", () => {
       expect(text()).toContain("The agent ran out of time.");
     });
 
+    it("stops asking and says so when the contact is gone", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const ann = makeContact("Ann");
+      startJob(ann);
+      await show(ann);
+      answer = () => Response.json({ error: "Contact not found" }, { status: 404 });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+      await settle();
+      expect(text()).toContain("This contact no longer exists.");
+      expect(text()).not.toContain("Researching");
+      expect(spoken()).toBe("This contact no longer exists.");
+      expect(button("Research this contact")).toBeUndefined();
+
+      const reads = requests.length;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(20 * 60_000)));
+      expect(requests).toHaveLength(reads);
+    });
+
+    it("claims no end time that has passed when the state can't be loaded, and asks less often", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const ann = makeContact("Ann");
+      const { id, deadlineAt } = startJob(ann);
+      await show(ann);
+      answer = () => Response.json({}, { status: 500 });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+      expect(text()).toContain(`ends by ${formatClock(deadlineAt)}`);
+
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10 * 60_000)));
+      await settle();
+      expect(text()).toContain("The research should be over by now, but Signals could not load its state.");
+      expect(text()).not.toContain("ends by");
+      expect(text()).not.toContain("Researching");
+      const reads = requests.length;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5 * 60_000)));
+      expect(requests.length - reads).toBeLessThanOrEqual(5);
+      expect(requests.length).toBeGreaterThan(reads);
+
+      answer = () => undefined;
+      timeOutRunbookJob(id, deadlineAt);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+      await settle();
+      expect(text()).toContain("The agent ran out of time.");
+    });
+
     it("keeps the older runbook in sight while a refresh runs and after it fails", async () => {
       const ann = makeContact("Ann");
       finish(startJob(ann).id);

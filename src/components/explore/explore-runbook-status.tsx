@@ -2,6 +2,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CANNOT_RESEARCH_ARCHIVED,
+  CONTACT_GONE,
   describeResearchFailure,
   formatClock,
   isResearchOpen,
@@ -12,8 +13,16 @@ type ExploreRunbookStatusProps = { name: string; runbook: ContactRunbookControll
 
 /** Where the research for the goal stands, when it isn't simply done. */
 export function ExploreRunbookStatus({ name, runbook, archived }: ExploreRunbookStatusProps) {
-  const { read, loadFailed } = runbook;
+  const { read, loadFailed, gone, overdue } = runbook;
   const job = read?.job;
+  if (gone) return <p className="text-xs text-muted-foreground">{CONTACT_GONE}</p>;
+  if (overdue && isResearchOpen(read)) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        The research should be over by now, but Signals could not load its state. It tries again every minute.
+      </p>
+    );
+  }
   if (job && isResearchOpen(read)) {
     return (
       <div className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">

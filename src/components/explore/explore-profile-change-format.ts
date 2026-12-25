@@ -52,7 +52,8 @@ function refusalReason(reason: string | undefined, field: string, chosen: readon
     case "suggestion_mismatch":
       return `The runbook does not suggest this ${field}. Reload the page, then try again.`;
     case "contact_changed":
-      return `The contact's ${field} is no longer the one the research compared with. Check the values above.`;
+      // For a title, the server also means that the contact has another job now.
+      return `The contact's ${field === inSentence("title") ? "job" : field} is no longer the one the research compared with. Check the values above.`;
     case "identity_not_supported":
       return "An account can't be added from a suggestion. Add it to the contact yourself.";
     case "title_needs_company":

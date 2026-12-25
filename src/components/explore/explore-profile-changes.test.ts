@@ -10,7 +10,7 @@ import { ExploreContactDrawer } from "@/components/explore/explore-contact-drawe
 import { db } from "@/lib/db/client";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
-import { archiveContact, createContact, getContactById } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
@@ -87,13 +87,14 @@ describe("suggested profile changes", () => {
   }
 
   function research(contactId: string, deltas: Change[], scope: "shared" | "local_only" = "shared") {
+    const { evidence, orgIds } = assembleRunbookEvidence(contactId, "connect")!;
     const started = startRunbookJob({
       contactId,
       goal: "connect",
       trigger: "user",
       promptVersion: 1,
-      evidence: assembleRunbookEvidence(contactId, "connect")!.evidence,
-      provenance: { scope },
+      evidence,
+      provenance: { scope, orgIds },
     });
     if (!("job" in started)) throw new Error("not started");
     const done = completeRunbookJob({
@@ -326,6 +327,68 @@ describe("suggested profile changes", () => {
     expect(getContactById(id)).toMatchObject({ company: "Weekly Post", title: "Editor at large" });
   });
 
+  it("keeps a chosen job title that the contact got another way before the company is applied", async () => {
+    const { id } = ann();
+    research(id, [COMPANY, TITLE]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    await click(box("Editor at large")!);
+    updateContact(id, { title: "Editor at large" });
+    await show(id);
+
+    expect(text()).toContain("The contact keeps its new job title.");
+    expect(applyButton()!.textContent).toBe("Apply 1 change");
+    await click(applyButton()!);
+    expect(getContactById(id)).toMatchObject({ company: "Weekly Post", title: "Editor at large" });
+  });
+
+  it("offers a saved company again after the old one was put back", async () => {
+    const { id } = ann();
+    createOrg({ name: "WEEKLY POST" });
+    research(id, [COMPANY]);
+    await show(id);
+    await confirm(COMPANY);
+    // The organization keeps its own spelling, so only the saved confirmation tells that this is the new company.
+    expect(getContactById(id)!.company).toBe("WEEKLY POST");
+    expect(text()).toContain("In the contact");
+
+    updateContact(id, { company: "Daily Test" });
+    await show(id);
+    expect(text()).not.toContain("In the contact");
+    expect(box("Weekly Post")).not.toBeNull();
+  });
+
+  it("offers a saved main account again after the old one was put back", async () => {
+    const { id, accounts } = ann();
+    research(id, [CHANNEL]);
+    await show(id);
+    await confirm(CHANNEL);
+    expect(text()).toContain("In the contact");
+
+    updateIdentity(accounts!.x, { isPrimary: 0 });
+    updateIdentity(accounts!.linkedin, { isPrimary: 1 });
+    await show(id);
+    expect(text()).not.toContain("In the contact");
+    expect(box(CHANNEL.liveValue)).not.toBeNull();
+  });
+
+  it("says that a new company ends the other current jobs, only when there is more than one", async () => {
+    const said = "This ends the contact's 2 current jobs. They stay in its history.";
+    const { id } = ann();
+    research(id, [COMPANY, TITLE]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    expect(text()).toContain("The old job stays in its history.");
+    expect(text()).not.toContain("current jobs");
+
+    createContactEmployment({ contactId: id, orgId: createOrg({ name: "Side Co" }).id, isCurrent: true, source: "test" });
+    await show(id);
+    expect(text()).toContain(said);
+    expect(text()).not.toContain("The old job stays in its history.");
+    await click(box("Editor at large")!);
+    expect(text()).toContain(said);
+  });
+
   it("offers nothing to change on an archived contact", async () => {
     const { id } = ann();
     research(id, [COMPANY]);
@@ -350,7 +413,7 @@ describe("suggested profile changes", () => {
       await show(id);
       db.run("UPDATE contact_employments SET title = 'Bureau chief'");
       await confirm(COMPANY, TITLE);
-      expect(alert()).toBe("The contact's job title is no longer the one the research compared with. Check the values above. Nothing was changed.");
+      expect(alert()).toBe("The contact's job is no longer the one the research compared with. Check the values above. Nothing was changed.");
       expect(getContactById(id)!.company).toBe("Daily Test");
       expect(text()).toContain("Now: Bureau chief");
       expect(refresh).toHaveBeenCalledOnce();
