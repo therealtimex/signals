@@ -23,8 +23,7 @@ import {
   withGoalWriteRun,
 } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
-import { db, sqlite } from "@/lib/db/client";
-import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
+import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
 import {
@@ -74,7 +73,8 @@ import {
   AGENT_ORCHESTRATION_MESSAGE,
   startAgentWorkflow,
 } from "@/lib/agents/run-agent-workflow";
-import { enrichContact, enrichContactSync } from "@/lib/agents/tools/enrich-contact";
+import { enrichContactCall } from "@/lib/agent-tools/enrich-contact-call";
+import { enrichContactSync } from "@/lib/agents/tools/enrich-contact";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
@@ -167,11 +167,6 @@ import {
   type IdentityProvenanceColumns,
   type IdentityProvenanceWriteOutcome,
 } from "@/lib/identity-provenance";
-import {
-  CONTACT_ALIAS_MAX_LENGTH,
-  CONTACT_ALIASES_MAX,
-  mergeContactAliases,
-} from "@/lib/contact-aliases";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { listContactEmailCandidates } from "@/lib/contacts/email-verification/candidates";
@@ -1252,38 +1247,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
 }
 
 export async function handleEnrichContact(input: z.infer<typeof enrichContactSchema>) {
-  const { contactId, linkedinConnection, runId, ...sent } = input;
-  const data = withoutBlankProfileFields(sent);
-  const contact = getContactById(contactId);
-  if (!contact) {
-    throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
-  }
-  if (data.aliases) {
-    const merged = mergeContactAliases(contact.aliases, data.aliases, contact.name);
-    // The schema caps the raw string; NFKC normalization can lengthen it (e.g. "\uFDFA" → 18 chars).
-    const tooLong = merged.added.find((alias) => alias.length > CONTACT_ALIAS_MAX_LENGTH);
-    if (tooLong !== undefined) {
-      throw new AgentToolError(
-        "VALIDATION_ERROR",
-        `An alias holds at most ${CONTACT_ALIAS_MAX_LENGTH} characters after normalization; this one has ${tooLong.length}.`,
-        { field: "aliases", value: tooLong },
-      );
-    }
-    if (merged.aliases.length > CONTACT_ALIASES_MAX) {
-      throw new AgentToolError(
-        "VALIDATION_ERROR",
-        `A contact holds at most ${CONTACT_ALIASES_MAX} aliases; this write would make ${merged.aliases.length}.`,
-        { field: "aliases", existing: contact.aliases.length, adding: merged.added.length },
-      );
-    }
-  }
-  if (!linkedinConnection) return enrichContact(contactId, data);
-  const write = () => {
-    const result = enrichContactSync(contactId, data);
-    const edge = projectOwnerConnectedTo(contactId, "import:linkedin_csv");
-    return { ...result, connectionProjected: Boolean(edge) };
-  };
-  return withGoalWriteRun(runId, () => sqlite.inTransaction ? write() : db.transaction(write));
+  return enrichContactCall(input);
 }
 
 function resolveSnowballEvidenceReplayIdentity(

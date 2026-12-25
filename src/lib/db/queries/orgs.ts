@@ -657,14 +657,9 @@ export function createOrg(input: CreateOrgInput): Org {
   return db.select().from(orgs).where(eq(orgs.id, id)).get()!;
 }
 
-/** Find or create an org by normalized company name. */
-export function ensureOrgByName(
-  name: string,
-  source = "agent",
-  provenance?: CreationProvenance,
-): Org {
-  const displayName = normalizeOrgName(name);
-  const key = orgDedupeKey(displayName);
+/** The org `ensureOrgByName` would use for this name, without creating one. */
+export function findOrgByName(name: string): Org | undefined {
+  const key = orgDedupeKey(name);
 
   const existing = db
     .select()
@@ -680,9 +675,20 @@ export function ensureOrgByName(
     if (surviving === existing.id) return existing;
     const survivor = db.select().from(orgs).where(eq(orgs.id, surviving)).get();
     if (survivor) return survivor;
-    return existing;
   }
+  return existing;
+}
 
+/** Find or create an org by normalized company name. */
+export function ensureOrgByName(
+  name: string,
+  source = "agent",
+  provenance?: CreationProvenance,
+): Org {
+  const existing = findOrgByName(name);
+  if (existing) return existing;
+
+  const displayName = normalizeOrgName(name);
   const id = nanoid();
   const birthFields = provenance
     ? birthFieldsFromProvenance(normalizeCreationProvenance(provenance))
