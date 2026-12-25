@@ -1,4 +1,5 @@
 /** What the Target Playbook says about the profile changes a runbook suggests (#733). */
+import { webText } from "@/components/explore/explore-runbook-format";
 import type { ProfileDelta } from "@/lib/runbook/contract";
 
 export type ProfileField = ProfileDelta["field"];
@@ -14,6 +15,9 @@ export const PROFILE_FIELD_LABELS: Record<ProfileField, string> = {
   identity: "New account",
 };
 
+/** The person confirms the text they see, so a value they can't see all of is not offered. */
+export const showsWhole = (value: string) => webText(value, Number.POSITIVE_INFINITY) === value.trim();
+
 const inSentence = (field: ProfileField) => PROFILE_FIELD_LABELS[field].toLowerCase();
 
 const AND_LIST = new Intl.ListFormat("en", { type: "conjunction" });
@@ -22,16 +26,39 @@ export function listFields(fields: readonly ProfileField[]): string {
   return AND_LIST.format(fields.map(inSentence));
 }
 
+/** What a new company does to the job title. `titlesThere` are those of current jobs at that company. */
+export function describeTitleThere(titlesThere: readonly (string | null)[]): string {
+  if (titlesThere.every((title) => title === null)) return "The contact gets the new company without a job title. ";
+  // With several, the server picks the job.
+  const [title] = titlesThere;
+  return titlesThere.length === 1 && title ? `The contact keeps its job title at the new company: ${webText(title, 200)}. ` : "";
+}
+
 /** No answer came, so nobody knows whether the changes were stored. */
 export const SAVE_UNKNOWN =
   "Signals did not get an answer, so the change may or may not be saved. Check the values above before you apply it again.";
+
+const TYPE_TITLE = "If the title is right, type it in with Edit on the contact's page.";
 
 /**
  * From an error answer of `POST .../runbook/[runbookId]/apply-deltas`. Each of them means that nothing
  * was written. The server's own sentences can hold ids, so the reason picks the words.
  */
-export function describeSaveRefusal(body: unknown, chosen: readonly ProfileField[]): string {
-  const { details } = (body ?? {}) as { details?: { reason?: string; field?: ProfileField } };
+export function describeSaveRefusal(body: unknown, chosen: readonly ProfileField[], suggestsCompany: boolean): string {
+  const { details } = (body ?? {}) as {
+    details?: { reason?: string; field?: ProfileField; employer?: string | null };
+  };
+  // Only a title for another job comes with an employer, which is null when it can't be named.
+  if (details?.reason === "contact_changed" && details.employer !== undefined) {
+    const job = details.employer
+      ? `the job at ${webText(details.employer, 200)}, which is not the contact's current job`
+      : "another job than the contact's current one";
+    return `The suggested job title is for ${job}. ${TYPE_TITLE} Nothing was changed.`;
+  }
+  if (details?.reason === "title_needs_company") {
+    const next = suggestsCompany ? "Choose a suggested company too." : TYPE_TITLE;
+    return `A job title is kept with the current company, and this contact has none. ${next} Nothing was changed.`;
+  }
   const field = details?.field && Object.hasOwn(PROFILE_FIELD_LABELS, details.field) ? inSentence(details.field) : "value";
   return `${refusalReason(details?.reason, field, chosen)} Nothing was changed.`;
 }
@@ -52,12 +79,9 @@ function refusalReason(reason: string | undefined, field: string, chosen: readon
     case "suggestion_mismatch":
       return `The runbook does not suggest this ${field}. Reload the page, then try again.`;
     case "contact_changed":
-      // For a title, the server also means that the contact has another job now.
-      return `The contact's ${field === inSentence("title") ? "job" : field} is no longer the one the research compared with. Check the values above.`;
+      return `The contact's ${field} is no longer the one the research compared with. Check the values above.`;
     case "identity_not_supported":
       return "An account can't be added from a suggestion. Add it to the contact yourself.";
-    case "title_needs_company":
-      return "A job title is kept with the current company, and this contact has none. Choose a company too, or add one first.";
     case "no_account_for_bio":
       return "A bio is kept on one of the contact's accounts, and this contact has none. Add an account first.";
     case "bio_from_inactive_account":

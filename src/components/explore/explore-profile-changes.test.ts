@@ -8,7 +8,7 @@ import { POST } from "@/app/api/contacts/[id]/runbook/[runbookId]/apply-deltas/r
 import { ContactExploreCardView } from "@/components/contact-explore-card";
 import { ExploreContactDrawer } from "@/components/explore/explore-contact-drawer";
 import { db } from "@/lib/db/client";
-import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
 import { archiveContact, createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
@@ -389,6 +389,51 @@ describe("suggested profile changes", () => {
     expect(text()).toContain(said);
   });
 
+  it("says which job title stays when the new company is already a current job", async () => {
+    const { id } = ann();
+    const there = createContactEmployment({ contactId: id, orgId: createOrg({ name: "WEEKLY  Post" }).id, title: "Advisor", isCurrent: true, startedAt: null, source: "test" });
+    updateContactEmployment(there.id, { startedAt: 1 });
+    db.run("UPDATE contact_employments SET started_at = 2 WHERE title = 'Reporter'");
+    research(id, [COMPANY]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    expect(text()).toContain("The contact keeps its job title at the new company: Advisor. The old job stays in its history.");
+    expect(text()).not.toContain("without a job title");
+    await click(applyButton()!);
+    expect(getContactById(id)!.title).toBe("Advisor");
+
+    updateContactEmployment(there.id, { title: null });
+    updateContact(id, { company: "Daily Test" });
+    createContactEmployment({ contactId: id, orgId: there.orgId, title: null, isCurrent: true, source: "test" });
+    db.run("UPDATE contact_employments SET started_at = 9 WHERE org_id <> '" + there.orgId + "'");
+    await show(id);
+    await click(box("Weekly Post")!);
+    expect(text()).toContain("The contact gets the new company without a job title.");
+  });
+
+  it("claims and offers nothing after a failed load, until the values are there again", async () => {
+    const { id } = ann();
+    createOrg({ name: "WEEKLY POST" });
+    research(id, [COMPANY]);
+    await show(id);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    let down = true;
+    vi.mocked(fetch).mockImplementation(async (...args) =>
+      down && String(args[0]) === `/api/contacts/${id}` ? Response.json({}, { status: 500 }) : answered(...args));
+    await confirm(COMPANY);
+    expect(getContactById(id)!.company).toBe("WEEKLY POST");
+    expect(text()).toContain("Signals could not load what the contact has now, so nothing can be applied.");
+    expect(text()).not.toContain("In the contact");
+    expect(box("Weekly Post")).toBeNull();
+
+    updateContact(id, { company: "Daily Test" });
+    down = false;
+    await click([...container.querySelectorAll("button")].find((node) => node.textContent === "Load it again")!);
+    expect(text()).not.toContain("Signals could not load");
+    expect(text()).not.toContain("In the contact");
+    expect(box("Weekly Post")).not.toBeNull();
+  });
+
   it("offers nothing to change on an archived contact", async () => {
     const { id } = ann();
     research(id, [COMPANY]);
@@ -413,7 +458,7 @@ describe("suggested profile changes", () => {
       await show(id);
       db.run("UPDATE contact_employments SET title = 'Bureau chief'");
       await confirm(COMPANY, TITLE);
-      expect(alert()).toBe("The contact's job is no longer the one the research compared with. Check the values above. Nothing was changed.");
+      expect(alert()).toBe("The contact's job title is no longer the one the research compared with. Check the values above. Nothing was changed.");
       expect(getContactById(id)!.company).toBe("Daily Test");
       expect(text()).toContain("Now: Bureau chief");
       expect(refresh).toHaveBeenCalledOnce();
@@ -447,6 +492,38 @@ describe("suggested profile changes", () => {
       expect(text()).toContain("At the time of the research: nothing");
       await confirm(TITLE);
       expect(alert()).toContain("A job title is kept with the current company, and this contact has none.");
+      expect(alert()).toContain("type it in with Edit on the contact's page.");
+    });
+
+    it("says to choose the company too, only when the runbook has one to choose", async () => {
+      const { id } = ann({ employed: false });
+      research(id, [COMPANY, TITLE]);
+      await show(id);
+      await confirm(TITLE);
+      expect(alert()).toContain("Choose a suggested company too.");
+
+      const other = createContact({ name: "Bo", relationshipGoal: "connect" }).id;
+      research(other, [{ ...COMPANY, liveValue: "Weekly\u200BPost" }, TITLE]);
+      await show(other);
+      await confirm(TITLE);
+      expect(alert()).not.toContain("Choose a suggested company too.");
+    });
+
+    it("names the employer a refused title belongs to", async () => {
+      const { id } = ann();
+      research(id, [TITLE]);
+      await show(id);
+      db.run("UPDATE contact_employments SET title = NULL");
+      updateContact(id, { company: "Other Corp", title: "Reporter" });
+      await confirm(TITLE);
+      expect(alert()).toBe(
+        "The suggested job title is for the job at Daily Test, which is not the contact's current job. If the title is right, type it in with Edit on the contact's page. Nothing was changed.",
+      );
+
+      applyAnswer = () =>
+        Response.json({ details: { reason: "contact_changed", field: "title", employer: null } }, { status: 409 });
+      await click(applyButton()!);
+      expect(alert()).toContain("The suggested job title is for another job than the contact's current one.");
     });
 
     it("says that a bio needs an account", async () => {

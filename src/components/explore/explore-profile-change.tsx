@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { ProfileDelta } from "@/lib/runbook/contract";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { PROFILE_FIELD_LABELS } from "@/components/explore/explore-profile-change-format";
+import { PROFILE_FIELD_LABELS, showsWhole } from "@/components/explore/explore-profile-change-format";
 import { formatDay, webLink, webText } from "@/components/explore/explore-runbook-format";
 import { SourceLink } from "@/components/explore/explore-source-link";
 import { WebText } from "@/components/explore/explore-web-text";
@@ -33,8 +33,7 @@ export function ExploreProfileChange({
   const { field, crmValue, liveValue } = delta;
   const link = webLink(delta.sourceUrl);
   const newValue = webText(liveValue, Number.POSITIVE_INFINITY);
-  // The person confirms the text they see, so a value they can't see all of is not offered.
-  const hidesText = newValue !== liveValue.trim();
+  const hidesText = !showsWhole(liveValue);
   const offered = canChange && !alreadySaved && field !== "identity" && !hidesText;
   const moved = !alreadySaved && currentValue !== undefined && currentValue !== (crmValue?.trim() || null);
 

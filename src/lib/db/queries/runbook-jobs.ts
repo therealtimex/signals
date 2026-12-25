@@ -460,23 +460,6 @@ function scopeOf(provenance: RunbookJobProvenance, contactSeenPosts: readonly Ru
     : "local_only";
 }
 
-/** Whether what the agent wrote about this job may hold private text: by the job itself, or by its contact's runbook. */
-export function isRunbookJobPrivate(job: Pick<RunbookJobView, "contactId" | "goal" | "provenance">): boolean {
-  if (scopeOf(job.provenance, seenPostsOf(job.contactId, db)) !== "shared") return true;
-  const active = db
-    .select({ scope: contactRunbooks.scope })
-    .from(contactRunbooks)
-    .where(
-      and(
-        eq(contactRunbooks.contactId, job.contactId),
-        eq(contactRunbooks.goal, job.goal),
-        eq(contactRunbooks.status, "active"),
-      ),
-    )
-    .get();
-  return active !== undefined && active.scope !== "shared";
-}
-
 function seenPostsOf(contactId: string, runner: DbRunner): RunbookSeenPost[] {
   return runner
     .select()

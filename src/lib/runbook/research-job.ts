@@ -9,7 +9,6 @@ import {
   failRunbookJob,
   getLatestRunbookJob,
   getRunbookJobById,
-  isRunbookJobPrivate,
   recordRunbookJobLaunch,
   startRunbookJob,
   timeOutRunbookJob,
@@ -176,12 +175,13 @@ async function handOffRunbookJob(job: RunbookJobView, input: RunbookResearchInpu
   }
 }
 
-const PRIVATE_AGENT_ERROR = "The agent could not finish the research. What it wrote about that is private.";
+const AGENT_FAILED = "The agent could not finish the research. What it wrote is shown only in Signals.";
 
 /** A job as callers and agents see it, without its run id or session id. */
 export function describeRunbookJob(job: RunbookJobView, options: { includeLocalOnly?: boolean } = {}) {
-  // The agent's own words can come from a private post, like the runbook's.
-  const withheld = job.errorCode === "agent_failed" && !options.includeLocalOnly && isRunbookJobPrivate(job);
+  // The agent's own words can come from a private post. Whether they do can't be told, least of all
+  // after a merge, which moves the posts to another contact and leaves the job.
+  const withheld = job.errorCode === "agent_failed" && !options.includeLocalOnly;
   return {
     jobId: job.id,
     contactId: job.contactId,
@@ -189,7 +189,7 @@ export function describeRunbookJob(job: RunbookJobView, options: { includeLocalO
     status: job.status,
     // Not recorded until the job has a thread.
     dispatchState: job.dispatchState ?? "dispatching",
-    error: withheld ? PRIVATE_AGENT_ERROR : (job.error?.slice(0, 1_000) ?? null),
+    error: withheld ? AGENT_FAILED : (job.error?.slice(0, 1_000) ?? null),
     errorCode: job.errorCode,
     createdAt: job.createdAt,
     deadlineAt: job.deadlineAt,

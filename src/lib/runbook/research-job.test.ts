@@ -504,17 +504,18 @@ describe("runbook research job", () => {
       expect(getWorkflowRun(job.workflowRunId)?.errors).toBe(JSON.stringify(["The agent's result did not pass the checks."]));
     });
 
-    it.each([
-      ["a private post", "local_only"],
-      ["a shared post", "shared"],
-    ] as const)("shows what the agent wrote on failure to the person, and to others only when it isn't private (%s)", async (_case, scope) => {
+    it("shows what the agent wrote on failure only to the person, also after a merge", async () => {
       const { contact, job } = await startedJob();
-      logSeenPost({ contactId: contact.id, url: "https://example.com/p", excerpt: "One", scope });
+      logSeenPost({ contactId: contact.id, url: "https://example.com/p", excerpt: "One" });
       const said = "The post about the move says nothing.";
       await invoke("complete_runbook_job", { jobId: job.id, success: false, error: said });
+      const others = async () =>
+        JSON.stringify([await invoke("get_runbook_job", { jobId: job.id }), readContactRunbook(contact.id, "connect")]);
 
-      const read = [await invoke("get_runbook_job", { jobId: job.id }), readContactRunbook(contact.id, "connect")];
-      for (const answer of read) expect(JSON.stringify(answer).includes(said)).toBe(scope === "shared");
+      expect(await others()).not.toContain(said);
+      mergeContacts({ primaryContactId: createContact({ name: "Kept" }).id, secondaryContactIds: [contact.id] });
+      expect(await others()).not.toContain(said);
+      expect(await others()).toContain("What it wrote is shown only in Signals.");
       expect(JSON.stringify(readContactRunbook(contact.id, "connect", { includeLocalOnly: true }))).toContain(said);
       expect(getWorkflowRun(job.workflowRunId)?.errors).toBe(JSON.stringify(["The agent could not finish the research."]));
     });

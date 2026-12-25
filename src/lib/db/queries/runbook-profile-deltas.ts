@@ -1,7 +1,7 @@
 /**
  * Applies the profile changes a runbook suggests (`profileDeltas`, #733 Phase 2) once a person has
  * confirmed them. The suggested values come from web pages: nothing here applies one unasked, and no
- * error repeats a value.
+ * error repeats one. The only stored value in an error is the employer a refused title belongs to.
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -68,8 +68,14 @@ export type ApplyRunbookDeltasResult = {
   freshness: RunbookFreshness;
 };
 
-function refuse(code: AgentToolErrorCode, reason: string, message: string, field?: DeltaField): never {
-  throw new AgentToolError(code, message, { reason, ...(field ? { field } : {}) });
+function refuse(
+  code: AgentToolErrorCode,
+  reason: string,
+  message: string,
+  field?: DeltaField,
+  more: Record<string, unknown> = {},
+): never {
+  throw new AgentToolError(code, message, { reason, ...(field ? { field } : {}), ...more });
 }
 
 /** Text of only spaces is no value, as the contact page reads it. */
@@ -142,17 +148,29 @@ function hasCrmValue(contact: ContactDTO, { field, crmValue }: ConfirmedChange):
   }
 }
 
+/** The employer the research was given, also after its organization was merged into another one. */
+function researchedOrgId(runbook: ContactRunbookView): string | undefined {
+  const { orgIds } = runbook.sourceWindow as { orgIds?: string[] };
+  return orgIds?.[0] && resolveSurvivingOrgId(orgIds[0]);
+}
+
 /**
  * Whether the job that a title would be written to is the one the title is about: a shared job at the
- * employer the research was given, or at the company that the same runbook suggests.
+ * employer the research was given, or at the company that the same runbook suggests. That company can
+ * be a private organization: confirming it stores a shared job there.
  */
 function isResearchedJob(job: ContactEmployment, runbook: ContactRunbookView): boolean {
-  if (!isSharedEmployment(job)) return false;
-  const { orgIds } = runbook.sourceWindow as { orgIds?: string[] };
-  return (
-    (orgIds ?? []).some((orgId) => resolveSurvivingOrgId(orgId) === job.orgId) ||
-    runbook.profileDeltas.some(({ field, liveValue }) => field === "company" && findOrgByName(liveValue)?.id === job.orgId)
+  if (job.scope !== "shared") return false;
+  if (job.orgId === researchedOrgId(runbook)) return isSharedEmployment(job);
+  return runbook.profileDeltas.some(
+    ({ field, liveValue }) => field === "company" && findOrgByName(liveValue)?.id === job.orgId,
   );
+}
+
+/** The name of the employer the research was given, or null when the contact has no shared job there now. */
+function researchedEmployer(contact: ContactDTO, runbook: ContactRunbookView): string | null {
+  const orgId = researchedOrgId(runbook);
+  return contact.employments.find((job) => job.orgId === orgId && isSharedEmployment(job))?.orgName ?? null;
 }
 
 function writePrimaryChannel(contact: ContactDTO, channel: string): void {
@@ -247,7 +265,7 @@ export function applyRunbookDeltas(input: {
             refuse(
               "CONFLICT",
               "title_needs_company",
-              "A title is kept with the contact's current company, and it has none. Set the company first.",
+              "A title is kept with the contact's current company, and it has none. Apply a company that this runbook suggests too, or edit the contact.",
               "title",
             );
           }
@@ -255,8 +273,9 @@ export function applyRunbookDeltas(input: {
             refuse(
               "CONFLICT",
               "contact_changed",
-              "The contact's current job is not the one this suggestion was made against. Review it again.",
+              "The contact's current job is not the one this suggestion was made against. If the title is right, edit the contact.",
               "title",
+              { employer: researchedEmployer(contact, runbook) },
             );
           }
         }

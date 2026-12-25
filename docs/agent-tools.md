@@ -801,8 +801,8 @@ changes" below).
   post is saved as private unless the call says `scope: "shared"`, and the agent is told to leave
   `scope` out. A private runbook reads `private: true` with `runbook: null`, never `missing`. The
   `GET` route returns its content with `includeLocalOnly=true`; the tools never do. What the agent wrote when it
-  gave up (`job.error`) is withheld in the same way while the contact has a private seen post or its
-  runbook for the goal is private. The workflow run never holds it.
+  gave up (`errorCode: "agent_failed"`) is in `job.error` only with `includeLocalOnly=true`; every other
+  answer has a fixed sentence there, and so has the workflow run.
 - **Use in a dispatch.** `dispatch_goal_tactic` (and its route) gives a fresh runbook for the
   dispatched goal to the nurture run's agent, in a section of its own in the brief, also when the
   caller passes `customPrompt`. Its text goes nowhere else: not into the task, the returned `tactic`
@@ -863,8 +863,10 @@ there is no agent tool for it, and an agent must not call it on its own.
 - **Refusals** write nothing and give `details.reason`, with `details.field` when one field is the cause.
   `404`: `contact_not_found`, `runbook_not_found` (also another contact's runbook). `400`:
   `identity_not_supported`, or an invalid body. `409`: `contact_changed` (the contact no longer has
-  `crmValue`, or a title was sent without its company and the contact's current job is not a shared one
-  at the employer the research was given or at the company the runbook suggests),
+  `crmValue`, or a title was sent without its company and the contact's current job is neither a
+  shared one at the employer the research was given, with a shared organization, nor a shared one at the
+  company the runbook suggests, whose organization can be private; `details.employer` then names the
+  employer the research was given, or is `null` when the contact has no shared job there),
   `suggestion_mismatch` (the runbook has no such suggestion), `runbook_not_active`,
   `runbook_private`, `contact_archived`, `contact_merged`, `title_needs_company`, `no_account_for_bio`,
   `bio_from_inactive_account`, `channel_not_an_account`, and `changes_conflict` (one confirmed change

@@ -84,9 +84,12 @@ describe("/api/contacts/[id]/runbook", () => {
     const contact = createContact({ name: "Failed" });
     const { job } = await (await generate(contact.id)).json();
     failRunbookJob(job.jobId, { error: "No public trace.", errorCode: "agent_failed" });
-    expect(await (await read(contact.id)).json()).toMatchObject({
+    expect(await (await read(contact.id, "goal=connect&includeLocalOnly=true")).json()).toMatchObject({
       freshness: "missing",
       job: { status: "failed", error: "No public trace." },
+    });
+    expect(await (await read(contact.id)).json()).toMatchObject({
+      job: { status: "failed", errorCode: "agent_failed", error: expect.stringContaining("shown only in Signals") },
     });
   });
 

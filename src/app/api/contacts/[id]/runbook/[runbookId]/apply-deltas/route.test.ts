@@ -123,7 +123,9 @@ async function expectRefusal(
   const answer = await apply(...request);
   expect(answer).toMatchObject({ status, body: { details } });
   expect(everyRow()).toEqual(before);
-  const text = JSON.stringify(answer.body);
+  // A refused title names the employer it belongs to, and nothing else.
+  const { employer: _employer, ...said } = answer.body.details;
+  const text = JSON.stringify({ ...answer.body, details: said });
   for (const { crmValue, liveValue } of [COMPANY, TITLE, BIO, { crmValue: "ann-l", liveValue: CHANNEL.liveValue }]) {
     expect(text).not.toContain(crmValue);
     expect(text).not.toContain(liveValue);
@@ -364,7 +366,7 @@ it("a title of only spaces counts as none", async () => {
 
 describe("a title belongs to the job the research was about", () => {
   const NEW_TITLE = { ...TITLE, crmValue: null };
-  const REFUSED = { reason: "contact_changed", field: "title" };
+  const REFUSED = { reason: "contact_changed", field: "title", employer: "Daily Test" };
   const untitled = ({ contactId }: { contactId: string }) => updateContact(contactId, { title: null });
   const job = (contactId: string, name: string, over: Partial<Parameters<typeof createContactEmployment>[0]> = {}) =>
     createContactEmployment({ contactId, orgId: ensureOrgByName(name).id, title: null, isCurrent: true, source: "test", ...over });
@@ -379,7 +381,26 @@ describe("a title belongs to the job the research was about", () => {
     const contactId = createContact({ name: "Bo" }).id;
     const runbookId = research(contactId, [NEW_TITLE]);
     job(contactId, "Other Corp");
-    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, REFUSED);
+    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, { ...REFUSED, employer: null });
+  });
+
+  it("is refused without the employer's name when the contact's job there, or the organization, is private by now", async () => {
+    const { contactId, runbookId } = researched([NEW_TITLE], "shared", untitled);
+    updateContact(contactId, { company: "Other Corp" });
+    db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.name, "Daily Test")).run();
+    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, { ...REFUSED, employer: null });
+    db.update(orgs).set({ scope: "shared" }).run();
+    db.update(contactEmployments).set({ scope: "local_only" }).where(eq(contactEmployments.isCurrent, false)).run();
+    await expectRefusal([contactId, runbookId, [NEW_TITLE]], 409, { ...REFUSED, employer: null });
+  });
+
+  it("is stored after the company of the same runbook when that organization is private", async () => {
+    const { id } = createOrg({ name: COMPANY.liveValue });
+    db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, id)).run();
+    const { contactId, runbookId } = researched([COMPANY, NEW_TITLE], "shared", untitled);
+    await apply(contactId, runbookId, [COMPANY]);
+    expect(await apply(contactId, runbookId, [NEW_TITLE])).toMatchObject({ status: 200 });
+    expect(getContactById(contactId)).toMatchObject({ company: COMPANY.liveValue, title: TITLE.liveValue });
   });
 
   it.each(["Other Corp", "Daily Test"])("never goes to a newer private job (at %s), and the answer doesn't tell of one", async (name) => {

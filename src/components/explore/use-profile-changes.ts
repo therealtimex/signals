@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import type { ProfileDelta } from "@/lib/runbook/contract";
 import type { ApplyRunbookDeltasResult } from "@/lib/db/queries/runbook-profile-deltas";
 import {
@@ -6,16 +7,17 @@ import {
   listFields,
   PROFILE_FIELDS,
   SAVE_UNKNOWN,
+  showsWhole,
   type ProfileField,
 } from "@/components/explore/explore-profile-change-format";
 
+type Job = { isCurrent: boolean; orgName: string; title: string | null };
 type ContactValues = Partial<Record<"company" | "title" | "bio", string | null>> & {
-  /** Employer names, one for each current job. */
-  currentJobs: string[];
+  currentJobs: Job[];
   primaryAccountId: string | null;
 };
 type ContactAnswer = Pick<ContactValues, "company" | "title" | "bio"> & {
-  employments?: Array<{ isCurrent: boolean; orgName: string }>;
+  employments?: Job[];
   identities?: Array<{ id: string; isPrimary: number | boolean | null }>;
 };
 /** A value this page saved, and what the contact held right after that; not known until it was loaded. */
@@ -45,6 +47,8 @@ export function useProfileChanges(input: {
   /** Saved values that can't be told from the contact's own text: a company keeps its own spelling. */
   const [confirmed, setConfirmed] = useState<Partial<Record<"company" | "primary_channel", Confirmed>>>({});
   const [values, setValues] = useState<ContactValues | null>(null);
+  /** The last load failed: nothing is known about the contact now, and nothing is offered. */
+  const [valuesFailed, setValuesFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 
@@ -55,12 +59,17 @@ export function useProfileChanges(input: {
     const response = await fetch(`/api/contacts/${contactId}`).catch(() => null);
     const contact = response?.ok ? ((await response.json().catch(() => null)) as ContactAnswer | null) : null;
     // A load sent before the changes were saved must not bring the old values back.
-    if (contact && load === newestLoad.current) {
+    if (load !== newestLoad.current) return;
+    setValuesFailed(!contact);
+    if (!contact) {
+      setValues(null);
+      setConfirmed({});
+    } else {
       const loaded: ContactValues = {
         company: contact.company,
         title: contact.title,
         bio: contact.bio,
-        currentJobs: (contact.employments ?? []).flatMap((job) => (job.isCurrent ? [job.orgName] : [])),
+        currentJobs: (contact.employments ?? []).filter((job) => job.isCurrent),
         primaryAccountId: contact.identities?.find((account) => account.isPrimary)?.id ?? null,
       };
       setValues(loaded);
@@ -109,16 +118,18 @@ export function useProfileChanges(input: {
   const newTitle = chosenDeltas.find((delta) => delta.field === "title");
   const keptTitle =
     newCompany && !newTitle ? deltas.find((delta) => delta.field === "title" && hasValue(delta)) : undefined;
-  /** A new company ends every current job at another one. */
-  const endingJobs = newCompany
-    ? (values?.currentJobs ?? []).filter((name) => plain(name)?.toLowerCase() !== plain(newCompany.liveValue)?.toLowerCase()).length
-    : 0;
+  /** A new company ends every current job at another one. A current job there stays, with its title. */
+  const isThere = (job: Job) => newCompany !== undefined && orgDedupeKey(job.orgName) === orgDedupeKey(newCompany.liveValue);
+  const currentJobs = values?.currentJobs ?? [];
+  const endingJobs = newCompany ? currentJobs.filter((job) => !isThere(job)).length : 0;
+  const titlesThere = [...new Set(currentJobs.flatMap((job) => (isThere(job) ? [plain(job.title)] : [])))];
 
   async function apply() {
     if (saving || chosenDeltas.length === 0) return;
     const fields = chosenDeltas.map((delta) => delta.field);
     setSaving(true);
     setResult(null);
+    const suggestsCompany = deltas.some((delta) => delta.field === "company" && !hasValue(delta) && showsWhole(delta.liveValue));
     let outcome: SaveResult = { saved: false, message: SAVE_UNKNOWN };
     try {
       const response = await fetch(`/api/contacts/${contactId}/runbook/${runbookId}/apply-deltas?includeLocalOnly=true`, {
@@ -139,7 +150,7 @@ export function useProfileChanges(input: {
           ...(channel ? { primary_channel: { liveValue: channel.liveValue } } : {}),
         }));
       } else {
-        outcome = { saved: false, message: describeSaveRefusal(await response.json().catch(() => null), fields) };
+        outcome = { saved: false, message: describeSaveRefusal(await response.json().catch(() => null), fields, suggestsCompany) };
       }
     } catch {
       // No answer, or half of one: `SAVE_UNKNOWN`.
@@ -150,7 +161,7 @@ export function useProfileChanges(input: {
     onSettled();
   }
 
-  return { chosen, chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, choose, currentValue, hasValue, saving, result, apply };
+  return { chosen, chosenDeltas, newCompany, newTitle, keptTitle, titlesThere, endingJobs, valuesFailed, loadValues, choose, currentValue, hasValue, saving, result, apply };
 }
 
 function describeSaved(changes: ApplyRunbookDeltasResult["changes"]): string {
