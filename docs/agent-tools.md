@@ -1179,6 +1179,40 @@ export SIGNALS_BASE_URL="$(.claude/skills/realtimex-signals/scripts/resolve-base
 .claude/skills/realtimex-signals/scripts/invoke-tool.sh query_analytics
 ```
 
+### Finishing a run with the CLI
+
+The CLI that ships with every Signals after version 0.2.45 has a short command to finish a workflow run:
+
+```bash
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh \
+  workflows complete --status completed --summary "12 replies posted" --processed-items 15 --success-items 12 -- <runId>
+```
+
+It calls `complete_workflow_run` through `/api/agent-tools/invoke` and prints the tool's result, so the
+same rules apply. `--status` is `completed` (the default) or `failed`. A counter that isn't given isn't
+sent. The run ID goes last, after `--`, because it can start with a dash. `--dry-run` shows the request
+and doesn't send it. For `errors`, `createdContactIds` and `result`, which some workflows ask for, call
+the tool itself.
+
+The main exit codes of the command:
+
+- `0`: Signals accepted the call. Read `status` in the answer. Signals' own checks can turn `completed` into
+  `failed`, a cancelled run stays cancelled, and a completed run stays completed.
+- `2`: a wrong or missing value.
+- `3`: there is no such run.
+- `5`: Signals reported another error, didn't answer or couldn't be reached.
+
+If the launcher can't reach Signals, it ends before the command starts: with the exit code of `curl` when
+`SIGNALS_BASE_URL` is set, and with 1 when it finds no Signals by itself.
+
+The command sends its request at most once, also when the connection is lost or there is no answer
+within `--timeout` (60 seconds unless set). Signals may have finished the run all the same, so check the
+run before you repeat the command: a run with immediate follow-on workflows can start them again at each
+completion.
+
+The npm package `@realtimex/signals-pp-cli` 0.2.38, which the launcher falls back to, doesn't have this
+command. Run briefs therefore keep naming the tool, which works everywhere.
+
 ### Direct API
 
 1. Configure the Signals Local App in RTX (see [local-app.md](./local-app.md)).
