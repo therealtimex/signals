@@ -140,6 +140,7 @@ tools included, with `403` and a `code`:
 | `delete_event` | graph | Delete an event and every link to it (member roles, goal `targets`) in one transaction; contacts, orgs and goals are unchanged; can't be undone |
 | `query_launches` | graph | List GTM launches with variant summaries (`variantType`, `predictionConfidence`, `simulatedAt`, `contentItemId` additive fields) and goal links |
 | `upsert_launch` | graph | Create or update a GTM launch. An omitted `scope` keeps the stored one. A call that carries `metadata.writing` cannot widen a `local_only` launch to `shared`: it is refused with `VALIDATION_ERROR` (`details.reason: "launch_scope_widening"`, `details.launchId`) and nothing is written; widen with a scope-only update (`scope: "shared"`, no `metadata.writing`), then send the content write. Narrowing to `local_only` is accepted in any call. `PUT /api/launches/{id}` applies the same rule. See "Writing content tools" for what a widening does to sources |
+| `approve_launch_evidence` | content | Record by ID, without any text, the approval that the agent reports for a launch's private sources (`context`) and private claims (`output`), or withdraw it; see "Approving sources and claims by ID" below |
 | `upsert_variant` | graph | Create/update a launch variant; writing variants derive audit, approval, capability, and lineage server-side |
 | `materialize_variant` | graph | Create or refresh the one approved content artifact for a current writing variant |
 | `revoke_variant_approval` | graph | Revoke writing approval and return an unqueued approved artifact to draft |
@@ -798,6 +799,76 @@ and Signals-owned lineage. The legacy `status: "published"` shortcut is unavaila
 variants. `materialize_variant` checks the current spine, audit, approval, target, and ordered
 units before even an idempotent return. It can report `AUDIT_STALE`, `AUDIT_BLOCKED`,
 `APPROVAL_REQUIRED`, `CAPABILITY_UNSUPPORTED`, or `TARGET_REQUIRED`.
+
+### Approving sources and claims by ID
+
+`approve_launch_evidence` (#562) records an approval without sending the protected text again. It
+records the approval that the agent reports: Signals can't tell whether a person said it.
+
+```json
+{
+  "launchId": "<launch>",
+  "evidenceRevision": "<launch.writing.evidenceRevision from get_writing_context>",
+  "context": {
+    "sourceIds": ["src_a1b2c3d4"],
+    "approval": { "by": "user", "at": 1750000000, "evidence": { "kind": "thread_message", "workspaceSlug": "<workspace>", "threadSlug": "<thread>", "note": "<the person's words>" } }
+  }
+}
+```
+
+- **Two separate approvals.** `context.sourceIds` lets an agent read private sources.
+  `output.claimIds` lets private claims be published and sets their `includeInOutput` to `true`.
+  Neither gives the other.
+- **Order for a hidden claim:** approve its source for context, read `get_writing_context` again, show
+  the person the claim, then approve the output. An `output` approval is refused
+  (`claim_text_hidden`) while the claim's text is hidden, also when the same call approves the source.
+- **Evidence** is always a `thread_message` with the thread and the person's words in `note`.
+- **`evidenceRevision`** comes from the read that the person's approval is based on. When a source or
+  claim changed since, the call is a `CONFLICT` (`evidence_changed`): read again and ask again. Every
+  `upsert_launch` that sends `sources`, `spine` or `brief` ends the revision, also when it changes
+  nothing.
+- **An approval given here is bound to what was approved.** Permission to read ends when the source
+  changes: its text, address, or the title and text of the content item, the file or the brief behind
+  it, also when no write touches the launch. Other fields of a content item, such as `platformData`,
+  are not bound. Permission to publish ends when the claim itself changes, not when only its source
+  does.
+- **`givenById: true`** marks such an approval on a claim in `get_writing_context`. Send it back as you
+  read it: it stands for the stored approval. When that was withdrawn or the entry is another one, the
+  approval is dropped. The same holds for `boundTo` in a document from the launch REST route. A source
+  shows its approval only as `contextApproval: true`. Leave that out when you send the source: the
+  stored approval stays, and `sources` refuses `true`.
+- **A text for a hidden claim never keeps its approval by ID,** also when the text is right: with
+  `includeInOutput: true` the call is refused, otherwise the approval ends. Send a hidden
+  claim back without its text, as you read it, and it stays as stored. You can set its
+  `includeInOutput` to `false`; any other change without the text is refused
+  (`claim_text_hidden`).
+- **A spine stored after its sources were approved** gets their approvals by ID, as long as the entries
+  are unchanged.
+- **Approvals sent through `upsert_launch`** work as before and are not bound. That includes an
+  approval that is sent without its mark.
+- **All or nothing.** An ID that the launch doesn't have refuses the whole call
+  (`evidence_id_unknown`), and so do `source_changed`, `source_copies_differ` and `claim_copies_differ`.
+- **`source_copies_differ`:** `writing.sources` and `writing.spine.sources` hold the source with
+  different content, which versions up to 0.2.45 could leave behind. The source can be approved by ID
+  only after its complete entry, with title and excerpt, was sent again in both lists.
+- **The answer** lists the IDs per part as `approved`, `alreadyApproved`, `notNeeded` (public),
+  `withdrawn` or `notApproved`, and never a text. A repeated call changes nothing and keeps the first
+  evidence.
+- **Withdraw** with `"action": "withdraw"` and the IDs. It needs neither `evidenceRevision` nor
+  `approval` and also works after the texts changed. An ID that the launch no longer has refuses the
+  whole call; the error names it. A private claim gets `includeInOutput: false`.
+- **Effect on variants.** A context approval changes no spine hash, so audits and approvals stay valid.
+  One exception: replacing or withdrawing an approval that came through `upsert_launch` changes the
+  hash once. Earlier audits then no longer count, and approved variants that are not queued yet go
+  back to draft.
+  An output approval or withdrawal changes `writing.spineHash`, and approved variants that are not
+  queued yet go back to draft (`writing.revokedVariantIds`).
+- **Posts already handed to publishing are not stopped.** `writing.postsNotStopped` lists each one
+  whose evidence differs from the launch's, with its `publishJobId`. An X reply that is on its way has
+  none (`null`) and can't be stopped here. To stop another one that isn't out yet,
+  call `update_publish_job` with that `jobId` and `status: "failed"`: the publish scripts check the job
+  before they open the composer. A script that is past that check can still post. A post that is out
+  has to be deleted on the platform.
 
 **Account objective (#549).** On a workflow-composed launch, `get_writing_context` projects the
 server-stamped scope as `launch.writing.composition` (`consumer`, `mandate`, `workflowRunId`,

@@ -11,8 +11,10 @@ origin.
 3. Do not refetch a redacted source with `get_content`. That would bypass the launch snapshot.
 4. Mark notes, files, and URLs private when the user says so. Email, DM, inbound, and local-only
    sources remain private regardless of agent input.
-5. Add `contextApproval` only after an explicit user message permitting that private source in
-   this run. Preserve the verbatim message as evidence.
+5. Record a context approval only after an explicit user message permitting that private source in
+   this run. Call `approve_launch_evidence` with the source IDs under `context`, the
+   `launch.writing.evidenceRevision` you read, and the verbatim message as evidence. Never send the
+   source again for it. Then read `get_writing_context` again.
 
 ## Claim extraction
 
@@ -20,7 +22,20 @@ origin.
 - Default `verbatimRequired: true` for numbers, dates, names, quotes, and citations.
 - Inherit source sensitivity. Private claims default to `includeInOutput: false`.
 - Set private output approval only after the user explicitly names or clearly identifies the claim
-  and approves its use.
+  and approves its use. Call `approve_launch_evidence` with the claim IDs under `output`. When a
+  claim's text is hidden, first get its source approved for context, read again and show the user
+  the claim: approval to read a source is never approval to publish a claim from it.
+- Send a claim's approval back as you read it, with `givenById`, and a claim whose text is hidden
+  without a text. Leave out the `contextApproval: true` that you read on a source: the stored approval
+  stays.
+- An approval to publish a claim ends when the claim changes, not when only its source does. When a
+  source changed, check whether its claims still hold and ask the user again if they don't.
+- When the user takes an approval back, call `approve_launch_evidence` with `action: "withdraw"`.
+  Posts listed in `writing.postsNotStopped` were handed to publishing before and are not stopped:
+  tell the user. One without a `publishJobId` can't be stopped here. To stop another one that isn't
+  out yet, call `update_publish_job` with its `publishJobId` as
+  `jobId` and `status: "failed"`. A publish script that has already checked the job can still post.
+  A post that is out has to be deleted on the platform.
 - Make the message core supported by at least one proof claim, or state it under `opinion`.
 - Keep proof claim IDs limited to claims a valid output is expected to carry.
 

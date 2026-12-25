@@ -29,6 +29,7 @@ describe("smoke: agent tools API", () => {
           "create_content_draft",
           "update_content_draft",
           "get_writing_context",
+          "approve_launch_evidence",
           "list_voice_profiles",
           "get_voice_profile",
           "upsert_voice_profile",

@@ -100,8 +100,10 @@ import {
   uploadPublishMediaSchema,
 } from "@/lib/agent-tools/profile-publish-handlers";
 import {
+  approveLaunchEvidenceSchema,
   approveVoiceProfileSchema,
   getVoiceProfileSchema,
+  handleApproveLaunchEvidence,
   handleApproveVoiceProfile,
   handleGetVoiceProfile,
   handleListVoiceProfiles,
@@ -554,6 +556,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: getWritingContextSchema,
     parameters: zodToParameters(getWritingContextSchema),
     execute: handleGetWritingContext,
+  },
+  approve_launch_evidence: {
+    name: "approve_launch_evidence",
+    description:
+      "Record, by ID and without sending any text, the approval that the agent reports for a launch's private sources (context: an agent may read them) and private claims (output: they may be published), or withdraw it. The two are separate approvals. Permission to read ends when the source changes, permission to publish when the claim itself changes, not when only its source does. All or nothing.",
+    category: "content",
+    schema: approveLaunchEvidenceSchema,
+    parameters: zodToParameters(approveLaunchEvidenceSchema),
+    execute: handleApproveLaunchEvidence,
   },
   list_voice_profiles: {
     name: "list_voice_profiles",

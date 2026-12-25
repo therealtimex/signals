@@ -2306,6 +2306,161 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "approve_launch_evidence"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "launchId": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "approve",
+                              "withdraw"
+                            ]
+                          },
+                          "evidenceRevision": {
+                            "type": "string",
+                            "description": "Required to approve: launch.writing.evidenceRevision of the get_writing_context answer that the person's approval is based on."
+                          },
+                          "context": {
+                            "type": "object",
+                            "properties": {
+                              "sourceIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "approval": {
+                                "type": "object",
+                                "properties": {
+                                  "by": {
+                                    "const": "user"
+                                  },
+                                  "at": {
+                                    "type": "number",
+                                    "description": "Unix seconds of the person's message."
+                                  },
+                                  "evidence": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "thread_message"
+                                      },
+                                      "workspaceSlug": {
+                                        "type": "string"
+                                      },
+                                      "threadSlug": {
+                                        "type": "string"
+                                      },
+                                      "note": {
+                                        "type": "string",
+                                        "description": "The person's own words, verbatim."
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "workspaceSlug",
+                                      "threadSlug",
+                                      "note"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "by",
+                                  "at",
+                                  "evidence"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Required to approve."
+                              }
+                            },
+                            "required": [
+                              "sourceIds"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Sources an agent may read."
+                          },
+                          "output": {
+                            "type": "object",
+                            "properties": {
+                              "claimIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "approval": {
+                                "type": "object",
+                                "properties": {
+                                  "by": {
+                                    "const": "user"
+                                  },
+                                  "at": {
+                                    "type": "number",
+                                    "description": "Unix seconds of the person's message."
+                                  },
+                                  "evidence": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "thread_message"
+                                      },
+                                      "workspaceSlug": {
+                                        "type": "string"
+                                      },
+                                      "threadSlug": {
+                                        "type": "string"
+                                      },
+                                      "note": {
+                                        "type": "string",
+                                        "description": "The person's own words, verbatim."
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "workspaceSlug",
+                                      "threadSlug",
+                                      "note"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "by",
+                                  "at",
+                                  "evidence"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Required to approve."
+                              }
+                            },
+                            "required": [
+                              "claimIds"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Private claims that may be published. Their text must already be readable."
+                          }
+                        },
+                        "required": [
+                          "launchId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "list_voice_profiles"
                       },
                       "input": {
@@ -6295,6 +6450,7 @@
                       "create_content_draft",
                       "update_content_draft",
                       "get_writing_context",
+                      "approve_launch_evidence",
                       "list_voice_profiles",
                       "get_voice_profile",
                       "upsert_voice_profile",
@@ -6520,6 +6676,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 110
+    "toolCount": 111
   }
 }

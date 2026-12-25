@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { approvalEvidenceSchema } from "@/lib/writing/contracts";
+import {
+  approveLaunchEvidence,
+  approveLaunchEvidenceSchema,
+  type ApproveLaunchEvidenceInput,
+} from "@/lib/writing/launch-evidence-approval";
 import { materializeVariant } from "@/lib/writing/materialize";
 import {
   approveVoiceProfile,
@@ -9,6 +14,8 @@ import {
   upsertVoiceProfile,
 } from "@/lib/writing/voice-profile-store";
 import { revokeVariantApproval } from "@/lib/writing/variant-writing";
+
+export { approveLaunchEvidenceSchema };
 
 export const listVoiceProfilesSchema = z.object({
   status: z.enum(["draft", "approved", "superseded", "rejected"]).optional(),
@@ -69,4 +76,8 @@ export async function handleRevokeVariantApproval(input: z.infer<typeof revokeVa
   const approval = revokeVariantApproval(input.variantId, input.reason, input.note);
   if (approval.state !== "revoked") throw new AgentToolError("EXECUTION_ERROR", "Approval revocation did not persist");
   return { variantId: input.variantId, approval };
+}
+
+export async function handleApproveLaunchEvidence(input: ApproveLaunchEvidenceInput) {
+  return approveLaunchEvidence(input);
 }

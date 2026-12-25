@@ -23,7 +23,7 @@ export const WRITING_PERSONALITY_FILES_STEP =
 export const WRITING_SOURCE_STEPS = [
   "3. Call get_content only for explicit content-item sources; a private body is usable only when the persisted launch source grants context approval.",
   "4. Use list_voice_profiles/get_voice_profile for existing voice. Register new immutable content with upsert_voice_profile; only approve_voice_profile may activate it, and only with real user evidence.",
-  "5. Persist the validated launch spine with upsert_launch, preserving every source hash, claim reference, and approval. Never put redacted source text back into the spine.",
+  "5. Persist the validated launch spine with upsert_launch, preserving every source hash, claim reference, and approval. Never put redacted source text back into the spine. When the user approves private sources or claims, record it by ID with approve_launch_evidence.",
 ] as const;
 
 export const WRITING_LANE_GATE_STEP =
