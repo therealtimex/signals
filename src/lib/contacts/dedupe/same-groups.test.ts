@@ -8,6 +8,7 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { contacts } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
+import { eventLoopTurn } from "@/test/event-loop-turn";
 import { crowded, doubtful, random, repeated, store } from "@/test/duplicate-search/crowded";
 import { findDuplicateContacts as oldSearch } from "@/test/duplicate-search/old-search";
 import { searchDuplicates, type FindDuplicatesOptions } from "./detect";
@@ -39,6 +40,7 @@ it("finds the same groups as the search that compared every two contacts", async
         seen.largest = Math.max(seen.largest, members.length);
       }
     }
+    await eventLoopTurn();
   }
   // Every rule had something to say, so the comparison says something too.
   expect(seen.reasons.size).toBeGreaterThanOrEqual(8);

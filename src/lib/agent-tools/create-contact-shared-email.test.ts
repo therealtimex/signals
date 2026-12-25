@@ -8,6 +8,7 @@ import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
+import { eventLoopTurn } from "@/test/event-loop-turn";
 import { allNames, contactAt, describeEveryName, describeLongNames, describeSharedAddress, HOME, person, wholeState, type Incoming } from "@/test/shared-address";
 import { describeSwappedWords } from "@/test/swapped-words";
 
@@ -47,7 +48,10 @@ describeSwappedWords("create_contact", {
   reset: resetCoreTables,
   sends: { shown: true, parts: true },
   bring: async (...people) => {
-    for (const one of people) await create({ ...inputOf(one), ...(one.given ? { firstName: one.given, lastName: one.family } : {}) });
+    for (const one of people) {
+      await create({ ...inputOf(one), ...(one.given ? { firstName: one.given, lastName: one.family } : {}) });
+      await eventLoopTurn();
+    }
   },
 });
 

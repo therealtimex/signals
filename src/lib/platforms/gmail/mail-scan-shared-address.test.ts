@@ -8,6 +8,7 @@ import type { HimalayaEnvelope } from "@/lib/mail/himalaya";
 import { syncHimalayaMailScan, type HimalayaMailScanMode } from "@/lib/platforms/gmail/himalaya-mail-scan";
 import { MAX_CONTACTS_PER_ADDRESS, MAX_NAMES_PER_ADDRESS } from "@/lib/platforms/gmail/mail-people";
 import { resetCoreTables } from "@/test/db";
+import { eventLoopTurn } from "@/test/event-loop-turn";
 import { allNames, contactAt, describeEveryName, describeLongNames, describeSharedAddress, HOME, person, wholeState, type Incoming } from "@/test/shared-address";
 import { describeSwappedWords } from "@/test/swapped-words";
 
@@ -62,7 +63,10 @@ describeSwappedWords("mail scan", {
   sends: { shown: true, parts: false },
   // One scan adds only so many contacts. Two people of one address come one after the other, so they stay together.
   bring: async (...people) => {
-    for (let at = 0; at < people.length; at += 100) await bringBy("full")(...people.slice(at, at + 100));
+    for (let at = 0; at < people.length; at += 100) {
+      await bringBy("full")(...people.slice(at, at + 100));
+      await eventLoopTurn();
+    }
   },
 });
 

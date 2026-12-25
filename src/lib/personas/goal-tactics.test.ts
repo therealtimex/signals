@@ -99,6 +99,6 @@ describe("generateGoalTactic", () => {
     expect(tactic?.headline).toContain("Connection");
     expect(tactic?.agentPrompt).toContain('"platform": "linkedin"');
     expect(tactic?.agentPrompt).toContain('"interactionType": "comment"');
-    expect(tactic?.agentPrompt).toContain("Send connection request to");
+    expect(tactic?.agentPrompt).toContain("The connection request is a separate step");
   });
 });
