@@ -144,7 +144,8 @@ function timeOutJobs(where: SQL | undefined, now: number, runner: DbRunner): str
 
 type ContactBlock = { reason: "contact_not_found" | "contact_merged" | "contact_archived"; message: string };
 
-function contactBlock(contactId: string, runner: DbRunner): ContactBlock | null {
+/** Why nothing may be written for this contact, or null. */
+export function contactBlock(contactId: string, runner: DbRunner): ContactBlock | null {
   const contact = runner.select({ metadata: contacts.metadata }).from(contacts).where(eq(contacts.id, contactId)).get();
   if (!contact) return { reason: "contact_not_found", message: `Contact not found: ${contactId}` };
   let mergedInto: unknown;

@@ -761,7 +761,8 @@ which answers `202`) starts a RealTimeX terminal agent in a thread of its own. T
 read public pages and feeds only, for about 180 seconds, to save 3 to 5 recent items with
 `log_seen_post`, and to submit the runbook with `complete_runbook_job`. It is told not to use the
 RealTimeX Browser, sign in, contact anyone or change the contact. Differences it finds go into
-`profileDeltas`, which nothing applies yet.
+`profileDeltas`, and change the contact only when a person confirms them (see "Suggested profile
+changes" below).
 
 - **One at a time.** A second call for the same contact and goal returns the open job
   (`outcome: "existing"`). While another job is open, a call is refused with `CONFLICT` and
@@ -827,6 +828,40 @@ RealTimeX Browser, sign in, contact anyone or change the contact. Differences it
 | `notSaved` | `true` when Signals couldn't store the result. It is then only in this answer, and its numbers were not added either |
 
 The text is compared with the publish job's own copy, so later edits of the content item don't matter. A post sent without a publish job has no such copy: its text, media and links are `not_checked`. Playback of a video and the contents of a picture are never checked, and neither are the other posts of a thread. When a thread was sent with files, `media` is `not_checked`: the job doesn't say which file belongs to which post. A link in the sent text counts as a link also when it leads to someone's picture or video, and that picture or video doesn't count as a file of this post when X names it on the link. When X doesn't, `media` is `not_checked` if X shows more files than were sent. It is also `not_checked` if X shows as many of the same kinds, unless X names each of them on its own link to this post's files. Fewer files are `not_right`, and so are as many with another kind, as long as Signals still has the sent files. An address written with `http://` or `https://` that X shows as plain text is `not_checked`, because X doesn't make a link of every address, such as `http://localhost:3000`. An address written without them counts as a link only when X makes one of it. An attempt is stored with the content item, also a failed one, and the numbers X reports can add a metrics snapshot. If storing fails, the call still answers with the result and `notSaved`, so that a client that repeats failed requests doesn't read the post again. The exception is a content item that was deleted during the check: the answer is then `NOT_FOUND`. A draft, an imported post, a repost or a post on another platform is `VALIDATION_ERROR`.
+
+**Suggested profile changes** (#733). A contact runbook can list `profileDeltas`: places where a live
+page contradicts the contact. `POST /api/contacts/:id/runbook/:runbookId/apply-deltas` applies the ones
+a person has confirmed. It is for that person's own confirmation, so there is no agent tool for it, and
+an agent must not call it on its own.
+
+- **Body.** `{ "changes": [{ "field": "title", "crmValue": "Reporter", "liveValue": "Editor at large" }] }`,
+  with the three values copied from the runbook as they were shown (`crmValue` is `null` when the runbook
+  has none), and at most one change for each field. `liveValue` can't be edited and has at most 1000
+  characters; `crmValue` has no limit.
+- **Fields.** `company`, `title`, `bio` and `primary_channel`. `identity` is refused
+  (`identity_not_supported`). As in any edit, a new company ends the current jobs, which stay as
+  history, and starts without a title unless the title is confirmed in the same call. The bio is stored
+  where an edit stores it: on the account it is shown from, or on the primary account when the contact
+  has none. It then also replaces a bio given when the contact was created. A value of only spaces
+  counts as none. A bio shown from an inactive account can't be replaced this way, and on a contact
+  without an account the change is refused, not listed in `notStored`.
+  `primary_channel` can only choose an active account the contact already has, named by platform, handle
+  or profile link. Only an account marked primary counts as the current one, so confirming a suggestion
+  marks it.
+- **All or none.** The answer has `outcome` (`applied` or `already_applied`), the same for each field in
+  `changes`, and the runbook's `freshness`. A change the contact already has is `already_applied`, so
+  sending a confirmation twice is safe.
+- **Refusals** write nothing and give `details.reason`, with `details.field` when one field is the cause.
+  `404`: `contact_not_found`, `runbook_not_found` (also another contact's runbook). `400`:
+  `identity_not_supported`, or an invalid body. `409`: `contact_changed` (the contact no longer has
+  `crmValue`), `suggestion_mismatch` (the runbook has no such suggestion), `runbook_not_active`,
+  `runbook_private`, `contact_archived`, `contact_merged`, `title_needs_company`, `no_account_for_bio`,
+  `bio_from_inactive_account`, `channel_not_an_account`, and `changes_conflict` (one confirmed change
+  would undo another).
+- **Privacy.** A private runbook needs `?includeLocalOnly=true`. Without it the answer is
+  `runbook_private` whichever changes were sent.
+- **Freshness.** Applying a fresh runbook's suggestion keeps that runbook fresh. One that was stale or
+  expired stays so.
 
 ## Writing content tools
 
