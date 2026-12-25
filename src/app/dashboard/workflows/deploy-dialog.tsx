@@ -43,6 +43,8 @@ type DialogState = {
   error: string | null;
   deployedAt: string | null;
   workspaceSlug: string | null;
+  /** What the user should know about the workspace's heartbeat, from the server. */
+  heartbeatNotes: string[];
   scout: ReturnType<typeof readSnowballSeedScoutConfig>;
 };
 
@@ -52,6 +54,7 @@ type DialogAction =
   | { type: "SET_SAVING"; saving: boolean }
   | { type: "SET_DEPLOYING"; deploying: boolean }
   | { type: "SET_ERROR"; error: string | null }
+  | { type: "SET_HEARTBEAT_NOTES"; notes: string[] }
   | {
       type: "DEPLOY_SUCCESS";
       deployedAt: string;
@@ -67,6 +70,7 @@ function initState(template: Template): DialogState {
     error: null,
     deployedAt: null,
     workspaceSlug: null,
+    heartbeatNotes: [],
     scout: readSnowballSeedScoutConfig(config),
   };
 }
@@ -83,6 +87,8 @@ function reducer(state: DialogState, action: DialogAction): DialogState {
       return { ...state, deploying: action.deploying };
     case "SET_ERROR":
       return { ...state, error: action.error };
+    case "SET_HEARTBEAT_NOTES":
+      return { ...state, heartbeatNotes: action.notes };
     case "DEPLOY_SUCCESS":
       return {
         ...state,
@@ -93,6 +99,21 @@ function reducer(state: DialogState, action: DialogAction): DialogState {
     default:
       return state;
   }
+}
+
+/** What the server said about the workspace's heartbeat after a deploy, save or load. */
+export function HeartbeatNotes({ notes }: { notes: string[] }) {
+  return (
+    <div role="status" className="shrink-0">
+      {notes.length > 0 && (
+        <div className="max-h-[30vh] space-y-1 overflow-y-auto border-t px-6 py-3 text-sm break-words">
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function DeployDialogContent({
@@ -116,6 +137,7 @@ function DeployDialogContent({
     if (deploymentLoad.status !== "ready" || !deploymentLoad.deployment) return;
 
     const deployment = deploymentLoad.deployment;
+    dispatch({ type: "SET_HEARTBEAT_NOTES", notes: deploymentLoad.heartbeatNotes });
     dispatch({
       type: "SET_SCOUT",
       scout: readSnowballSeedScoutConfig(deployment),
@@ -144,6 +166,7 @@ function DeployDialogContent({
       if (!res.ok) {
         throw new Error(payload.error || "Deploy failed");
       }
+      dispatch({ type: "SET_HEARTBEAT_NOTES", notes: payload.heartbeat?.notes ?? [] });
       if (action === "deploy" && payload.deployment?.deployedAt) {
         dispatch({
           type: "DEPLOY_SUCCESS",
@@ -184,6 +207,7 @@ function DeployDialogContent({
       if (!res.ok) {
         throw new Error(payload.error || "Save failed");
       }
+      dispatch({ type: "SET_HEARTBEAT_NOTES", notes: payload.heartbeat?.notes ?? [] });
       if (payload.deployment) {
         dispatch({
           type: "SET_SCOUT",
@@ -202,18 +226,19 @@ function DeployDialogContent({
 
   return (
     <>
-      <DialogHeader className="px-6 pt-6 pb-2">
+      <DialogHeader className="shrink-0 px-6 pt-6 pb-2">
         <DialogTitle className="flex items-center gap-2">
           <Rocket className="h-4 w-4" />
           {template.name}
         </DialogTitle>
         <DialogDescription>
-          Deploy adds a heartbeat shell task to your RealTimeX workspace. The scout harvests post
+          Deploy adds a heartbeat shell task to your RealTimeX workspace, and switches the
+          workspace&apos;s heartbeat on if it has no heartbeat setting yet. The scout harvests post
           URLs deterministically and queues Network Snowball runs on the calendar.
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4 px-6 py-2 max-h-[65vh] overflow-y-auto">
+      <div className="relative min-h-0 space-y-4 px-6 py-2 max-h-[65vh] overflow-y-auto">
         {state.loading ? (
           <div className="flex items-center justify-center py-8 text-muted-foreground">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -234,20 +259,24 @@ function DeployDialogContent({
             {state.workspaceSlug ? ` · workspace ${state.workspaceSlug}` : ""}
           </p>
         )}
-
-        {state.error && (
-          <p className="text-sm text-destructive">{state.error}</p>
-        )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t px-6 py-4">
+      {/* Outside the scrolling form, so the answer to a click is in view. */}
+      <HeartbeatNotes notes={state.heartbeatNotes} />
+      {state.error && (
+        <p className="max-h-[30vh] shrink-0 overflow-y-auto border-t px-6 py-3 text-sm break-words text-destructive">
+          {state.error}
+        </p>
+      )}
+
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-6 py-4">
         <DialogClose asChild>
           <Button variant="ghost" size="sm">
             <X className="mr-1.5 h-3.5 w-3.5" />
             Close
           </Button>
         </DialogClose>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {isDeployed && (
             <>
               <Button
@@ -298,7 +327,7 @@ export function DeployDialog({ template, open, onClose }: DeployDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-w-lg p-0 gap-0">
+      <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-y-auto p-0">
         <DeployDialogContent template={template} onClose={onClose} />
       </DialogContent>
     </Dialog>

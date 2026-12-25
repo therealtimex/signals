@@ -117,12 +117,34 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
   tests will fail CI.
 - Touching agent tools? Re-run `npm run generate:agent-tools-openapi`, or
   `check:agent-tools-openapi` fails the gate.
-- **Touching `heartbeat-task-block.ts`? Run `npm run contract:heartbeat` before you trust it.**
+- **Touching `heartbeat-task-block.ts`, `heartbeat-document.ts`, `heartbeat-scheduler.ts` or `heartbeat-yaml.ts`? Run `npm run contract:heartbeat` before you trust it.**
   It walks every `tasks:` representation — block list, `tasks: []`, populated inline (loose and
   front matter), front-matter block, no key, `heartbeat:` document, indented and fenced examples —
   in **both LF and CRLF**, through RealTimeX's *real* `parseTaskBlock`, and asserts each task is
-  visible to the runtime. Four P1s shipped from this file because its output *looked* right and the
-  runtime disagreed; a test that reads our own output cannot catch that. It needs a
+  visible to the runtime. It also generates every placement of the `heartbeat:` mapping and checks
+  with `parseHeartbeatDesiredState` that Signals says the heartbeat is on exactly when RealTimeX
+  reads it as on (#330), and it puts comments, blank lines and unusual values into every place of a
+  user's task: no deploy may change another task. One rule holds for every write: RealTimeX accepts
+  the file afterwards and finds every other task and setting as before, and every line that isn't the
+  scout's own or the added setting is still there, in the same order (`keepsOtherLines` names the
+  exceptions); otherwise nothing is written, and the user is told why, with the line of a mistake.
+  The scout's own entry is the fields a task can have at its own indentation, up to the first line
+  that is none (`endOfEntry`); when that isn't clear, the file stays as it is. For that
+  `readHeartbeat` must accept exactly the files that RealTimeX accepts, see the same tasks in them,
+  and never name a line below the one where RealTimeX stops. RealTimeX's scheduler picks the due
+  tasks with its older `parseTaskBlock`, which can end front matter at another `---` line
+  (`findDoubtfulClose`: such a file is refused), and which goes line by line in some files: it then
+  misses tasks that don't begin with `name`, lists of skills and options, and long texts in quotes.
+  An edit elsewhere can bring that about, so `readSchedule` follows that function with every field,
+  and `findHarm` compares each other task before and after an edit. Only the kind of line end in a
+  prompt and those at its end don't count. A deploy that would do harm goes without the switch;
+  any other such edit is refused, and the message names the task. `readHeartbeat` stands on
+  `readYaml`, which follows
+  js-yaml 4.1.0 step by step; the test compares both on 200,000 generated texts, so when RealTimeX
+  updates js-yaml or cron-parser, run it. Files that mix two and three rare forms
+  (`src/test/heartbeat-files.ts`) go through deploy, pause and removal, and none that RealTimeX
+  accepts may come out worse; that check has no list of exceptions. Four P1s shipped from this file because its output
+  *looked* right and the runtime disagreed; a test that reads our own output cannot catch that. It needs a
   `realtimex-ai-app` checkout (auto-discovered, or set `RTX_APP_REPO`) and skips without one. It
   lives in its own `contract` vitest project whose include is gated on
   `SIGNALS_CONTRACT_PROBES=1`, so no default invocation — including a bare `vitest run`, which

@@ -79,6 +79,7 @@ export async function POST(
         heartbeatPath: result.heartbeatPath,
         scoutConfigPath: result.scoutConfigPath,
         deployment: result.deployment,
+        heartbeat: result.heartbeat,
       },
       // Undeploy mutates an existing deployment rather than creating one.
       { status: data.action === "undeploy" ? 200 : 201 },

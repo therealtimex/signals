@@ -1,11 +1,18 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readHeartbeat } from "@/lib/rtx/heartbeat-document";
+import { isDue, readSchedule } from "@/lib/rtx/heartbeat-scheduler";
 import {
   defaultHeartbeatSkeleton,
+  deployHeartbeatShellTask,
   findUnsupportedTasksRepresentation,
+  keepsOtherLines,
+  otherLines,
   parseHeartbeatShellTasks,
+  retireHeartbeatShellTask,
   upsertHeartbeatShellTask,
+  type HeartbeatShellTask,
 } from "@/lib/rtx/heartbeat-task-block";
 
 
@@ -633,5 +640,105 @@ Keep this trailing section.
     expect(next).toContain("## Notes");
     expect(next).toContain("Keep this trailing section.");
     expect(next.match(/- name: second-task/g)).toHaveLength(1);
+  });
+});
+
+describe("the lines that an edit has to keep", () => {
+  const own = "- name: scout\n  executor: shell\n  command: x\n  interval: 1h\n";
+  const other = "- name: a\n  prompt: p\n";
+  const keeps = (before: string, after: string) => {
+    const [old, now] = [before, after].map((text) => {
+      const reading = readHeartbeat(text)?.reading;
+      if (!reading) throw new Error(`not read: ${text}`);
+      return otherLines(text, reading, "scout");
+    });
+    return keepsOtherLines(old, now);
+  };
+
+  it.each([
+    ["a changed entry of the scout", `tasks:\n${other}${own}`, `tasks:\n${other}${own.replace("1h", "disabled")}`],
+    ["an entry that moves", `tasks:\n${own}${other}`, `tasks:\n${other}${own}`],
+    ["blank lines", `tasks:\n${other}\n\n# n\n`, `tasks:\n${other}\n${own}\n# n\n`],
+    ["the comment behind `tasks:` below it", `tasks: # c\n${other}`, `tasks:\n  # c\n${other}${own}`],
+    ["an empty list", "# H\ntasks: [] # c\n", `# H\ntasks:\n  # c\n${own}`],
+    ["an empty list below the key", "tasks:\n  [] # c\n# n\n", `tasks:\n  # c\n${own}# n\n`],
+    ["a key where there was none", "# H\n", `# H\n\ntasks:\n${own}`],
+    ["a line end at the end", "# H\nlast", `# H\nlast\n\ntasks:\n${own}`],
+  ])("may differ by %s", (_label, before, after) => {
+    expect(keeps(before, after)).toBe(true);
+  });
+
+  it.each([
+    ["a lost line", `tasks:\n${other}# n\n`, `tasks:\n${other}${own}`],
+    ["a lost comment behind `tasks:`", `tasks: # c\n${other}`, `tasks:\n${other}${own}`],
+    ["a lost comment behind an empty list", "tasks: [] # c\n", `tasks:\n${own}`],
+    ["two lines in another order", "# a\n# b\ntasks:\n", `# b\n# a\ntasks:\n${own}`],
+    ["a changed line", `tasks:\n${other}`, `tasks:\n${other.replace("prompt: p", "prompt: q")}${own}`],
+    ["another line end", `tasks:\n${other}`, `tasks:\n${other.replace(/\n/g, "\r\n")}${own}`],
+    ["a new line", `tasks:\n${other}`, `tasks:\n${other}${own}# new\n`],
+  ])("must not differ by %s", (_label, before, after) => {
+    expect(keeps(before, after)).toBe(false);
+  });
+});
+
+const scout: HeartbeatShellTask = { name: "snowball-seed-scout", executor: "shell", command: "bash scout.sh", interval: "4h", timeout: 900 };
+const paused = { ...scout, interval: "disabled" };
+const OWN = "- name: snowball-seed-scout\n  executor: shell\n  command: bash scout.sh\n  interval: 4h\n";
+const BRIEF = "- name: morning-brief\n  prompt: Write\n  interval: 24h\n";
+const EDITS = {
+  deploy: (text: string) => deployHeartbeatShellTask(text, scout, "UTC").content,
+  pause: (text: string) => upsertHeartbeatShellTask(text, paused),
+  removal: (text: string) => retireHeartbeatShellTask(text, paused),
+};
+
+describe("a text below a heading (#330)", () => {
+  const BELOW = {
+    "a field-like line": "\n## Notes\n\n  Goal: find leads\n",
+    "no blank line above": "## Notes\n  Goal: find leads\n",
+    "an indented list": "\n## Example\n\n  tasks:\n    - name: ex\n      prompt: p\n",
+  };
+  for (const [action, edit] of Object.entries(EDITS)) {
+    it.each(Object.entries(BELOW))(`leaves the user's task first after a ${action}: %s`, (_name, below) => {
+      for (const top of ["", "heartbeat:\n  enabled: true\n\n"]) {
+        for (const eol of ["\n", "\r\n"]) {
+          const text = `# H\n\n${top}tasks:\n${BRIEF}${below}`.replace(/\n/g, eol);
+          const after = edit(text);
+          expect(readSchedule(after)?.map((task) => task.name)).toEqual(["morning-brief", "snowball-seed-scout"]);
+          expect(after.endsWith(below.replace(/\n/g, eol))).toBe(true);
+        }
+      }
+    });
+  }
+
+  it.each(["  prompt: |\n    One\n    two\n", "  prompt: p\n  skills:\n    - mail\n"])("counts as a part of its own below a blank line: %j", (end) => {
+    for (const below of ["    tasks:\n      - name: ex\n        prompt: p\n", "    title: x\n"]) {
+      const text = `tasks:\n- name: morning-brief\n  interval: 24h\n${end}\n## Example\n\n${below}`;
+      for (const edit of Object.values(EDITS)) expect(readSchedule(edit(text))?.map((task) => task.name)).toEqual(["morning-brief", "snowball-seed-scout"]);
+    }
+  });
+
+  it("still goes above a task that the line with # cuts in two", () => {
+    const text = `tasks:\n${BRIEF}# later\n  timeout: 60\n`;
+    expect(EDITS.pause(text)).toContain(`  timeout: 900\n\n${BRIEF}# later\n  timeout: 60\n`);
+  });
+});
+
+describe("a scout in a second list that only the scheduler reads (#330)", () => {
+  it.each(["tasks: []\n", "tasks: # none yet\n\n## More\n"])("is not reported as removed beside an indented list either: %j", (top) => {
+    for (const first of ["  tasks:\n", "  tasks: []\n"]) {
+      const text = `${first}\n## Mine\n\n${top}\ntasks:\n${OWN}`;
+      expect(readSchedule(text)?.some((task) => task.name === scout.name && isDue(task))).toBe(true);
+      expect(() => EDITS.removal(text)).toThrow("Signals did not change HEARTBEAT.md");
+    }
+  });
+
+  const TOPS = ["tasks: []\n", "tasks: # none yet\n", `tasks: # mine\n${BRIEF}`, "\uFEFFtasks: []\n"];
+  it.each(TOPS)("is never reported as paused or removed while it runs: %j", (top) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const text = `${top}\n## Mine\n\ntasks:\n${OWN}- name: weekly\n  prompt: W\n  interval: 7d\n`.replace(/\n/g, eol);
+      const runs = (one: string) => readSchedule(one)?.some((task) => task.name === scout.name && isDue(task));
+      expect(runs(text)).toBe(true);
+      for (const edit of [EDITS.pause, EDITS.removal]) expect(() => edit(text)).toThrow("Signals did not change HEARTBEAT.md");
+    }
   });
 });

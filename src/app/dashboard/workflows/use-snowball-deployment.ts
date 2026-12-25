@@ -4,7 +4,11 @@ import { useEffect, useState } from "react";
 
 export type SnowballDeploymentLoad =
   | { status: "loading" }
-  | { status: "ready"; deployment: Record<string, unknown> | null }
+  | {
+      status: "ready";
+      deployment: Record<string, unknown> | null;
+      heartbeatNotes: string[];
+    }
   | { status: "error"; error: string };
 
 /**
@@ -28,9 +32,18 @@ export function useSnowballDeployment(templateId: string): SnowballDeploymentLoa
         }
         return res.json();
       })
-      .then((payload: { deployment?: Record<string, unknown> | null }) => {
-        setLoad({ status: "ready", deployment: payload.deployment ?? null });
-      })
+      .then(
+        (payload: {
+          deployment?: Record<string, unknown> | null;
+          heartbeat?: { notes?: string[] };
+        }) => {
+          setLoad({
+            status: "ready",
+            deployment: payload.deployment ?? null,
+            heartbeatNotes: payload.heartbeat?.notes ?? [],
+          });
+        },
+      )
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setLoad({ status: "error", error: "Failed to load deployment status" });
