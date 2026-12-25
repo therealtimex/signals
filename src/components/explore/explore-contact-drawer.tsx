@@ -72,6 +72,14 @@ export function ExploreContactDrawer({
     };
   }, [open, contactId]);
 
+  /** Behind the card that is open: a failure leaves it as it is, and the next opening loads again. */
+  async function reloadExplore(id: string) {
+    cacheRef.current.delete(id);
+    const response = await fetch(`/api/contacts/${id}/explore`).catch(() => null);
+    const data = response?.ok ? ((await response.json().catch(() => null)) as ContactExploreCard | null) : null;
+    if (data) setExplore((current) => (current?.contact.id === id ? data : current));
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-[400px] max-w-[90vw] overflow-y-auto sm:max-w-[400px]">
@@ -97,7 +105,12 @@ export function ExploreContactDrawer({
             </div>
           ) : null}
           {!loading && !error && explore && contactId ? (
-            <ContactExploreCardView contactId={contactId} explore={explore} />
+            <ContactExploreCardView
+              contactId={contactId}
+              explore={explore}
+              onGoalSaved={() => cacheRef.current.delete(contactId)}
+              onProfileChange={() => void reloadExplore(contactId)}
+            />
           ) : null}
         </div>
       </SheetContent>

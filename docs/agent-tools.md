@@ -791,6 +791,9 @@ changes" below).
   then, so neither is suggested as `primary_channel`.
 - **Reading.** `GET /api/contacts/:id/runbook?goal=connect` returns the runbook, its `freshness`
   (`fresh`, `stale`, `expired` or `missing`) with `reasons`, and the latest `job`.
+- **On screen.** The Target Playbook on the contact's Audience tab starts the research, shows the job
+  and the runbook for the chosen goal, private ones too, and says before and after a dispatch whether
+  the run uses it. Opening the tab only reads.
 - **Privacy.** Posts the agent saves are private (`local_only`), and that makes the runbook private.
   A private runbook reads `private: true` with `runbook: null`, never `missing`. The `GET` route
   returns its content with `includeLocalOnly=true`; the tools never do.
@@ -831,8 +834,8 @@ The text is compared with the publish job's own copy, so later edits of the cont
 
 **Suggested profile changes** (#733). A contact runbook can list `profileDeltas`: places where a live
 page contradicts the contact. `POST /api/contacts/:id/runbook/:runbookId/apply-deltas` applies the ones
-a person has confirmed. It is for that person's own confirmation, so there is no agent tool for it, and
-an agent must not call it on its own.
+a person has confirmed. It is for that person's own confirmation, which the Target Playbook asks for, so
+there is no agent tool for it, and an agent must not call it on its own.
 
 - **Body.** `{ "changes": [{ "field": "title", "crmValue": "Reporter", "liveValue": "Editor at large" }] }`,
   with the three values copied from the runbook as they were shown (`crmValue` is `null` when the runbook

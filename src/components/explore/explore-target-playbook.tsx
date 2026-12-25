@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -18,6 +18,10 @@ import {
 import { selectGoalTacticIdentity } from "@/lib/contact-identity-selection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PrerequisiteState } from "@/components/explore/explore-target-playbook-prerequisite";
+import { ExploreRunbookSection } from "@/components/explore/explore-runbook-section";
+import { dispatchForecast, dispatchReport, isResearchOpen } from "@/components/explore/explore-runbook-format";
+import { useContactRunbook } from "@/components/explore/use-contact-runbook";
+import type { ContactRunbookUse } from "@/lib/runbook/hand-off";
 import { ExploreTargetPlaybookTactic } from "@/components/explore/explore-target-playbook-tactic";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,9 +55,30 @@ function validRelationshipGoal(value: unknown): RelationshipGoal | null {
     : null;
 }
 
+/** What became of a dispatch. It belongs to the goal it was sent for, which may no longer be the one shown. */
+type DispatchOutcome = { goal: RelationshipGoal; error: string | null; report?: string };
+
+/** What the card reads from the answer of `POST /api/contacts/[id]/dispatch-goal-tactic`. */
+type DispatchAnswer = {
+  rtxDispatched?: boolean;
+  task?: { status?: string };
+  runbook?: ContactRunbookUse | null;
+};
+
+function noAgentMessage(answer: DispatchAnswer): string {
+  const task = answer.task?.status === "blocked" ? " Its task is marked blocked." : "";
+  return `No agent got this run, so nothing was started.${task} Check RealTimeX and dispatch again.`;
+}
+
 interface ExploreTargetPlaybookProps {
   contact: ContactGoalContext;
   persona?: PersonaGoalContext | null;
+  /** The contact is known to be archived or merged. */
+  archived?: boolean;
+  /** Changes when the contact's data was loaded again, so the runbook's freshness is read again too. */
+  revision?: unknown;
+  /** Profile changes were confirmed, so the contact's values need loading again. */
+  onProfileChange?: () => void;
   onGoalChange?: (goal: RelationshipGoal) => void;
   onDispatched?: (status?: RelationshipGoalStatus) => void;
 }
@@ -61,6 +86,9 @@ interface ExploreTargetPlaybookProps {
 export function ExploreTargetPlaybook({
   contact: storedContact,
   persona,
+  archived = false,
+  revision,
+  onProfileChange,
   onGoalChange,
   onDispatched,
 }: ExploreTargetPlaybookProps) {
@@ -69,8 +97,7 @@ export function ExploreTargetPlaybook({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedDraft, setCopiedDraft] = useState(false);
   const [isDispatching, setIsDispatching] = useState(false);
-  const [dispatchedSuccess, setDispatchedSuccess] = useState(false);
-  const [dispatchError, setDispatchError] = useState<string | null>(null);
+  const [dispatchOutcome, setDispatchOutcome] = useState<DispatchOutcome | null>(null);
 
   const storedGoal = validRelationshipGoal(storedContact.relationshipGoal);
   const selectedGoal = selectedGoalOverride ?? storedGoal;
@@ -78,12 +105,28 @@ export function ExploreTargetPlaybook({
   // Chosen for the goal shown here, which can differ from the stored one: while a change is being
   // saved, after a failed save, and after a reload.
   const identity = selectGoalTacticIdentity(storedContact.identities, { goal: activeGoal });
-  const contact = identity
-    ? { ...storedContact, platform: identity.platform, platformHandle: identity.platformHandle }
-    : storedContact;
+  const runbook = useContactRunbook(storedContact.id, selectedGoal, revision);
+  const contact = {
+    ...storedContact,
+    ...(identity ? { platform: identity.platform, platformHandle: identity.platformHandle } : {}),
+    runbookFreshness: runbook.read?.freshness,
+  };
   const readiness = resolveGoalTacticReadiness(contact, persona, selectedGoal);
-  const effectiveStatus = ((dispatchedSuccess ? "in_progress" : contact.relationshipGoalStatus) || "not_started") as RelationshipGoalStatus;
+  const outcome = dispatchOutcome?.goal === activeGoal ? dispatchOutcome : null;
+  const effectiveStatus = ((outcome && !outcome.error ? "in_progress" : contact.relationshipGoalStatus) || "not_started") as RelationshipGoalStatus;
   const tactic = readiness === "ready" ? generateGoalTactic(contact, persona, activeGoal) : null;
+
+  // Null once this playbook is gone, so a late answer can't mark another contact.
+  const shownGoal = useRef<RelationshipGoal | null>(null);
+  useEffect(() => {
+    shownGoal.current = activeGoal;
+    return () => {
+      shownGoal.current = null;
+    };
+  }, [activeGoal]);
+
+  const freshness = runbook.read?.freshness;
+  const canRefresh = !archived && !isResearchOpen(runbook.read) && (freshness === "stale" || freshness === "expired");
 
   async function handleCopyPrompt() {
     if (!tactic) return;
@@ -109,7 +152,7 @@ export function ExploreTargetPlaybook({
 
   function handleSelectGoal(goal: RelationshipGoal) {
     setSelectedGoalOverride(goal);
-    setDispatchedSuccess(false);
+    setDispatchOutcome(null);
     if (onGoalChange) {
       onGoalChange(goal);
     }
@@ -117,20 +160,33 @@ export function ExploreTargetPlaybook({
 
   async function handleDispatchAgentTask() {
     if (!tactic || !contact.id) return;
+    const goal = activeGoal;
     setIsDispatching(true);
-    setDispatchError(null);
+    setDispatchOutcome(null);
     try {
       const res = await fetch(`/api/contacts/${contact.id}/dispatch-goal-tactic`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ goal: activeGoal }),
+        body: JSON.stringify({ goal }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || "Failed to dispatch agent task");
       }
-      setDispatchedSuccess(true);
-      if (onDispatched) {
+      const answer = (await res.json().catch(() => null)) as DispatchAnswer | null;
+      if (answer?.rtxDispatched === false) {
+        // Signals has already undone the goal, so nothing is in progress. This stays until the next try.
+        setDispatchOutcome({ goal, error: noAgentMessage(answer) });
+        router.refresh();
+        return;
+      }
+      setDispatchOutcome({
+        goal,
+        error: null,
+        report: answer?.runbook === undefined ? undefined : dispatchReport(answer.runbook),
+      });
+      void runbook.reload();
+      if (onDispatched && shownGoal.current === goal) {
         onDispatched("in_progress");
       }
       try {
@@ -139,8 +195,9 @@ export function ExploreTargetPlaybook({
         // Safe router refresh
       }
     } catch (err) {
-      setDispatchError(err instanceof Error ? err.message : "Failed to dispatch task");
-      setTimeout(() => setDispatchError(null), 5000);
+      const failed = { goal, error: err instanceof Error ? err.message : "Failed to dispatch task" };
+      setDispatchOutcome(failed);
+      setTimeout(() => setDispatchOutcome((current) => (current === failed ? null : current)), 5000);
     } finally {
       setIsDispatching(false);
     }
@@ -196,6 +253,21 @@ export function ExploreTargetPlaybook({
         </DropdownMenu>
       </CardHeader>
 
+      {selectedGoal ? (
+        <CardContent>
+          <ExploreRunbookSection
+            name={contact.name}
+            runbook={runbook}
+            archived={archived}
+            revision={revision}
+            onProfileChange={() => {
+              router.refresh();
+              onProfileChange?.();
+            }}
+          />
+        </CardContent>
+      ) : null}
+
       {readiness !== "ready" ? (
         <CardContent>
           <PrerequisiteState readiness={readiness} contact={contact} persona={persona} />
@@ -213,7 +285,13 @@ export function ExploreTargetPlaybook({
           copiedPrompt={copiedPrompt}
           copiedDraft={copiedDraft}
           isDispatching={isDispatching}
-          dispatchError={dispatchError}
+          dispatchError={outcome?.error ?? null}
+          runbook={{
+            forecast: runbook.read || runbook.loadFailed ? dispatchForecast(runbook.read) : null,
+            report: outcome?.report ?? null,
+            onRefresh: canRefresh ? () => void runbook.start() : null,
+            isRefreshing: runbook.starting,
+          }}
           onCopyPrompt={handleCopyPrompt}
           onCopyDraft={handleCopyDraft}
           onDispatch={handleDispatchAgentTask}

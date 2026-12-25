@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { GoalTactic } from "@/lib/personas/goal-tactics";
 import type { RelationshipGoalStatus } from "@/lib/relationship-goals";
 import { CardContent } from "@/components/ui/card";
@@ -14,6 +15,15 @@ interface ExploreTargetPlaybookTacticProps {
   copiedDraft: boolean;
   isDispatching: boolean;
   dispatchError: string | null;
+  runbook?: {
+    /** Whether a run started now will use the runbook. Null until that is known. */
+    forecast: string | null;
+    /** Whether the last run did. */
+    report: string | null;
+    /** Set when the runbook is out of date: refreshing it is offered before the dispatch. */
+    onRefresh: (() => void) | null;
+    isRefreshing: boolean;
+  };
   onCopyPrompt: () => void;
   onCopyDraft: () => void;
   onDispatch: () => void;
@@ -26,10 +36,12 @@ export function ExploreTargetPlaybookTactic({
   copiedDraft,
   isDispatching,
   dispatchError,
+  runbook,
   onCopyPrompt,
   onCopyDraft,
   onDispatch,
 }: ExploreTargetPlaybookTacticProps) {
+  const forecastId = useId();
   return (
     <CardContent className="space-y-4">
       {/* Strategy section */}
@@ -100,13 +112,35 @@ export function ExploreTargetPlaybookTactic({
 
       {/* Agent Task Dispatch & Prompt Copy */}
       <div className="pt-1 space-y-2.5">
+        {runbook?.forecast ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <p id={forecastId}>{runbook.forecast}</p>
+            {runbook.onRefresh ? (
+              <Button
+                size="sm"
+                className="text-xs"
+                aria-disabled={runbook.isRefreshing}
+                onClick={() => {
+                  if (!runbook.isRefreshing) runbook.onRefresh?.();
+                }}
+              >
+                {runbook.isRefreshing ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                Refresh the runbook first
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex items-center gap-2">
           <Button
             size="sm"
             onClick={onDispatch}
             disabled={isDispatching}
+            variant={runbook?.onRefresh ? "outline" : "default"}
+            aria-describedby={runbook?.forecast ? forecastId : undefined}
             className={`flex-1 gap-2 text-xs font-medium ${
-              effectiveStatus === "achieved"
+              runbook?.onRefresh
+                ? ""
+                : effectiveStatus === "achieved"
                 ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                 : effectiveStatus === "in_progress"
                 ? "bg-primary/90 hover:bg-primary text-primary-foreground"
@@ -156,6 +190,10 @@ export function ExploreTargetPlaybookTactic({
             )}
           </Button>
         </div>
+
+        <p role="status" className="text-xs text-foreground empty:sr-only">
+          {runbook?.report}
+        </p>
 
         {effectiveStatus === "achieved" && (
           <div className="rounded-md border border-emerald-500/20 bg-emerald-500/[0.06] p-2.5 text-[11px] text-emerald-700 dark:text-emerald-300 space-y-1">

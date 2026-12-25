@@ -445,4 +445,40 @@ describe("ExploreContactDrawer", () => {
 
     expect(document.body.textContent).toContain("Drawer summary");
   });
+
+  it("shows the goal that was saved in the drawer when the contact is opened again", async () => {
+    const goals: Record<string, string> = { "contact-1": "follow_back", "contact-2": "follow_back" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const [, id, view] = /contacts\/([^/]+)\/?(\w*)/.exec(url)!;
+      if (init?.method === "PATCH") goals[id] = JSON.parse(String(init.body)).relationshipGoal;
+      return view === "explore" || init?.method === "PATCH"
+        ? Response.json({
+            ...exploreFixture,
+            contact: { ...exploreFixture.contact, id, relationshipGoal: goals[id], relationshipGoalStatus: "not_started" },
+          })
+        : Response.json({}, { status: 404 });
+    }));
+    const open = async (contactId: string) => {
+      await act(async () => {
+        root.render(createElement(ExploreContactDrawer, { contactId, open: true, onOpenChange: () => {} }));
+      });
+      await flushEffects();
+    };
+    const goalButton = () => document.body.querySelector<HTMLElement>('button[aria-haspopup="menu"]')!;
+
+    await open("contact-1");
+    await act(async () => {
+      goalButton().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    });
+    const partnership = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.includes("Partnership"),
+    )!;
+    await act(async () => partnership.click());
+    await flushEffects();
+
+    await open("contact-2");
+    expect(goalButton().textContent).toContain("Follow Back");
+    await open("contact-1");
+    expect(goalButton().textContent).toContain("Partnership");
+  });
 });

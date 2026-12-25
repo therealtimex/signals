@@ -47,7 +47,7 @@ Click any contact to see their full profile.
 ![Contact detail — complete profile with identities and tasks](assets/contact-detail.png)
 *Contact detail for Jason Calacanis: profile information, platform tags, and editable fields.*
 
-The detail page has three tabs:
+These are its main tabs:
 
 ### Details Tab
 The main profile view shows:
@@ -76,6 +76,23 @@ Identities are how Signals maintains the golden record. When an agent discovers 
 
 ### Tasks Tab
 Action items associated with this contact — follow-up reminders, outreach tasks, demo scheduling. Tasks have priority levels (high, medium, low) and due dates.
+
+### Audience Tab
+What the contact posts about, and the **Target Playbook**: the goal you have with them, and how to
+reach it.
+
+Choose a goal, then **Research this contact**. A RealTimeX agent reads what they published recently on
+public pages, for about three minutes, and writes a runbook: which channel to use, what to do step by
+step, and the sources with their dates and links. You can leave the page meanwhile. Opening the tab
+never starts research by itself.
+
+A runbook goes out of date after a few days, or when the contact changes. The playbook then says why
+and offers **Refresh**. A dispatch doesn't need a runbook when Signals knows enough about the contact;
+with thin evidence, a fresh runbook makes it possible. The playbook says before and after a dispatch
+whether the run gets the runbook. One marked **Private** is shown only to you there.
+
+When a source contradicts the profile, for example a new employer, the playbook lists the change with
+its old and new value. Nothing is chosen for you: tick what is right, then **Apply** it once.
 
 ## AI-Powered Enrichment (RTX)
 

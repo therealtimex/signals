@@ -23,12 +23,21 @@ interface ContactExploreCardProps {
   contactId: string;
   explore: ContactExploreCard;
   showIdentityHeader?: boolean;
+  /** Archived or merged, when the caller knows. */
+  archived?: boolean;
+  /** The contact's goal was saved, so a copy of `explore` that the caller keeps is out of date. */
+  onGoalSaved?: () => void;
+  /** Profile changes were confirmed. A page refresh is asked for anyway; load `explore` again if it comes from elsewhere. */
+  onProfileChange?: () => void;
 }
 
 export function ContactExploreCardView({
   contactId,
   explore: initialExplore,
   showIdentityHeader = true,
+  archived = false,
+  onGoalSaved,
+  onProfileChange,
 }: ContactExploreCardProps) {
   const [explore, setExplore] = useState(initialExplore);
   const [generating, setGenerating] = useState(false);
@@ -43,8 +52,12 @@ export function ContactExploreCardView({
   }, [contactId, initialExplore]);
 
   const primaryIdentity = selectPrimaryIdentity(explore.identities);
+  // The playbook works from the shared persona or none. A private one counts as none, and nothing here may
+  // say that it exists.
+  const sharedPersona = explore.persona.visibility === "shared" ? explore.persona : null;
 
   async function handlePlaybookGoalChange(goal: RelationshipGoal) {
+    const generation = generationRef.current;
     try {
       await fetch(`/api/contacts/${contactId}`, {
         method: "PATCH",
@@ -54,6 +67,8 @@ export function ContactExploreCardView({
           relationshipGoalStatus: "not_started",
         }),
       });
+      onGoalSaved?.();
+      if (generation !== generationRef.current) return;
       setExplore((current) => ({
         ...current,
         contact: {
@@ -143,8 +158,9 @@ export function ContactExploreCardView({
         onGenerate={handleGeneratePersona}
       />
 
-      {explore.persona.visibility === "shared" ? (
+      {sharedPersona || !archived ? (
         <ExploreTargetPlaybook
+          key={explore.contact.id}
           contact={{
             id: explore.contact.id,
             name: explore.contact.name,
@@ -155,12 +171,15 @@ export function ContactExploreCardView({
             relationshipGoal: explore.contact.relationshipGoal,
             relationshipGoalStatus: explore.contact.relationshipGoalStatus,
             completenessScore: explore.contact.completenessScore,
-            personaConfidence: explore.persona.confidence,
+            personaConfidence: sharedPersona?.confidence,
             identities: explore.identities,
             seenPosts: explore.seenPosts ?? [],
             interactions: explore.interactions ?? [],
           }}
-          persona={explore.persona}
+          persona={sharedPersona}
+          archived={archived}
+          revision={initialExplore}
+          onProfileChange={onProfileChange}
           onGoalChange={handlePlaybookGoalChange}
           onDispatched={handlePlaybookDispatched}
         />
