@@ -185,7 +185,10 @@ export function deleteContactChannel(id: string): boolean {
   return true;
 }
 
-/** Dedup lookup by normalized channel value — excludes archived contacts. */
+/**
+ * The first contact with a channel value — excludes archived contacts. Two people can share an email
+ * address, so this doesn't say who somebody is: use `createCardMatcher`, which compares names (#766).
+ */
 export function findContactByChannel(
   channelType: string,
   rawValue: string,

@@ -151,6 +151,11 @@ it.each([
   ["an initial for the second word of a Vietnamese first name", card("Anh T.", "Nguyễn"), card("Anh", "Nguyễn")],
   ["a middle name behind a Vietnamese first name, typed as one", card("Đức", "Nguyễn"), typed("Đức Văn Nguyễn")],
   ["a first name that is a Vietnamese family name too", card("Hoàng", "Nguyễn"), typed("Nguyễn Hoàng")],
+  ["three words with the family name behind, both typed as one", { name: "Hà Anh Nguyễn" }, typed("Nguyễn Hà Anh")],
+  ["the same with a comma", { name: "Nguyễn, Hà Anh" }, typed("Hà Anh Nguyễn")],
+  ["the same without accents", { name: "Ha Anh Nguyen" }, typed("Nguyễn Hà Anh")],
+  ["Văn stays in the middle", { name: "Đức Văn Nguyễn" }, typed("Nguyễn Văn Đức")],
+  ["a family name of two words that moved", card("Maria", "van Berg", "Maria van Berg"), typed("van Berg Maria")],
 ])("fits: %s", (_what, theCard, contact) => {
   expect(namesFit(theCard, contact)).toBe(true);
 });
@@ -209,12 +214,19 @@ it.each([
   ["the same with an initial for the first one", card("L. Kim", "Hill"), card("Kim", "Hill")],
   ["the same with two initials that cross", card("Hà K.", "Lee"), card("Kim H.", "Lee")],
   ["two first names that change places", card("Kim Lee", "van Berg"), card("Lee Kim", "van Berg")],
+  ["the same with a Vietnamese family name", { name: "Nguyễn Anh Hà" }, typed("Nguyễn Hà Anh")],
+  ["the same with one of them behind the family name", card("Hà Anh", "Nguyễn"), { name: "Anh Nguyễn Hà" }],
+  ["the same without accents", { name: "Nguyen Anh Ha" }, typed("Nguyễn Hà Anh")],
+  ["the same with the family name behind", { name: "Robert Bob Hill" }, typed("Bob Robert Hill")],
+  ["the same with three first names", { name: "Hill, Beth Mary Ann" }, typed("Mary Ann Beth Hill")],
   ["Anh and Anh Thu", card("Anh Thu", "Nguyễn", "Nguyễn Anh Thu"), card("Anh", "Nguyễn", "Nguyễn Anh")],
   ["the same, typed with the family name in front", card("Anh Thu", "Nguyễn"), typed("Nguyễn Anh")],
   ["the same, typed with the family name behind", card("Anh Thu", "Nguyễn"), typed("Anh Nguyễn")],
   ["the same with a comma", { name: "Nguyễn, Anh Thu" }, typed("Nguyễn Anh")],
   ["the same without accents", card("Anh Thu", "Nguyen"), card("Anh", "Nguyễn")],
   ["the same with a first name that is a family name too", card("Vũ Anh", "Nguyễn"), typed("Nguyễn Vũ")],
+  ["Hoàng as the family name and as a middle name", card("Anh Trần", "Hoàng", "Anh Trần Hoàng"), typed("Trần Hoàng Anh")],
+  ["Mai as the family name and as the first name", card("Trần Chi", "Mai", "Mai Trần Chi"), card("Chi Mai", "Trần")],
   // These can be the same person, and get an extra contact.
   ["a Vietnamese middle name in the field for the first name", card("Văn Đức", "Nguyễn", "Nguyễn Văn Đức"), typed("Nguyễn Đức")],
   ["a Western first name with a Vietnamese family name", card("John Brian", "Nguyen"), card("John", "Nguyen")],
@@ -249,6 +261,166 @@ it("only the last word of a first name counts, for every family name that is cle
   });
   expect(wrong).toEqual([]);
   for (const family of ["Lee", "Kim", "Mai", "Ha", "Ho", "Ly", "Hill"]) expect(namesFit(card("Mary Ann", family), card("Mary", family)), family).toBe(true);
+});
+
+describe("a title that is written in an unusual way", () => {
+  // Read as one title, these two would be compared more strictly than before.
+  it.each([
+    [{ name: "Ana García López", firstName: "Ana", lastName: "García López" }, { name: "Prof. Dr. García López Ana", firstName: "Ana", lastName: "García López" }],
+    [{ name: "Carla Moss Hill", firstName: "Carla", lastName: "Moss Hill" }, { name: "Moss Hill Carla, Ph.D.", firstName: "Carla", lastName: "Moss Hill" }],
+  ])("doesn't make two of one person: %o", (one, other) => {
+    expect(namesFit(one, other)).toBe(true);
+    expect(namesFit(other, one)).toBe(true);
+  });
+});
+
+describe("a comma behind a whole name", () => {
+  const fitsBothWays = (a: PersonName, b: PersonName) => [namesFit(a, b), namesFit(b, a)];
+  const alice = [{ name: "Alice Hill" }, typed("Alice Hill"), { name: "Alice Hill", firstName: "Alice", lastName: "Hill" }];
+  const CREDENTIALS = ["CPA", "MBA, PMP", "Ph.D.", "Ph. D.", "CFA, CPA", "MD, FACP", "SHRM-CP", "MSc", "CPA MST", "CPA, Jr.", "M.D.", "J.D.", "P.E.", "R.N., B.S.N."];
+
+  it.each(CREDENTIALS)("Alice Hill, %s is Alice Hill, and not Bob", (behind) => {
+    for (const [first, others] of [["Alice", alice], ["Mr. Alice", alice]] as const) {
+      for (const one of [{ name: `${first} Hill, ${behind}` }, typed(`${first} Hill, ${behind}`), { name: `${first} Hill, ${behind}`, firstName: first, lastName: `Hill, ${behind}` }]) {
+        for (const other of others) expect(fitsBothWays(one, other), `${show(one)} and ${show(other)}`).toEqual([true, true]);
+        for (const other of ["Bob Hill", "Bob Alice Hill", "Carl Moss"]) expect(fitsBothWays(one, typed(other)), `${show(one)} and ${other}`).toEqual([false, false]);
+      }
+    }
+  });
+
+  it.each([
+    ["Hill, Alice", "Alice Hill"],
+    ["Hill Moss, Alice", "Alice Hill Moss"],
+    ["García López, Ana", "Ana García López"],
+    ["García López, ANA", "Ana García López"],
+    ["HILL MOSS, ALICE", "Alice Hill Moss"],
+    ["van Berg, J.P.", "J.P. van Berg"],
+  ])("%s still is %s", (one, other) => {
+    expect(fitsBothWays({ name: one }, typed(other))).toEqual([true, true]);
+    expect(fitsBothWays(typed(one), { name: other })).toEqual([true, true]);
+  });
+
+  it.each([
+    ["Dr. GARCÍA LÓPEZ, ANA", "García López"],
+    ["Mrs. MOSS HILL, CARLA", "Moss Hill"],
+    ["García López, Ana", "García López"],
+    ["GARCÍA LÓPEZ, ANA", "GARCÍA LÓPEZ"],
+    ["García López, Ana", "García López, Juan"],
+    ["van Berg, J.P.", "van Berg"],
+    ["Hill Moss, JoAnn", "Hill Moss"],
+    ["Bob Hill, Jr., CPA", "Bob Hill, Sr."],
+    ["García López, ANA", "García López"],
+    ["García López, ANA", "García López, JUAN"],
+    ["Vega Ruiz, LUCÍA", "Vega Ruiz"],
+    ["van Berg, AJ", "van Berg"],
+    ["J.D. van Berg, CPA", "Dr. van Berg, J.P., CPA"],
+    ["J.D. van Berg", "J.P. van Berg, Ph.D."],
+    ["J.D. van Berg", "J.P. van Berg, J.D."],
+    ["J.D. Hill, M.D.", "Hill, Moss, MBA"],
+    ["García López, Ana María", "García López, María Ana"],
+    ["Dr. García López, Ana María, CPA", "García López, María Ana, CPA"],
+    ["J.D. van Berg, MBA", "J.P. van Berg Snr, Ph.D."],
+    ["van Berg, J.D., Realtor", "J.P. van Berg, Realtor, Jr."],
+    ["Dr. García López II, Realtor", "Ana García López, II, Realtor"],
+    ["Hill, CPA", "Alice Hill"],
+    ["García López, Ana", "López García, Ana"],
+    ["García López, Ana María", "Lopez Garcia, Ana María"],
+    ["Hill Moss, Bob, CPA", "Moss Hill, Bob"],
+    ["García L., Ana", "L. García, Ana"],
+    ["García López Ruiz, Ana", "Ruiz García López, Ana"],
+    ["Ruiz G., Ana", "García López Ruiz, Ana"],
+    ["García López, Ana, Jr.", "López García, Ana, Jr."],
+    ["Robert Hill, Bob", "Hill Robert, Bob"],
+    ["Hill Moss, Kim", "Moss Hill, Kim"],
+    ["Kim Lee, Anna", "Lee Kim, Anna"],
+    ["Moss Robert Alice, Kim", "Alice Robert Moss, Kim"],
+    ["García López, Ana", "López García, Ana, II, CPA"],
+    ["Bob C. Hill CPA", "Bob Andrew Hill, CPA"],
+    ["Bob Andrew Hill; CPA", "Bob C. Hill, CPA"],
+    ["Hill, Bob C. (cpa)", "Bob Andrew Hill, CPA"],
+    ["Bob Hill Moss, CPA", "Bob Moss Hill CPA"],
+    ["Dr. Hill Moss, Bob, Realtor", "Moss Hill, Bob, Realtor"],
+    ["王伟明, CPA", "王明伟, CPA"],
+    ["王伟明, CPA", "王明伟, M.D."],
+    ["王伟明, Realtor", "王明伟, Realtor"],
+    ["Bob Hill 2nd", "Bob Hill V"],
+    ["Bob Hill IV, CPA", "Bob Hill V, CPA"],
+    ["Hill, Bob V", "Bob Hill Snr, CPA"],
+    ["Bob Hill the 2nd", "Bob Hill the Third"],
+  ])("%s isn't %s", (one, other) => {
+    expect(namesFit({ name: one }, typed(other))).toBe(false);
+    expect(namesFit({ name: other }, typed(one))).toBe(false);
+  });
+
+  it.each([
+    ["ALICE HILL, CPA", "Alice Hill"],
+    ["Alice Hill, CPA", "Alice Hill, PMP"],
+    ["Hill, Alice, CPA", "Alice Hill"],
+    ["Alice Hill, C.P.A.", "Alice Hill"],
+    ["Alice Hill, CPA/PMP", "Alice Hill"],
+    ["Bob Hill Jr., CPA", "Bob Hill"],
+    ["Bob Hill Jr., CPA", "Bob Hill Jr."],
+    ["Bob Hill, CPA, Jr.", "Bob Hill Jr., CPA"],
+    ["Hill, Bob Jr., CPA", "Bob Hill Jr., CPA"],
+    ["Bob Hill 2nd, CPA", "Bob Hill II"],
+    ["Bob Hill Snr", "Bob Hill Senior"],
+    ["Hill, Vi Jr.", "Vi Hill"],
+    ["Dr. Hill, Alice, CPA", "Alice Hill"],
+    ["Prof. Dr. Hill, Alice", "Alice Hill, CPA"],
+    ["Hill, Alice, Realtor", "Prof. Dr. Alice Hill Snr, Realtor"],
+    ["García López, Ana, Realtor", "Ana García López, Realtor"],
+    ["Garcia Lopez, Ana", "García López, Ana"],
+    ["王伟明, CPA", "王伟明"],
+    ["王伟明, CPA", "王伟明, M.D."],
+    ["Bob V. Hill", "Bob Hill Jr."],
+    ["Bob Hill V, CPA", "Bob Hill"],
+    ["Bob Hill CPA", "Bob Hill, CPA"],
+    ["Bob Hill, PMP®", "Bob Hill"],
+    ["Bob Hill, CPA™ | CFA®", "Bob Hill"],
+    ["Bob Hill - CPA", "Hill, Bob, CPA"],
+    ["Hill, Alice, Jr., Realtor", "Alice Hill, Jr., Realtor"],
+    ["Alice Hill, Realtor", "A. Hill, Realtor"],
+    ["Alice Hill, Realtor", "Dr. Alice Beth Hill, Realtor"],
+  ])("%s is %s", (one, other) => {
+    expect(fitsBothWays({ name: one }, typed(other))).toEqual([true, true]);
+    expect(fitsBothWays(typed(one), { name: other })).toEqual([true, true]);
+  });
+
+  // Father and son. In "Bob Hill Jr., CPA" the suffix stands in front of the comma.
+  const GENERATIONS = [["Jr.", "Sr."], ["Junior", "Senior"], ["II", "III"], ["Jnr", "Snr"], ["2nd", "3rd"], ["Snr", "Jr."], ["II", "3rd"], ["VI", "III"]];
+  it.each(GENERATIONS)("Bob Hill %s isn't Bob Hill %s when one of them or both have a credential", (one, other) => {
+    for (const behind of ["CPA", "CFA, CPA", "MD, FACP", "Ph.D.", "M.D."]) {
+      const forms = (suffix: string) => [`Bob Hill ${suffix}, ${behind}`, `Dr. Bob Hill ${suffix}, ${behind}`, `Bob Hill, ${suffix}, ${behind}`, `Bob Hill, ${behind}, ${suffix}`];
+      const pairs = [...forms(one), `Bob Hill, ${one}`].flatMap((a) => [...forms(other), `Bob Hill, ${other}`].map((b) => [a, b] as const)).filter(([a, b]) => `${a}${b}`.includes(behind));
+      for (const [a, b] of pairs) expect([fitsBothWays({ name: a }, typed(b)), fitsBothWays({ name: b }, typed(a))], `${a} and ${b}`).toEqual([[false, false], [false, false]]);
+    }
+  });
+
+  it.each([["Snr", "Jr."], ["2nd", "Jr."], ["3rd", "II"], ["VI", "III"], ["Snr, CPA", "Jr."], ["3rd, CPA", "II"]])("Bob Hill %s isn't Bob Hill %s, in two forms", (one, other) => {
+    expect(fitsBothWays({ name: `Bob Hill ${one}` }, typed(`Bob Hill ${other}`))).toEqual([false, false]);
+    expect(fitsBothWays(typed(`Bob Hill ${one}`), { name: `Bob Hill ${other}` })).toEqual([false, false]);
+  });
+
+  it("the family name in front is no first name when a credential follows without a comma", () => {
+    const moss = { name: "Hill Moss", firstName: "Hill", lastName: "Moss" };
+    for (const name of ["Hill, Alice CPA", "Hill, CPA, Alice", "Hill, Bob - CPA"]) expect(namesFit(moss, typed(name)), name).toBe(false);
+  });
+
+  it("anything else can only stand there on the side where the first and last name are known separately", () => {
+    const entered = { name: "Alice Hill", firstName: "Alice", lastName: "Hill" };
+    expect(namesFit(entered, typed("Alice Hill, Realtor"))).toBe(false);
+    expect(namesFit({ name: "García López", firstName: "García", lastName: "López" }, typed("García López, Ana"))).toBe(false);
+    expect(namesFit({ ...entered, name: "Alice Hill, Acme Ltd." }, typed("Alice Hill"))).toBe(true);
+    expect(namesFit({ name: "Bob Hill", firstName: "Bob", lastName: "Hill" }, typed("Alice Hill, Realtor"))).toBe(false);
+  });
+});
+
+it("several titles in front are none of the name", () => {
+  for (const title of ["Prof. Dr.", "Prof Dr", "Rev. Prof. Dr."]) {
+    expect(namesFit({ name: `${title} Alice Hill` }, typed("Alice Hill")), title).toBe(true);
+    expect(namesFit({ name: "Alice Hill" }, typed(`${title} Alice Hill`)), title).toBe(true);
+    expect(namesFit({ name: `${title} Alice Hill` }, typed("Bob Hill")), title).toBe(false);
+  }
 });
 
 it("words", () => {
