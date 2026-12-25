@@ -5,6 +5,8 @@ export type AvatarEnrichMetadata = {
    * began with. Stays until a picture is stored or no source has one.
    */
   autoRequested?: string;
+  /** The Bluesky profiles that had no picture, for as long as the same request is open. */
+  blueskyAnswered?: string[];
   /** LinkedIn photos of the person who was signed in during a Snowball check: never this contact. */
   excludedLinkedInAssetIds?: string[];
   gravatarVerifiedAt?: number;
@@ -34,6 +36,7 @@ export function readAvatarEnrich(metadata: string | null): AvatarEnrichMetadata 
   const record = enrich as Record<string, unknown>;
   return {
     autoRequested: typeof record.autoRequested === "string" ? record.autoRequested : undefined,
+    blueskyAnswered: strings(record.blueskyAnswered),
     excludedLinkedInAssetIds: strings(record.excludedLinkedInAssetIds),
     gravatarVerifiedAt: time(record.gravatarVerifiedAt),
     gravatarMissAt: time(record.gravatarMissAt),
@@ -57,6 +60,7 @@ export function mergeAvatarNotes(
     ...(kept.excludedLinkedInAssetIds ?? []),
     ...(merged.excludedLinkedInAssetIds ?? []),
   ])];
+  const blueskyAnswered = [...(kept.blueskyAnswered ?? []), ...(merged.blueskyAnswered ?? [])];
   const isRequestBrought = !hasPicture && merged.autoRequested !== undefined;
   if (
     excluded.length === (kept.excludedLinkedInAssetIds ?? []).length &&
@@ -67,6 +71,7 @@ export function mergeAvatarNotes(
     ...kept,
     excludedLinkedInAssetIds: excluded.length > 0 ? excluded : undefined,
     autoRequested: hasPicture ? undefined : merged.autoRequested ?? kept.autoRequested,
+    blueskyAnswered: hasPicture || blueskyAnswered.length === 0 ? undefined : blueskyAnswered,
     ...(isRequestBrought
       ? {
           exhaustedAt: undefined,

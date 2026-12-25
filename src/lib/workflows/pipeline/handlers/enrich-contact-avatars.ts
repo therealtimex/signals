@@ -97,7 +97,7 @@ function openRequest(contactId: string): string | undefined {
 }
 
 /** What ends a request. */
-const REQUEST_ENDED: Partial<AvatarEnrichMetadata> = { autoRequested: undefined };
+const REQUEST_ENDED: Partial<AvatarEnrichMetadata> = { autoRequested: undefined, blueskyAnswered: undefined };
 
 /** Called inside the attested write. Keeps the stable ID of the photo, for every later lookup. */
 export function excludeSnowballViewerPhoto(contactId: string, viewerUrl: string | null | undefined): void {
@@ -283,11 +283,54 @@ function isPermittedByEvidence(
   return !assetId || !state.excludedLinkedInAssetIds?.includes(assetId);
 }
 
+/** An account whose public Bluesky profile is asked for the address of its picture. */
+type BlueskyLookup = { identity: ContactIdentity; blueskyActor: string; source: "bluesky_profile" };
+type AvatarSource = AvatarCandidate | BlueskyLookup;
+
+const BLUESKY_IMAGE_HOST = "cdn.bsky.app";
+const BLUESKY_PROFILE_URL = "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=";
+
+/** The address that is asked for this source. */
+function sourceUrl(source: AvatarSource): string {
+  return "blueskyActor" in source
+    ? BLUESKY_PROFILE_URL + encodeURIComponent(source.blueskyActor)
+    : source.avatarUrl;
+}
+
+/** The sources of a contact an agent asked for: stored pictures come before any profile lookup. */
+function withBlueskyProfiles(
+  candidates: AvatarCandidate[],
+  identities: ContactIdentity[],
+  state: AvatarEnrichMetadata,
+): AvatarSource[] {
+  const accounts = orderIdentitiesForRecovery(identities).filter(({ platform }) => platform === "bluesky");
+  if (accounts.length === 0) return candidates;
+  const stored = accounts.flatMap((identity): AvatarCandidate[] => {
+    const avatarUrl = tryValidateAvatarUrl(
+      identity.avatarUrl?.trim() || readPlatformAvatarCandidate(readPlatformDataObject(identity.platformData)),
+    );
+    if (!avatarUrl || !isAutoLookupUrl(avatarUrl)) return [];
+    const candidate = { identity, avatarUrl, source: "identity_avatar" };
+    return isPermittedByEvidence(candidate, state, true) ? [candidate] : [];
+  });
+  const lookups = accounts.map((identity): BlueskyLookup => ({
+    identity,
+    blueskyActor: (identity.platformHandle || identity.platformUserId).replace(/^@/, ""),
+    source: "bluesky_profile",
+  }));
+  return [
+    ...candidates.filter(({ source }) => source !== "identity_platform"),
+    ...stored,
+    ...lookups,
+    ...candidates.filter(({ source }) => source === "identity_platform"),
+  ];
+}
+
 /**
  * What a search for this contact's picture asks, in this order, by what is stored now. Gravatar comes
  * last, and only a requested picture is loaded from there.
  */
-function listSources(contactId: string, isRequested: boolean): AvatarCandidate[] {
+function listSources(contactId: string, isRequested: boolean): AvatarSource[] {
   const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
   const identities = loadActiveIdentities(contactId);
   if (!contact || identities.length === 0) return [];
@@ -296,15 +339,15 @@ function listSources(contactId: string, isRequested: boolean): AvatarCandidate[]
     .filter((candidate) => isPermittedByEvidence(candidate, state, isRequested));
   const email = resolveContactPrimaryEmail(contactId);
   return [
-    ...candidates,
+    ...(isRequested ? withBlueskyProfiles(candidates, identities, state) : candidates),
     ...(email ? [{ avatarUrl: gravatarProbeUrl(email), source: GRAVATAR_SOURCE }] : []),
   ];
 }
 
 /** The same source is the same address for the same account. */
-function sourceKey(source: AvatarCandidate): string {
+function sourceKey(source: AvatarSource): string {
   const { id, platform, platformUserId, platformHandle } = source.identity ?? {};
-  return JSON.stringify([id, platform, platformUserId, platformHandle, source.avatarUrl]);
+  return JSON.stringify([id, platform, platformUserId, platformHandle, sourceUrl(source)]);
 }
 
 function sourceKeys(contactId: string, isRequested: boolean): string[] {
@@ -315,9 +358,38 @@ function sourceKeys(contactId: string, isRequested: boolean): string[] {
  * Asked before each request and before a picture is stored, because each takes a while: whether the
  * contact may still be looked up, has no picture yet, and still has this account with this address.
  */
-function isStillSource(contactId: string, source: AvatarCandidate, isRequested: boolean): boolean {
+function isStillSource(contactId: string, source: AvatarSource, isRequested: boolean): boolean {
   return !hasAvatarPresent(contactId) && isProfilePipelineContact(contactId) &&
     sourceKeys(contactId, isRequested).includes(sourceKey(source));
+}
+
+type BlueskyPicture =
+  | { status: "found"; avatarUrl: string }
+  | { status: "none" }
+  | { status: "transient"; message: string; isLimited?: boolean };
+
+/** Reads one public profile, without signing in, and takes nothing from it but the picture address. */
+async function readBlueskyPicture(url: string, fetchImpl: typeof fetch): Promise<BlueskyPicture> {
+  try {
+    const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS),
+    });
+    if (response.status === 429 || response.status >= 500) {
+      return {
+        status: "transient",
+        message: `Bluesky profile returned ${response.status}`,
+        isLimited: response.status === 429,
+      };
+    }
+    if (!response.ok) return { status: "none" };
+    const profile = (await response.json()) as { avatar?: unknown } | null;
+    const avatarUrl = profile?.avatar;
+    return typeof avatarUrl === "string" && isAutoLookupUrl(avatarUrl) &&
+      new URL(avatarUrl).hostname === BLUESKY_IMAGE_HOST
+      ? { status: "found", avatarUrl } : { status: "none" };
+  } catch (error) {
+    return { status: "transient", message: error instanceof Error ? error.message : "Bluesky profile failed" };
+  }
 }
 
 type AvatarCommit =
@@ -373,33 +445,57 @@ type AvatarSearch = {
  * would spend two of a ~50/day allowance to land one avatar.
  */
 async function commitFirstWorkingCandidate(
-  sources: AvatarCandidate[],
+  sources: AvatarSource[],
   { contactId, isRequested, fetchImpl, limitedHosts, answered, deadline }: AvatarSearch,
 ): Promise<AvatarCommit> {
   let transient: string | undefined;
   let limitedHost: string | undefined;
   let isChanged = false;
+  const tried = new Set<string>();
+  // Bluesky is asked at its two hosts only, so a redirect to another one is not followed.
+  const fetchBluesky: typeof fetch = (url, init) =>
+    fetchImpl(url, { ...init, redirect: "error", credentials: "omit" });
 
-  for (const candidate of sources) {
+  for (const source of sources) {
     // Out of time: that is no verdict of the next source, so it isn't asked.
     if (deadline?.aborted) transient ??= "Avatar lookup ran out of time";
     if (deadline && transient) break;
-    const host = pictureHost(candidate.avatarUrl);
+    let host = pictureHost(sourceUrl(source));
     if (limitedHosts?.has(host)) {
       limitedHost ??= host;
       continue;
     }
-    const isStill = () => isStillSource(contactId, candidate, isRequested);
+    const isStill = () => isStillSource(contactId, source, isRequested);
     isChanged = !isStill();
     if (isChanged) break;
-    const result = await cacheAvatarFromUrl(contactId, candidate.avatarUrl, fetchImpl, isStill);
+    let candidate: AvatarCandidate;
+    if ("blueskyActor" in source) {
+      const picture = await readBlueskyPicture(sourceUrl(source), fetchBluesky);
+      if (picture.status === "transient") {
+        transient ??= picture.message;
+        if (picture.isLimited) limitedHosts?.add(host);
+      }
+      if (picture.status === "none") answered.add(sourceUrl(source));
+      if (picture.status !== "found") continue;
+      isChanged = !isStill();
+      if (isChanged) break;
+      candidate = { identity: source.identity, avatarUrl: picture.avatarUrl, source: source.source };
+      host = BLUESKY_IMAGE_HOST;
+    } else {
+      candidate = source;
+    }
+    if (tried.has(candidate.avatarUrl)) continue;
+    tried.add(candidate.avatarUrl);
+    const result = await cacheAvatarFromUrl(
+      contactId, candidate.avatarUrl, host === BLUESKY_IMAGE_HOST ? fetchBluesky : fetchImpl, isStill,
+    );
     if (result.status === "cached") {
       if (candidate.identity) rememberAvatarSource(candidate.identity, candidate.avatarUrl);
       return { status: "cached", candidate, mediaAssetId: result.mediaAssetId };
     }
     isChanged = result.status === "outdated";
     if (isChanged) break;
-    if (result.status === "miss") answered.add(candidate.avatarUrl);
+    if (result.status === "miss") answered.add(candidate.avatarUrl).add(sourceUrl(source));
     if (result.status === "transient") {
       transient ??= result.message;
       if (result.isLimited) limitedHosts?.add(host);
@@ -539,12 +635,21 @@ async function enrichOneContact(
     xProfileDueAt,
     ...(hasXAnswered ? { exhaustedAt: undefined } : {}),
   });
+  /** The next search for the same request doesn't ask Bluesky again, also not after a merge. */
+  const noteBlueskyAnswers = () => {
+    const blueskyAnswered = [...answered].filter((url) => url.startsWith(BLUESKY_PROFILE_URL));
+    const survivor = resolveSurvivingContactId(contactId);
+    if (isRequested && blueskyAnswered.length > 0 && openRequest(survivor) === state.autoRequested) {
+      patchAvatarEnrichMetadata(survivor, { blueskyAnswered });
+    }
+  };
 
   const isResting = isXPending && areLookupServicesResting(contact, ctx);
   const fetchImpl = lookup ? ctx.fetchImpl : noteUnavatarRefusals(ctx.fetchImpl);
+  for (const url of state.blueskyAnswered ?? []) answered.add(url);
   const sources = listSources(contactId, isRequested);
   const keysBefore = sources.map(sourceKey).sort().join();
-  const isAnswered = (source: AvatarCandidate) => answered.has(source.avatarUrl);
+  const isAnswered = (source: AvatarSource) => answered.has(sourceUrl(source));
   /** The contact is gone or got a picture, other accounts or addresses: no verdict on what it is now. */
   const isChanged = () => hasAvatarPresent(contactId) || !isProfilePipelineContact(contactId) ||
     sourceKeys(contactId, isRequested).join() !== keysBefore;
@@ -552,7 +657,7 @@ async function enrichOneContact(
     hasAvatarPresent(contactId) ? skipWithPicture() : { contactId, status: "skipped", reason: "contact_changed" };
 
   /** Asks these sources in turn. Undefined when none of them has a picture. */
-  const trySources = async (from: AvatarCandidate[]): Promise<PipelineContactOutcome | undefined> => {
+  const trySources = async (from: AvatarSource[]): Promise<PipelineContactOutcome | undefined> => {
     const commit = await commitFirstWorkingCandidate(from, {
       contactId, isRequested, fetchImpl, limitedHosts, answered, deadline: lookup?.deadline,
     });
@@ -569,6 +674,7 @@ async function enrichOneContact(
         },
       };
     }
+    noteBlueskyAnswers();
     // Throttling is not a verdict on the contact, so it stays in the backlog — but it must not stay
     // at the *head* of it. The planner orders deterministically, so without a cooldown the same
     // throttled batch is re-selected forever and everything behind it starves.
@@ -589,7 +695,7 @@ async function enrichOneContact(
     source.source !== GRAVATAR_SOURCE &&
     !isAnswered(source) &&
     (!lookup || isAutoLookupSource(source)) &&
-    (!isResting || !isLookupServiceUrl(source.avatarUrl))));
+    (!isResting || !("blueskyActor" in source || isLookupServiceUrl(source.avatarUrl)))));
   if (outcome) return outcome;
 
   if (isResting) {
@@ -629,7 +735,7 @@ async function enrichOneContact(
 }
 
 /** The services a lookup right after the answer may ask. All other pictures wait for the sweep. */
-const AUTO_LOOKUP_HOSTS = ["www.gravatar.com", "unavatar.io"];
+const AUTO_LOOKUP_HOSTS = ["www.gravatar.com", "unavatar.io", BLUESKY_IMAGE_HOST];
 /** https, one of these hosts, and nothing but the host between the scheme and the path. */
 export function isAutoLookupUrl(raw: string): boolean {
   if (!URL.canParse(raw)) return false;
@@ -637,8 +743,8 @@ export function isAutoLookupUrl(raw: string): boolean {
   return AUTO_LOOKUP_HOSTS.includes(hostname) && href.startsWith(`https://${hostname}/`);
 }
 
-function isAutoLookupSource(source: AvatarCandidate): boolean {
-  return isAutoLookupUrl(source.avatarUrl);
+function isAutoLookupSource(source: AvatarSource): boolean {
+  return "blueskyActor" in source || isAutoLookupUrl(source.avatarUrl);
 }
 
 export type AvatarOutcome = "cached" | "queued" | "not_found";

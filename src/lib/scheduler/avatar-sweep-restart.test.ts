@@ -27,6 +27,7 @@ const SERVICES: Record<string, string> = {
   "media.licdn.com": "LinkedIn pictures",
   "unavatar.io": "unavatar.io",
   "www.gravatar.com": "Gravatar",
+  "public.api.bsky.app": "Bluesky",
 };
 
 /** A contact whose only source is `service`, refused at `throttledAt` when that is given. */
@@ -92,15 +93,17 @@ async function twoDays(restarts: number[], requests: number[] = []): Promise<voi
   }
 }
 
-/** Two new contacts for whom an agent passes "auto": one with a stored picture address, one without. */
+/** New contacts for whom an agent passes "auto": with a stored picture address, without one, on Bluesky. */
 async function askForPictures(name: string): Promise<void> {
   asker = "request";
-  for (const [suffix, avatarUrl] of [["a", `https://pbs.twimg.com/${name}.png`], ["b", undefined]] as const) {
-    const id = `${name}${suffix}`.slice(-15);
+  for (const [suffix, platform, avatarUrl] of [
+    ["a", "x", `https://pbs.twimg.com/${name}.png`], ["b", "x", undefined], ["c.test", "bluesky", undefined],
+  ] as const) {
+    const id = platform === "x" ? `${name}${suffix}`.slice(-15) : `${name}${suffix}`;
     const contact = createContact({ name: id });
-    createIdentity({ contactId: contact.id, platform: "x", platformUserId: id, platformHandle: id, isActive: 1, avatarUrl });
+    createIdentity({ contactId: contact.id, platform, platformUserId: id, platformHandle: id, isActive: 1, avatarUrl });
     expect(await invokeAgentTool("upsert_contact_identity", {
-      contactId: contact.id, platform: "x", platformUserId: id, avatarUrl: "auto",
+      contactId: contact.id, platform, platformUserId: id, avatarUrl: "auto",
     })).toMatchObject({ avatarOutcome: "queued" });
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -170,8 +173,8 @@ describe("picture requests in two days when Signals starts again and again", () 
       const bySweeps = Object.values(perService("sweep")).reduce((sum, count) => sum + count, 0);
       expect(bySweeps).toBe(24);
       // Of the lookups right after an answer, only the first after six hours reaches the service that
-      // refuses. Here that is every fourth.
-      expect(perService("request")).toEqual({ "unavatar.io": 7 });
+      // refuses. Here that is every fourth. Bluesky is asked once for each contact.
+      expect(perService("request")).toEqual({ "unavatar.io": 7, Bluesky: 28 });
     },
   );
 
