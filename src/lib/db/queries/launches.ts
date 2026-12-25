@@ -174,6 +174,7 @@ export function upsertLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
       incomingMetadata: input.metadata,
       launchId: existing.id,
       scope,
+      storedScope: existing.scope,
       writingScopeToken: input.writingScopeToken,
     });
     const revokedVariantIds = db.transaction(() => {

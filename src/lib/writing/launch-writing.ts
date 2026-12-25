@@ -127,18 +127,56 @@ function normalizeApproval(
   return result;
 }
 
+/** The launch's scope before this write, which decided what the caller could see, and after it. */
+type LaunchScopes = { stored: "shared" | "local_only"; next: "shared" | "local_only" };
+
 /** True when the stored source was private because of its local_only launch and the write does not mark it public. */
 function keepsLaunchLocalOnly(stored: Record<string, unknown>, incomingSensitivity: Record<string, unknown>): boolean {
   const prior = parseObject(stored.sensitivity);
   return prior.level === "private" && prior.reason === "launch_local_only" && incomingSensitivity.level !== "public";
 }
 
+/**
+ * Keep what the caller couldn't see (#562). `get_writing_context` leaves the excerpt and title out of
+ * a hidden URL source and marks it `redacted`, so a caller that sends the entry back can't mean to
+ * delete them. A key that is there, also with an empty text, still replaces the stored text. The mark
+ * is part of the view and is never stored.
+ *
+ * Kept text stays hidden: an entry that turns the source public keeps nothing, and an approval that
+ * comes without the excerpt is not taken over, because it would open a text the call doesn't have.
+ */
+function keepHiddenUrlText(
+  sourceValue: unknown,
+  storedValue: unknown,
+  scopes: LaunchScopes,
+): Record<string, unknown> {
+  // A stored entry that is only normalized again was not sent by a caller.
+  if (sourceValue === storedValue) return parseObject(sourceValue);
+  const { redacted: _redacted, ...source } = parseObject(sourceValue);
+  const stored = parseObject(storedValue);
+  if (source.kind !== "url" || stored.kind !== "url" || source.url !== stored.url) return source;
+  const priorSensitivity = parseObject(stored.sensitivity);
+  const wasHidden = (scopes.stored === "local_only" || priorSensitivity.level === "private")
+    && !userApprovalSchema.safeParse(priorSensitivity.contextApproval).success;
+  const sensitivity = parseObject(source.sensitivity);
+  const staysPrivate = scopes.next === "local_only" || sensitivity.level === "private"
+    || keepsLaunchLocalOnly(stored, sensitivity);
+  if (!wasHidden || !staysPrivate) return source;
+  const missing = ["title", "excerpt"].filter((key) => source[key] === undefined && typeof stored[key] === "string");
+  if (missing.length === 0) return source;
+  if (userApprovalSchema.safeParse(sensitivity.contextApproval).success) {
+    if (source.excerpt !== undefined) return source;
+    delete sensitivity.contextApproval;
+  }
+  return { ...source, sensitivity, ...Object.fromEntries(missing.map((key) => [key, stored[key]])) };
+}
+
 function normalizeSource(
   sourceValue: unknown,
   storedValue: unknown,
-  scope: "shared" | "local_only",
+  scopes: LaunchScopes,
 ) {
-  let source = parseObject(sourceValue);
+  let source = keepHiddenUrlText(sourceValue, storedValue, scopes);
   const stored = parseObject(storedValue);
   source = normalizeApproval(source, stored, "contextApproval");
   const sensitivity = normalizeApproval(
@@ -163,7 +201,7 @@ function normalizeSource(
     if (!existsSync(source.path)) validation("Source file cannot be read", "source_file_not_found", { path: source.path });
     bodyHash = sha256(readFileSync(source.path));
   }
-  if (scope === "local_only") forcedReason = "launch_local_only";
+  if (scopes.next === "local_only") forcedReason = "launch_local_only";
   // #554 (d): a source made private because its launch was local_only keeps that label after the
   // launch is widened; only an explicit `level: "public"` on the source clears it.
   else if (!forcedReason && keepsLaunchLocalOnly(stored, sensitivity)) forcedReason = "launch_local_only";
@@ -227,12 +265,15 @@ export function mergeLaunchMetadata(input: {
   incomingMetadata: Record<string, unknown> | undefined;
   launchId: string;
   scope: "shared" | "local_only";
+  /** The launch's scope before this write; omitted when the write doesn't change it. */
+  storedScope?: "shared" | "local_only";
   /** Dispatch-issued capability; the only way a launch becomes a composed scope. */
   writingScopeToken?: string;
 }): { metadata: Record<string, unknown>; writing: LaunchWritingDocument | null; spineChanged: boolean } {
   // Before any early return: a presented capability is validated whatever the metadata shape is.
   const presentedScope = resolvePresentedWritingScope(input.writingScopeToken);
   const existingRoot = parseObject(input.existingMetadata);
+  const scopes: LaunchScopes = { stored: input.storedScope ?? input.scope, next: input.scope };
   if (!input.incomingMetadata) {
     return { metadata: existingRoot, writing: readLaunchWriting(existingRoot), spineChanged: false };
   }
@@ -249,8 +290,8 @@ export function mergeLaunchMetadata(input: {
     );
     if (Array.isArray(rawWriting.sources)) {
       legacy.sources = rawWriting.sources.map((value) => {
-        const source = parseObject(value);
-        const prior = storedSources.get(source.id);
+        const prior = storedSources.get(parseObject(value).id);
+        const source = keepHiddenUrlText(value, prior, scopes);
         const sensitivity = normalizeApproval(parseObject(source.sensitivity), parseObject(prior?.sensitivity), "contextApproval");
         let reason = sensitivity.level === "private" ? "user_marked" : "public_default";
         let level = sensitivity.level === "private" ? "private" : "public";
@@ -284,9 +325,9 @@ export function mergeLaunchMetadata(input: {
   const incomingSources = Array.isArray(patch.data.sources) ? patch.data.sources : undefined;
   const storedSources = Array.isArray(stored.sources) ? stored.sources : [];
   if (incomingSources) {
-    merged.sources = mergeById(incomingSources, storedSources, (value, prior) => normalizeSource(value, prior, input.scope));
+    merged.sources = mergeById(incomingSources, storedSources, (value, prior) => normalizeSource(value, prior, scopes));
   } else if (storedSources.length) {
-    merged.sources = storedSources.map((value) => normalizeSource(value, value, input.scope));
+    merged.sources = storedSources.map((value) => normalizeSource(value, value, scopes));
   }
   if (patch.data.spine) {
     const storedSpine = parseObject(stored.spine);
@@ -297,7 +338,7 @@ export function mergeLaunchMetadata(input: {
     const sources = mergeById(
       Array.isArray(incomingSpine.sources) ? incomingSpine.sources : [],
       Array.isArray(storedSpine.sources) ? storedSpine.sources : [],
-      (value, prior) => normalizeSource(value, prior, input.scope),
+      (value, prior) => normalizeSource(value, prior, scopes),
     );
     const storedClaims = new Map((Array.isArray(storedSpine.claims) ? storedSpine.claims : []).map((claim) => [parseObject(claim).id, parseObject(claim)]));
     const claims = (Array.isArray(incomingSpine.claims) ? incomingSpine.claims : []).map((claimValue: unknown) => {
@@ -309,7 +350,7 @@ export function mergeLaunchMetadata(input: {
     merged.spine = candidate;
   } else if (stored.spine) {
     const spine = parseObject(stored.spine);
-    const sources = (Array.isArray(spine.sources) ? spine.sources : []).map((value) => normalizeSource(value, value, input.scope));
+    const sources = (Array.isArray(spine.sources) ? spine.sources : []).map((value) => normalizeSource(value, value, scopes));
     merged.spine = { ...spine, sources, hash: computeSpineHash({ ...spine, sources }) };
   }
   // Composition and the objective observation are server-owned: drop whatever the caller sent and
