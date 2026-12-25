@@ -1,4 +1,4 @@
-import { isAddition, isSameWord, isTitle } from "@/lib/platforms/gmail/same-person";
+import { isAddition, isSameName, isSameWord, isTitle } from "@/lib/platforms/gmail/same-person";
 import { hasWords, isWrittenTogether, nameWords } from "@/lib/platforms/gmail/takeout-parse";
 
 type Part = "firstName" | "lastName";
@@ -162,6 +162,17 @@ function isSaidAsTyped(known: StoredName, card: CardName): boolean {
 }
 
 /**
+ * Whether a card shows the stored name with the family name at the other end or with a comma. That is no change: "Hà Đỗ" and
+ * "Đỗ, Hà" are how Google can show the "Đỗ Hà" typed in Signals.
+ */
+function isOnlyReordered(known: StoredName, card: CardName, how: "letters" | "accents count"): boolean {
+  const [shownWords, storedWords] = [wordsOf(card.name ?? ""), wordsOf(known.name)];
+  if (shownWords.length !== storedWords.length) return false;
+  if (!card.name?.includes(",") && shownWords.join(" ") === storedWords.join(" ")) return false;
+  return [{ name: known.name }, known].some((own) => isSameName(card, own, how));
+}
+
+/**
  * The full name of a known contact after a Google card changed its first or last name: the stored
  * one with only the changed parts replaced, or the one the card shows. That one has to have both
  * parts, because a card can show less, like only a nickname. And it must not drop anything while
@@ -176,13 +187,11 @@ function nameAfterCard(known: StoredName, card: CardName, isFromCard: boolean): 
     const isNew = (["firstName", "lastName"] as const).some(
       (part) => changed[part] && !says(known, card, part),
     );
-    const [shownWords, storedWords] = [wordsOf(name), wordsOf(known.name)];
-    // The same words in another order or with a comma are no change: "Hà Đỗ" and "Đỗ, Hà" are how Google can
-    // show the "Đỗ Hà" typed in Signals. When the stored name came from the card, its two names were corrected.
-    const isReordered =
-      !isFromCard &&
-      shownWords.length === storedWords.length && (name.includes(",") || shownWords.join(" ") !== storedWords.join(" "));
-    if ((isNew && !staysAsTyped) || (!isReordered && hasWords(shownWords, storedWords))) return name;
+    // When the stored name came from the card, its two names were corrected.
+    const isReordered = !isFromCard && isOnlyReordered(known, card, "letters");
+    // Google shows "Mai Trần Ngọc" for Trần Ngọc Mai, with Trần Ngọc as the last name. That is no new name either.
+    if (isReordered && isOnlyReordered(known, card, "accents count")) return known.name;
+    if ((isNew && !staysAsTyped) || (!isReordered && hasWords(wordsOf(name), wordsOf(known.name)))) return name;
   }
   return staysAsTyped ? known.name : withChangedParts(known, card);
 }
@@ -291,6 +300,14 @@ export function nameChange(
   if (!guess || isLikeGuess || (firstName && lastName && showsBoth(shown ?? "", firstName, lastName))) {
     const changed = changedParts(known, card);
     if (!changed.firstName && !changed.lastName) return {};
+    // A first and a last name that somebody entered stay with the full name. With those of Google beside it, such as Quang and
+    // Minh Trần beside Trần Quang Minh, the next card of the same person wouldn't fit any more.
+    // Those that an earlier card brought weren't entered: Google can correct them, and only the full name stays.
+    if (!guess && !isFromCard && known.firstName && known.lastName && isOnlyReordered(known, card, "accents count")) {
+      const own = changedParts(known, seen ?? {});
+      const isOfCard = !!seen?.firstName && !!seen.lastName && !own.firstName && !own.lastName;
+      return isOfCard ? { ...changed, name: known.name } : {};
+    }
     const stored = guess ? { name: known.name, firstName: guess.firstName, lastName: guess.lastName } : known;
     return { ...changed, name: nameAfterCard(stored, card, isFromCard) };
   }

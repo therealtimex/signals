@@ -78,7 +78,12 @@ import { enrichContact, enrichContactSync } from "@/lib/agents/tools/enrich-cont
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
-import { personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
+import { normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
+import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
+import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
+import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
+import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
+import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
 import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
@@ -628,7 +633,7 @@ function isContactArchived(contact: { metadata?: string | null }): boolean {
 function findMatchingExistingContact(
   input: z.infer<typeof createContactSchema>,
   sameNameAndCompany: () => ContactDTO[],
-): ReturnType<typeof getContactById> | undefined {
+): ExistingContact {
   // 1. By platform identity claim
   if (input.platform) {
     const p = assertPlatform(input.platform);
@@ -638,7 +643,7 @@ function findMatchingExistingContact(
       if (claim.claimed && claim.claimant.kind === "contact") {
         const contact = getContactById(claim.claimant.contactId);
         if (contact && !isContactArchived(contact)) {
-          return contact;
+          return { contact };
         }
       }
     }
@@ -656,7 +661,7 @@ function findMatchingExistingContact(
             if (claim.claimed && claim.claimant.kind === "contact") {
               const contact = getContactById(claim.claimant.contactId);
               if (contact && !isContactArchived(contact)) {
-                return contact;
+                return { contact };
               }
             }
           } catch {
@@ -667,14 +672,13 @@ function findMatchingExistingContact(
     }
   }
 
-  // 2. By email
+  // 2. By email and name: two people can share an address (#766)
+  let emailAlreadyKnown: EmailAlreadyKnown | undefined;
   const email = input.email?.trim() || input.channels?.find((ch) => ch.channelType === "email")?.value?.trim();
   if (email && email.includes("@")) {
-    const matches = listContacts({ email });
-    const match = matches.data.find((c) => !isContactArchived(c));
-    if (match) {
-      return getContactById(match.id);
-    }
+    const byEmail = findContactByEmailAndName(input, email);
+    if (byEmail.contact) return { contact: byEmail.contact, isByEmail: true };
+    emailAlreadyKnown = byEmail.emailAlreadyKnown;
   }
 
   // 3. By normalized name + company. The keys fold accents, Đ, ß, ø ..., which a SQL LIKE on the
@@ -684,11 +688,102 @@ function findMatchingExistingContact(
   // as before (self first, then newest). Only an unambiguous match is reused: with two or more
   // contacts of that name at the company, the name can't say which one this is, so none is
   // chosen and `possibleDuplicatesFor` reports them all (#622). The caller computes the list once
-  // and passes it to both.
-  const candidates = sameNameAndCompany();
-  if (candidates.length === 1) return getContactById(candidates[0].id);
+  // and passes it to both. Nguyễn Anh Hà isn't Nguyễn Hà Anh at the same company either (#766).
+  const sameName = sameNameAndCompany();
+  const candidates = sameName.filter((one) => !hasMixedUpName(input, one));
+  if (candidates.length === 1) return { contact: getContactById(candidates[0].id) };
 
-  return undefined;
+  return { emailAlreadyKnown, wasReused: !!emailAlreadyKnown || sameName.length === 1 };
+}
+
+/** Why a new contact was made although its email address was known, and who has that address. */
+type EmailAlreadyKnown = {
+  reason: "other_name" | "several_fit";
+  contacts: { id: string; name: string | null; company: string | null }[];
+};
+
+/** `wasReused`: there is no contact now, but before names were compared (#766) the call was put on one. */
+type ExistingContact = { contact?: ContactDTO; isByEmail?: boolean; emailAlreadyKnown?: EmailAlreadyKnown; wasReused?: boolean };
+
+const EMAIL_ALREADY_KNOWN_LIMIT = 5;
+
+/** Null when an email address or a phone number is part of the text: that is another person's to give. */
+function withoutAddressOrPhone(text: string | null | undefined): string | null {
+  return text && !/[^\s@]@[^\s@]/.test(text) && !/\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){6}/u.test(text) ? text : null;
+}
+
+/**
+ * What can be stored of the channels or employments of a new contact. The reuse of a contact by its
+ * email address alone, or by the words of its name, never looked at them, so a call that got through then isn't refused now because
+ * of one of them (#766). An id can only be another contact's, so the entry is stored as a new one.
+ */
+function storable<T extends { id?: string }>(
+  sent: T[] | undefined,
+  validate: (entry: T) => void,
+  notSaved: string[],
+): T[] | undefined {
+  const kept = sent?.flatMap((entry) => {
+    const asNew = { ...entry, id: undefined };
+    try {
+      validate(asNew);
+      return [asNew];
+    } catch (error) {
+      notSaved.push(error instanceof Error ? error.message : String(error));
+      return [];
+    }
+  });
+  return kept?.length === 0 ? undefined : kept;
+}
+
+/** The contact with this email address and a name that fits, by the same rule as for an imported card. */
+function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, email: string): ExistingContact {
+  // Self first, then newest, as listContacts orders them.
+  const withEmail = listContacts({ email, pageSize: 100 }).data.filter((contact) => !isContactArchived(contact));
+  if (withEmail.length === 0) return {};
+
+  const name = { name: input.name, firstName: input.firstName, lastName: input.lastName };
+  // What an earlier call with the same name created, so that a repeated call never adds another one.
+  const has = (sent: string | undefined, stored: string | null) => !sent || sent === (stored ?? "");
+  // Hundreds of people can have the address, so everybody there is looked at, and not only the newest. That includes contacts that
+  // aren't people (platform actors), which the list leaves out.
+  const listed = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data : []);
+  const [same] = listed(
+    contactsWithChannel("email", [email]).filter(
+      (contact) =>
+        contact.name === input.name &&
+        (namesFit(name, contact) || (has(input.firstName, contact.firstName) && has(input.lastName, contact.lastName))),
+    ),
+  );
+  if (same) return { contact: same };
+
+  const matcher = createCardMatcher();
+  const found = matcher.find(personAt(name, email));
+  if (found.kind === "known" && listed([found.contact]).length > 0) return { contact: found.contact };
+  const fitting = found.kind === "unclear" ? listed(found.fitting) : [];
+  // A contact that is known only by the address fits everybody, so it doesn't stand against somebody with a name.
+  const named = fitting.filter(matcher.isNamed);
+  if (named.length === 1 && hasRealName(name)) return { contact: named[0] };
+
+  return {
+    emailAlreadyKnown: {
+      reason: fitting.length > 0 ? "several_fit" : "other_name",
+      contacts: (fitting.length > 0 ? fitting : withEmail).slice(0, EMAIL_ALREADY_KNOWN_LIMIT).map((contact) => ({
+        id: contact.id,
+        name: withoutAddressOrPhone(fullNameOf(contact)),
+        company: withoutAddressOrPhone(contact.company),
+      })),
+    },
+  };
+}
+
+function emailAlreadyKnownMessage({ reason, contacts }: EmailAlreadyKnown): string {
+  const ids = contacts.map((contact) => contact.id).join(", ");
+  return (
+    (reason === "several_fit"
+      ? ` The email address and the name fit more than one existing contact (${ids}), so none was changed.`
+      : ` The email address already belongs to an existing contact with another name (${ids}), which was not changed.`) +
+    " Check with get_contact and, if one is the same person, merge with merge_contacts."
+  );
 }
 
 type CompanyInput = {
@@ -723,6 +818,13 @@ function listSameNameAndCompany(input: { name?: string } & CompanyInput): Contac
   }
   if (ids.size === 0) return [];
   return listContacts({ ids: [...ids], pageSize: ids.size }).data.filter((cand) => !isContactArchived(cand));
+}
+
+/** Whether two names with the same `personNameKey` have their words in another order that no moved family name explains. */
+function hasMixedUpName({ name, firstName, lastName }: z.infer<typeof createContactSchema>, contact: ContactDTO): boolean {
+  const [words, known] = [normalizePersonName(name), normalizePersonName(contact.name)];
+  const sent = { name, firstName, lastName };
+  return words !== known && !isSameName(sent, contact, "letters") && !isSameName(contact, sent, "letters");
 }
 
 /** At most this many possible duplicates are returned; the agent can list the rest with query_contacts {name}. */
@@ -821,10 +923,12 @@ function withoutBlankProfileFields<T extends Partial<Record<ContactProfileField,
 }
 
 function createContactWithResolvedEvidence(
-  input: z.infer<typeof createContactSchema>,
+  sentInput: z.infer<typeof createContactSchema>,
   suppliedIds: { workflowRunId: string | null; templateId: string | null },
   snowballEvidence?: ClaimedSnowballLinkedInEvidence,
 ) {
+  // An agent can send the address or "Unknown" as the name. Then the first and last name say who it is.
+  const input = { ...sentInput, name: fullNameOf(sentInput) || sentInput.name };
   const effectiveInput: z.infer<typeof createContactSchema> = snowballEvidence
     ? {
         ...input,
@@ -895,8 +999,11 @@ function createContactWithResolvedEvidence(
   // possible-duplicate list below.
   let sameNameAndCompany: ContactDTO[] | undefined;
   const getSameNameAndCompany = () => (sameNameAndCompany ??= listSameNameAndCompany(effectiveInput));
-  const existing = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
+  const { contact: existing, isByEmail = false, emailAlreadyKnown, wasReused } = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
   if (existing) {
+    // Without a name that says who it is, the contact would fit the next person with this address too. An account
+    // says who the contact is, not what the user calls it, so then a short name stays.
+    takeNameOf(existing, rest, createCardMatcher().otherNames, { source: "agent:create_contact", completes: isByEmail });
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     if (rest.platform && (rest.platformUserId || rest.platformHandle)) {
       identityResult = upsertContactIdentityWithEvidence({
@@ -995,6 +1102,12 @@ function createContactWithResolvedEvidence(
     };
   }
 
+  const notSaved: string[] = [];
+  if (wasReused) {
+    rest.channels = storable(rest.channels, (channel) => validateChannelSync("", [channel]), notSaved);
+    rest.employments = storable(rest.employments, (employment) => validateEmploymentSync("", [employment]), notSaved);
+  }
+
   // Nothing chose an existing contact. Same-name contacts are reported, never merged into (#622).
   const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany());
 
@@ -1068,9 +1181,12 @@ function createContactWithResolvedEvidence(
       ? { identityProvenanceWrite: createdIdentity.provenanceWrite }
       : {}),
     ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
+    ...(emailAlreadyKnown ? { emailAlreadyKnown } : {}),
     message:
       `Contact "${result.name}" created successfully.` +
-      (possibleDuplicates.length > 0 ? possibleDuplicateMessage(possibleDuplicates) : ""),
+      (possibleDuplicates.length > 0 ? possibleDuplicateMessage(possibleDuplicates) : "") +
+      (emailAlreadyKnown ? emailAlreadyKnownMessage(emailAlreadyKnown) : "") +
+      (notSaved.length > 0 ? ` Left out, because it can't be stored: ${notSaved.join("; ")}.` : ""),
     ...serializeContactBirthFields(result),
   };
 }

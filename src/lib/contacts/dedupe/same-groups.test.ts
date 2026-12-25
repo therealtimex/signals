@@ -44,7 +44,7 @@ it("finds the same groups as the search that compared every two contacts", async
   expect(seen.reasons.size).toBeGreaterThanOrEqual(8);
   expect(seen.groups).toBeGreaterThan(1000);
   expect(seen.largest).toBeGreaterThan(10);
-}, 60_000);
+});
 
 /** Somebody called Ann Lee at Acme with these addresses, handles and an account number. */
 type Ann = { emails?: string[]; handles?: string[]; number?: string; alias?: string };

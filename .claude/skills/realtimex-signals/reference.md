@@ -183,8 +183,11 @@ During an active Network Snowball, both `create_contact` and `upsert_contact_ide
   "employments": [{ "orgName": "Northwind", "title": "VP Sales", "isCurrent": true }]
 }
 ```
-Reuses an existing contact (`isExisting: true`) matched by identity or email, or by name and a
-current company (`company` or a current `employments` entry) when exactly one contact matches both. A new contact whose name other contacts already have returns
+Reuses an existing contact (`isExisting: true`) matched by identity, by email when the name fits
+too, or by name and a current company (`company` or a current `employments` entry) when exactly one
+contact matches both. Two people can share an email address: when nobody with the address is clearly
+this person, a new contact is created and `emailAlreadyKnown: {reason: "other_name" | "several_fit",
+contacts: [{id, name, company}]}` (at most 5) says who has it. A new contact whose name other contacts already have returns
 `possibleDuplicates: [{id, name, company}]`; nothing is merged, so check them and use
 `merge_contacts` if one is the same person.
 

@@ -130,6 +130,7 @@ function processGooglePerson(
       source: "sync:gmail_contacts",
       seen: found.seen,
       isFromCard: found.isFromCard,
+      keepsName: found.keepsName,
     });
   } else {
     contactId = createContact(contactData, {

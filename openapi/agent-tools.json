@@ -507,7 +507,8 @@
                         "type": "object",
                         "properties": {
                           "name": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "The person's name. A contact with the same email address is reused only when its name fits; otherwise a new contact is created and the result lists who has the address in emailAlreadyKnown."
                           },
                           "email": {
                             "description": "union"

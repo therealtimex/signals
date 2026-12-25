@@ -1,9 +1,23 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, contactIdentities } from "@/lib/db/schema";
-import { createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
-import { findContactByChannel } from "@/lib/db/queries/contact-channels";
-import { createIdentity } from "@/lib/db/queries/identities";
+import type { ContactIdentity } from "@/lib/db/types";
+import { takeAccountOffContact } from "@/lib/db/queries/contact-profile-writes";
+import { createContact, getContactById, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
+import { listContactChannels } from "@/lib/db/queries/contact-channels";
+import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
+import {
+  createCardMatcher,
+  personAt,
+  savedNames,
+  withNames,
+  type CardMatcher,
+  type CardOwner,
+  type FoundContact,
+  type KnownContact,
+} from "@/lib/platforms/gmail/find-known-contact";
+import { hasFullName, namesFit, withoutTextBehindComma, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { parseCsv } from "@/lib/platforms/csv-records";
@@ -107,7 +121,8 @@ function extractVanityName(url: string): string | null {
  *
  * Dedup strategy:
  *   1. Check contactIdentities for platform="linkedin" + matching vanityName
- *   2. If no identity match but email exists, check contact_channels (email)
+ *   2. If no identity match but email exists, check contact_channels (email). Two people can share an
+ *      address, so the name has to fit too, by the same rule as for a Google card (#766)
  *   3. Otherwise create new contact + identity
  *
  * CSV provides company + position fields that API sync doesn't,
@@ -115,10 +130,14 @@ function extractVanityName(url: string): string | null {
  */
 export function importLinkedInCsv(rows: LinkedInCsvRow[], workflowRunId?: string): SyncResult {
   const result: SyncResult = { added: 0, updated: 0, skipped: 0, errors: [] };
+  const matcher = createCardMatcher();
+  const all = rows.map((row): FileRow => ({ row, person: personAt(nameIn(row), row.email), vanityName: extractVanityName(row.url) }));
+  matcher.expect(all.map(({ person }) => person));
 
-  for (const row of rows) {
+  for (const one of all) {
+    const { row } = one;
     try {
-      processRow(row, result, workflowRunId);
+      db.transaction(() => processRow(one, all, matcher, result, workflowRunId));
     } catch (err) {
       const name = `${row.firstName} ${row.lastName}`.trim();
       result.errors.push(
@@ -130,10 +149,102 @@ export function importLinkedInCsv(rows: LinkedInCsvRow[], workflowRunId?: string
   return result;
 }
 
+/** A row with who it is and the account it is about. */
+type FileRow = { row: LinkedInCsvRow; person: CardOwner; vanityName: string | null };
+
+const fullNameOf = (row: LinkedInCsvRow) => [row.firstName, row.lastName].filter(Boolean).join(" ");
+
+/** The name of a row as it is compared: "Hill, CPA" in the field for the last name is Hill. */
+function nameIn({ firstName, lastName }: LinkedInCsvRow): PersonName {
+  const last = firstName ? withoutTextBehindComma(lastName) : lastName;
+  return { name: [firstName, last].filter(Boolean).join(" "), firstName, lastName: last };
+}
+
+/** Who a row is. A contact with exactly its name as it is written there, such as "Alice Hill, Realtor", is found too. */
+function findPerson({ row, person }: FileRow, matcher: CardMatcher): FoundContact {
+  const found = matcher.find(person);
+  const written = { name: fullNameOf(row), firstName: row.firstName, lastName: row.lastName };
+  if (found.kind === "known" || written.name === person.name.name) return found;
+  const alike = matcher.find({ ...person, name: written });
+  return alike.kind === "known" && matcher.isItsName(written, alike.contact) ? alike : found;
+}
+
+function isFromFile(account: ContactIdentity): boolean {
+  try {
+    return (JSON.parse(account.platformData ?? "{}") as { source?: string } | null)?.source === "csv_import";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this import once put an account on a contact that was there before, only because of the email
+ * address. An account that somebody or something else attached, or that the contact was created with,
+ * says who the contact is, whatever its name. So does one that somebody confirmed later (`provenanceKind`). A contact that this
+ * import created came with the first of its accounts from a file, and later ones were put there by the address.
+ */
+function wasPutOnByAddress(account: ContactIdentity, createdSourceDetail: string | null): boolean {
+  if (!isFromFile(account) || account.provenanceKind) return false;
+  if (createdSourceDetail !== "import:linkedin_csv") return true;
+  const first = db
+    .select()
+    .from(contactIdentities)
+    .where(and(eq(contactIdentities.contactId, account.contactId), eq(contactIdentities.platform, "linkedin")))
+    .orderBy(sql`rowid`)
+    .all()
+    .find(isFromFile);
+  return first?.id !== account.id;
+}
+
+const canBeOne = (a: PersonName, b: PersonName) => namesFit(a, b) || namesFit(b, a);
+
+/** What is kept with an account from the file. The name says later whose account it was, whatever the contact is called by then. */
+const accountData = (row: LinkedInCsvRow, person: CardOwner) =>
+  withNames(JSON.stringify({ source: "csv_import", connectedOn: row.connectedOn }), { cardName: person.name });
+
+const emailKey = (email: string) => email.trim().toLowerCase();
+
+/**
+ * Whether a person made a contact, by hand or through the REST route. A mail scan, an agent, Google or a LinkedIn file can have made
+ * it for somebody who was there under another name: Liz Hill writes as Elizabeth Hill.
+ */
+const isMadeByPerson = ({ createdSourceDetail }: KnownContact) => createdSourceDetail === "manual:create_contact" || createdSourceDetail === "api:create_contact";
+
+/**
+ * Where an account belongs that stands on a contact with another name than its row. Undefined when it stays there: the user can
+ * have renamed the contact, and people change their names on LinkedIn, so another name alone doesn't say that an earlier import
+ * put it on the wrong person. Something has to show a second person: another contact with an address of this one that a person made
+ * and that has the row's name, or somebody else in the file, or with an account that is here too, who has the contact's name.
+ * Who made a contact only matters for that. The account then goes to the contact with the row's name, whoever made it.
+ */
+function whereElse(account: ContactIdentity, { person }: FileRow, owner: KnownContact, all: FileRow[], matcher: CardMatcher): FoundContact | undefined {
+  const emails = listContactChannels(owner.id).flatMap(({ channelType, value }) => (channelType === "email" ? [value] : []));
+  const found = matcher.find({ ...person, emails });
+  // "Hill" fits every Hill, so such a contact isn't surely this one. Nor does a row with only a part of a name say that it is: "E. Hill"
+  // isn't surely Emma Hill's.
+  const isIts = (contact: KnownContact) => matcher.hasNameOf(person.name, contact) && (found.kind === "unclear" || hasFullName(person.name) || matcher.isItsName(person.name, contact));
+  const itsContacts = (found.kind === "known" ? [found.contact] : found.kind === "unclear" ? found.fitting : []).filter(isIts);
+  if (itsContacts.some(isMadeByPerson)) return found;
+
+  const keys = new Set(emails.map(emailKey));
+  const here = listIdentitiesByContact(owner.id).filter((one) => one.platform === "linkedin" && one.id !== account.id && isFromFile(one));
+  const ids = new Set(here.map((one) => one.platformUserId));
+  const inFile = all.filter((other) => other.person.emails.some((email) => keys.has(emailKey(email))) || (other.vanityName && ids.has(other.vanityName)));
+  const names = [...inFile.map((other) => other.person.name), ...here.flatMap((one) => savedNames(one).cardName ?? [])];
+  if (!names.some((name) => matcher.fits(name, owner) && !canBeOne(name, person.name))) return undefined;
+  return itsContacts.length > 0 ? found : { kind: "new", knownAddress: true };
+}
+
 /** Process a single CSV row — create, update, or enrich an existing contact. */
-function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: string): void {
-  const vanityName = extractVanityName(row.url);
-  const fullName = [row.firstName, row.lastName].filter(Boolean).join(" ");
+function processRow(
+  one: FileRow,
+  all: FileRow[],
+  matcher: CardMatcher,
+  result: SyncResult,
+  workflowRunId?: string,
+): void {
+  const { row, person, vanityName } = one;
+  const fullName = fullNameOf(row);
 
   if (!vanityName && !fullName) {
     // Row has no usable identifier — skip it (e.g. all-empty rows with just a date)
@@ -148,6 +259,8 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
   }
 
   // --- Tier 1: match by LinkedIn identity ---
+  let misplaced: ContactIdentity | undefined;
+  let found: FoundContact | undefined;
   if (vanityName) {
     const existingIdentity = db
       .select()
@@ -160,16 +273,33 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
       )
       .get();
 
-    if (existingIdentity) {
-      // Update existing contact with CSV data (company, title, email)
+    const owner = existingIdentity && getContactById(existingIdentity.contactId);
+    const isNameFitting = !!owner && matcher.fits(person.name, owner);
+    // Kept since the name of a row fitted the contact: then the account is where it belongs, whatever changed since.
+    const { cardName } = savedNames(existingIdentity);
+    if (owner && !isNameFitting && !cardName && wasPutOnByAddress(existingIdentity, owner.createdSourceDetail)) {
+      const elsewhere = whereElse(existingIdentity, one, owner, all, matcher);
+      if (elsewhere) misplaced = existingIdentity;
+      if (elsewhere?.kind !== "new") found = elsewhere;
+    }
+    if (existingIdentity && !misplaced) {
+      const isSamePerson = isNameFitting || (!!cardName && canBeOne(cardName, person.name));
+      const platformData = withNames(existingIdentity.platformData, { cardName: person.name });
+      if (isSamePerson && isFromFile(existingIdentity) && platformData !== existingIdentity.platformData) {
+        db.update(contactIdentities).set({ platformData }).where(eq(contactIdentities.id, existingIdentity.id)).run();
+      }
+      // Update existing contact with CSV data (company, title, and the email when it is surely this person)
       const updates: Record<string, string | undefined> = {};
       if (row.company) updates.company = row.company;
       if (row.position) updates.title = row.position;
-      if (row.email) updates.email = row.email;
+      if (row.email && isSamePerson) updates.email = row.email;
 
       if (Object.keys(updates).length > 0) {
         updateContact(existingIdentity.contactId, updates);
       }
+      matcher.take(person, existingIdentity.contactId);
+      // The account says who it is, not what the user calls the contact. So only one without a name gets it.
+      if (owner && isNameFitting) takeNameOf(owner, person.name, matcher.otherNames, { completes: false });
 
       recalcEnrichment(existingIdentity.contactId);
       projectOwnerConnectedTo(existingIdentity.contactId, "import:linkedin_csv");
@@ -178,11 +308,25 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
     }
   }
 
-  // --- Tier 2: match by email channel ---
-  if (row.email) {
-    const existingContact = findContactByChannel("email", row.email);
+  // --- Tier 2: match by email channel and name ---
+  let isAddressKnown = false;
+  if (row.email) found ??= findPerson(one, matcher);
+  if (found) {
+    if (found.kind === "unclear") {
+      result.skipped++;
+      (result.unclear ??= []).push(fullName);
+      return;
+    }
 
-    if (existingContact) {
+    if (found.kind === "new") {
+      isAddressKnown = found.knownAddress;
+    } else {
+      const existingContact = found.contact;
+      if (misplaced) takeAccountOffContact(misplaced, "import:linkedin_csv");
+      matcher.take(person, existingContact.id);
+      // Without a name that says who it is, the contact would fit the next person with this address too.
+      takeNameOf(existingContact, person.name, matcher.otherNames, { completes: true });
+
       // Update contact fields from CSV
       const updates: Record<string, string | undefined> = {};
       if (row.company) updates.company = row.company;
@@ -200,10 +344,7 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
           platformUserId: vanityName,
           platformHandle: vanityName || fullName,
           platformUrl: row.url || null,
-          platformData: JSON.stringify({
-            source: "csv_import",
-            connectedOn: row.connectedOn,
-          }),
+          platformData: accountData(row, person),
         });
       }
 
@@ -215,6 +356,7 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
   }
 
   // --- Tier 3: create new contact + identity ---
+  if (misplaced) takeAccountOffContact(misplaced, "import:linkedin_csv");
   const contact = createContact({
     name: fullName || "Unknown",
     firstName: row.firstName || undefined,
@@ -227,6 +369,7 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
     tag: "import:linkedin_csv",
     workflowRunId: workflowRunId ?? null,
   });
+  matcher.take(person, contact.id);
 
   if (vanityName) {
     createIdentity({
@@ -235,10 +378,7 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
       platformUserId: vanityName,
       platformHandle: vanityName || fullName,
       platformUrl: row.url || null,
-      platformData: JSON.stringify({
-        source: "csv_import",
-        connectedOn: row.connectedOn,
-      }),
+      platformData: accountData(row, person),
     });
 
     recalcEnrichment(contact.id);
@@ -246,4 +386,5 @@ function processRow(row: LinkedInCsvRow, result: SyncResult, workflowRunId?: str
 
   projectOwnerConnectedTo(contact.id, "import:linkedin_csv");
   result.added++;
+  if (isAddressKnown) result.addedWithKnownAddress = (result.addedWithKnownAddress ?? 0) + 1;
 }

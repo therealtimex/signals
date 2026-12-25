@@ -4,10 +4,57 @@ import { nameWords } from "@/lib/platforms/gmail/takeout-parse";
 /** A full name with its first and last name, as far as a card or a contact has them. */
 export type PersonName = { name?: string | null; firstName?: string | null; lastName?: string | null };
 
+/**
+ * How much of a name is compared: its first words, with at most so many letters. The sender of a mail chooses the name in it, and
+ * comparing two names takes every word of one with every word of the other, so long ones could stop the app for seconds. The name
+ * itself is stored as it is. The cleanup, whose merges are for good, reads names in full (`readName`).
+ */
+const COMPARED = { words: 12, letters: 200 };
+const WORD = /[\p{Script=Han}\p{Script=Hangul}]|(?:(?![\p{Script=Han}\p{Script=Hangul}])[\p{L}\p{M}\p{N}])+/gu;
+
+/** The part of a text that is compared; the text itself unless it is very long. */
+function startOf<T extends string | null | undefined>(text: T): T | string {
+  if (!text) return text;
+  // One letter can stand for a whole phrase, so it is cut again after that is written out.
+  const start = text.slice(0, COMPARED.letters).normalize("NFKC").slice(0, COMPARED.letters);
+  const words = [...start.matchAll(WORD)];
+  if (words.length > COMPARED.words) return start.slice(0, words[COMPARED.words]!.index).trim();
+  return text.length > COMPARED.letters ? start : text;
+}
+
+/** `startOf` with `simpleTitles`. */
+function beginningOf<T extends string | null | undefined>(text: T): T | string {
+  const start = startOf(text);
+  return start ? simpleTitles(start) : start;
+}
+
+const asItStands = ({ name, firstName, lastName }: PersonName): PersonName => ({ name: startOf(name), firstName: startOf(firstName), lastName: startOf(lastName) });
+
+function comparable(person: PersonName): PersonName {
+  const name = beginningOf(person.name);
+  // "Prof. Dr. Alice Hill", split at its first space, isn't Prof. of the family "Dr. Alice Hill".
+  if (name && TITLES_IN_FRONT.test(person.name!) && isSplitAtFirstSpace(person)) {
+    const at = name.indexOf(" ");
+    return { name, firstName: name.slice(0, at), lastName: name.slice(at + 1) };
+  }
+  return { name, firstName: beginningOf(person.firstName), lastName: beginningOf(person.lastName) };
+}
+
 const HONORIFICS = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "dame", "rev"]);
 /** These tell a parent from a child; "PhD" and the like don't tell anybody apart. */
 const GENERATIONS = new Set(["jr", "junior", "sr", "senior", "ii", "iii", "iv"]);
 const TITLES_BEHIND = new Set(["phd", "md", "mba", "esq"]);
+
+const TITLE = `(?:${[...HONORIFICS].join("|")})\\.?`;
+const TITLE_BEFORE_COMMA = new RegExp(`^\\s*${TITLE}\\s+(?=[^,]*,)`, "iu");
+const TITLES_IN_FRONT = new RegExp(`^\\s*(?:${TITLE}\\s+)+(?=${TITLE}\\s)`, "iu");
+
+/**
+ * A name with one title in front, not several as in "Prof. Dr. Alice Hill", and with "PhD" for "Ph.D.". Not in `readName`,
+ * because the cleanup uses that too.
+ */
+export const simpleTitles = (name: string): string =>
+  name.replace(TITLES_IN_FRONT, "").replace(/(?<![\p{L}\p{M}])ph\.\s?d(?![\p{L}\p{M}])\.?/iu, "PhD");
 
 /**
  * Usual Vietnamese, Chinese and Korean family names, without accents. Google often takes "Nguyễn Văn"
@@ -31,6 +78,9 @@ export const VIETNAMESE_FAMILY_NAMES = new Set(
   ("nguyen tran le pham huynh hoang phan vu vo dang bui do ngo duong dinh trinh truong doan luong " +
     "phung vuong luu quach trieu nghiem").split(" "),
 );
+
+/** The names on these lists that are as usual as a first or a middle name in Vietnam: Nguyễn Huy Hoàng, Trần Đình Nam, Lê Kim Anh. */
+const ALSO_GIVEN_NAMES = new Set("hoang vu duong dinh dang truong kim hong".split(" "));
 
 /** "Dr." or "Mrs": in front of a name, and no part of it. */
 export const isTitle = (word: string) => HONORIFICS.has(word);
@@ -73,6 +123,18 @@ export function readName(name: string | null | undefined): Reading {
     words = words.slice(0, -1);
   }
   return { text: name ?? "", words, title, generation };
+}
+
+/**
+ * How many words of a name say who it is. A title, a suffix, an initial, a number and an emoji don't, so "Mr. Hill",
+ * "Hill Jr." and "Jane 😀" have one. So does a name in Chinese or Korean characters without a space.
+ */
+export function countFullWords(fullName: string): number {
+  const name = beginningOf(fullName);
+  const { words } = readName(name);
+  const kept = new Set(words.slice(Math.max(words.findIndex((word) => !isTitle(word)), 0)));
+  const isFull = (text: string) => (text.match(/\p{L}/gu) ?? []).length > 1 && readName(text).words.every((word) => kept.has(word));
+  return name.split(/[\s,.]+/).filter(isFull).length;
 }
 
 const letters = (word: string) => word.normalize("NFD").match(/\P{M}\p{M}*/gu) ?? [];
@@ -181,13 +243,25 @@ export function hasRealName(card: PersonName): boolean {
 }
 
 /**
+ * Whether a name says the first and the last name, as far as can be seen, shown or in its fields. "Hill", "Mr. Hill",
+ * "A. Hill" and the last name "van Berg" alone don't, so each of them is the name of several people.
+ */
+export function hasFullName(fullPerson: PersonName): boolean {
+  const person = comparable(fullPerson);
+  const shown = fullNameOf(person);
+  const parts = [person.firstName, person.lastName].filter(isRealName).join(" ");
+  const isOnlyLast = !isRealName(person.firstName) && parts !== "" && readName(shown).words.join(" ") === readName(parts).words.join(" ");
+  return !isOnlyLast && [shown, parts].some((name) => countFullWords(name) > 1);
+}
+
+/**
  * Whether a name says less than another one: it has only the first letter of one of the other's words, or fewer words,
  * and no word of its own. "Hill", "Mrs. Hill" and "A. Hill" say less than "Alice Hill", and "王" less than "王伟".
  * "Alice H. King" is a new name. But when the first name is only a letter, a new word doesn't make up for it: with
  * "A. King" in place of Alice Hill, the contact could be Anna King's.
  */
 export function saysLess(name: PersonName, other: PersonName): boolean {
-  const [less, more] = [readName(fullNameOf(name)).words, readName(fullNameOf(other)).words];
+  const [less, more] = [name, other].map((one) => readName(beginningOf(fullNameOf(one))).words) as [string[], string[]];
   const [inFull, rest] = [withoutPartner(less, more, FULL_WORDS), withoutPartner(less, more)];
   const written = ({ right }: typeof rest) => right.filter((word) => !isInitial(word)).length;
   const [first] = less;
@@ -407,26 +481,275 @@ function isSameWithInitials(left: string[], mine: Given, right: string[], theirs
   return mine.places.some((at) => theirPlaces.has(pairs[at]!) && !(full[at]! >= 0 ? canBeFamily : isOpen));
 }
 
+const isVietnameseFamily = (word: string) => VIETNAMESE_FAMILY_NAMES.has(foldLatinLetters(word));
+
+/** What somebody's name says of its parts: what the family name can be, and the first name. */
+type SaidParts = { families: string[][]; given: string[] };
+
+/**
+ * The parts of a name when a comma, or a first and a last name that were entered separately, say them. Google often
+ * takes "Nguyễn Văn" for the first or the last name, so the first word of them can be the family name too.
+ */
+function saidParts(name: PersonName, { text, words }: Reading): SaidParts | undefined {
+  if (text.includes(",") && wordsOf(text)[0] !== words[0]) {
+    const family = wordsOf(text.split(",")[0]);
+    return { families: [family], given: words.slice(0, -family.length) };
+  }
+  const [first, last] = [wordsOf(name.firstName), readName(name.lastName).words];
+  // Somebody who corrects only the full name leaves another name in the fields.
+  if (first.length === 0 || last.length === 0 || isSplitAtFirstSpace(name) || !hasAll(words, [...first, ...last])) return undefined;
+  const isClear = last.length === 1 && isVietnameseFamily(last[0]!);
+  // Google splits "Choi Seo Yeon" into Choi and Yeon. Names such as Choi or Hà are usual as first names too, so they only count in front.
+  const isInFront = isUsualFamily(first[0]) && isSameWord(first[0]!, words[0]!);
+  const others = [first[0]!, last[0]!].filter((word, at) => isVietnameseFamily(word) || (at === 0 && isInFront));
+  return { families: [last, ...(isClear ? [] : others.map((word) => [word]))], given: first };
+}
+
+const mapParts = (parts: SaidParts | undefined, change: (word: string) => string): SaidParts | undefined =>
+  parts && { families: parts.families.map((family) => family.map(change)), given: parts.given.map(change) };
+
+/** A word that is never the first name when it stands in the middle: an initial, or Văn and Thị. */
+const isOnlyMiddle = (word: string) => isInitial(word) || isSameWord(word, "văn") || isSameWord(word, "thị");
+
+/**
+ * Whether two names with the same words are one name (#766): in the same order, or with the family name moved to the
+ * other end. "Nguyễn Hà Anh" is "Hà Anh Nguyễn", but Nguyễn Anh Hà is somebody else, as Robert Bob Hill is for Bob
+ * Robert Hill. `parts` is what each side says of its parts. When none does, the family name is taken for one word.
+ *
+ * Nguyễn Văn Đức can also be written "Đức Văn Nguyễn". But "Anh Hà Nguyễn" can be Hà Anh or Anh Hà, so there
+ * something has to say that Anh alone is the first name. Only Vietnamese names are turned round like that: Choi Yeon
+ * Seo is never Seo Yeon Choi. `written` has the words with their own accents, because Thanh Vân isn't Văn Thanh.
+ */
+function isSameTurned(left: string[], right: string[], parts: (SaidParts | undefined)[], written: string[][]): boolean {
+  const isSame = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
+  if (isSame(left, right)) return true;
+  if (left.length !== right.length || left.length < 2) return false;
+  if (left.length === 2) return isSame([left[1]!, left[0]!], right);
+
+  const said = parts.filter((one) => one !== undefined);
+  const isFamily = (...ends: string[][]) => said.every(({ families }) => families.some((family) => ends.some((end) => isSame(family, end))));
+  const isMoved = left.some((_, at) => {
+    const [front, back] = [left.slice(0, at), left.slice(at)];
+    if (at === 0 || !isSame([...back, ...front], right)) return false;
+    if (said.length > 0) return isFamily(front, back);
+    const single = [front, back].flatMap((words) => (words.length === 1 ? words : []));
+    return single.length > 0 && (!left.some(isVietnameseFamily) || single.some(isVietnameseFamily));
+  });
+  if (isMoved) return true;
+
+  // Google splits "Trần Quang Minh" at its last space, into Minh and Trần Quang, and shows "Minh Trần Quang". But "Quyên Phạm Hà"
+  // can be somebody of Hà's family, so it isn't Phạm Hà Quyên. Neither is "Mai Trần Chi" Trần Chi Mai when its own parts say that Mai
+  // is the family name. It is "Quang Minh Trần" only when that one's parts say so.
+  const isAlsoGiven = (word: string) => ALSO_GIVEN_NAMES.has(foldLatinLetters(word));
+  const isLastInFront = ([given, family, ...middle]: string[], own: SaidParts | undefined, other: string[], itsParts: SaidParts | undefined) => {
+    if (!isVietnameseFamily(family!) || !isFamily([family!], [family!, ...middle])) return false;
+    if (isUsualFamily(given) && own && isSame(own.families[0]!, [given!])) return false;
+    if (isVietnameseFamily(given!) && !isAlsoGiven(given!)) return false;
+    if (isUsualFamily(middle.at(-1)) && !isAlsoGiven(middle.at(-1)!)) return false;
+    if (isSame([family!, ...middle, given!], other)) return true;
+    return !!itsParts && isSame([...middle, given!, family!], other) && isSame(itsParts.given, [...middle, given!]);
+  };
+  if (isLastInFront(left, parts[0], right, parts[1]) || isLastInFront(right, parts[1], left, parts[0])) return true;
+
+  const [first, middle, last] = [left[0]!, left.slice(1, -1), left.at(-1)!];
+  if (!isSame([last, ...middle, first], right)) return false;
+  if (written.every((words) => words.slice(1, -1).every(isOnlyMiddle))) return isFamily([first], [last]) && !said.some(({ given }) => isSame(given, middle));
+  return [[first, last], [last, first]].some(
+    ([given, family]) => said.length > 0 && isVietnameseFamily(family!) && isFamily([family!]) && said.every((one) => isSame(one.given, [given!])),
+  );
+}
+
+/**
+ * Whether two names of three words or more that have the same words are one name. Undefined when they don't have the
+ * same words, or have only two: "Kim Lee" and "Lee Kim" can always be one person.
+ */
+function sayTheSame(card: PersonName, reading: Reading, contact: PersonName, known: Reading): boolean | undefined {
+  const { words } = reading;
+  if (words.length < 3 || words.length !== known.words.length) return undefined;
+  // Another spelling or a missing accent is the same word.
+  const asOnCard = (word: string) =>
+    words.find((mine) => mine === word) ?? (isInitial(word) ? word : words.find((mine) => !isInitial(mine) && isSameWord(mine, word))) ?? word;
+  const theirs = known.words.map(asOnCard);
+  if ([...words].sort().join(" ") !== [...theirs].sort().join(" ")) return undefined;
+  return isSameTurned(words, theirs, [saidParts(card, reading), mapParts(saidParts(contact, known), asOnCard)], [words, known.words]);
+}
+
+/**
+ * Credentials that can stand behind a name. It is a list, because capital letters alone don't tell CPA from the first name in
+ * "García López, ANA". One that is missing here only costs an extra contact. Of two letters with periods, which can be initials
+ * such as "J.P.", only the usual ones are here.
+ */
+const CREDENTIALS = new Set(
+  ("CPA CMA CIA CFA CFP CAIA FRM CGMA CISA CFE ACCA FCCA ChFC CPCU PMP CAPM PMI-ACP PgMP CSM CSPO CBAP SHRM-CP SHRM-SCP PHR SPHR GPHR CISSP CISM CCNA ITIL " +
+    "MD M.D. D.O. RN R.N. BSN MSN DNP APRN CRNA FNP FNP-C FNP-BC PA-C DDS DMD DVM PharmD RPh DPT LCSW LMFT LPC LMHC MPH FACP FACS FACC FAAP FRCP FRCS MBBS " +
+    "JD J.D. LLM LLB Esq PhD EdD PsyD DBA MBA EMBA MPA MPP MSc BSc MEd MEng BEng MFA MST MSW MS PE P.E. AIA LEED CAE CFRE CRS GRI ABR").split(" "),
+);
+function isCredential(written: string): boolean {
+  const text = written.replace(/[®™]/g, "");
+  if (CREDENTIALS.has(text) || CREDENTIALS.has(`${text}.`)) return true;
+  const plain = text.replaceAll(".", "");
+  return plain.length > 2 && CREDENTIALS.has(plain);
+}
+
+const BETWEEN_CREDENTIALS = /[\s/&|]+/;
+
+/** A name without the credentials behind its comma: "Bob Hill Jr., CPA" is Bob Hill Jr., and "Hill, Alice, CPA" is "Hill, Alice". */
+function withoutCredentials(text: string): string {
+  const [front = "", ...behind] = text.split(",");
+  const kept = behind.map((part) => part.split(BETWEEN_CREDENTIALS).filter((one) => wordsOf(one).length > 0 && !isCredential(one)).join(" "));
+  return behind.some((part) => part.split(BETWEEN_CREDENTIALS).some(isCredential)) ? [front.trim(), ...kept].filter(Boolean).join(", ") : text;
+}
+
+/** The last word of a name, also in "Bob Hill (CPA)" and "Bob Hill; CPA", and what stands before it. */
+const LAST_WORD = /^(.*\S)[\s,，;(]+([^\s,，;()]+)\)?$/u;
+
+/** A name with a comma before the credentials at its end that are in `known`, by their words: "Bob Hill CPA" is "Bob Hill, CPA". */
+function withCommaBefore(known: Map<string, string>, text: string): string {
+  const behind: string[] = [];
+  let front = text.trim();
+  for (let last = LAST_WORD.exec(front); last; last = LAST_WORD.exec(front)) {
+    const credential = known.get(wordsOf(last[2]).join(" "));
+    if (!credential) break;
+    behind.unshift(credential);
+    front = last[1]!.replace(/[\s,，;(–-]+$/, "");
+  }
+  return behind.length > 0 ? [front, ...behind].join(", ") : text;
+}
+
+/**
+ * Two names with a comma before each credential that the other one has behind a comma. Left out of only one of "Bob C. Hill, CPA" and
+ * "Bob Andrew Hill CPA", it would be a word more in the other, and C. could be short for it. "Hill CPA" stays, like "Hill, CPA".
+ */
+function withSameCommas(...people: [PersonName, PersonName]): [PersonName, PersonName] {
+  const credentialsOf = ({ name }: PersonName) => {
+    const behind = (name ?? "").split(",").slice(1).flatMap((part) => part.split(BETWEEN_CREDENTIALS));
+    const found = new Map<string, string>();
+    for (const one of behind) if (isCredential(one)) found.set(wordsOf(one).join(" "), one);
+    return found;
+  };
+  const change = (person: PersonName, known: Map<string, string>) => {
+    if (known.size === 0 || !person.name) return person;
+    const name = withCommaBefore(known, person.name);
+    return name === person.name || readName(withoutCredentials(name)).words.length < 2 ? person : withName(person, name, (text) => withCommaBefore(known, text));
+  };
+  const [mine, theirs] = people.map(credentialsOf) as [Map<string, string>, Map<string, string>];
+  return [change(people[0], theirs), change(people[1], mine)];
+}
+
+/** What tells a parent from a child, also in the forms that `readName` doesn't know. */
+const GENERATION = /^(?:jr|jnr|junior|sr|snr|senior|[ivx]{2,}|\d+(?:st|nd|rd|th)|second|third|fourth)$/;
+const USUAL_FORM: Record<string, string> = {
+  junior: "jr", jnr: "jr", senior: "sr", snr: "sr", "2nd": "ii", "3rd": "iii", "4th": "iv", second: "ii", third: "iii", fourth: "iv",
+};
+/** "Bob Hill V": a single capital letter at the end, without a period, is a numeral next to somebody who has a suffix too. */
+const LAST_NUMERAL = /(?<=\p{L}[.,]?\s+)[IV](?=\s*(?:,|$))/gu;
+const withUsualForms = (text: string) => text.replace(/(?<![\p{L}\p{M}\p{N}])(?:jnr|snr|2nd|3rd|4th)(?![\p{L}\p{M}\p{N}])/giu, (word) => USUAL_FORM[word.toLowerCase()]!);
+
+/** Whether both names say which generation somebody is, and not the same one. What both have is no sign of it: Vi can be a first name. */
+function areTwoGenerations(one: string | null | undefined, other: string | null | undefined): boolean {
+  const saidIn = (name: string | null | undefined) =>
+    new Set([...wordsOf(name).filter((word) => GENERATION.test(word)), ...wordsOf((name ?? "").match(LAST_NUMERAL)?.join(" "))].map((word) => USUAL_FORM[word] ?? word));
+  const mine = saidIn(one);
+  if (mine.size === 0) return false;
+  const theirs = saidIn(other);
+  return !mine.isSubsetOf(theirs) && !theirs.isSubsetOf(mine);
+}
+
+/**
+ * Somebody with a shorter full name. When first and last name are only the full name split at its first space, they are split again:
+ * in "王伟明, CPA" the last name is CPA, and in "Hill, Alice CPA" the first name is "Hill,".
+ */
+function withName(person: PersonName, name: string, change: (text: string) => string): PersonName {
+  if (!isSplitAtFirstSpace(person)) return { ...person, name, lastName: person.lastName && change(person.lastName) };
+  const [firstName, ...others] = name.trim().split(/\s+/);
+  return { name, firstName, lastName: others.join(" ") || null };
+}
+
+/** Somebody without credentials, and with "Jr." for "Jnr". "Hill, CPA" stays, because "Hill" would be every Hill. */
+function plainPerson(person: PersonName): PersonName {
+  if (!person.name) return person;
+  const plain = (text: string) => withUsualForms(withoutCredentials(text));
+  // The title of "Dr. Hill, Alice" would stand between the two names.
+  const name = plain(person.name).replace(TITLE_BEFORE_COMMA, "");
+  if (name === person.name || readName(name).words.length < 2) return person;
+  return withName(person, name, plain);
+}
+
+/**
+ * Two names without what both have behind their last comma: "Realtor" is no name that "García López, Realtor" and "Ana García López,
+ * Realtor" have in common. "Hill, Alice" stays, because "Hill" would be every Hill.
+ */
+function withoutSharedText(...people: [PersonName, PersonName]): [PersonName, PersonName] {
+  const keyOf = (part: string) => wordsOf(part).join(" ");
+  const textsOf = ({ name }: PersonName) => (name ?? "").split(",").slice(1).flatMap((part) => {
+    const key = keyOf(part);
+    return key && !GENERATION.test(key) ? [key] : [];
+  });
+  const [mine, theirs] = people.map(textsOf) as [string[], string[]];
+  const shared = new Set<string>();
+  for (; mine.length > 0 && mine.at(-1) === theirs.at(-1); theirs.pop()) shared.add(mine.pop()!);
+  if (shared.size === 0) return people;
+  const without = (text: string) => text.split(",").filter((part, at) => at === 0 || !shared.has(keyOf(part))).join(",");
+  return people.map((person) => {
+    const name = without(person.name ?? "");
+    return readName(name).words.length < 2 ? person : withName(person, name, without);
+  }) as [PersonName, PersonName];
+}
+
+/** A last name without what follows its comma, such as CPA, PhD or Realtor. Only what tells two people apart stays: "Jr.". */
+export function withoutTextBehindComma(lastName: string): string {
+  const [front = "", ...behind] = lastName.split(",");
+  if (behind.length === 0 || wordsOf(front).length === 0) return lastName;
+  const isKept = (word: string) => word === "v" || GENERATION.test(word);
+  const kept = behind.join(" ").split(/\s+/).filter((text) => wordsOf(text).length === 1 && isKept(wordsOf(text)[0]!));
+  return [front.trim(), kept.join(" ")].filter(Boolean).join(", ");
+}
+
 /**
  * Whether a Google card and a contact can be the same person by their names. Order, missing accents, a
  * middle name, an initial or a suffix more or less, and another family name don't matter. Two different
  * given names do, also when one is the other person's middle name or a short form such as Bob for
- * Robert. With a Vietnamese family name the last word of the first name counts: Anh isn't Anh Thu. When in doubt the names don't fit: an extra contact can be merged, an overwritten one is gone.
+ * Robert. The same words in another order are one name only when the family name moved, so Nguyễn Anh Hà
+ * isn't Nguyễn Hà Anh. With a Vietnamese family name the last word of the first name counts: Anh isn't Anh Thu.
+ * When in doubt the names don't fit: an extra contact can be merged, an overwritten one is gone.
  */
-export function namesFit({ name, firstName, lastName }: PersonName, stored: PersonName): boolean {
+export function namesFit(incoming: PersonName, stored: PersonName): boolean {
   // A contact that is called like its address can still have a first and a last name.
-  const contact = { ...stored, name: fullNameOf(stored) };
+  const known = { ...stored, name: fullNameOf(stored) };
+  const written = [rightlySplit(asItStands(incoming)), asItStands(known)] as const;
+  if (areTwoGenerations(written[0].name, written[1].name)) return false;
+  // Titles and credentials say nothing about who it is, and the D of "Ph.D." isn't that of "J.D. Hill".
+  const plain = withSameCommas(rightlySplit(comparable(incoming)), comparable(known)).map(plainPerson) as [PersonName, PersonName];
+  const isPlainOne = isOnePerson(...plain);
+  // What both have behind the comma can be the first name. Without it "García López, Ana" and "López García, Ana" are only last names, and
+  // those can stand in any order. So when only a suffix or nothing is left behind the commas, the names have to fit with it too.
+  const bare = withoutSharedText(...plain);
+  const saysMore = ({ name }: PersonName) => (name ?? "").split(",").slice(1).some((part) => wordsOf(part).some((word) => !GENERATION.test(word)));
+  const isBareOne = isOnePerson(...bare) && (isPlainOne || bare.some(saysMore));
+  return isBareOne || (isPlainOne && isOnePerson(...written));
+}
+
+function rightlySplit({ name, firstName, lastName }: PersonName): PersonName {
   // "Hill, Bob" that was split at its space has the first name "Hill,": then only the full name counts.
   const isWrongSplit = !!name?.includes(",") && isSplitAtFirstSpace({ name, firstName, lastName });
-  const card = isWrongSplit ? { name } : { name, firstName, lastName };
+  return isWrongSplit ? { name } : { name, firstName, lastName };
+}
+
+/** `namesFit` for one way to read each of the names. */
+function isOnePerson(card: PersonName, contact: PersonName): boolean {
   const readings = readCard(card);
   if (readings.length === 0 || !isRealName(contact.name)) return true;
-  const known = writtenOut(readName(contact.name), contact);
+  const shown = writtenOut(readName(contact.name), contact);
+  // "Hill" with the first name Alice and the last name Hill is Alice Hill, and none of the other Hills.
+  const parts = readName([contact.firstName, contact.lastName].filter(isRealName).join(" "));
+  const known = parts.words.length > shown.words.length && hasAll(parts.words, shown.words) ? { ...parts, generation: shown.generation ?? parts.generation } : shown;
   // A contact typed as one name has a first name too, but that is only its first word.
   const isGuess = { card: !card.firstName || !card.lastName, contact: !contact.firstName || !contact.lastName || isSplitAtFirstSpace(contact) };
   return readings.some((reading) => {
     if (reading.generation && known.generation && reading.generation !== known.generation) return false;
     if (isSameInOrder(reading.words, known.words)) return true;
+    const isSame = sayTheSame(card, reading, contact, known);
+    if (isSame !== undefined) return isSame;
     if (areTwoVietnamese(vietnameseNames(card, reading, isGuess.card), vietnameseNames(contact, known, isGuess.contact))) return false;
     const rest = withoutPartner(reading.words, known.words, FULL_WORDS);
     const mine = readGiven(card, reading, familyWords(contact, known.words, isGuess.contact), !card.firstName);
@@ -464,23 +787,31 @@ export function namesFit({ name, firstName, lastName }: PersonName, stored: Pers
 /** The words of a name as somebody wrote them, in any order. */
 const asWritten = (name: string) => name.normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).sort().join(" ");
 
-const inAnyOrder = (words: string[]) => [...words].sort().join(" ");
-
 /**
- * Whether a card and a contact have the same words in their names, in any order and with the same
- * suffix such as "Jr.". An initial is not the word it stands for, and Jon is not John.
+ * Whether a card and a contact have the same words in their names, with the same suffix such as "Jr.". Only
+ * the family name can stand at the other end. An initial is not the word it stands for, and Jon is not John.
  * - "as written": letter case, accents and titles count too.
  * - "accents count": only letter case and titles don't.
  * - "letters": "NGUYEN DUC" is "Nguyễn Đức" too.
  */
-export function isSameName(card: PersonName, contact: PersonName, how: "as written" | "accents count" | "letters"): boolean {
+export function isSameName(incoming: PersonName, stored: PersonName, how: "as written" | "accents count" | "letters"): boolean {
+  const [card, contact] = [comparable(incoming), comparable({ ...stored, name: fullNameOf(stored) })];
   const known = readName(fullNameOf(contact));
-  const key = (words: string[]) => inAnyOrder(how === "letters" ? words.map(foldLatinLetters) : words);
+  const plain = (word: string) => (how === "letters" ? foldLatinLetters(word) : word);
   // "J. Hill" with the first name Jane has two names, the shown one and Jane Hill.
   const shown = readName(card.name);
   const readings = readCard(card).flatMap((one) => (one.words.length === shown.words.length ? [shown, one] : [one]));
-  return readings.some(({ text, words, generation }) => {
-    if (generation !== known.generation || key(words) !== key(known.words)) return false;
-    return how !== "as written" || asWritten(text) === asWritten(known.text);
+  return readings.some((reading) => {
+    if (reading.generation !== known.generation) return false;
+    const parts = [saidParts(card, reading), saidParts(contact, known)].map((one) => mapParts(one, plain));
+    if (!isSameTurned(reading.words.map(plain), known.words.map(plain), parts, [reading.words, known.words])) return false;
+    return how !== "as written" || asWritten(reading.text) === asWritten(known.text);
   });
+}
+
+/** Whether two names have the same words and the same suffix, in any order. That doesn't say that they are one person: see `isSameName`. */
+export function haveSameWords(a: PersonName, b: PersonName): boolean {
+  const [left, right] = [a, b].map((name) => readName(beginningOf(fullNameOf(name))));
+  const sorted = ({ words }: Reading) => [...words].sort().join(" ");
+  return left!.generation === right!.generation && sorted(left!) === sorted(right!);
 }

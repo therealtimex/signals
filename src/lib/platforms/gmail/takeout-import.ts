@@ -75,7 +75,7 @@ function processTakeoutRow(
   let contactId: string;
   if (found.kind === "known") {
     contactId = found.contact.id;
-    updateKnownContact(contactId, contactData, { seen: found.seen, isFromCard: found.isFromCard });
+    updateKnownContact(contactId, contactData, { seen: found.seen, isFromCard: found.isFromCard, keepsName: found.keepsName });
   } else {
     contactId = createContact(contactData, {
       tag: "import:gmail_takeout",

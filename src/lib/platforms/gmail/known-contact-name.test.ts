@@ -125,6 +125,42 @@ it.each([
   expect(after(guessed(name), card, undefined, true)).toEqual({ name: card.name, firstName, lastName });
 });
 
+it("a card that has the family name at the other end by the contact's own first and last name doesn't turn the name round", () => {
+  const known = { name: "Phạm Quyên Hà", firstName: "Phạm Quyên", lastName: "Hà" };
+  expect(after(known, { name: "Hà Phạm Quyên", firstName: "Hà", lastName: "Phạm Quyên" }).name).toBe(known.name);
+});
+
+it.each([
+  ["Trần Ngọc Mai", "Ngọc Mai", "Trần"],
+  ["Trần Ngọc Mai", "Mai", "Trần"],
+  ["Ngọc Mai Trần", "Ngọc Mai", "Trần"],
+])("%s, entered as %s and %s, isn't turned round by the first and last name that Google makes of it", (name, firstName, lastName) => {
+  const known = { name, firstName, lastName };
+  const card = { name: "Mai Trần Ngọc", firstName: "Mai", lastName: "Trần Ngọc" };
+  expect(after(known, card)).toEqual(known);
+  expect(after(known, card, card)).toEqual(known);
+  // Typed as one name, it was only split at its first space, so Google knows better. Without separate parts nothing says that
+  // Ngọc Mai Trần is this name.
+  expect(after(guessed(name), card)).toEqual({ ...card, name: name.startsWith("Trần") ? name : card.name });
+  // The new order counts when the name came from the card, and so does a name with another word.
+  expect(after(known, card, undefined, true).name).toBe(card.name);
+  const married = { name: "Mai Huỳnh Ngọc", firstName: "Mai", lastName: "Huỳnh Ngọc" };
+  expect(after(known, married)).toEqual(married);
+  expect(after(known, married, card)).toEqual(married);
+  // In the same order Google can still correct them.
+  expect(after({ name, firstName: lastName, lastName: firstName }, { name, firstName, lastName })).toEqual(known);
+});
+
+it("takes a correction in Google of a first and last name that an earlier card brought", () => {
+  const known = { name: "Trần Ngọc Mai", firstName: "Mai", lastName: "Trần Ngọc" };
+  const before = { name: "Mai Trần Ngọc", firstName: "Mai", lastName: "Trần Ngọc" };
+  const card = { name: "Ngọc Mai Trần", firstName: "Ngọc Mai", lastName: "Trần" };
+  expect(after(known, card, before)).toEqual({ ...known, firstName: "Ngọc Mai", lastName: "Trần" });
+  expect(after(known, { ...card, name: "Mai Trần Ngọc" }, before)).toEqual({ ...known, firstName: "Ngọc Mai", lastName: "Trần" });
+  // Entered by somebody, they stay.
+  expect(after(known, card, { name: "Mai Tran", firstName: "Mai", lastName: "Tran" })).toEqual(known);
+});
+
 describe("one word of a longer name that Signals had split, on a card with only a first or only a last name", () => {
   const NAMES = ["Mary Ann Lee", "Dr. Mary Ann Lee Jr.", "Ana María López Cruz", "Nguyễn Văn Đức", "Lê Thị Hồng Hà", "Hill Bob Kim"];
   /** The words that are neither a title nor a suffix. */

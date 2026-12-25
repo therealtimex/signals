@@ -1,5 +1,6 @@
-import { createContact, updateContact } from "@/lib/db/queries/contacts";
-import { findContactByChannel } from "@/lib/db/queries/contact-channels";
+import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
+import { sqlite } from "@/lib/db/client";
+import { getContactById, isContactArchived, updateContact } from "@/lib/db/queries/contacts";
 import { ensureContactEmployment } from "@/lib/db/queries/contact-employment-writes";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
@@ -17,6 +18,8 @@ import {
   parseEnvelopeTimestamp,
   type ParsedMailAddress,
 } from "@/lib/platforms/gmail/address-extract";
+import { createMergedNames, type MergedNames } from "@/lib/platforms/gmail/find-known-contact";
+import { addPeopleAt, createMailMatcher } from "@/lib/platforms/gmail/mail-people";
 import {
   extractEmailDomain,
   isFreemailDomain,
@@ -43,9 +46,17 @@ export type ScanCursorPayload = {
   page: number;
 };
 
-type AddressActivity = {
+/** One message, with the addresses in it that aren't the user's own. */
+type ScannedMessage = {
+  direction: "sent" | "received";
+  occurredAt: number | null;
+  addresses: ParsedMailAddress[];
+};
+
+/** The mail of one contact at one address. */
+type ContactActivity = {
+  contactId: string;
   email: string;
-  displayName: string | null;
   sentCount: number;
   receivedCount: number;
   lastEmailAt: number | null;
@@ -150,40 +161,58 @@ function resolveMailAccount(mailAccountId?: string): MailAccountView {
   return defaultAccount;
 }
 
-function upsertContactFromAddress(
-  addr: ParsedMailAddress,
-  ownAddresses: Set<string>,
+/** Changes with every write to the database, by this connection or another one. */
+const writesSoFar = () =>
+  `${sqlite.prepare("SELECT total_changes()").pluck().get()} ${sqlite.pragma("data_version", { simple: true })}`;
+
+/**
+ * Let the app answer requests between two addresses or messages. No transaction is open there, so another request can write;
+ * then the names of merged contacts are read again. Returns whether that happened.
+ */
+async function letOthersWork(merged: MergedNames): Promise<boolean> {
+  const before = writesSoFar();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  if (writesSoFar() === before) return false;
+  merged.forget();
+  return true;
+}
+
+/** Add everybody the messages name who isn't in Signals yet, address by address. */
+async function addCorrespondents(
+  messages: ScannedMessage[],
   result: SyncResult,
+  countEachMessage: boolean,
+  merged: MergedNames,
   workflowRunId?: string,
-): string | null {
-  if (ownAddresses.has(addr.email)) {
-    result.skipped++;
-    return null;
-  }
-
-  const existing = findContactByChannel("email", addr.email);
-  if (existing) {
-    if (addr.displayName && (!existing.name || existing.name === addr.email)) {
-      updateContact(existing.id, { name: addr.displayName });
-      result.updated++;
-    } else {
-      result.skipped++;
+): Promise<void> {
+  const namesByEmail = new Map<string, Set<string>>();
+  let seen = 0;
+  for (const { addresses } of messages) {
+    for (const { email, displayName } of addresses) {
+      const names = namesByEmail.get(email) ?? new Set();
+      if (displayName) names.add(displayName);
+      namesByEmail.set(email, names);
     }
-    return existing.id;
+    seen += new Set(addresses.map(({ email }) => email)).size;
   }
 
-  const contact = createContact(
-    {
-      name: addr.displayName || addr.email,
-      email: addr.email,
-    },
-    {
-      tag: "sync:himalaya_correspondents",
-      workflowRunId: workflowRunId ?? null,
-    },
-  );
-  result.added++;
-  return contact.id;
+  let changed = 0;
+  for (const [email, names] of namesByEmail) {
+    try {
+      const { added, named, withKnownAddress } = addPeopleAt(email, [...names], {
+        tag: "sync:himalaya_correspondents",
+        workflowRunId: workflowRunId ?? null,
+      }, merged);
+      result.added += added;
+      result.updated += named;
+      if (withKnownAddress > 0) result.addedWithKnownAddress = (result.addedWithKnownAddress ?? 0) + withKnownAddress;
+      changed += added + named;
+    } catch (err) {
+      result.errors.push(`Failed to add ${email}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await letOthersWork(merged);
+  }
+  result.skipped += Math.max(0, (countEachMessage ? seen : namesByEmail.size) - changed);
 }
 
 function applyOrgProjection(
@@ -204,39 +233,86 @@ function applyOrgProjection(
   });
 }
 
-function mergeActivity(
-  activityByEmail: Map<string, AddressActivity>,
-  addr: ParsedMailAddress,
-  direction: "sent" | "received",
-  occurredAt: number | null,
-  thirtyDaysAgo: number
-): void {
-  const current = activityByEmail.get(addr.email) ?? {
-    email: addr.email,
-    displayName: addr.displayName,
-    sentCount: 0,
-    receivedCount: 0,
-    lastEmailAt: null,
-  };
-
-  const inWindow = occurredAt !== null && occurredAt >= thirtyDaysAgo;
-  if (inWindow) {
-    if (direction === "sent") current.sentCount++;
-    else current.receivedCount++;
+/** The mail of each contact at one address. A message that isn't clearly one contact's is noted in `unclear`. */
+function activitiesAt(
+  email: string,
+  mail: { message: ScannedMessage; names: Set<string | null> }[],
+  contactFor: Map<string | null, string | undefined>,
+  thirtyDaysAgo: number,
+  unclear: Set<ScannedMessage>,
+): ContactActivity[] {
+  const activities = new Map<string, ContactActivity>();
+  for (const { message, names } of mail) {
+    const found = new Set([...names].map((name) => contactFor.get(name)));
+    const [contactId] = found;
+    if (found.size !== 1 || !contactId) {
+      unclear.add(message);
+      continue;
+    }
+    const { direction, occurredAt } = message;
+    const current = activities.get(contactId) ?? { contactId, email, sentCount: 0, receivedCount: 0, lastEmailAt: null };
+    if (occurredAt !== null && occurredAt >= thirtyDaysAgo) {
+      if (direction === "sent") current.sentCount++;
+      else current.receivedCount++;
+    }
+    if (occurredAt && (!current.lastEmailAt || occurredAt > current.lastEmailAt)) current.lastEmailAt = occurredAt;
+    activities.set(contactId, current);
   }
-
-  if (occurredAt && (!current.lastEmailAt || occurredAt > current.lastEmailAt)) {
-    current.lastEmailAt = occurredAt;
-  }
-  if (!current.displayName && addr.displayName) {
-    current.displayName = addr.displayName;
-  }
-
-  activityByEmail.set(addr.email, current);
+  return [...activities.values()];
 }
 
-function applyMailActivity(activity: AddressActivity, result: SyncResult): void {
-  const contact = findContactByChannel("email", activity.email);
+/**
+ * Count every message for the contact it is from or to. Two people can share an address, so the name in
+ * the message has to say who it is. When it doesn't, or names two of them, the message is counted for
+ * nobody at that address, and the result says so.
+ *
+ * It goes address by address and lets the app work between two names. Nothing can come between counting the mail of an
+ * address and writing the counts, so a contact that is merged meanwhile leaves all of its mail to the one that is left.
+ */
+async function countMessages(
+  messages: ScannedMessage[],
+  thirtyDaysAgo: number,
+  result: SyncResult,
+  merged: MergedNames,
+  orgProvenance?: CreationProvenance,
+): Promise<void> {
+  const mailAt = new Map<string, Map<ScannedMessage, Set<string | null>>>();
+  for (const message of messages) {
+    for (const { email, displayName } of message.addresses) {
+      const mail = mailAt.get(email) ?? new Map<ScannedMessage, Set<string | null>>();
+      mailAt.set(email, mail.set(message, (mail.get(message) ?? new Set()).add(displayName)));
+    }
+  }
+
+  const unclear = new Set<ScannedMessage>();
+  for (const [email, namesOf] of mailAt) {
+    const mail = [...namesOf].map(([message, names]) => ({ message, names }));
+    const contactFor = new Map<string | null, string | undefined>();
+    let find = createMailMatcher(merged);
+    for (const name of new Set(mail.flatMap(({ names }) => [...names]))) {
+      contactFor.set(name, find(email, name));
+      if (await letOthersWork(merged)) find = createMailMatcher(merged);
+    }
+    for (const [name, id] of contactFor) contactFor.set(name, id && resolveSurvivingContactId(id));
+
+    for (const activity of activitiesAt(email, mail, contactFor, thirtyDaysAgo, unclear)) {
+      const contact = getContactById(activity.contactId);
+      // Deleted or archived while the scan let others work.
+      if (!contact || isContactArchived(contact.metadata)) continue;
+      try {
+        applyOrgProjection(activity.contactId, email, orgProvenance);
+        applyMailActivity(activity, result);
+      } catch (err) {
+        result.errors.push(`Failed to enrich ${email}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    await letOthersWork(merged);
+  }
+  if (unclear.size > 0) result.uncountedMessages = unclear.size;
+}
+
+function applyMailActivity(activity: ContactActivity, result: SyncResult): void {
+  const contact = getContactById(activity.contactId);
   if (!contact) return;
 
   const existingMetadata = contact.metadata ? JSON.parse(contact.metadata) : {};
@@ -304,7 +380,7 @@ export async function syncHimalayaMailScan(
   const thirtyDaysAgo = now - 30 * 24 * 60 * 60;
   let scanned = 0;
 
-  const activityByEmail = new Map<string, AddressActivity>();
+  const messages: ScannedMessage[] = [];
 
   let { folderIndex, page } = parseCursorPayload(cursor.cursor);
   let cursorPosition: ScanCursorPayload = { folderIndex, page };
@@ -353,20 +429,11 @@ export async function syncHimalayaMailScan(
         if (scanned >= maxEnvelopes) break;
         scanned++;
 
-        const occurredAt = parseEnvelopeTimestamp(envelope);
-        const addresses = extractEnvelopeAddresses(envelope);
-
-        for (const addr of addresses) {
-          if (ownAddresses.has(addr.email)) continue;
-
-          if (mode === "correspondents" || mode === "full") {
-            upsertContactFromAddress(addr, ownAddresses, result, workflowRunId);
-          }
-
-          if (mode === "mail_activity" || mode === "full") {
-            mergeActivity(activityByEmail, addr, direction, occurredAt, thirtyDaysAgo);
-          }
-        }
+        messages.push({
+          direction,
+          occurredAt: parseEnvelopeTimestamp(envelope),
+          addresses: extractEnvelopeAddresses(envelope).filter((addr) => !ownAddresses.has(addr.email)),
+        });
       }
 
       cursorPosition = computeNextScanCursor(cursorPosition, {
@@ -380,32 +447,12 @@ export async function syncHimalayaMailScan(
       page = cursorPosition.page;
     }
 
-    if (mode === "mail_activity" || mode === "full") {
-      for (const activity of activityByEmail.values()) {
-        try {
-          let contactId: string | null = null;
-          if (mode === "mail_activity") {
-            contactId = upsertContactFromAddress(
-              { email: activity.email, displayName: activity.displayName },
-              ownAddresses,
-              result,
-              workflowRunId,
-            );
-          } else {
-            const existing = findContactByChannel("email", activity.email);
-            contactId = existing?.id ?? null;
-          }
+    // Only when all messages are read is it known who shares an address. The cursor moves on after that.
+    const merged = createMergedNames();
+    await addCorrespondents(messages, result, mode !== "mail_activity", merged, workflowRunId);
 
-          if (contactId) {
-            applyOrgProjection(contactId, activity.email, orgProvenance);
-          }
-          applyMailActivity(activity, result);
-        } catch (err) {
-          result.errors.push(
-            `Failed to enrich ${activity.email}: ${err instanceof Error ? err.message : String(err)}`
-          );
-        }
-      }
+    if (mode === "mail_activity" || mode === "full") {
+      await countMessages(messages, thirtyDaysAgo, result, merged, orgProvenance);
     }
 
     const nextCursor = normalizePersistedScanCursor(cursorPosition, SCAN_FOLDER_CONFIGS.length);

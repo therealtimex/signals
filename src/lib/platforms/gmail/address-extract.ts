@@ -86,26 +86,25 @@ function collectAddrs(value: unknown, out: ParsedMailAddress[]): void {
   }
 }
 
-/** Extract unique addresses from Himalaya envelope header fields. */
+/**
+ * Extract the addresses from Himalaya envelope header fields. An address comes once for each name it
+ * has there, because two people can share it, and without a name only when no field has one.
+ */
 export function extractEnvelopeAddresses(envelope: Record<string, unknown>): ParsedMailAddress[] {
   const collected: ParsedMailAddress[] = [];
   for (const key of ["from", "to", "cc", "bcc", "reply_to", "reply-to"]) {
     collectAddrs(envelope[key], collected);
   }
 
-  const byEmail = new Map<string, ParsedMailAddress>();
+  const named = new Set(collected.flatMap((addr) => (addr.displayName ? [addr.email] : [])));
+  const unique = new Map<string, ParsedMailAddress>();
   for (const addr of collected) {
-    const existing = byEmail.get(addr.email);
-    if (!existing) {
-      byEmail.set(addr.email, addr);
-      continue;
-    }
-    if (!existing.displayName && addr.displayName) {
-      byEmail.set(addr.email, addr);
-    }
+    if (!addr.displayName && named.has(addr.email)) continue;
+    const key = `${addr.email}\n${addr.displayName ?? ""}`;
+    if (!unique.has(key)) unique.set(key, addr);
   }
 
-  return [...byEmail.values()];
+  return [...unique.values()];
 }
 
 export function parseEnvelopeTimestamp(envelope: Record<string, unknown>): number | null {

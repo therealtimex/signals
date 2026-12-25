@@ -7,6 +7,7 @@ import { createContact, getContactById, listContacts, updateContact } from "@/li
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactChannels, contactIdentities } from "@/lib/db/schema";
 import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
+import { FATHER_AND_SON, SAME_FIRST_NAME } from "@/test/shared-address";
 import { contactState, googleWays, namesAndCompanies, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 
 const google = vi.hoisted(() => ({ people: [] as unknown[] }));
@@ -110,6 +111,49 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     expect(await bring(BOB)).toEqual({ added: 0, updated: 1, skipped: 0, errors: [] });
     expect(contactState(alice)).toEqual(before);
     expect(namesAndCompanies()).toEqual(["Alice Hill, Acme", "Bob Hill, Newco"]);
+  });
+
+  it("somebody called García López isn't Ana, who was typed as García López, Ana", async () => {
+    const { id } = createContact({ name: "García López, Ana", email: HOME, company: "Acme" });
+    const before = contactState(id);
+    const other: GoogleCard = { shown: "García López", given: "García", family: "López", emails: [HOME], company: "Newco", id: "garcia" };
+    expect(await bring(other)).toMatchObject({ added: 1, updated: 0, addedWithKnownAddress: 1 });
+    expect(await bring(other)).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(id)).toEqual(before);
+    expect(await bring({ ...other, shown: "Ana García López", given: "Ana", family: "García López", id: "ana" })).toMatchObject({ added: 0, updated: 1 });
+    expect(count()).toBe(2);
+  });
+
+  it.each(FATHER_AND_SON)("Bob %s keeps his company and phone when a card for Bob %s comes", async (known, family) => {
+    const { id } = createContact({ name: `Bob ${known}`, email: HOME, company: "Acme", phone: "+15550001111" });
+    const before = contactState(id);
+    const other = card("Bob", { shown: `Bob ${family}`, family, phone: "+15559998888" });
+    expect(await bring(other)).toMatchObject({ added: 1, updated: 0, addedWithKnownAddress: 1 });
+    expect(await bring(other)).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(id)).toEqual(before);
+    expect(count()).toBe(2);
+    await bring(card("Bob", { shown: `Bob ${known}`, family: known, id: "first" }), other);
+    expect(count()).toBe(2);
+  });
+
+  it.each(SAME_FIRST_NAME)("$known, $given keeps the company and phone when a card for $family, $given comes", async ({ known, family, given }) => {
+    const { id } = createContact({ name: `${known}, ${given}`, email: HOME, company: "Acme", phone: "+15550001111" });
+    const before = contactState(id);
+    const other = card(given, { shown: `${family}, ${given}`, family, phone: "+15559998888" });
+    expect(await bring(other)).toMatchObject({ added: 1, updated: 0, addedWithKnownAddress: 1 });
+    expect(await bring(other)).toMatchObject({ added: 0, updated: 1 });
+    expect(contactState(id)).toEqual(before);
+    expect(count()).toBe(2);
+  });
+
+  it("a credential behind a comma doesn't make another person", async () => {
+    for (const name of ["Alice Hill, CPA", "Alice Hill, M.D.", "Alice Hill, PMP®"]) {
+      resetGoogleTables();
+      createContact({ name, email: HOME });
+      expect(await bring(ALICE)).toMatchObject({ added: 0, updated: 1 });
+      expect(await bring(BOB)).toMatchObject({ added: 1 });
+      expect(count()).toBe(2);
+    }
   });
 
   it("both cards still find their contacts when the address was taken off them in Signals", async () => {
@@ -392,7 +436,7 @@ describe.each(googleWays(google))("$way: people who share an email address", ({ 
     const owner = (name: string) => ({ id: name, idIsAddress: false, name: { name }, emails: [HOME], phones: [] });
     const [bob, andrew] = [contact("Bob Hill", "Acme"), contact("Bob Andrew Hill", "Globex")];
     matcher.remember(owner("Bob Hill Jr."), bob, { platform: "gmail", platformData: "{}" });
-    expect(matcher.find(owner("Bob Hill"))).toEqual({ kind: "unclear" });
+    expect(matcher.find(owner("Bob Hill"))).toMatchObject({ kind: "unclear" });
     expect(matcher.find(owner("Bob Andrew Hill"))).toMatchObject({ kind: "known", contact: { id: andrew } });
   });
 

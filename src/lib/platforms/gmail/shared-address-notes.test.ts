@@ -16,6 +16,15 @@ it("says how many were added next to a contact with the same address", () => {
   );
 });
 
+it("says how much mail a scan or sync didn't count", () => {
+  expect(sharedAddressNotes({ uncountedMessages: 3 })).toBe(
+    "Messages not counted for an address in them, because several contacts share it or none there has the name in the message: 3.",
+  );
+  expect(sharedAddressNotes({ uncountedContacts: 2 })).toBe(
+    "Contacts whose mail was not counted, because another contact has the same email address: 2.",
+  );
+});
+
 it("the import message is the same as before when there is nothing to say", () => {
   const counts = { fileName: "contacts.vcf", added: 1, updated: 2, skipped: 0, failed: 0 };
   expect(sharedAddressNotes({})).toBeUndefined();

@@ -87,10 +87,15 @@ const COMBINATIONS: Combination[] = PAIRS.flatMap((pair) => [pair, [pair[1], pai
 /**
  * The rows in which a card gets a contact of its own although it is the same person. "Đ. Nguyễn" can be
  * Nguyễn Hải Đức, but nothing says that Đức and not Hải is the given name, and Hill Bob Andrew isn't
- * A. Hill. An extra contact can be merged; an overwritten one is gone.
+ * A. Hill. "Anh Hà Nguyễn" can be Nguyễn Hà Anh or Nguyễn Anh Hà, when both names were typed as one. An extra
+ * contact can be merged; an overwritten one is gone.
  */
-const EXTRA_CONTACTS = PAIRS.flat().flatMap(({ given, familyFirst }) =>
-  [
+const EXTRA_CONTACTS = PAIRS.flat().flatMap(({ given, familyFirst }) => [
+  ...(familyFirst ? ["with a middle name", "without accents"] : []).flatMap((form) => [
+    `${given}: ${form}, only the shown name | reordered without a comma, typed as one`,
+    `${given}: reordered without a comma, only the shown name | ${form}, typed as one`,
+  ]),
+  ...[
     ...(familyFirst ? ["with a middle name", "initial in the middle", "without accents"] : ["reordered without a comma"]),
     // Hà is a usual family name too.
     ...(given === "Hà" ? ["reordered without a comma"] : []),
@@ -98,7 +103,7 @@ const EXTRA_CONTACTS = PAIRS.flat().flatMap(({ given, familyFirst }) =>
     ...Object.keys(CARDS).map((sent) => `${given}: initial first, ${sent} | ${form}, typed as one`),
     ...Object.keys(STORED).map((stored) => `${given}: ${form}, only the shown name | initial first, ${stored}`),
   ]),
-);
+]);
 
 it("a card fits its own person and never the other one, for every way to write the two names", () => {
   expect(COMBINATIONS).toHaveLength(8 * 7 * 3 * 7 * 2);

@@ -244,7 +244,7 @@ describe("right before each merge", () => {
       merged += result.merged;
     }
     expect(merged).toBeGreaterThan(100);
-  }, 60_000);
+  });
 
   it("merges a group of the oldest when their search still finds it after the merges before", async () => {
     const options = { tiers: [1 as const], minConfidence: 1, oldest: 25 };
@@ -269,7 +269,7 @@ describe("right before each merge", () => {
     }
     expect(count.merged).toBeGreaterThan(50);
     expect(count.left).toBeGreaterThan(5);
-  }, 60_000);
+  });
 
   describe("a merge makes room among the oldest", () => {
     /** Two pairs, and a third contact of the second one that is newer than all others. */
@@ -306,7 +306,7 @@ describe("right before each merge", () => {
       expect(await runScheduledDedupeMerge()).toMatchObject({ merged: 1, failed: 1, groups: [{ ok: true }, { ok: false, errorCode: "group_changed" }] });
       expect(await runScheduledDedupeMerge()).toMatchObject({ merged: 2, failed: 0 });
       expect(["sam-2", "sam-3"].map((id) => resolveSurvivingContactId(id))).toEqual(["sam-1", "sam-1"]);
-    }, 30_000);
+    });
   });
 
   it("leaves a very large group alone without an error", async () => {
@@ -314,7 +314,7 @@ describe("right before each merge", () => {
     for (let at = 0; at < rows.length; at += 1000) db.insert(contacts).values(rows.slice(at, at + 1000)).run();
     const large = { primaryContactId: "many-0", secondaryContactIds: rows.slice(1).map(({ id }) => id) };
     expect(await runDedupeMerge({ groups: [large, pair("one@example.com")], foundWith: { tiers: [1] } })).toMatchObject({ merged: 1, failed: 1, groups: [{ errorCode: "group_changed" }, { ok: true }] });
-  }, 60_000);
+  });
 
   describe("between the comparison and the merge", () => {
     /** Calls `change` when a comparison has ended: the first ones, or from `from` on. */

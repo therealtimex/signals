@@ -1,12 +1,12 @@
 import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, contactIdentities, contactChannels } from "@/lib/db/schema";
-import { createContact, updateContact, recalcEnrichment } from "@/lib/db/queries/contacts";
-import { findContactByChannel } from "@/lib/db/queries/contact-channels";
+import { isContactArchived, updateContact } from "@/lib/db/queries/contacts";
 import { resolveContactPrimaryEmail } from "@/lib/db/queries/contact-dto";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
+import { contactsWithChannel } from "@/lib/platforms/gmail/find-known-contact";
 import {
   getGmailMessagesByContact,
   getGmailMessageMetadata,
@@ -66,6 +66,14 @@ export async function syncGmailMetadata(
     for (const { contact } of contactsWithEmail) {
       const email = resolveContactPrimaryEmail(contact.id);
       if (!email) continue;
+
+      // Gmail is asked by address and answers without names, so all mail of a shared address would be
+      // counted for each contact that has it (#766).
+      if (contactsWithChannel("email", [email]).some((other) => other.id !== contact.id)) {
+        result.skipped++;
+        if (!isContactArchived(contact.metadata)) result.uncountedContacts = (result.uncountedContacts ?? 0) + 1;
+        continue;
+      }
 
       try {
         // Get most recent messages for last interaction date

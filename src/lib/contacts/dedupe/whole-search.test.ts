@@ -128,7 +128,7 @@ describe("an address with very many contacts", () => {
     add(withAlias(count, "Unknown"));
     const result = await searchDuplicates({ tiers: [1], limit: 1 });
     expect(result.leftOut).toEqual({ addresses: leftOut, contacts: leftOut * count });
-  }, 30_000);
+  });
 
   it("names count that aren't in the search", async () => {
     add([...twins(HOME, 1), ...strangers(150, HOME), ...strangers(100, HOME, 150).map((one) => ({ ...one, createdAt: 5000 }))]);
@@ -141,7 +141,7 @@ describe("an address with very many contacts", () => {
     add(Array.from({ length: 3000 }, (_, i) => ({ id: `a${i}`, name: "Ann Lee", email: HOME })));
     const { candidates, leftOut } = await searchDuplicates({ tiers: [1] });
     expect([candidates.length, candidates[0]!.members.length, candidates[0]!.confidence, leftOut.addresses]).toEqual([1, 3000, 1, 0]);
-  }, 30_000);
+  });
 
   it("15,000 names: the search ends, and the contacts are still found by everything else", async () => {
     add([...strangers(15_000, HOME), ...twins(), { id: "eve1", name: "Eve Dahl", email: HOME }, { id: "eve2", name: "Eva Dahl", email: HOME }]);
@@ -151,7 +151,7 @@ describe("an address with very many contacts", () => {
     expect(found).toBe(2);
     expect(membersOf(candidates).sort()).toEqual([["ann1", "ann2"], ["eve1", "eve2"]]);
     expect(candidates.map(({ reason }) => reason).sort()).toEqual(["Shared normalized email address", "Shared platform handle on the same platform"]);
-  }, 60_000);
+  });
 });
 
 describe("an address that too many names had, until a merge took one away", () => {
@@ -329,4 +329,4 @@ it("the panel shows a group with more contacts than SQLite takes values", async 
   const { groups, found } = await buildDedupeReview({ tiers: [1] });
   expect([groups.map(({ members }) => members.length).sort(), found]).toEqual([[2, 33_000], 2]);
   expect(groups.flatMap(({ members }) => members).filter(({ email }) => !email)).toEqual([]);
-}, 30_000);
+});

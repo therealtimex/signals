@@ -236,7 +236,9 @@ export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: tr
 });
 
 export const createContactSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().min(1).describe(
+    "The person's name. A contact with the same email address is reused only when its name fits; otherwise a new contact is created and the result lists who has the address in emailAlreadyKnown.",
+  ),
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
   channels: z.array(channelInputSchema).optional(),

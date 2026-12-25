@@ -53,7 +53,7 @@ describe("agent-tools registry", () => {
     expect(createContact?.parameters).toMatchObject({
       type: "object",
       properties: expect.objectContaining({
-        name: { type: "string" },
+        name: expect.objectContaining({ type: "string" }),
       }),
     });
   });
