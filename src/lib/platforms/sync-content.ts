@@ -7,7 +7,7 @@ import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { getAuthenticatedUser, getUserTweets, getUserMentions } from "@/lib/platforms/x/client";
 import { mapXTweetToContentItem, mapXTweetToContentPost, extractTweetMetrics } from "@/lib/platforms/x/mappers";
-import type { XApiResponse, XTweet } from "@/lib/platforms/x/client";
+import type { XApiResponse, XTweet, XUser } from "@/lib/platforms/x/client";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 interface ContentSyncResult extends SyncResult {
@@ -63,7 +63,7 @@ async function syncXPosts(
         seen.add(tweet.id);
         try {
           const contactId = matchXContact(feed.contactIds(tweet, res), me.id);
-          result[processTweet(tweet, accountId, feed.origin, contactId)]++;
+          result[processTweet(tweet, accountId, feed.origin, contactId, me)]++;
           result.total++;
         } catch (err) {
           result.errors.push(
@@ -181,6 +181,7 @@ function processTweet(
   accountId: string,
   origin: "authored" | "received",
   contactId: string | null,
+  me: XUser,
 ): "added" | "updated" | "skipped" {
   const existingPost = getContentPostByPlatformId(tweet.id, accountId);
   if (existingPost) {
@@ -199,7 +200,7 @@ function processTweet(
   }
 
   // Create content item
-  const itemData = mapXTweetToContentItem(tweet, accountId, origin);
+  const itemData = mapXTweetToContentItem(tweet, accountId, origin, me);
   const itemId = nanoid();
   db.insert(contentItems).values({ ...itemData, id: itemId, contactId }).run();
 

@@ -1,4 +1,4 @@
-import { eq, ne, and, or, desc, count, SQL, like, sql } from "drizzle-orm";
+import { eq, ne, and, or, desc, count, SQL, like, sql, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -8,9 +8,14 @@ import {
   mediaAssets,
   mediaAttachments,
   platformAccounts,
+  contentActivities,
+  interactions,
+  publishJobs,
+  simulationCalibrations,
 } from "@/lib/db/schema";
 import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
-import { variants, graphEdges } from "@/lib/db/schema";
+import { launches, variants, graphEdges } from "@/lib/db/schema";
+import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
 import { parseEngagementSnapshot } from "@/lib/platforms/content-platform";
@@ -19,6 +24,9 @@ import { readVariantWritingProjection } from "@/lib/writing/variant-writing-proj
 export class ContentItemLinkedError extends Error {
   readonly code = "content_item_linked";
 }
+
+/** A reported post that can't be recorded for its content item. The message says why. */
+export class PublishedPostRefusedError extends Error {}
 
 export type ContentItemMediaDetail = {
   id: string;
@@ -270,12 +278,22 @@ export function deleteContentItem(id: string): boolean {
         : undefined;
       db.update(variants).set({ contentItemId: null, ...(linked.status === "selected" ? { status: "draft" as const } : {}), ...(writing ? { metadata: JSON.stringify({ ...root, writing }) } : {}), updatedAt: now }).where(eq(variants.id, linked.id)).run();
       db.delete(graphEdges).where(and(eq(graphEdges.srcType, "variant"), eq(graphEdges.srcId, linked.id), eq(graphEdges.dstType, "content"), eq(graphEdges.dstId, id), eq(graphEdges.edgeType, "materialized_as"))).run();
-      db.delete(contentItems).where(eq(contentItems.id, id)).run();
+      deleteItemWithChecks(id);
     });
     return true;
   }
-  db.delete(contentItems).where(eq(contentItems.id, id)).run();
+  db.transaction(() => deleteItemWithChecks(id));
   return true;
+}
+
+/** The checks of a post quote its text, so they go with it. */
+function deleteItemWithChecks(id: string): void {
+  db.delete(contentActivities)
+    .where(
+      and(eq(contentActivities.contentItemId, id), eq(contentActivities.activityType, POST_CHECK_ACTIVITY))
+    )
+    .run();
+  db.delete(contentItems).where(eq(contentItems.id, id)).run();
 }
 
 /** Check if a content post already exists by platformPostId + platformAccountId. */
@@ -314,6 +332,95 @@ export function createContentPost(
   const id = nanoid();
   db.insert(contentPosts).values({ ...data, id }).run();
   return db.select().from(contentPosts).where(eq(contentPosts.id, id)).get()!;
+}
+
+/**
+ * Record that a content item is live as this post. A sync can import the post before the publisher
+ * reports it: that post, with its numbers, then moves to the item, and the imported copy goes away.
+ * That can't be undone, so `whyNotCopy` has to find no reason against it. `whyNotNew` says why a
+ * post the item already has can't be the one reported now. Throws PublishedPostRefusedError, and
+ * changes nothing, when the post can't be the item's.
+ */
+export function recordPublishedPost(
+  data: Omit<NewContentPost, "id" | "platformPostId"> & { platformPostId: string },
+  whyNotCopy: (post: ContentPost, item: ContentItem) => string | null,
+  whyNotNew: (post: ContentPost) => string | null
+): ContentPost {
+  return db.transaction(() => {
+    const known = getContentPostByPlatformId(data.platformPostId, data.platformAccountId);
+    if (!known) return createContentPost(data);
+    if (known.contentItemId !== data.contentItemId) {
+      const copy = importedItemOf(known);
+      const reason = copy
+        ? whyNotCopy(known, copy)
+        : "It already belongs to another content item that was drafted or published in Signals.";
+      if (reason) throw new PublishedPostRefusedError(reason);
+      absorbImportedItem(known.contentItemId, data.contentItemId);
+    } else if (known.targetId && known.targetId !== data.targetId) {
+      throw new PublishedPostRefusedError("It was already reported for another profile this content went to.");
+    } else {
+      const reason = whyNotNew(known);
+      if (reason) throw new PublishedPostRefusedError(reason);
+    }
+    return db
+      .update(contentPosts)
+      .set({ ...data, publishedAt: known.publishedAt ?? data.publishedAt })
+      .where(eq(contentPosts.id, known.id))
+      .returning()
+      .get();
+  });
+}
+
+/** The post's item, if it exists only because an import read it: nobody drafted or published it here. */
+function importedItemOf(post: ContentPost): ContentItem | undefined {
+  const itemId = post.contentItemId;
+  const item = db.select().from(contentItems).where(eq(contentItems.id, itemId)).get();
+  const isCopy =
+    post.status === "imported" &&
+    item?.status === "imported" &&
+    !db.select().from(publishJobs).where(eq(publishJobs.contentItemId, itemId)).get() &&
+    !db.select().from(variants).where(eq(variants.contentItemId, itemId)).get();
+  return isCopy ? item : undefined;
+}
+
+/** Move everything linked to an imported item to the item it is a copy of, then delete the copy. */
+function absorbImportedItem(importedId: string, itemId: string): void {
+  const imported = db.select().from(contentItems).where(eq(contentItems.id, importedId)).get()!;
+  const moved = { contentItemId: itemId };
+  for (const table of [contentPosts, contentActivities, interactions, simulationCalibrations]) {
+    db.update(table).set(moved).where(eq(table.contentItemId, importedId)).run();
+  }
+  db.update(contentItems)
+    .set({ parentItemId: itemId })
+    .where(eq(contentItems.parentItemId, importedId))
+    .run();
+  if (imported.contactId) {
+    db.update(contentItems)
+      .set({ contactId: imported.contactId })
+      .where(and(eq(contentItems.id, itemId), isNull(contentItems.contactId)))
+      .run();
+  }
+  // Writing keeps the items it draws on inside JSON. A launch can't be saved while one is missing.
+  // The stored hashes stay: approvals are bound to them, and they are renewed with the next save.
+  for (const [table, key] of [[launches, "contentItemId"], [variants, "adaptedFromContentItemId"]] as const) {
+    const reference = (id: string) => `${JSON.stringify(key)}:${JSON.stringify(id)}`;
+    db.update(table)
+      .set({ metadata: sql`replace(${table.metadata}, ${reference(importedId)}, ${reference(itemId)})` })
+      .where(sql`instr(${table.metadata}, ${reference(importedId)}) > 0`)
+      .run();
+  }
+  // Both items can hold the same file or edge: the item's own stays, the copy's goes.
+  db.run(sql`UPDATE OR IGNORE media_attachments SET parent_id = ${itemId}
+    WHERE parent_type = 'content_item' AND parent_id = ${importedId}`);
+  db.run(sql`DELETE FROM media_attachments WHERE parent_type = 'content_item' AND parent_id = ${importedId}`);
+  db.run(sql`UPDATE OR IGNORE graph_edges SET dst_id = ${itemId}
+    WHERE dst_type = 'content' AND dst_id = ${importedId}`);
+  db.run(sql`UPDATE OR IGNORE graph_edges SET src_id = ${itemId}
+    WHERE src_type = 'content' AND src_id = ${importedId}`);
+  db.run(sql`DELETE FROM graph_edges WHERE (dst_type = 'content' AND dst_id = ${importedId})
+    OR (src_type = 'content' AND src_id = ${importedId})`);
+  db.run(sql`DELETE FROM embeddings WHERE node_type = 'content' AND node_id = ${importedId}`);
+  db.delete(contentItems).where(eq(contentItems.id, importedId)).run();
 }
 
 /**

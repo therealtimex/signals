@@ -1,10 +1,11 @@
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   interactionTypeCategory,
   type InteractionType,
   isInteractionType,
 } from "@/lib/db/interaction-types";
+import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { listAttachmentsForParent } from "@/lib/db/queries/media-attachments";
 import { contentActivities, contentItems, interactions, mediaAssets } from "@/lib/db/schema";
 import { serializeMediaAttachment, type MediaAttachmentDTO } from "@/lib/serializers/media-attachment";
@@ -113,7 +114,10 @@ export function listContactTimeline(
     })
     .from(contentActivities)
     .innerJoin(contentItems, eq(contentItems.id, contentActivities.contentItemId))
-    .where(eq(contentItems.contactId, contactId))
+    .where(and(
+      eq(contentItems.contactId, contactId),
+      ne(contentActivities.activityType, POST_CHECK_ACTIVITY),
+    ))
     .all()
     .map((row) => ({
       ...row,
