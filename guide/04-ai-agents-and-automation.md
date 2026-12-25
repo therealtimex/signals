@@ -70,6 +70,8 @@ The gallery has two tabs: **System Agents** (the pre-built ones) and **My Agents
 
 Click **Run** on any agent card to open the activation dialog and configure parameters. **Important:** in-process agent execution was removed from Signals. The UI still records a workflow run for observability, but execution must happen through **RealTimeX terminal agents** and Agent Flows calling `POST /api/agent-tools/invoke`. See `docs/rtx-agent-orchestration.md`.
 
+Signals uses the default agent of its RealTimeX workspace. To change it, open the workspace's settings in RealTimeX and choose another one under **Agent**. A RealTimeX thread that already has an agent keeps it, so a workflow that has run before can go on with its earlier agent. To use the default agent for one run, turn on **Start fresh thread for this run**.
+
 When RTX orchestration is wired up, a typical run looks like:
 
 1. **Plan** — Terminal agent reads the template instructions and your CRM context
