@@ -18,6 +18,7 @@ import { latestMetricsForIdentities } from "@/lib/db/queries/contact-explore";
 import type { ContactIdentity } from "@/lib/db/types";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { getContactRunbookState } from "@/lib/db/queries/contact-runbooks";
 import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
@@ -32,9 +33,15 @@ import {
   fallbackGoalTacticIdentities,
   selectGoalTacticIdentity,
 } from "@/lib/contact-identity-selection";
-import { CONTACT_DATA_TAG, generateGoalTactic, type GoalTactic } from "@/lib/personas/goal-tactics";
+import {
+  CONTACT_DATA_TAG,
+  computeGoalTacticReadiness,
+  generateGoalTactic,
+  type GoalTactic,
+} from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
+import { describeContactRunbookUse } from "@/lib/runbook/hand-off";
 import { wrapUntrustedText } from "@/lib/untrusted-data";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
@@ -461,11 +468,12 @@ export async function dispatchGoalTactic(
     completenessScore: contact.enrichmentScore,
   };
   const tacticOptions = { signalsBaseUrl: input.signalsBaseUrl, dispatched: Boolean(template) };
-  const tactic = generateGoalTactic({
+  const sharedTacticContact = {
     ...tacticContact,
     seenPosts: sharedGoalEvidence.seenPosts,
     interactions: sharedGoalEvidence.interactions,
-  }, sharedPersona, goal, tacticOptions);
+  };
+  const tactic = generateGoalTactic(sharedTacticContact, sharedPersona, goal, tacticOptions);
   if (!tactic) {
     throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
   }
@@ -504,6 +512,9 @@ export async function dispatchGoalTactic(
     goalUpdatedAt,
   };
 
+  // The run gets a runbook that holds (#733), and reads it again when its brief goes out, so what is
+  // read here only says whether to ask for one. Its text goes nowhere else: not even to the tactic.
+  const runbookState = getContactRunbookState(contact.id, tactic.goal);
   let rtxResult = null;
   let dispatchedTask = task;
   if (template) {
@@ -520,6 +531,9 @@ export async function dispatchGoalTactic(
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
       goalTacticDispatch,
+      ...(runbookState.freshness === "fresh"
+        ? { contactRunbook: { contactId: contact.id, goal: tactic.goal } }
+        : {}),
     });
     if (!rtxResult.success) {
       // The handoff failed, so no run will report back: undo now what the dispatch set (#623).
@@ -531,11 +545,24 @@ export async function dispatchGoalTactic(
     }
   }
 
+  const runbook = runbookState.freshness === "missing"
+    ? null
+    : (rtxResult?.success && rtxResult.contactRunbook) || describeContactRunbookUse(runbookState, false);
+
   return {
     success: true as const,
     taskId: task.id,
     task: dispatchedTask,
-    tactic,
+    // A fresh runbook is evidence enough for a contact whose persona and posts are thin.
+    tactic: {
+      ...tactic,
+      readiness: computeGoalTacticReadiness(
+        { ...sharedTacticContact, runbookFreshness: runbook?.freshness },
+        sharedPersona,
+        tactic.goal,
+      ),
+    },
+    runbook,
     threadName: CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
     workflowRunId: rtxResult?.workflowRunId ?? null,
     rtxDispatched: rtxResult?.success ?? false,

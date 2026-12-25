@@ -43,6 +43,8 @@ import {
   isContactWebResearchTemplateConfig,
   type ContactWebResearchBriefContext,
 } from "@/lib/workflows/contact-web-research";
+import type { ContactRunbookView } from "@/lib/db/queries/contact-runbooks";
+import { buildContactRunbookBriefSection } from "@/lib/runbook/hand-off-brief";
 import type { NetworkSnowballPreparedTarget } from "@/lib/workflows/network-snowball-target";
 import type { PublicEventSourceResult } from "@/lib/workflows/event-sources/service";
 import type { SnowballSourcePreparation } from "@/lib/workflows/snowball-sources/types";
@@ -236,6 +238,8 @@ export function buildAgentWorkflowBrief(input: {
   publicEventSource?: PublicEventSourceResult | null;
   /** Server-resolved source descriptor, access outcome, and bounded public evidence. */
   sourcePreparation?: SnowballSourcePreparation | null;
+  /** The contact's fresh runbook (#733), for this run's agent only: it can be private. */
+  contactRunbook?: ContactRunbookView | null;
 }): string {
   const category = CATEGORY_LABELS[input.template.templateType] ?? input.template.templateType;
   const instructions = input.systemPromptOverride?.trim() || input.template.systemPrompt?.trim();
@@ -312,6 +316,10 @@ export function buildAgentWorkflowBrief(input: {
         })}\n`
       : null;
 
+  const contactRunbookSection = input.contactRunbook
+    ? `${buildContactRunbookBriefSection(input.contactRunbook)}\n`
+    : null;
+
   const sections = [
     `You are executing the Signals agent workflow template "${input.template.name}".`,
     "",
@@ -363,6 +371,7 @@ export function buildAgentWorkflowBrief(input: {
     writingContract,
     composedWritingContract,
     contactWebResearchContract,
+    contactRunbookSection,
     "Do not call legacy in-process workflow runners. This thread is the execution lane.",
   ];
 

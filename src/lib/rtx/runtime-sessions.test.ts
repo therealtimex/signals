@@ -347,6 +347,33 @@ describe("launchTerminalCliAgent", () => {
 });
 
 describe("dispatchTerminalAgentViaSendMessage", () => {
+  it("runs beforeSend in the message's turn, and sends nothing when it fails", async () => {
+    const order: string[] = [];
+    const fetchImpl = vi.fn(async () => {
+      order.push("send");
+      return Response.json({ success: true, terminalDispatchAccepted: true, descriptor: { id: "cli-agent:1" } });
+    }) as unknown as typeof fetch;
+    const send = (beforeSend: () => Promise<void>) =>
+      dispatchTerminalAgentViaSendMessage(
+        { workspaceSlug: "signals", threadSlug: "before-send", message: "go", beforeSend },
+        { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" },
+        fetchImpl,
+      );
+
+    const results = await Promise.all([
+      send(async () => void order.push("first")),
+      send(async () => {
+        order.push("second");
+        throw new Error("The brief could not be written");
+      }),
+      send(async () => void order.push("third")),
+    ]);
+
+    expect(order).toEqual(["first", "send", "second", "third", "send"]);
+    expect(results.map((result) => result.success)).toEqual([true, false, true]);
+    expect(results[1]).toEqual({ success: false, error: "The brief could not be written", errorCode: "launch_failed" });
+  });
+
   it("dispatches through PromptInput without resolving workspace default agent", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url =

@@ -12,7 +12,7 @@ export const dispatchGoalTacticSchema = z.object({
   customPrompt: z
     .string()
     .optional()
-    .describe("Replaces the generated tactic's agent prompt as the run's system prompt."),
+    .describe("Replaces the generated tactic's agent prompt as the run's system prompt. A fresh contact runbook still reaches the run in its own section."),
 });
 
 /** `POST /api/contacts/{id}/dispatch-goal-tactic` as a tool, preflight included (#593). */

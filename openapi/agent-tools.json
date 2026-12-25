@@ -1762,7 +1762,7 @@
                           },
                           "customPrompt": {
                             "type": "string",
-                            "description": "Replaces the generated tactic's agent prompt as the run's system prompt."
+                            "description": "Replaces the generated tactic's agent prompt as the run's system prompt. A fresh contact runbook still reaches the run in its own section."
                           }
                         },
                         "required": [

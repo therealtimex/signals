@@ -68,6 +68,13 @@ import {
   GOAL_TACTIC_DISPATCH_CONFIG_KEY,
   type GoalTacticDispatchRecord,
 } from "@/lib/workflows/goal-tactic-dispatch-outcome";
+import {
+  CONTACT_RUNBOOK_CONFIG_KEY,
+  readContactRunbookForRun,
+  type ContactRunbookRef,
+  type ContactRunbookUse,
+} from "@/lib/runbook/hand-off";
+import type { ContactRunbookView } from "@/lib/db/queries/contact-runbooks";
 import { getWritingApprovalPolicy } from "@/lib/settings/writing-approval-policy";
 import { readWritingIntentComposition } from "@/lib/workflows/writing-composition";
 import { WRITING_INTENT_CONFIG_KEY } from "@/lib/writing/writing-intent";
@@ -154,6 +161,11 @@ export type RunTemplateViaRtxInput = {
   existingRunId?: string;
   /** Set by `dispatchGoalTactic` only: what a failed run must undo (#623). */
   goalTacticDispatch?: GoalTacticDispatchRecord;
+  /**
+   * Set by `dispatchGoalTactic` only, for the run's own contact and goal: give the agent their
+   * runbook (#733). It is read when the brief goes out, so one that no longer holds is left out.
+   */
+  contactRunbook?: ContactRunbookRef;
 };
 
 /** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
@@ -179,6 +191,8 @@ export type RunTemplateViaRtxResult =
       dispatchState?: "uncertain";
       /** Human-readable instruction for an `uncertain` dispatch: wait and poll, do not re-send. */
       dispatchMessage?: string;
+      /** With the `contactRunbook` input: what became of the runbook at the hand-off. */
+      contactRunbook?: ContactRunbookUse;
       eventReportCapability?: NonNullable<SnowballSourcePreparation["eventReportCapability"]>;
     }
   | {
@@ -347,6 +361,8 @@ export async function runTemplateViaRtx(
   // A goal-tactic dispatch's record of what a failed run must undo (#623) is server-owned too: only
   // the dispatch writes it, through its typed input, never through caller config.
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
+  // So is the id of the shared runbook in the run's brief (#733): written below, when the brief is.
+  delete mergedConfig[CONTACT_RUNBOOK_CONFIG_KEY];
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -1015,7 +1031,8 @@ export async function runTemplateViaRtx(
     }
 
     const dispatchConfig = runtimeConfig;
-    const brief = buildAgentWorkflowBrief({
+    const composeBrief = (contactRunbook: ContactRunbookView | null) => buildAgentWorkflowBrief({
+      contactRunbook,
       template,
       workflowRunId: run.id,
       config: dispatchConfig,
@@ -1037,16 +1054,42 @@ export async function runTemplateViaRtx(
         : null,
     });
 
-    const briefPath = workflowRunBriefRelativePath(run.id);
-    const briefWrite = await writeRtxWorkspaceBriefFile(
-      workspaceSlug,
-      briefPath,
-      brief,
-      env
-    );
-    if (!briefWrite.success) {
-      throw new Error(briefWrite.error);
-    }
+    const readRunbook = () =>
+      input.contactRunbook ? readContactRunbookForRun(input.contactRunbook) : null;
+    let runbookHandOff = readRunbook();
+    const writeBrief = async () => {
+      const written = await writeRtxWorkspaceBriefFile(
+        workspaceSlug,
+        workflowRunBriefRelativePath(run.id),
+        composeBrief(runbookHandOff?.runbook ?? null),
+        env,
+      );
+      if (!written.success) throw new Error(written.error);
+      return written;
+    };
+    const briefWrite = await writeBrief();
+    // #733: this message can wait for other runs in the shared thread, and the CRM can change
+    // meanwhile. The agent reads the file, so the file must hold the runbook only if it still holds
+    // when the message goes out. The loop ends with a check that nothing awaits after.
+    const settleRunbook = async () => {
+      for (;;) {
+        const writtenId = runbookHandOff?.runbook?.id;
+        runbookHandOff = readRunbook();
+        if (runbookHandOff?.runbook?.id === writtenId) break;
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each round looks for a runbook that changed during the write before it
+        await writeBrief();
+      }
+      // Null for a private runbook: a run's config is returned by the API.
+      const runbookId = runbookHandOff?.use.used ? runbookHandOff.use.id : null;
+      if (!runbookId) return;
+      runtimeConfig = { ...runtimeConfig, [CONTACT_RUNBOOK_CONFIG_KEY]: runbookId };
+      updateWorkflowRun(run.id, {
+        config: JSON.stringify({
+          ...parseObject(getWorkflowRun(run.id)?.config),
+          [CONTACT_RUNBOOK_CONFIG_KEY]: runbookId,
+        }),
+      });
+    };
 
     const routingMessage = buildWorkflowRunBriefRoutingMessage({
       templateName: template.name,
@@ -1077,6 +1120,7 @@ export async function runTemplateViaRtx(
         threadSlug,
         message: routingMessage,
         reason: `Run agent workflow template ${template.name} (${template.id})`,
+        ...(input.contactRunbook ? { beforeSend: settleRunbook } : {}),
       },
       env,
       fetchImpl
@@ -1151,6 +1195,7 @@ export async function runTemplateViaRtx(
         workflowRun: updatedRun ?? run,
         dispatchState: "uncertain",
         dispatchMessage: UNCERTAIN_DISPATCH_MESSAGE,
+        ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
         ...(sourcePreparation?.eventReportCapability
           ? { eventReportCapability: sourcePreparation.eventReportCapability }
           : {}),
@@ -1321,6 +1366,7 @@ export async function runTemplateViaRtx(
       threadPath: `/workspace/${resolvedWorkspace}/t/${resolvedThread}`,
       threadResolution,
       workflowRun: updatedRun ?? run,
+      ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
       ...(sourcePreparation?.eventReportCapability
         ? { eventReportCapability: sourcePreparation.eventReportCapability }
         : {}),

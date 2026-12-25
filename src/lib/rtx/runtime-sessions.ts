@@ -361,6 +361,11 @@ export type DispatchTerminalAgentInput = {
   reason?: string;
   /** Stable turn identity forwarded through the PromptInput delivery path. */
   channelTurnId?: string;
+  /**
+   * Runs when it is this message's turn in the thread, right before the send, which can be long after
+   * the call. If it throws, nothing is sent and the launch fails.
+   */
+  beforeSend?: () => Promise<void>;
 };
 
 export async function appendRtxThreadMessage(
@@ -440,6 +445,15 @@ export async function dispatchTerminalAgentViaSendMessage(
   const threadSlug = input.threadSlug.trim();
 
   return withTerminalThreadAdmission(workspaceSlug, threadSlug, async () => {
+    try {
+      await input.beforeSend?.();
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Could not prepare the message",
+        errorCode: "launch_failed",
+      };
+    }
     try {
       const response = await fetchImpl(
         `${apiBase}/cli/send-message/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(threadSlug)}`,
