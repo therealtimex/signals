@@ -263,6 +263,28 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
     expect(instructions).toMatch(/out of a shared writing launch.*`scope: "local_only"` in the upsert_launch call that creates it/);
   });
 
+  it("leaves the run's own rules in place: it only proposes, and private sources need the operator's approval", async () => {
+    const plain = createDispatchContact("Kim Plain");
+    await dispatch(plain.id);
+    const without = lastBrief();
+    const contact = createDispatchContact("Lee Probe");
+    research(contact.id, { private: true });
+    await dispatch(contact.id);
+    const { instructions } = split(lastBrief());
+
+    for (const rule of [
+      "STOP for the operator's explicit approval of the exact text",
+      "An approval does not make this run act: it only proposes",
+      "Mandate: assist_only.",
+      "When the user approves private sources or claims, record it by ID with approve_launch_evidence.",
+    ]) {
+      expect(without).toContain(rule);
+      expect(instructions).toContain(rule);
+    }
+    expect(instructions).toContain("this brief's own rules on approval, writing, browser use and write-back win");
+    expect(instructions).toContain('pass `scope: "local_only"` in the upsert_launch call that creates it');
+  });
+
   it("answers null, and changes nothing else, when there is no runbook for the goal", async () => {
     const contact = createDispatchContact("Lee Probe");
     research(contact.id, { goal: "partnership" });
