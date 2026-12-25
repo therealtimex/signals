@@ -110,6 +110,9 @@ function allStates(): Map<string, { email: string | null; state: string }> {
 
 type Row = { label: string; email: string; ids: string[]; brought: Incoming[]; expected: number; touched: (number | undefined)[] };
 
+/** Each of these tests brings in hundreds of names: 48s of 60s were gone in a run on GitHub that passed. */
+const TIME_LIMIT = 300_000;
+
 /**
  * Two names with the same words are one person only when the family name moved from one end to the other (#766).
  * Every pair of forms has an address of its own, so that one import brings them all.
@@ -176,7 +179,7 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
           touched: isSame ? [0] : [],
         })),
       );
-    }, 60_000);
+    }, TIME_LIMIT);
 
     it.each(["first", "last"])("next to two contacts, with the right one added %s: only that one changes", async (place) => {
       await check(
@@ -194,7 +197,7 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
           };
         }),
       );
-    }, 60_000);
+    }, TIME_LIMIT);
 
     it.each([false, true])("both come at once, turned round: %s", async (isTurned) => {
       await check(
@@ -211,7 +214,7 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
           };
         }),
       );
-    }, 60_000);
+    }, TIME_LIMIT);
 
     it("Seo Yeon Choi, Văn and Vân, and usual family names in front", async () => {
       reset();
@@ -228,7 +231,7 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
         }),
         15,
       );
-    }, 60_000);
+    }, TIME_LIMIT);
 
     it("two words count in both orders, as they always did", async () => {
       reset();
@@ -240,6 +243,6 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
           return { label: `${stored.label} <- ${brought.label}`, email, ids: [store(stored, email)], brought: [incoming(brought, email)], expected: 1, touched: [0] };
         }),
       );
-    }, 60_000);
+    }, TIME_LIMIT);
   });
 }

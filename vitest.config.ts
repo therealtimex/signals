@@ -56,7 +56,9 @@ export default defineConfig({
           globalSetup: [TEMPLATE_DB_GLOBAL_SETUP, "./src/test/unit-db-global-setup.ts"],
           // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
           // several times that under coverage, which trips Vitest's 5s default on slower runners.
-          testTimeout: 20_000,
+          // GitHub's machines differ by up to two times from run to run, and one test was stopped at 20s
+          // that takes 10s here. The limit is only there to end a test that hangs.
+          testTimeout: 120_000,
           // Allow slower fixture setup on CI. Vitest defaults to three workers on four CPUs.
           ...(process.env.CI === "true" ? { hookTimeout: 60_000 } : {}),
           include: ["src/**/*.test.ts"],

@@ -141,7 +141,7 @@ describe.each([0, 1, 2])("three contacts with one address, number %i has the mos
     const before = state(families);
     expect(await runScheduledDedupeMerge({ limit: 100 })).toBeNull();
     expect(state(families)).toEqual(before);
-  }, 60_000);
+  });
 
   it.each(KINDS)("%s and any other, and the third one comes after the first night", async (first) => {
     const families: Family[] = [];
@@ -159,7 +159,7 @@ describe.each([0, 1, 2])("three contacts with one address, number %i has the mos
     }
     while (await runScheduledDedupeMerge({ limit: 100 })) expect(wronglyMerged(families)).toEqual([]);
     expect(wronglyMerged(families)).toEqual([]);
-  }, 60_000);
+  });
 });
 
 type Person = [name: string, firstName?: string, lastName?: string];

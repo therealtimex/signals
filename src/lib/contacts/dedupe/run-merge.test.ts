@@ -133,7 +133,7 @@ describe("a contact that was merged, archived or deleted since the search", () =
     for (let at = 0; at < rows.length; at += 1000) db.insert(contacts).values(rows.slice(at, at + 1000)).run();
     archiveContact("many-32999", "test");
     expect(await runDedupeMerge({ groups: [{ primaryContactId: "many-0", secondaryContactIds: rows.slice(1).map(({ id }) => id) }] })).toMatchObject({ merged: 0, groups: [changed] });
-  }, 60_000);
+  });
 });
 
 describe("a contact that can be somebody else since the search", () => {
