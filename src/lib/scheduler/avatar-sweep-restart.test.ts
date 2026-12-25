@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { db } from "@/lib/db/client";
 import { contacts, scheduledJobs } from "@/lib/db/schema";
 import { AVATAR_CACHE_SWEEP_JOB_TYPE, ensureAvatarCacheSweepJob } from "@/lib/db/avatar-cache-sweep";
@@ -16,7 +19,8 @@ const DAYS_2 = 48 * HOUR;
 
 let now = START;
 let seeded = 0;
-const asked: { service: string; url: string; at: number }[] = [];
+let asker: "sweep" | "request" = "sweep";
+const asked: { service: string; url: string; at: number; by: "sweep" | "request" }[] = [];
 
 const SERVICES: Record<string, string> = {
   "pbs.twimg.com": "X pictures",
@@ -62,12 +66,16 @@ async function runDueSweeps(): Promise<void> {
   await vi.waitFor(() => expect(sweeps("running")).toEqual([]));
 }
 
-/** Two days in which Signals starts again at each of `restarts`; every sweep runs at its own second. */
-async function twoDays(restarts: number[]): Promise<void> {
+/**
+ * Two days in which Signals starts again at each of `restarts`, and an agent asks for the pictures
+ * of new contacts at each of `requests`. Every sweep runs at its own second.
+ */
+async function twoDays(restarts: number[], requests: number[] = []): Promise<void> {
   const end = START + DAYS_2;
   const starts = [...restarts];
+  const asks = [...requests];
   for (;;) {
-    const next = Math.min(starts[0] ?? Infinity, ...waitingSweeps().map((job) => job.runAt));
+    const next = Math.min(starts[0] ?? Infinity, asks[0] ?? Infinity, ...waitingSweeps().map((job) => job.runAt));
     if (next > end) return;
     now = Math.max(now, next);
     if (starts[0] === now) {
@@ -75,14 +83,33 @@ async function twoDays(restarts: number[]): Promise<void> {
       initScheduler();
       stopScheduler();
     }
+    if (asks[0] === now) {
+      asks.shift();
+      await askForPictures(`asked${now}`);
+    }
     await runDueSweeps();
     expect(waitingSweeps().length).toBeLessThanOrEqual(1);
   }
 }
 
-function perService(): Record<string, number> {
+/** Two new contacts for whom an agent passes "auto": one with a stored picture address, one without. */
+async function askForPictures(name: string): Promise<void> {
+  asker = "request";
+  for (const [suffix, avatarUrl] of [["a", `https://pbs.twimg.com/${name}.png`], ["b", undefined]] as const) {
+    const id = `${name}${suffix}`.slice(-15);
+    const contact = createContact({ name: id });
+    createIdentity({ contactId: contact.id, platform: "x", platformUserId: id, platformHandle: id, isActive: 1, avatarUrl });
+    expect(await invokeAgentTool("upsert_contact_identity", {
+      contactId: contact.id, platform: "x", platformUserId: id, avatarUrl: "auto",
+    })).toMatchObject({ avatarOutcome: "queued" });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  asker = "sweep";
+}
+
+function perService(from?: "sweep" | "request"): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const { service } of asked) counts[service] = (counts[service] ?? 0) + 1;
+  for (const { service, by } of asked) if (!from || by === from) counts[service] = (counts[service] ?? 0) + 1;
   return counts;
 }
 
@@ -95,11 +122,12 @@ describe("picture requests in two days when Signals starts again and again", () 
     now = START;
     seeded = 0;
     asked.length = 0;
+    asker = "sweep";
     vi.spyOn(Date, "now").mockImplementation(() => now * 1_000);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.stubGlobal("fetch", async (url: string | URL) => {
       const { hostname } = new URL(url);
-      asked.push({ service: SERVICES[hostname] ?? hostname, url: String(url), at: now });
+      asked.push({ service: SERVICES[hostname] ?? hostname, url: String(url), at: now, by: asker });
       return new Response(null, { status: 503 });
     });
   });
@@ -108,6 +136,7 @@ describe("picture requests in two days when Signals starts again and again", () 
     stopScheduler();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    rmSync(unavatarCooldownPath(), { force: true });
   });
 
   describe.each(["X pictures", "LinkedIn pictures", "unavatar.io"])("%s refuse everybody", (service) => {
@@ -126,6 +155,25 @@ describe("picture requests in two days when Signals starts again and again", () 
       },
     );
   });
+
+  it.each([0, EVERY_50_MINUTES.length])(
+    "keeps the pause when agents ask for pictures during it, with %i restarts", async (restarts) => {
+      for (let group = 0; group < 4; group++) {
+        for (const person of ["a", "b", "c"]) contactFor("X pictures", `${person}${group}`, START - group * HOUR);
+      }
+      ensureAvatarCacheSweepJob();
+      // Every 100 minutes, so 28 times.
+      const requests = Array.from({ length: 28 }, (_, i) => START + 1_200 + i * 100 * 60);
+      await twoDays(EVERY_50_MINUTES.slice(0, restarts), requests);
+
+      // The sweeps ask three contacts and pause, as if nobody had asked for a picture.
+      const bySweeps = Object.values(perService("sweep")).reduce((sum, count) => sum + count, 0);
+      expect(bySweeps).toBe(24);
+      // Of the lookups right after an answer, only the first after six hours reaches the service that
+      // refuses. Here that is every fourth.
+      expect(perService("request")).toEqual({ "unavatar.io": 7 });
+    },
+  );
 
   it("asks each service as often with restarts as without, for new contacts of every kind", async () => {
     const counts: Record<string, number>[] = [];

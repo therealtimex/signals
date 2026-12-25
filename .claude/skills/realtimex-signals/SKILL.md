@@ -221,28 +221,28 @@ Signals resolves avatars in this order:
 - **Never** set `avatarUrl` to `file://`, absolute filesystem paths, or bare filenames — they will not render in Signals.
 - **Never** treat `GenerateImage` output as linked until you upload it through Signals media.
 - After upload, `get_contact` returns `resolvedAvatarUrl` like `/api/media/<assetId>` (served by the Local App).
-- **Set an avatar on every contact you create.** Nothing backfills one automatically — `enrich_contact_avatars`
-  only runs as a step of the "Contact profile pipeline" template, so a contact written without an avatar
-  renders as bare initials until that pipeline happens to reach it.
+- **Set an avatar on every contact you create.** Prefer the photo address you saw on the profile
+  (`media.licdn.com`, `pbs.twimg.com`). Without one, pass `avatarUrl: "auto"`. Don't build an address
+  of a picture service yourself.
 
-### Resolver fallback when you have no scraped photo
+### Let Signals look for a picture
 
-**Prefer a scraped platform-CDN URL** (`media.licdn.com`, `pbs.twimg.com`). Those have no request
-quota. `unavatar.io` is capped near **50 requests/day for the whole install**, so an avatar sourced
-there will not render until the enrichment pipeline has cached it locally — use it only when the
-scrape genuinely fails, and still never leave the field blank.
+Pass `avatarUrl: "auto"` to `create_contact` or `upsert_contact_identity`. The tool answers once the
+contact is saved and never waits for a download. The answer then has the field `avatarOutcome`:
 
-Pick the namespace by the profile URL you actually visited — they are **not** interchangeable, each
-404s for the other's slugs:
-
-| Profile | Resolver |
+| `avatarOutcome` | Meaning |
 |---|---|
-| `linkedin.com/in/{slug}` (person) | `https://unavatar.io/linkedin/user:{slug}` |
-| `linkedin.com/company/{slug}` (organization) | `https://unavatar.io/linkedin/company:{slug}` |
-| `x.com/{handle}` | `https://unavatar.io/x/{handle}` |
+| `cached` | A picture is stored already. Nothing is looked up. |
+| `queued` | Signals looks for one after the answer, or leaves the contact to the avatar sweep or the contact profile pipeline. |
+| `not_found` | This request starts no lookup, and nothing is sent for it. |
 
-Verify HTTP 200 with an `image/*` content-type before saving. HTTP 429 means unavatar is throttling —
-back off and retry rather than dropping the avatar.
+- **Who is looked up:** contacts with an active X account with a user name or an active LinkedIn account whose profile name has only the letters a to z, digits and hyphens; and contacts with any active account and an email address or a stored picture address. A contact with only an email address, an archived contact, the user's own contact and a platform account get `not_found`.
+- **Who is asked, and what is sent:** `unavatar.io` gets the X handle or the LinkedIn profile name, and Gravatar gets the MD5 hash of the primary email address. If an account has an address of one of these two stored as its picture, that address is asked for as it is. There is one attempt of at most 10 seconds, which ends at the first refusal. What is changed during it stays requested for the avatar sweep or the pipeline. A request that comes in meanwhile gets an attempt of its own, but after a refusal, a timeout or a network failure only once the wait is over.
+- **A stored picture address at another host,** for example of LinkedIn, X, Facebook, Instagram or Threads: only the avatar sweep or the pipeline loads it. The request then asks nobody itself.
+- **After a refusal,** a timeout or a network failure the contact waits six hours. For the same time after a refusal of `unavatar.io`, no `"auto"` request asks it for anybody. It also gets one such request at a time: a contact that comes up during another one isn't looked up then and waits six hours too.
+- **No scheduler in the installed app:** the avatar sweep doesn't run there. For contacts that are left over, the "Contact profile pipeline" template looks again when it runs, once their wait is over.
+
+Read `get_contact.resolvedAvatarUrl` later: `/api/media/<id>` is a stored picture.
 
 ### Set avatar from a local/generated image
 

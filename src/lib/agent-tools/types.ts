@@ -14,6 +14,8 @@ export type AgentToolContext = {
   signalsBaseUrl?: string;
   /** Aborted when the caller is gone, so that a long search can end. */
   signal?: AbortSignal;
+  /** Runs work once the answer has been sent. */
+  afterResponse?: (work: () => Promise<void>) => void;
 };
 
 export type AgentToolDefinition<T extends z.ZodTypeAny = z.ZodTypeAny> = {

@@ -1,4 +1,4 @@
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { assertPlatformAccountUnclaimed, PlatformAccountConflictError } from "@/lib/db/identity-claims";
@@ -79,14 +79,27 @@ export function createIdentity(
   return getIdentityById(id)!;
 }
 
+/** Still the same account, with the same picture and the same data that the notes are kept in. */
+function isUnchanged(identity: ContactIdentity): SQL {
+  return and(
+    ...(["platform", "platformUserId", "platformHandle", "avatarUrl", "platformData"] as const).map(
+      (column) => sql`${contactIdentities[column]} IS ${identity[column]}`,
+    ),
+  )!;
+}
+
 /**
  * `fromPlatform` names the profile columns of `data` that the platform sent. Those, and the values
  * in `data.platformData`, never replace one that was typed or cleared here (#754).
+ *
+ * With `ifUnchanged`, an account as it was read before, nothing is written once somebody else has
+ * changed it since. The answer is then undefined.
  */
 export function updateIdentity(
   id: string,
   data: Partial<Omit<NewContactIdentity, "id">>,
   fromPlatform?: readonly ProfileValueColumn[],
+  ifUnchanged?: ContactIdentity,
 ): ContactIdentity | undefined {
   const existing = getIdentityById(id);
   if (!existing) return undefined;
@@ -100,7 +113,7 @@ export function updateIdentity(
       ? liftStats(data.platformData, data.lastSyncedAt ?? existing.lastSyncedAt ?? undefined)
       : {};
 
-  db.update(contactIdentities)
+  const written = db.update(contactIdentities)
     .set({
       ...resolveProfileValues(existing, data, fromPlatform),
       ...(data.platformHandle === undefined
@@ -109,8 +122,9 @@ export function updateIdentity(
       ...lifted,
       updatedAt: Math.floor(Date.now() / 1000),
     })
-    .where(eq(contactIdentities.id, id))
+    .where(and(eq(contactIdentities.id, id), ifUnchanged && isUnchanged(ifUnchanged)))
     .run();
+  if (written.changes === 0) return undefined;
 
   return getIdentityById(id);
 }

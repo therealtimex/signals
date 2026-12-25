@@ -64,7 +64,8 @@ function listUnmeteredCandidates(limit: number, now: number): string[] {
         WHERE json_extract(c.metadata, '$.archived') IS NOT 1
           AND c.is_self = 0
           AND json_extract(c.metadata, '$.platformActor') IS NOT 1
-          AND json_extract(c.metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL
+          AND (json_extract(c.metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL
+               OR json_extract(c.metadata, '$.avatarEnrich.autoRequested') IS NOT NULL)
           AND (json_extract(c.metadata, '$.avatarEnrich.exhaustedAt') IS NULL
                OR json_extract(c.metadata, '$.avatarEnrich.exhaustedAt') < ?)
           AND (json_extract(c.metadata, '$.avatarEnrich.throttledAt') IS NULL
@@ -74,6 +75,8 @@ function listUnmeteredCandidates(limit: number, now: number): string[] {
                              AND m.role = 'avatar')
           AND (i.avatar_url LIKE '%licdn.com%'
                OR i.avatar_url LIKE '%pbs.twimg.com%'
+               OR i.avatar_url LIKE '%fbcdn.net%'
+               OR i.avatar_url LIKE '%cdninstagram.com%'
                OR i.platform_data LIKE '%profile_image_url%'
                OR i.platform_data LIKE '%photoUrl%'
                OR i.platform_data LIKE '%"picture"%')
