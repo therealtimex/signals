@@ -10,6 +10,7 @@ import {
   updateContactEmployment,
   type CreateContactEmploymentInput,
 } from "@/lib/db/queries/contact-employments";
+import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
@@ -216,8 +217,9 @@ function syncLegacySingleEmployment(
   title: string | null | undefined,
   source: string,
 ): void {
-  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
-  const currentAtOrg = current.find((employment) => employment.orgId === orgId);
+  const current = readEmploymentsAsStored([contactId]).filter((employment) => employment.isCurrent);
+  // The others end below, so this is the job that `get_contact` shows afterwards.
+  const currentAtOrg = pickCurrentEmployment(current.filter((employment) => employment.orgId === orgId));
 
   db.transaction(() => {
     const now = Math.floor(Date.now() / 1000);

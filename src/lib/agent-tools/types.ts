@@ -30,6 +30,7 @@ export type AgentToolErrorCode =
   | "VALIDATION_ERROR"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "MISSING_DEPENDENCY"
   | "AUDIT_STALE"
   | "AUDIT_BLOCKED"
   | "APPROVAL_REQUIRED"

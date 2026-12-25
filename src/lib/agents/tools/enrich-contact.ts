@@ -5,9 +5,11 @@ import {
 } from "@/lib/db/queries/contacts";
 import { db } from "@/lib/db/client";
 import { resolveProfileValues } from "@/lib/db/identity-profile-values";
+import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
 import { getIdentityById } from "@/lib/db/queries/identities";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import {
   createContactChannel,
@@ -17,16 +19,31 @@ import {
 } from "@/lib/db/queries/contact-channels";
 import {
   createContactEmployment,
+  getContactEmploymentById,
   listContactEmployments,
+  resolveCurrentEmployment,
   updateContactEmployment,
 } from "@/lib/db/queries/contact-employments";
-import { ensureOrgByName } from "@/lib/db/queries/orgs";
+import { ensureOrgByName, findOrgByName } from "@/lib/db/queries/orgs";
 import {
   createWorkflowStep,
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
-import type { EnrichContactResult } from "@/lib/agents/types";
+import {
+  aliasOutcome,
+  channelOutcome,
+  createOrgLog,
+  employmentOutcome,
+  isBlank,
+  metadataOutcome,
+  observedEmailOutcome,
+  tagsOutcome,
+  textOutcome,
+  type FieldOnJob,
+} from "@/lib/agents/tools/enrich-outcomes";
+import type { EnrichContactResult, EnrichFieldResult } from "@/lib/agents/types";
 import { CONTACT_ALIASES_MAX, mergeContactAliases } from "@/lib/contact-aliases";
+import type { ContactEmployment, Org } from "@/lib/db/types";
 
 export const TITLE_NOT_STORED_WARNING =
   "title not stored: contact has no current employment; pass company with title";
@@ -64,6 +81,13 @@ type EnrichmentData = {
   metadata?: Record<string, unknown>;
   observedEmails?: ObservedEmail[];
   employmentObservations?: EmploymentObservation[];
+};
+
+export type EnrichOptions = {
+  /** False: a job at an organization that isn't there yet is left out instead of creating it. */
+  createEmployerOrgs?: boolean;
+  /** Refuse a title that would go to another job than the company sent with it. */
+  strict?: boolean;
 };
 
 function parseMetadata(value: string | null): Record<string, unknown> {
@@ -125,12 +149,16 @@ function appendResearchEvidence(
   };
 }
 
-function recordObservedEmail(contactId: string, observation: ObservedEmail): boolean {
-  const normalized = normalizeChannelValue("email", observation.address);
-  const existing = listContactChannels(contactId).find(
+function findEmailChannel(contactId: string, address: string) {
+  const normalized = normalizeChannelValue("email", address);
+  return listContactChannels(contactId).find(
     (channel) =>
       channel.channelType === "email" && channel.valueNormalized === normalized,
   );
+}
+
+function recordObservedEmail(contactId: string, observation: ObservedEmail): boolean {
+  const existing = findEmailChannel(contactId, observation.address);
   const evidence = appendResearchEvidence(parseMetadata(existing?.metadata ?? null), {
     ...observation,
     kind: "profile_email",
@@ -163,8 +191,8 @@ function normalizedTitle(value: string | null | undefined): string {
 function recordEmploymentObservation(
   contactId: string,
   observation: EmploymentObservation,
-): boolean {
-  const org = ensureOrgByName(observation.orgName, "agent:contact_web_research");
+  org: Org,
+): { isChanged: boolean; before?: ContactEmployment; id: string } {
   const sameRole = listContactEmployments(contactId).filter(
     (employment) =>
       employment.orgId === org.id &&
@@ -181,7 +209,7 @@ function recordEmploymentObservation(
   });
 
   if (!existing) {
-    createContactEmployment({
+    const created = createContactEmployment({
       contactId,
       orgId: org.id,
       title: observation.title ?? null,
@@ -191,7 +219,7 @@ function recordEmploymentObservation(
       source: "agent:contact_web_research",
       metadata: evidence.metadata,
     });
-    return true;
+    return { isChanged: true, id: created.id };
   }
 
   const updates: Parameters<typeof updateContactEmployment>[1] = {};
@@ -205,20 +233,34 @@ function recordEmploymentObservation(
     updates.isCurrent = observation.isCurrent;
   }
   if (evidence.changed) updates.metadata = evidence.metadata;
-  if (Object.keys(updates).length === 0) return false;
-
-  updateContactEmployment(existing.id, updates);
-  return true;
+  const isChanged = Object.keys(updates).length > 0;
+  if (isChanged) updateContactEmployment(existing.id, updates);
+  return { isChanged, before: existing, id: existing.id };
 }
 
 /**
  * Enrich a contact with extracted data using "fill gaps, don't overwrite" strategy.
  * Updates the contact record and recalculates enrichment score.
+ *
+ * One transaction, so a failure in the middle stores nothing (#749). Immediate, because it reads
+ * before it writes. A caller that is already inside a transaction gets the writes in its own.
  */
 export function enrichContactSync(
   contactId: string,
   data: EnrichmentData,
-  workflowRunId?: string
+  workflowRunId?: string,
+  options: EnrichOptions = {},
+): EnrichContactResult {
+  return db.transaction(() => writeEnrichment(contactId, data, workflowRunId, options), {
+    behavior: "immediate",
+  });
+}
+
+function writeEnrichment(
+  contactId: string,
+  data: EnrichmentData,
+  workflowRunId: string | undefined,
+  options: EnrichOptions,
 ): EnrichContactResult {
   const startTime = Date.now();
 
@@ -256,22 +298,47 @@ export function enrichContactSync(
   const fieldsUpdated: string[] = [];
   const warnings: string[] = [];
   const updates: Record<string, unknown> = {};
+  // What happened to each field. The outcome comes from the rows before and after the write; only
+  // the reason for a skip is noted where the field is skipped, below.
+  const fields: FieldOnJob[] = [];
+  const missing = new Map<string, EnrichFieldResult["missing"]>();
+  const orgLog = createOrgLog(contact);
+  const mayCreateOrgs = options.createEmployerOrgs !== false;
 
   // Fill gaps — only set if the contact field is currently empty
-  if (!contact.company && data.company?.trim()) { updates.company = data.company; fieldsUpdated.push("company"); }
-  if (!contact.title && data.title?.trim()) {
+  const isCompanySent = !isBlank(data.company);
+  const companyOrg = data.company !== undefined && isCompanySent ? findOrgByName(data.company) : undefined;
+  if (!contact.company && isCompanySent) {
+    if (companyOrg || mayCreateOrgs) {
+      updates.company = data.company;
+      fieldsUpdated.push("company");
+    } else {
+      missing.set("company", "organization");
+      warnings.push(orgNotCreatedWarning("company", data.company!));
+    }
+  }
+  if (!contact.title && !isBlank(data.title)) {
     // get_contact reads title from the current employment, and an employment needs an org
     // (#573). A title lands there only alongside a company or on an existing current employment;
     // otherwise updateContact would drop it or write it onto a past row.
-    if (updates.company !== undefined || contact.currentEmployment) {
+    const isForAnotherJob =
+      updates.company === undefined && data.company !== undefined && isCompanySent &&
+      contact.currentEmployment !== null && !isAtCompany(contact.currentEmployment, data.company, companyOrg);
+    if (options.strict && isForAnotherJob) {
+      missing.set("title", "company");
+    } else if (updates.company !== undefined || contact.currentEmployment) {
       updates.title = data.title;
       fieldsUpdated.push("title");
+    } else if (missing.has("company")) {
+      missing.set("title", "organization");
+      warnings.push("title not stored: the company sent with it wasn't stored");
     } else {
+      missing.set("title", "company");
       warnings.push(TITLE_NOT_STORED_WARNING);
     }
   }
-  if (!contact.primaryEmail && data.email) { updates.email = data.email; fieldsUpdated.push("email"); }
-  if (!contact.primaryPhone && data.phone) { updates.phone = data.phone; fieldsUpdated.push("phone"); }
+  if (!contact.primaryEmail && !isBlank(data.email)) { updates.email = data.email; fieldsUpdated.push("email"); }
+  if (!contact.primaryPhone && !isBlank(data.phone)) { updates.phone = data.phone; fieldsUpdated.push("phone"); }
 
   // Profile fields live on the primary identity; without one there is nowhere to write them.
   const primaryIdentity =
@@ -285,12 +352,13 @@ export function enrichContactSync(
     ["bio", "bio", contact.profile.bio, data.bio],
   ] as const;
   for (const [field, column, current, incoming] of profileFields) {
-    if (current || !incoming) continue;
+    if (current || !incoming || profileValueOrNull(incoming) === null) continue;
     if (primaryIdentity) {
       identityPatch[column] = incoming;
       fieldsUpdated.push(field);
     } else {
       profileNotStored.push(field);
+      missing.set(field, "platform_identity");
     }
   }
   if (profileNotStored.length > 0) {
@@ -321,7 +389,7 @@ export function enrichContactSync(
   }
 
   // Merge metadata additively
-  if (data.metadata) {
+  if (data.metadata && Object.keys(data.metadata).length > 0) {
     const existingMeta: Record<string, unknown> = JSON.parse(contact.metadata ?? "{}");
     updates.metadata = JSON.stringify({
       ...existingMeta,
@@ -355,17 +423,65 @@ export function enrichContactSync(
     newScore = updated?.enrichmentScore ?? previousScore;
   }
 
+  const after = getContactById(contactId)!;
+  const jobId = resolveCurrentEmployment(contactId)?.id;
+  if (data.company !== undefined) {
+    const sent = data.company;
+    const jobsAtOrg = after.employments.filter((job) => job.isCurrent && isAtCompany(job, sent, companyOrg));
+    const jobAtOrg = jobsAtOrg.find((job) => job.id === jobId) ?? jobsAtOrg[0];
+    fields.push({
+      ...textOutcome("company", data.company, contact.company, after.company, {
+        missing: missing.get("company"),
+        present: jobAtOrg?.orgName,
+      }),
+      jobId: contact.company && jobAtOrg ? jobAtOrg.id : jobId,
+    });
+    if (updates.company !== undefined) orgLog.add(data.company, companyOrg, after.currentEmployment?.orgId);
+    else if (missing.has("company")) orgLog.add(data.company, undefined, undefined);
+  }
+  if (data.title !== undefined) {
+    fields.push({
+      ...textOutcome("title", data.title, contact.title, after.title, { missing: missing.get("title") }),
+      jobId: missing.has("title") ? undefined : jobId,
+    });
+  }
+  if (data.email !== undefined) fields.push(channelOutcome("email", data.email, contact, after));
+  if (data.phone !== undefined) fields.push(channelOutcome("phone", data.phone, contact, after));
+  for (const [field, , current, incoming] of profileFields) {
+    if (incoming === undefined) continue;
+    fields.push(textOutcome(field, incoming, current, after.profile[field], { missing: missing.get(field) }));
+  }
+  if (data.tags) fields.push(tagsOutcome(data.tags, readEveryTag(contact.tags), readEveryTag(after.tags)));
+  if (data.aliases) fields.push(aliasOutcome(data.aliases, contact, after));
+  if (data.metadata) fields.push(metadataOutcome(data.metadata, after.metadata));
+
   let emailsObserved = 0;
   let experiencesUpserted = 0;
   let emailEvidenceUpdated = false;
   let experienceUpdated = false;
-  for (const observation of data.observedEmails ?? []) {
+  for (const [index, observation] of (data.observedEmails ?? []).entries()) {
+    const before = findEmailChannel(contactId, observation.address);
     emailsObserved += 1;
     if (recordObservedEmail(contactId, observation)) emailEvidenceUpdated = true;
+    fields.push(observedEmailOutcome(index, before, findEmailChannel(contactId, observation.address)));
   }
-  for (const observation of data.employmentObservations ?? []) {
+  for (const [index, observation] of (data.employmentObservations ?? []).entries()) {
+    const known = findOrgByName(observation.orgName);
+    if (!known && !mayCreateOrgs) {
+      orgLog.add(observation.orgName, undefined, undefined);
+      warnings.push(orgNotCreatedWarning(`employmentObservations[${index}]`, observation.orgName));
+      fields.push({
+        field: "employmentObservations", index, outcome: "missing_dependency", missing: "organization",
+      });
+      continue;
+    }
+    const org = known ?? ensureOrgByName(observation.orgName, "agent:contact_web_research");
+    const { isChanged, before, id } = recordEmploymentObservation(contactId, observation, org);
     experiencesUpserted += 1;
-    if (recordEmploymentObservation(contactId, observation)) experienceUpdated = true;
+    if (isChanged) experienceUpdated = true;
+    const job = getContactEmploymentById(id);
+    orgLog.add(observation.orgName, known, job?.orgId);
+    fields.push({ ...employmentOutcome(index, observation, before, job), jobId: id });
   }
   if (emailEvidenceUpdated) fieldsUpdated.push("emailEvidence");
   if (experienceUpdated) fieldsUpdated.push("experience");
@@ -395,6 +511,9 @@ export function enrichContactSync(
     });
   }
 
+  // Last, because an observation can change a job that a field above was stored on.
+  const { results, organizations } = orgLog.finish(fields, getContactById(contactId)!);
+
   return {
     contactId,
     contactName: contact.name,
@@ -404,15 +523,18 @@ export function enrichContactSync(
     newScore,
     emailsObserved,
     experiencesUpserted,
+    fields: results,
+    ...(organizations.length > 0 ? { organizations } : {}),
   };
 }
 
-export async function enrichContact(
-  contactId: string,
-  data: EnrichmentData,
-  workflowRunId?: string,
-): Promise<EnrichContactResult> {
-  return enrichContactSync(contactId, data, workflowRunId);
+/** Two organizations can have one name, for example when an email scan adds the second; the caller sends only the name. */
+function isAtCompany(job: { orgId: string; orgName: string }, company: string, companyOrg: Org | undefined): boolean {
+  return job.orgId === companyOrg?.id || orgDedupeKey(job.orgName) === orgDedupeKey(company);
+}
+
+function orgNotCreatedWarning(field: string, name: string): string {
+  return `${field} not stored: no organization is called ${JSON.stringify(name)}, and createEmployerOrgs is false`;
 }
 
 /**
@@ -432,6 +554,17 @@ export function parseStoredContactTags(raw: string | null | undefined): string[]
     // Not JSON: a legacy plain or comma-separated string.
   }
   return splitLegacyTags(raw);
+}
+
+/** Every stored tag, with the blank ones that `parseStoredContactTags` leaves out. */
+function readEveryTag(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    if (Array.isArray(parsed)) return parsed.filter((tag): tag is string => typeof tag === "string");
+  } catch {
+    // Not JSON: a legacy plain or comma-separated string.
+  }
+  return parseStoredContactTags(raw);
 }
 
 function splitLegacyTags(raw: string): string[] {

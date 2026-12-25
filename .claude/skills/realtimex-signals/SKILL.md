@@ -320,7 +320,7 @@ bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
 
 1. Use RTX browser / web tools to gather profile data
 2. `create_contact` or `query_contacts` to find existing record
-3. `enrich_contact` with discovered fields (fill-gaps only)
+3. `enrich_contact` with discovered fields (fill-gaps only); read `fields[]` for what was stored. For many contacts, try each call with `dryRun: true` first, or send `strict: true`. An older Signals ignores `dryRun`, `strict` and `createEmployerOrgs`: it writes what it can and creates organizations. So check first that the tool has the parameter `dryRun` (`reference.md`)
 4. `create_task` for follow-up if appropriate
 
 ### Wind Tunnel (variant simulation)

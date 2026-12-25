@@ -1,4 +1,4 @@
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import {
   contactChannels,
   contactEmployments,
@@ -55,6 +55,12 @@ import {
 import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 export { resetWritingStore } from "@/lib/writing/voice-profile-store";
+
+/** Every row of every table, to show that a call stored nothing. */
+export function databaseRows(): Record<string, unknown[]> {
+  const tables = sqlite.prepare("select name from sqlite_master where type = 'table' order by name").pluck().all() as string[];
+  return Object.fromEntries(tables.map((table) => [table, sqlite.prepare(`select * from "${table}"`).all()]));
+}
 
 /** Clear core tables used by unit tests (child rows first). */
 export function resetCoreTables(): void {

@@ -4,6 +4,7 @@ import { contactChannels, mediaAttachments } from "@/lib/db/schema";
 import type { Contact, ContactChannel, ContactEmployment, ContactIdentity } from "@/lib/db/types";
 import type { CreatedSource } from "@/lib/db/creation-sources";
 import { parseContactAliases } from "@/lib/contact-aliases";
+import { pickCurrentEmployment } from "@/lib/db/queries/current-employment";
 import {
   hasVerifiedGravatar,
   resolveContactAvatar,
@@ -80,20 +81,6 @@ function pickPrimaryChannel(
   return typed.sort((a, b) => b.createdAt - a.createdAt)[0];
 }
 
-function resolveCurrentFromEmployments(
-  employments: ContactEmploymentDTO[],
-): ContactEmploymentDTO | undefined {
-  const current = employments.filter((employment) => employment.isCurrent);
-  if (current.length === 0) return undefined;
-
-  return [...current].sort((a, b) => {
-    const aStart = a.startedAt ?? -1;
-    const bStart = b.startedAt ?? -1;
-    if (bStart !== aStart) return bStart - aStart;
-    return b.createdAt - a.createdAt;
-  })[0];
-}
-
 function resolvePrimaryIdentityPlatformUrl(identities: ContactIdentity[]): string | null {
   const primary =
     identities.find((identity) => identity.isPrimary) ??
@@ -116,7 +103,7 @@ export function assembleContactDto(
   const primaryPhoneChannel = pickPrimaryChannel(channels, "phone");
   const primaryEmail = primaryEmailChannel?.value ?? null;
   const primaryPhone = primaryPhoneChannel?.value ?? null;
-  const currentEmploymentRow = resolveCurrentFromEmployments(employments);
+  const currentEmploymentRow = pickCurrentEmployment(employments);
   const currentEmployment = currentEmploymentRow
     ? {
         orgId: currentEmploymentRow.orgId,

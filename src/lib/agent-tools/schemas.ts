@@ -345,6 +345,15 @@ export const enrichContactSchema = z.object({
     )
     .max(20)
     .optional(),
+  dryRun: z.boolean().optional().describe(
+    "Run the call and take it back: the same answer, with dryRun: true in it, and nothing is stored. A version of Signals whose enrich_contact has no dryRun parameter ignores it and writes, so check the parameters first.",
+  ),
+  strict: z.boolean().optional().describe(
+    "Store nothing at all when a field can't be stored because something it needs is missing. The call then fails with MISSING_DEPENDENCY. details.fields lists every field; those with missing_dependency are the reason, the others say not_applied. A title is also refused when it would go to the contact's current job at another company than the one sent with it. A field that keeps its value, or is blank, doesn't fail the call.",
+  ),
+  createEmployerOrgs: z.boolean().optional().describe(
+    "Default true. False: company and employmentObservations use only organizations that exist. A job at another one isn't stored, its evidence neither, and fields says missing: organization.",
+  ),
   employmentObservations: z
     .array(
       z.object({

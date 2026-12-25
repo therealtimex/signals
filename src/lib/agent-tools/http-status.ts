@@ -10,6 +10,7 @@ export function agentToolErrorStatus(code: AgentToolErrorCode): number {
   ) return 400;
   if (
     code === "CONFLICT"
+    || code === "MISSING_DEPENDENCY"
     || code === "AUDIT_STALE"
     || code === "AUDIT_BLOCKED"
     || code === "APPROVAL_REQUIRED"

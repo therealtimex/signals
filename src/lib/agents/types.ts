@@ -40,6 +40,52 @@ export interface WebSearchResult {
   answer?: string;
 }
 
+/** What a field needs before `enrich_contact` can store it (#749). */
+export type EnrichDependency = "company" | "platform_identity" | "organization" | "owner";
+
+/** A job of the contact, as `get_contact` shows it. */
+export interface EnrichedJob {
+  /** Left out for an organization that a dry run would create, and for a private one the contact has no job at. */
+  orgId?: string;
+  orgName?: string;
+  title: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  isCurrent: boolean;
+}
+
+/** What happened to one field of the call, read from the rows before and after the write (#749). */
+export interface EnrichFieldResult {
+  field: string;
+  /** Position in `observedEmails` or `employmentObservations`. */
+  index?: number;
+  outcome: "written" | "already_present" | "kept_existing" | "missing_dependency" | "refused";
+  missing?: EnrichDependency;
+  reason?: "blank" | "is_owner" | "not_stored";
+  /** The value stored now. Never one that `get_contact` doesn't show. */
+  stored?: string;
+  /** Of `tags` and `aliases`. */
+  added?: string[];
+  alreadyPresent?: string[];
+  /** Keys of `metadata` that are stored now, whether or not they were there before. */
+  keys?: string[];
+  /** Sent, but not in the row after the write. */
+  notStored?: string[];
+  /** Parts of an observation that were written, or that keep another stored value. */
+  changed?: string[];
+  kept?: string[];
+  job?: EnrichedJob;
+}
+
+/** An organization that a job in the call needed. */
+export interface EnrichOrgResult {
+  /** The name as it was sent. */
+  name: string;
+  result: "found" | "created" | "not_created";
+  orgId?: string;
+  storedName?: string;
+}
+
 /** Result of enriching a contact. */
 export interface EnrichContactResult {
   contactId: string;
@@ -51,6 +97,9 @@ export interface EnrichContactResult {
   newScore: number;
   emailsObserved: number;
   experiencesUpserted: number;
+  /** One entry per field sent, and one per item of the two observation lists. */
+  fields?: EnrichFieldResult[];
+  organizations?: EnrichOrgResult[];
 }
 
 /** Result of engaging with a post via browser automation. */

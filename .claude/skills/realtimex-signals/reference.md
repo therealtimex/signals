@@ -25,7 +25,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `attest_snowball_linkedin_identity` | Verify a LinkedIn identity in the run-bound browser; failures are quarantined automatically |
 | `list_snowball_candidates` | Read quarantined person/company proposals and gate failure reasons |
 | `update_snowball_candidates` | Dismiss or reopen quarantined candidates: `action` (`dismiss`\|`reopen`) and 1–100 `candidateIds`. One result per id: `dismissed`, `reopened`, `unchanged`, `already_promoted` (left alone) or `not_found`. It can't promote |
-| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact). `fieldsUpdated` lists only stored fields; a field that already has a value is skipped silently. A `title` needs `company` or a current employment and profile fields need a platform identity; those skips come back in `warnings[]`. `get_contact` doesn't return `metadata`. A `headline`, `location`, `website` or `bio` of only spaces counts as not sent |
+| `enrich_contact` | Fill gaps only; needs `contactId`. `aliases[]` appends other names (deduped case-insensitively, max 50 per contact). `fieldsUpdated` lists only stored fields; a field that already has a value is skipped silently. A `title` needs `company` or a current employment and profile fields need a platform identity; those skips come back in `warnings[]`. `fields[]` has the outcome of every field sent; `dryRun`, `strict`, `createEmployerOrgs` are for batches (see the input shape below). `get_contact` doesn't return `metadata`. A `headline`, `location`, `website` or `bio` of only spaces stores nothing |
 | `score_contact_fit` | Write ICP fit for up to 200 contacts per call (`items[]` of `contactId`, `fitScore` 0–100, `fitTier` A/B/C/unknown, optional `fitProduct`, `fitConfidence` 0–1, `fitRationale`, `fitScoreVersion`); one result per row, rescoring overwrites. Use this, not `enrich_contact.metadata`, for fit |
 | `archive_contact` | Archive with `reason` |
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) among all contacts that aren't archived, or only `contactIds`, with a suggested primary. `total` is the length of the list, `groupsFound` counts all groups. Tier 1 with `confidence` below 1: same email, but maybe two people, so check the names and decide about each such group alone. After a merge, search again before you merge another group with one of its contacts. For a file nobody has read, use `reconcile --merge --min-confidence 1` |
@@ -221,6 +221,25 @@ or a stronger kind replaces it; leaving `provenance` out never changes it.
 ```
 Send `company` with `title` unless the contact already has a current employment; otherwise the
 title isn't stored and `warnings[]` says so.
+For a batch, try each call first and check `fields[]`:
+```json
+{ "contactId": "<id>", "company": "Acme", "title": "VP Sales", "dryRun": true }
+```
+**An older Signals ignores `dryRun` and writes.** It ignores `strict` and `createEmployerOrgs` too: it stores what it
+can and creates organizations. Check that `enrich_contact` has the parameter `dryRun` in `GET /api/agent-tools`
+before you first use one of the three; the answer of a dry run has `dryRun: true`.
+- `fields[].outcome`: `written`, `already_present`, `kept_existing`, `missing_dependency` (`missing`: `company`,
+  `platform_identity`, `organization`, `owner`) or `refused` (`reason`). `job` names the job a title went to.
+- `strict: true`: when something is missing, nothing is stored and the call fails with `MISSING_DEPENDENCY`.
+  `details.fields` lists every field; those with `missing_dependency` are the reason, the others say `not_applied`.
+  A title is also refused when it would go to the contact's current job at another company than the one sent with it.
+- `createEmployerOrgs: false`: no new organization; a job at an unknown one isn't stored, and with `strict` that
+  fails the call. An unknown `company` doesn't fail it when the contact already has an employer.
+  `organizations[]` names those found or created.
+- `metadata`: a key you send replaces the stored value; `keys` names the sent keys that are stored now, and the
+  answer doesn't tell whether there was a value before. `notStored` names sent tags, aliases or keys that aren't stored.
+- An observation can change `isCurrent`.
+
 Record a name difference as an alias (appended, never replaced):
 ```json
 { "contactId": "<id>", "aliases": ["Sasmita S"] }
