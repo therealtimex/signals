@@ -22,13 +22,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const { tiers, minConfidence, limit } = scanSchema.parse(body);
 
-    const groups = buildDedupeReview({
-      tiers: tiers as DuplicateTier[] | undefined,
-      minConfidence,
-      limit,
-    });
+    // The search ends when the panel is closed, because that cuts the request off.
+    const review = await buildDedupeReview({ tiers: tiers as DuplicateTier[] | undefined, minConfidence, limit }, req.signal);
 
-    return NextResponse.json({ groups });
+    return NextResponse.json(review);
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(

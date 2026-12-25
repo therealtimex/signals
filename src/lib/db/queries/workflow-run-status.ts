@@ -16,8 +16,8 @@ export const WORKFLOW_RUN_STATUSES: readonly WorkflowRunStatus[] = [
  *
  * - pending: launched (running), failed by the dispatch watchdog or a cascade launch error, or
  *   completed by an agent that reports before the launcher marks it running.
- * - running and paused: any outcome. Nothing writes paused or cancelled today; both are kept open
- *   so a later pause or cancel needs no change here.
+ * - running and paused: any outcome. A pipeline run that a person stops becomes cancelled (#183).
+ *   Nothing writes paused today; it is kept open so a later pause needs no change here.
  * - failed → completed: `complete_workflow_run` lets the agent overrule a dispatch-lost or timeout
  *   failure, and a persona job that succeeds after its run timed out completes the run.
  * - Each status may be written again (a persona completion rewrites completed, a cascade catch

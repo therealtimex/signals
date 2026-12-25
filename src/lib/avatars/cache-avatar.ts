@@ -29,7 +29,8 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 export type AvatarCacheResult =
   | { status: "cached"; mediaAssetId: string; bytes: number }
   | { status: "miss"; reason: string }
-  | { status: "transient"; message: string };
+  /** `isLimited`: the host said that its limit is reached, so it refuses the next picture too. */
+  | { status: "transient"; message: string; isLimited?: boolean };
 
 function extensionFor(mimeType: string): string | undefined {
   return EXTENSION_BY_MIME[mimeType.split(";")[0]!.trim().toLowerCase()];
@@ -62,7 +63,11 @@ export async function cacheAvatarFromUrl(
   }
 
   if (response.status === 429 || response.status >= 500) {
-    return { status: "transient", message: `Avatar fetch returned ${response.status}` };
+    return {
+      status: "transient",
+      message: `Avatar fetch returned ${response.status}`,
+      ...(response.status === 429 ? { isLimited: true } : {}),
+    };
   }
   if (!response.ok) {
     return { status: "miss", reason: `Avatar fetch returned ${response.status}` };

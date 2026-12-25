@@ -153,14 +153,20 @@ function formatRelativeTime(unixSeconds: number): string {
 }
 
 function parsePipelineBatch(run: WorkflowRun): {
-  batchSize: number;
+  /** "Batch 3 of 8" of a run that works through the whole backlog, else the batch size. */
+  batchLabel: string;
+  isOneOfMany: boolean;
   backlogTotal: number;
 } | null {
   try {
     const config = JSON.parse(run.config ?? "{}");
     if (!config.pipeline) return null;
+    const isOneOfMany = config.chain?.batches > 1;
     return {
-      batchSize: config.batchSize ?? 0,
+      batchLabel: isOneOfMany
+        ? `Batch ${config.chain.batch} of ${config.chain.batches}`
+        : `Batch ${config.batchSize ?? 0}`,
+      isOneOfMany,
       backlogTotal: config.backlogTotal ?? 0,
     };
   } catch {
@@ -203,9 +209,10 @@ function formatRunProgressSubtitle(run: WorkflowRun): string | null {
   if (pipeline && run.status === "running") {
     if (totalItems > 0) {
       const processed = Math.min(run.processedItems, totalItems);
-      return `Processing ${processed}/${totalItems} contacts · ${pipeline.backlogTotal} in backlog`;
+      const batch = pipeline.isOneOfMany ? `${pipeline.batchLabel} · ` : "";
+      return `${batch}Processing ${processed}/${totalItems} contacts · ${pipeline.backlogTotal} in backlog`;
     }
-    return `Batch ${pipeline.batchSize} · ${pipeline.backlogTotal} in backlog`;
+    return `${pipeline.batchLabel} · ${pipeline.backlogTotal} in backlog`;
   }
 
   if (run.status === "running" && totalItems > 0) {
@@ -310,7 +317,7 @@ export function WorkflowListView({
                     )}
                     {!progressSubtitle && pipelineBatch && run.status !== "running" && (
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Batch {pipelineBatch.batchSize} · {pipelineBatch.backlogTotal} in backlog
+                        {pipelineBatch.batchLabel} · {pipelineBatch.backlogTotal} in backlog
                       </p>
                     )}
                   </Link>

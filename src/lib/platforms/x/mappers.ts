@@ -105,11 +105,18 @@ function isoToUnix(iso: string | undefined): number | null {
   return isNaN(ms) ? null : Math.floor(ms / 1000);
 }
 
-/** Map an X tweet to a content_item row. */
+/**
+ * Where an item's platformData names the X user whose post it is. Connecting X as another user keeps
+ * the account row, so the account doesn't say it.
+ */
+export const X_USER_KEY = "xUser";
+
+/** Map an X tweet to a content_item row. `me` is the connected user: their own posts name them. */
 export function mapXTweetToContentItem(
   tweet: XTweet,
   accountId: string,
-  origin: "authored" | "received"
+  origin: "authored" | "received",
+  me?: Pick<XUser, "id" | "username">
 ): Omit<NewContentItem, "id"> {
   const isReply = tweet.text.startsWith("@");
   return {
@@ -122,6 +129,9 @@ export function mapXTweetToContentItem(
     platformData: JSON.stringify({
       authorId: tweet.author_id,
       publicMetrics: tweet.public_metrics,
+      // The text holds X's short links; this says where they go.
+      urls: tweet.entities?.urls ?? undefined,
+      [X_USER_KEY]: me && tweet.author_id === me.id ? me.username : undefined,
     }),
     createdAt: isoToUnix(tweet.created_at) ?? Math.floor(Date.now() / 1000),
     updatedAt: Math.floor(Date.now() / 1000),

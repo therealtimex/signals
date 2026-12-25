@@ -4,6 +4,7 @@
  * Uses raw SQL via db.$client for complex aggregations.
  */
 
+import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { db } from "@/lib/db/client";
 import { PLATFORMS } from "@/lib/db/platforms";
 import {
@@ -210,6 +211,9 @@ export function getAvgDurationByType(since: number): { workflowType: string; avg
 
 // ── Engagement Queries ────────────────────────────
 
+/** Signals looking at its own post is not engagement. */
+const NOT_A_CHECK = `activity_type <> '${POST_CHECK_ACTIVITY}'`;
+
 /** Engagement volume over time, grouped by day + type (interactions ∪ content_activities). */
 export function getEngagementVolume(since: number): { date: string; type: string; count: number }[] {
   return raw
@@ -225,7 +229,7 @@ export function getEngagementVolume(since: number): { date: string; type: string
          UNION ALL
          SELECT occurred_at, activity_type AS event_type
          FROM content_activities
-         WHERE occurred_at >= ?
+         WHERE occurred_at >= ? AND ${NOT_A_CHECK}
        )
        GROUP BY date, event_type
        ORDER BY date ASC`
@@ -244,7 +248,7 @@ export function getEngagementDirectionSummary(since: number): { period: string; 
        FROM (
          SELECT occurred_at, direction FROM interactions WHERE occurred_at >= ?
          UNION ALL
-         SELECT occurred_at, direction FROM content_activities WHERE occurred_at >= ?
+         SELECT occurred_at, direction FROM content_activities WHERE occurred_at >= ? AND ${NOT_A_CHECK}
        )
        GROUP BY period
        ORDER BY period ASC`
@@ -260,7 +264,7 @@ export function getEngagementTypeBreakdown(since: number): { type: string; count
        FROM (
          SELECT interaction_type AS event_type FROM interactions WHERE occurred_at >= ?
          UNION ALL
-         SELECT activity_type AS event_type FROM content_activities WHERE occurred_at >= ?
+         SELECT activity_type AS event_type FROM content_activities WHERE occurred_at >= ? AND ${NOT_A_CHECK}
        )
        GROUP BY event_type
        ORDER BY count DESC`

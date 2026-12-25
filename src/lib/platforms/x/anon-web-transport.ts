@@ -69,10 +69,16 @@ type FetchOutcome =
   | { status: "miss"; missStatus: "not_found" | "suspended" }
   | SkipOutcome;
 
+const deferred = (cooldownReason: string): SkipOutcome =>
+  ({ status: "skip", reason: X_ANON_DEFERRED_REASON, detail: { cooldownReason } });
+
 let cooldown: { until: number; reason: string } | null = null;
+/** Kept across sessions like the cooldown: every batch of a press has a session of its own (#183). */
+let lastRequestAt = 0;
 
 export function resetXAnonWebCooldownForTests(): void {
   cooldown = null;
+  lastRequestAt = 0;
 }
 
 export function webProfileToXUser(profile: XWebProfile): XUser {
@@ -97,12 +103,7 @@ export function webProfileToXUser(profile: XWebProfile): XUser {
   };
 }
 
-/** Map one browser page result onto the transport's outcome vocabulary. */
-function classifyPageResult(
-  page: XAnonPageResult,
-  userId: string | null,
-  handle: string,
-): FetchOutcome {
+function classifyUnreadPage(page: Exclude<XAnonPageResult, { status: "ok" }>): SkipOutcome {
   switch (page.status) {
     case "rate_limited":
       return {
@@ -122,9 +123,16 @@ function classifyPageResult(
       return { status: "skip", reason: "x_web_http_timeout" };
     case "unavailable":
       return { status: "skip", reason: "x_web_unavailable", detail: { message: page.message } };
-    case "ok":
-      break;
   }
+}
+
+/** Map one browser page result onto the transport's outcome vocabulary. */
+function classifyPageResult(
+  page: XAnonPageResult,
+  userId: string | null,
+  handle: string,
+): FetchOutcome {
+  if (page.status !== "ok") return classifyUnreadPage(page);
 
   const parsed = parseXWebProfile(page.html);
   if (parsed.status === "not_found" || parsed.status === "suspended") {
@@ -179,12 +187,12 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const random = deps.random ?? Math.random;
   const minGap = Math.max(0, deps.minRequestGapMs ?? X_ANON_MIN_REQUEST_GAP_MS);
-  let lastRequestAt = 0;
   const pace = async () => {
     if (lastRequestAt > 0) {
       const target = minGap + Math.floor(random() * 501);
       const wait = target - (now() - lastRequestAt);
-      if (wait > 0) await sleep(wait);
+      // A clock that was set back must not make the pause longer.
+      if (wait > 0) await sleep(Math.min(wait, target));
     }
     lastRequestAt = now();
   };
@@ -218,6 +226,14 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     if (browser) return browser;
     try {
       browser = await (deps.resolver ?? createAnonHandleResolver)(deps.env, deps.fetchImpl);
+      // There is one browser for all sessions. X may have refused another one while this one waited.
+      if (cooldown && cooldown.until > now()) return { error: deferred(cooldown.reason) };
+      if (browser.openStartPage) {
+        await pace();
+        await browser.openStartPage();
+        // The browser asks X only once it runs, and it can take seconds to start.
+        lastRequestAt = now();
+      }
       return browser;
     } catch (error) {
       return {
@@ -228,6 +244,12 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
         },
       };
     }
+  };
+
+  const closeBrowser = async () => {
+    const active = browser;
+    browser = null;
+    await active?.dispose().catch(() => undefined);
   };
 
   const hydrate = async (requests: XAnonWebRequest[]) => {
@@ -241,11 +263,7 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     }
     if (cooldown && cooldown.until > now()) {
       for (const request of requests) {
-        outcomes.set(request.userId, {
-          status: "skip",
-          reason: X_ANON_DEFERRED_REASON,
-          detail: { cooldownReason: cooldown.reason },
-        });
+        outcomes.set(request.userId, deferred(cooldown.reason));
       }
       return outcomes;
     }
@@ -309,19 +327,11 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
         continue;
       }
       if (resolved.status !== "resolved") {
-        const reason = resolved.status === "login_wall"
-          ? "x_web_login_wall"
-          : resolved.status === "contaminated"
-            ? "x_anon_session_contaminated"
-            : resolved.status === "unavailable"
-              ? "x_web_unavailable"
-              : "x_web_resolve_failed";
-        outcomes.set(request.userId, {
-          status: "skip",
-          reason,
-          ...(resolved.status === "unavailable" ? { detail: { message: resolved.message } } : {}),
-        });
-        if (isImmediateBreaker(reason)) trip(reason);
+        const skipped: SkipOutcome = resolved.status === "timeout"
+          ? { status: "skip", reason: "x_web_resolve_failed" }
+          : classifyUnreadPage(resolved);
+        outcomes.set(request.userId, skipped);
+        if (isImmediateBreaker(skipped.reason)) trip(skipped.reason);
         continue;
       }
 
@@ -335,6 +345,8 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
       recordOutcome(fetched);
     }
 
+    // This session asks X nothing more, and another one may be waiting for the only browser.
+    if (breakerReason) await closeBrowser();
     return outcomes;
   };
 
@@ -343,9 +355,7 @@ export function createXAnonWebSession(deps: XAnonWebTransportDeps): XAnonWebSess
     dispose: async () => {
       if (disposed) return;
       disposed = true;
-      const active = browser;
-      browser = null;
-      await active?.dispose().catch(() => undefined);
+      await closeBrowser();
     },
   };
 }

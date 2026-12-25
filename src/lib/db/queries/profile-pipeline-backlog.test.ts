@@ -186,7 +186,7 @@ describe("profile pipeline backlog", () => {
     return contact.id;
   };
 
-  it("puts contacts that only wait for X behind the others of a batch, once their wait is over (#183)", () => {
+  it("puts contacts that only wait for X first in a batch, once their wait is over (#183)", () => {
     resetCoreTables();
     const now = Math.floor(Date.now() / 1000);
     const seed = seedForX;
@@ -197,9 +197,9 @@ describe("profile pipeline backlog", () => {
     const notDue = seed("Not due", 1, { exhaustedAt: now - 60, xProfileDueAt: now + 60 });
     for (const id of [waiting, ordinary, notDue]) seedSharedPersona(id);
 
-    expect(planProfilePipelineRun().selectedContactIds).toEqual([withoutPersona, ordinary, waiting]);
+    expect(planProfilePipelineRun().selectedContactIds).toEqual([waiting, withoutPersona, ordinary]);
     expect(planProfilePipelineRun({ batchSize: 2 })).toMatchObject({
-      backlogTotal: 3, selectedContactIds: [withoutPersona, waiting],
+      backlogTotal: 3, selectedContactIds: [waiting, withoutPersona],
     });
     expect(countProfilePipelineBacklog({ needsAvatar: false })).toBe(1);
     expect(planProfilePipelineRun({ filters: { needsAvatar: false } }).selectedContactIds).toEqual([withoutPersona]);
@@ -226,7 +226,7 @@ describe("profile pipeline backlog", () => {
     for (const id of [...waiting, ...others]) seedSharedPersona(id);
 
     expect(planProfilePipelineRun({ batchSize }).selectedContactIds)
-      .toEqual([...others.slice(0, takenOthers), ...waiting.slice(0, takenWaiting)]);
+      .toEqual([...waiting.slice(0, takenWaiting), ...others.slice(0, takenOthers)]);
   });
 
   it("keeps a contact with only a remote avatar in the backlog until it is cached", () => {

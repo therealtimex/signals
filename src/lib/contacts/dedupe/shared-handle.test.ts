@@ -17,12 +17,12 @@ vi.mock("@/lib/platforms/linkedin/client", () => ({ getConnections: vi.fn(async 
 
 const people = () => listContacts({ pageSize: 50 }).data;
 const names = () => people().map(({ name }) => name).sort();
-const groups = (tiers: (1 | 2 | 3)[] = [1, 2, 3]) =>
-  buildDedupeReview({ tiers }).map(({ members, tier, confidence, reason }) => [members.map(({ name }) => name).sort(), tier, confidence, reason]);
+const groups = async (tiers: (1 | 2 | 3)[] = [1, 2, 3]) =>
+  (await buildDedupeReview({ tiers })).groups.map(({ members, tier, confidence, reason }) => [members.map(({ name }) => name).sort(), tier, confidence, reason]);
 /** What the schedule and "Merge all" of the exact groups do without anybody deciding. */
 async function mergeUnattended() {
   await runScheduledDedupeMerge();
-  await runDedupeMerge({ groups: buildDedupeReview({ tiers: [1] }).filter((group) => !needsOwnDecision(group)) });
+  await runDedupeMerge({ groups: (await buildDedupeReview({ tiers: [1] })).groups.filter((group) => !needsOwnDecision(group)) });
 }
 
 beforeEach(resetGoogleTables);
@@ -35,7 +35,7 @@ describe.each(googleWays(google))("Google handles, $way", ({ bring }) => {
     await bring(alice, bob);
     await mergeUnattended();
     expect(names()).toEqual(["Alice Hill", "Bob Hill"]);
-    expect(groups()).toEqual([[["Alice Hill", "Bob Hill"], 1, 0.8, "Same email address, but the names differ"]]);
+    expect(await groups()).toEqual([[["Alice Hill", "Bob Hill"], 1, 0.8, "Same email address, but the names differ"]]);
   });
 
   it("keeps two people with one name and no address, and shows them at tier 2", async () => {
@@ -43,7 +43,7 @@ describe.each(googleWays(google))("Google handles, $way", ({ bring }) => {
     await bring({ ...anh, phone: "+84901111111", id: "a1" }, { ...anh, phone: "+84902222222", id: "a2" });
     await mergeUnattended();
     expect(names()).toEqual(["Nguyễn Văn Anh", "Nguyễn Văn Anh"]);
-    expect(groups()).toEqual([[names(), 2, 0.85, "Identical normalized name with sparse secondary record"]]);
+    expect(await groups()).toEqual([[names(), 2, 0.85, "Identical normalized name with sparse secondary record"]]);
   });
 
   it("still merges one person with one address", async () => {
@@ -81,7 +81,7 @@ describe("LinkedIn handles", () => {
     await sync({ id: "l1", ...one }, { id: "l2", ...other });
     await mergeUnattended();
     expect(people()).toHaveLength(2);
-    expect(groups([1])).toEqual([]);
+    expect(await groups([1])).toEqual([]);
   });
 
   it("isn't proof when both contacts were renamed since", async () => {
@@ -91,10 +91,30 @@ describe("LinkedIn handles", () => {
     expect(names()).toEqual(["Madonna Jones", "Madonna Smith"]);
   });
 
+  it("isn't proof when every name of both contacts was changed since", async () => {
+    await sync({ id: "l1", localizedFirstName: "Madonna" }, { id: "l2", localizedFirstName: "Madonna" });
+    people().forEach(({ id }, at) => updateContact(id, [{ name: "Eva Smith", firstName: "Eva", lastName: "Smith" }, { name: "Mia Jones", firstName: "Mia", lastName: "Jones" }][at]!));
+    await mergeUnattended();
+    expect(names()).toEqual(["Eva Smith", "Mia Jones"]);
+  });
+
+  it.each([
+    ["the shown name", { name: "Madonna", firstName: "Eva", lastName: "Smith" }, { name: "Madonna", firstName: "Mia", lastName: "Jones" }],
+    ["the first and last name", { name: "Eva Smith", firstName: "Madonna", lastName: "" }, { name: "Mia Jones", firstName: "", lastName: "Madonna" }],
+  ])("isn't proof when it is only %s", async (_, ...both) => {
+    both.forEach((person, at) => {
+      const { id } = createContact(person);
+      createIdentity({ contactId: id, platform: "linkedin", platformUserId: `l${at}`, platformHandle: "Madonna" });
+    });
+    await mergeUnattended();
+    expect(people()).toHaveLength(2);
+    expect(await groups([1])).toEqual([]);
+  });
+
   it("is proof when it is a profile name, whatever the contacts are called", async () => {
     await sync({ id: "l1", localizedFirstName: "Ann", localizedLastName: "Lee", vanityName: "annlee" });
     await sync({ id: "l2", localizedFirstName: "Ann", localizedLastName: "Smith", vanityName: "AnnLee" });
-    expect(groups([1])).toEqual([[["Ann Lee", "Ann Smith"], 1, 1, "Shared platform handle on the same platform"]]);
+    expect(await groups([1])).toEqual([[["Ann Lee", "Ann Smith"], 1, 1, "Shared platform handle on the same platform"]]);
     await mergeUnattended();
     expect(people()).toHaveLength(1);
   });
@@ -103,7 +123,7 @@ describe("LinkedIn handles", () => {
     file('"Ann","Lee","https://www.linkedin.com/in/ann-lee","","One","Dev","01 Dec 2026"');
     const other = createContact({ name: "Annie Lee" });
     createIdentity({ contactId: other.id, platform: "linkedin", platformUserId: "l1", platformHandle: "ann-lee" });
-    expect(groups([1])).toEqual([[["Ann Lee", "Annie Lee"], 1, 1, "Shared platform handle on the same platform"]]);
+    expect(await groups([1])).toEqual([[["Ann Lee", "Annie Lee"], 1, 1, "Shared platform handle on the same platform"]]);
   });
 
   it("the file keeps two people of one name without a link", async () => {

@@ -82,8 +82,10 @@ import {
   calibrateSimulationRunSchema,
 } from "@/lib/agent-tools/graph-schemas";
 import {
+  checkPublishedPostSchema,
   completePublishSchema,
   getPublishJobSchema,
+  handleCheckPublishedPost,
   handleCompletePublish,
   handleGetPublishJob,
   handleUpdatePublishJob,
@@ -406,7 +408,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   find_duplicate_contacts: {
     name: "find_duplicate_contacts",
     description:
-      "Scan the contact graph for duplicate records. Tier 1 is an exact email or platform-handle match (a handle that is only an address or a name, as on Google contacts, doesn't count); with confidence below 1 the contacts share an email but can be two people, so decide about each such group alone. Tier 2 is a matching name at the same organization, tier 3 is a shared employment node plus overlapping interaction threads. Read-only — feed the result to merge_contacts. One contact can be in several groups: after a merge, call this again before you merge another group with one of its contacts.",
+      "Scan all contacts that aren't archived, or only contactIds, for duplicate records. Tier 1 is an exact email or platform-handle match (a handle that is only an address or a name, as on Google contacts, doesn't count); with confidence below 1 the contacts share an email but can be two people, so decide about each such group alone. An email address with more than 200 different names, or more than 400 combinations of them with entered first and last names, aliases and the names of merged contacts, is no sign of a duplicate: addressesLeftOut and contactsWithLeftOutAddress count those. Tier 2 is a matching name at the same organization, tier 3 is a shared employment node plus overlapping interaction threads. total is the length of the list, groupsFound how many groups there are, contactsCompared how many contacts were compared. Read-only — feed the result to merge_contacts. One contact can be in several groups: after a merge, call this again before you merge another group with one of its contacts.",
     category: "contacts",
     schema: findDuplicateContactsSchema,
     parameters: zodToParameters(findDuplicateContactsSchema),
@@ -1148,6 +1150,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: completePublishSchema,
     parameters: zodToParameters(completePublishSchema),
     execute: handleCompletePublish,
+  },
+  check_published_post: {
+    name: "check_published_post",
+    description:
+      "Read one X post that Signals published, once, with the connected X account that published it. Compares text, media and links with what was sent and stores the numbers X reports. Each finding is right, not_right or not_checked with the reason. Changes nothing on X and never retries by itself.",
+    category: "content",
+    schema: checkPublishedPostSchema,
+    parameters: zodToParameters(checkPublishedPostSchema),
+    execute: handleCheckPublishedPost,
   },
   list_mail_accounts: {
     name: "list_mail_accounts",

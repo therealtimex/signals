@@ -5994,6 +5994,34 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "check_published_post"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contentItemId": {
+                            "type": "string"
+                          },
+                          "platformPostId": {
+                            "type": "string",
+                            "description": "The X post ID. Needed only when the content item was published more than once on X."
+                          }
+                        },
+                        "required": [
+                          "contentItemId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "list_mail_accounts"
                       },
                       "input": {
@@ -6325,6 +6353,7 @@
                       "get_publish_job",
                       "update_publish_job",
                       "complete_publish",
+                      "check_published_post",
                       "list_mail_accounts",
                       "list_platform_targets",
                       "get_platform_target",
@@ -6478,6 +6507,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 109
+    "toolCount": 110
   }
 }

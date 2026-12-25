@@ -95,6 +95,26 @@ describe("DedupeReviewDialog", () => {
     }
   });
 
+  it.each(["one card", "Merge all"])("%s merges nobody when somebody else came to the address since the scan", async (from) => {
+    const [alices, claras] = ["Alice Hill", "Clara Moss"].map((name) => [name, "Unknown"].map((who) => add(who, `${name[0]}@example.com`))) as [string[], string[]];
+    await press(scanButton());
+    add("Bob Hill", "A@example.com");
+    add("Dora Lang", "C@example.com");
+    if (from === "Merge all") await press(buttons(/^Merge all 2$/)[0]);
+    else for (const name of ["Alice Hill", "Clara Moss"]) await press(mergeButton(cards(name)[0]));
+    expect([...alices, ...claras].map(mergedInto)).toEqual([null, null, null, null]);
+    expect(["Alice Hill", "Clara Moss"].map((name) => mergeButton(cards(name)[0]).disabled)).toEqual([true, true]);
+  });
+
+  it("merges nobody who got another name since somebody was asked to decide about them", async () => {
+    const ids = ["Alice Hill", "Bob Hill"].map((name) => add(name, "home@example.com"));
+    await press(scanButton());
+    updateContact(ids[1]!, { name: "Carl Hill", firstName: "Carl", lastName: "Hill" });
+    await press(mergeButton(cards("Bob Hill")[0]));
+    expect(ids.map(mergedInto)).toEqual([null, null]);
+    expect(cards("Bob Hill")[0]!.textContent).toContain("Scan again to decide.");
+  });
+
   it("turns the other groups with one of its contacts off too", async () => {
     add("Alice Hill", "home@example.com");
     const nameless = add("Unknown", "home@example.com");
