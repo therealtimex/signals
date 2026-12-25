@@ -623,7 +623,9 @@ function withCommaBefore(known: Map<string, string>, text: string): string {
 function withSameCommas(...people: [PersonName, PersonName]): [PersonName, PersonName] {
   const credentialsOf = ({ name }: PersonName) => {
     const behind = (name ?? "").split(",").slice(1).flatMap((part) => part.split(BETWEEN_CREDENTIALS));
-    return new Map(behind.filter(isCredential).map((one) => [wordsOf(one).join(" "), one]));
+    const found = new Map<string, string>();
+    for (const one of behind) if (isCredential(one)) found.set(wordsOf(one).join(" "), one);
+    return found;
   };
   const change = (person: PersonName, known: Map<string, string>) => {
     if (known.size === 0 || !person.name) return person;
@@ -679,7 +681,11 @@ function plainPerson(person: PersonName): PersonName {
  */
 function withoutSharedText(...people: [PersonName, PersonName]): [PersonName, PersonName] {
   const keyOf = (part: string) => wordsOf(part).join(" ");
-  const [mine, theirs] = people.map(({ name }) => (name ?? "").split(",").slice(1).map(keyOf).filter((key) => key && !GENERATION.test(key))) as [string[], string[]];
+  const textsOf = ({ name }: PersonName) => (name ?? "").split(",").slice(1).flatMap((part) => {
+    const key = keyOf(part);
+    return key && !GENERATION.test(key) ? [key] : [];
+  });
+  const [mine, theirs] = people.map(textsOf) as [string[], string[]];
   const shared = new Set<string>();
   for (; mine.length > 0 && mine.at(-1) === theirs.at(-1); theirs.pop()) shared.add(mine.pop()!);
   if (shared.size === 0) return people;
