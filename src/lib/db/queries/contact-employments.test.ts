@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import {
   createContactEmployment,
   deleteContactEmployment,
@@ -87,6 +87,49 @@ describe("contact-employments", () => {
       orgId: newerOrg.id,
       title: "Present",
     });
+  });
+
+  describe.each([{ startedAt: null }, { startedAt: 100 }])("two current jobs of the same second, both with $startedAt", ({ startedAt }) => {
+    it.each([
+      { stored: ["Acme", "Globex"], titles: [null, null] },
+      { stored: ["Globex", "Acme"], titles: [null, null] },
+      { stored: ["Acme", "Globex"], titles: [null, "PM"] },
+      { stored: ["Globex", "Acme"], titles: [null, "PM"] },
+    ])("a title goes to the job that get_contact shows, the one stored first: %o", ({ stored, titles }) => {
+      const contact = createContact({ name: "Ada" });
+      for (const [at, name] of stored.entries()) {
+        const orgId = createOrg({ name, source: "test" }).id;
+        createContactEmployment({ contactId: contact.id, orgId, title: titles[at], startedAt, source: "manual" });
+      }
+      db.update(contactEmployments).set({ createdAt: 1000 }).run();
+      expect(getContactById(contact.id)?.company).toBe(stored[0]);
+      expect(resolveCurrentEmployment(contact.id)?.orgName).toBe(stored[0]);
+
+      updateContact(contact.id, { title: "CTO" });
+
+      expect(getContactById(contact.id)).toMatchObject({ company: stored[0], title: "CTO" });
+      const titleAt = new Map(getContactById(contact.id)?.employments.map((job) => [job.orgName, job.title]));
+      expect(titleAt).toEqual(new Map([[stored[0], "CTO"], [stored[1], titles[1]]]));
+    });
+  });
+
+  it.each([
+    { startedAt: null, titles: ["Founder", "CEO"] }, { startedAt: null, titles: ["CEO", "Founder"] },
+    { startedAt: 100, titles: ["Founder", "CEO"] }, { startedAt: 100, titles: ["CEO", "Founder"] },
+  ])("a title sent with the company goes to the shown one of two tied jobs there: %o", ({ startedAt, titles }) => {
+    const contact = createContact({ name: "Ada" });
+    const [acme, globex] = ["Acme", "Globex"].map((name) => createOrg({ name, source: "test" }).id);
+    for (const [orgId, title] of [[acme, titles[0]], [acme, titles[1]], [globex, "Advisor"]]) {
+      createContactEmployment({ contactId: contact.id, orgId, title, startedAt, source: "manual" });
+    }
+    db.update(contactEmployments).set({ createdAt: 1000 }).run();
+    expect(getContactById(contact.id)).toMatchObject({ company: "Acme", title: titles[0] });
+
+    updateContact(contact.id, { company: "Acme", title: "CTO" });
+
+    expect(getContactById(contact.id)).toMatchObject({ company: "Acme", title: "CTO" });
+    expect(getContactById(contact.id)?.employments.map(({ orgName, title, isCurrent }) => [orgName, title, isCurrent])).toEqual([
+      ["Globex", "Advisor", false], ["Acme", "CTO", true], ["Acme", titles[1], true]]);
   });
 
   it("removes works_at edge when the last employment for an org is deleted", () => {

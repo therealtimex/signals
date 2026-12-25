@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
+import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { getOrgById } from "@/lib/db/queries/orgs";
 import { contactEmployments, contacts } from "@/lib/db/schema";
 import type { ContactEmployment, NewContactEmployment } from "@/lib/db/types";
@@ -38,13 +39,6 @@ function nowUnix(): number {
 export function afterEmploymentMutation(contactId: string): void {
   recalcContactEnrichment(contactId);
   projectWorksAtFromEmployments(contactId);
-}
-
-function compareCurrentEmployments(a: ContactEmployment, b: ContactEmployment): number {
-  const aStart = a.startedAt ?? -1;
-  const bStart = b.startedAt ?? -1;
-  if (bStart !== aStart) return bStart - aStart;
-  return b.createdAt - a.createdAt;
 }
 
 export type EmploymentVisibility = "shared" | "all";
@@ -93,19 +87,17 @@ export function resolveContactCareerSummary(
   };
 }
 
-/** Resolve current employment — latest started_at, then latest created_at (ADR-092-2). */
+/** The contact's current employment, the one `get_contact` shows (`pickCurrentEmployment`). */
 export function resolveCurrentEmployment(
   contactId: string,
   opts?: { visibility?: EmploymentVisibility },
 ): ContactEmploymentWithOrg | undefined {
   const visibility = opts?.visibility ?? "all";
-  const rows = filterEmploymentsByVisibility(
-    listContactEmployments(contactId).filter((row) => row.isCurrent),
-    visibility,
+  const employment = pickCurrentEmployment(
+    filterEmploymentsByVisibility(readEmploymentsAsStored([contactId]), visibility),
   );
-  if (rows.length === 0) return undefined;
+  if (!employment) return undefined;
 
-  const employment = [...rows].sort(compareCurrentEmployments)[0];
   const org = getOrgById(employment.orgId);
   return { ...employment, orgName: org?.name ?? "" };
 }
