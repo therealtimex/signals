@@ -14,8 +14,8 @@ type ExploreProfileChangeProps = {
   /** What the contact has now, when it is known. */
   currentValue: string | null | undefined;
   alreadySaved: boolean;
-  /** False for an archived or merged contact. */
-  canChange: boolean;
+  /** Whether it can be chosen here. */
+  offered: boolean;
   checked: boolean;
   onChoose: (on: boolean) => void;
 };
@@ -25,7 +25,7 @@ export function ExploreProfileChange({
   delta,
   currentValue,
   alreadySaved,
-  canChange,
+  offered,
   checked,
   onChoose,
 }: ExploreProfileChangeProps) {
@@ -34,7 +34,6 @@ export function ExploreProfileChange({
   const link = webLink(delta.sourceUrl);
   const newValue = webText(liveValue, Number.POSITIVE_INFINITY);
   const hidesText = !showsWhole(liveValue);
-  const offered = canChange && !alreadySaved && field !== "identity" && !hidesText;
   const moved = !alreadySaved && currentValue !== undefined && currentValue !== (crmValue?.trim() || null);
 
   return (

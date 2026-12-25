@@ -23,9 +23,10 @@ type ExploreProfileChangesProps = {
  */
 export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, revision, onSettled }: ExploreProfileChangesProps) {
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const resultRef = useRef<HTMLParagraphElement>(null);
-  const changes = useProfileChanges({ contactId, runbookId, deltas, revision, onSettled });
-  const { chosen, chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, valuesFailed, result, saving } = changes;
+  const changes = useProfileChanges({ contactId, runbookId, deltas, archived, revision, onSettled });
+  const { chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, valuesFailed, result, saving } = changes;
   const ordered = PROFILE_FIELDS.flatMap((field) => deltas.filter((delta) => delta.field === field));
   const choosable = deltas.flatMap((delta) => (delta.field === "identity" ? [] : [delta.field]));
   const hasTwoForOneField = new Set(choosable).size < choosable.length;
@@ -36,9 +37,29 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
     if (result?.saved) resultRef.current?.focus();
   }, [result]);
 
+  // "Load it again" goes away after a load that works, and would take the keyboard's place along.
+  const loadingAgain = useRef(false);
+  useEffect(() => {
+    if (valuesFailed || !loadingAgain.current) return;
+    loadingAgain.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current?.focus();
+  }, [valuesFailed]);
+
+  function loadAgain() {
+    loadingAgain.current = true;
+    void changes.loadValues();
+  }
+
+  const titleNote = newTitle ? "" : keptTitle ? "The contact keeps its new job title. " : describeTitleThere(changes.titlesThere);
+  const oldJobNote = endingJobs === 1 && !newTitle ? "The old job stays in its history." : "";
+  const companyNote =
+    titleNote +
+    (endingJobs > 1 ? `This ends the contact's ${endingJobs} current jobs. They stay in its history.` : oldJobNote);
+
   return (
     <div role="group" aria-labelledby={headingId} className="space-y-2">
-      <h4 id={headingId} className="font-medium">
+      <h4 id={headingId} ref={headingRef} tabIndex={-1} className="font-medium outline-none">
         Suggested profile changes
       </h4>
       <p className="text-muted-foreground">
@@ -55,8 +76,8 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
             delta={delta}
             currentValue={changes.currentValue(delta.field)}
             alreadySaved={changes.hasValue(delta)}
-            canChange={!archived && !valuesFailed}
-            checked={chosen[delta.field] === delta}
+            offered={changes.isOffered(delta)}
+            checked={changes.isChosen(delta)}
             onChoose={(on) => changes.choose(delta, on)}
           />
         ))}
@@ -64,20 +85,13 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
       {valuesFailed ? (
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <p>Signals could not load what the contact has now, so nothing can be applied.</p>
-          <Button size="xs" variant="outline" onClick={() => void changes.loadValues()}>
+          <Button size="xs" variant="outline" onClick={loadAgain}>
             Load it again
           </Button>
         </div>
       ) : null}
-      {newCompany && !valuesFailed && (!newTitle || endingJobs > 1) ? (
-        <p>
-          {newTitle ? null : keptTitle ? "The contact keeps its new job title. " : describeTitleThere(changes.titlesThere)}
-          {endingJobs > 1
-            ? `This ends the contact's ${endingJobs} current jobs. They stay in its history.`
-            : "The old job stays in its history."}
-        </p>
-      ) : null}
-      {(count > 0 && !valuesFailed) || saving ? (
+      {newCompany && companyNote ? <p>{companyNote}</p> : null}
+      {count > 0 || saving ? (
         <Button size="sm" className="text-xs" aria-disabled={saving} onClick={() => void changes.apply()}>
           {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
           {`Apply ${count} ${count === 1 ? "change" : "changes"}`}

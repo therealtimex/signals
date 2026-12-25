@@ -224,10 +224,78 @@ describe("suggested profile changes", () => {
     research(id, [COMPANY]);
     await show(id);
     await click(box("Weekly Post")!);
-    research(id, [COMPANY]);
+    research(id, [COMPANY, BIO]);
+    await comeBack();
+    expect(ticked()).toEqual([]);
+    expect(applyButton()).toBeUndefined();
+    await click(box(BIO.liveValue)!);
+    await click(applyButton()!);
+    expect(sentFields()).toEqual([["bio"]]);
+  });
+
+  /** The page is visible again, which reads the runbook again. */
+  async function comeBack() {
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
     await settle();
-    expect(box("Weekly Post")!.getAttribute("aria-checked")).toBe("false");
+  }
+  const ticked = () =>
+    [...group().querySelectorAll('[role="checkbox"][aria-checked="true"]')].map((node) => node.closest("li")!.querySelector("p")!.textContent);
+  const sentFields = () =>
+    confirmations.map(({ body }) => (body as { changes: Array<{ field: string }> }).changes.map(({ field }) => field));
+
+  it("keeps the choices when the runbook is read again, and sends what the boxes show", async () => {
+    const { id } = ann();
+    research(id, [COMPANY, TITLE, BIO]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    await click(box("Editor at large")!);
+    await comeBack();
+    expect(ticked()).toEqual(["Company", "Job title"]);
+    expect(applyButton()!.textContent).toBe("Apply 2 changes");
+
+    await click(box("Editor at large")!);
+    expect(ticked()).toEqual(["Company"]);
+    await comeBack();
+    await click(box(BIO.liveValue)!);
+    expect(ticked()).toEqual(["Company", "Bio"]);
+    expect(applyButton()!.textContent).toBe("Apply 2 changes");
+    await click(applyButton()!);
+    expect(sentFields()).toEqual([["company", "bio"]]);
+    expect(getContactById(id)!.title).toBeNull();
+  });
+
+  it.each([
+    ["is gone", []],
+    ["has another new value", [{ ...COMPANY, liveValue: "Evening Post" }]],
+    ["has another old value", [{ ...COMPANY, crmValue: "Morning Post" }]],
+    ["has another source", [{ ...COMPANY, crmValue: "Daily Test", sourceUrl: "https://example.com/other" }]],
+  ] as Array<[string, Change[]]>)("drops a choice whose suggestion %s", async (_kind, now) => {
+    const { id } = ann();
+    const runbookId = research(id, [COMPANY, BIO]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    const bio = { ...BIO, crmValue: "Covers startups." };
+    db.$client.prepare("UPDATE contact_runbooks SET profile_deltas = ? WHERE id = ?").run(
+      JSON.stringify([...now, bio].map((delta) => profileDelta(delta))),
+      runbookId,
+    );
+    await comeBack();
+    expect(ticked()).toEqual([]);
+    expect(applyButton()).toBeUndefined();
+    await click(box(BIO.liveValue)!);
+    expect(applyButton()!.textContent).toBe("Apply 1 change");
+    await click(applyButton()!);
+    expect(sentFields()).toEqual([["bio"]]);
+  });
+
+  it("offers no confirmation once the contact is archived", async () => {
+    const { id } = ann();
+    research(id, [COMPANY]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    archiveContact(id, "test");
+    await show(id, true);
+    expect(applyButton()).toBeUndefined();
   });
 
   it("sends one request for two clicks", async () => {
@@ -389,6 +457,15 @@ describe("suggested profile changes", () => {
     expect(text()).toContain(said);
   });
 
+  it("speaks of an old job only when one ends", async () => {
+    const { id } = ann({ employed: false });
+    research(id, [COMPANY]);
+    await show(id);
+    await click(box("Weekly Post")!);
+    expect(text()).toContain("The contact gets the new company without a job title.");
+    expect(text()).not.toContain("old job");
+  });
+
   it("says which job title stays when the new company is already a current job", async () => {
     const { id } = ann();
     const there = createContactEmployment({ contactId: id, orgId: createOrg({ name: "WEEKLY  Post" }).id, title: "Advisor", isCurrent: true, startedAt: null, source: "test" });
@@ -429,6 +506,7 @@ describe("suggested profile changes", () => {
     updateContact(id, { company: "Daily Test" });
     down = false;
     await click([...container.querySelectorAll("button")].find((node) => node.textContent === "Load it again")!);
+    expect(document.activeElement?.textContent).toBe("Suggested profile changes");
     expect(text()).not.toContain("Signals could not load");
     expect(text()).not.toContain("In the contact");
     expect(box("Weekly Post")).not.toBeNull();
@@ -509,6 +587,30 @@ describe("suggested profile changes", () => {
       expect(alert()).not.toContain("Choose a suggested company too.");
     });
 
+    it("doesn't send the person to a company that would be refused", async () => {
+      const { id } = ann();
+      db.run("UPDATE contact_employments SET title = NULL");
+      research(id, [COMPANY, TITLE]);
+      await show(id);
+      db.run("UPDATE contact_employments SET is_current = 0");
+      await confirm(TITLE);
+      expect(alert()).toContain("this contact has none. If the title is right, type it in with Edit");
+      await click(box("Editor at large")!);
+      await confirm(COMPANY);
+      expect(alert()).toContain("The contact's company is no longer the one");
+    });
+
+    it("claims no other job when the contact's own one became private", async () => {
+      const { id } = ann();
+      research(id, [TITLE]);
+      await show(id);
+      db.run("UPDATE contact_employments SET scope = 'local_only'");
+      await confirm(TITLE);
+      expect(alert()).toBe(
+        "The suggested job title may belong to another job than the one the contact's page shows now. If the title is right, type it in with Edit on the contact's page. Nothing was changed.",
+      );
+    });
+
     it("names the employer a refused title belongs to", async () => {
       const { id } = ann();
       research(id, [TITLE]);
@@ -517,13 +619,8 @@ describe("suggested profile changes", () => {
       updateContact(id, { company: "Other Corp", title: "Reporter" });
       await confirm(TITLE);
       expect(alert()).toBe(
-        "The suggested job title is for the job at Daily Test, which is not the contact's current job. If the title is right, type it in with Edit on the contact's page. Nothing was changed.",
+        "The research was about the contact's job at Daily Test. The contact's page shows another job now. If the title is right, type it in with Edit on the contact's page. Nothing was changed.",
       );
-
-      applyAnswer = () =>
-        Response.json({ details: { reason: "contact_changed", field: "title", employer: null } }, { status: 409 });
-      await click(applyButton()!);
-      expect(alert()).toContain("The suggested job title is for another job than the contact's current one.");
     });
 
     it("says that a bio needs an account", async () => {

@@ -26,6 +26,10 @@ export type SaveResult = { saved: boolean; message: string };
 
 const plain = (value: string | null | undefined) => value?.trim() || null;
 
+/** Every load of the runbook brings new objects, so a suggestion is known again by what it says. */
+const isSame = (a: ProfileDelta, b: ProfileDelta) =>
+  a.field === b.field && a.liveValue === b.liveValue && a.sourceUrl === b.sourceUrl && a.crmValue === b.crmValue;
+
 const storedValue = (values: ContactValues, field: "company" | "primary_channel") =>
   field === "company" ? plain(values.company) : values.primaryAccountId;
 
@@ -38,10 +42,11 @@ export function useProfileChanges(input: {
   contactId: string;
   runbookId: string;
   deltas: readonly ProfileDelta[];
+  archived: boolean;
   revision: unknown;
   onSettled: () => void;
 }) {
-  const { contactId, runbookId, deltas, revision, onSettled } = input;
+  const { contactId, runbookId, deltas, archived, revision, onSettled } = input;
   /** One suggestion for each field at most, as the server takes them. */
   const [chosen, setChosen] = useState<Partial<Record<ProfileField, ProfileDelta>>>({});
   /** Saved values that can't be told from the contact's own text: a company keeps its own spelling. */
@@ -107,10 +112,17 @@ export function useProfileChanges(input: {
     setChosen(({ [delta.field]: _previous, ...others }) => (on ? { ...others, [delta.field]: delta } : others));
   }
 
-  const chosenDeltas = PROFILE_FIELDS.flatMap((field) => {
-    const delta = chosen[field];
-    return delta && !hasValue(delta) ? [delta] : [];
-  });
+  /** Whether the suggestion has a box. */
+  const isOffered = (delta: ProfileDelta) =>
+    !archived && !valuesFailed && delta.field !== "identity" && !hasValue(delta) && showsWhole(delta.liveValue);
+
+  /** Whether that box is ticked. Only such a suggestion is sent, so a choice ends with its box. */
+  function isChosen(delta: ProfileDelta): boolean {
+    const choice = chosen[delta.field];
+    return choice !== undefined && isSame(choice, delta) && isOffered(delta);
+  }
+
+  const chosenDeltas = PROFILE_FIELDS.flatMap((field) => deltas.find((delta) => delta.field === field && isChosen(delta)) ?? []);
 
   // A new company starts without a title. One that the contact already has from this runbook goes along,
   // or it would be lost.
@@ -129,7 +141,9 @@ export function useProfileChanges(input: {
     const fields = chosenDeltas.map((delta) => delta.field);
     setSaving(true);
     setResult(null);
-    const suggestsCompany = deltas.some((delta) => delta.field === "company" && !hasValue(delta) && showsWhole(delta.liveValue));
+    // The refusal this is for means that the contact has no company now. One that was suggested in place
+    // of another company would be refused too.
+    const suggestsCompany = deltas.some((delta) => delta.field === "company" && !plain(delta.crmValue) && isOffered(delta));
     let outcome: SaveResult = { saved: false, message: SAVE_UNKNOWN };
     try {
       const response = await fetch(`/api/contacts/${contactId}/runbook/${runbookId}/apply-deltas?includeLocalOnly=true`, {
@@ -143,10 +157,10 @@ export function useProfileChanges(input: {
         const { changes } = (await response.json()) as Pick<ApplyRunbookDeltasResult, "changes">;
         outcome = { saved: true, message: describeSaved(changes) };
         setChosen({});
-        const { company, primary_channel: channel } = chosen;
+        const channel = chosenDeltas.find((delta) => delta.field === "primary_channel");
         setConfirmed((before) => ({
           ...before,
-          ...(company ? { company: { liveValue: company.liveValue } } : {}),
+          ...(newCompany ? { company: { liveValue: newCompany.liveValue } } : {}),
           ...(channel ? { primary_channel: { liveValue: channel.liveValue } } : {}),
         }));
       } else {
@@ -161,7 +175,7 @@ export function useProfileChanges(input: {
     onSettled();
   }
 
-  return { chosen, chosenDeltas, newCompany, newTitle, keptTitle, titlesThere, endingJobs, valuesFailed, loadValues, choose, currentValue, hasValue, saving, result, apply };
+  return { isOffered, isChosen, chosenDeltas, newCompany, newTitle, keptTitle, titlesThere, endingJobs, valuesFailed, loadValues, choose, currentValue, hasValue, saving, result, apply };
 }
 
 function describeSaved(changes: ApplyRunbookDeltasResult["changes"]): string {

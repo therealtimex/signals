@@ -48,12 +48,13 @@ export function describeSaveRefusal(body: unknown, chosen: readonly ProfileField
   const { details } = (body ?? {}) as {
     details?: { reason?: string; field?: ProfileField; employer?: string | null };
   };
-  // Only a title for another job comes with an employer, which is null when it can't be named.
+  // Only a title for another job comes with an employer. It is null when the research was given none, but
+  // also when the contact's job there is gone or has become private, so that can't be told as a fact.
   if (details?.reason === "contact_changed" && details.employer !== undefined) {
-    const job = details.employer
-      ? `the job at ${webText(details.employer, 200)}, which is not the contact's current job`
-      : "another job than the contact's current one";
-    return `The suggested job title is for ${job}. ${TYPE_TITLE} Nothing was changed.`;
+    const why = details.employer
+      ? `The research was about the contact's job at ${webText(details.employer, 200)}. The contact's page shows another job now.`
+      : "The suggested job title may belong to another job than the one the contact's page shows now.";
+    return `${why} ${TYPE_TITLE} Nothing was changed.`;
   }
   if (details?.reason === "title_needs_company") {
     const next = suggestsCompany ? "Choose a suggested company too." : TYPE_TITLE;
