@@ -138,6 +138,11 @@ export type RunbookValidation =
   | { ok: true; synthesis: RunbookSynthesis }
   | { ok: false; issues: string[] };
 
+/** Zod's words, except where they repeat the value that was sent: it can be page text. */
+function describeIssue(issue: z.ZodIssue): string {
+  return issue.code === "invalid_enum_value" ? `must be one of ${issue.options.join(", ")}` : issue.message;
+}
+
 /**
  * Checks a result against the schemas and the rules between their fields. `contactSeenPosts` are the
  * seen posts of the job's contact, so any other `seenPostId` is foreign. Steps come back in order.
@@ -150,7 +155,7 @@ export function validateRunbookSynthesis(
   if (!parsed.success) {
     return {
       ok: false,
-      issues: parsed.error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`),
+      issues: parsed.error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${describeIssue(issue)}`),
     };
   }
 
@@ -211,28 +216,4 @@ export function withStoredCrmValues(
     const crmValue = (typeof stored === "string" && stored.trim()) || null;
     return crmValue === delta.liveValue ? [] : [{ ...delta, crmValue }];
   });
-}
-
-/**
- * The most restrictive scope of what the runbook rests on: private when the job's evidence was, or
- * when it draws on a private seen post. A link with the same URL counts even when the agent left out
- * its `seenPostId`; another form of the link doesn't, so `completeRunbookJob` also counts private
- * posts saved while the job ran.
- */
-export function resolveRunbookScope(
-  synthesis: Pick<RunbookSynthesis, "liveHooks" | "profileDeltas">,
-  context: { evidenceScope: RunbookScope; contactSeenPosts: readonly RunbookSeenPost[] },
-): RunbookScope {
-  if (context.evidenceScope === "local_only") return "local_only";
-  const citedIds = new Set(synthesis.liveHooks.map((hook) => hook.seenPostId));
-  const citedUrls = new Set([
-    ...synthesis.liveHooks.map((hook) => hook.url),
-    ...synthesis.profileDeltas.map((delta) => delta.sourceUrl),
-  ]);
-  const drawsOnPrivatePost = context.contactSeenPosts.some((post) => {
-    if (post.scope !== "local_only") return false;
-    const url = normalizeHttpUrl(post.url);
-    return citedIds.has(post.id) || (url !== null && citedUrls.has(url));
-  });
-  return drawsOnPrivatePost ? "local_only" : "shared";
 }

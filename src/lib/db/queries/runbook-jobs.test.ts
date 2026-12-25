@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db, sqlite } from "@/lib/db/client";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
-import { archiveContact, createContact, deleteContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, deleteContact, restoreContact } from "@/lib/db/queries/contacts";
 import { getContactRunbookState } from "@/lib/db/queries/contact-runbooks";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getWorkflowRun, listRunningTerminalAgentWorkflowRuns } from "@/lib/db/queries/workflows";
@@ -314,6 +314,15 @@ describe("completing a runbook job", () => {
     expect(complete(job.id, undefined, T0 + 170).outcome).toBe("completed");
   });
 
+  it("a contact archived during the research still gets the runbook, and has it when it comes back", () => {
+    const contactId = person();
+    const job = started(contactId);
+    archiveContact(contactId, "manual");
+    expect(complete(job.id).outcome).toBe("completed");
+    restoreContact(contactId);
+    expect(getContactRunbookState(contactId, "connect", { now: T0 + 61 })).toMatchObject({ freshness: "fresh" });
+  });
+
   it("an invalid result saves no runbook and may be corrected, until the attempts run out", () => {
     const contactId = person();
     const bad = runbookSynthesis({ confidence: 2 });
@@ -373,7 +382,9 @@ describe("what a runbook may cite", () => {
     ["a private post saved in the second the job started", { savedAt: T0 }, "local_only"],
     ["the same post cited by another form of its link", { savedAt: T0 + 30, link: (url) => `${url}?s=20` }, "local_only"],
     ["a shared post saved during the job", { savedAt: T0 + 30, scope: "shared" }, "shared"],
-    ["a private post from before the job, not cited", { savedAt: T0 - 1 }, "shared"],
+    ["a private post from before the job, not cited", { savedAt: T0 - 1 }, "local_only"],
+    ["an older private post cited by another form of its link", { savedAt: T0 - 1, link: (url) => `${url}?s=20` }, "local_only"],
+    ["a shared post from before the job", { savedAt: T0 - 1, scope: "shared" }, "shared"],
     ["a private post from before the job, cited by its link", { savedAt: T0 - 1, link: (url) => url }, "local_only"],
   ])("scope with %s", (_name, { scope, savedAt, link }, expected) => {
     const contactId = person();

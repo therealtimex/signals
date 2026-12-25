@@ -13,7 +13,7 @@ import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { interactions, runbookJobs } from "@/lib/db/schema";
 import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
-import { describeRunbookResearchStart, requestRunbookResearch } from "@/lib/runbook/research-job";
+import { describeRunbookResearchStart, readContactRunbook, requestRunbookResearch } from "@/lib/runbook/research-job";
 import { releaseRunbookJobsBeforeDelete, sweepRunbookJobs } from "@/lib/runbook/research-release";
 import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 import { resetCoreTables } from "@/test/db";
@@ -255,6 +255,15 @@ describe("runbook research job", () => {
     });
   });
 
+  it("shows the agent hidden characters in contact text as escapes", async () => {
+    const hidden = "\u{E0049}\u{E0067}\u202E\u200B";
+    const { host } = await startedJob({}, { bio: `Reporter${hidden}` });
+    const brief = readBrief(host);
+    for (const character of hidden) expect(brief).not.toContain(character);
+    const facts = JSON.parse(brief.split("```json\n")[1].split("\n```")[0]);
+    expect(facts.bio).toBe(`Reporter${hidden}`);
+  });
+
   describe("completing", () => {
     it("saves the runbook, private when it cites a post saved with the default scope", async () => {
       const { contact, job } = await startedJob();
@@ -479,6 +488,50 @@ describe("runbook research job", () => {
       expect(JSON.stringify(bad).length).toBeLessThan(4_000);
     });
 
+    it("keeps submitted text out of the stored issues, and stores few and short ones", async () => {
+      const { contact, job } = await startedJob();
+      const said = "What the private post said";
+      const steps = Array.from({ length: 200 }, () => ({ order: 1, channel: said, actionType: said, instruction: "x" }));
+      let bad = {} as ToolResult;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        bad = await complete(job.id, runbookSynthesis({ archetype: said, steps }));
+      }
+      expect(bad.details!.issues[0]).toMatch(/^archetype: must be one of /);
+      const stored = getRunbookJobById(job.id)!;
+      expect(stored).toMatchObject({ status: "failed", errorCode: "synthesis_invalid" });
+      expect(stored.error!.length).toBeLessThan(3_500);
+      expect(JSON.stringify([bad, stored, readContactRunbook(contact.id, "connect")])).not.toContain(said);
+      expect(getWorkflowRun(job.workflowRunId)?.errors).toBe(JSON.stringify(["The agent's result did not pass the checks."]));
+    });
+
+    it.each([
+      ["a private post", "local_only"],
+      ["a shared post", "shared"],
+    ] as const)("shows what the agent wrote on failure to the person, and to others only when it isn't private (%s)", async (_case, scope) => {
+      const { contact, job } = await startedJob();
+      logSeenPost({ contactId: contact.id, url: "https://example.com/p", excerpt: "One", scope });
+      const said = "The post about the move says nothing.";
+      await invoke("complete_runbook_job", { jobId: job.id, success: false, error: said });
+
+      const read = [await invoke("get_runbook_job", { jobId: job.id }), readContactRunbook(contact.id, "connect")];
+      for (const answer of read) expect(JSON.stringify(answer).includes(said)).toBe(scope === "shared");
+      expect(JSON.stringify(readContactRunbook(contact.id, "connect", { includeLocalOnly: true }))).toContain(said);
+      expect(getWorkflowRun(job.workflowRunId)?.errors).toBe(JSON.stringify(["The agent could not finish the research."]));
+    });
+
+    it("keeps an older private post private when the agent saves it again and only retells it", async () => {
+      const { contact, job } = await startedJob();
+      const input = { contactId: contact.id, url: "https://example.com/p", excerpt: "Moves to Oslo in May" };
+      const { seenPost } = logSeenPost(input);
+      db.update(interactions).set({ createdAt: job.createdAt - 86_400 }).where(eq(interactions.id, seenPost.id)).run();
+      expect(await invoke("log_seen_post", input)).toMatchObject({ seenPost: { id: seenPost.id } });
+
+      const done = await complete(job.id, zeroHookSynthesis({ strategy: "Ask about the move to Oslo." }));
+      expect(done).toMatchObject({ accepted: true, scope: "local_only", private: true });
+      const answers = [done, await invoke("get_runbook_job", { jobId: job.id }), readContactRunbook(contact.id, "connect")];
+      expect(JSON.stringify(answers)).not.toContain("Oslo");
+    });
+
     it("takes a result from an agent that answers before its launch is recorded", async () => {
       let answered: Promise<ToolResult> | undefined;
       const { host, job } = await startedJob({
@@ -697,6 +750,21 @@ describe("runbook research job", () => {
           expect(host.state.terminated).toEqual([session.id]);
         },
       );
+    });
+
+    it("releases a job whose thread was deleted, but not on another 404", async () => {
+      const { host, job } = await startedJob();
+      await complete(job.id, runbookSynthesis());
+      host.state.deleted = "WORKSPACE";
+      await sweep(host, nowSec() + 600);
+      expect(getRunbookJobById(job.id)?.releasedAt).toBeNull();
+
+      host.state.deleted = "THREAD";
+      await sweep(host);
+      expect(getRunbookJobById(job.id)?.releasedAt).toEqual(expect.any(Number));
+      const calls = host.state.calls.length;
+      await sweep(host);
+      expect(host.state.calls).toHaveLength(calls);
     });
 
     it("closes only the job's own thread", async () => {

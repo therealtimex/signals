@@ -9,6 +9,7 @@ import {
   failRunbookJob,
   getLatestRunbookJob,
   getRunbookJobById,
+  isRunbookJobPrivate,
   recordRunbookJobLaunch,
   startRunbookJob,
   timeOutRunbookJob,
@@ -175,8 +176,12 @@ async function handOffRunbookJob(job: RunbookJobView, input: RunbookResearchInpu
   }
 }
 
+const PRIVATE_AGENT_ERROR = "The agent could not finish the research. What it wrote about that is private.";
+
 /** A job as callers and agents see it, without its run id or session id. */
-export function describeRunbookJob(job: RunbookJobView) {
+export function describeRunbookJob(job: RunbookJobView, options: { includeLocalOnly?: boolean } = {}) {
+  // The agent's own words can come from a private post, like the runbook's.
+  const withheld = job.errorCode === "agent_failed" && !options.includeLocalOnly && isRunbookJobPrivate(job);
   return {
     jobId: job.id,
     contactId: job.contactId,
@@ -184,7 +189,7 @@ export function describeRunbookJob(job: RunbookJobView) {
     status: job.status,
     // Not recorded until the job has a thread.
     dispatchState: job.dispatchState ?? "dispatching",
-    error: job.error?.slice(0, 1_000) ?? null,
+    error: withheld ? PRIVATE_AGENT_ERROR : (job.error?.slice(0, 1_000) ?? null),
     errorCode: job.errorCode,
     createdAt: job.createdAt,
     deadlineAt: job.deadlineAt,
@@ -221,6 +226,6 @@ export function readContactRunbook(contactId: string, goal: RelationshipGoal, op
     ...state,
     private: state.scope === "local_only",
     runbook: state.runbook && describeRunbook(state.runbook),
-    job: job && describeRunbookJob(job),
+    job: job && describeRunbookJob(job, options),
   };
 }

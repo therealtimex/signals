@@ -1,9 +1,9 @@
-import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
-import { contactRunbooks, interactions } from "@/lib/db/schema";
+import { contactRunbooks, interactions, runbookJobs } from "@/lib/db/schema";
 import type { ContactRunbook } from "@/lib/db/types";
 import type { RelationshipGoal } from "@/lib/relationship-goals";
 import type {
@@ -88,7 +88,7 @@ export function getContactRunbookState(
   const reasons: RunbookStaleReason[] = [];
   if ((options.now ?? nowSec()) >= row.expiresAt) reasons.push("expired");
   if (assembleRunbookEvidence(contactId, goal)?.evidenceHash !== row.evidenceHash) reasons.push("evidence_changed");
-  if (hasNewInboundInteraction(contactId, row.generatedAt)) reasons.push("new_interaction");
+  if (hasNewInboundInteraction(contactId, researchStart(row))) reasons.push("new_interaction");
 
   return {
     freshness: reasons.length === 0 ? "fresh" : reasons[0] === "expired" ? "expired" : "stale",
@@ -100,8 +100,18 @@ export function getContactRunbookState(
   };
 }
 
+/** The runbook rests on what was known when its job started; the agent saw nothing that came in later. */
+function researchStart(runbook: ContactRunbook): number {
+  const job = db
+    .select({ startedAt: runbookJobs.createdAt })
+    .from(runbookJobs)
+    .where(eq(runbookJobs.resultRunbookId, runbook.id))
+    .get();
+  return job?.startedAt ?? runbook.generatedAt;
+}
+
 /**
- * Something the contact said or did, recorded after `since`. By `created_at`, so an older exchange
+ * Something the contact said or did, recorded at `since` or later. By `created_at`, so an older exchange
  * imported later counts. Our own outbound steps don't: following the runbook must not make it stale.
  */
 function hasNewInboundInteraction(contactId: string, since: number): boolean {
@@ -112,7 +122,7 @@ function hasNewInboundInteraction(contactId: string, since: number): boolean {
       .where(
         and(
           eq(interactions.contactId, contactId),
-          gt(interactions.createdAt, since),
+          gte(interactions.createdAt, since),
           inArray(interactions.direction, ["inbound", "mutual"]),
           ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
         ),

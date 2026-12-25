@@ -21,8 +21,6 @@ import {
   requestRunbookResearch,
 } from "@/lib/runbook/research-job";
 
-const ISSUE_MAX_CHARS = 300;
-const ISSUES_MAX = 10;
 const STOP_NOTE = "Stop working in this thread. Signals closes this terminal session.";
 
 function jobNotFound(jobId: string) {
@@ -103,8 +101,7 @@ export async function handleCompleteRunbookJob(input: z.infer<typeof completeRun
             ? "The runbook was not saved. Fix the issues and submit it again."
             : `The runbook was not saved, and the job failed. ${STOP_NOTE}`,
         details: {
-          // An issue can repeat what was submitted, which can be page text of any length.
-          issues: result.issues.slice(0, ISSUES_MAX).map((issue) => issue.slice(0, ISSUE_MAX_CHARS)),
+          issues: result.issues,
           attemptsRemaining: result.attemptsRemaining,
         },
         status: result.job.status,

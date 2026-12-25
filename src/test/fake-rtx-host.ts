@@ -51,6 +51,8 @@ export function createFakeRtxHost(options: FakeHostOptions = {}) {
     down: false,
     /** Every call waits until its signal aborts while true. */
     hung: false,
+    /** Lists sessions as if this were gone: the real host's 404 and its code. */
+    deleted: null as "THREAD" | "WORKSPACE" | null,
     sessions: [] as FakeSession[],
     threads: [] as Array<{ slug: string; name: string }>,
     messages: [] as Array<{ threadSlug: string; message: string }>,
@@ -123,6 +125,7 @@ export function createFakeRtxHost(options: FakeHostOptions = {}) {
     }
 
     if (path === "/cli/list-terminal-sessions") {
+      if (state.deleted) return json({ success: false, code: `${state.deleted}_NOT_FOUND`, error: "does not exist" }, 404);
       const wanted = url.searchParams.get("threadSlug");
       return json({
         success: true,

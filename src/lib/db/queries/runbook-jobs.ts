@@ -16,7 +16,6 @@ import { contactRunbooks, contacts, interactions, runbookJobs, workflowRuns } fr
 import type { RunbookJob } from "@/lib/db/types";
 import type { RelationshipGoal } from "@/lib/relationship-goals";
 import {
-  resolveRunbookScope,
   validateRunbookSynthesis,
   withStoredCrmValues,
   type RunbookScope,
@@ -33,6 +32,14 @@ export const RUNBOOK_JOB_DEADLINE_SEC = 10 * 60;
 export const RUNBOOK_MAX_OPEN_JOBS = 1;
 /** Results that fail validation before the job itself fails. */
 export const RUNBOOK_JOB_MAX_ATTEMPTS = 3;
+const ISSUES_MAX = 10;
+const ISSUE_MAX_CHARS = 300;
+
+/** What the run says in place of an error that comes from the agent: a run doesn't know what is private. */
+const RUN_ERRORS: Record<string, string> = {
+  agent_failed: "The agent could not finish the research.",
+  synthesis_invalid: "The agent's result did not pass the checks.",
+};
 
 /** Source ids and scope of what the agent was given. `local_only` makes the runbook private. */
 export type RunbookJobProvenance = { scope: RunbookScope } & Record<string, unknown>;
@@ -118,7 +125,7 @@ function endOpenJobs(
   if (ended.length === 0) return [];
   runner
     .update(workflowRuns)
-    .set({ status: "failed", errors: JSON.stringify([end.error]), completedAt: end.now, updatedAt: end.now })
+    .set({ status: "failed", errors: JSON.stringify([RUN_ERRORS[end.errorCode] ?? end.error]), completedAt: end.now, updatedAt: end.now })
     .where(
       and(
         inArray(workflowRuns.id, ended.map((job) => job.workflowRunId)),
@@ -144,7 +151,11 @@ function timeOutJobs(where: SQL | undefined, now: number, runner: DbRunner): str
 
 type ContactBlock = { reason: "contact_not_found" | "contact_merged" | "contact_archived"; message: string };
 
-/** Why nothing may be written for this contact, or null. */
+/**
+ * Why no research may start for this contact and no suggestion may be applied to it, or null. A job
+ * that was open when its contact was archived still stores its result, so that it is there if the
+ * contact comes back. Only a merge ends the job.
+ */
 export function contactBlock(contactId: string, runner: DbRunner): ContactBlock | null {
   const contact = runner.select({ metadata: contacts.metadata }).from(contacts).where(eq(contacts.id, contactId)).get();
   if (!contact) return { reason: "contact_not_found", message: `Contact not found: ${contactId}` };
@@ -383,15 +394,7 @@ export function completeRunbookJob(input: {
 
       const provenance = JSON.parse(job.provenance) as RunbookJobProvenance;
       const { synthesis } = validation;
-      // The agent read what it saved while the job ran, whether or not its result cites it.
-      const savedPrivatePost = contactSeenPosts.some(
-        (post) => post.scope === "local_only" && post.createdAt >= job.createdAt,
-      );
-      const scope = resolveRunbookScope(synthesis, {
-        // Anything but an explicit "shared" is treated as private.
-        evidenceScope: provenance.scope === "shared" && !savedPrivatePost ? "shared" : "local_only",
-        contactSeenPosts,
-      });
+      const scope = scopeOf(provenance, contactSeenPosts);
       const model = input.model?.trim() || job.agentModel;
       const runbook = replaceActiveRunbook(
         {
@@ -399,7 +402,6 @@ export function completeRunbookJob(input: {
           goal: job.goal,
           synthesis: {
             ...synthesis,
-            // Only now: a dropped suggestion was still read, so its source counts for the scope above.
             profileDeltas: withStoredCrmValues(
               synthesis.profileDeltas,
               JSON.parse(job.evidence) as Record<string, unknown>,
@@ -447,7 +449,35 @@ export function completeRunbookJob(input: {
   );
 }
 
-function seenPostsOf(contactId: string, runner: DbRunner): Array<RunbookSeenPost & { createdAt: number }> {
+/**
+ * Private when what the agent was given was, or when the contact has any private seen post. Which
+ * posts the agent read can't be told from its result: it can retell one without citing it, and saving
+ * one again keeps its old time. Anything but an explicit "shared" is treated as private.
+ */
+function scopeOf(provenance: RunbookJobProvenance, contactSeenPosts: readonly RunbookSeenPost[]): RunbookScope {
+  return provenance.scope === "shared" && contactSeenPosts.every((post) => post.scope === "shared")
+    ? "shared"
+    : "local_only";
+}
+
+/** Whether what the agent wrote about this job may hold private text: by the job itself, or by its contact's runbook. */
+export function isRunbookJobPrivate(job: Pick<RunbookJobView, "contactId" | "goal" | "provenance">): boolean {
+  if (scopeOf(job.provenance, seenPostsOf(job.contactId, db)) !== "shared") return true;
+  const active = db
+    .select({ scope: contactRunbooks.scope })
+    .from(contactRunbooks)
+    .where(
+      and(
+        eq(contactRunbooks.contactId, job.contactId),
+        eq(contactRunbooks.goal, job.goal),
+        eq(contactRunbooks.status, "active"),
+      ),
+    )
+    .get();
+  return active !== undefined && active.scope !== "shared";
+}
+
+function seenPostsOf(contactId: string, runner: DbRunner): RunbookSeenPost[] {
   return runner
     .select()
     .from(interactions)
@@ -455,16 +485,17 @@ function seenPostsOf(contactId: string, runner: DbRunner): Array<RunbookSeenPost
     .all()
     .map((row) => {
       const { id, url, scope } = toSeenPost(row);
-      return { id, url, scope, createdAt: row.createdAt };
+      return { id, url, scope };
     });
 }
 
 function recordInvalidResult(
   job: RunbookJob,
-  issues: string[],
+  allIssues: string[],
   now: number,
   runner: DbRunner,
 ): CompleteRunbookJobResult {
+  const issues = allIssues.slice(0, ISSUES_MAX).map((issue) => issue.slice(0, ISSUE_MAX_CHARS));
   const attempts = job.attempts + 1;
   const error = `The runbook failed validation: ${issues.join("; ")}`;
   runner

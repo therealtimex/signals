@@ -10,6 +10,7 @@ import {
 import { RUNBOOK_ZERO_HOOK_MAX_CONFIDENCE } from "@/lib/runbook/contract";
 import { RELATIONSHIP_GOAL_LABELS } from "@/lib/relationship-goals";
 import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
+import { serializeUntrustedData } from "@/lib/untrusted-data";
 
 /** Raise it when the brief changes what the agent is asked to do. */
 export const RUNBOOK_RESEARCH_PROMPT_VERSION = 1;
@@ -40,7 +41,7 @@ const oneOf = (values: readonly string[]) => values.join(" | ");
 
 export function buildRunbookResearchBrief(job: RunbookJobView, signalsBaseUrl: string): string {
   // JSON keeps the facts on quoted lines; without backticks they can't close the code block either.
-  const facts = JSON.stringify(cappedContactFacts(job), null, 2).replaceAll("`", "\\u0060");
+  const facts = serializeUntrustedData(cappedContactFacts(job)).replaceAll("`", "\\u0060");
   const invoke = `${signalsCliCommand("agent-tools invoke --agent --stdin", { baseUrl: signalsBaseUrl })} <<'JSON'`;
 
   return `# Contact research job
@@ -65,7 +66,7 @@ Find what one contact published recently on public sources, then hand Signals a 
 ## Steps
 1. Check the contact's current role, organization and main publication.
 2. Look for 3 to 5 recent things they published or said in public, newest first.
-3. Save each one, and keep the \`seenPost.id\` that comes back, also when Signals already had the post. Every hook needs that id and the URL you saved, because Signals uses them to keep private posts private. If a post can't be saved, leave it out of the runbook. Leave \`scope\` out: saved posts stay private.
+3. Save each one, and keep the \`seenPost.id\` that comes back, also when Signals already had the post. Every hook needs that id and the URL you saved. If a post can't be saved, leave it out of the runbook. Leave \`scope\` out: saved posts stay private.
 
 \`\`\`bash
 ${invoke}

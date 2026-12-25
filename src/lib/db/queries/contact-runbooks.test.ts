@@ -163,11 +163,19 @@ describe("runbook freshness", () => {
     expect(read(contactId)).toMatchObject({ freshness: "stale", reasons: ["new_interaction"] });
   });
 
+  it.each([["in the second the research started", T0], ["during the research", T0 + 30], ["in the second it ended", DONE]])(
+    "new_interaction: one recorded %s, which the agent never saw",
+    (_when, createdAt) => {
+      const { contactId } = researched(undefined, (id) => interaction(id, { createdAt }));
+      expect(read(contactId)).toMatchObject({ freshness: "stale", reasons: ["new_interaction"] });
+    },
+  );
+
   it("an outbound, undirected or earlier interaction doesn't make it stale", () => {
     const { contactId } = researched();
     interaction(contactId, { direction: "outbound" });
     interaction(contactId, { direction: null, interactionType: "note" });
-    interaction(contactId, { createdAt: DONE - 1 });
+    interaction(contactId, { createdAt: T0 - 1 });
     expect(read(contactId)).toMatchObject({ freshness: "fresh", newSeenPosts: 0 });
   });
 

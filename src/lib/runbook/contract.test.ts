@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  resolveRunbookScope,
   RUNBOOK_MAX_HOOKS,
   RUNBOOK_MAX_PROFILE_DELTAS,
   validateRunbookSynthesis,
@@ -171,33 +170,5 @@ describe("runbook contract: rules between fields", () => {
   it("reports every broken rule at once", () => {
     const input = zeroHookSynthesis({ confidence: 0.9, steps: [runbookStep({ actionType: "quote_post", hookRef: "h1" })] });
     expect(check(input).split("\n")).toHaveLength(3);
-  });
-});
-
-describe("runbook scope", () => {
-  const posts: RunbookSeenPost[] = [
-    { id: "private", url: "https://x.com/ann/status/1", scope: "local_only" },
-    { id: "public", url: "https://x.com/ann/status/2", scope: "shared" },
-  ];
-  const scopeOf = (
-    hook: Parameters<typeof liveHook>[0],
-    evidenceScope: "shared" | "local_only" = "shared",
-    deltaUrl = "https://example.com/team",
-  ) =>
-    resolveRunbookScope(
-      { liveHooks: [liveHook(hook)], profileDeltas: [profileDelta({ sourceUrl: deltaUrl })] },
-      { evidenceScope, contactSeenPosts: posts },
-    );
-
-  it("is shared only when nothing it draws on is private", () => {
-    expect(scopeOf({})).toBe("shared");
-    expect(scopeOf({ seenPostId: "public", url: posts[1].url })).toBe("shared");
-    expect(scopeOf({}, "local_only")).toBe("local_only");
-    expect(scopeOf({ seenPostId: "private" })).toBe("local_only");
-  });
-
-  it("is private when a hook or delta links a private seen post without citing its id", () => {
-    expect(scopeOf({ url: posts[0].url })).toBe("local_only");
-    expect(scopeOf({}, "shared", posts[0].url)).toBe("local_only");
   });
 });

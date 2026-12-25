@@ -14,7 +14,7 @@ import { deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { completeRunbookJob, startRunbookJob } from "@/lib/db/queries/runbook-jobs";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
-import { contactRunbooks, contacts, workflowRuns } from "@/lib/db/schema";
+import { contactRunbooks, contacts, interactions, workflowRuns } from "@/lib/db/schema";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import type { RelationshipGoal } from "@/lib/relationship-goals";
 import { withTerminalThreadAdmission } from "@/lib/rtx/runtime-sessions";
@@ -261,6 +261,20 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
     expect(instructions).toContain("This runbook is private");
     // A launch is shared unless the call that creates it says otherwise.
     expect(instructions).toMatch(/out of a shared writing launch.*`scope: "local_only"` in the upsert_launch call that creates it/);
+  });
+
+  it("gives its private rules to a runbook that retells an older private post without citing it", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    const post = logSeenPost({ contactId: contact.id, url: HOOK_URL, excerpt: `We shipped ${SENTINEL} today.` }).seenPost;
+    db.update(interactions).set({ createdAt: post.seenAt - 86_400 }).where(eq(interactions.id, post.id)).run();
+    const runbook = research(contact.id, { private: true, synthesis: { liveHooks: [liveHook({ url: `${HOOK_URL}?s=20` })] } });
+
+    const answer = await dispatch(contact.id);
+
+    expect(answer.runbook).toMatchObject({ id: null, private: true, used: true });
+    expect(JSON.stringify(answer)).not.toContain(SENTINEL);
+    expect(JSON.stringify(answer)).not.toContain(runbook.id);
+    expect(split(lastBrief()).instructions).toContain("This runbook is private");
   });
 
   it("leaves the run's own rules in place: it only proposes, and private sources need the operator's approval", async () => {

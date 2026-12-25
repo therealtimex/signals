@@ -71,8 +71,10 @@ async function closeRunbookTerminal(
     fetchImpl(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   const { workspaceSlug, threadSlug } = terminal;
 
-  const list = async (): Promise<{ sessions: TerminalRuntimeSessionSnapshot[]; guarded: boolean } | null> => {
+  const list = async (): Promise<{ sessions: TerminalRuntimeSessionSnapshot[]; guarded: boolean } | "deleted" | null> => {
     const seen = await inspectTerminalRuntimeSessions({ workspaceSlug, threadSlug, includeClosed: false }, env, boundedFetch);
+    // Someone deleted the thread, and nothing can be started in it any more.
+    if (seen.errorCode === "THREAD_NOT_FOUND") return "deleted";
     if (!seen.available) return null;
     return {
       // Everything returned gets closed, so don't rely on the host having applied the filter.
@@ -83,6 +85,7 @@ async function closeRunbookTerminal(
 
   const before = await list();
   if (!before) return false;
+  if (before === "deleted") return true;
   if (before.sessions.length === 0) return options.emptyIsFinal || terminal.sessionId !== null;
 
   let closed = 0;
@@ -116,7 +119,9 @@ async function closeRunbookTerminal(
     });
     if (result.success) closed += 1;
   }
-  return closed > 0 && (await list())?.sessions.length === 0;
+  if (closed === 0) return false;
+  const after = await list();
+  return after === "deleted" || after?.sessions.length === 0;
 }
 
 /** Closes the sessions of a job that no longer has a row, retrying in the background if it can't yet. */

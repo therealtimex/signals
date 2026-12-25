@@ -637,6 +637,8 @@ export type TerminalRuntimeSessionInspection = {
    */
   unavailableReason?: "not_configured" | "request_failed";
   error?: string;
+  /** RealTimeX's own code for the refusal, such as `THREAD_NOT_FOUND`. */
+  errorCode?: string;
 };
 
 function flattenTerminalRuntimeSessions(body: Record<string, unknown>): TerminalRuntimeSessionSnapshot[] {
@@ -812,6 +814,7 @@ export async function inspectTerminalRuntimeSessions(
           typeof body.error === "string"
             ? body.error
             : `Failed to list terminal sessions (${response.status})`,
+        ...(typeof body.code === "string" ? { errorCode: body.code } : {}),
       };
     }
     const capabilities =
