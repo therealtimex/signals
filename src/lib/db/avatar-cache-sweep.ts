@@ -1,14 +1,14 @@
-import { and, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
-import { db, sqlite } from "@/lib/db/client";
+import { sqlite } from "@/lib/db/client";
+import { armAvatarCacheSweep } from "@/lib/db/queries/avatar-sweep-job";
 import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
   nextThrottledAvatarRetries,
   planAvatarSourceRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
-import { scheduledJobs } from "@/lib/db/schema";
 import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
+
+export { AVATAR_CACHE_SWEEP_JOB_TYPE } from "@/lib/db/queries/avatar-sweep-job";
 
 /**
  * Unattended avatar backfill.
@@ -21,7 +21,6 @@ import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-c
  * It is deliberately slow. The resolver behind most remaining contacts allows on the order of 50
  * requests a day, so this is sized to trickle over weeks rather than to finish in one run (#435).
  */
-export const AVATAR_CACHE_SWEEP_JOB_TYPE = "maintenance:avatar-cache-sweep";
 export const AVATAR_CACHE_SWEEP_BATCH = 25;
 
 /**
@@ -187,28 +186,5 @@ export function ensureAvatarCacheSweepJob(
     if (!keepPause) runAt = retries[0]!;
   }
 
-  const existing = db
-    .select({ id: scheduledJobs.id })
-    .from(scheduledJobs)
-    .where(
-      and(
-        eq(scheduledJobs.jobType, AVATAR_CACHE_SWEEP_JOB_TYPE),
-        eq(scheduledJobs.status, "pending"),
-        eq(scheduledJobs.enabled, 1),
-      ),
-    )
-    .get();
-  if (existing) return false;
-
-  db.insert(scheduledJobs)
-    .values({
-      id: nanoid(),
-      jobType: AVATAR_CACHE_SWEEP_JOB_TYPE,
-      status: "pending",
-      runAt,
-      enabled: 1,
-      payload: JSON.stringify({}),
-    })
-    .run();
-  return true;
+  return armAvatarCacheSweep(runAt);
 }
