@@ -778,7 +778,8 @@ changes" below).
   anyway. It recognizes that turn by its id. Any other work there is left to finish first, whenever it
   started, and so is work Signals can't identify. Text typed in the terminal itself, or a message sent
   while the agent was working, keeps even an idle session open until RealTimeX can tell that the work
-  on it has ended, possibly for good. The check runs every minute, and after a restart.
+  on it has ended, possibly for good. The check runs every minute, and after a restart. When the job's
+  thread was deleted in RealTimeX, there is nothing left to close.
   Deleting a contact closes its job's session first. If RealTimeX doesn't answer, or one of these
   reasons keeps the session open, Signals retries for about 12 minutes while it keeps running.
 - **Suggested changes.** Each entry of `profileDeltas` names a `field`, the `liveValue` a source
@@ -790,13 +791,18 @@ changes" below).
   handle of an account is not given to the research agent. Two Google accounts can't be told apart
   then, so neither is suggested as `primary_channel`.
 - **Reading.** `GET /api/contacts/:id/runbook?goal=connect` returns the runbook, its `freshness`
-  (`fresh`, `stale`, `expired` or `missing`) with `reasons`, and the latest `job`.
+  (`fresh`, `stale`, `expired` or `missing`) with `reasons`, and the latest `job`. `new_interaction`
+  means that something from the contact was recorded since the research started.
 - **On screen.** The Target Playbook on the contact's Audience tab starts the research, shows the job
   and the runbook for the chosen goal, private ones too, and says before and after a dispatch whether
   the run uses it. Opening the tab only reads.
-- **Privacy.** Posts the agent saves are private (`local_only`), and that makes the runbook private.
-  A private runbook reads `private: true` with `runbook: null`, never `missing`. The `GET` route
-  returns its content with `includeLocalOnly=true`; the tools never do.
+- **Privacy.** A runbook is private when the contact has any private (`local_only`) seen post at the
+  time the result is stored, no matter who saved the post, when, or whether the runbook cites it. A
+  post is saved as private unless the call says `scope: "shared"`, and the agent is told to leave
+  `scope` out. A private runbook reads `private: true` with `runbook: null`, never `missing`. The
+  `GET` route returns its content with `includeLocalOnly=true`; the tools never do. What the agent wrote when it
+  gave up (`job.error`) is withheld in the same way while the contact has a private seen post or its
+  runbook for the goal is private. The workflow run never holds it.
 - **Use in a dispatch.** `dispatch_goal_tactic` (and its route) gives a fresh runbook for the
   dispatched goal to the nurture run's agent, in a section of its own in the brief, also when the
   caller passes `customPrompt`. Its text goes nowhere else: not into the task, the returned `tactic`
@@ -857,7 +863,9 @@ there is no agent tool for it, and an agent must not call it on its own.
 - **Refusals** write nothing and give `details.reason`, with `details.field` when one field is the cause.
   `404`: `contact_not_found`, `runbook_not_found` (also another contact's runbook). `400`:
   `identity_not_supported`, or an invalid body. `409`: `contact_changed` (the contact no longer has
-  `crmValue`), `suggestion_mismatch` (the runbook has no such suggestion), `runbook_not_active`,
+  `crmValue`, or a title was sent without its company and the contact's current job is not a shared one
+  at the employer the research was given or at the company the runbook suggests),
+  `suggestion_mismatch` (the runbook has no such suggestion), `runbook_not_active`,
   `runbook_private`, `contact_archived`, `contact_merged`, `title_needs_company`, `no_account_for_bio`,
   `bio_from_inactive_account`, `channel_not_an_account`, and `changes_conflict` (one confirmed change
   would undo another).
