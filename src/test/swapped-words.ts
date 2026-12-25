@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
 import { contactChannels, contactIdentities, contacts } from "@/lib/db/schema";
+import { eventLoopTurn } from "@/test/event-loop-turn";
 import type { Incoming } from "@/test/shared-address";
 
 type Way = {
@@ -129,7 +130,9 @@ export function describeSwappedWords(way: string, { bring, reset, sends, share =
     const wrong: string[] = [];
     let first: Map<string | null, string> | undefined;
     for (let round = 1; round <= 2; round++) {
+      await eventLoopTurn();
       await bring(...rows.flatMap((row) => row.brought));
+      await eventLoopTurn();
       const states = allStates();
       const byEmail = Map.groupBy(states, ([, { email }]) => email);
       const now = new Map([...byEmail].map(([email, found]) => [email, found.map(([id]) => id).sort().join()]));

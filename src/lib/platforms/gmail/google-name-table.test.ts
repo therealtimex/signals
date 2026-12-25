@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { contactChannels, contacts } from "@/lib/db/schema";
 import { namesFit } from "@/lib/platforms/gmail/same-person";
+import { eventLoopTurn } from "@/test/event-loop-turn";
 import { googleWays, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 
 // The longest of these take 13 seconds on a fast machine and over 40 on a slow one.
@@ -145,7 +146,9 @@ it.each(googleWays(google).map((one, place) => ({ ...one, place })))(
     const before = everyContact();
     const cards = table.map(({ card, email }) => ({ ...card, emails: [email], company: "Newco", id: email }));
 
+    await eventLoopTurn();
     await bring(...cards);
+    await eventLoopTurn();
     const first = everyContact();
     expect(await bring(...cards)).toMatchObject({ added: 0, errors: [] });
     const after = everyContact();
@@ -179,8 +182,11 @@ it.each(googleWays(google).map((one, place) => ({ ...one, place })))(
       const cards = table.flatMap((row) =>
         order.map((who) => ({ ...row.cardOf(row[who]), emails: [row.email], company: `${who} now`, id: `${who} ${row.email}` })),
       );
+      await eventLoopTurn();
       expect((await bring(...cards)).errors).toEqual([]);
+      await eventLoopTurn();
       expect(await bring(...cards)).toMatchObject({ added: 0, errors: [] });
+      await eventLoopTurn();
       const now = contactsAt();
       results.push(
         table.map(({ label, there, email }) => {
