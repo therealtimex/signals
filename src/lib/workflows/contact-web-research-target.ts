@@ -114,6 +114,10 @@ export function describeResearchTargetError(
     }
     case "TARGET_ACTIVATION_UNSUPPORTED":
       return `The ${platform} browser session is signed in as a different account and cannot switch automatically. Open Settings → Platform connections, use the configured account (or a dedicated connection), verify it, then retry.`;
+    case "TARGET_IDENTITY_UNREADABLE":
+      return `The ${platform} browser session looks signed in, but Signals couldn't read which account it is. Check in ${sessionName} that your own ${platform} profile opens, then retry.`;
+    case "TARGET_PAGE_UNAVAILABLE":
+      return `Signals couldn't use the ${platform} page in the ${sessionName} browser session. Check that ${platform} loads there, then retry.`;
     case "CONNECTION_UNAVAILABLE":
       return `The RealTimeX Browser session ${sessionName} could not be started. Check Settings → Platform connections, then retry.`;
     case "SESSION_LEASE_HELD": {
@@ -186,6 +190,8 @@ export async function prepareContactWebResearchTarget(
   const configuredTargetId = explicitTargetId(input.config);
   if (!configuredTargetId) {
     const unavailablePlatforms: ContactWebResearchTargetPlatform[] = [];
+    // A LinkedIn that can't be checked doesn't stop research on X; without X either, it is the reason.
+    let uncheckable: ContactWebResearchTargetError | null = null;
     for (const platform of CONTACT_WEB_RESEARCH_TARGET_PLATFORM_ORDER) {
       try {
         const prepared = await prepareCurrentPlatformTarget(
@@ -219,16 +225,20 @@ export async function prepareContactWebResearchTarget(
           unavailablePlatforms.push(platform);
           continue;
         }
-        return {
-          ok: false,
-          error: researchTargetError(error.code, {
-            platform,
-            sessionName: "signals-publish",
-            ...(error.details ?? {}),
-          }),
-        };
+        const failure = researchTargetError(error.code, {
+          platform,
+          sessionName: "signals-publish",
+          ...(error.details ?? {}),
+        });
+        if (error.code === "TARGET_IDENTITY_UNREADABLE" || error.code === "TARGET_PAGE_UNAVAILABLE") {
+          unavailablePlatforms.push(platform);
+          uncheckable ??= failure;
+          continue;
+        }
+        return { ok: false, error: failure };
       }
     }
+    if (uncheckable) return { ok: false, error: uncheckable };
     return {
       ok: false,
       error: researchTargetError("NO_RESEARCH_TARGET", {

@@ -97,6 +97,10 @@ export function describeNetworkSnowballTargetError(
     case "LOGIN_REQUIRED":
     case "TARGET_NOT_ACTIVE":
       return `Network Snowball requires an authenticated ${platform} identity in ${sessionName}. Open Settings → Platform connections, sign in, then retry.`;
+    case "TARGET_IDENTITY_UNREADABLE":
+      return `The ${platform} browser session looks signed in, but Signals couldn't read which account it is. Check in ${sessionName} that your own ${platform} profile opens, then retry.`;
+    case "TARGET_PAGE_UNAVAILABLE":
+      return `Signals couldn't use the ${platform} page in the ${sessionName} browser session. Check that ${platform} loads there, then retry.`;
     case "SESSION_LEASE_HELD": {
       const holder = typeof details.holder === "string" ? details.holder : "another workflow";
       const retryAfter =

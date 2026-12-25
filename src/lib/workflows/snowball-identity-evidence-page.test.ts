@@ -158,6 +158,22 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     expect(probeUrls).toEqual([HOME, HOME]);
   });
 
+  it("knows the owner in another spelling of the same name", async () => {
+    const { run, scopeToken, ownerHandle } = createSnowballIdentityEvidenceRun();
+    mockConfirmedOwner(ownerHandle.replace("session-owner", "Session%2Downer"));
+    const first = recordingPage("page1", usableExtraction);
+    vi.mocked(withPlatformBrowserPage).mockImplementation((async (
+      _platform: string,
+      _sessionName: string,
+      callback: (page: Page) => Promise<unknown>,
+    ) => callback(first.page)) as never);
+
+    await expect(attestSnowballLinkedInIdentity(
+      inputFor(scopeToken),
+      { now: () => 1_800_000_100 },
+    )).resolves.toMatchObject({ workflowRunId: run.id });
+  });
+
   it("fails closed on a confirmed different owner without visiting the candidate", async () => {
     const { scopeToken } = createSnowballIdentityEvidenceRun();
     const first = recordingPage("page1", usableExtraction);

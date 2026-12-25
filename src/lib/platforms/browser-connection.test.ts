@@ -9,7 +9,6 @@ import {
   buildSocialPlatformConnectionPayload,
   detectPlatformHandle,
   extractFacebookProfileSlugFromUrl,
-  extractLinkedInVanityFromUrl,
   extractXHandleFromProfileHref,
   formatFacebookHandle,
   formatLinkedInHandle,
@@ -80,9 +79,6 @@ describe("rtx browser session helpers", () => {
   });
 
   it("extracts platform handles from profile URLs and hrefs", () => {
-    expect(extractLinkedInVanityFromUrl("https://www.linkedin.com/in/jane-doe?trk=foo")).toBe(
-      "jane-doe"
-    );
     expect(formatLinkedInHandle("jane-doe")).toBe("/in/jane-doe");
     expect(extractXHandleFromProfileHref("/brandhandle")).toBe("@brandhandle");
     expect(extractXHandleFromProfileHref("/home")).toBe(null);
@@ -684,14 +680,14 @@ describe("publish session guardrails", () => {
     ).resolves.toEqual({ loggedIn: false, detectedHandle: null });
   });
 
-  it("rejects an unresolved LinkedIn self-profile route", async () => {
+  it("names no member for an unresolved LinkedIn self-profile route", async () => {
     const page = fakePage("https://www.linkedin.com/feed/", {
       visible: [".global-nav__me"],
     });
 
     await expect(
       probeAuthenticatedPlatformIdentity("linkedin", page as never, 0),
-    ).resolves.toEqual({ loggedIn: false, detectedHandle: null });
+    ).resolves.toEqual({ loggedIn: true, detectedHandle: null });
   });
 
   it("rejects a LinkedIn authwall without waiting for the identity timeout", async () => {

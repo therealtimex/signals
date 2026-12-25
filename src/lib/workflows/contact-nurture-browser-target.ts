@@ -65,6 +65,10 @@ export function describeContactNurtureBrowserFailure(
       return `No signed-in ${label} session could be checked: the ${session} browser session is in use by another workflow. Nothing needs changing in Settings; dispatch again in a minute.`;
     case "CONNECTION_UNAVAILABLE":
       return `No signed-in ${label} session could be checked: the RealTimeX Browser session ${session} could not be started. Check Settings → Platform connections, then dispatch again.`;
+    case "TARGET_IDENTITY_UNREADABLE":
+      return `No signed-in ${label} session could be confirmed: ${session} looks signed in, but Signals couldn't read which account it is. Check in ${session} that your own ${label} profile opens, then dispatch again.`;
+    case "TARGET_PAGE_UNAVAILABLE":
+      return `No signed-in ${label} session could be checked: Signals couldn't use the ${label} page in ${session}. Check that ${label} loads there, then dispatch again.`;
     case "TARGET_NOT_ACTIVE":
     case "TARGET_ACTIVATION_UNSUPPORTED":
       return `No signed-in ${label} session for the acting profile: ${session} is signed in as a different account or the account could not be read. ${signIn}`;

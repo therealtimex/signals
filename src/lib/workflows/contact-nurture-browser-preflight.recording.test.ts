@@ -2,9 +2,11 @@
  * #645, decision-rule8-645 addendum 1: what the nurture dispatch check may do in the browser and on
  * the RealTimeX transport. Runs the real preflight (`prepareCurrentPlatformTarget`,
  * `withPlatformBrowserPage`, `probeAuthenticatedPlatformIdentity`) against a recording CDP page and
- * a recording fetch. Allowed, on one platform in `signals-publish` only: A2a open a missing tab at
- * the home URL, A2b the home navigation, A2c LinkedIn `/in/me/` when the feed shows no handle. No
- * click, typing, submit or account switch; nothing at all off loopback or in another session.
+ * a recording fetch. Allowed, on one platform in `signals-publish` only: A2a open a tab at the home
+ * URL, A2b the home navigation, A2c LinkedIn `/in/me/` when the feed shows no handle. LinkedIn is
+ * checked only in the tab Signals opened, which ends blank; a tab that was already open is neither
+ * read nor navigated (#562). No click, typing, submit or account switch; nothing at all off loopback
+ * or in another session.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chromium } from "playwright";
@@ -17,6 +19,9 @@ vi.mock("playwright", () => ({ chromium: { connectOverCDP: vi.fn() } }));
 const LOOPBACK_ENV = { RTX_APP_ID: "app-645", SERVER_URL: "http://127.0.0.1:3001" };
 const FEED = "https://www.linkedin.com/feed/";
 const SELF = "https://www.linkedin.com/in/me/";
+const BLANK = "about:blank#signals-own-tab";
+/** What reaches LinkedIn: a browser never sends the fragment. */
+const sent = (url: unknown) => String(url).replace(/#signals-check-[0-9a-f-]{36}$/, "");
 const ME_CONTROL = ".global-nav__me";
 const ME_LINK = '.global-nav__me a[href*="/in/"]';
 
@@ -49,8 +54,8 @@ function recording<T extends object>(target: T, prefix: string, log: Log): T {
   });
 }
 
-function linkedInPage(log: Log, opts: { feedShowsHandle: boolean }) {
-  let current = FEED;
+function linkedInPage(log: Log, opts: { feedShowsHandle: boolean; url?: string }) {
+  let current = opts.url ?? FEED;
   const page = {
     url: () => current,
     goto: async (url: string) => {
@@ -73,7 +78,7 @@ function linkedInPage(log: Log, opts: { feedShowsHandle: boolean }) {
 /** The RealTimeX Browser over CDP: tabs appear only when RealTimeX opens them. */
 function fakeBrowser(tabs: object[], log: Log) {
   const browser = {
-    contexts: () => [{ pages: () => tabs }],
+    contexts: () => [{ pages: () => tabs, on: () => undefined, off: () => undefined }],
     close: async () => undefined,
   };
   vi.mocked(chromium.connectOverCDP).mockImplementation((async (endpoint: unknown) => {
@@ -93,7 +98,7 @@ function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => v
     const url = String(input);
     const method = init?.method ?? "GET";
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    log.push(`rtx ${method} ${url}${body.url ? ` url=${String(body.url)}` : ""}`);
+    log.push(`rtx ${method} ${url}${body.url ? ` url=${sent(body.url)}` : ""}`);
     const path = url.replace(/^http:\/\/127\.0\.0\.1:3001/, "");
     const allowed =
       (method === "POST" &&
@@ -103,7 +108,7 @@ function recordingFetch(log: Log, onStart?: (body: Record<string, unknown>) => v
       (method === "GET" && path === "/cli/list-browser-sessions?includeReservedSessions=true") ||
       (method === "POST" &&
         path === "/cli/start-browser-session/signals-publish" &&
-        body.url === homeUrl);
+        sent(body.url) === homeUrl);
     if (!allowed) {
       log.push(`rtx-violation ${method} ${url} ${init?.body ? String(init.body) : ""}`);
       return new Response(JSON.stringify({ success: false, error: "not allowed" }), { status: 500 });
@@ -138,7 +143,7 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     const tabs: object[] = [];
     fakeBrowser(tabs, log);
     const fetchImpl = recordingFetch(log, (body) => {
-      if (body.url === FEED) tabs.push(linkedInPage(log, { feedShowsHandle: true }));
+      tabs.push(linkedInPage(log, { feedShowsHandle: true, url: String(body.url) }));
     });
 
     const result = await verifyContactNurtureBrowserTarget(
@@ -153,15 +158,22 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     expect(rtx.every((entry) => entry.includes(" http://127.0.0.1:3001/cli/"))).toBe(true);
     expect(rtx.some((entry) => entry.includes("start-browser-session") && entry.endsWith(`url=${FEED}`))).toBe(true);
     expect(log.filter((entry) => entry.startsWith("cdp "))).toEqual(["cdp http://127.0.0.1:9645"]);
-    expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([`page.goto ${FEED}`]);
+    expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([
+      `page.goto ${FEED}`,
+      `page.goto ${BLANK}`,
+    ]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
     expect(transportViolations(log)).toEqual([]);
   });
 
   it("A2c: on a feed with no handle, only adds the LinkedIn /in/me/ read, and never acts on the page", async () => {
     const log: Log = [];
-    fakeBrowser([linkedInPage(log, { feedShowsHandle: false })], log);
-    const fetchImpl = recordingFetch(log);
+    const inUse: Log = [];
+    const tabs: object[] = [linkedInPage(inUse, { feedShowsHandle: false })];
+    fakeBrowser(tabs, log);
+    const fetchImpl = recordingFetch(log, (body) => {
+      tabs.push(linkedInPage(log, { feedShowsHandle: false, url: String(body.url) }));
+    });
 
     const result = await verifyContactNurtureBrowserTarget(
       { config: { targetPlatform: "linkedin" }, workflowRunId: "run-a2c" },
@@ -173,18 +185,21 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([
       `page.goto ${FEED}`,
       `page.goto ${SELF}`,
+      `page.goto ${BLANK}`,
     ]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
     expect(transportViolations(log)).toEqual([]);
-    // The LinkedIn tab already exists, so RealTimeX is not asked to open one (no A2a).
-    expect(log.some((entry) => entry.includes("/cli/start-browser-session"))).toBe(false);
+    // The LinkedIn tab that was open may be in use: only its address is looked at.
+    expect(inUse.filter((entry) => entry !== "page.url")).toEqual([]);
+    expect(log.filter((entry) => entry.includes("/cli/start-browser-session"))).toHaveLength(1);
     // One platform: nothing on X.
     expect(log.some((entry) => entry.includes("x.com"))).toBe(false);
   });
 
   it("compares a configured signals-publish profile with the signed-in one; no activation or switch", async () => {
     const log: Log = [];
-    fakeBrowser([linkedInPage(log, { feedShowsHandle: true })], log);
+    const tabs: object[] = [];
+    fakeBrowser(tabs, log);
     const connection = ensureBrowserConnection({ sessionName: "signals-publish", kind: "shared", source: "test" });
     const other = registerPlatformTarget({
       connectionId: connection.id,
@@ -198,13 +213,43 @@ describe("nurture dispatch check: browser and transport operations (#645, rule 8
     const result = await verifyContactNurtureBrowserTarget(
       { config: { targetId: other.id }, workflowRunId: "run-other" },
       LOOPBACK_ENV,
-      recordingFetch(log),
+      recordingFetch(log, (body) => {
+        tabs.push(linkedInPage(log, { feedShowsHandle: true, url: String(body.url) }));
+      }),
     );
 
     expect(result).toMatchObject({ ok: false, error: { code: "no_signed_in_session", reason: "TARGET_NOT_ACTIVE" } });
-    expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([`page.goto ${FEED}`]);
+    expect(pageCalls(log).filter((entry) => entry.startsWith("page.goto"))).toEqual([
+      `page.goto ${FEED}`,
+      `page.goto ${BLANK}`,
+    ]);
     expect(pageCalls(log).filter((entry) => ACTING.test(entry))).toEqual([]);
     expect(transportViolations(log)).toEqual([]);
+  });
+
+  it("knows the stored member in another spelling of the same name", async () => {
+    const log: Log = [];
+    const tabs: object[] = [];
+    fakeBrowser(tabs, log);
+    const connection = ensureBrowserConnection({ sessionName: "signals-publish", kind: "shared", source: "test" });
+    const stored = registerPlatformTarget({
+      connectionId: connection.id,
+      platform: "linkedin",
+      kind: "profile",
+      name: "Owner",
+      handle: "/in/Session%2Downer",
+      source: "test",
+    });
+
+    const result = await verifyContactNurtureBrowserTarget(
+      { config: { targetId: stored.id }, workflowRunId: "run-spelling" },
+      LOOPBACK_ENV,
+      recordingFetch(log, (body) => {
+        tabs.push(linkedInPage(log, { feedShowsHandle: true, url: String(body.url) }));
+      }),
+    );
+
+    expect(result).toMatchObject({ ok: true, target: { verifiedHandle: "/in/session-owner" } });
   });
 
   it("never touches a stored profile's own session when it is not signals-publish", async () => {

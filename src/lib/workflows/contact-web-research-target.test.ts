@@ -226,6 +226,23 @@ describe("contact web research target selection", () => {
     });
   });
 
+  it.each(["TARGET_IDENTITY_UNREADABLE", "TARGET_PAGE_UNAVAILABLE"] as const)(
+    "tries X when LinkedIn answers %s, and names that reason when X is signed out too",
+    async (code) => {
+      platformTargetServiceMocks.prepareCurrentPlatformTarget
+        .mockRejectedValueOnce(new PlatformTargetError(code, "not checked"))
+        .mockRejectedValueOnce(new PlatformTargetError("LOGIN_REQUIRED", "signed out"));
+
+      const result = await prepareContactWebResearchTarget({ config: {}, workflowRunId: "run-unread" });
+
+      expect(platformTargetServiceMocks.prepareCurrentPlatformTarget).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code, message: expect.stringContaining("linkedin"), details: { platform: "linkedin" } },
+      });
+    },
+  );
+
   it("returns an actionable error when neither platform is authenticated in signals-publish", async () => {
     platformTargetServiceMocks.prepareCurrentPlatformTarget.mockRejectedValue(
       new PlatformTargetError("LOGIN_REQUIRED", "signed out"),

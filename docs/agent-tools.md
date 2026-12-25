@@ -901,7 +901,7 @@ one. Claim a profile by sending its content through `upsert_voice_profile` with
 `ownerContactId` set to the self contact, then approve the newly created version with
 `approve_voice_profile`. There is no implicit backfill or separate claim tool.
 
-Platform target tool errors are returned inside the successful invoke envelope as `{ error, code, details? }`. Codes include `TARGET_NOT_FOUND`, `TARGET_CAPABILITY_UNSUPPORTED`, `SESSION_LEASE_HELD`, `LEASE_LOST`, `LOGIN_REQUIRED`, and `TARGET_NOT_ACTIVE`. A shared connection is serialized for the whole operation; separate dedicated connections have independent leases.
+Platform target tool errors are returned inside the successful invoke envelope as `{ error, code, details? }`. Codes include `TARGET_NOT_FOUND`, `TARGET_CAPABILITY_UNSUPPORTED`, `SESSION_LEASE_HELD`, `LEASE_LOST`, `LOGIN_REQUIRED`, `TARGET_IDENTITY_UNREADABLE` (signed in, but the member could not be read), `TARGET_ACTIVATION_UNSUPPORTED` (signed in as somebody else, or the stored LinkedIn target has no member name to compare: discover targets and make the one that is found the default), `TARGET_PAGE_UNAVAILABLE` (the platform page could not be opened or loaded), and `TARGET_NOT_ACTIVE`. LinkedIn is the only platform that returns the unreadable and page codes. A shared connection is serialized for the whole operation; separate dedicated connections have independent leases.
 
 Tools that require browser/LLM for ad-hoc research (web search, scrape, etc.) are **not** exposed here — RTX terminal agents should use platform credentials and their own tools for those operations.
 
