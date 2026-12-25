@@ -315,6 +315,46 @@ describe("suggested profile changes", () => {
     expect(document.activeElement?.textContent).toBe("The contact already had this: company.");
   });
 
+  it("changes no choice while a save runs", async () => {
+    const { id } = ann();
+    const runbookId = research(id, [COMPANY, BIO]);
+    await show(id);
+    let release = () => {};
+    applyAnswer = () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve(
+            POST(new NextRequest("http://signals.test/x", { method: "POST", body: JSON.stringify(confirmations[0].body) }), {
+              params: Promise.resolve({ id, runbookId }),
+            }),
+          );
+      });
+    await confirm(COMPANY);
+    for (const value of ["Weekly Post", BIO.liveValue]) {
+      await click(box(value)!);
+      expect(document.activeElement).toBe(box(value));
+      expect(box(value)!.getAttribute("aria-disabled")).toBe("true");
+      expect(ticked()).toEqual(["Company"]);
+      expect(applyButton()!.textContent).toBe("Apply 1 change");
+    }
+    await act(async () => release());
+    await settle();
+    expect(sentFields()).toEqual([["company"]]);
+    expect(text()).toContain("Saved: company.");
+    expect(box(BIO.liveValue)!.getAttribute("aria-disabled")).toBe("false");
+    await click(box(BIO.liveValue)!);
+    expect(ticked()).toEqual(["Bio"]);
+  });
+
+  it("shows a suggestion that is listed twice only once", async () => {
+    const { id } = ann();
+    research(id, [COMPANY, COMPANY, BIO, { ...BIO, sourceUrl: "https://example.com/other" }]);
+    await show(id);
+    expect([...group().querySelectorAll("li p:first-child")].map((node) => node.textContent)).toEqual(["Company", "Bio", "Bio"]);
+    await click(box("Weekly Post")!);
+    expect(ticked()).toEqual(["Company"]);
+  });
+
   it("shows a new account without a choice, and hostile values as text", async () => {
     const { id } = ann();
     const markup = '<img src=x onerror="alert(1)">';
@@ -510,6 +550,23 @@ describe("suggested profile changes", () => {
     expect(text()).not.toContain("Signals could not load");
     expect(text()).not.toContain("In the contact");
     expect(box("Weekly Post")).not.toBeNull();
+  });
+
+  it("leaves the keyboard's place alone when a later load works by itself", async () => {
+    const { id } = ann();
+    research(id, [COMPANY]);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    let down = true;
+    vi.mocked(fetch).mockImplementation(async (...args) =>
+      down && String(args[0]) === `/api/contacts/${id}` ? Response.json({}, { status: 500 }) : answered(...args));
+    await show(id);
+    await click([...container.querySelectorAll("button")].find((node) => node.textContent === "Load it again")!);
+    expect(text()).toContain("Signals could not load");
+    (document.activeElement as HTMLElement).blur();
+    down = false;
+    await show(id);
+    expect(text()).not.toContain("Signals could not load");
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("offers nothing to change on an archived contact", async () => {

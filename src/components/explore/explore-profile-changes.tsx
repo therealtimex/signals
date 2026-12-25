@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { ProfileDelta } from "@/lib/runbook/contract";
 import { Button } from "@/components/ui/button";
@@ -21,12 +21,12 @@ type ExploreProfileChangesProps = {
  * Where a live page contradicts the contact. Nothing is chosen for the person, and nothing is saved
  * before their one confirmation. Give it the runbook's id as its key.
  */
-export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, revision, onSettled }: ExploreProfileChangesProps) {
+export function ExploreProfileChanges({ archived, ...input }: ExploreProfileChangesProps) {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const resultRef = useRef<HTMLParagraphElement>(null);
-  const changes = useProfileChanges({ contactId, runbookId, deltas, archived, revision, onSettled });
-  const { chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, valuesFailed, result, saving } = changes;
+  const changes = useProfileChanges({ archived, ...input });
+  const { deltas, chosenDeltas, newCompany, newTitle, keptTitle, endingJobs, valuesFailed, result, saving } = changes;
   const ordered = PROFILE_FIELDS.flatMap((field) => deltas.filter((delta) => delta.field === field));
   const choosable = deltas.flatMap((delta) => (delta.field === "identity" ? [] : [delta.field]));
   const hasTwoForOneField = new Set(choosable).size < choosable.length;
@@ -38,17 +38,15 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
   }, [result]);
 
   // "Load it again" goes away after a load that works, and would take the keyboard's place along.
-  const loadingAgain = useRef(false);
+  // Only the load that the person asked for moves it: after a failed one they may be somewhere else.
+  const [loadedAgain, setLoadedAgain] = useState(0);
   useEffect(() => {
-    if (valuesFailed || !loadingAgain.current) return;
-    loadingAgain.current = false;
     const active = document.activeElement;
-    if (!active || active === document.body) headingRef.current?.focus();
-  }, [valuesFailed]);
+    if (loadedAgain > 0 && (!active || active === document.body)) headingRef.current?.focus();
+  }, [loadedAgain]);
 
-  function loadAgain() {
-    loadingAgain.current = true;
-    void changes.loadValues();
+  async function loadAgain() {
+    if (await changes.loadValues()) setLoadedAgain((times) => times + 1);
   }
 
   const titleNote = newTitle ? "" : keptTitle ? "The contact keeps its new job title. " : describeTitleThere(changes.titlesThere);
@@ -72,12 +70,13 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
       <ul className="space-y-2">
         {ordered.map((delta) => (
           <ExploreProfileChange
-            key={JSON.stringify([delta.field, delta.liveValue, delta.sourceUrl])}
+            key={JSON.stringify([delta.field, delta.liveValue, delta.sourceUrl, delta.crmValue])}
             delta={delta}
             currentValue={changes.currentValue(delta.field)}
             alreadySaved={changes.hasValue(delta)}
             offered={changes.isOffered(delta)}
             checked={changes.isChosen(delta)}
+            locked={saving}
             onChoose={(on) => changes.choose(delta, on)}
           />
         ))}
@@ -85,7 +84,7 @@ export function ExploreProfileChanges({ contactId, runbookId, deltas, archived, 
       {valuesFailed ? (
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <p>Signals could not load what the contact has now, so nothing can be applied.</p>
-          <Button size="xs" variant="outline" onClick={loadAgain}>
+          <Button size="xs" variant="outline" onClick={() => void loadAgain()}>
             Load it again
           </Button>
         </div>

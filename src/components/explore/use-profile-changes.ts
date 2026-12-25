@@ -30,6 +30,10 @@ const plain = (value: string | null | undefined) => value?.trim() || null;
 const isSame = (a: ProfileDelta, b: ProfileDelta) =>
   a.field === b.field && a.liveValue === b.liveValue && a.sourceUrl === b.sourceUrl && a.crmValue === b.crmValue;
 
+/** The agent can list the same suggestion twice. */
+const withoutRepeats = (deltas: readonly ProfileDelta[]) =>
+  deltas.filter((delta, index) => deltas.findIndex((other) => isSame(other, delta)) === index);
+
 const storedValue = (values: ContactValues, field: "company" | "primary_channel") =>
   field === "company" ? plain(values.company) : values.primaryAccountId;
 
@@ -46,7 +50,7 @@ export function useProfileChanges(input: {
   revision: unknown;
   onSettled: () => void;
 }) {
-  const { contactId, runbookId, deltas, archived, revision, onSettled } = input;
+  const { contactId, runbookId, archived, revision, onSettled } = input;
   /** One suggestion for each field at most, as the server takes them. */
   const [chosen, setChosen] = useState<Partial<Record<ProfileField, ProfileDelta>>>({});
   /** Saved values that can't be told from the contact's own text: a company keeps its own spelling. */
@@ -59,12 +63,13 @@ export function useProfileChanges(input: {
 
   const newestLoad = useRef(0);
 
+  /** Whether this load brought the values, and no newer one took its place. */
   const loadValues = useCallback(async () => {
     const load = ++newestLoad.current;
     const response = await fetch(`/api/contacts/${contactId}`).catch(() => null);
     const contact = response?.ok ? ((await response.json().catch(() => null)) as ContactAnswer | null) : null;
     // A load sent before the changes were saved must not bring the old values back.
-    if (load !== newestLoad.current) return;
+    if (load !== newestLoad.current) return false;
     setValuesFailed(!contact);
     if (!contact) {
       setValues(null);
@@ -86,11 +91,14 @@ export function useProfileChanges(input: {
         ...settle("primary_channel", before.primary_channel),
       }));
     }
+    return contact !== null;
   }, [contactId]);
 
   useEffect(() => {
     void loadValues();
   }, [loadValues, revision]);
+
+  const deltas = withoutRepeats(input.deltas);
 
   /** What the contact has now, or undefined when this page can't tell. */
   function currentValue(field: ProfileField): string | null | undefined {
@@ -109,6 +117,8 @@ export function useProfileChanges(input: {
   }
 
   function choose(delta: ProfileDelta, on: boolean) {
+    // What is ticked was sent already.
+    if (saving) return;
     setChosen(({ [delta.field]: _previous, ...others }) => (on ? { ...others, [delta.field]: delta } : others));
   }
 
@@ -116,7 +126,7 @@ export function useProfileChanges(input: {
   const isOffered = (delta: ProfileDelta) =>
     !archived && !valuesFailed && delta.field !== "identity" && !hasValue(delta) && showsWhole(delta.liveValue);
 
-  /** Whether that box is ticked. Only such a suggestion is sent, so a choice ends with its box. */
+  /** Whether that box is ticked. Only such a suggestion is sent. A choice whose box is gone comes back with it. */
   function isChosen(delta: ProfileDelta): boolean {
     const choice = chosen[delta.field];
     return choice !== undefined && isSame(choice, delta) && isOffered(delta);
@@ -175,7 +185,7 @@ export function useProfileChanges(input: {
     onSettled();
   }
 
-  return { isOffered, isChosen, chosenDeltas, newCompany, newTitle, keptTitle, titlesThere, endingJobs, valuesFailed, loadValues, choose, currentValue, hasValue, saving, result, apply };
+  return { deltas, isOffered, isChosen, chosenDeltas, newCompany, newTitle, keptTitle, titlesThere, endingJobs, valuesFailed, loadValues, choose, currentValue, hasValue, saving, result, apply };
 }
 
 function describeSaved(changes: ApplyRunbookDeltasResult["changes"]): string {

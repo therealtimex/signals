@@ -17,6 +17,8 @@ type ExploreProfileChangeProps = {
   /** Whether it can be chosen here. */
   offered: boolean;
   checked: boolean;
+  /** While the changes are saved. The box keeps the keyboard's place. */
+  locked: boolean;
   onChoose: (on: boolean) => void;
 };
 
@@ -27,6 +29,7 @@ export function ExploreProfileChange({
   alreadySaved,
   offered,
   checked,
+  locked,
   onChoose,
 }: ExploreProfileChangeProps) {
   const id = useId();
@@ -40,8 +43,9 @@ export function ExploreProfileChange({
     <li className="flex items-start gap-2.5 rounded-md border px-3 py-2">
       {offered ? (
         <Checkbox
-          className="mt-0.5"
+          className="mt-0.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           checked={checked}
+          aria-disabled={locked}
           onCheckedChange={(on) => onChoose(on === true)}
           aria-labelledby={`${id}-field ${id}-new`}
           aria-describedby={`${id}-old`}
