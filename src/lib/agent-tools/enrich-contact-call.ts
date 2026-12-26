@@ -37,7 +37,6 @@ export function enrichContactCall(input: EnrichContactInput): EnrichContactAnswe
   const write = (): EnrichContactAnswer => {
     const result: EnrichContactAnswer = enrichContactSync(contactId, data, undefined, {
       createEmployerOrgs,
-      strict,
       showPrivate: includeLocalOnly ?? false,
     });
     if (linkedinConnection) {

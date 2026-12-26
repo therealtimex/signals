@@ -54,6 +54,17 @@ const CASES: { name: string; setUp: () => Promise<string>; send: Row; expected: 
     expected: [{ field: "title", outcome: "kept_existing", stored: "CTO", job: { orgName: "Globex" } }] },
   { name: "title, blank", setUp: () => person({ company: "Globex" }), send: { title: " " },
     expected: [{ field: "title", outcome: "refused", reason: "blank" }] },
+  { name: "title with another company, on a job without a title", setUp: () => person({ company: "Globex" }), send: { company: "Acme", title: "CTO" },
+    expected: [{ field: "company", outcome: "kept_existing", stored: "Globex", job: { title: null } }, { field: "title", outcome: "missing_dependency", missing: "company" }] },
+  { name: "title with another company, on a job with a title", setUp: () => person({ company: "Globex", title: "Chair" }), send: { company: "Acme", title: "CTO" },
+    expected: [{ field: "company", outcome: "kept_existing", stored: "Globex" }, { field: "title", outcome: "kept_existing", stored: "Chair", job: { orgName: "Globex" } }] },
+  { name: "title with the same company, in other capitals", setUp: () => person({ company: "Acme" }), send: { company: "ACME", title: "CTO" },
+    expected: [{ field: "company", outcome: "already_present", stored: "Acme" }, { field: "title", outcome: "written", stored: "CTO", job: { orgName: "Acme" } }] },
+  { name: "title with the company of a past job",
+    setUp: () => person({ employments: [{ orgName: "Acme", isCurrent: false }, { orgName: "Globex", isCurrent: true }] }), send: { company: "Acme", title: "CTO" },
+    expected: [{ field: "company", outcome: "kept_existing", stored: "Globex" }, { field: "title", outcome: "missing_dependency", missing: "company" }] },
+  { name: "title with a blank company", setUp: () => person({ company: "Globex" }), send: { company: " ", title: "CTO" },
+    expected: [{ field: "company", outcome: "refused", reason: "blank" }, { field: "title", outcome: "written", job: { orgName: "Globex" } }] },
   { name: "title with a job that is only observed", setUp: () => person(),
     send: { title: "CTO", employmentObservations: [{ orgName: "Acme", title: "CTO", isCurrent: true, ...EVIDENCE }] },
     expected: [{ field: "title", outcome: "missing_dependency", missing: "company" },
@@ -230,22 +241,35 @@ describe("enrich_contact says what happened to each field (#749)", () => {
     });
   });
 
-  it("names the job that got a title sent with another company; strict refuses it", async () => {
-    const contactId = await person({ company: "Globex" });
-    const send = { contactId, company: "Acme", title: "CTO" };
-    const before = databaseRows();
+  it.each([
+    { name: "a job without a title", setUp: () => person({ company: "Globex" }), titles: [null] },
+    { name: "a past job at the company that was sent", titles: [null, null],
+      setUp: () => person({ employments: [{ orgName: "Acme", isCurrent: false }, { orgName: "Globex", isCurrent: true }] }) },
+    { name: "another company whose Latin letters are the same", setUp: () => person({ company: "東芝 AG" }), titles: [null], company: "日立 AG" },
+  ])("a title sent with a company goes to no job at another one: $name", async ({ setUp, titles, company = "Acme" }) => {
+    const contactId = await setUp();
 
-    const error = await refusal({ ...send, strict: true });
-    expect(error.details.fields).toEqual([
-      { field: "company", outcome: "not_applied" },
-      { field: "title", outcome: "missing_dependency", missing: "company" },
-    ]);
-    expect(databaseRows()).toEqual(before);
+    const answer = await enrich({ contactId, company, title: "CTO" });
 
-    expect((await enrich(send)).fields[1]).toMatchObject({ field: "title", outcome: "written", job: { orgName: "Globex" } });
-    // The company now is the current one, or the title is there already: nothing is missing.
-    expect((await enrich({ contactId, company: "Acme", title: "CEO", strict: true })).fields[1]).toMatchObject({ outcome: "kept_existing" });
+    expect(listContactEmployments(contactId).map((job) => job.title)).toEqual(titles);
+    expect(answer.fieldsUpdated).toEqual([]);
+    expect(answer.warnings).toEqual(["title not stored: the contact's current job is at another company than the one sent with it"]);
   });
+
+  const SPELLINGS = ["Acme", "Acme Inc", "Acme Inc."];
+  it.each(SPELLINGS.flatMap((known) => SPELLINGS.flatMap((company) => [{ known, company }, { known, company, strict: true }])))(
+    "a title sent with the same company in another spelling is stored: %o", async ({ known, ...sent }) => {
+      const contactId = await person({ company: known });
+
+      const answer = await enrich({ contactId, title: "CTO", ...sent });
+
+      expect(answer.fields).toMatchObject([
+        { field: "company", outcome: "already_present", stored: known },
+        { field: "title", outcome: "written", stored: "CTO" },
+      ]);
+      expect(answer.warnings).toBeUndefined();
+      expect(listContactEmployments(contactId).map((job) => job.title)).toEqual(["CTO"]);
+    });
 });
 
 describe("enrich_contact and organizations (#749)", () => {
@@ -278,10 +302,10 @@ describe("enrich_contact and organizations (#749)", () => {
     it("a company with another name is still refused with strict", async () => {
       const contactId = await jobAtAcme();
       const before = databaseRows();
-      const error = await refusal({ contactId, company: "Acme Corp", title: "CTO", strict: true });
+      const error = await refusal({ contactId, company: "Acme Labs", title: "CTO", strict: true });
       expect(error.details.fields[1]).toEqual({ field: "title", outcome: "missing_dependency", missing: "company" });
       expect(databaseRows()).toEqual(before);
-      expect((await enrich({ contactId, company: "Acme Corp" })).fields).toMatchObject([{ outcome: "kept_existing", stored: "Acme" }]);
+      expect((await enrich({ contactId, company: "Acme Labs" })).fields).toMatchObject([{ outcome: "kept_existing", stored: "Acme" }]);
     });
   });
 

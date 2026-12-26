@@ -7,6 +7,7 @@ import {
   normalizePersonName,
   orgNameKey,
   personNameKey,
+  isSameCompanyName,
 } from "./normalize";
 
 describe("normalizePersonName", () => {
@@ -229,5 +230,16 @@ describe("exactPersonNameKey", () => {
     expect(exactPersonNameKey("ᴀmid")).not.toBe(exactPersonNameKey("mid"));
     expect(exactPersonNameKey("ᴀmid")).toBe("ᴀmid");
     expect(exactPersonNameKey("ǃXuun")).not.toBe(exactPersonNameKey("Xuun"));
+  });
+});
+
+describe("isSameCompanyName", () => {
+  it.each([["Acme", "ACME  Inc."], ["Acme Inc", "Acme Inc."], ["Đông Á", "Dong A Co"], ["東芝", " 東芝 "]])("%s is %s", (a, b) => {
+    expect(isSameCompanyName(a, b)).toBe(true);
+    expect(isSameCompanyName(b, a)).toBe(true);
+  });
+  it.each([["Acme", "Acme Labs"], ["東芝 AG", "日立 AG"], ["東芝", "東芝 AG"], ["!!!", "???"]])("%s isn't %s", (a, b) => {
+    expect(isSameCompanyName(a, b)).toBe(false);
+    expect(isSameCompanyName(b, a)).toBe(false);
   });
 });
