@@ -88,23 +88,30 @@ const PLATFORM_HOSTS: ReadonlyArray<readonly [Platform, readonly string[]]> = [
   ["bluesky", ["bsky.app"]],
 ];
 
-/** Platform implied by a post permalink, or null when the host is not recognized. */
-export function platformFromPlatformUrl(url: string | null | undefined): Platform | null {
-  if (!url) return null;
-  let host: string | null = null;
+/** Hosts that count only as they are. LinkedIn gives out `lnkd.in` addresses for its posts (#817). */
+const SHORT_LINK_HOSTS: Readonly<Record<string, Platform>> = { "lnkd.in": "linkedin" };
+
+/** The host of an address, also of one stored without its scheme (`x.com/acme/status/1`). */
+function hostOf(address: string): string | null {
+  const url = address.trim();
   try {
-    host = new URL(url).hostname.toLowerCase();
+    return new URL(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`).hostname.toLowerCase() || null;
   } catch {
-    host = null;
+    return null;
   }
-  const haystack = url.toLowerCase();
-  for (const [platform, hosts] of PLATFORM_HOSTS) {
-    const matches = hosts.some((candidate) =>
-      host ? host === candidate || host.endsWith(`.${candidate}`) : haystack.includes(candidate)
-    );
-    if (matches) return platform;
-  }
-  return null;
+}
+
+/**
+ * Platform implied by a post permalink, or null when the host is not recognized. The address is
+ * only read, never opened.
+ */
+export function platformFromPlatformUrl(url: string | null | undefined): Platform | null {
+  const host = url ? hostOf(url) : null;
+  if (!host) return null;
+  if (Object.hasOwn(SHORT_LINK_HOSTS, host)) return SHORT_LINK_HOSTS[host]!;
+  return PLATFORM_HOSTS.find(([, hosts]) =>
+    hosts.some((candidate) => host === candidate || host.endsWith(`.${candidate}`))
+  )?.[0] ?? null;
 }
 
 /**

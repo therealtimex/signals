@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { listAgentToolsManifest } from "@/lib/agent-tools/registry";
 import { AgentToolError } from "@/lib/agent-tools/types";
@@ -76,6 +76,29 @@ describe("log_seen_post: a post the agent saw on a contact (#593 part 2)", () =>
       isMeaningful: false,
     });
     expect(JSON.parse(row!.metadata ?? "{}")).toEqual({ url: URL });
+  });
+
+  it.each([
+    ["https://lnkd.in/p/dProbe", "linkedin"],
+    ["https://notlnkd.in/p/dProbe", null],
+  ])("stores the platform of %s without opening it (#817)", async (url, platform) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const contact = createContact({ name: "Lee Probe" });
+    const result = await invokeAgentTool("log_seen_post", { contactId: contact.id, url, excerpt: "A post." }) as SeenPostResult;
+    expect(result.seenPost.platform).toBe(platform);
+    expect(rows()[0]!.platform).toBe(platform);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reads the platform of a short link that was stored without one, and leaves the row alone (#817)", async () => {
+    const contact = createContact({ name: "Lee Probe" });
+    const call = () => invokeAgentTool("log_seen_post", {
+      contactId: contact.id, url: "https://lnkd.in/p/dProbe", excerpt: "A post.", includeLocalOnly: true,
+    }) as Promise<SeenPostResult>;
+    await call();
+    db.update(interactions).set({ platform: null }).run();
+    expect(await call()).toMatchObject({ created: false, seenPost: { platform: "linkedin" } });
+    expect(rows().map((row) => row.platform)).toEqual([null]);
   });
 
   it("does not count as an interaction with the contact", async () => {
