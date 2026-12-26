@@ -8,6 +8,8 @@ export const PLATFORM_TARGET_ERROR_CODES = [
   "SESSION_LEASE_HELD",
   "LEASE_LOST",
   "TARGET_NOT_ACTIVE",
+  "TARGET_IDENTITY_UNREADABLE",
+  "TARGET_PAGE_UNAVAILABLE",
 ] as const;
 
 export type PlatformTargetErrorCode = (typeof PLATFORM_TARGET_ERROR_CODES)[number];

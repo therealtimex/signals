@@ -17,6 +17,7 @@ import {
   isLinkedInNavbarThumbnailUrl,
   linkedInProfilePhotosCollide,
 } from "@/lib/platforms/linkedin/profile-photo-url";
+import { isSameLinkedInMember } from "@/lib/platforms/linkedin-member";
 import { normalizePlatformTargetIdentity } from "@/lib/platforms/target-identity";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import { sha256 } from "@/lib/writing/hash";
@@ -1015,29 +1016,20 @@ async function observeLinkedInProfileOnPage(
     // resolve the handle through the account-owned /in/me/ redirect; that
     // lands on the owner's own profile, never the candidate's.
     const liveIdentity = await probeAuthenticatedPlatformIdentity("linkedin", page, 8_000);
-    const expectedIdentity = normalizePlatformTargetIdentity("linkedin", expectedHandle);
-    const observedIdentity = normalizePlatformTargetIdentity(
-      "linkedin",
-      liveIdentity.detectedHandle,
-    );
-    const authenticated = Boolean(
-      liveIdentity.loggedIn &&
-      expectedIdentity.handleNormalized &&
-      expectedIdentity.handleNormalized === observedIdentity.handleNormalized,
-    );
+    const authenticated =
+      liveIdentity.loggedIn && isSameLinkedInMember(expectedHandle, liveIdentity.detectedHandle);
     if (authenticated) {
       state.identityConfirmed = true;
     } else {
-      // A logged-in probe whose normalized handle positively differs is a
+      // A logged-in probe whose handle positively differs is a
       // confirmed wrong owner: durable for this session, so it must fail
       // closed without a retry and without ever visiting the candidate. A
       // logged-out or otherwise inconclusive probe is the retryable session
       // hiccup instead.
       const wrongOwner = Boolean(
         liveIdentity.loggedIn &&
-        expectedIdentity.handleNormalized &&
-        observedIdentity.handleNormalized &&
-        expectedIdentity.handleNormalized !== observedIdentity.handleNormalized,
+        normalizePlatformTargetIdentity("linkedin", expectedHandle).handleNormalized &&
+        normalizePlatformTargetIdentity("linkedin", liveIdentity.detectedHandle).handleNormalized,
       );
       return {
         finalUrl: page.url(),

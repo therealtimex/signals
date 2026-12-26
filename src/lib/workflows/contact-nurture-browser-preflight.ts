@@ -21,6 +21,7 @@ import {
   prepareCurrentPlatformTarget,
   releasePreparedPlatformTarget,
 } from "@/lib/platforms/platform-target-service";
+import { isSameLinkedInMember } from "@/lib/platforms/linkedin-member";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import { normalizePlatformTargetIdentity, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
@@ -53,6 +54,7 @@ function sameIdentity(
   prepared: { targetId: string; verifiedHandle: string | null },
 ): boolean {
   if (prepared.targetId === expected.id) return true;
+  if (platform === "linkedin") return isSameLinkedInMember(expected.handle, prepared.verifiedHandle);
   const want = normalizePlatformTargetIdentity(platform, expected.handle).handleNormalized;
   const got = normalizePlatformTargetIdentity(platform, prepared.verifiedHandle).handleNormalized;
   return want !== null && want === got;

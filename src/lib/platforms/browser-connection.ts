@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chromium, type Browser, type Page } from "playwright";
 import {
   clearSession,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/publish/x-browser/x-publish-selectors";
 import { isRtxEmbedded, type EnvLike } from "@/lib/rtx/env";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
+import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import {
   assertPublishSessionEffectAllowed,
   createRtxBrowserSession,
@@ -109,6 +111,12 @@ const LINKEDIN_SELF_PROFILE_LINK_SELECTORS = [
 
 const LINKEDIN_SELF_PROFILE_REDIRECT_URL = "https://www.linkedin.com/in/me/";
 
+/**
+ * Where Signals leaves its own tab after a LinkedIn check. Only a tab still at exactly this address
+ * is reused: once a person or an agent has opened something in it, it is theirs.
+ */
+export const LINKEDIN_CHECK_TAB_URL = "about:blank#signals-own-tab";
+
 function asBrowserPlatform(platform: SocialPlatform): BrowserPlatform {
   return platform;
 }
@@ -174,6 +182,9 @@ export function isLinkedInLoggedInUrl(rawUrl: string): boolean {
   }
 }
 
+/** Pages LinkedIn shows instead of the asked one when nobody is signed in. `linkedin-publish.cjs` has the same list. */
+export const LINKEDIN_SIGNED_OUT_PATHS = ["/login", "/signup", "/checkpoint", "/authwall"];
+
 /** True when a LinkedIn tab URL indicates a logged-out or login-flow page. */
 export function isLinkedInLoggedOutUrl(rawUrl: string): boolean {
   try {
@@ -181,18 +192,12 @@ export function isLinkedInLoggedOutUrl(rawUrl: string): boolean {
     const path = new URL(rawUrl).pathname.toLowerCase();
     return (
       path === "/" ||
-      path.includes("/login") ||
-      path.includes("/checkpoint") ||
-      path.includes("/authwall")
+      // The name of a member or a page can begin with one of these words.
+      (!/^\/(in|company|school|showcase)\//.test(path) && LINKEDIN_SIGNED_OUT_PATHS.some((part) => path.includes(part)))
     );
   } catch {
     return false;
   }
-}
-
-export function extractLinkedInVanityFromUrl(rawUrl: string): string | null {
-  const match = rawUrl.match(/\/in\/([^/?#]+)/i);
-  return match?.[1] ?? null;
 }
 
 export function formatLinkedInHandle(vanity: string): string {
@@ -543,12 +548,15 @@ export async function probePlatformLogin(
 export type AuthenticatedPlatformIdentity = {
   loggedIn: boolean;
   detectedHandle: string | null;
+  /** LinkedIn only: the page couldn't be used, so nothing is known about the sign-in. */
+  pageError?: string;
 };
 
 /**
  * Poll for the account-owned identity required to bind work to the live session.
  * A platform URL can become visible before client-rendered account navigation,
- * so URL-positive login evidence alone is not a complete identity verdict.
+ * so URL-positive login evidence alone is not a complete identity verdict. For LinkedIn, a page
+ * that looks signed in without naming the member is reported as `loggedIn` with no handle.
  */
 export async function probeAuthenticatedPlatformIdentity(
   platform: SocialPlatform,
@@ -558,6 +566,7 @@ export async function probeAuthenticatedPlatformIdentity(
   const start = Date.now();
   const deadline = start + timeoutMs;
   let linkedInSelfRedirectAttempted = false;
+  let linkedInLooksSignedIn = false;
 
   for (;;) {
     if (await isAnySelectorVisible(page, LOGGED_OUT_SELECTORS[platform])) {
@@ -580,10 +589,13 @@ export async function probeAuthenticatedPlatformIdentity(
         !linkedInSelfRedirectAttempted
       ) {
         linkedInSelfRedirectAttempted = true;
-        detectedHandle = await detectLinkedInHandleViaSelfRedirect(
+        linkedInLooksSignedIn = true;
+        const self = await detectLinkedInHandleViaSelfRedirect(
           page,
           Math.max(1, deadline - Date.now()),
         );
+        if (self.pageError) return { loggedIn: false, detectedHandle: null, pageError: self.pageError };
+        detectedHandle = self.handle;
       }
       if (detectedHandle) return { loggedIn: true, detectedHandle };
     }
@@ -592,7 +604,10 @@ export async function probeAuthenticatedPlatformIdentity(
       return { loggedIn: false, detectedHandle: null };
     }
     if (Date.now() >= deadline) {
-      return { loggedIn: false, detectedHandle: null };
+      return {
+        loggedIn: linkedInLooksSignedIn && !isLinkedInLoggedOutUrl(page.url()),
+        detectedHandle: null,
+      };
     }
 
     await sleep(PROBE_POLL_MS);
@@ -608,7 +623,7 @@ export async function probeAuthenticatedPlatformIdentity(
 async function detectLinkedInHandleViaSelfRedirect(
   page: Page,
   timeoutMs: number,
-): Promise<string | null> {
+): Promise<{ handle: string | null; pageError?: string }> {
   const deadline = Date.now() + timeoutMs;
   try {
     await page.goto(LINKEDIN_SELF_PROFILE_REDIRECT_URL, {
@@ -617,31 +632,119 @@ async function detectLinkedInHandleViaSelfRedirect(
       waitUntil: "commit",
       timeout: timeoutMs,
     });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { handle: null, pageError: message.split("\n")[0].trim() || "unknown error" };
+  }
+  try {
     // `/in/me/` can then resolve client-side. Wait only for that URL transition, not page load.
     await page.waitForURL(
-      (url) => {
-        const vanity = extractLinkedInVanityFromUrl(url.toString());
-        return !vanity || vanity.toLowerCase() !== "me";
-      },
+      (url) => memberFromProfileUrl(url.toString()) !== null || isLinkedInLoggedOutUrl(url.toString()),
       {
         waitUntil: "commit",
         timeout: Math.max(1, deadline - Date.now()),
       },
     );
   } catch {
-    return null;
+    return { handle: null };
   }
 
-  const finalUrl = page.url();
-  if (
-    !urlMatchesPlatformHost(finalUrl, "linkedin.com") ||
-    isLinkedInLoggedOutUrl(finalUrl)
-  ) {
+  const vanity = memberFromProfileUrl(page.url());
+  return { handle: vanity ? formatLinkedInHandle(vanity) : null };
+}
+
+/** The member of a LinkedIn profile address. A name anywhere else in an address, such as its query, says nothing. */
+function memberFromProfileUrl(rawUrl: string): string | null {
+  const url = URL.parse(rawUrl, "https://www.linkedin.com");
+  if (!url || !urlMatchesPlatformHost(url.href, "linkedin.com")) return null;
+  const vanity = url.pathname.match(/^\/in\/([^/]+)/i)?.[1];
+  return vanity && !LINKEDIN_NON_MEMBER_VANITIES.has(vanity.toLowerCase()) ? vanity : null;
+}
+
+/** `/in/me/` is the redirect itself; `/in/unavailable/` is LinkedIn's page for a missing profile. */
+const LINKEDIN_NON_MEMBER_VANITIES = new Set(["me", "unavailable"]);
+
+/**
+ * The last attempt in each session to take a blank tab. The lease lets the same holder in twice, so
+ * it doesn't keep two checks of one holder apart. On globalThis because Next can load this module
+ * more than once.
+ */
+const shared = globalThis as typeof globalThis & { __signalsLinkedInTabClaims?: Map<string, Promise<unknown>> };
+const linkedInTabClaims: Map<string, Promise<unknown>> = (shared.__signalsLinkedInTabClaims ??= new Map());
+
+/**
+ * Takes a blank tab of Signals' own, if one is free, by giving it an address of its own: from then
+ * on no other check sees it as blank. One attempt at a time, and after a tab is taken the next one
+ * waits a moment, so that every connection to the browser has heard of the new address.
+ */
+function takeBlankLinkedInTab(
+  sessionName: string,
+  openPages: () => Page[],
+  marker: string,
+): Promise<Page | null> {
+  const attempt = (linkedInTabClaims.get(sessionName) ?? Promise.resolve()).then(async () => {
+    for (const page of openPages()) {
+      if (page.url() !== LINKEDIN_CHECK_TAB_URL) continue;
+      const taken = await page.goto(`about:blank${marker}`, { timeout: 5_000 }).then(() => true, () => false);
+      if (taken) return page;
+    }
     return null;
+  });
+  linkedInTabClaims.set(
+    sessionName,
+    attempt.then((page) => (page ? sleep(PROBE_POLL_MS) : undefined), () => undefined),
+  );
+  return attempt;
+}
+
+/**
+ * A tab of Signals' own for a LinkedIn check, which navigates it. Tabs that are already open may be
+ * in use by a person or by an agent, so they are never touched. RealTimeX opens the tab; the
+ * fragment, which the browser never sends to LinkedIn, tells it from any other tab.
+ */
+async function openLinkedInCheckTab(
+  browser: Browser,
+  sessionName: string,
+  requestTab: (url: string) => Promise<void>,
+): Promise<Page> {
+  const contexts = browser.contexts();
+  const openPages = () => contexts.flatMap((context) => context.pages());
+  const marker = `#signals-check-${randomUUID()}`;
+  const blank = await takeBlankLinkedInTab(sessionName, openPages, marker);
+  if (blank) return blank;
+
+  let own: Page | null = null;
+  // LinkedIn can drop the fragment right after loading, so look at every address a new tab has.
+  const watch = (page: Page) => {
+    if (page.url().includes(marker)) own = page;
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame() && frame.url().includes(marker)) own = page;
+    });
+  };
+  contexts.forEach((context) => context.on("page", watch));
+  try {
+    await requestTab(`${PLATFORM_URLS.linkedin.homeUrl}${marker}`);
+    const deadline = Date.now() + PLATFORM_TAB_WAIT_MS;
+    for (;;) {
+      const page: Page | null = own ?? openPages().find((item) => item.url().includes(marker)) ?? null;
+      if (page) return page;
+      if (Date.now() >= deadline) break;
+      await sleep(PROBE_POLL_MS);
+    }
+  } catch (error) {
+    if (error instanceof ExternalEffectDeniedError) throw error;
+    throw linkedInTabUnavailable(error instanceof Error ? error.message : String(error));
+  } finally {
+    contexts.forEach((context) => context.off("page", watch));
   }
-  const vanity = extractLinkedInVanityFromUrl(finalUrl);
-  if (!vanity || vanity.toLowerCase() === "me") return null;
-  return formatLinkedInHandle(vanity);
+  throw linkedInTabUnavailable("the tab didn't appear");
+}
+
+function linkedInTabUnavailable(reason: string): PlatformTargetError {
+  return new PlatformTargetError(
+    "TARGET_PAGE_UNAVAILABLE",
+    `Signals couldn't open its own LinkedIn tab in the browser session (${reason}). Check the session in Settings → Platform connections, then try again.`,
+  );
 }
 
 async function detectLoggedInViaCdp(
@@ -746,7 +849,7 @@ export async function detectPlatformHandle(
       .first()
       .getAttribute("href")
       .catch(() => null);
-    const vanity = extractLinkedInVanityFromUrl(href ?? "");
+    const vanity = href ? memberFromProfileUrl(href) : null;
     if (vanity) return formatLinkedInHandle(vanity);
   }
   return null;
@@ -824,6 +927,11 @@ export function getPlatformHomeUrl(platform: SocialPlatform): string {
   return PLATFORM_URLS[platform].homeUrl;
 }
 
+/**
+ * Run `callback` on a page of the platform. For LinkedIn that is Signals' own tab, which the
+ * callback may navigate and which is left blank for the next check. For X and Facebook it is the
+ * first open tab of the platform.
+ */
 export async function withPlatformBrowserPage<T>(
   platform: SocialPlatform,
   sessionName: string,
@@ -837,6 +945,16 @@ export async function withPlatformBrowserPage<T>(
 
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
   try {
+    if (platform === "linkedin") {
+      const own = await openLinkedInCheckTab(browser, sessionName, (url) =>
+        openRtxPlatformTab(platform, env, fetchImpl, url, sessionName)
+      );
+      try {
+        return await callback(own);
+      } finally {
+        await own.goto(LINKEDIN_CHECK_TAB_URL, { timeout: 5_000 }).catch(() => undefined);
+      }
+    }
     let page = findPlatformPage(browser, PLATFORM_URLS[platform].host);
     if (!page) {
       await openRtxPlatformTab(

@@ -94,6 +94,15 @@ asks RealTimeX to open one at the platform **home** URL (not the login URL, whic
 logged out until it redirects) and waits for that tab to appear. Validation on a platform
 that already has a tab still opens nothing.
 
+Preparing, verifying or discovering a **LinkedIn** target is different: it loads the feed and, when
+the page doesn't name the member, `https://www.linkedin.com/in/me/`, which LinkedIn redirects to
+the signed-in member's profile. It does that only in a tab of Signals' own, because an open LinkedIn
+tab may be in use by a person or an agent. RealTimeX opens that tab, and afterwards it stays blank
+(`about:blank#signals-own-tab`) for the next check. RealTimeX has no call to close a tab, so if
+somebody uses the blank tab, the next check opens another one. So does a second check that starts
+while the first is running, unless another blank tab of Signals' own is free. `linkedin-publish.cjs` puts the blank
+tab back when it started there and the post is verified; otherwise it leaves the page to look at.
+
 Login detection polls: `locator.isVisible()` returns immediately rather than waiting, and
 markers are probed one selector at a time — a comma-joined union resolves through
 `.first()` to the first match in DOM order, so one hidden early match hides the rest.
@@ -116,7 +125,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 - `check_published_post` — after a successful X publish, read the post once and compare it with what was sent
 - `release_platform_target` — release the lease in a finally/cleanup step
 
-X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. Facebook profile/Page targets support original-post publish on the agent lane; repost/quote jobs remain X-only in v1. When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.
+X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. LinkedIn preparation has four ways to fail, each with its own code: `LOGIN_REQUIRED`, `TARGET_IDENTITY_UNREADABLE`, `TARGET_ACTIVATION_UNSUPPORTED` (another member is signed in, or the stored target has no member name to compare) and `TARGET_PAGE_UNAVAILABLE`. Facebook profile/Page targets support original-post publish on the agent lane; repost/quote jobs remain X-only in v1. When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.
 
 See `docs/agent-tools.md` and `.claude/skills/signals-publish/SKILL.md`.
 

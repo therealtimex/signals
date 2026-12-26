@@ -20,6 +20,11 @@ import {
   probeAuthenticatedPlatformIdentity,
   withPlatformBrowserPage,
 } from "@/lib/platforms/browser-connection";
+import {
+  assertLinkedInMemberReadable,
+  linkedInLoginRequiredMessage,
+  readLinkedInMember,
+} from "@/lib/platforms/linkedin-member";
 import { getPlatformTargetAdapter } from "@/lib/platforms/target-adapters";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
@@ -154,7 +159,9 @@ export async function preparePlatformTarget(
     if (!activation.loggedIn) {
       throw new PlatformTargetError(
         "LOGIN_REQUIRED",
-        `Login is required for ${target.platform} in ${connection.sessionName}`,
+        target.platform === "linkedin"
+          ? linkedInLoginRequiredMessage(connection.sessionName)
+          : `Login is required for ${target.platform} in ${connection.sessionName}`,
         { targetId: target.id, sessionName: connection.sessionName }
       );
     }
@@ -221,6 +228,7 @@ export async function prepareCurrentPlatformTarget(
       input.platform,
       RTX_PUBLISH_SESSION_NAME,
       async (page) => {
+        if (input.platform === "linkedin") return readLinkedInMember(page);
         // Identity detection must run on an account-owned surface. A public profile tab can show
         // another person's `/in/` URL and may omit the signed-in user's navigation controls.
         await page.goto(getPlatformHomeUrl(input.platform), {
@@ -246,10 +254,19 @@ export async function prepareCurrentPlatformTarget(
       );
     });
 
+    if (input.platform === "linkedin") {
+      assertLinkedInMemberReadable(liveIdentity, {
+        connectionId: connection.id,
+        sessionName: RTX_PUBLISH_SESSION_NAME,
+        platform: input.platform,
+      });
+    }
     if (!liveIdentity.loggedIn) {
       throw new PlatformTargetError(
         "LOGIN_REQUIRED",
-        `Login is required for ${input.platform} in ${RTX_PUBLISH_SESSION_NAME}`,
+        input.platform === "linkedin"
+          ? linkedInLoginRequiredMessage(RTX_PUBLISH_SESSION_NAME)
+          : `Login is required for ${input.platform} in ${RTX_PUBLISH_SESSION_NAME}`,
         {
           connectionId: connection.id,
           sessionName: RTX_PUBLISH_SESSION_NAME,
@@ -378,7 +395,9 @@ async function discoverOnConnection(
   if (discovered.length === 0) {
     throw new PlatformTargetError(
       "LOGIN_REQUIRED",
-      `No logged-in ${platform} identity was detected in ${connection.sessionName}`,
+      platform === "linkedin"
+        ? linkedInLoginRequiredMessage(connection.sessionName)
+        : `No logged-in ${platform} identity was detected in ${connection.sessionName}`,
       { connectionId: connection.id, sessionName: connection.sessionName }
     );
   }

@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const browserConnectionMocks = vi.hoisted(() => ({
   probePlatformLogin: vi.fn(),
   detectPlatformHandle: vi.fn(),
+  probeAuthenticatedPlatformIdentity: vi.fn(),
 }));
 
 vi.mock("@/lib/platforms/browser-connection", () => ({
   probePlatformLogin: browserConnectionMocks.probePlatformLogin,
   detectPlatformHandle: browserConnectionMocks.detectPlatformHandle,
+  probeAuthenticatedPlatformIdentity: browserConnectionMocks.probeAuthenticatedPlatformIdentity,
+  getPlatformHomeUrl: () => "https://www.linkedin.com/feed/",
 }));
 
 import type { Page } from "playwright";
@@ -44,7 +47,7 @@ function target(
   };
 }
 
-const page = { url: () => "https://example.test" } as unknown as Page;
+const page = { url: () => "https://example.test", goto: async () => null } as unknown as Page;
 
 describe("platform target adapters", () => {
   beforeEach(() => {
@@ -52,8 +55,11 @@ describe("platform target adapters", () => {
     browserConnectionMocks.detectPlatformHandle
       .mockReset()
       .mockImplementation(async (platform: string) =>
-        platform === "x" ? "@current" : platform === "linkedin" ? "/in/current" : "current"
+        platform === "x" ? "@current" : "current"
       );
+    browserConnectionMocks.probeAuthenticatedPlatformIdentity
+      .mockReset()
+      .mockResolvedValue({ loggedIn: true, detectedHandle: "/in/current" });
   });
 
   it("verifies the already-active X and Facebook identities without switching", async () => {
@@ -73,8 +79,10 @@ describe("platform target adapters", () => {
   });
 
   it("reports a signed-out LinkedIn session instead of a switching error", async () => {
-    browserConnectionMocks.probePlatformLogin.mockResolvedValue(false);
-    browserConnectionMocks.detectPlatformHandle.mockResolvedValue(null);
+    browserConnectionMocks.probeAuthenticatedPlatformIdentity.mockResolvedValue({
+      loggedIn: false,
+      detectedHandle: null,
+    });
 
     await expect(
       linkedinTargetAdapter.activate(page, target("linkedin", "/in/current", "current")),

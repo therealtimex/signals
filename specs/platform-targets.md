@@ -251,12 +251,14 @@ release(leaseId)                   → deletes row; unknown/stale leaseId ⇒ LE
 | `TARGET_NOT_FOUND` | id unknown (after merge-pointer hop) | no |
 | `TARGET_FORGOTTEN` | target soft-deleted | no |
 | `TARGET_CAPABILITY_UNSUPPORTED` | e.g. `prepare --intent publish` on a Facebook target | no |
-| `TARGET_ACTIVATION_UNSUPPORTED` | e.g. non-active LinkedIn member in a shared session (§8) | no |
+| `TARGET_ACTIVATION_UNSUPPORTED` | e.g. non-active LinkedIn member in a shared session (§8), or a stored LinkedIn target without a member name (#596) | no |
 | `CONNECTION_UNAVAILABLE` | RTX unreachable / no debug port / session won't start | yes |
 | `LOGIN_REQUIRED` | probe shows logged out for the platform | after user login |
 | `SESSION_LEASE_HELD` | lease held by another holder | yes (`retryAfterSeconds`) |
 | `LEASE_LOST` | leaseId is not the current lease | no |
 | `TARGET_NOT_ACTIVE` | live identity ≠ requested target after activation/verify | no (fail closed) |
+| `TARGET_IDENTITY_UNREADABLE` | LinkedIn looks signed in, but the member could not be read (#596) | after checking the page |
+| `TARGET_PAGE_UNAVAILABLE` | Signals' own LinkedIn tab could not be opened or loaded (#596) | yes |
 
 Delivered as handler-level soft errors `{ error, code, details? }` inside the standard
 `{ success: true, tool, result }` envelope (existing convention,
@@ -368,6 +370,9 @@ handle (or externalId when known) against the target; mismatch ⇒ `TARGET_NOT_A
 | Activate (shared session) | ✅ switcher click flow to the requested account | ❌ `TARGET_ACTIVATION_UNSUPPORTED` unless already active (guidance: manual re-login or dedicated connection) | ✅ switch-profile flow into Page / back to profile (best-effort) |
 | Verify | handle match | vanity match | profile slug / Page identity match |
 | Capabilities | `["browse","publish"]` | `["browse","publish"]` (publish stays beta/interactive) | profile `["browse"]`, page `["browse"]` — publish intent ⇒ `TARGET_CAPABILITY_UNSUPPORTED` |
+
+LinkedIn reads the member from the account navigation or, without it, from LinkedIn's own `/in/me/`
+redirect, never from a profile link in the feed. It navigates only a tab that Signals opened (#562).
 
 Truthfulness notes: LinkedIn keeps one active member session per browser profile (`li_at`); v1
 does not pretend to switch it — multiple LinkedIn members are supported via dedicated connections.

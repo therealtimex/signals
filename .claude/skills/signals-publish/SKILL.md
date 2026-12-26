@@ -81,10 +81,10 @@ For QA without sending a public post, add `--dry-run` (fills compose fields, ski
 LinkedIn has migrated from Quill (`.ql-editor`) to **TipTap / ProseMirror** (`.tiptap.ProseMirror`).
 TipTap renders the document through ProseMirror transactions. If automation injects text via synthetic DOM manipulation (`innerHTML`, `document.execCommand`, clipboard events, or `editor.commands.setContent()`), the TipTap DOM updates visually, but LinkedIn's outer React component state does **not** receive the change because trusted browser `beforeinput` events were bypassed. On submit, LinkedIn serializes the empty React state, publishing an image-only post with dropped text.
 
-- **Sequence media first:** Upload and attach media before text insertion so the compose dialog returns to its stable view.
+- **Sequence media first:** Upload and attach media before text insertion so the compose dialog returns to its stable view. `linkedin-publish.cjs` also checks there that the composer shows at least as many new previews as files, because a link in the text brings a preview picture of its own, and counts once more before the click on Post; with fewer it stops with `upload_failed` and posts nothing.
 - **Focus `.tiptap.ProseMirror`:** Always focus the TipTap ProseMirror contenteditable element.
 - **Inject with native CDP `Input.insertText`:** Use `agent-browser keyboard inserttext "<text>"`. This sends browser-level input events (`isTrusted: true`) that trigger TipTap's ProseMirror transaction cycle and keep LinkedIn's outer React state synchronized.
-- **Pre-flight assertion:** Before clicking Post, assert that `.tiptap.ProseMirror p` contains text and that the Post button (`button.share-actions__primary-action`, `[aria-label="Post"]`) is enabled (`aria-disabled` is not `"true"`).
+- **Pre-flight assertion:** Before clicking Post, assert that the editor holds the job's words in the same order and that the Post button (`button.share-actions__primary-action`, `[aria-label="Post"]`) is enabled (`aria-disabled` is not `"true"`).
 - **Post-publish verification:** Inspect the published post URL. If body text is absent on the published update, automatically roll back (delete) the malformed post immediately.
 
 ### X compose insertion (Draft.js / Lexical)
@@ -104,7 +104,7 @@ X's inline and modal composers serialize **only the focused active block** if pa
      - `not_checked`: give the reason from `detail`, for example that X isn't connected, and say that this part wasn't checked. Don't call the tool again by yourself.
      - `notSaved: true`: the result is only in this answer, so give all of it and say that Signals couldn't save it.
 5. Always run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets release --lease <leaseId>` after the completion callback, including failures.
-6. **LinkedIn:** Use `scripts/linkedin-publish.cjs`. For multi-member setups, use dedicated accounts per lease. Verify published URL after completion.
+6. **LinkedIn:** Use `scripts/linkedin-publish.cjs`. The script asks LinkedIn which member is signed in (`/in/me/`) and posts nothing when that is another member than `expectedHandle` or can't be read. It returns a permalink only when LinkedIn links to the new post; otherwise the result is `verify_uncertain`. It posts only when the editor holds the job's words in the same order (line breaks and spaces aren't compared), and on a page without LinkedIn's older button classes it finds the buttons only in English. If the script ended without a result line and its stderr has `linkedin-publish: clicking Post`, treat it as `verify_uncertain`: the post may be out, so don't run the script again; look at the profile's recent posts first. For multi-member setups, use dedicated accounts per lease. Verify published URL after completion.
 
 ## Error handling
 
