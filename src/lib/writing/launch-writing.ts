@@ -168,7 +168,7 @@ function keepStoredEvidenceKey(
 }
 
 /** The launch's scope before this write, which decided what the caller could see, and after it. */
-type LaunchScopes = { stored: "shared" | "local_only"; next: "shared" | "local_only" };
+export type LaunchScopes = { stored: "shared" | "local_only"; next: "shared" | "local_only" };
 
 /** True when the stored source was private because of its local_only launch and the write does not mark it public. */
 function keepsLaunchLocalOnly(stored: Record<string, unknown>, incomingSensitivity: Record<string, unknown>): boolean {
@@ -179,7 +179,7 @@ function keepsLaunchLocalOnly(stored: Record<string, unknown>, incomingSensitivi
 /** The stored entry of a source: in the list being written, else its copy in the launch's other list. */
 type StoredSource = { own?: Record<string, unknown>; copy?: Record<string, unknown> };
 
-function samePlace(source: Record<string, unknown>, stored: Record<string, unknown>): boolean {
+export function samePlace(source: Record<string, unknown>, stored: Record<string, unknown>): boolean {
   if (source.kind !== stored.kind) return false;
   switch (source.kind) {
     case "url": return source.url === stored.url;
@@ -196,7 +196,7 @@ function samePlace(source: Record<string, unknown>, stored: Record<string, unkno
  * after its approval is withdrawn. As before, a web page that comes with a text of its own and names no
  * level at all turns public, except while it is approved by ID.
  */
-function staysPrivate(source: Record<string, unknown>, stored: Record<string, unknown>, storedScope: string): boolean {
+export function staysPrivate(source: Record<string, unknown>, stored: Record<string, unknown>, storedScope: string): boolean {
   const { level } = parseObject(source.sensitivity);
   if (level === "public" || level === "private" || !samePlace(source, stored)) return false;
   if (storedSourceSensitivity(stored, storedScope).level !== "private") return false;

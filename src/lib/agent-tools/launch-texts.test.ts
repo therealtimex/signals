@@ -1,7 +1,7 @@
 // #8: the free texts of a launch can quote anything that their writer had read, so an agent reads them only
 // while everything that was private when they were stored is open to it. The tests go through the real tools.
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
@@ -267,7 +267,8 @@ describe("texts of a launch that can quote something private (#8)", () => {
       await write(id, { sources: [sources[0], { ...sources[1], sensitivity: APPROVED }] });
       expect((await read(id)).sources[1]).toMatchObject({ redacted: true });
       expect((stored(id).sources[1].sensitivity as Entry).contextApproval).toBeUndefined();
-      await expect(write(id, { sources: [sources[0], { ...sources[1], sensitivity: PUBLIC }] })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      expect((await write(id, { sources: [sources[0], { ...sources[1], sensitivity: PUBLIC }] })).message).toContain(`These sources stay private: ${HIDDEN.id}.`);
+      expect((await read(id)).sources[1]).toMatchObject({ redacted: true });
       await expect(write(id, { sources: [NEWS, { ...sources[1], id: "src_new00001" }] })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       expect(stored(id).sources).toEqual(before);
     });
@@ -342,6 +343,275 @@ describe("texts of a launch that can quote something private (#8)", () => {
       expect((await viewed(id)).message).toMatchObject({ core: "Written by an earlier version", supporting: null });
       await send({ id });
       expect((await viewed(id)).message).toMatchObject({ core: "Written by an earlier version", supporting: null });
+    });
+  });
+
+  describe.each([["with", false], ["without", true]] as const)("a hidden source that a call names public, %s a schema version", (_name, legacy) => {
+    const PAGE = { id: HIDDEN.id, kind: "url", url: "https://example.test/a", title: "SECRET title", excerpt: "SECRET excerpt", retrievedAt: 5, sensitivity: PRIVATE };
+    const { title: _title, excerpt: _excerpt, ...page } = PAGE;
+    const { text: _text, ...note } = HIDDEN;
+    const claims = [CLAIM, { ...CLAIM, id: "clm_hidden01", text: "SECRET claim", sourceId: HIDDEN.id, sensitivity: "private", includeInOutput: false, locator: "SECRET locator" }];
+    const make = (entry: Entry, scope = "shared") => launch({ legacy, over: { scope }, sources: [NEWS, entry], spineSources: [NEWS, entry], spine: { claims } });
+    const sendSpine = async (id: string, entry: Entry, over: Entry = {}, bothLists = false) => {
+      // Without a schema version a sent spine replaces the stored one.
+      const rest = legacy ? await viewed(id) : {};
+      return write(id, { ...(bothLists ? { sources: [NEWS, entry] } : {}), spine: { ...rest, sources: [NEWS, entry], ...over } });
+    };
+
+    it.each([
+      ["a page without its text", PAGE, { ...page, sensitivity: PUBLIC }],
+      ["a page with another text", PAGE, { ...page, excerpt: "Own text", sensitivity: PUBLIC }],
+      ["a page with another text and no level", PAGE, { ...page, excerpt: "Own text", sensitivity: undefined }],
+      ["another address", PAGE, { ...page, url: "https://example.test/b", sensitivity: PUBLIC }],
+      ["another kind", PAGE, { ...HIDDEN, text: "Own text", sensitivity: PUBLIC }],
+      ["a note without its text", HIDDEN, { ...note, sensitivity: PUBLIC }],
+      ["a note with another text", HIDDEN, { ...note, text: "Own text", sensitivity: PUBLIC }],
+    ])("stays private with its claims: %s", async (_case, before, entry) => {
+      for (const scope of ["shared", "local_only"]) {
+        const id = await make(before, scope);
+        const answer = await sendSpine(id, entry);
+        // In a private launch every source is private, so no level opens one.
+        expect(answer.message).toMatch(scope === "shared" ? /These sources stay private: src_hidden\w+\. .*, or when a call sends/ : /These sources stay private: [^.]*src_hidden\w+\. Agents read them when the person approves them\./);
+        for (const answered of [answer, await read(id), await read(id, { includeSources: false })]) expect(JSON.stringify(answered)).not.toMatch(/SECRET (title|excerpt|claim|locator)|Hidden note/);
+        expect((await viewed(id)).claims[1]).toMatchObject({ text: null, redacted: true });
+        expect(stored(id).spine.claims[1]).toMatchObject({ text: "SECRET claim" });
+      }
+    });
+
+    it.each([["a page", PAGE], ["a note", HIDDEN]])("turns public with its text and those of its claims: %s", async (_case, entry) => {
+      const id = await make(entry);
+      const answer = await sendSpine(id, { ...entry, sensitivity: PUBLIC }, { claims, ...structuredClone(TEXTS) }, true);
+      expect(answer.message).not.toContain("stay private");
+      expect((await viewed(id)).claims[1]).toMatchObject({ text: "SECRET claim" });
+    });
+
+    it.each<[string, Entry, Entry[]]>([
+      ["its own text twice", PAGE, [{ ...page, excerpt: "Own text", sensitivity: PUBLIC }, { ...page, excerpt: "Own text", sensitivity: PUBLIC }]],
+      ["its own text as private, then as public", PAGE, [{ ...page, excerpt: "Own text", sensitivity: PRIVATE }, { ...page, excerpt: "Own text", sensitivity: PUBLIC }]],
+      ["its own note as private, then as public", HIDDEN, [{ ...note, text: "Own text", sensitivity: PRIVATE }, { ...note, text: "Own text", sensitivity: PUBLIC }]],
+      ["a file in its place, then as public", PAGE, [
+        { id: HIDDEN.id, kind: "file", path: "own.txt", sensitivity: PRIVATE }, { id: HIDDEN.id, kind: "file", path: "own.txt", sensitivity: PUBLIC },
+      ]],
+    ])("keeps the claims hidden when a caller sends %s", async (_case, before, series) => {
+      const id = await make(before);
+      for (const entry of series) await sendSpine(id, entry).catch((error: { code?: string }) => expect(error.code).toBeDefined());
+      expect((await viewed(id)).claims[1]).toMatchObject({ text: null, redacted: true });
+      expect(JSON.stringify(await read(id))).not.toContain("SECRET claim");
+    });
+
+    it("keeps a claim from the private brief hidden when a call brings another brief", async () => {
+      for (const next of ["src_brief001", "src_brief002"]) {
+        const id = await launch({
+          legacy, over: { brief: "SECRET brief" }, sources: [NEWS, briefEntry("not-known-yet")], spineSources: [NEWS, briefEntry("not-known-yet")],
+          spine: { claims: [CLAIM, { ...claims[1], sourceId: "src_brief001" }] },
+        });
+        const entry = { ...briefEntry(id, PUBLIC), id: next };
+        const rest = legacy ? await viewed(id) : {};
+        await send({ id, brief: "Own brief", metadata: { writing: { sources: [NEWS, entry], spine: { ...rest, sources: [NEWS, entry] } } } })
+          .catch((error: { code?: string }) => expect(error.code).toBeDefined());
+        expect(JSON.stringify(await read(id))).not.toContain("SECRET claim");
+      }
+    });
+
+    it("keeps a claim hidden when only the launch's list calls its source public", async () => {
+      const id = await launch({ legacy, sources: [NEWS, { ...PAGE, excerpt: "Own text", sensitivity: PUBLIC }], spineSources: [NEWS, PAGE], spine: { claims } });
+      const { sources: _sources, ...rest } = await viewed(id);
+      await write(id, { spine: legacy ? rest : { goal: "likes" } });
+      expect(JSON.stringify(await read(id))).not.toContain("SECRET claim");
+    });
+
+    describe("the answer's advice", () => {
+      const byLevel = /or when a call sends/;
+      const twoLists = (entry: Entry, over: Entry = {}) => launch({
+        legacy, over, sources: [NEWS, entry], spineSources: [NEWS, entry],
+        spine: { claims: [CLAIM, { ...claims[1], sourceId: entry.id }] },
+      });
+      /** What the call sends: the entry in the lists named, and the texts of its claim and of the launch when they are named. */
+      const sendEntry = async (id: string, entry: Entry, parts: string[], over: Entry = {}, texts: Entry = TEXTS) => {
+        const { sources: _sources, claims: read, ...rest } = await viewed(id);
+        return send({ id, ...over, metadata: { writing: {
+          ...(parts.includes("launch") ? { sources: [NEWS, entry] } : {}),
+          spine: {
+            ...(legacy ? { ...rest, sources: _sources } : {}), ...(parts.includes("spine") ? { sources: [NEWS, entry] } : {}),
+            claims: parts.includes("claims") ? [CLAIM, { ...claims[1], sourceId: entry.id }] : read, ...(parts.includes("texts") ? structuredClone(texts) : {}),
+          },
+        } } });
+      };
+      const file = () => {
+        const where = path.join(process.env.SIGNALS_DATA_DIR!, "own.txt");
+        writeFileSync(where, "File text");
+        return { id: HIDDEN.id, kind: "file", path: where, sensitivity: PRIVATE };
+      };
+      const post = () => ({
+        id: HIDDEN.id, kind: "content_item", sensitivity: PRIVATE,
+        contentItemId: createContentItem({ body: "Post", title: "Post", contentType: "post", status: "draft", origin: "authored" } as Parameters<typeof createContentItem>[0]).id,
+      });
+      const WHOLE = ["launch", "spine", "claims", "texts"];
+      const without = (part: string) => WHOLE.filter((one) => one !== part);
+      const waiting = "These texts were written while that was private: ";
+      const kinds: Array<[string, () => Entry]> = [["a page", () => PAGE], ["a page without an excerpt", () => page], ["a note", () => HIDDEN], ["a file", file], ["a post", post]];
+
+      it.each(kinds)("opens %s when a call follows it, and says the same again until then", async (_case, make) => {
+        const entry = { ...make(), sensitivity: PUBLIC };
+        let id = "";
+        for (const missing of ["claims", "texts", "spine", "launch"]) {
+          id = await twoLists({ ...entry, sensitivity: PRIVATE });
+          const held = await sendEntry(id, entry, without(missing));
+          expect(held.message).toContain(`These sources stay private: ${HIDDEN.id}.`);
+          expect(held.message).toMatch(byLevel);
+          expect(held.message).toContain("in each list that has them");
+          const named = held.message.split(waiting)[1].split(". The same call")[0];
+          for (const text of ["message.core", "message.cta.text", "audience.personaHints"]) expect(named).toContain(text);
+          expect(held.message).toContain("write them anew when the person agrees, or ask the person for the approval");
+          expect((await viewed(id)).message.core).toBeNull();
+        }
+        const opened = await sendEntry(id, entry, WHOLE);
+        expect(opened.message).not.toContain("private:");
+        const answer = await read(id);
+        expect(answer.sources[1]).not.toHaveProperty("redacted");
+        expect(answer.launch.writing.spine.claims[1]).toMatchObject({ text: "SECRET claim" });
+        expectShown(answer.launch.writing.spine);
+      });
+
+      it.each(kinds)("opens %s when each text is written anew or left empty, and the person's approval opens it at once", async (_case, make) => {
+        const entry = { ...make(), sensitivity: PUBLIC };
+        const id = await twoLists({ ...entry, sensitivity: PRIVATE });
+        const anew = { message: { core: "Own core", supporting: [], opinion: [], cta: { intent: "reply", text: "" }, selection: [] }, audience: { nicheIds: [], cohortLabel: "", personaHints: ["Own hint"] } };
+        expect((await sendEntry(id, entry, WHOLE, {}, anew)).message).not.toContain("private:");
+        const spine = await viewed(id);
+        expect(hiddenIn(spine)).toEqual([]);
+        expect(spine.message).toMatchObject({ core: "Own core", supporting: [] });
+        expect(JSON.stringify(stored(id).spine)).not.toMatch(/SECRET (core|point|opinion|cta|cohort|hint|reason)/);
+        const other = await twoLists({ ...entry, sensitivity: PRIVATE });
+        await approve(other, HIDDEN.id);
+        expectShown(await viewed(other));
+      });
+
+      it("opens the brief when a call follows it", async () => {
+        const id = await twoLists(briefEntry("not-known-yet"), { brief: "SECRET brief" });
+        const entry = briefEntry(id, PUBLIC);
+        // Each step leaves out one thing that the answer asks for.
+        const brief = { brief: "SECRET brief" };
+        const steps: Array<[string[], Entry]> = [[WHOLE, {}], [without("claims"), brief], [without("texts"), brief], [without("launch"), brief]];
+        for (const [parts, over] of steps) {
+          const held = await sendEntry(id, entry, parts, over);
+          expect(held.message).toContain("The brief stays private as src_brief001.");
+          expect(held.message).toMatch(/or when a call sends the brief's text together with this entry, level public in each list that has it, and claims/);
+          expect(held.message).toContain(waiting);
+          expect(held.message).not.toContain("These sources stay private");
+          expect((await read(id)).launch).toMatchObject({ brief: null, writing: { spine: { message: { core: null } } } });
+        }
+        const opened = await sendEntry(id, entry, WHOLE, brief);
+        expect(opened.message).not.toContain("stays private");
+        expect((await read(id)).launch).toMatchObject({ brief: "SECRET brief" });
+        expectShown(await viewed(id));
+      });
+
+      it.each(kinds)("keeps %s and its claim private when the entry becomes the launch's own brief", async (_case, make) => {
+        for (const brief of [undefined, "A brief for everybody"]) {
+          const id = await twoLists(make(), brief ? { brief } : {});
+          const entry = { ...briefEntry(id, PUBLIC), id: HIDDEN.id };
+          const held = await sendEntry(id, entry, ["launch", "spine"]);
+          expect(held.message).toMatch(new RegExp(`stays? private(:| as) ${HIDDEN.id}`));
+          expect((await viewed(id)).claims[1]).toMatchObject({ text: null, locator: null });
+          expect((await viewed(id)).message.core).toBeNull();
+          const opened = await sendEntry(id, entry, WHOLE, brief ? { brief } : {});
+          expect(opened.message).not.toMatch(/stays? private/);
+          expect((await viewed(id)).claims[1]).toMatchObject({ text: "SECRET claim" });
+        }
+      });
+
+      it.each(kinds)("keeps the texts hidden when %s is taken off and comes back as public", async (_case, make) => {
+        const entry = make();
+        const id = await launch({ legacy, sources: [NEWS, entry], spineSources: [NEWS] });
+        await write(id, { sources: [NEWS] });
+        expect((await viewed(id)).message.core).toBeNull();
+        const back = await write(id, { sources: [NEWS, { ...entry, sensitivity: PUBLIC }] });
+        expect(back.message).toContain(`These sources stay private: ${HIDDEN.id}.`);
+        expect((await viewed(id)).message.core).toBeNull();
+        await approve(id, HIDDEN.id);
+        expect((await viewed(id)).message.core).toBe("SECRET core");
+      });
+
+      it("names the brief when an entry without a level takes the place of a private source", async () => {
+        const id = await twoLists(PAGE, { brief: "A brief for everybody" });
+        const { sensitivity: _sensitivity, ...entry } = briefEntry(id);
+        const held = await sendEntry(id, { ...entry, id: HIDDEN.id }, ["spine"]);
+        expect(held.message).toContain(`The brief stays private as ${HIDDEN.id}.`);
+        expect((await viewed(id)).claims[1]).toMatchObject({ text: null });
+      });
+
+      it("asks for the reasons of the selection too, when they were written with a private source of the launch's list", async () => {
+        const list = [NEWS, { ...page, sensitivity: PUBLIC }];
+        const { selection: _selection, ...message } = structuredClone(TEXTS.message);
+        const call = async (selection: (read: Spine) => unknown) => {
+          const id = await launch({ legacy, sources: [NEWS, page], spineSources: [NEWS] });
+          const spine = await viewed(id);
+          expect(spine.message.selection).toEqual([expect.objectContaining({ redacted: true })]);
+          const sent = selection(spine);
+          const answer = await write(id, { sources: list, spine: { ...(legacy ? spine : {}), audience: TEXTS.audience, message: { ...message, ...(sent === undefined ? {} : { selection: sent }) } } });
+          return { id, answer };
+        };
+        for (const selection of [() => undefined, (read: Spine) => read.message.selection]) {
+          const { id, answer } = await call(selection);
+          expect(answer.message).toContain(`These sources stay private: ${HIDDEN.id}.`);
+          expect(answer.message).toMatch(/written while that was private: [^:]*message\.selection/);
+          expect(JSON.stringify(await read(id))).not.toContain("SECRET reason");
+        }
+        const { id, answer } = await call(() => TEXTS.message.selection);
+        expect(answer.message).not.toContain("private:");
+        expectShown(await viewed(id));
+      });
+
+      it("takes a new source as public, and hides the texts when an approved one gets another text", async () => {
+        const id = await launch({ legacy, sources: [NEWS, PAGE], spineSources: [NEWS] });
+        const fresh = await write(id, { sources: [NEWS, PAGE, { ...page, id: "src_fresh001", sensitivity: PUBLIC }] });
+        expect(fresh.message).not.toContain("These sources stay private");
+        expect(stored(id).sources[2]).toMatchObject({ sensitivity: { level: "public" } });
+        await approve(id, HIDDEN.id);
+        expectShown(await viewed(id));
+        await write(id, { sources: [NEWS, { ...page, excerpt: "Own text", sensitivity: PUBLIC }] });
+        expect((await read(id)).sources[1]).toMatchObject({ excerpt: "Own text", sensitivity: { level: "public" } });
+        expect((await viewed(id)).message.core).toBeNull();
+      });
+
+      it("keeps the texts hidden while one of two entries under one ID is", async () => {
+        const other = { ...page, url: "https://example.test/b" };
+        for (const lists of [["launch"], ["spine"], ["launch", "spine"]]) {
+          const id = await launch({ legacy, sources: [NEWS, { ...other, sensitivity: PUBLIC }], spineSources: [NEWS, page] });
+          for (const entries of [[other], [page], [other, page]]) {
+            const list = [NEWS, ...entries.map((entry) => ({ ...entry, sensitivity: PUBLIC }))];
+            await write(id, { ...(lists.includes("launch") ? { sources: list } : {}), ...(lists.includes("spine") ? { spine: { ...(legacy ? await viewed(id) : {}), sources: list } } : {}) })
+              .catch((error: { code?: string }) => expect(error.code).toBe("VALIDATION_ERROR"));
+            expect((await viewed(id)).message.core).toBeNull();
+          }
+        }
+      });
+
+      it("names only the approval for an email, which no level opens", async () => {
+        const { id: contentItemId } = createContentItem({
+          body: "Mail text", title: "Mail title", contentType: "email", status: "imported", origin: "imported", direction: "inbound",
+        } as Parameters<typeof createContentItem>[0]);
+        const email = { id: HIDDEN.id, kind: "content_item", contentItemId };
+        const id = await twoLists({ ...email, sensitivity: PRIVATE });
+        const held = await sendEntry(id, { ...email, sensitivity: PUBLIC }, WHOLE);
+        expect(held.message).toContain(`These sources stay private: ${HIDDEN.id}. Agents read them when the person approves them.`);
+        expect(held.message).not.toMatch(byLevel);
+        await approve(id, HIDDEN.id);
+        expect((await viewed(id)).claims[1]).toMatchObject({ text: "SECRET claim" });
+      });
+    });
+
+    it("turns public with another text when no claim is taken from the earlier one", async () => {
+      for (const next of [[CLAIM], [CLAIM, { ...claims[1], text: "Own claim" }]]) {
+        const id = await make(PAGE);
+        const answer = await sendSpine(id, { ...page, excerpt: "Own text", sensitivity: PUBLIC }, { claims: next, ...structuredClone(TEXTS) }, true);
+        expect(answer.message).not.toContain("stay private");
+        expect((await viewed(id)).sources[1]).toMatchObject({ excerpt: "Own text", sensitivity: { level: "public" } });
+        expect(JSON.stringify(await read(id))).not.toMatch(/SECRET (title|excerpt|claim)/);
+        // The call brought the launch's texts as they were, so none of them waits for the earlier text of the page.
+        expectShown(await viewed(id));
+      }
     });
   });
 
@@ -423,6 +693,14 @@ describe("texts of a launch that can quote something private (#8)", () => {
       expect((await viewed(id)).claims[1]).toMatchObject({ text: null, locator: null });
     });
 
+    it("keeps a source private that stood only in the launch's list and comes as public in the spine's", async () => {
+      const id = await launch({ legacy: true, sources: [NEWS, HIDDEN], spineSources: [NEWS], spine: { claims } });
+      const { text: _text, ...note } = HIDDEN;
+      const answer = await write(id, { spine: { ...(await viewed(id)), sources: [NEWS, { ...note, sensitivity: PUBLIC }] } });
+      expect(answer.message).toContain(`These sources stay private: ${HIDDEN.id}.`);
+      expect((await viewed(id)).claims[1]).toMatchObject({ text: null, locator: null });
+    });
+
     it("keeps the entry of the brief that a claim is taken from when another entry takes its place", async () => {
       const id = await launch({
         legacy: true, over: { brief: "SECRET brief" }, sources: [NEWS, briefEntry("not-known-yet")], spineSources: [NEWS, briefEntry("not-known-yet")],
@@ -485,8 +763,24 @@ describe("texts of a launch that can quote something private (#8)", () => {
       await approve(id, "src_brief001");
       expect(await briefOf(id)).toMatchObject({ brief: "SECRET brief" });
       const other = await withBrief();
-      await write(other, { sources: [NEWS, briefEntry(other, PUBLIC)] }, { brief: "SECRET brief" });
+      await write(other, { sources: [NEWS, briefEntry(other, PUBLIC)], spine: structuredClone(TEXTS) }, { brief: "SECRET brief" });
       expect(await briefOf(other)).toMatchObject({ brief: "SECRET brief" });
+    });
+
+    it.each([["without", {}], ["with", FLAG]])("isn't called hidden when its reader replaces an approved one, %s the flag", async (_case, flag) => {
+      const id = await withBrief();
+      await approve(id, "src_brief001");
+      expect((await read(id, flag)).launch).toMatchObject({ brief: "SECRET brief" });
+      const answer = await send({ id, brief: "New brief", ...flag });
+      expect(answer.texts?.replaced).toBeUndefined();
+      expect(answer.message).toContain("Before this call you could read message.core");
+      const own = await withBrief();
+      await write(own, { spine: { claims: [CLAIM] } });
+      await approve(own, "src_brief001");
+      const entry = briefEntry(own, PUBLIC);
+      const opened = await send({ id: own, brief: "New brief", ...flag, metadata: { writing: { sources: [NEWS, entry] } } });
+      expect((await read(own, flag)).launch).toMatchObject({ brief: "New brief" });
+      expect(opened.message).not.toContain("The brief stays private");
     });
 
     it("is named when a call replaces it unread, and its privacy also in a private launch without the flag", async () => {
@@ -497,6 +791,16 @@ describe("texts of a launch that can quote something private (#8)", () => {
       expect(await send({ id: own, brief: "New brief" })).toMatchObject({ texts: { replaced: ["brief"] } });
       const open = await launch({ over: { brief: "The brief" } });
       expect(await send({ id: open, brief: "New brief" })).not.toHaveProperty("texts");
+    });
+
+    it("is named with each of its private entries, and opens when all of them are approved", async () => {
+      const id = await launch({ over: { brief: "SECRET brief" }, sources: [NEWS, briefEntry("not-known-yet"), { ...briefEntry("not-known-yet"), id: "src_brief002" }] });
+      const answer = await write(id, { sources: [NEWS, briefEntry(id, PUBLIC), { ...briefEntry(id, PUBLIC), id: "src_brief002" }] });
+      expect(answer.message).toContain("Agents read it when the person approves src_brief001, src_brief002, or when");
+      await approve(id, "src_brief001");
+      expect(await briefOf(id)).toMatchObject({ brief: null });
+      await approve(id, "src_brief002");
+      expect(await briefOf(id)).toMatchObject({ brief: "SECRET brief" });
     });
 
     it("is hidden while one of its entries is, and an approval sent with an entry works as before", async () => {
@@ -518,6 +822,7 @@ describe("texts of a launch that can quote something private (#8)", () => {
     }
     expect(Object.keys(stored(id).textRecord!).sort()).toEqual(ALL);
     // The launch route takes a whole document of the person.
+    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- not a copy: the route gets the document as JSON
     const metadata = JSON.parse(JSON.stringify(serializeLaunch(getLaunchWithDetails(id)!).metadata));
     upsertLaunch({ id, ...NAME, metadata });
     expect(Object.keys(stored(id).textRecord!).sort()).toEqual(ALL);

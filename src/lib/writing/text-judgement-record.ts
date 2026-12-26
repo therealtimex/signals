@@ -55,8 +55,7 @@ export function isOwnBrief(source: Entry, launchId: string): boolean {
 export function briefSensitivity(launch: Pick<Launch, "id" | "scope" | "metadata">): Sensitivity {
   const writing = object(object(launch.metadata).writing);
   const own = [...entries(writing.sources), ...entries(object(writing.spine).sources)]
-    .filter((source) => isOwnBrief(source, launch.id))
-    .map((stored) => effectiveSourceSensitivity({ stored, launchScope: launch.scope }));
+    .flatMap((stored) => isOwnBrief(stored, launch.id) ? [effectiveSourceSensitivity({ stored, launchScope: launch.scope })] : []);
   const isPrivate = own.filter(({ level }) => level === "private");
   if (own.length > 0) return isPrivate.find(({ contextApproval }) => contextApproval !== true) ?? isPrivate[0] ?? own[0];
   return launch.scope === "local_only"

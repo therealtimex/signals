@@ -126,7 +126,7 @@ export function hiddenLaunchTexts(launch: LaunchRow, includeLocalOnly: boolean):
   const all = launchEntries(asJudged(launch));
   const isHidden = (entry: LaunchEntry) => entry.needsApproval || (entry.needsFlag && !includeLocalOnly);
   const isThere = readEntryCheck(all, includeLocalOnly);
-  const hidden = new Set(all.filter(isHidden).map((entry) => entry.key));
+  const hidden = new Set(all.flatMap((entry) => isHidden(entry) ? [entry.key] : []));
   return new Set(texts.flatMap((text) => {
     const record = keysOfText(launch, text, all);
     return record.some((key) => !isThere(key) || hidden.has(key)) ? [text.id] : [];
@@ -214,6 +214,19 @@ export function settleHiddenClaim(sent: Entry, stored: Entry): Entry {
 /** What a call sent, which tells what its writer knew. */
 export type SentLaunch = { brief?: string | null; metadata?: Entry };
 
+/** Whether the call sends the text, anew or as it is, or an empty value for it. A `null` or a mark stands for the stored one. */
+export function bringsText(sent: SentLaunch, text: StoredText): boolean {
+  const { spine } = object(object(sent.metadata).writing);
+  const value = text.path.reduce<unknown>((part, field) => object(part)[field], spine);
+  if (text.id !== SELECTION) return value !== undefined && value !== null;
+  return Array.isArray(value) && value.every((entry) => object(entry).redacted === undefined && typeof object(entry).reason === "string");
+}
+
+/** The stored texts that were written while a source or the brief was private: `start` is the start of its key. */
+export function textsWrittenWith(launch: LaunchRow, start: string, all = launchEntries(asJudged(launch))): StoredText[] {
+  return textsOf(launch).filter((text) => keysOfText(launch, text, all).some((key) => key.startsWith(start)));
+}
+
 /** Whether the call brings the source's text, or that of a claim taken from it. */
 function bringsSource(sent: SentLaunch, sourceId: unknown): boolean {
   const writing = object(sent.metadata?.writing);
@@ -244,18 +257,25 @@ export function recordLaunchTexts(input: { before: LaunchRow | null; after: Laun
 
   const earlier = before ? launchEntries(asJudged(before)) : [];
   const now = launchEntries(asJudged({ ...after, metadata: { ...metadata, writing } }));
-  const wasHidden = new Set(earlier.filter((entry) => entry.needsApproval).map((entry) => entry.key));
+  const wasHidden = new Set(earlier.flatMap((entry) => entry.needsApproval ? [entry.key] : []));
   const bringsBrief = typeof sent.brief === "string";
   const isUnread = (entry: LaunchEntry) => wasHidden.has(entry.key)
     && !(entry.sourceId === undefined ? bringsBrief : bringsSource(sent, entry.sourceId));
   const stored = new Map((before ? textsOf(before) : []).map((text) => [text.id, text]));
   // A name or an audience that stood in a shared launch is shared for good, also when it changes later.
-  const shared = new Set(earlier.filter((entry) => !entry.isPrivate && /^(launch|audience):/.test(entry.key)).map((entry) => entry.key));
+  const shared = new Set(earlier.flatMap((entry) => !entry.isPrivate && /^(launch|audience):/.test(entry.key) ? [entry.key] : []));
+
+  // The call that turns a source public brings each text that was written with it, so none waits for it any more.
+  const isPublic = (key: string) => {
+    const start = key.startsWith("source:") ? key.slice(0, key.lastIndexOf(":") + 1) : key.startsWith("brief:") ? "brief:" : null;
+    const same = start === null ? [] : now.filter((entry) => entry.key.startsWith(start));
+    return same.length > 0 && same.every((entry) => !entry.isPrivate);
+  };
 
   const record = Object.fromEntries(texts.map((text) => {
     const prior = stored.get(text.id);
     const kept = prior && before
-      ? keysOfText(before, prior, earlier).filter((key) => !shared.has(key))
+      ? keysOfText(before, prior, earlier).filter((key) => !shared.has(key) && !(bringsText(sent, text) && isPublic(key)))
       : [];
     const isSame = prior !== undefined && canonicalJson(prior.value) === canonicalJson(text.value);
     const keys = isSame ? kept : [

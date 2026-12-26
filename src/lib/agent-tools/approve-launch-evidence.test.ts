@@ -693,13 +693,15 @@ describe("approve_launch_evidence (#562)", () => {
       expect(stored(id).spine.claims[0]).toMatchObject({ text: SECRET.claim, includeInOutput: false });
     });
 
-    it("refuses a hidden claim without its text in the call that makes its source public", async () => {
+    it("keeps the source private when a hidden claim comes without its text in the call that names it public", async () => {
       const id = await launch("shared", (doc) => {
         (doc.spine as { claims: Entry[] }).claims[0].sourceId = "src_url00001";
       });
       const { spine } = (await read(id)).launch.writing as unknown as { spine: { sources: Entry[]; claims: Entry[] } };
       const sources = spine.sources.map((source) => (source.id === "src_url00001" ? { ...source, sensitivity: { level: "public", reason: "public_default" } } : source));
-      await expect(send(id, { spine: { sources: sources.filter((source) => source.id !== "src_note0001"), claims: spine.claims } })).rejects.toMatchObject(refused);
+      const answer = await send(id, { spine: { sources: sources.filter((source) => source.id !== "src_note0001"), claims: spine.claims } }) as { message: string };
+      expect(answer.message).toContain("These sources stay private: src_url00001.");
+      expect(JSON.stringify(await read(id))).not.toContain(SECRET.claim);
     });
   });
 

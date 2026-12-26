@@ -313,7 +313,7 @@ describe("judgement of the text, next to the audit (#552)", () => {
       { name: "a source is left out of the list", make: () => launch({ sources: [NEWS_SOURCE, HIDDEN], spineSources: [NEWS_SOURCE] }), remove: (id) => writeSources(id, [NEWS_SOURCE]) },
       {
         name: "a source gets another text under its ID", make: () => launch({ sources: [NEWS_SOURCE, HIDDEN], spineSources: [NEWS_SOURCE] }),
-        remove: async (id) => { await writeSources(id, [NEWS_SOURCE]); await writeSources(id, [NEWS_SOURCE, source("src_hidden1", "Another note")]); },
+        remove: (id) => writeSources(id, [NEWS_SOURCE, source("src_hidden1", "Another note", OPENED)]),
       },
       { name: "a niche is taken off", make: async () => launch({ over: { audienceSpec: { nicheIds: [await niche()] } } }), remove: (id) => invokeAgentTool("upsert_launch", { id, name: "Example Robotics", audienceSpec: { nicheIds: [] } }) },
       { name: "a niche is deleted", make: async () => launch({ over: { audienceSpec: { nicheIds: [await niche()] } } }), remove: async () => db.delete(niches).run(), flag: FLAG, isStillNamed: true },

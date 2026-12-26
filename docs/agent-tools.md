@@ -1107,7 +1107,7 @@ cannot manufacture approval. `get_writing_context` applies the same rule to ever
 and forces the brief and all sources private for a `local_only` Launch. A source stored private because its Launch was `local_only` keeps `level: "private"`,
 `reason: "launch_local_only"` after the Launch is widened to `shared`, through later `upsert_launch`
 writes that omit its level or send it as private; only a write that sets its `sensitivity.level` to
-`public` makes it public. An email or DM content item instead keeps `reason: "private_content_type"`,
+`public` makes it public, as "Texts of a launch" below describes. An email or DM content item instead keeps `reason: "private_content_type"`,
 and an inbound one keeps `reason: "inbound"`; both stay private whatever level a write sends. The brief follows the Launch's current scope. A widening is a scope-only
 `upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
 refused with `launch_scope_widening`.
@@ -1265,11 +1265,11 @@ to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: tru
 
 - **The flag doesn't open what needs an approval.** A private source and a private brief need the person's
   approval by ID (`approve_launch_evidence`). In a private launch every text is hidden without the flag.
-- **What is gone opens nothing.** When a source, a niche or the brief that was private is taken off, or when
-  a source or the brief gets another text, the text normally stays hidden until it is written
-  anew. Another name or
-  audience of a private launch, or another description of a private niche that the launch still names,
-  hides nothing from a caller with the flag.
+- **What is gone opens nothing.** When a source, a niche, the audience or the brief that was private is taken
+  off, or when such a source or brief gets another text, the text is normally hidden until it is written
+  anew.
+  Another name or audience of a private launch, or another description of a private niche that the launch
+  still names, hides nothing from a caller with the flag.
 - **A new text.** An agent that can't read the core can store one of its own when the person agrees.
 - **Texts from before the record** are judged by what is private in the launch now.
 - **Sending back.** `null` with the mark stands for the stored text; so does a field that is
@@ -1284,8 +1284,21 @@ to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: tru
   source outside the spine, the brief or a niche is, as for the other texts.
 - **The brief** counts as private when its entry (`kind: "brief"` with this launch's ID) is private in
   `writing.sources` or in `spine.sources`. A private brief stays private when a list is sent without the entry. `level: "public"` counts
-  for a brief that agents can't read only when the same call sends the `brief`; else the entry stays
+  for a brief that agents can't read only when the same call sends the `brief`, the claims taken from it with
+  their texts or without them, and the texts of the launch as for a hidden source; else the entry stays
   private. When a call makes a launch, an entry whose `launchId` belongs to no launch means the new one.
+- **A hidden source** turns public when the call sends all of this; otherwise it stays private, the call goes
+  through, and its `message` names the source and what opens it. An email, a DM and an inbound item always
+  stay private.
+  - `level: "public"` in each list that has the source;
+  - for a page or note its text (`excerpt` or `text`);
+  - `claims` in which each claim taken from the source has its text or is left out;
+  - each text of the launch that was written while the source was private, anew or as it is, or an empty text
+    or list in its place. Whoever can't read them writes them anew when the person agrees.
+
+  A source that was taken off and comes back under its ID counts as private until then, too. The person's
+  approval lets agents read the source, its claims and these texts in one step, except a text that was also
+  written with something that agents can't read.
 - **In a launch without `schemaVersion`,** a private source stays in one of the lists while a claim is taken from it
   whose text the call doesn't bring.
 

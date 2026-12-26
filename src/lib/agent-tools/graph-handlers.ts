@@ -114,7 +114,7 @@ import type {
 } from "@/lib/agent-tools/graph-schemas";
 import { calibrateSimulationRun, serializeCalibration } from "@/lib/db/queries/calibrations";
 import { serializeSimulationRun } from "@/lib/serializers/gtm";
-import { describeLaunchTexts } from "@/lib/writing/launch-texts-note";
+import { describeLaunchTexts, readLaunchBefore } from "@/lib/writing/launch-texts-note";
 import {
   describePrivateEntry,
   readEdgeProperties,
@@ -898,8 +898,7 @@ export async function handleQueryLaunches(input: z.infer<typeof queryLaunchesSch
 }
 
 export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchema>) {
-  const before = input.id ? getLaunchById(input.id) ?? null : null;
-  const launch = upsertLaunch({
+  const write = () => upsertLaunch({
     id: input.id,
     name: input.name,
     brief: input.brief,
@@ -913,6 +912,11 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
     completedAt: input.completedAt,
     writingScopeToken: input.writingScopeToken,
   });
+  // What the answer says about the launch before this call is read under the lock of the write.
+  const { before, launch } = input.id === undefined ? { before: null, launch: write() } : db.transaction(() => {
+    const stored = getLaunchById(input.id!);
+    return { before: stored ? readLaunchBefore(stored, input, input.includeLocalOnly ?? false) : null, launch: write() };
+  }, { behavior: "immediate" });
 
   const { texts, sentences } = describeLaunchTexts({ before, after: launch, sent: input, includeLocalOnly: input.includeLocalOnly ?? false });
   return {

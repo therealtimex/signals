@@ -546,8 +546,12 @@ text; a field that nobody decided about counts as one.
 - A view's `null` with its mark stands for the stored text. An agent leaves a hidden text alone; a text
   that comes with a value replaces it, and the answer says so. An agent that can't read the core can store
   one of its own when the person agrees.
-- `sent-sources.ts` decides what a sent list of sources means: the entry of a private brief stays when the
-  list leaves it out, and in a launch without `schemaVersion` so does a private source of a claim.
+- `sent-sources.ts` decides what a sent list of sources means: a private brief stays private when a
+  list leaves its entry out, and in a launch without `schemaVersion` a private source of a claim
+  whose text the call doesn't bring stays in one of the lists. A hidden source turns public only when the text of a page or note comes with the call, and with it each text of the
+  launch that was written while the source was private, and each claim that is taken from the source, or the
+  claim is left out. The record says which texts these are. An approval by the person opens all of it,
+  except a text that was also written with something that agents can't read.
 - A draft needs none of these texts, so a run goes on while they are hidden.
 
 ### 5.6 Approval and risk state
