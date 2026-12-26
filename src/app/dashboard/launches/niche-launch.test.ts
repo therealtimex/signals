@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { NextRequest } from "next/server";
-import { GET as getLaunch } from "@/app/api/launches/[id]/route";
+import { GET as getLaunch, PUT as updateLaunch } from "@/app/api/launches/[id]/route";
 import { POST as createLaunch } from "@/app/api/launches/route";
 import LaunchDetailPage from "@/app/dashboard/launches/[id]/page";
 import LaunchesPage from "@/app/dashboard/launches/page";
@@ -164,6 +164,38 @@ describe("a launch for a niche of the Explore map", () => {
     ];
     expect(JSON.stringify(answers)).toContain(niche.id);
     expect(JSON.stringify(answers)).not.toContain("Secret circle");
+  });
+
+  it("keeps the audience and the other fields when the launch is edited", async () => {
+    const niche = seedNiche("Robotics", 1);
+    const launch = upsertLaunch({
+      name: "Launch",
+      brief: "Why now",
+      status: "ready",
+      primaryPlatform: "x",
+      scope: "local_only",
+      audienceSpec: { nicheIds: [niche.id] },
+    });
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+      updateLaunch(new NextRequest("http://localhost", { method: "PUT", body: String(init.body) }), {
+        params: Promise.resolve({ id: launch.id }),
+      }),
+    );
+    await showLaunch(launch.id);
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click());
+    expect(dialog()!.textContent).not.toContain("For the niche");
+    await typeName("Renamed");
+    await press("Update");
+    expect(saved()).toHaveLength(1);
+    expect(saved()[0]).toMatchObject({
+      name: "Renamed",
+      brief: "Why now",
+      status: "ready",
+      primaryPlatform: "x",
+      scope: "local_only",
+      audienceSpec: launch.audienceSpec,
+    });
+    expect(router.refresh).toHaveBeenCalled();
   });
 
   it("shows an audience stored in another form as before", async () => {
