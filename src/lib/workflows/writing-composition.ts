@@ -182,6 +182,7 @@ export function buildAccountObjectiveBriefBlock(objective: AccountObjective): st
     objective.offering
       ? `- Seller context: offering text is context, not evidence. A proof point becomes a fact only through a spine \`note\` source whose text is copied verbatim from the entry and whose claim \`locator\` is \`offering:${objective.offering.slug}#proof[i]\` (i = the proof point's 0-based position).`
       : "- Seller context: offering text is context, not evidence. A proof point becomes a fact only through a spine `note` source copied verbatim with claim `locator` `offering:<slug>#proof[i]`.",
+    "- Seller proof: use at most the one proof point that serves this contact's ask, and none if the ask doesn't need one. A proof point that you can't read in full above counts as missing. If the ask needs a proof that is missing, say so in the thread and leave the claim out of the draft; never invent a benefit, a result, a price or a privacy promise.",
     ...buildAskRules(objective),
   );
   return lines;
@@ -338,6 +339,9 @@ export function buildComposedWritingBriefSection(input: {
       ? `2. Create this run's launch with upsert_launch, passing \`writingScopeToken: "${input.writingScopeToken}"\`. That token was issued to this dispatch and is what binds the launch to it: Signals stamps a server-owned composition scope from the token, and every proposal on that launch is validated against the scope. Naming the run in \`writing.runs\` does not bind anything. A launch without the token cannot carry a proposal — do not share the token or reuse another run's. Then call get_writing_context with that launch and the intent surfaces, and treat its redactions and capability rows as authoritative.`
       : "2. No writing scope token was issued for this run, so no launch can be scoped to it and no proposal can be created. Report that and stop.",
     WRITING_PRIVATE_LAUNCH_STEP,
+    ...(input.writingScopeToken
+      ? ["   The facts a message needs belong to its launch. Contacts that need the same facts, or none, share this launch. For a contact that needs different facts, create another launch with the same token and name it so that the operator sees which contact it is for; put nothing from a private entry into the name."]
+      : []),
     ...WRITING_SOURCE_STEPS,
     WRITING_LANE_GATE_STEP,
     buildWritingLaneBoundStep({

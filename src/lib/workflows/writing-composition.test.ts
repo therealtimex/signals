@@ -212,6 +212,11 @@ describe("composed writing brief", () => {
     expect(composed).toContain("do not share the token or reuse another run's");
   });
 
+  it("gives contacts that need different facts a launch each, and only those (#551)", () => {
+    expect(composed).toContain("Contacts that need the same facts, or none, share this launch. For a contact that needs different facts, create another launch with the same token and name it so that the operator sees which contact it is for; put nothing from a private entry into the name.");
+    expect(composedFor({ platform: "x", targetId: "tgt_x" }, null)).not.toContain("create another launch");
+  });
+
   it("refuses to describe a proposal lane when no token was issued", () => {
     const unscoped = composedFor({ platform: "x", targetId: "tgt_x" }, null);
     expect(unscoped).toContain("No writing scope token was issued for this run");
@@ -373,6 +378,10 @@ describe("account objective in the composed brief (#549)", () => {
     expect(brief).toContain("`testsUncertainty` to its number in the Unknowns list (1–1)");
     expect(brief).toContain("`core/claim/no-assumed-customer-pain`");
     expect(brief).toContain("Limitations: none.");
+    // #551
+    expect(brief).toContain("- Seller proof: use at most the one proof point that serves this contact's ask, and none if the ask doesn't need one.");
+    expect(brief).toContain("If the ask needs a proof that is missing, say so in the thread and leave the claim out of the draft");
+    expect(briefWith(relationshipOnly)).not.toContain("Seller proof:");
   });
 
   it("puts the exact objective reference and a valid ask in the intent sample", () => {
