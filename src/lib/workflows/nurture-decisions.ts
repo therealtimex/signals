@@ -123,6 +123,7 @@ function listSharedTouches(contactId: string, now: number, runner: DbRunner): Nu
       platform: interactions.platform,
       direction: interactions.direction,
       occurredAt: interactions.occurredAt,
+      engagementId: interactions.engagementId,
     })
     .from(interactions)
     .where(and(
@@ -133,7 +134,25 @@ function listSharedTouches(contactId: string, now: number, runner: DbRunner): Nu
     ))
     .orderBy(desc(interactions.occurredAt), desc(interactions.id))
     .all()
-    .map((row) => ({ ...row, direction: isTouchDirection(row.direction) }));
+    .map(({ engagementId, ...row }) => ({
+      ...row, direction: isTouchDirection(row.direction), synced: engagementId !== null,
+    }));
+}
+
+/** When they last connected, by the shared entries. */
+function readConnectedAt(contactId: string, now: number, runner: DbRunner): number | null {
+  return runner
+    .select({ occurredAt: interactions.occurredAt })
+    .from(interactions)
+    .where(and(
+      eq(interactions.contactId, contactId),
+      eq(interactions.scope, "shared"),
+      eq(interactions.interactionType, "connection_accepted"),
+      lte(interactions.occurredAt, now),
+    ))
+    .orderBy(desc(interactions.occurredAt))
+    .limit(1)
+    .get()?.occurredAt ?? null;
 }
 
 function hasSharedEntry(
@@ -198,6 +217,7 @@ function readRecord(
       || findOwnerConnection(contact.id, { sharedOnly: true }) !== null
       || hasSharedEntry(contact.id, "connection_accepted", null, runner)
     ),
+    connectedAt: readConnectedAt(contact.id, now, runner),
     followsUs: achieved === "follow_back" || hasSharedEntry(contact.id, "follow", platform, runner),
     surfaces: {
       comment: platform ? nurtureSurfaceForRun(config, platform, "comment") : null,
@@ -244,7 +264,7 @@ export function readNurtureNextStep(runId: string, contact: ContactDTO) {
   const record = readRecord(config, contact, now);
   return {
     ...describeState(record, evaluateNurtureNextStep(record, [], now)),
-    recentTouches: record.touches.slice(0, RECENT_TOUCHES).map((touch) => ({
+    recentTouches: record.touches.slice(0, RECENT_TOUCHES).map(({ synced: _synced, ...touch }) => ({
       ...touch, occurredAt: iso(touch.occurredAt),
     })),
     note: PRIVATE_ENTRIES_NOTE,

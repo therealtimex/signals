@@ -5,6 +5,7 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { createContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { createEngagement } from "@/lib/db/queries/engagements";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { logInteraction, type LogInteractionInput } from "@/lib/db/queries/interactions";
 import {
@@ -119,6 +120,65 @@ describe("the facts", () => {
     expect(hidden.steps[2]!.ruledOut).toBe(type === "follow" ? undefined : code);
     logInteraction({ contactId: contact.id, interactionType: type, direction: "inbound", platform, source: "agent", scope: "shared" });
     expect((await nextStep(contact.id, run.id)).steps.slice(2).map((step) => step.ruledOut)).toEqual([code, code]);
+  });
+
+  describe("about a request to connect", () => {
+    const entry = (contactId: string, interactionType: LogInteractionInput["interactionType"], daysAgo: number) => logInteraction({
+      contactId, interactionType, direction: interactionType === "connection_accepted" ? "inbound" : "outbound",
+      platform: "linkedin", source: "agent", scope: "shared", occurredAt: now() - daysAgo * DAY,
+    });
+    const syncedRequest = (contactId: string, daysAgo: number) => createEngagement({
+      contactId, platformAccountId: null, engagementType: "connection_request", direction: "outbound", content: null,
+      templateId: null, workflowRunId: null, contentPostId: null, platform: "linkedin", platformEngagementId: null,
+      threadId: null, source: "sync:linkedin", platformData: "{}",
+      ...{ createdAt: now() - daysAgo * DAY }, // stored, though the input type leaves it out
+    });
+    const messageAfter = (runId: string, contactId: string, observed: unknown[]) =>
+      ({ runId, contactId, step: "private_message", reason: "Say hello.", observed });
+
+    it("keep the wait after an introduction to a connected contact", async () => {
+      const contact = person();
+      const run = nurtureRun();
+      entry(contact.id, "connection_accepted", 400);
+      entry(contact.id, "intro", 1);
+      const state = await nextStep(contact.id, run.id);
+      expect(state).toMatchObject({ connection: "connected", reply: "unknown" });
+      expect(openSteps(state)).toEqual(["wait"]);
+      expect(state.recentTouches[0]).not.toHaveProperty("synced");
+      expect((await refusal(messageAfter(run.id, contact.id, []))).details).toMatchObject({ code: "waiting_time" });
+    });
+
+    it("end the wait when a synced request was accepted, and not before", async () => {
+      const contact = person();
+      const run = nurtureRun();
+      syncedRequest(contact.id, 2);
+      const waiting = await nextStep(contact.id, run.id);
+      expect(waiting.recentTouches[0]).toMatchObject({ type: "intro" });
+      expect(openSteps(waiting)).toEqual(["wait"]);
+      entry(contact.id, "connection_accepted", 1);
+      expect(openSteps(await nextStep(contact.id, run.id))).toContain("private_message");
+    });
+
+    it("keep the wait when the connection on record is older, until a newer one is", async () => {
+      for (const request of [syncedRequest, (id: string, daysAgo: number) => entry(id, "connection_request", daysAgo)]) {
+        const contact = person();
+        const run = nurtureRun();
+        entry(contact.id, "connection_accepted", 400);
+        request(contact.id, 2);
+        expect(openSteps(await nextStep(contact.id, run.id))).toEqual(["wait"]);
+        entry(contact.id, "connection_accepted", 1);
+        expect(openSteps(await nextStep(contact.id, run.id))).toContain("private_message");
+      }
+    });
+
+    it("keep the wait when the reported connection is older", async () => {
+      const contact = person();
+      const run = nurtureRun();
+      entry(contact.id, "connection_request", 1);
+      const connected = (date?: string) => messageAfter(run.id, contact.id, [{ fact: "connected", date, basis: "Their profile." }]);
+      expect((await refusal(connected("2025-01-01"))).details).toMatchObject({ code: "waiting_time" });
+      await expect(invokeAgentTool("record_next_step", connected())).resolves.toMatchObject({ recorded: true });
+    });
   });
 
   it("know an imported LinkedIn connection, unless it is private", async () => {

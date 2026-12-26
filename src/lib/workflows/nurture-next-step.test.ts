@@ -16,13 +16,13 @@ const NOW = 1_800_000_000;
 function touch(type: string, daysAgo: number, extra: Partial<NurtureTouch> = {}): NurtureTouch {
   return {
     interactionId: `${type}-${daysAgo}`, type, platform: "linkedin", direction: "outbound",
-    occurredAt: NOW - daysAgo * DAY, ...extra,
+    occurredAt: NOW - daysAgo * DAY, synced: false, ...extra,
   };
 }
 
 function record(extra: Partial<NurtureNextStepRecord> = {}): NurtureNextStepRecord {
   return {
-    platform: "linkedin", goal: "mutual_engagement", waitDays: 5, touches: [], connected: false, followsUs: false,
+    platform: "linkedin", goal: "mutual_engagement", waitDays: 5, touches: [], connected: false, connectedAt: null, followsUs: false,
     surfaces: { comment: "linkedin/comment", direct_message: "linkedin/direct_message" }, ...extra,
   };
 }
@@ -156,11 +156,43 @@ describe("an existing connection", () => {
   });
 
   it("ends the wait for an accepted connection request", () => {
-    for (const type of ["connection_request", "intro"]) {
-      expect(open(record({ connected: true, touches: [touch(type, 1)] }))).toContain("private_message");
+    for (const request of [touch("connection_request", 1), touch("intro", 1, { synced: true })]) {
+      expect(open(record({ connected: true, touches: [request] }))).toContain("private_message");
+      expect(open(record({ connected: true, connectedAt: NOW - DAY / 2, touches: [request] }))).toContain("private_message");
+      expect(open(record({ touches: [request] }), [says("connected", 0.5)])).toContain("private_message");
+      expect(open(record({ touches: [request] }), [says("connected")])).toContain("private_message");
+      expect(open(record({ touches: [request] }))).toEqual(["wait"]);
     }
     // Written to by email, too: that touch still counts.
     expect(open(record({ connected: true, touches: [touch("email", 1), touch("connection_request", 2)] }))).toEqual(["wait"]);
+  });
+});
+
+describe("a connection that no request brought about", () => {
+  const requests = [touch("connection_request", 1), touch("intro", 1, { synced: true })];
+
+  it("leaves the wait after an introduction", () => {
+    for (const connectedAt of [null, NOW - 400 * DAY, NOW - DAY / 2]) {
+      expect(open(record({ connected: true, connectedAt, touches: [touch("intro", 1)] }))).toEqual(["wait"]);
+    }
+    expect(open(record({ touches: [touch("intro", 1)] }), [says("connected", 0.5)])).toEqual(["wait"]);
+    expect(open(record({ connected: true, touches: [touch("intro", 1, { synced: true, platform: "x" })] }))).toEqual(["wait"]);
+  });
+
+  it.each(requests)("leaves the wait when it is older than the request: $type", (request) => {
+    const touches = [request];
+    expect(open(record({ connected: true, connectedAt: NOW - 400 * DAY, touches }))).toEqual(["wait"]);
+    expect(open(record({ touches }), [says("connected", 400)])).toEqual(["wait"]);
+    // On record without a date, and the agent knows the date.
+    expect(open(record({ connected: true, touches }), [says("connected", 400)])).toEqual(["wait"]);
+    // A report doesn't outdo the entry, and a later one without a date doesn't take the date away.
+    expect(open(record({ connected: true, connectedAt: NOW - 400 * DAY, touches }), [says("connected", 0.5)])).toEqual(["wait"]);
+    expect(open(record({ touches }), [says("connected", 400), says("connected")])).toEqual(["wait"]);
+  });
+
+  it("goes on waiting when it is reported for the day of the request without a time", () => {
+    expect(open(record({ touches: requests.slice(0, 1) }), [saysDay("connected", 1.5)])).toEqual(["wait"]);
+    expect(open(record({ touches: requests.slice(0, 1) }), [saysDay("connected", 0.9)])).toContain("private_message");
   });
 });
 

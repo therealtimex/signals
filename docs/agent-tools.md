@@ -487,7 +487,10 @@ it writes.
   about a recent private entry, and about a shared one that the decision was made without.
 - **Rules.** `wait` is always open. For `waitDaysAfterTouch` days (0 to 30, 5 by default, 0 is off) after
   the last outbound touch that counts, on whichever channel it was, it is the only open step, unless the
-  contact answered it or accepted the connection request. The days come from the run dialog or the Target
+  contact answered it or accepted the connection request. A connection with a known date, from a shared
+  `connection_accepted` or else from the agent's report, counts as accepting only if it isn't older than
+  the request; a day without a time counts from its start. A shared `intro` is a request only if it was
+  synced from LinkedIn, and any other `intro` is a message like the rest. The days come from the run dialog or the Target
   Playbook (`waitDaysAfterTouch` of the dispatch route; the tool `dispatch_goal_tactic` has no such field
   and uses the template's). An existing connection rules out the goals `connect` and
   `follow_back` on LinkedIn, and a contact who already follows rules out `follow_back`.

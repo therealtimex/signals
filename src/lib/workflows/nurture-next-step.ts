@@ -66,6 +66,8 @@ export type NurtureTouch = {
   platform: Platform | null;
   direction: "inbound" | "outbound" | "mutual" | null;
   occurredAt: number;
+  /** The entry was copied from a synced engagement. */
+  synced: boolean;
 };
 
 /** What the agent may report from a page that Signals has no entry for. */
@@ -102,6 +104,8 @@ export type NurtureNextStepRecord = {
   touches: NurtureTouch[];
   /** Connected on LinkedIn, on a LinkedIn run. False means that nothing says so. */
   connected: boolean;
+  /** When a shared entry says that they connected, in unix seconds; null when none does. */
+  connectedAt: number | null;
   /** Follows the operator on the run's platform. False means that nothing says so. */
   followsUs: boolean;
   /** Where a draft can go: the platform's surfaces the workflow may write for. */
@@ -156,9 +160,13 @@ function isAnswer(touch: NurtureTouch): boolean {
     && (CONVERSATION_TYPES as readonly string[]).includes(touch.type);
 }
 
-/** A synced LinkedIn connection request is stored as an introduction. */
-function isConnectionRequest(touch: NurtureTouch | null): boolean {
-  return touch?.type === "connection_request" || (touch?.type === "intro" && touch.platform === "linkedin");
+/**
+ * The sync stores a LinkedIn connection request as an introduction. Any other introduction, also one
+ * whose origin isn't known, is an ordinary message.
+ */
+function isConnectionRequest(touch: NurtureTouch): boolean {
+  return touch.type === "connection_request"
+    || (touch.type === "intro" && touch.platform === "linkedin" && touch.synced);
 }
 
 /** The latest report of a fact counts. */
@@ -210,7 +218,13 @@ export function evaluateNurtureNextStep(
   const reportedFollow = lastReport(observed, ["follows_us"]) !== null;
   const followsUs = record.followsUs || reportedFollow;
 
-  const accepted = connected && lastTouch?.source === "record" && isConnectionRequest(recorded);
+  // A connection with a known date is an accepted request only if it isn't older than the request. A
+  // reported day without a time counts from its start, as for an answer. An entry goes before a report.
+  const connectedAt = record.connectedAt
+    ?? observed.findLast((entry) => entry.fact === "connected" && entry.at !== null)?.at
+    ?? null;
+  const accepted = connected && recorded !== null && lastTouch?.source === "record" && isConnectionRequest(recorded)
+    && (connectedAt === null || connectedAt >= recorded.occurredAt);
   const waitEnd = lastTouch ? lastTouch.at + record.waitDays * DAY_SECONDS : null;
   const waitUntil = waitEnd !== null && waitEnd > now && reply !== "yes" && !accepted ? waitEnd : null;
 
