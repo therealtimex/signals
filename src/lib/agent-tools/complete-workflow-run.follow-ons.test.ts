@@ -19,6 +19,9 @@ import * as rtxEnv from "@/lib/rtx/env";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
 import { TERMINAL_RUN_TIMEOUT_SUMMARY } from "@/lib/rtx/workflow-run-watchdog-markers";
+import {
+  beginWorkflowTerminalDispatch, settleWorkflowTerminalDispatch, writeWorkflowTerminalLifecycle,
+} from "@/lib/rtx/workflow-terminal-lifecycle";
 import * as workflowEvents from "@/lib/webhooks/workflow-events";
 import { buildWorkflowCascadeConfig, type FollowOnActionType } from "@/lib/workflows/cascade-types";
 import { resetCoreTables } from "@/test/db";
@@ -317,6 +320,65 @@ describe("the profile pipeline as a follow-on, with its real runner", () => {
     await report(run.id, "completed", [ada]);
     await vi.waitFor(() => expect(reached).toEqual([ada]));
     expect(childrenOf(run.id)).toHaveLength(2);
+  });
+});
+
+describe("the contacts of a follow-on that failed", () => {
+  /** What the next report says about a contact whose follow-on run `launch` started. */
+  async function namedAfter(launch: (childRunId: string) => unknown) {
+    template(PATROL);
+    vi.spyOn(rtxEnv, "isRtxEmbedded").mockReturnValue(true);
+    vi.spyOn(templateRunner, "runTemplateViaRtx").mockImplementation(async (input) => await launch(input.existingRunId!) as never);
+    const run = parentRun();
+    const ada = contact();
+    const { cascadeResult } = await report(run.id, "completed", [ada]);
+    const childRunId = cascadeResult!.childRunId!;
+    const next = async () => (await report(run.id, "completed", [ada])).cascadeResult!.contactsNotPassedOn;
+    const named = [{ followOnAction: "social_patrol", childRunId, contactIds: [ada] }];
+    return { run, ada, childRunId, next, named };
+  }
+  const refused = { success: false, error: "No terminal" };
+  /** RealTimeX was asked to start an agent, and this came of it. */
+  const handOver = (childRunId: string, state: "failed" | "uncertain") => {
+    const routing = { runId: childRunId, workspaceSlug: "signals", threadSlug: "patrol", briefPath: "brief.md", message: "Go" };
+    const { config } = getWorkflowRun(childRunId)!;
+    updateWorkflowRun(childRunId, {
+      status: "failed",
+      config: writeWorkflowTerminalLifecycle(
+        config, settleWorkflowTerminalDispatch(beginWorkflowTerminalDispatch(config, routing), { state, error: "No terminal" }),
+      ),
+    });
+    return refused;
+  };
+
+  it("are named by the next report when it failed at its start, until a run has them", async () => {
+    const { run, ada, next, named } = await namedAfter(() => refused);
+    expect(await next()).toEqual(named);
+    const dispatch = () => invokeAgentTool("dispatch_follow_on_workflow", {
+      parentWorkflowRunId: run.id, followOnAction: "social_patrol", contactIds: [ada],
+    });
+    expect(await dispatch()).toMatchObject({ success: false });
+    expect(await next()).toEqual(named);
+
+    withRealTimeX();
+    await dispatch();
+    expect(await next()).toBeUndefined();
+  });
+
+  it("are named when RealTimeX refused its agent, and not when nobody knows whether one started", async () => {
+    const certain = await namedAfter((childRunId) => handOver(childRunId, "failed"));
+    expect(await certain.next()).toEqual(certain.named);
+    const unknown = await namedAfter((childRunId) => handOver(childRunId, "uncertain"));
+    expect(await unknown.next()).toBeUndefined();
+  });
+
+  it("aren't named when it failed later", async () => {
+    const { childRunId, next } = await namedAfter((childRunId) => {
+      updateWorkflowRun(childRunId, { status: "running" });
+      return { success: true, workflowRunId: childRunId };
+    });
+    updateWorkflowRun(childRunId, { status: "failed" });
+    expect(await next()).toBeUndefined();
   });
 });
 

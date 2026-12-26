@@ -87,6 +87,18 @@ export interface DispatchCascadeResult {
 /** Who made a child run; kept in its `cascadeConfig`. Runs from before #812 have none. */
 const STARTED_BY_KEY = "startedBy";
 
+/** In the same place: the run failed at its start, and certainly nobody works with its contacts. */
+const START_FAILED_KEY = "startFailed";
+
+/** The `config` of a follow-on run whose start failed. */
+export function withFailedStart(config: string | null): string {
+  const parsed = parseTemplateConfig(config);
+  return JSON.stringify({
+    ...parsed,
+    [CASCADE_CONFIG_KEY]: { ...(parsed[CASCADE_CONFIG_KEY] as object | undefined), [START_FAILED_KEY]: true },
+  });
+}
+
 /**
  * The id of the run that a parent's end starts for an action. It depends on nothing else, so the
  * primary key allows no second one.
@@ -141,7 +153,9 @@ function contactsUnknownTo(child: WorkflowRun, contactIds: string[]): string[] {
         .where(and(eq(workflowRuns.parentWorkflowId, child.parentWorkflowId), eq(workflowRuns.templateId, child.templateId)))
         .all()
     : [];
-  const known = new Set([child, ...siblings].flatMap(contactsPassedTo));
+  const known = new Set([child, ...siblings]
+    .filter((run) => run.status !== "failed" || readCascadeRecord(run)[START_FAILED_KEY] !== true)
+    .flatMap(contactsPassedTo));
   return contactIds.filter((id) => !known.has(id));
 }
 

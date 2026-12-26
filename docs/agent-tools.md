@@ -551,7 +551,9 @@ run, for example when an answer got lost or when a run that failed is completed 
   call brings others, `cascadeResult.contactsNotPassedOn` lists them for each follow-on run
   (`followOnAction`, `childRunId`, `contactIds`). Start a run for them with
   `dispatch_follow_on_workflow` if they need one; a repeated call of that tool starts another run. Contacts
-  that such a run has got are not listed again.
+  that such a run has got are not listed again. A run that failed at its start hasn't got its contacts,
+  so the next report lists them; one that failed later has. When nobody knows whether RealTimeX started
+  its agent, they aren't listed.
 - **After a stop of Signals.** The follow-on runs are stored together with the end of the run. If
   Signals stops before it has started one, the run stays `pending`, and the next report of the end
   starts it; Signals doesn't do so by itself. A follow-on run that failed isn't started again.

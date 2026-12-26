@@ -5,6 +5,7 @@ import { workflowRuns, workflowTemplates, contacts, contactIdentities } from "@/
 import {
   dispatchWorkflowCascade,
   readWorkflowCascadeConfig,
+  withFailedStart,
   type DispatchCascadeResult,
   type WorkflowCascadeConfig,
 } from "@/lib/workflows/chaining";
@@ -178,8 +179,12 @@ async function launchImmediateCascadeChild(childRunId: string): Promise<void> {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const config = getWorkflowRun(childRunId)?.config ?? null;
+    // Without a clear refusal, an agent may be at work with the contacts.
+    const handOver = readWorkflowTerminalLifecycle(config)?.dispatch.state ?? "failed";
     updateWorkflowRun(childRunId, {
       status: "failed",
+      ...(handOver === "failed" ? { config: withFailedStart(config) } : {}),
       completedAt: Math.floor(Date.now() / 1000),
       errors: JSON.stringify([message]),
       errorItems: 1,
