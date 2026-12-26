@@ -311,6 +311,9 @@ Browser scrape, web search, publish, engage — use RTX terminal agent capabilit
 
 **Avatar file upload** — not an agent-tool. Use `scripts/upload-avatar.sh <contactId> <file>` in the skill (wraps `POST /api/media` + `role: avatar` attachment). Do **not** set `file://` or local paths on `identity.avatarUrl`.
 
+The address of a LinkedIn post that is open in your browser session comes from a script: see "Get the
+address of a LinkedIn post" in `SKILL.md`. It isn't for contact research jobs, which don't use that browser.
+
 ## Avatar resolution
 
 | Priority | Source | How agents set it |
