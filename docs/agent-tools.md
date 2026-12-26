@@ -537,10 +537,10 @@ it writes.
 run, for example when an answer got lost or when a run that failed is completed after all.
 
 - **Follow-on workflows.** Each workflow that the run is set up to start by itself when it ends
-  (`cascadePolicy: "immediate"`, without `agentic_router`) starts once, however often the end is reported, also when two calls
+  (`cascadePolicy: "immediate"`, without `agentic_router`) starts at most once, however often the end is reported, also when two calls
   arrive together. `cascadeResult.childRunIds` names those of these runs that are there after the call;
-  `cascadeResult.existingChildRunIds` names those that were there before this call. `cascadeResult.childRuns`
-  has the state of each: `runId`, `status`, and `startedNow` if this call started it.
+  `cascadeResult.existingChildRunIds` names those that were there already. `cascadeResult.childRuns`
+  has the state of each: `runId`, `status`, and `startedNow` if this call started it or tried to.
 - **After a failure.** A run reported as `failed` starts them only if it has contacts to pass on.
   Without contacts it starts none. They start once the run is reported as `completed`, or as `failed`
   with contacts.
@@ -554,12 +554,16 @@ run, for example when an answer got lost or when a run that failed is completed 
   that such a run has got are not listed again. A run that failed at its start hasn't got its contacts,
   so the next report lists them; one that failed later has. When nobody knows whether RealTimeX started
   its agent, they aren't listed.
-- **After a stop of Signals.** The follow-on runs are stored together with the end of the run. If
-  Signals stops before it has started one, the run stays `pending`, and the next report of the end
-  starts it; Signals doesn't do so by itself. A follow-on run that failed isn't started again.
-- **Webhook and orchestrator.** Each gets one message for each end: one for `failed`, and one more if
-  the run is completed after that. If `completed` arrives while the report of `failed` is still at work,
-  only the message for `completed` goes out. A cancelled run sends no message, whatever its
+- **After a stop of Signals.** The follow-on runs are normally stored together with the end of the run.
+  If they can't be created there, Signals saves the end and tries again right after it; the next report of
+  the end creates what is still missing. If Signals stops before it begins to start one, the run stays
+  `pending`, and the next report of the end
+  starts it; Signals doesn't do so by itself. A follow-on run that failed, or whose start was cut off, isn't started again.
+- **Webhook and orchestrator.** Each normally gets one message for each end: one for `failed`, and one
+  more if the run is completed after that. If `completed` is stored before Signals has recorded that it
+  sends the message for `failed` to one of the two, that one gets only the message for `completed`. A
+  message that was recorded before can still go out; the one for `completed` then normally says that it
+  corrects it. A cancelled run sends no message, whatever its
   agent reports later, and neither does a report of `failed` for a completed run. A message that was
   certainly refused (for the webhook, a refused connection or an answer outside 2xx) goes out again with the
   next report of the same end. When nobody knows whether it arrived, it doesn't. A refused message is a failed step on

@@ -52,15 +52,15 @@ export interface DispatchCascadeInput {
   // Legacy single action alias
   overrideAction?: FollowOnActionType;
   /**
-   * The follow-ons that a run is set up to start when it ends (#812): each action starts one run,
-   * however often the end is reported. Without it, every call starts new runs.
+   * The follow-ons that a run is set up to start when it ends (#812): each action starts at most one
+   * run, however often the end is reported. Without it, every call starts new runs.
    */
   atRunEnd?: boolean;
 }
 
 /**
  * Contacts that a follow-on didn't get: an earlier report started it without them, there are more than
- * one run takes, or the run failed at its start.
+ * one run takes, or the run certainly failed at its start.
  */
 export interface ContactsNotPassedOn {
   followOnAction: FollowOnActionType;
@@ -76,7 +76,7 @@ export interface DispatchCascadeResult {
   targetTemplateName?: string;
   followOnActions: FollowOnActionType[];
   followOnAction?: FollowOnActionType;
-  /** Those of `childRunIds` that were there before this report of the run's end. */
+  /** Those of `childRunIds` that were there already. */
   existingChildRunIds?: string[];
   /** The state of each of `childRunIds` once this report has started what was left to start. */
   childRuns?: Array<{ runId: string; status: string; startedNow: boolean }>;
@@ -153,9 +153,11 @@ function contactsUnknownTo(child: WorkflowRun, contactIds: string[]): string[] {
         .where(and(eq(workflowRuns.parentWorkflowId, child.parentWorkflowId), eq(workflowRuns.templateId, child.templateId)))
         .all()
     : [];
-  const known = new Set([child, ...siblings]
-    .filter((run) => run.status !== "failed" || readCascadeRecord(run)[START_FAILED_KEY] !== true)
-    .flatMap(contactsPassedTo));
+  const known = new Set<string>();
+  for (const run of [child, ...siblings]) {
+    if (run.status === "failed" && readCascadeRecord(run)[START_FAILED_KEY] === true) continue;
+    for (const id of contactsPassedTo(run)) known.add(id);
+  }
   return contactIds.filter((id) => !known.has(id));
 }
 

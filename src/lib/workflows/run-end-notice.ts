@@ -1,13 +1,14 @@
 /**
  * The messages about the end of a run that leave Signals (#812): the webhook and the orchestrator's
- * brief, once for each end.
+ * brief, normally once for each end.
  *
  * An end is the status that the run has when it is reported. The same status again is a repetition;
  * `completed` after `failed` is a corrected end, with a message of its own.
  *
  * One run step for each end and channel is the record. It is written before the message goes out, in
- * one transaction that also looks for an earlier one, so of two reports that arrive together only one
- * sends. After an outcome that nobody knows (a timeout, a stop of Signals) nothing is sent again.
+ * one transaction that also looks for an earlier one, so while one report sends,
+ * no other report of the same end does. After an outcome that nobody knows (a timeout, a stop of
+ * Signals) nothing is sent again.
  * Only a certain refusal lets a later report of the same end send again.
  */
 import { createHash } from "node:crypto";
@@ -58,8 +59,8 @@ export type RunEndClaim = { send: true; record: RunEndNotice } | { send: false }
 
 /**
  * The right to send the message about this end. Not when a message about it went out already, nor
- * when the run has another state by now: the report of that one sends its own message, and this one
- * would arrive after it.
+ * when the run has another state by now: the report of that one normally sends its own
+ * message, and this one would no longer be true.
  */
 export function claimRunEndNotice(
   run: Pick<WorkflowRun, "id" | "status">,

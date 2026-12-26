@@ -69,7 +69,7 @@ export interface WorkflowCompletedEventPayload {
    * run that is still at work has none.
    */
   eventId?: string;
-  /** Only when this receiver was told of a failed end before: this message replaces that one. */
+  /** Only when a message about a failed end was recorded and not refused by then. This one replaces it. */
   corrects?: CorrectedRunEnd;
   /**
    * Which try to send this message it is, from 1. RealTimeX drops a body that it has just seen, also
@@ -120,10 +120,10 @@ const launches = ((globalThis as { [LAUNCHES_KEY]?: Map<string, Promise<unknown>
   new Map<string, Promise<unknown>>());
 
 /**
- * Start a follow-on run once (#812), with the runner for its kind. A launch that fails is recorded in
+ * Start a follow-on run at most once (#812), with the runner for its kind. A launch that fails is recorded in
  * the run, and nothing is thrown. Reports that arrive together share one launch. A run that is
  * still `pending` afterwards was never handed over: Signals stopped before its launch, or ran
- * without RealTimeX. The answer says whether it was this call that started the run.
+ * without RealTimeX. The answer says whether it was this call that launched the run.
  */
 export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
   const atWork = launches.get(childRunId);
@@ -424,9 +424,9 @@ export function createRunEndFollowOns(
 
 /**
  * Core event emitter for workflow completion. Dispatches deterministic cascade or agentic routing.
- * It may run again for the same end of a run (#812): each follow-on run starts once, and the
- * orchestrator's brief and the webhook go out once for each end, or again after a refusal. For a run that is
- * still at work, each call sends and starts anew.
+ * It may run again for the same end of a run (#812): each follow-on run starts at most once,
+ * and the orchestrator's brief and the webhook go out at most once for each end, or again after a
+ * refusal. For a run that is still at work, each call sends and starts anew.
  */
 export async function emitWorkflowCompletedEvent(
   runId: string,
@@ -521,7 +521,8 @@ export async function emitWorkflowCompletedEvent(
   const briefClaim = isAgenticRouter ? claimNotice("orchestrator") : null;
 
   // 1. Generate and write the structured Markdown brief file (@orchestrator-events/<runId>/brief.md).
-  // Not again once an orchestrator was told to read it, and never when this report sends nothing.
+  // Not again once an orchestrator was told to read it, and not when the run was already cancelled
+  // or the report already overtaken as this call began.
   const rtxRefs = getRtxRefsFromRunConfig(run.config);
   const workspaceSlug = rtxRefs.workspaceSlug || getSignalsRtxWorkspaceSlug();
   const corrects = briefClaim?.record?.corrects;

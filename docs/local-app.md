@@ -81,10 +81,10 @@ When a workflow completes with **agentic router** enabled, Signals POSTs a signe
 
 Dev desktops typically use `REALTIMEX_BASE_URL=http://127.0.0.1:3101/cli`, so deliveries land in the same RTX database that **Settings → Webhooks & Events** reads. Override with `REALTIMEX_WEBHOOK_URL` when ingress is hosted elsewhere.
 
-The end of a run can be reported to Signals more than once. The receiver gets one message for each end (#812). If `completed` arrives while the report of `failed` is still at work, it gets only the one for `completed`:
+The end of a run can be reported to Signals more than once. The receiver normally gets one message for each end (#812). If `completed` is stored before Signals has recorded that it sends the message for `failed`, the receiver gets only the one for `completed`. A message that was recorded before can still go out. These rules hold:
 
 - `eventId` is the same in every message about one end of a run. A repeated report sends nothing, unless the receiver certainly refused the message (it refused the connection or answered outside 2xx). The next report of the same end then sends it again with the same `eventId`. `X-Webhook-Id` and `x-realtimex-delivery-id` name the delivery and are new each time.
-- A run that was reported as `failed` and is completed after all gets a second message with `status: "completed"`, an `eventId` of its own, and `corrects: { "eventId": "…", "status": "failed" }`, which names the message it replaces. `corrects` is missing when the first message was never sent or the receiver refused it.
+- A run that was reported as `failed` and is completed after all normally gets a second message with `status: "completed"`, an `eventId` of its own, and `corrects: { "eventId": "…", "status": "failed" }`, which names the message it replaces. `corrects` is missing when Signals hadn't recorded the first message or the receiver had already refused it.
 - A run that somebody cancelled sends no message, whatever its agent reports later. Before, the message said `status: "completed"`. The answer of the route below gives the reason in `noMessageReason`.
 - `attempt` counts the tries to send this message, from 1. A receiver has nothing to do with it: it only makes sure that no try is dropped as a copy of the one before.
 - A message that the receiver refused is a failed step on the page of the run, also when the run itself is completed.

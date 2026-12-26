@@ -2761,9 +2761,10 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   });
 
   const reportedContactIds = cohort.contactIds.length > 0 ? cohort.contactIds : undefined;
-  // #812: the end and its follow-on runs are stored together, so a stop of Signals can't come between
-  // them. They start further down, when the browser is free. A failure here doesn't cost the end:
-  // emitWorkflowCompletedEvent creates what is missing.
+  // #812: the end and its follow-on runs are normally stored together, so that a stop of Signals can't
+  // come between them. They start further down, for contact research and Network Snowball after
+  // the step that stops the browser. A failure here doesn't cost the end: it is stored all the same, and
+  // emitWorkflowCompletedEvent then tries to create what is missing.
   const { updatedRun, followOns } = db.transaction(() => {
     const updatedRun = updateWorkflowRun(input.runId, {
       status: effectiveStatus,

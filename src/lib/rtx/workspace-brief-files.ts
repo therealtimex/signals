@@ -53,7 +53,7 @@ export interface OrchestratorBriefRoutingInput {
   eventType?: string | null;
   suggestedAction?: string | null;
   absolutePath?: string;
-  /** Set when the orchestrator was told before that this run had ended like that (#812). */
+  /** Set when the orchestrator may have been told before that this run had ended like that (#812). */
   correctsStatus?: "failed";
 }
 
