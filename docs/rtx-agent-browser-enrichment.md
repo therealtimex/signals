@@ -107,7 +107,10 @@ research lease and browser session.
   and on each `GET` or `POST` of this endpoint. After 15 minutes without a heartbeat
   (`WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS`), it asks RealTimeX what the run's terminal is doing:
   - **idle**, or Signals has no RealTimeX API configured: the run fails;
-  - **busy on this run**: the run is kept and checked again on the next pass;
+  - **busy**: the run is kept and checked again on the next pass. That holds for every run in the
+    terminal: RealTimeX hands a new run to an agent that is still at work, and doesn't say which runs
+    that agent has in hand. So a run that was lost while a newer one works there fails once the
+    terminal is idle, or at the timeout below;
   - **no answer** (an error, or nothing within 15 s, `WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS`): the
     run is kept, as long as it has had a heartbeat within the terminal-run timeout below.
 - **No run stays in research past the terminal-run timeout**, 4 hours from the run's start by

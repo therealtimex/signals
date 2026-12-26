@@ -318,24 +318,51 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
     expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ method: "GET" });
   });
 
-  it("does not credit a busy shared session to an older run that a newer run replaced", async () => {
-    const lost = acceptedResearchRun(createContact({ name: "Older" }).id, 30, "cli-agent:shared");
-    const newer = acceptedResearchRun(createContact({ name: "Newer" }).id, 18, "cli-agent:shared");
-    const fetchImpl = sessionsFetch([
-      {
-        id: "cli-agent:shared",
-        status: "running",
-        chatLinkedTurnStateKnown: true,
-        chatLinkedPendingTurn: { id: "turn-newer", state: "dispatched" },
-      },
-    ]);
+  describe("two runs in one terminal session (#556)", () => {
+    // RealTimeX hands the newer run to the agent at once and then names only its turn, whether the
+    // older run is over or the agent has both in hand.
+    const session = (pendingTurn: Record<string, unknown> | null) => ({
+      id: "cli-agent:shared",
+      status: "running",
+      chatLinkedTurnStateKnown: true,
+      chatLinkedPendingTurn: pendingTurn,
+      chatLinkedQueuedTurns: [],
+    });
+    const newerTurn = { id: "turn-newer", state: "dispatched" };
 
-    const sweep = await releaseLostWorkflowDispatches(RTX_ENV, fetchImpl);
+    it("keeps the older run while the agent works, and asks once for both", async () => {
+      const older = acceptedResearchRun(createContact({ name: "Older" }).id, 30, "cli-agent:shared");
+      const newer = acceptedResearchRun(createContact({ name: "Newer" }).id, 18, "cli-agent:shared");
+      const fetchImpl = sessionsFetch([session(newerTurn)]);
 
-    expect(sweep.released).toEqual([lost.id]);
-    expect(sweep.skipped).toEqual([{ runId: newer.id, reason: "terminal_busy" }]);
-    // One read per thread, shared between the two runs.
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const sweep = await releaseLostWorkflowDispatches(RTX_ENV, fetchImpl);
+
+      expect(sweep.released).toEqual([]);
+      expect(sweep.skipped).toEqual([
+        { runId: older.id, reason: "terminal_busy" },
+        { runId: newer.id, reason: "terminal_busy" },
+      ]);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends the older run once the session is idle, although the newer one is still open", async () => {
+      const older = acceptedResearchRun(createContact({ name: "Older" }).id, 30, "cli-agent:shared");
+      const newer = acceptedResearchRun(createContact({ name: "Newer" }).id, 5, "cli-agent:shared");
+
+      const sweep = await releaseLostWorkflowDispatches(RTX_ENV, sessionsFetch([session(null)]));
+
+      expect(sweep.released).toEqual([older.id]);
+      expect(sweep.skipped).toEqual([{ runId: newer.id, reason: "heartbeat_recent" }]);
+    });
+
+    it("ends the older run at the terminal-run timeout, however busy the session is", async () => {
+      const older = acceptedResearchRun(createContact({ name: "Older" }).id, 241, "cli-agent:shared");
+      acceptedResearchRun(createContact({ name: "Newer" }).id, 18, "cli-agent:shared");
+
+      await expect(
+        releaseTimedOutWorkflowTerminalRun(older.id, RTX_ENV, sessionsFetch([session(newerTurn)])),
+      ).resolves.toMatchObject({ released: true });
+    });
   });
 
   it("ignores non-research workflows; the 4-hour cap still owns them", async () => {
