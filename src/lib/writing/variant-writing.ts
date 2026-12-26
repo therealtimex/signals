@@ -305,7 +305,7 @@ export function persistWritingVariant(
   });
   const { spine, targetKind } = validateCrossDocuments({ variantId, body: input.body, writing: authoritativeWriting, generation: generationResult.data, launch: launchResult.data }, runner);
   if (authoritativeWriting.surface === REPOST_SURFACE) {
-    authoritativeWriting.repostOf = resolveRepostOf(authoritativeWriting, spine.sources);
+    authoritativeWriting.repostOf = resolveRepostOf(authoritativeWriting, spine.sources, launchRow.scope);
     // The mark belongs to a view and is never stored.
     delete authoritativeWriting.repostOfRedacted;
   }

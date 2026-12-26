@@ -1143,7 +1143,10 @@ refuses with `repost_text_required`, `repost_media_unsupported`, `repost_source_
 `repost_source_unknown`, `repost_source_invalid`, `repost_source_not_in_lineage` or
 `repost_source_mismatch`. `repostOf` follows its source: while the source is private and not approved
 for context, and when the launch no longer has it, `get_writing_context` and `get_content` return
-`repostOf: null` with `repostOfRedacted: true`. `includeLocalOnly` doesn't change that. The surface is
+`repostOf: null` with `repostOfRedacted: true`. `includeLocalOnly` doesn't change that. When the source
+was private while the draft was stored, only the person's approval of the source opens `repostOf`: calling
+the source public doesn't. Once the source isn't private any more, read the post again and store the draft
+with a new `repostOf`. The surface is
 `draft_only`. A Signals version from before it doesn't know the surface and refuses such an item.
 
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.

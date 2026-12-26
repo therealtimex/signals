@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import type { EvidenceSpine } from "@/lib/writing/contracts";
-import { isHiddenSource } from "@/lib/writing/source-sensitivity";
+import { isHiddenSource, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
 import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 
 /**
@@ -16,6 +16,8 @@ export type RepostOf = {
   author: string;
   /** The post's first words as the agent read them; empty for a post without a text. */
   opening: string;
+  /** Its source was private when the draft was stored. The server alone sets it, and no answer to an agent has it. */
+  wasPrivate?: true;
 };
 
 export const REPOST_OPENING_LIMIT = 200;
@@ -32,6 +34,7 @@ const repostInputSchema = z.object({
 }).strict();
 const repostSchema = z.object({
   sourceId: z.string().min(1), url: z.string().min(1), author: z.string().min(1), opening: z.string(),
+  wasPrivate: z.literal(true).optional(),
 }).strict();
 
 function object(value: unknown): Entry {
@@ -74,6 +77,7 @@ function refuse(message: string, reason: string, path: string[] = PATH): never {
 export function resolveRepostOf(
   writing: { repostOf?: unknown; units: { texts: string[] }; media?: { assetIds: string[] }; lineage: { sourceIds: string[] } },
   sources: EvidenceSpine["sources"],
+  launchScope: string,
 ): RepostOf {
   if (!writing.units.texts[0]?.trim()) {
     refuse("A LinkedIn repost without your own words isn't supported: write the text that stands above the reposted post", "repost_text_required", ["metadata", "writing", "units", "texts"]);
@@ -108,7 +112,8 @@ export function resolveRepostOf(
   if (sentUrl !== undefined && linkedInPostAddress(sentUrl) !== url) {
     refuse("repostOf.url is another post than its source", "repost_source_mismatch", [...PATH, "url"]);
   }
-  return { sourceId, url, author, opening };
+  const isPrivate = storedSourceSensitivity(source, launchScope).level === "private";
+  return { sourceId, url, author, opening, ...(isPrivate ? { wasPrivate: true as const } : {}) };
 }
 
 /** The reposted post of a stored draft or approved item. Other surfaces have none. */
@@ -119,7 +124,11 @@ export function readRepostOf(writing: unknown): RepostOf | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Whether an agent may read it. It says who wrote what, so it follows its source, and goes with it. */
+/**
+ * Whether an agent may read it. It says who wrote what, so it follows its source, and goes with it. When
+ * the source was private, only the person's approval opens it: whoever calls the source public later
+ * needn't know what the post says (#8).
+ */
 function isHiddenRepost(repostOf: RepostOf, launch: { scope: string; metadata: unknown } | null | undefined): boolean {
   if (!launch) return true;
   const writing = object(object(launch.metadata).writing);
@@ -127,7 +136,9 @@ function isHiddenRepost(repostOf: RepostOf, launch: { scope: string; metadata: u
     .flatMap((list) => Array.isArray(list) ? list.map(object) : [])
     .filter((source) => source.id === repostOf.sourceId);
   return sources.length === 0
-    || sources.some((source) => isHiddenSource(source, launch.scope) || linkedInPostAddress(source.url) !== repostOf.url);
+    || sources.some((source) => linkedInPostAddress(source.url) !== repostOf.url || (repostOf.wasPrivate
+      ? storedSourceSensitivity(source, launch.scope).contextApproval !== true
+      : isHiddenSource(source, launch.scope)));
 }
 
 /** What an agent reads of the reposted post; nothing for a draft of another surface. */
@@ -137,5 +148,7 @@ export function repostForAgent(
 ): { repostOf?: RepostOf | null; repostOfRedacted?: true } {
   if (object(writing).surface !== REPOST_SURFACE) return {};
   const repostOf = readRepostOf(writing);
-  return repostOf && !isHiddenRepost(repostOf, launch) ? { repostOf } : { repostOf: null, repostOfRedacted: true };
+  if (!repostOf || isHiddenRepost(repostOf, launch)) return { repostOf: null, repostOfRedacted: true };
+  const { wasPrivate: _wasPrivate, ...view } = repostOf;
+  return { repostOf: view };
 }

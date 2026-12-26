@@ -60,7 +60,8 @@ many facts of the spine a draft uses or leaves out.
 
 Take it from `variants[].repostOf`: `author`, `opening`, `url`. Say "no text" when `opening` is empty. When
 `variants[].repostOfRedacted` is true, its source is usually private: ask the person to approve that source with
-`approve_launch_evidence` and read again. Don't ask for an approval of the repost before the card shows whose post it is.
+`approve_launch_evidence` and read again. If the source is no longer private, read the post again and store
+the draft with a new `repostOf`. Don't ask for an approval of the repost before the card shows whose post it is.
 After the approval Signals can't post it: give the person the text and the address, and say that they repost it
 on LinkedIn themselves.
 
