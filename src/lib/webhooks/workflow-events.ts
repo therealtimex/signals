@@ -22,7 +22,7 @@ import {
   orchestratorEventBriefRelativePath,
 } from "@/lib/rtx/workspace-brief-files";
 import { getSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
-import { dispatchTerminalAgentViaSendMessage } from "@/lib/rtx/runtime-sessions";
+import { dispatchTerminalAgentViaSendMessage, isConnectionRefused } from "@/lib/rtx/runtime-sessions";
 import {
   beginWorkflowTerminalDispatch,
   readWorkflowTerminalLifecycle,
@@ -41,6 +41,13 @@ import { resolveContactWebResearchCascadeTarget } from "@/lib/workflows/contact-
 import { buildNurtureCompletionCard, isNurtureRun } from "@/lib/workflows/nurture-completion-card";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
+import {
+  claimRunEndNotice,
+  runEndEventId,
+  settleRunEndNotice,
+  type CorrectedRunEnd,
+} from "@/lib/workflows/run-end-notice";
+import type { WorkflowRun } from "@/lib/db/types";
 
 export interface WorkflowCompletedEventPayload {
   event: "workflow.completed";
@@ -53,6 +60,10 @@ export interface WorkflowCompletedEventPayload {
   totalProcessed?: number;
   summary?: string;
   timestamp: number;
+  /** The same in every message about one end of a run (#812). A corrected end has another one. */
+  eventId?: string;
+  /** Only when this receiver was told of a failed end before: this message replaces that one. */
+  corrects?: CorrectedRunEnd;
   cascadeConfig?: WorkflowCascadeConfig;
   targetThread?: {
     name: string;
@@ -84,6 +95,28 @@ function parseJsonObject(value: string | null): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/**
+ * The launches at work in this process, by child run. On `globalThis`, because the built server
+ * holds this module more than once.
+ */
+const LAUNCHES_KEY = Symbol.for("signals.followOnLaunches");
+const launches = ((globalThis as { [LAUNCHES_KEY]?: Map<string, Promise<void>> })[LAUNCHES_KEY] ??=
+  new Map<string, Promise<void>>());
+
+/**
+ * Start a follow-on run once (#812). Reports that arrive together share one launch. A run that is
+ * still `pending` afterwards was never handed over: Signals stopped before its launch, or ran
+ * without RealTimeX.
+ */
+function launchFollowOnOnce(childRunId: string): Promise<void> {
+  const atWork = launches.get(childRunId);
+  if (atWork) return atWork;
+  if (getWorkflowRun(childRunId)?.status !== "pending") return Promise.resolve();
+  const launch = launchImmediateCascadeChild(childRunId).finally(() => launches.delete(childRunId));
+  launches.set(childRunId, launch);
+  return launch;
 }
 
 async function launchImmediateCascadeChild(childRunId: string): Promise<void> {
@@ -302,28 +335,8 @@ export function evaluateAgenticRouting(createdContactIds: string[]): {
   };
 }
 
-/**
- * Core event emitter for workflow completion. Dispatches deterministic cascade or agentic routing.
- */
-export async function emitWorkflowCompletedEvent(
-  runId: string,
-  options?: {
-    summary?: string;
-    createdContactIds?: string[];
-    webhookUrl?: string;
-    secret?: string;
-    fetchImpl?: typeof fetch;
-  }
-): Promise<EmitWorkflowCompletedResult> {
-  const run = db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).get();
-  if (!run) {
-    throw new Error(`Workflow run ${runId} not found`);
-  }
-
-  const template = run.templateId
-    ? db.select().from(workflowTemplates).where(eq(workflowTemplates.id, run.templateId)).get()
-    : null;
-
+/** What a run is set up to start when it ends, and the contacts for it. */
+function planRunEnd(run: WorkflowRun, reportedContactIds?: string[]) {
   const rawConfig = parseJsonObject(run.config);
   const storedResult = parseJsonObject(run.result);
   const configuredCascade = readWorkflowCascadeConfig(rawConfig);
@@ -341,10 +354,78 @@ export async function emitWorkflowCompletedEvent(
       }
     : configuredCascade;
 
-  const { contactIds: createdContactIds } = resolveRunCohort(run, options?.createdContactIds);
-  const cascadeContactIds = contactWebResearchTarget
-    ? [contactWebResearchTarget]
-    : createdContactIds;
+  const { contactIds: createdContactIds } = resolveRunCohort(run, reportedContactIds);
+  return {
+    cascadeConfig,
+    createdContactIds,
+    cascadeContactIds: contactWebResearchTarget ? [contactWebResearchTarget] : createdContactIds,
+  };
+}
+
+/**
+ * Create the follow-on runs that a run is set up to start when it ends, and that aren't there yet
+ * (#812). It starts none of them, so the caller can store the end of the run in the same
+ * transaction. Undefined for a run that starts none by itself.
+ */
+export function createRunEndFollowOns(
+  runId: string,
+  reportedContactIds?: string[],
+): DispatchCascadeResult | undefined {
+  const run = db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).get();
+  if (!run) return undefined;
+  const { cascadeConfig, cascadeContactIds } = planRunEnd(run, reportedContactIds);
+  const { followOnActions, cascadePolicy } = cascadeConfig;
+  if (
+    followOnActions.length === 0 ||
+    followOnActions.includes("agentic_router") ||
+    cascadePolicy !== "immediate"
+  ) {
+    return undefined;
+  }
+  // A run that failed with nothing leaves its follow-ons for the report that says it completed.
+  if (run.status === "failed" && cascadeContactIds.length === 0) {
+    return {
+      triggered: false,
+      followOnActions,
+      reason: "The run failed without contacts, so no follow-on run was started.",
+    };
+  }
+  return dispatchWorkflowCascade({
+    parentRunId: runId,
+    createdContactIds: cascadeContactIds,
+    overrideActions: followOnActions,
+    atRunEnd: true,
+  });
+}
+
+/**
+ * Core event emitter for workflow completion. Dispatches deterministic cascade or agentic routing.
+ * It may run again for the same end of a run (#812): follow-on runs, the orchestrator's brief and the
+ * webhook go out once for each end.
+ */
+export async function emitWorkflowCompletedEvent(
+  runId: string,
+  options?: {
+    summary?: string;
+    createdContactIds?: string[];
+    webhookUrl?: string;
+    secret?: string;
+    fetchImpl?: typeof fetch;
+    /** From `createRunEndFollowOns`, when the caller made them together with the end of the run. */
+    followOns?: DispatchCascadeResult;
+  }
+): Promise<EmitWorkflowCompletedResult> {
+  const run = db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).get();
+  if (!run) {
+    throw new Error(`Workflow run ${runId} not found`);
+  }
+
+  const template = run.templateId
+    ? db.select().from(workflowTemplates).where(eq(workflowTemplates.id, run.templateId)).get()
+    : null;
+
+  const { cascadeConfig, createdContactIds, cascadeContactIds } =
+    planRunEnd(run, options?.createdContactIds);
 
   const eventPayload: WorkflowCompletedEventPayload = {
     event: "workflow.completed",
@@ -359,6 +440,7 @@ export async function emitWorkflowCompletedEvent(
     // readers than the run page, so they get the fixed report of the run (#553).
     summary: isNurtureRun(run) ? buildNurtureCompletionCard(run) : options?.summary ?? `Completed workflow run ${runId}`,
     timestamp: Math.floor(Date.now() / 1000),
+    eventId: runEndEventId(runId, run.status),
     cascadeConfig,
     targetThread: {
       name: SIGNALS_ORCHESTRATOR_THREAD_NAME,
@@ -377,31 +459,37 @@ export async function emitWorkflowCompletedEvent(
       followOnAction: "agentic_router",
       reason: routingRecommendation.rationale,
     };
-  } else if (cascadeConfig.followOnActions.length > 0 && cascadeConfig.cascadePolicy === "immediate") {
-    cascadeResult = dispatchWorkflowCascade({
-      parentRunId: runId,
-      createdContactIds: cascadeContactIds,
-      overrideActions: cascadeConfig.followOnActions,
-    });
-
-    if (cascadeResult.triggered && cascadeResult.childRunIds && isRtxEmbedded()) {
-      await Promise.all(cascadeResult.childRunIds.map(launchImmediateCascadeChild));
+  } else {
+    cascadeResult = options?.followOns ?? createRunEndFollowOns(runId, options?.createdContactIds);
+    if (cascadeResult?.childRunIds && isRtxEmbedded()) {
+      await Promise.all(cascadeResult.childRunIds.map(launchFollowOnOnce));
     }
   }
 
-  // 1. Generate and write the structured Markdown brief file (@orchestrator-events/<runId>/brief.md)
+  const isAgenticRouter = cascadeConfig.followOnActions.includes("agentic_router");
+  const briefClaim = isAgenticRouter ? claimRunEndNotice(run, "orchestrator") : null;
+
+  // 1. Generate and write the structured Markdown brief file (@orchestrator-events/<runId>/brief.md).
+  // Not again once an orchestrator was told to read it.
   const rtxRefs = getRtxRefsFromRunConfig(run.config);
   const workspaceSlug = rtxRefs.workspaceSlug || getSignalsRtxWorkspaceSlug();
-  const briefMarkdown = buildOrchestratorBriefMarkdown({
-    eventPayload,
-    routingRecommendation,
-  });
-
-  const briefWriteResult = await writeOrchestratorBriefFile(workspaceSlug, runId, briefMarkdown);
-  const absolutePath = briefWriteResult.success ? briefWriteResult.absolutePath : undefined;
+  const corrects = briefClaim?.send ? briefClaim.corrects : undefined;
+  const briefWriteResult = briefClaim?.send === false
+    ? null
+    : await writeOrchestratorBriefFile(
+        workspaceSlug,
+        runId,
+        buildOrchestratorBriefMarkdown({
+          eventPayload: corrects ? { ...eventPayload, corrects } : eventPayload,
+          routingRecommendation,
+        }),
+      );
+  const absolutePath = briefWriteResult?.success ? briefWriteResult.absolutePath : undefined;
 
   // 2. If agentic_router is active, dispatch the file-based brief message to the Signals Orchestrator thread
-  if (cascadeConfig.followOnActions.includes("agentic_router")) {
+  if (briefClaim?.send) {
+    // Until the message is handed to RealTimeX, nobody can have got it.
+    let noticeState: "sent" | "refused" | "unknown" = "refused";
     try {
       const orchestratorThread = await getOrCreateOrchestratorThread(
         { workspaceSlug },
@@ -414,6 +502,7 @@ export async function emitWorkflowCompletedEvent(
         eventType: eventPayload.event,
         suggestedAction: routingRecommendation?.suggestedAction,
         absolutePath,
+        correctsStatus: corrects?.status,
       });
 
       const lifecycleConfig = getWorkflowRun(runId)?.config;
@@ -443,6 +532,7 @@ export async function emitWorkflowCompletedEvent(
         throw new Error("Could not persist orchestrator terminal lifecycle");
       }
 
+      noticeState = "unknown";
       const launch = await dispatchTerminalAgentViaSendMessage(
         {
           workspaceSlug: orchestratorThread.workspaceSlug,
@@ -453,6 +543,8 @@ export async function emitWorkflowCompletedEvent(
         process.env,
         options?.fetchImpl ?? fetch
       );
+      if (launch.success) noticeState = "sent";
+      else if (launch.dispatchState !== "uncertain") noticeState = "refused";
       const currentConfig = getWorkflowRun(runId)?.config;
       const currentLifecycle =
         readWorkflowTerminalLifecycle(
@@ -485,40 +577,61 @@ export async function emitWorkflowCompletedEvent(
       }
     } catch {
       // Non-blocking thread dispatch
+    } finally {
+      settleRunEndNotice(
+        run,
+        "orchestrator",
+        briefClaim.stepId,
+        noticeState,
+        noticeState === "refused" ? "The orchestrator didn't get its brief." : undefined,
+      );
     }
   }
 
   // Outbound Webhook dispatch (RealTimeX Webhook Ingress, n8n, Zapier, custom URL)
   // Default loopback webhook is ONLY fired when Smart Agentic Routing is requested.
   // Resolve from the active RTX server origin (REALTIMEX_BASE_URL / SERVER_URL), not a hardcoded port.
-  const isAgenticRouter = cascadeConfig.followOnActions.includes("agentic_router");
   const targetWebhookUrl =
     options?.webhookUrl ??
     resolveOutboundWorkflowWebhookUrl(process.env, { agenticRouter: isAgenticRouter });
 
   let outboundDelivered = false;
-  if (targetWebhookUrl) {
+  const webhookClaim = targetWebhookUrl ? claimRunEndNotice(run, "webhook") : null;
+  if (targetWebhookUrl && webhookClaim?.send) {
+    let noticeState: "sent" | "refused" | "unknown" = "refused";
+    let noticeError: string | undefined;
     try {
       const fetcher = options?.fetchImpl ?? fetch;
       const rawBody = JSON.stringify({
         ...eventPayload,
+        ...(webhookClaim.corrects ? { corrects: webhookClaim.corrects } : {}),
         routingRecommendation,
       });
 
+      // The delivery id is new for each try: RealTimeX drops one it has seen, also when it refused it.
       const headers = buildSignedWebhookHeaders(rawBody, {
         secret: options?.secret,
         eventType: "workflow.completed",
         source: "com.realtimex.signals",
       });
 
-      await fetcher(targetWebhookUrl, {
+      noticeState = "unknown";
+      const response = await fetcher(targetWebhookUrl, {
         method: "POST",
         headers,
         body: rawBody,
       });
-      outboundDelivered = true;
-    } catch {
+      outboundDelivered = response.ok;
+      noticeState = response.ok ? "sent" : "refused";
+      if (!response.ok) noticeError = `The receiver of the webhook answered with HTTP ${response.status}.`;
+    } catch (error) {
       // Non-blocking outbound delivery
+      if (isConnectionRefused(error)) {
+        noticeState = "refused";
+        noticeError = "The receiver of the webhook refused the connection.";
+      }
+    } finally {
+      settleRunEndNotice(run, "webhook", webhookClaim.stepId, noticeState, noticeError);
     }
   }
 

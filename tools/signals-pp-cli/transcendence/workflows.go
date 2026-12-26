@@ -61,7 +61,7 @@ func newWorkflowsCompleteCmd(flags *rootFlags) *cobra.Command {
 		Use:   "complete [flags] [--] <runId>",
 		Short: "Finish a workflow run (complete_workflow_run)",
 		Long: `Finish a workflow run through the agent tool complete_workflow_run when the work is done.
-Do it once: Signals can start the run's follow-on workflows again each time.
+Doing it again starts none of the run's follow-on workflows a second time.
 
 Read status in the answer: it is the one Signals has stored, which can differ from yours.
 Put the run ID last, after --, because an ID can start with a dash.
@@ -170,7 +170,7 @@ func completeWorkflowRun(cmd *cobra.Command, flags *rootFlags, runID string, inp
 	if err != nil {
 		return err
 	}
-	// Signals can start the follow-on workflows at each completion, so this is sent at most once.
+	// Whether to report the end again is the caller's decision, so this is sent at most once.
 	attempt := &oneAttempt{next: c.HTTPClient.Transport}
 	if attempt.next == nil {
 		attempt.next = http.DefaultTransport

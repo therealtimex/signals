@@ -93,8 +93,8 @@ import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writ
 import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
-import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
-import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
+import { dispatchWorkflowCascade, type DispatchCascadeResult } from "@/lib/workflows/chaining";
+import { createRunEndFollowOns, emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
@@ -2596,6 +2596,15 @@ export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSch
   };
 }
 
+function describeExistingFollowOns(cascade: DispatchCascadeResult | undefined): string {
+  if (!cascade?.existingChildRunIds) return "";
+  return `These follow-on runs were there already and weren't started again: ${cascade.existingChildRunIds.join(", ")}. ${
+    cascade.contactsNotPassedOn
+      ? "They don't know the contacts in cascadeResult.contactsNotPassedOn; dispatch_follow_on_workflow starts a run for those. "
+      : ""
+  }`;
+}
+
 export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWorkflowRunSchema>) {
   const run = getWorkflowRun(input.runId);
   if (!run) {
@@ -2722,23 +2731,35 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(cohort.contactIds.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
   });
 
-  const updatedRun = updateWorkflowRun(input.runId, {
-    status: effectiveStatus,
-    completedAt,
-    ...(input.processedItems !== undefined
-      ? { processedItems: input.processedItems }
-      : cohort.contactIds.length > run.processedItems
-        ? { processedItems: cohort.contactIds.length }
+  const reportedContactIds = cohort.contactIds.length > 0 ? cohort.contactIds : undefined;
+  // #812: the end and its follow-on runs are stored together, so a stop of Signals can't come between
+  // them. They start further down, when the browser is free. A failure here doesn't cost the end:
+  // emitWorkflowCompletedEvent creates what is missing.
+  const { updatedRun, followOns } = db.transaction(() => {
+    const updatedRun = updateWorkflowRun(input.runId, {
+      status: effectiveStatus,
+      completedAt,
+      ...(input.processedItems !== undefined
+        ? { processedItems: input.processedItems }
+        : cohort.contactIds.length > run.processedItems
+          ? { processedItems: cohort.contactIds.length }
+          : {}),
+      ...(input.successItems !== undefined ? { successItems: input.successItems } : {}),
+      result: resultJson,
+      ...(isContactResearch || isSnowball || input.errors || overruledWatchdog
+        ? {
+            errors: JSON.stringify(normalizedErrors),
+            errorItems: normalizedErrors.length,
+          }
         : {}),
-    ...(input.successItems !== undefined ? { successItems: input.successItems } : {}),
-    result: resultJson,
-    ...(isContactResearch || isSnowball || input.errors || overruledWatchdog
-      ? {
-          errors: JSON.stringify(normalizedErrors),
-          errorItems: normalizedErrors.length,
-        }
-      : {}),
-  });
+    });
+    try {
+      return { updatedRun, followOns: createRunEndFollowOns(input.runId, reportedContactIds) };
+    } catch (error) {
+      console.warn(`[complete_workflow_run] Follow-on runs of ${input.runId} could not be created with its end:`, error);
+      return { updatedRun, followOns: undefined };
+    }
+  }, { behavior: "immediate" });
   // Settle a failed goal-tactic run or an explicitly reported refusal with no draft (#623).
   settleFailedGoalTacticDispatch(updatedRun);
 
@@ -2761,7 +2782,8 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const [eventResult, completionMessage, parallelBrowserTeardown] = await Promise.all([
     emitWorkflowCompletedEvent(input.runId, {
       summary: completionSummary,
-      createdContactIds: cohort.contactIds.length > 0 ? cohort.contactIds : undefined,
+      createdContactIds: reportedContactIds,
+      followOns,
     }),
     postWorkflowCompletionThreadMessage(updatedRun ?? run, {
       status: updatedRun?.status ?? effectiveStatus,
@@ -2802,7 +2824,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(updatedRun && isNurtureRun(updatedRun) ? { completionCard: buildNurtureCompletionCard(updatedRun) } : {}),
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
-    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. Follow-on cascades and webhook dispatch completed.${teardownNote}`,
+    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeExistingFollowOns(eventResult.cascadeResult)}Follow-on cascades and webhook dispatch completed.${teardownNote}`,
   };
 }
 

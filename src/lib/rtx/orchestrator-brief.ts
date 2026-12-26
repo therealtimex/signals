@@ -51,6 +51,9 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
     `- **Source Template:** ${eventPayload.templateName} (\`${eventPayload.templateId || "system"}\`)`,
     `- **Category:** \`${eventPayload.templateType}\``,
     `- **Status:** \`${eventPayload.status}\``,
+    ...(eventPayload.corrects
+      ? [`- **Correction:** You got a brief before that said \`${eventPayload.corrects.status}\` for this run. This one replaces it. Check which follow-on runs you started for it, and don't start them again.`]
+      : []),
     `- **Total Processed:** ${eventPayload.totalProcessed}`,
     `- **Completed At:** ${new Date(eventPayload.timestamp * 1000).toISOString()}`,
     `- **Target Thread:** ${targetThreadName} (\`${targetThreadSlug}\`)`,

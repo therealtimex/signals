@@ -1,0 +1,455 @@
+/** A run whose end is reported more than once (#812): follow-on runs, webhook and orchestrator's brief. */
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { POST as postWorkflowCompleted } from "@/app/api/webhooks/workflow-completed/route";
+import * as templateRunner from "@/lib/agents/run-template-via-rtx";
+import { db } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { createTemplate } from "@/lib/db/queries/workflow-templates";
+import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { workflowRuns } from "@/lib/db/schema";
+import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
+import { acquireSessionLease, getSessionLeaseById } from "@/lib/leases/session-lease";
+import * as orchestratorThread from "@/lib/rtx/orchestrator-thread";
+import * as rtxEnv from "@/lib/rtx/env";
+import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
+import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
+import { TERMINAL_RUN_TIMEOUT_SUMMARY } from "@/lib/rtx/workflow-run-watchdog-markers";
+import * as workflowEvents from "@/lib/webhooks/workflow-events";
+import { buildWorkflowCascadeConfig, type FollowOnActionType } from "@/lib/workflows/cascade-types";
+import { resetCoreTables } from "@/test/db";
+
+type Answer = {
+  success: boolean;
+  status: string;
+  message: string;
+  cascadeResult?: {
+    triggered: boolean;
+    childRunIds?: string[];
+    existingChildRunIds?: string[];
+    contactsNotPassedOn?: Array<{ followOnAction: string; childRunId: string; contactIds: string[] }>;
+  };
+};
+type Hook = { headers: Record<string, string>; body: Record<string, unknown> };
+
+const HOOK_URL = "http://hooks.example/signals";
+let hooks: Hook[];
+let answerHook: () => Response | Promise<Response>;
+
+beforeEach(() => {
+  resetCoreTables();
+  vi.restoreAllMocks();
+  hooks = [];
+  answerHook = () => new Response("{}", { status: 200 });
+  vi.stubEnv("SIGNALS_WEBHOOK_URL", HOOK_URL);
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) === HOOK_URL) {
+      hooks.push({ headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) });
+      return answerHook();
+    }
+    return new Response("{}", { status: 404 });
+  }));
+  vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: false });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+const PATROL = "Social Intent Patrol";
+const NURTURE = "Contact Relationship Nurture";
+const template = (name: string, config: Record<string, unknown> = {}) =>
+  createTemplate({ name, templateType: "engagement", status: "active", config: JSON.stringify(config) });
+
+function parentRun(followOnActions: FollowOnActionType[] = ["social_patrol"], config: Record<string, unknown> = {}) {
+  return createWorkflowRun({
+    workflowType: "agent",
+    status: "running",
+    startedAt: 1_800_000_000,
+    config: JSON.stringify({
+      cascadeConfig: buildWorkflowCascadeConfig({ followOnActions, cascadePolicy: "immediate" }),
+      ...config,
+    }),
+  });
+}
+
+const contact = (name = "Ada Probe") => createContact({ name }).id;
+const report = (runId: string, status: "completed" | "failed", createdContactIds: string[] = [], more: Record<string, unknown> = {}) =>
+  invokeAgentTool("complete_workflow_run", { runId, status, createdContactIds, ...more }) as Promise<Answer>;
+const childrenOf = (runId: string) =>
+  db.select().from(workflowRuns).where(eq(workflowRuns.parentWorkflowId, runId)).all();
+const contactsOf = (childRunId: string) =>
+  (JSON.parse(getWorkflowRun(childRunId)!.config!) as { targetContactIds: string[] }).targetContactIds;
+
+/** RealTimeX is there, and the launch of a child does what `launch` says. */
+function withRealTimeX(launch: (childRunId: string) => void | Promise<void> = () => {}) {
+  vi.spyOn(rtxEnv, "isRtxEmbedded").mockReturnValue(true);
+  return vi.spyOn(templateRunner, "runTemplateViaRtx").mockImplementation(async (input) => {
+    await launch(input.existingRunId!);
+    updateWorkflowRun(input.existingRunId!, { status: "running", startedAt: 1_800_000_100 });
+    return { success: true, workflowRunId: input.existingRunId! } as never;
+  });
+}
+
+describe("follow-on runs of a run whose end is reported again", () => {
+  it("starts one run for two reports, and the second answer names it", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    const first = await report(run.id, "completed", [ada]);
+    const second = await report(run.id, "completed", [ada]);
+
+    expect(childrenOf(run.id)).toHaveLength(1);
+    const [child] = childrenOf(run.id);
+    expect(first.cascadeResult).toMatchObject({ triggered: true, childRunIds: [child!.id] });
+    expect(first.cascadeResult!.existingChildRunIds).toBeUndefined();
+    expect(second).toMatchObject({ success: true, status: "completed" });
+    expect(second.cascadeResult).toMatchObject({
+      triggered: true, childRunIds: [child!.id], existingChildRunIds: [child!.id],
+    });
+    expect(second.message).toContain(child!.id);
+    expect(hooks).toHaveLength(1);
+  });
+
+  it("starts and launches one run for reports that arrive together", async () => {
+    template(PATROL);
+    const launch = withRealTimeX(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const run = parentRun();
+    const ada = contact();
+    const answers = await Promise.all([1, 2, 3].map(() => report(run.id, "completed", [ada])));
+
+    const [child, ...others] = childrenOf(run.id);
+    expect(others).toHaveLength(0);
+    expect(launch).toHaveBeenCalledTimes(1);
+    for (const answer of answers) expect(answer.cascadeResult!.childRunIds).toEqual([child!.id]);
+    expect(hooks).toHaveLength(1);
+  });
+
+  it("goes on after a stop between the end of the run and the start of its follow-on", async () => {
+    template(PATROL);
+    const launch = withRealTimeX();
+    const run = parentRun();
+    const ada = contact();
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockRejectedValueOnce(new Error("Signals was stopped"));
+    await expect(report(run.id, "completed", [ada])).rejects.toThrow();
+    expect(getWorkflowRun(run.id)!.status).toBe("completed");
+    expect(childrenOf(run.id).map((child) => child.status)).toEqual(["pending"]);
+    expect(launch).not.toHaveBeenCalled();
+
+    await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id).map((child) => child.status)).toEqual(["running"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(hooks).toHaveLength(1);
+  });
+
+  it("starts the follow-on of an end that an older version stored without one", async () => {
+    template(PATROL);
+    const run = parentRun();
+    updateWorkflowRun(run.id, { status: "completed", completedAt: 1_800_000_050 });
+    await report(run.id, "completed", [contact()]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+  });
+
+  it("knows a follow-on that an older version started", async () => {
+    const patrol = template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    const old = createWorkflowRun({
+      templateId: patrol.id, workflowType: "agent", status: "completed", parentWorkflowId: run.id,
+      config: JSON.stringify({
+        targetContactIds: [ada], cascadeConfig: buildWorkflowCascadeConfig({ followOnActions: [], targetContactIds: [ada] }),
+      }),
+    });
+    const answer = await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+    expect(answer.cascadeResult!.existingChildRunIds).toEqual([old.id]);
+  });
+
+  it("starts only those of several follow-ons that aren't there yet", async () => {
+    template(PATROL);
+    const run = parentRun(["social_patrol", "contact_nurture"]);
+    const ada = contact();
+    const first = await report(run.id, "completed", [ada]);
+    expect(first.cascadeResult!.childRunIds).toHaveLength(1);
+
+    template(NURTURE);
+    const second = await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(2);
+    expect(second.cascadeResult!.childRunIds).toHaveLength(2);
+    expect(second.cascadeResult!.existingChildRunIds).toEqual(first.cascadeResult!.childRunIds);
+  });
+
+  it("launches again neither a follow-on that failed nor one that has ended", async () => {
+    template(PATROL);
+    const launch = withRealTimeX(() => { throw new Error("RealTimeX refused"); });
+    const run = parentRun();
+    const ada = contact();
+    const { cascadeResult } = await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(getWorkflowRun(cascadeResult!.childRunIds![0]!)!.status).toBe("failed");
+  });
+
+  it("leaves dispatch_follow_on_workflow as it is: each call starts one", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    const dispatch = () => invokeAgentTool("dispatch_follow_on_workflow", {
+      parentWorkflowRunId: run.id, followOnAction: "social_patrol", contactIds: [ada],
+    });
+    await dispatch();
+    await dispatch();
+    expect(childrenOf(run.id)).toHaveLength(2);
+    await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(3);
+  });
+});
+
+describe("follow-on runs of a run that is reported as failed first", () => {
+  it("starts them when a run that Signals had given up is completed after all", async () => {
+    template(PATROL);
+    const run = parentRun();
+    updateWorkflowRun(run.id, {
+      status: "failed", completedAt: 1_800_000_050,
+      errors: JSON.stringify([TERMINAL_RUN_TIMEOUT_SUMMARY]), result: JSON.stringify({ timedOut: true }),
+    });
+    expect(childrenOf(run.id)).toHaveLength(0);
+    const ada = contact();
+    await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+    expect(hooks).toHaveLength(1);
+    expect(hooks[0]!.body.corrects).toBeUndefined();
+  });
+
+  it("starts none for a failed run without contacts, and one when it is completed", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const failed = await report(run.id, "failed");
+    expect(childrenOf(run.id)).toHaveLength(0);
+    expect(failed.cascadeResult).toMatchObject({ triggered: false });
+
+    const ada = contact();
+    await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    const children = childrenOf(run.id);
+    expect(children).toHaveLength(1);
+    expect(contactsOf(children[0]!.id)).toEqual([ada]);
+  });
+
+  it("starts one for a completed run without contacts, as before", async () => {
+    template(PATROL);
+    const run = parentRun();
+    await report(run.id, "completed");
+    expect(childrenOf(run.id)).toHaveLength(1);
+  });
+
+  it("keeps the follow-on of a failed run with contacts, and names the contacts it doesn't know", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const [ada, bo] = [contact(), contact("Bo Probe")];
+    await report(run.id, "failed", [ada]);
+    const [child] = childrenOf(run.id);
+    expect(contactsOf(child!.id)).toEqual([ada]);
+
+    const answer = await report(run.id, "completed", [ada, bo]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+    expect(answer.cascadeResult!.contactsNotPassedOn).toEqual([
+      { followOnAction: "social_patrol", childRunId: child!.id, contactIds: [bo] },
+    ]);
+    expect(answer.message).toContain("contactsNotPassedOn");
+    expect(contactsOf(child!.id)).toEqual([ada]);
+  });
+
+  it("starts one for a Snowball run that Signals itself calls failed", async () => {
+    template(PATROL);
+    const run = parentRun(["social_patrol"], { networkSnowball: { version: 1 } });
+    const ada = createContact({ name: "Ada Probe" }, { tag: "agent:create_contact", workflowRunId: run.id }).id;
+    createIdentity({
+      contactId: ada, platform: "linkedin", platformUserId: "ada-probe", platformHandle: "ada-probe",
+      platformUrl: "https://www.linkedin.com/in/ada-probe/",
+    });
+    const answer = await report(run.id, "completed", [ada]);
+    expect(answer.status).toBe("failed");
+    expect(childrenOf(run.id)).toHaveLength(1);
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+  });
+
+  it("starts none for a contact research that met a blocked page, until it is completed", async () => {
+    createTemplate({ name: "Contact profile pipeline", templateType: "enrichment", status: "active" });
+    const { run, leaseId } = researchRun(contact());
+    const blocked = await report(run.id, "completed", [], {
+      result: { identityLinked: true, blockedUrls: ["https://www.linkedin.com/authwall?trk=probe"] },
+    });
+    expect(blocked.status).toBe("failed");
+    expect(childrenOf(run.id)).toHaveLength(0);
+    expect(getSessionLeaseById(leaseId)).toBeUndefined();
+
+    await report(run.id, "completed", [], { result: { identityLinked: true, blockedUrls: [] } });
+    await report(run.id, "completed", [], { result: { identityLinked: true, blockedUrls: [] } });
+    expect(childrenOf(run.id)).toHaveLength(1);
+  });
+
+  it("launches the follow-on of a contact research after its lease is given back", async () => {
+    createTemplate({ name: "Contact profile pipeline", templateType: "enrichment", status: "active" });
+    const { run, leaseId } = researchRun(contact());
+    let leaseAtLaunch: unknown = "not launched";
+    withRealTimeX(() => { leaseAtLaunch = getSessionLeaseById(leaseId); });
+    await report(run.id, "completed", [], { result: { identityLinked: true } });
+    expect(leaseAtLaunch).toBeUndefined();
+  });
+});
+
+function researchRun(contactId: string) {
+  const connection = ensureBrowserConnection({ sessionName: "signals-publish" });
+  const target = registerPlatformTarget({
+    connectionId: connection.id, platform: "linkedin", kind: "profile", name: "/in/current",
+    handle: "/in/current", capabilities: ["browse", "publish"], source: "test",
+  });
+  const lease = acquireSessionLease(connection.id, {
+    holder: "contact-web-research:run", targetId: target.id, intent: "browse", ttlSeconds: 600,
+  });
+  const run = createWorkflowRun({
+    workflowType: "enrich", status: "running", trigger: "template",
+    config: JSON.stringify({
+      contactWebResearch: { version: 1 }, contactId,
+      researchTarget: {
+        targetId: target.id, platform: "linkedin", source: "default", sessionName: "signals-publish",
+        startUrl: "https://www.linkedin.com/in/current", expectedHandle: target.handle, verifiedHandle: target.handle,
+        leaseId: lease.leaseId, leaseExpiresAt: lease.expiresAt, preparedAt: Math.floor(Date.now() / 1000),
+      },
+    }),
+  });
+  return { run, leaseId: lease.leaseId };
+}
+
+describe("the webhook", () => {
+  it("tells a corrected end from a repetition, and keeps every field that an older receiver reads", async () => {
+    const run = parentRun([]);
+    await report(run.id, "failed", [], { summary: "Stopped." });
+    await report(run.id, "failed", [], { summary: "Stopped again." });
+    expect(hooks).toHaveLength(1);
+    await report(run.id, "completed", [], { summary: "Done." });
+    await report(run.id, "completed", [], { summary: "Done, once more." });
+    expect(hooks).toHaveLength(2);
+
+    const [failed, completed] = hooks.map((hook) => hook.body);
+    expect(failed).toMatchObject({ event: "workflow.completed", runId: run.id, status: "failed", summary: "Stopped." });
+    expect(failed!.corrects).toBeUndefined();
+    expect(completed).toMatchObject({
+      event: "workflow.completed", runId: run.id, status: "completed", summary: "Done.",
+      corrects: { eventId: failed!.eventId, status: "failed" },
+    });
+    expect(completed!.eventId).not.toBe(failed!.eventId);
+    for (const field of ["templateName", "templateType", "createdContactIds", "totalProcessed", "timestamp", "cascadeConfig", "targetThread"]) {
+      expect(completed).toHaveProperty(field);
+    }
+  });
+
+  it("goes out again only after a clear refusal, with the same event and a new delivery", async () => {
+    const run = parentRun([]);
+    answerHook = () => new Response("busy", { status: 503 });
+    await report(run.id, "completed");
+    answerHook = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+    await report(run.id, "completed");
+    answerHook = () => new Response("{}", { status: 200 });
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+
+    expect(hooks).toHaveLength(3);
+    expect(new Set(hooks.map((hook) => hook.body.eventId)).size).toBe(1);
+    // RealTimeX drops a delivery id that it has seen, also when it refused that delivery.
+    expect(new Set(hooks.map((hook) => hook.headers["X-Webhook-Id"])).size).toBe(3);
+  });
+
+  it("doesn't go out again when nobody knows whether it arrived", async () => {
+    const run = parentRun([]);
+    answerHook = () => { throw new TypeError("fetch failed"); };
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    expect(hooks).toHaveLength(1);
+  });
+
+  it("doesn't tell of a failure after the run was completed", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    let launched = () => {};
+    withRealTimeX(() => new Promise<void>((resolve) => { launched = resolve; }));
+    const failed = report(run.id, "failed", [ada]);
+    await vi.waitFor(() => expect(templateRunner.runTemplateViaRtx).toHaveBeenCalled());
+    const completed = report(run.id, "completed", [ada]);
+    await vi.waitFor(() => expect(getWorkflowRun(run.id)!.status).toBe("completed"));
+    launched();
+    await Promise.all([failed, completed]);
+    expect(hooks.map((hook) => hook.body.status)).toEqual(["completed"]);
+  });
+
+  it("corrects nothing that its receiver refused", async () => {
+    const run = parentRun([]);
+    answerHook = () => new Response("busy", { status: 503 });
+    await report(run.id, "failed");
+    answerHook = () => new Response("{}", { status: 200 });
+    await report(run.id, "completed");
+    expect(hooks[1]!.body.corrects).toBeUndefined();
+  });
+
+  it("follows the same rule when the end comes in over the route for finished workflows", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    updateWorkflowRun(run.id, { status: "completed", completedAt: 1_800_000_050 });
+    const post = async () => (await postWorkflowCompleted(new Request("http://localhost/api/webhooks/workflow-completed", {
+      method: "POST", body: JSON.stringify({ runId: run.id, createdContactIds: [ada] }),
+    }) as never)).json() as Promise<Answer & { outboundDelivered: boolean }>;
+    const [first, second] = [await post(), await post()];
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(1);
+    expect(hooks).toHaveLength(1);
+    expect(first).toMatchObject({ success: true, outboundDelivered: true });
+    expect(second).toMatchObject({
+      success: true, outboundDelivered: false, cascadeResult: { existingChildRunIds: first.cascadeResult!.childRunIds },
+    });
+  });
+});
+
+describe("the orchestrator's brief", () => {
+  const accepted = { success: true, descriptor: { id: "cli-agent:orchestrator" } } as never;
+  function routedRun() {
+    vi.spyOn(orchestratorThread, "getOrCreateOrchestratorThread").mockResolvedValue({
+      workspaceSlug: "signals", threadSlug: "signals-orchestrator", threadName: "Signals Orchestrator", resolution: "reused",
+    });
+    return parentRun(["agentic_router"]);
+  }
+
+  it("is one message for each end, and a corrected end says so", async () => {
+    const run = routedRun();
+    const send = vi.spyOn(runtimeSessions, "dispatchTerminalAgentViaSendMessage").mockResolvedValue(accepted);
+    await report(run.id, "failed");
+    await Promise.all([report(run.id, "failed"), report(run.id, "failed")]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].message).not.toContain("Correction");
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![0].message).toContain("Correction: this run was reported as failed before");
+  });
+
+  it("is sent again after a refusal, and not after an unknown outcome", async () => {
+    const run = routedRun();
+    const send = vi.spyOn(runtimeSessions, "dispatchTerminalAgentViaSendMessage")
+      .mockResolvedValueOnce({ success: false, error: "No agent", errorCode: "terminal_dispatch_required", httpStatus: 409 })
+      .mockResolvedValueOnce({ success: false, error: "timeout", errorCode: "rtx_unavailable", dispatchState: "uncertain" })
+      .mockResolvedValue(accepted);
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});
