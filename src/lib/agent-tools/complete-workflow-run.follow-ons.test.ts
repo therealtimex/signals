@@ -507,6 +507,7 @@ describe("the webhook", () => {
     const run = parentRun([]);
     updateWorkflowRun(run.id, { status: "cancelled", completedAt: 1_800_000_050 });
     expect((await report(run.id, "completed")).status).toBe("cancelled");
+    expect((await postRoute(run.id)).outboundDelivered).toBe(false);
     expect(hooks).toHaveLength(0);
   });
 

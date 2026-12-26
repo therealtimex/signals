@@ -556,8 +556,8 @@ run, for example when an answer got lost or when a run that failed is completed 
   starts it; Signals doesn't do so by itself. A follow-on run that failed isn't started again.
 - **Webhook and orchestrator.** Each gets one message for each end: one for `failed`, and one more if
   the run is completed after that. If `completed` arrives while the report of `failed` is still at work,
-  only the message for `completed` goes out. A report whose status Signals doesn't store, such as
-  `failed` for a completed run or any report for a cancelled one, sends none. A message that was
+  only the message for `completed` goes out. A cancelled run sends no message, whatever its
+  agent reports later, and neither does a report of `failed` for a completed run. A message that was
   certainly refused (for the webhook, a refused connection or an answer outside 2xx) goes out again with the
   next report. When nobody knows whether it arrived, it doesn't. A refused message is a failed step on
   the run page, also when the run itself is completed. See "Workflow webhook egress" in

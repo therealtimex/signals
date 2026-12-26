@@ -85,6 +85,7 @@ The end of a run can be reported to Signals more than once. The receiver gets on
 
 - `eventId` is the same in every message about one end of a run. A repeated report sends nothing, unless the receiver certainly refused the message (it refused the connection or answered outside 2xx). The next report then sends it again with the same `eventId`. `X-Webhook-Id` and `x-realtimex-delivery-id` name the delivery and are new each time.
 - A run that was reported as `failed` and is completed after all gets a second message with `status: "completed"`, an `eventId` of its own, and `corrects: { "eventId": "…", "status": "failed" }`, which names the message it replaces. `corrects` is missing when the first message was never sent or the receiver refused it.
+- A run that somebody cancelled sends no message, whatever its agent reports later. Before, the message said `status: "completed"`.
 - `attempt` counts the tries to send this message, from 1. A receiver has nothing to do with it: it only makes sure that no try is dropped as a copy of the one before.
 - A message that the receiver refused is a failed step on the page of the run, also when the run itself is completed.
 - These fields are additions. A receiver that doesn't know them reads the message as before, with `runId` and `status`.

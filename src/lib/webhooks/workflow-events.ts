@@ -452,9 +452,11 @@ export async function emitWorkflowCompletedEvent(
     planRunEnd(run, options?.createdContactIds);
 
   const hasEnded = hasRunEnded(run);
-  const isOvertaken = options?.reportedStatus !== undefined && options.reportedStatus !== run.status;
+  // The message knows only "completed" and "failed", and a cancelled run is neither.
+  const isSilent = run.status === "cancelled" ||
+    (options?.reportedStatus !== undefined && options.reportedStatus !== run.status);
   const claimNotice = (channel: RunEndChannel): { send: boolean; record?: RunEndNotice } => {
-    if (isOvertaken) return { send: false };
+    if (isSilent) return { send: false };
     return hasEnded ? claimRunEndNotice(run, channel) : { send: true };
   };
 
@@ -512,11 +514,11 @@ export async function emitWorkflowCompletedEvent(
   const briefClaim = isAgenticRouter ? claimNotice("orchestrator") : null;
 
   // 1. Generate and write the structured Markdown brief file (@orchestrator-events/<runId>/brief.md).
-  // Not again once an orchestrator was told to read it, and never with the text of an overtaken report.
+  // Not again once an orchestrator was told to read it, and never when this report sends nothing.
   const rtxRefs = getRtxRefsFromRunConfig(run.config);
   const workspaceSlug = rtxRefs.workspaceSlug || getSignalsRtxWorkspaceSlug();
   const corrects = briefClaim?.record?.corrects;
-  const briefWriteResult = isOvertaken || briefClaim?.send === false
+  const briefWriteResult = isSilent || briefClaim?.send === false
     ? null
     : await writeOrchestratorBriefFile(
         workspaceSlug,
