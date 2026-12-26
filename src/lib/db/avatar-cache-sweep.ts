@@ -1,14 +1,14 @@
-import { and, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
-import { db, sqlite } from "@/lib/db/client";
+import { sqlite } from "@/lib/db/client";
+import { armAvatarCacheSweep } from "@/lib/db/queries/avatar-sweep-job";
 import {
   AVATAR_ENRICH_RETRY_SECONDS,
   AVATAR_THROTTLE_COOLDOWN_SECONDS,
   nextThrottledAvatarRetries,
   planAvatarSourceRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
-import { scheduledJobs } from "@/lib/db/schema";
 import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
+
+export { AVATAR_CACHE_SWEEP_JOB_TYPE } from "@/lib/db/queries/avatar-sweep-job";
 
 /**
  * Unattended avatar backfill.
@@ -21,7 +21,6 @@ import { enrichContactAvatars } from "@/lib/workflows/pipeline/handlers/enrich-c
  * It is deliberately slow. The resolver behind most remaining contacts allows on the order of 50
  * requests a day, so this is sized to trickle over weeks rather than to finish in one run (#435).
  */
-export const AVATAR_CACHE_SWEEP_JOB_TYPE = "maintenance:avatar-cache-sweep";
 export const AVATAR_CACHE_SWEEP_BATCH = 25;
 
 /**
@@ -65,7 +64,8 @@ function listUnmeteredCandidates(limit: number, now: number): string[] {
         WHERE json_extract(c.metadata, '$.archived') IS NOT 1
           AND c.is_self = 0
           AND json_extract(c.metadata, '$.platformActor') IS NOT 1
-          AND json_extract(c.metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL
+          AND (json_extract(c.metadata, '$.avatarEnrich.gravatarVerifiedAt') IS NULL
+               OR json_extract(c.metadata, '$.avatarEnrich.autoRequested') IS NOT NULL)
           AND (json_extract(c.metadata, '$.avatarEnrich.exhaustedAt') IS NULL
                OR json_extract(c.metadata, '$.avatarEnrich.exhaustedAt') < ?)
           AND (json_extract(c.metadata, '$.avatarEnrich.throttledAt') IS NULL
@@ -75,6 +75,8 @@ function listUnmeteredCandidates(limit: number, now: number): string[] {
                              AND m.role = 'avatar')
           AND (i.avatar_url LIKE '%licdn.com%'
                OR i.avatar_url LIKE '%pbs.twimg.com%'
+               OR i.avatar_url LIKE '%fbcdn.net%'
+               OR i.avatar_url LIKE '%cdninstagram.com%'
                OR i.platform_data LIKE '%profile_image_url%'
                OR i.platform_data LIKE '%photoUrl%'
                OR i.platform_data LIKE '%"picture"%')
@@ -187,28 +189,5 @@ export function ensureAvatarCacheSweepJob(
     if (!keepPause) runAt = retries[0]!;
   }
 
-  const existing = db
-    .select({ id: scheduledJobs.id })
-    .from(scheduledJobs)
-    .where(
-      and(
-        eq(scheduledJobs.jobType, AVATAR_CACHE_SWEEP_JOB_TYPE),
-        eq(scheduledJobs.status, "pending"),
-        eq(scheduledJobs.enabled, 1),
-      ),
-    )
-    .get();
-  if (existing) return false;
-
-  db.insert(scheduledJobs)
-    .values({
-      id: nanoid(),
-      jobType: AVATAR_CACHE_SWEEP_JOB_TYPE,
-      status: "pending",
-      runAt,
-      enabled: 1,
-      payload: JSON.stringify({}),
-    })
-    .run();
-  return true;
+  return armAvatarCacheSweep(runAt);
 }

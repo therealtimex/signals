@@ -29,6 +29,8 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 export type AvatarCacheResult =
   | { status: "cached"; mediaAssetId: string; bytes: number }
   | { status: "miss"; reason: string }
+  /** `mayStore` said no after the download. Nothing is stored. */
+  | { status: "outdated" }
   /** `isLimited`: the host said that its limit is reached, so it refuses the next picture too. */
   | { status: "transient"; message: string; isLimited?: boolean };
 
@@ -41,11 +43,15 @@ function extensionFor(mimeType: string): string | undefined {
  *
  * `transient` means the source was unreachable rather than wrong (throttling, 5xx, network): the
  * caller should leave the contact in the backlog rather than banking it as exhausted.
+ *
+ * `mayStore` is asked directly before the picture is stored: the download takes a while, and the
+ * contact can have changed.
  */
 export async function cacheAvatarFromUrl(
   contactId: string,
   url: string,
   fetchImpl: typeof fetch,
+  mayStore: () => boolean = () => true,
 ): Promise<AvatarCacheResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AVATAR_FETCH_TIMEOUT_MS);
@@ -95,6 +101,8 @@ export async function cacheAvatarFromUrl(
   if (buffer.byteLength > MAX_AVATAR_BYTES) {
     return { status: "miss", reason: `Avatar exceeded ${MAX_AVATAR_BYTES} bytes` };
   }
+
+  if (!mayStore()) return { status: "outdated" };
 
   const storagePath = `${nanoid()}${extension}`;
   mkdirSync(MEDIA_DIR, { recursive: true });

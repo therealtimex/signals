@@ -22,6 +22,26 @@ Errors return `success: false` with a `code`: `TOOL_NOT_FOUND`, `VALIDATION_ERRO
 on localhost is refused with `FORBIDDEN` when `SIGNALS_AGENT_TOOL_TOKEN` isn't set, and with
 `UNAUTHORIZED` when its bearer token is missing or wrong (see Authentication).
 
+## Contact avatars
+
+Pass `avatarUrl: "auto"` to `create_contact` or `upsert_contact_identity` to have Signals look for a
+picture. The tool answers once the contact is saved and never waits for a download. The answer then
+has the field `avatarOutcome`:
+
+| `avatarOutcome` | Meaning |
+|---|---|
+| `cached` | A picture is stored already. Nothing is looked up. |
+| `queued` | Signals looks for one after the answer, or leaves the contact to the avatar sweep or the contact profile pipeline. |
+| `not_found` | This request starts no lookup, and nothing is sent for it. |
+
+- **Who is looked up:** contacts with an active Bluesky account, an active X account with a user name, or an active LinkedIn account whose profile name has only the letters a to z, digits and hyphens; and contacts with any active account and an email address or a stored picture address. A contact with only an email address, an archived contact, the user's own contact and a platform account get `not_found`.
+- **Who is asked, and what is sent:** `unavatar.io` gets the X handle or the LinkedIn profile name, and Gravatar gets the MD5 hash of the primary email address. If an account has an address of one of these two stored as its picture, that address is asked for as it is. For a Bluesky account, Bluesky's public profile service (`public.api.bsky.app`) gets the handle or ID, and the picture comes from `cdn.bsky.app`. Nothing else of that profile is stored. There is one attempt of at most 10 seconds, which ends at the first refusal. What is changed during it stays requested for the avatar sweep or the pipeline. A request that comes in meanwhile gets an attempt of its own, but after a refusal, a timeout or a network failure only once the wait is over.
+- **A stored picture address at another host,** for example of LinkedIn, X, Facebook, Instagram or Threads: only the avatar sweep or the pipeline loads it. The request then asks nobody itself.
+- **After a refusal,** a timeout or a network failure the contact waits six hours. For the same time after a refusal of `unavatar.io`, no `"auto"` request asks it for anybody. It also gets one such request at a time: a contact that comes up during another one isn't looked up then and waits six hours too.
+- **No scheduler in the installed app:** the avatar sweep doesn't run there. For contacts that are left over, the "Contact profile pipeline" template looks again when it runs, once their wait is over.
+
+Read `get_contact.resolvedAvatarUrl` later: `/api/media/<id>` is a stored picture.
+
 ## Authentication
 
 By default the API is **localhost-only** (`localhost` / `127.0.0.1`).
@@ -1092,7 +1112,7 @@ Platform target tool errors are returned inside the successful invoke envelope a
 
 Tools that require browser/LLM for ad-hoc research (web search, scrape, etc.) are **not** exposed here — RTX terminal agents should use platform credentials and their own tools for those operations.
 
-**Avatar uploads** are also not agent-tools. Terminal agents should use the `realtimex-signals` skill script `upload-avatar.sh` (multipart `POST /api/media` + `POST /api/media/attachments` with `role: avatar`). Never persist `file://` or local filesystem paths as `avatarUrl` — identity `avatarUrl` accepts `http(s)` platform URLs only, and `upsert_contact_identity` skips one that starts with `https://` or `http://`, in any letter case, but has no usable host and saves the rest; uploaded photos resolve as `/api/media/<assetId>`.
+**Avatar uploads** are also not agent-tools. Terminal agents should use the `realtimex-signals` skill script `upload-avatar.sh` (multipart `POST /api/media` + `POST /api/media/attachments` with `role: avatar`). Never persist `file://` or local filesystem paths as `avatarUrl` — identity `avatarUrl` accepts `http(s)` platform URLs, or `"auto"` as described in [Contact avatars](#contact-avatars), and `upsert_contact_identity` skips one that starts with `https://` or `http://`, in any letter case, but has no usable host and saves the rest; uploaded photos resolve as `/api/media/<assetId>`.
 
 ## Example: create and enrich a contact
 

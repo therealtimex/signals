@@ -130,6 +130,14 @@ function hasAvatarMediaAttachment(): SQL {
   );
 }
 
+/** A verified Gravatar is enough, unless an agent asked for a picture and none is stored yet. */
+function hasNoSufficientGravatar(): SQL {
+  return or(
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.autoRequested') IS NOT NULL`,
+  )!;
+}
+
 function needsAvatarPredicate(now: number): SQL {
   const retryCutoff = now - AVATAR_ENRICH_RETRY_SECONDS;
   const throttleCutoff = now - AVATAR_THROTTLE_COOLDOWN_SECONDS;
@@ -138,7 +146,7 @@ function needsAvatarPredicate(now: number): SQL {
   return and(
     hasActiveIdentity(),
     not(hasAvatarMediaAttachment()),
-    sql`json_extract(${contacts.metadata}, '$.avatarEnrich.gravatarVerifiedAt') IS NULL`,
+    hasNoSufficientGravatar(),
     or(
       sql`json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') IS NULL`,
       sql`json_extract(${contacts.metadata}, '$.avatarEnrich.exhaustedAt') < ${retryCutoff}`,

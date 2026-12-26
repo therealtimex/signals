@@ -29,6 +29,7 @@ import {
   ensureAvatarCacheSweepJob,
   runAvatarCacheSweep,
 } from "@/lib/db/avatar-cache-sweep";
+import { whileAvatarSweepRuns } from "@/lib/db/queries/avatar-sweep-job";
 import { AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
 import {
   DEDUPE_MERGE_JOB_TYPE,
@@ -76,7 +77,7 @@ const MAINTENANCE_HANDLERS: Record<string, MaintenanceHandler> = {
     }
     return report;
   },
-  [AVATAR_CACHE_SWEEP_JOB_TYPE]: async () => {
+  [AVATAR_CACHE_SWEEP_JOB_TYPE]: () => whileAvatarSweepRuns(async () => {
     const startedAt = Math.floor(Date.now() / 1000);
     const report = await runAvatarCacheSweep();
     const now = Math.floor(Date.now() / 1000);
@@ -86,7 +87,7 @@ const MAINTENANCE_HANDLERS: Record<string, MaintenanceHandler> = {
     const delay = report.stoppedEarly ? AVATAR_THROTTLE_COOLDOWN_SECONDS : AVATAR_CACHE_SWEEP_DELAY_SECONDS;
     ensureAvatarCacheSweepJob(now, now + delay, report.stoppedEarly ? startedAt : undefined);
     return report;
-  },
+  }),
   [PROFILE_PIPELINE_DRAIN_JOB_TYPE]: async (payload) => {
     const templateId = payload.templateId;
     if (typeof templateId !== "string" || !templateId.trim()) {

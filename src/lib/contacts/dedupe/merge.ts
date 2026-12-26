@@ -14,6 +14,7 @@
  *    `already_merged`, which is what makes the CLI batch mode safe to retry.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { mergeAvatarNotes, readAvatarEnrich } from "@/lib/avatars/avatar-search-notes";
 import { db } from "@/lib/db/client";
 import {
   employmentFoldUpdates,
@@ -22,6 +23,7 @@ import {
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import { supersedeRunbookJobsForMergedContact } from "@/lib/db/queries/runbook-jobs";
@@ -790,6 +792,21 @@ function withFilledNames(metadata: string | null, filled: FilledNames): string |
   return JSON.stringify({ ...root, filledByMerge: { ...(root.filledByMerge as FilledNames | undefined), ...filled } });
 }
 
+/** The metadata with what the secondary's search for a picture has noted. */
+function withAvatarNotes(
+  metadata: string | null,
+  secondary: typeof contacts.$inferSelect,
+  primaryId: string,
+): string | undefined {
+  const root = parseContactMetadata(metadata, true);
+  const notes = mergeAvatarNotes(
+    readAvatarEnrich(metadata),
+    readAvatarEnrich(secondary.metadata),
+    Boolean(loadContactAvatarUploadAssetId(primaryId)),
+  );
+  return root && notes ? JSON.stringify({ ...root, avatarEnrich: notes }) : undefined;
+}
+
 /**
  * Carry scalar detail the primary is missing. Only fills blanks and unions
  * tags — a merge must never overwrite data the survivor already had.
@@ -836,6 +853,8 @@ function absorbContactFields(
   if (Object.keys(filled).length > 0) {
     updates.metadata = withFilledNames(metadata ?? primary.metadata, filled) ?? primary.metadata;
   }
+  const noted = withAvatarNotes((updates.metadata as string | undefined) ?? primary.metadata, secondary, primary.id);
+  if (noted !== undefined) updates.metadata = noted;
 
   if (Object.keys(updates).length === 0) return;
   updates.updatedAt = nowUnix();

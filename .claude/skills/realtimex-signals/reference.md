@@ -310,12 +310,14 @@ Browser scrape, web search, publish, engage — use RTX terminal agent capabilit
 | Priority | Source | How agents set it |
 |----------|--------|-------------------|
 | 1 | Local upload | `upload-avatar.sh` → `resolvedAvatarUrl` = `/api/media/<id>` |
-| 2 | Identity URL | `upsert_contact_identity` with `avatarUrl` = `https://...` only |
+| 2 | Identity URL | `upsert_contact_identity` with `avatarUrl` = `https://...`, never a local path |
 | 3 | Supplied HTTP(S) avatar | Supply `avatarUrl` during contact creation |
 | 4 | Verified Gravatar | From the primary email after verification |
 | 5 | Initials | UI fallback |
 
-**upsert_contact_identity** (platform profile URL only)
+Without an address, pass `avatarUrl: "auto"` to `create_contact` or `upsert_contact_identity`. When Signals finds a picture, it stores it and serves it like an upload (`resolvedAvatarUrl` = `/api/media/<id>`). `avatarOutcome` in the answer says `cached`, `queued` or `not_found`; see "Let Signals look for a picture" in `SKILL.md`.
+
+**upsert_contact_identity** (platform profile URL)
 ```json
 {
   "contactId": "<id>",
