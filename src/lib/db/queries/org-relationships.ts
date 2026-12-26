@@ -28,6 +28,13 @@ import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 type VisibilityOptions = { includeLocalOnly?: boolean };
+type SummaryOptions = VisibilityOptions & {
+  /**
+   * For agents: private emails and personas, and private interactions of a company without people,
+   * don't count either. The company page counts them, because it shows the person their own data.
+   */
+  sharedCountsOnly?: boolean;
+};
 const COMMUNICATION_TYPES = new Set<string>(INTERACTION_TYPE_GROUPS.communication);
 
 function emailDomain(value: string): string {
@@ -118,7 +125,8 @@ function connectionKind(edges: (typeof graphEdges.$inferSelect)[]): "connected" 
   return follows.length ? "follows" : null;
 }
 
-export function getOrgRelationshipSummary(orgId: string, options?: VisibilityOptions) {
+export function getOrgRelationshipSummary(orgId: string, options?: SummaryOptions) {
+  const countPrivate = options?.includeLocalOnly || !options?.sharedCountsOnly;
   const employmentRows = db
     .select()
     .from(contactEmployments)
@@ -159,7 +167,11 @@ export function getOrgRelationshipSummary(orgId: string, options?: VisibilityOpt
   const strengthById = new Map(strengthRows.map((row) => [row.contactId, row.strength]));
 
   const emailRows = currentIds.length
-    ? db.select().from(contactChannels).where(and(inArray(contactChannels.contactId, currentIds), eq(contactChannels.channelType, "email"))).all()
+    ? db.select().from(contactChannels).where(and(
+      inArray(contactChannels.contactId, currentIds),
+      eq(contactChannels.channelType, "email"),
+      countPrivate ? undefined : eq(contactChannels.scope, "shared"),
+    )).all()
     : [];
   const domainRows = db.select({ domain: orgDomains.domain }).from(orgDomains)
     .where(eq(orgDomains.orgId, orgId)).all();
@@ -171,7 +183,10 @@ export function getOrgRelationshipSummary(orgId: string, options?: VisibilityOpt
     : [];
   const identityContactIds = new Set(identityRows.map((row) => row.contactId));
   const personaRows = currentIds.length
-    ? db.select({ contactId: contactPersonas.contactId }).from(contactPersonas).where(inArray(contactPersonas.contactId, currentIds)).all()
+    ? db.select({ contactId: contactPersonas.contactId }).from(contactPersonas).where(and(
+      inArray(contactPersonas.contactId, currentIds),
+      countPrivate ? undefined : eq(contactPersonas.scope, "shared"),
+    )).all()
     : [];
   const personaContactIds = new Set(personaRows.map((row) => row.contactId));
 
@@ -185,7 +200,11 @@ export function getOrgRelationshipSummary(orgId: string, options?: VisibilityOpt
         ),
       ).all()
     : db.select({ occurredAt: interactions.occurredAt }).from(interactions).where(
-        and(eq(interactions.orgId, orgId), ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE)),
+        and(
+          eq(interactions.orgId, orgId),
+          ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+          countPrivate ? undefined : eq(interactions.scope, "shared"),
+        ),
       ).all();
 
   const ownerId = getOwnerContactId();

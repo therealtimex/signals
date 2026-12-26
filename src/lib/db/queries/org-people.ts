@@ -8,6 +8,7 @@ import {
   interactions,
 } from "@/lib/db/schema";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
+import { withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
 import { getContactRelationshipStrength } from "@/lib/db/queries/org-relationships";
 import type { ContactEmployment } from "@/lib/db/types";
 import type { RelationshipStrength, RelationshipStrengthBand } from "@/lib/graph/relationship-strength";
@@ -46,22 +47,32 @@ export type ListOrgPeopleOptions = {
   page?: number;
   pageSize?: number;
   includeLocalOnly?: boolean;
+  /**
+   * For agents: the email status leaves out private channels and candidates at a private company. The
+   * company page shows them, because it shows the person their own data.
+   */
+  sharedEmailsOnly?: boolean;
 };
 
-function emailStatus(contactId: string): OrgPersonRow["emailStatus"] {
+function emailStatus(contactId: string, sharedOnly: boolean): OrgPersonRow["emailStatus"] {
   const channels = db
     .select()
     .from(contactChannels)
-    .where(and(eq(contactChannels.contactId, contactId), eq(contactChannels.channelType, "email")))
+    .where(and(
+      eq(contactChannels.contactId, contactId),
+      eq(contactChannels.channelType, "email"),
+      sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
+    ))
     .all();
   const verified = channels.find((channel) => channel.isVerified);
   if (verified) return { status: "verified", address: verified.value };
   if (channels[0]) return { status: "unverified", address: channels[0].value };
-  const candidate = selectActiveEmailCandidate(db
+  const candidates = db
     .select()
     .from(contactEmailCandidates)
     .where(eq(contactEmailCandidates.contactId, contactId))
-    .all());
+    .all();
+  const candidate = selectActiveEmailCandidate(sharedOnly ? withoutPrivateOrgRows(candidates) : candidates);
   return candidate
     ? { status: candidate.status, address: candidate.address }
     : { status: "none", address: null };
@@ -69,6 +80,7 @@ function emailStatus(contactId: string): OrgPersonRow["emailStatus"] {
 
 export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {}) {
   const employment = options.employment ?? "current";
+  const sharedOnly = Boolean(options.sharedEmailsOnly && !options.includeLocalOnly);
   const structuredEmployments = db
     .select()
     .from(contactEmployments)
@@ -120,7 +132,7 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
   }
   const employments = [...structuredEmployments, ...legacyEmployments]
     .filter((row) => employment === "all" || row.isCurrent === (employment === "current"));
-  const contactRows = getContactsByIds([...new Set(employments.map((row) => row.contactId))]);
+  const contactRows = getContactsByIds([...new Set(employments.map((row) => row.contactId))], { sharedOnly });
   const contactsById = new Map(contactRows.map((contact) => [contact.id, contact]));
 
   let rows: OrgPersonRow[] = employments.flatMap((row) => {
@@ -171,7 +183,7 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
       },
       strength,
       lastInteractionAt: lastInteraction,
-      emailStatus: emailStatus(contact.id),
+      emailStatus: emailStatus(contact.id, sharedOnly),
       nextAction: strength.band === "strong"
         ? { kind: "reach_out" as const, label: "Reach out" }
         : strength.band === "unknown"

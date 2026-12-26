@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import { graphEdges, orgs } from "@/lib/db/schema";
@@ -45,6 +45,8 @@ export interface FindDuplicateOrgsOptions {
   tiers?: OrgDuplicateTier[];
   minConfidence?: number;
   limit?: number;
+  /** For agents: private companies are left out. */
+  sharedOnly?: boolean;
 }
 
 /**
@@ -121,11 +123,14 @@ interface OrgFacts {
   contactCount: number;
 }
 
-function loadOrgFacts(): Map<string, OrgFacts> {
+function loadOrgFacts(sharedOnly = false): Map<string, OrgFacts> {
   const rows = db
     .select()
     .from(orgs)
-    .where(sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`)
+    .where(and(
+      sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`,
+      sharedOnly ? eq(orgs.scope, "shared") : undefined,
+    ))
     .all();
 
   const facts = new Map<string, OrgFacts>();
@@ -227,7 +232,7 @@ function pickPrimary(members: OrgFacts[]): OrgFacts {
 export function findDuplicateOrgs(opts?: FindDuplicateOrgsOptions): OrgDuplicateCandidate[] {
   const tiers = new Set<OrgDuplicateTier>(opts?.tiers ?? [1, 2]);
   const minConfidence = opts?.minConfidence ?? 0;
-  const facts = [...loadOrgFacts().values()];
+  const facts = [...loadOrgFacts(opts?.sharedOnly).values()];
 
   const candidates: OrgDuplicateCandidate[] = [];
   const seen = new Set<string>();

@@ -5,6 +5,7 @@ import {
   getPersonaJobSchema,
 } from "@/lib/agent-tools/schemas";
 import { db } from "@/lib/db/client";
+import { PRIVATE_PERSONA_MESSAGE } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import {
   claimPersonaJobCompletion,
@@ -258,8 +259,7 @@ export async function handleCompletePersonaJob(
 
   const activePersona = getActivePersona(claimedJob.contactId, { includeLocalOnly: true }) ?? null;
   if (!generationMayReplace(activePersona)) {
-    const error =
-      "Cannot complete a persona job while an active local_only persona set by hand exists — re-scope it first.";
+    const error = PRIVATE_PERSONA_MESSAGE;
     const failed = markPersonaJobFailed(claimedJob.id, {
       error,
       errorCode: "scope_conflict",

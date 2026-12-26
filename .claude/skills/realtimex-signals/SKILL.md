@@ -182,6 +182,19 @@ research supplied the value. Keep verified social profiles in `org_identities` v
 document is needed; request `visibility: "public"` for the privacy-filtered slice. Do not expose raw
 provenance tags as user-facing descriptions.
 
+### Private data
+
+Read without `includeLocalOnly`. Set it to `true` only when the person asks for something that needs
+their private records (scope `local_only`, relationship notes), and only on that call; don't copy what
+you read into shared records, drafts or summaries. It doesn't open the texts of emails, messages and
+inbound content. `redacted: true` means the record exists: don't create it again and don't fill its
+missing fields; go on without them or ask the person. A `total` without the flag leaves private rows
+out, so say that when the number matters.
+
+A write that meets a private entry answers with its `id`, `created: false`, what you sent, and `kept`
+for the fields it left as they were. The entry stays private; that is a finished write, so don't repeat
+it. Share a private persona or niche only if the person wants that.
+
 ### Network Snowball candidate quarantine
 
 For a Network Snowball run, always call `attest_snowball_linkedin_identity` before writing a

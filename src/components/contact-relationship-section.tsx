@@ -60,7 +60,8 @@ export function ContactRelationshipSection({
     })();
   }, [contactId, isSelf]);
 
-  async function persist(next: { stage: string; warmth: number; notes: string }) {
+  // Only what changed: another field may have a newer value than this page shows.
+  async function persist(change: { stage: string } | { warmth: number } | { notes: string }) {
     setSaving(true);
     setSaved(false);
     setError(null);
@@ -68,11 +69,7 @@ export function ContactRelationshipSection({
       const res = await fetch(`/api/contacts/${contactId}/relationship`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          stage: next.stage || null,
-          warmth: next.warmth,
-          notes: next.notes || null,
-        }),
+        body: JSON.stringify("notes" in change ? { notes: change.notes || null } : change),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
@@ -80,7 +77,7 @@ export function ContactRelationshipSection({
       }
       const body = (await res.json()) as { relationship: ContactRelationshipDTO };
       setRelationship(body.relationship);
-      notesBaseline.current = next.notes;
+      if ("notes" in change) notesBaseline.current = change.notes;
       setSaved(true);
       router.refresh();
     } catch (saveError) {
@@ -145,7 +142,7 @@ export function ContactRelationshipSection({
                   disabled={saving}
                   onClick={() => {
                     setStage(value);
-                    void persist({ stage: value, warmth, notes });
+                    void persist({ stage: value });
                   }}
                   className={cn(
                     "rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
@@ -172,8 +169,8 @@ export function ContactRelationshipSection({
               value={warmth}
               disabled={saving}
               onChange={(event) => setWarmth(Number(event.target.value))}
-              onPointerUp={() => void persist({ stage, warmth, notes })}
-              onKeyUp={() => void persist({ stage, warmth, notes })}
+              onPointerUp={() => void persist({ warmth })}
+              onKeyUp={() => void persist({ warmth })}
               className="h-2 w-full cursor-pointer accent-primary"
             />
             <span className="text-right text-xs font-medium tabular-nums">{warmth}</span>
@@ -214,7 +211,7 @@ export function ContactRelationshipSection({
               onChange={(event) => setNotes(event.target.value)}
               onBlur={() => {
                 if (notes !== notesBaseline.current) {
-                  void persist({ stage, warmth, notes });
+                  void persist({ notes });
                 }
                 setEditingNotes(false);
               }}

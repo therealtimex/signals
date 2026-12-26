@@ -16,7 +16,7 @@ import {
   profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
-import { getOrgById } from "@/lib/db/queries/orgs";
+import { getOrgById, withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -66,7 +66,8 @@ import {
 import { listContactEvents } from "@/lib/db/queries/events";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { createTask } from "@/lib/db/queries/tasks";
-import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
+import { getActivePersona, upsertPersona, upsertPersonaKeepingPrivate } from "@/lib/db/queries/personas";
+import { listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { PersonaPrivateTextError } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { generatePersona } from "@/lib/workflows/generate-persona";
@@ -167,7 +168,9 @@ import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
+import { describePrivateEntry, PRIVATE_LAUNCH_ITEM, PRIVATE_NICHE_MEMBERS_NOTE } from "@/lib/agent-tools/private-data";
 import { AgentToolError, type AgentToolContext, type AgentToolErrorCode } from "@/lib/agent-tools/types";
+import { baseSensitivity } from "@/lib/writing/source-sensitivity";
 import {
   resolveIdentityProvenanceWrite,
   serializeIdentityProvenance,
@@ -452,6 +455,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
       maxEnrichmentScore: input.maxEnrichmentScore,
       tags: input.tags,
       nicheId: input.nicheId,
+      sharedOnly: !input.includeLocalOnly,
       fitTier: input.fitTier,
       minFitScore: input.minFitScore,
     });
@@ -459,6 +463,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
     return {
       total: result.total,
       ...(nameKey === undefined ? {} : { nameKey }),
+      ...(input.nicheId && !input.includeLocalOnly ? { note: PRIVATE_NICHE_MEMBERS_NOTE } : {}),
       contacts: result.data.map((c) => ({
         id: c.id,
         name: c.name,
@@ -478,7 +483,9 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
         identityCount: c.identities.length,
         identities: c.identities.map(serializeContactIdentityRef),
         resolvedAvatarUrl: c.resolvedAvatarUrl,
-        emailCandidates: listContactEmailCandidates(c.id),
+        emailCandidates: input.includeLocalOnly
+          ? listContactEmailCandidates(c.id)
+          : withoutPrivateOrgRows(listContactEmailCandidates(c.id)),
         ...serializeContactBirthFields(c),
         ...serializeContactFitFields(c),
       })),
@@ -574,7 +581,7 @@ export async function handleUpdateSnowballCandidates(
 }
 
 export async function handleGetContact(input: z.infer<typeof getContactSchema>) {
-  const contact = getContactById(input.contactId);
+  const contact = getContactById(input.contactId, { sharedOnly: !input.includeLocalOnly });
   if (!contact) {
     return { error: `Contact not found: ${input.contactId}` };
   }
@@ -619,7 +626,9 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     tags: contact.tags,
     aliases: contact.aliases,
     identities: contact.identities.map(serializeContactIdentity),
-    emailCandidates: listContactEmailCandidates(contact.id),
+    emailCandidates: input.includeLocalOnly
+      ? listContactEmailCandidates(contact.id)
+      : withoutPrivateOrgRows(listContactEmailCandidates(contact.id)),
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
     ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
@@ -809,7 +818,7 @@ function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, e
       contacts: (fitting.length > 0 ? fitting : withEmail).slice(0, EMAIL_ALREADY_KNOWN_LIMIT).map((contact) => ({
         id: contact.id,
         name: withoutAddressOrPhone(fullNameOf(contact)),
-        company: withoutAddressOrPhone(contact.company),
+        company: withoutAddressOrPhone(shownContact(contact).company),
       })),
     },
   };
@@ -866,6 +875,11 @@ function hasMixedUpName({ name, firstName, lastName }: z.infer<typeof createCont
   return words !== known && !isSameName(sent, contact, "letters") && !isSameName(contact, sent, "letters");
 }
 
+/** A contact as an answer shows it: without private channels and employments, as in get_contact without the flag. */
+function shownContact(contact: ContactDTO): ContactDTO {
+  return getContactById(contact.id, { sharedOnly: true }) ?? contact;
+}
+
 /** At most this many possible duplicates are returned; the agent can list the rest with query_contacts {name}. */
 const POSSIBLE_DUPLICATE_LIMIT = 25;
 
@@ -887,7 +901,7 @@ function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: Con
   }
   return [...byId.values()]
     .slice(0, POSSIBLE_DUPLICATE_LIMIT)
-    .map((cand) => ({ id: cand.id, name: cand.name, company: cand.company ?? null }));
+    .map((cand) => ({ id: cand.id, name: cand.name, company: shownContact(cand).company ?? null }));
 }
 
 function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
@@ -1071,7 +1085,7 @@ function createContactWithResolvedEvidence(
     }
 
     if (identityResult?.identityEvidenceReplay) {
-      const replayed = getContactById(existing.id) ?? existing;
+      const replayed = shownContact(existing);
       return {
         id: replayed.id,
         name: replayed.name,
@@ -1133,7 +1147,7 @@ function createContactWithResolvedEvidence(
     }
 
     recalcEnrichment(existing.id);
-    const updated = getContactById(existing.id) ?? existing;
+    const updated = shownContact(existing);
 
     return {
       id: updated.id,
@@ -1214,7 +1228,7 @@ function createContactWithResolvedEvidence(
   }
 
   recalcEnrichment(contact.id);
-  const result = getContactById(contact.id) ?? contact;
+  const result = shownContact(contact);
 
   return {
     id: result.id,
@@ -1242,13 +1256,14 @@ function createContactWithResolvedEvidence(
 }
 
 export async function handleUpdateContact(input: z.infer<typeof updateContactSchema>) {
-  const { contactId, runId, ...fields } = input;
+  const { contactId, runId, includeLocalOnly, ...fields } = input;
   const existing = getContactById(contactId);
   if (!existing) {
     return { error: `Contact not found: ${contactId}` };
   }
 
-  const updates: Record<string, unknown> = {};
+  // Whoever isn't shown the private rows can't have left them out of a list on purpose.
+  const updates: Record<string, unknown> = { keepPrivateRows: !includeLocalOnly };
   const warnings: string[] = [];
   for (const [key, value] of Object.entries(fields)) {
     if (value === undefined) continue;
@@ -1277,7 +1292,8 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   if (!result) {
     return { error: `Failed to update contact: ${contactId}` };
   }
-  const { contact: updated, notStored } = result;
+  const { notStored } = result;
+  const updated = includeLocalOnly ? result.contact : shownContact(result.contact);
   if (notStored.length > 0) {
     // The same words enrich_contact uses.
     warnings.push(
@@ -1750,9 +1766,24 @@ export async function handleArchiveContact(input: z.infer<typeof archiveContactS
 }
 
 export async function handleMergeOrgs(input: z.infer<typeof mergeOrgsSchema>) {
-  const { primaryOrgId, secondaryOrgIds, ...options } = input;
+  const { primaryOrgId, secondaryOrgIds, includeLocalOnly, ...options } = input;
   try {
-    return mergeOrgs({ primaryOrgId, secondaryOrgIds, options });
+    const result = mergeOrgs({ primaryOrgId, secondaryOrgIds, options });
+    const hidden = includeLocalOnly
+      ? new Set<string>()
+      : listPrivateIds("org", [result.primaryOrgId, ...result.merged.map((org) => org.orgId)]);
+    if (hidden.size === 0) return result;
+    return {
+      primaryOrgId: result.primaryOrgId,
+      merged: result.merged.map(({ orgId, status }) => ({
+        orgId,
+        status,
+        ...(hidden.has(orgId) ? { scope: "local_only" as const } : {}),
+      })),
+      dryRun: result.dryRun,
+      redacted: true as const,
+      message: "A private company is among these, so names, domains, reasons and counts are left out. includeLocalOnly: true returns them.",
+    };
   } catch (error) {
     if (error instanceof MergeOrgsError) {
       throw new AgentToolError(
@@ -1767,7 +1798,8 @@ export async function handleMergeOrgs(input: z.infer<typeof mergeOrgsSchema>) {
 export async function handleFindDuplicateOrgs(
   input: z.infer<typeof findDuplicateOrgsSchema>,
 ) {
-  const candidates = findDuplicateOrgs(input);
+  const { includeLocalOnly, ...options } = input;
+  const candidates = findDuplicateOrgs({ ...options, sharedOnly: !includeLocalOnly });
   return {
     candidates: candidates.map((candidate) => ({
       primaryOrgId: candidate.primaryOrgId,
@@ -1793,7 +1825,11 @@ export async function handleFindDuplicateContacts(
   input: z.infer<typeof findDuplicateContactsSchema>,
   context?: AgentToolContext,
 ) {
-  const { candidates, searched, found, leftOut } = await searchDuplicates(input, context?.signal);
+  const { includeLocalOnly, ...options } = input;
+  const { candidates, searched, found, leftOut } = await searchDuplicates(
+    { ...options, sharedOnly: !includeLocalOnly },
+    context?.signal,
+  );
   return {
     candidates: candidates.map((candidate) => ({
       primaryContactId: candidate.primaryContactId,
@@ -1833,7 +1869,7 @@ export async function handleMergeContacts(input: z.infer<typeof mergeContactsSch
 }
 
 export async function handleQueryAnalytics(_input: z.infer<typeof queryAnalyticsSchema>) {
-  const metrics = getDashboardMetrics();
+  const metrics = getDashboardMetrics({ sharedOnly: true });
   return {
     totalContacts: metrics.totalContacts,
     activeWorkflows: metrics.activeWorkflows,
@@ -2239,17 +2275,29 @@ export async function handleQueryContent(input: z.infer<typeof queryContentSchem
     pageSize: input.pageSize ?? DEFAULT_PAGE_SIZE,
   });
 
+  const privateLaunchItems = input.includeLocalOnly
+    ? new Set<string>()
+    : listPrivateLaunchItemIds(result.data.map((item) => item.id));
+
   return {
     total: result.total,
-    items: result.data.map((item) => ({
-      id: item.id,
-      title: item.title,
-      contentType: item.contentType,
-      status: item.status,
-      origin: item.origin,
-      body: item.body ? item.body.slice(0, 200) : null,
-      publishedAt: item.post?.publishedAt ?? null,
-    })),
+    items: result.data.map((item) => {
+      // The same rules as get_content, which also takes a stored approval.
+      const isPrivateText = baseSensitivity(item).level === "private";
+      const followsLaunch = privateLaunchItems.has(item.id);
+      const redacted = isPrivateText || followsLaunch;
+      return {
+        id: item.id,
+        title: redacted ? null : item.title,
+        contentType: item.contentType,
+        status: item.status,
+        origin: item.origin,
+        body: redacted || !item.body ? null : item.body.slice(0, 200),
+        publishedAt: item.post?.publishedAt ?? null,
+        ...(followsLaunch ? { platformTarget: item.platformTarget, ...PRIVATE_LAUNCH_ITEM } : {}),
+        ...(isPrivateText ? { redacted: true, redactionReason: "context_approval_required" } : {}),
+      };
+    }),
   };
 }
 
@@ -2391,7 +2439,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     if (input.launchId) linkLaunchToGoal(goal.id, input.launchId);
     if (input.removeContactIds) removeGoalContacts(goal.id, input.removeContactIds);
     if (input.contactIds) addGoalContacts(goal.id, input.contactIds);
-    const links = listGoalLinks([goal.id]).get(goal.id)!;
+    const links = listGoalLinks([goal.id], { named: [input.nicheId, input.launchId] }).get(goal.id)!;
 
     return {
       id: goal.id,
@@ -2524,21 +2572,12 @@ function withPrivateTextRefusal<T>(write: () => T): T {
 export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSchema>) {
   // The store refuses a shared persona that would keep text derived from a private seen post
   // (#593, #610 review): an agent's call is not the operator's explicit act.
-  const persona = withPrivateTextRefusal(() => upsertPersona({
-    contactId: input.contactId,
-    archetype: input.archetype,
-    tone: input.tone,
-    summary: input.summary,
-    description: input.description,
-    interests: input.interests,
-    conversionTriggers: input.conversionTriggers,
-    engagementFormats: input.engagementFormats,
-    confidence: input.confidence,
-    scope: input.scope,
-    model: input.model,
-    sourceWindow: input.sourceWindow,
-    workflowRunId: input.workflowRunId,
-  }));
+  const { includeLocalOnly, ...sent } = input;
+  const { persona, metPrivate, kept } = withPrivateTextRefusal(() =>
+    includeLocalOnly
+      ? { persona: upsertPersona(sent), metPrivate: false, kept: [] }
+      : upsertPersonaKeepingPrivate(sent));
+  if (metPrivate) return describePrivateEntry(persona.id, sent, kept);
 
   return {
     id: persona.id,

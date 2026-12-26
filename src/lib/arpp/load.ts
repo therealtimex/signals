@@ -8,6 +8,7 @@ import type {
   ArppProjectionOptions,
 } from "@/lib/arpp/types";
 import { db } from "@/lib/db/client";
+import type { ContactDtoOptions } from "@/lib/db/queries/contact-read-model";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { listOrgIdentitiesByOrg } from "@/lib/db/queries/org-identities";
 import { getOrgById } from "@/lib/db/queries/orgs";
@@ -15,9 +16,9 @@ import { orgDomains } from "@/lib/db/schema";
 
 export function loadAndProjectContactToArpp(
   contactId: string,
-  opts?: ArppProjectionOptions,
+  opts?: ArppProjectionOptions & ContactDtoOptions,
 ): ArppPersonDocument | undefined {
-  const contact = getContactById(contactId);
+  const contact = getContactById(contactId, { sharedOnly: opts?.sharedOnly });
   if (!contact) return undefined;
 
   const orgsById = new Map(

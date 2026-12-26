@@ -261,7 +261,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       const contact = seedContact();
       await seePost(contact.id, PRIVATE_URL);
       expect((await generate(contact.id)).result.persona.scope).toBe("local_only");
-      await invokeAgentTool("upsert_persona", { contactId: contact.id, archetype: "Hand-made", scope: "local_only" });
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, archetype: "Hand-made", scope: "local_only", includeLocalOnly: true });
 
       await expect(generatePersona(contact.id, {
         fetchImpl: mockRtxFetch([JSON.stringify(citedSynthesis)]) as unknown as typeof fetch, env, force: true,
@@ -278,7 +278,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       await seePost(contact.id, PRIVATE_URL);
       const persona = (await generate(contact.id)).result.persona;
 
-      const error = await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" })
+      const error = await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared", includeLocalOnly: true })
         .then(() => null, (thrown: unknown) => thrown);
 
       expect(error).toBeInstanceOf(AgentToolError);
@@ -297,12 +297,48 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
 
       expect(activeRows(contact.id)[0]?.scope).toBe("local_only");
       expect(JSON.parse(activeRows(contact.id)[0]?.sourceWindow ?? "{}")).not.toHaveProperty("evidenceScope");
+      await expect(generate(contact.id)).rejects.toBeInstanceOf(PersonaScopeError);
+    });
+
+    it("a write without the flag can't let generation replace a persona someone made private", async () => {
+      const contact = seedContact();
+      upsertPersona({ contactId: contact.id, scope: "local_only" });
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, tone: "Plain", sourceWindow: { generator: "agent", evidenceScope: "local_only" } });
+
+      expect(activeRows(contact.id)).toEqual([expect.objectContaining({ tone: "Plain", scope: "local_only", sourceWindow: '{"generator":"agent"}' })]);
+      await expect(generate(contact.id)).rejects.toBeInstanceOf(PersonaScopeError);
+    });
+
+    it("an agent's refresh without the flag leaves such a persona replaceable by generation", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      const { persona } = (await generate(contact.id)).result;
+
+      expect(await invokeAgentTool("upsert_persona", {
+        contactId: contact.id, archetype: "New", tone: "New", summary: "New", scope: "local_only",
+      })).toMatchObject({ id: persona.id, scope: "local_only", kept: ["archetype", "tone", "summary"] });
+
+      expect(activeRows(contact.id)).toEqual([persona]);
+      const regenerated = (await generate(contact.id)).result.persona;
+      expect(activeRows(contact.id).map((row) => row.id)).toEqual([regenerated.id]);
+    });
+
+    it("a shared re-scope without the flag leaves such a persona as it is", async () => {
+      const contact = seedContact();
+      await seePost(contact.id, PRIVATE_URL);
+      const { persona } = (await generate(contact.id)).result;
+
+      expect(await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" }))
+        .toMatchObject({ id: persona.id, scope: "local_only", kept: ["scope"] });
+
+      expect(activeRows(contact.id)).toEqual([persona]);
     });
 
     // core-verify r40 R1: a first upsert_persona dropped evidenceScope (a hand re-scope, or a
     // caller's sourceWindow), and a second one then made the derived text shared.
     describe("no upsert_persona sequence makes text derived from a private post shared while any of it is kept", () => {
-      const refusal = (input: object) => invokeAgentTool("upsert_persona", input).then(() => null, (thrown: unknown) => thrown);
+      const write = (input: object) => invokeAgentTool("upsert_persona", { ...input, includeLocalOnly: true });
+      const refusal = (input: object) => write(input).then(() => null, (thrown: unknown) => thrown);
 
       it.each([
         ["a hand re-scope local_only", { scope: "local_only" }],
@@ -313,7 +349,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         await seePost(contact.id, PRIVATE_URL);
         await generate(contact.id);
 
-        await invokeAgentTool("upsert_persona", { contactId: contact.id, ...first });
+        await write({ contactId: contact.id, ...first });
         const before = activeRows(contact.id)[0]!;
         expect(JSON.parse(before.sourceWindow ?? "{}")).toMatchObject({ derivedFromPrivateEvidence: true });
         const error = await refusal({ contactId: contact.id, scope: "shared" });
@@ -328,9 +364,9 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         const contact = seedContact();
         await seePost(contact.id, PRIVATE_URL);
         await generate(contact.id);
-        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "local_only" });
+        await write({ contactId: contact.id, scope: "local_only" });
 
-        await invokeAgentTool("upsert_persona", {
+        await write({
           contactId: contact.id,
           scope: "shared",
           archetype: "Operator",
@@ -378,7 +414,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         const contact = seedContact();
         await seePost(contact.id, PRIVATE_URL);
         await generate(contact.id);
-        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "local_only" });
+        await write({ contactId: contact.id, scope: "local_only" });
 
         const error = await refusal({ contactId: contact.id, scope: "shared" }) as AgentToolError;
 
@@ -427,11 +463,11 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
         expect(activeRows(contact.id)[0]?.id).not.toBe(generated.id);
       });
 
-      it("still lets a hand-written private persona be re-scoped shared, as before", async () => {
+      it("still lets a hand-written private persona be re-scoped shared with the flag", async () => {
         const contact = seedContact();
         await invokeAgentTool("upsert_persona", { contactId: contact.id, archetype: "Hand", tone: "Plain", summary: "Written by hand", scope: "local_only" });
 
-        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared" });
+        await invokeAgentTool("upsert_persona", { contactId: contact.id, scope: "shared", includeLocalOnly: true });
 
         expect(activeRows(contact.id)[0]).toMatchObject({ scope: "shared", summary: "Written by hand" });
       });
@@ -462,7 +498,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       const contact = seedContact();
       await seePost(contact.id, PRIVATE_URL);
       await generate(contact.id);
-      await invokeAgentTool("upsert_persona", { contactId: contact.id, tone: "Edited" });
+      await invokeAgentTool("upsert_persona", { contactId: contact.id, tone: "Edited", includeLocalOnly: true });
       expect(activeRows(contact.id)[0]).toMatchObject({ scope: "local_only", tone: "Edited" });
 
       const regenerated = (await generate(contact.id)).result.persona;
@@ -648,14 +684,14 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
       expect(await invokeAgentTool("get_persona", { contactId: contact.id, includeLocalOnly: true })).toMatchObject({ scope: "local_only" });
     });
 
-    it("dispatch_goal_tactic gives it only to the agent prompt, and keeps the citation out of the connection note", async () => {
+    it("dispatch_goal_tactic gives it only to the prompt of an agent that asked for private data, and keeps the citation out of the connection note", async () => {
       const fixture = await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" });
       state.personality = fixture.personality;
       const contact = createDispatchContact("Lee Probe");
       await seePost(contact.id, PRIVATE_URL);
       await generate(contact.id);
 
-      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect" }) as {
+      const result = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "connect", includeLocalOnly: true }) as {
         tactic: { suggestedDraft: string; agentPrompt: string };
       };
 

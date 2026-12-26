@@ -20,6 +20,7 @@ import { normalizeOrgDomain } from "@/lib/orgs/domain";
 import { OrgDomainConflictError, OrgValidationError } from "@/lib/orgs/errors";
 import { getOrgEnrichmentState } from "@/lib/orgs/enrichment";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { serializeOrgDTO, type OrgDTO } from "@/lib/serializers/org";
 
 export type OrgRelationshipQueryOptions = {
@@ -562,6 +563,12 @@ export function listOrgLinkedContacts(
     ...contact,
     worksAtTitle: titleByContactId.get(contact.id) ?? contact.title ?? null,
   }));
+}
+
+/** Leaves out the rows of private companies: their addresses hold the company's domain. */
+export function withoutPrivateOrgRows<T extends { orgId: string }>(rows: T[]): T[] {
+  const hidden = listPrivateIds("org", rows.map((row) => row.orgId));
+  return hidden.size === 0 ? rows : rows.filter((row) => !hidden.has(row.orgId));
 }
 
 export function createOrg(input: CreateOrgInput): Org {

@@ -12,6 +12,7 @@ import {
 } from "@/lib/db/queries/contact-employments";
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
 import type { CreationProvenance } from "@/lib/db/creation-provenance-input";
@@ -156,6 +157,7 @@ export function applyEmploymentInputs(
   employments: EmploymentInput[],
   source: string,
   provenance?: CreationProvenance,
+  keepPrivate = false,
 ): void {
   for (const employment of employments) {
     if (!employment.orgId?.trim() && !employment.orgName?.trim()) continue;
@@ -166,6 +168,10 @@ export function applyEmploymentInputs(
     }
 
     const orgId = resolveOrgId(employment, source, provenance);
+    const same = keepPrivate
+      ? findEmploymentByNaturalKey(contactId, orgId, employment.title ?? null, employment.startedAt ?? null)
+      : undefined;
+    if (same?.scope === "local_only") continue;
     ensureContactEmployment({
       contactId,
       orgId,
@@ -179,12 +185,16 @@ export function applyEmploymentInputs(
   }
 }
 
-/** Replace the contact's employment set with the provided inputs (full sync). */
+/**
+ * Replace the contact's employment set with the provided inputs (full sync). With `keepPrivate`, the
+ * private jobs that the inputs don't name by id stay: private rows, and jobs at a private company.
+ */
 export function syncEmploymentInputs(
   contactId: string,
   employments: EmploymentInput[],
   source: string,
   provenance?: CreationProvenance,
+  keepPrivate = false,
 ): void {
   validateEmploymentSync(contactId, employments);
 
@@ -193,15 +203,18 @@ export function syncEmploymentInputs(
     active.map((employment) => employment.id).filter((id): id is string => Boolean(id)),
   );
   const existing = listContactEmployments(contactId);
+  const privateOrgIds = keepPrivate ? listPrivateIds("org", existing.map((row) => row.orgId)) : new Set<string>();
+  const isKept = (row: ContactEmployment) =>
+    keepPrivate && (row.scope === "local_only" || privateOrgIds.has(row.orgId));
 
   db.transaction(() => {
     for (const row of existing) {
-      if (!incomingIds.has(row.id)) {
+      if (!incomingIds.has(row.id) && !isKept(row)) {
         deleteContactEmployment(row.id);
       }
     }
 
-    applyEmploymentInputs(contactId, active, source, provenance);
+    applyEmploymentInputs(contactId, active, source, provenance, keepPrivate);
   });
 }
 

@@ -74,7 +74,12 @@ requested supported surface. Use `.claude/skills/signals-writing/reference.md` f
 1. **Bootstrap** — read `launchId`, goal, surfaces, sources, instructions, voice selection,
    precedence, mode, and adaptation source from the brief.
 2. **Context** — call `get_writing_context` with sources included. Treat redactions and
-   capabilities as final; create a launch first only when the brief has none.
+   capabilities as final; create a launch first only when the brief has none. When `launch` itself
+   has `redacted: true`, the run works on a private launch: read it again with
+   `includeLocalOnly: true`, pass that on each later `get_writing_context` and `get_content` call
+   for this launch, and keep what it shows inside this launch. For a niche of a shared launch with
+   `redacted: true`, go on without its name or ask the person; pass `includeLocalOnly` only if they
+   want it used.
 3. **Personality** — read the four workspace files, apply the gate above, and record only the
    current `bindingId` for bound-lane submissions.
 4. **Voice** — with an active binding, `VOICE.md` is live voice and the approved profile is

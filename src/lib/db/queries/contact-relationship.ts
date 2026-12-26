@@ -37,16 +37,18 @@ export type ContactRelationshipDTO = {
 function parseProperties(raw: string | null): RelationshipProperties {
   if (!raw) return {};
   try {
-    return JSON.parse(raw) as RelationshipProperties;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as RelationshipProperties) : {};
   } catch {
     return {};
   }
 }
 
-function findRelationshipEdge(
-  ownerId: string,
-  contactId: string,
-): GraphEdge | undefined {
+/**
+ * The edges between the owner and this contact, the one from owner to contact first. Signals writes
+ * that one; a tool can have written the other direction too, and both describe one relationship.
+ */
+function findRelationshipEdges(ownerId: string, contactId: string): GraphEdge[] {
   return db
     .select()
     .from(graphEdges)
@@ -61,31 +63,38 @@ function findRelationshipEdge(
         ),
       ),
     )
-    .get();
+    .all()
+    .sort((a, b) => Number(b.srcId === ownerId) - Number(a.srcId === ownerId));
+}
+
+/** Each field comes from the first edge that has it. */
+function toRelationshipDto(ownerContactId: string, contactId: string, edges: GraphEdge[]): ContactRelationshipDTO {
+  const props = edges.map((edge) => parseProperties(edge.properties));
+  const first = <K extends keyof RelationshipProperties>(key: K) =>
+    props.find((entry) => entry[key] != null)?.[key] ?? null;
+  return {
+    edgeId: edges[0].id,
+    ownerContactId,
+    contactId,
+    stage: first("stage"),
+    warmth: edges.find((edge) => edge.weight != null)?.weight ?? null,
+    notes: edges.find((edge) => edge.propertiesPrivate != null)?.propertiesPrivate ?? null,
+    relationshipType: first("relationshipType"),
+    lastMeaningfulInteraction: first("lastMeaningfulInteraction"),
+    desiredDirection: first("desiredDirection"),
+    context: first("context"),
+  };
 }
 
 export function getContactRelationship(contactId: string): ContactRelationshipDTO | null {
   const ownerId = getOwnerContactId();
   if (!ownerId || ownerId === contactId) return null;
 
-  const edge = findRelationshipEdge(ownerId, contactId);
-  if (!edge) return null;
-
-  const props = parseProperties(edge.properties);
-  return {
-    edgeId: edge.id,
-    ownerContactId: ownerId,
-    contactId,
-    stage: props.stage ?? null,
-    warmth: edge.weight ?? null,
-    notes: edge.propertiesPrivate ?? null,
-    relationshipType: props.relationshipType ?? null,
-    lastMeaningfulInteraction: props.lastMeaningfulInteraction ?? null,
-    desiredDirection: props.desiredDirection ?? null,
-    context: props.context ?? null,
-  };
+  const edges = findRelationshipEdges(ownerId, contactId);
+  return edges.length > 0 ? toRelationshipDto(ownerId, contactId, edges) : null;
 }
 
+/** A field that is left out keeps its value. `null`, or blank text, removes it. */
 export type UpsertContactRelationshipInput = {
   contactId: string;
   stage?: RelationshipStage | null;
@@ -95,6 +104,10 @@ export type UpsertContactRelationshipInput = {
   desiredDirection?: string | null;
   context?: string | null;
 };
+
+function blankToNull(value: string | null | undefined): string | null | undefined {
+  return typeof value === "string" && value.trim() === "" ? null : value;
+}
 
 export function upsertContactRelationship(
   input: UpsertContactRelationshipInput,
@@ -107,51 +120,61 @@ export function upsertContactRelationship(
     throw new Error("Cannot create a relationship edge with yourself");
   }
 
-  const existing = findRelationshipEdge(ownerId, input.contactId);
-  const existingProps = parseProperties(existing?.properties ?? null);
+  const notes = blankToNull(input.notes);
+  const given = Object.entries({
+    relationshipType: input.relationshipType,
+    stage: input.stage,
+    desiredDirection: blankToNull(input.desiredDirection),
+    context: blankToNull(input.context),
+  }).filter(([, value]) => value !== undefined);
 
-  const properties: RelationshipProperties = {
-    ...existingProps,
-    relationshipType:
-      input.relationshipType === undefined
-        ? existingProps.relationshipType
-        : (input.relationshipType ?? undefined),
-    stage: input.stage === undefined ? existingProps.stage : (input.stage ?? undefined),
-    desiredDirection:
-      input.desiredDirection === undefined
-        ? existingProps.desiredDirection
-        : (input.desiredDirection ?? undefined),
-    context: input.context === undefined ? existingProps.context : (input.context ?? undefined),
-    lastMeaningfulInteraction: existingProps.lastMeaningfulInteraction ?? null,
-  };
+  return db.transaction(
+    () => {
+      const edges = findRelationshipEdges(ownerId, input.contactId);
+      const canonical = edges.find((edge) => edge.srcId === ownerId);
 
-  const edge = upsertGraphEdge({
-    srcType: "contact",
-    srcId: ownerId,
-    dstType: "contact",
-    dstId: input.contactId,
-    edgeType: "relationship",
-    weight: input.warmth === undefined ? (existing?.weight ?? null) : input.warmth,
-    properties: JSON.stringify(properties),
-    propertiesPrivate:
-      input.notes === undefined ? (existing?.propertiesPrivate ?? null) : input.notes,
-    scope: "local_only",
-    source: "api:relationship",
-  });
+      const properties: Record<string, unknown> = { ...parseProperties(canonical?.properties ?? null) };
+      properties.lastMeaningfulInteraction ??= null;
+      for (const [key, value] of given) {
+        if (value === null) delete properties[key];
+        else properties[key] = value;
+      }
 
-  const props = parseProperties(edge.properties);
-  return {
-    edgeId: edge.id,
-    ownerContactId: ownerId,
-    contactId: input.contactId,
-    stage: props.stage ?? null,
-    warmth: edge.weight ?? null,
-    notes: edge.propertiesPrivate ?? null,
-    relationshipType: props.relationshipType ?? null,
-    lastMeaningfulInteraction: props.lastMeaningfulInteraction ?? null,
-    desiredDirection: props.desiredDirection ?? null,
-    context: props.context ?? null,
-  };
+      upsertGraphEdge({
+        srcType: "contact",
+        srcId: ownerId,
+        dstType: "contact",
+        dstId: input.contactId,
+        edgeType: "relationship",
+        weight: input.warmth,
+        properties: JSON.stringify(properties),
+        propertiesPrivate: notes,
+        scope: "local_only",
+        source: "api:relationship",
+      });
+
+      // The value just saved is the only one: an older one on the other edge would show again as soon
+      // as this one is removed.
+      for (const edge of edges) {
+        if (edge.id === canonical?.id) continue;
+        const rest: Record<string, unknown> = { ...parseProperties(edge.properties) };
+        for (const [key] of given) delete rest[key];
+        db.update(graphEdges)
+          .set({
+            ...(given.length > 0 ? { properties: JSON.stringify(rest) } : {}),
+            ...(input.warmth !== undefined ? { weight: null } : {}),
+            ...(notes !== undefined ? { propertiesPrivate: null } : {}),
+            scope: "local_only",
+            updatedAt: Math.floor(Date.now() / 1000),
+          })
+          .where(eq(graphEdges.id, edge.id))
+          .run();
+      }
+
+      return toRelationshipDto(ownerId, input.contactId, findRelationshipEdges(ownerId, input.contactId));
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /** Bump `last_meaningful_interaction` on the owner↔contact relationship edge. */

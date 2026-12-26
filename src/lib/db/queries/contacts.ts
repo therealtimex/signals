@@ -8,6 +8,7 @@ import {
   contactIdentities,
   contentItems,
   graphEdges,
+  niches,
   orgs,
   runbookJobs,
   tasks,
@@ -28,7 +29,11 @@ import {
   validateEmploymentSync,
   type EmploymentInput,
 } from "@/lib/db/queries/contact-employment-writes";
-import { attachContactDtos, getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import {
+  attachContactDtos,
+  getContactDtoById,
+  type ContactDtoOptions,
+} from "@/lib/db/queries/contact-read-model";
 import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/dedupe/normalize";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 export { isContactArchived } from "@/lib/db/contact-archive";
@@ -56,6 +61,8 @@ export type ContactWriteExtras = {
   verifiedEmail?: boolean | number | null;
   channels?: ChannelInput[];
   employments?: EmploymentInput[];
+  /** For a caller who isn't shown private rows: `channels` and `employments` replace the shared ones only. */
+  keepPrivateRows?: boolean;
   orgId?: string | null;
   company?: string | null;
   title?: string | null;
@@ -73,7 +80,7 @@ export type ContactWriteExtras = {
 
 export type EmploymentWriteExtras = Pick<
   ContactWriteExtras,
-  "employments" | "orgId" | "company" | "title"
+  "employments" | "keepPrivateRows" | "orgId" | "company" | "title"
 >;
 
 /** Contact create/update payload with optional channel shim fields. */
@@ -96,6 +103,7 @@ function stripContactWriteExtras<T extends ContactWriteExtras>(
     verifiedEmail: _v,
     channels: _c,
     employments: _emp,
+    keepPrivateRows: _keep,
     orgId: _orgId,
     company: _company,
     title: _title,
@@ -128,8 +136,8 @@ function stripBirthFields<T extends object>(data: T): T {
   return copy as T;
 }
 
-function attachChannels(rows: Contact[]): ContactDTO[] {
-  return attachContactDtos(rows);
+function attachChannels(rows: Contact[], opts?: ContactDtoOptions): ContactDTO[] {
+  return attachContactDtos(rows, opts);
 }
 
 function applyChannelWrites(
@@ -140,7 +148,7 @@ function applyChannelWrites(
   if (!extras) return;
 
   if (extras.channels !== undefined) {
-    syncChannelInputs(contactId, extras.channels, source);
+    syncChannelInputs(contactId, extras.channels, source, extras.keepPrivateRows);
   }
 
   const legacy: {
@@ -165,7 +173,7 @@ function applyEmploymentWrites(
   if (!extras) return;
 
   if (extras.employments !== undefined) {
-    syncEmploymentInputs(contactId, extras.employments, source, provenance);
+    syncEmploymentInputs(contactId, extras.employments, source, provenance, extras.keepPrivateRows);
   }
 
   const legacy: {
@@ -299,8 +307,13 @@ export function listContacts(opts?: {
   hasRelationshipGoal?: boolean;
   /** Contact must carry every listed tag (exact match on the JSON `tags` array). */
   tags?: string[];
-  /** Contact must belong to this niche through a `belongs_to_niche` edge (any scope). */
+  /** Contact must belong to this niche through a `belongs_to_niche` edge (any scope, unless `sharedOnly`). */
   nicheId?: string;
+  /**
+   * For agents: a private niche matches nobody, a private membership doesn't count, `search` and
+   * `email` don't match private channels and employments, and each contact comes without them.
+   */
+  sharedOnly?: boolean;
   fitTier?: NonNullable<Contact["fitTier"]>;
   /** Inclusive; unscored contacts (null fitScore) never match. */
   minFitScore?: number;
@@ -332,6 +345,9 @@ export function listContacts(opts?: {
 
   if (opts?.search) {
     const pattern = `%${opts.search}%`;
+    const sharedJob = opts.sharedOnly
+      ? and(eq(contactEmployments.scope, "shared"), eq(orgs.scope, "shared"))
+      : undefined;
     conditions.push(
       or(
         like(contacts.name, pattern),
@@ -346,6 +362,7 @@ export function listContacts(opts?: {
                 eq(contactChannels.contactId, contacts.id),
                 eq(contactChannels.channelType, "email"),
                 like(contactChannels.value, pattern),
+                opts.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
               ),
             ),
         ),
@@ -369,10 +386,12 @@ export function listContacts(opts?: {
           db
             .select({ id: contactEmployments.id })
             .from(contactEmployments)
+            .innerJoin(orgs, eq(contactEmployments.orgId, orgs.id))
             .where(
               and(
                 eq(contactEmployments.contactId, contacts.id),
                 like(contactEmployments.title, pattern),
+                sharedJob,
               ),
             ),
         ),
@@ -387,6 +406,7 @@ export function listContacts(opts?: {
                 eq(contactEmployments.contactId, contacts.id),
                 eq(contactEmployments.isCurrent, true),
                 like(orgs.name, pattern),
+                sharedJob,
               ),
             ),
         ),
@@ -408,6 +428,7 @@ export function listContacts(opts?: {
               eq(contactChannels.contactId, contacts.id),
               eq(contactChannels.channelType, "email"),
               eq(contactChannels.valueNormalized, valueNormalized),
+              opts.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
             ),
           ),
       ),
@@ -501,10 +522,21 @@ export function listContacts(opts?: {
               eq(graphEdges.srcId, contacts.id),
               eq(graphEdges.dstType, "niche"),
               eq(graphEdges.dstId, opts.nicheId),
+              opts.sharedOnly ? eq(graphEdges.scope, "shared") : undefined,
             ),
           ),
       ),
     );
+    if (opts.sharedOnly) {
+      conditions.push(
+        exists(
+          db
+            .select({ id: niches.id })
+            .from(niches)
+            .where(and(eq(niches.id, opts.nicheId), eq(niches.scope, "shared"))),
+        ),
+      );
+    }
   }
   if (opts?.fitTier) {
     conditions.push(eq(contacts.fitTier, opts.fitTier));
@@ -553,17 +585,17 @@ export function listContacts(opts?: {
     .offset((page - 1) * pageSize)
     .all();
 
-  return { data: attachChannels(rows), total };
+  return { data: attachChannels(rows, { sharedOnly: opts?.sharedOnly }), total };
 }
 
-export function getContactById(id: string): ContactDTO | undefined {
-  return getContactDtoById(id);
+export function getContactById(id: string, opts?: ContactDtoOptions): ContactDTO | undefined {
+  return getContactDtoById(id, opts);
 }
 
-export function getContactsByIds(ids: string[]): ContactDTO[] {
+export function getContactsByIds(ids: string[], opts?: ContactDtoOptions): ContactDTO[] {
   if (ids.length === 0) return [];
   const rows = db.select().from(contacts).where(inArray(contacts.id, ids)).all();
-  return attachChannels(rows);
+  return attachChannels(rows, opts);
 }
 
 export function createContact(
@@ -734,6 +766,7 @@ export function deleteContact(id: string): boolean {
         ),
       )
       .run();
+    deleteEdgesTouchingContact(id);
     tx.delete(contacts).where(eq(contacts.id, id)).run();
   });
 

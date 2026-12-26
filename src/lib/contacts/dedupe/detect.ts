@@ -53,6 +53,8 @@ export interface FindDuplicatesOptions {
   contactIds?: string[];
   /** Compares only so many contacts, the oldest at this moment. */
   oldest?: number;
+  /** For agents: private addresses, jobs and interactions are no evidence. */
+  sharedOnly?: boolean;
 }
 
 /** Tier 2: same person, same employer, spelled differently, or exact name collision with sparse records. */

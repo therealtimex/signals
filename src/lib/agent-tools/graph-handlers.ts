@@ -2,12 +2,14 @@ import { withGoalWriteRun } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 import {
   addOrgDomainAlias,
   createOrg,
+  findOrgByName,
   getOrgByDomain,
   getOrgById,
   getOrgDTO,
   listOrgs,
   recalcOrgEnrichment,
   updateOrg,
+  withoutPrivateOrgRows,
 } from "@/lib/db/queries/orgs";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { getOrgRelationshipSummary } from "@/lib/db/queries/org-relationships";
@@ -35,7 +37,8 @@ import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schem
 import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
-import { listNiches, upsertNiche } from "@/lib/db/queries/niches";
+import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
+import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { upsertVariantUseCase } from "@/lib/writing/variant-use-cases";
@@ -110,6 +113,13 @@ import type {
 } from "@/lib/agent-tools/graph-schemas";
 import { calibrateSimulationRun, serializeCalibration } from "@/lib/db/queries/calibrations";
 import { serializeSimulationRun } from "@/lib/serializers/gtm";
+import {
+  describePrivateEntry,
+  readEdgeProperties,
+  readPrivateEdgeProperties,
+  redactPrivateOrg,
+  PRIVATE_LAUNCH_ITEM,
+} from "@/lib/agent-tools/private-data";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
 import { OrgDomainConflictError, OrgValidationError } from "@/lib/orgs/errors";
@@ -164,14 +174,19 @@ function requireOrg(orgId: string) {
 export async function handleGetOrgRelationships(
   input: z.infer<typeof getOrgRelationshipsSchema>,
 ) {
-  requireOrg(input.orgId);
+  const org = requireOrg(input.orgId);
+  if (org.scope === "local_only" && !input.includeLocalOnly) return redactPrivateOrg(org.id);
   return getOrgRelationshipSummary(input.orgId, {
     includeLocalOnly: input.includeLocalOnly ?? false,
+    sharedCountsOnly: true,
   });
 }
 
 export async function handleListOrgContacts(input: z.infer<typeof listOrgContactsSchema>) {
-  requireOrg(input.orgId);
+  const org = requireOrg(input.orgId);
+  if (org.scope === "local_only" && !input.includeLocalOnly) {
+    return { total: 0, people: [], ...redactPrivateOrg(org.id) };
+  }
   const result = listOrgPeople(input.orgId, {
     q: input.q,
     employment: input.employment,
@@ -181,6 +196,7 @@ export async function handleListOrgContacts(input: z.infer<typeof listOrgContact
     page: input.page,
     pageSize: input.pageSize,
     includeLocalOnly: input.includeLocalOnly ?? false,
+    sharedEmailsOnly: true,
   });
   return { total: result.total, people: result.data };
 }
@@ -249,28 +265,33 @@ export async function handleUnlinkContactFromOrg(
 export async function handleGetOrgEmailIntelligence(
   input: z.infer<typeof getOrgEmailIntelligenceSchema>,
 ) {
-  requireOrg(input.orgId);
-  return getOrgEmailIntelligence(input.orgId);
+  const org = requireOrg(input.orgId);
+  if (org.scope === "local_only" && !input.includeLocalOnly) return redactPrivateOrg(org.id);
+  return getOrgEmailIntelligence(input.orgId, { sharedOnly: !input.includeLocalOnly });
 }
 
 export async function handleInferOrgEmailPattern(
   input: z.infer<typeof inferOrgEmailPatternSchema>,
 ) {
-  requireOrg(input.orgId);
+  const org = requireOrg(input.orgId);
   const result = inferOrgEmailPatterns(input.orgId);
   if (input.checkMail && result.canInfer) await checkOrgMailDomains(input.orgId);
-  return result.canInfer ? getOrgEmailIntelligence(input.orgId) : result;
+  if (org.scope === "local_only") return redactPrivateOrg(org.id);
+  return result.canInfer ? getOrgEmailIntelligence(input.orgId, { sharedOnly: true }) : result;
 }
 
 export async function handleSetOrgEmailPattern(input: z.infer<typeof setOrgEmailPatternSchema>) {
-  requireOrg(input.orgId);
+  const org = requireOrg(input.orgId);
   try {
-    return setOrgEmailPattern(input.orgId, {
+    setOrgEmailPattern(input.orgId, {
       pattern: input.pattern,
       clear: input.clear,
       evidenceUrl: input.evidenceUrl,
       source: input.evidenceUrl ? "agent:evidence" : "agent:override",
     });
+    return org.scope === "local_only"
+      ? redactPrivateOrg(org.id)
+      : getOrgEmailIntelligence(input.orgId, { sharedOnly: true });
   } catch (error) {
     throw new AgentToolError(
       "VALIDATION_ERROR",
@@ -287,13 +308,14 @@ export async function handleGenerateOrgEmailCandidates(
 }
 
 export async function handleListEmailCandidates(input: z.infer<typeof listEmailCandidatesSchema>) {
-  const data = input.contactId
+  const rows = input.contactId
     ? listContactEmailCandidates(input.contactId, { includePredicted: input.includePredicted })
       .filter((candidate) => (
         (!input.orgId || candidate.orgId === input.orgId)
         && (!input.status || candidate.status === input.status)
       ))
     : listOrgEmailCandidates(input.orgId!, { status: input.status, includePredicted: input.includePredicted });
+  const data = input.includeLocalOnly ? rows : withoutPrivateOrgRows(rows);
   return { data, total: data.length };
 }
 
@@ -309,6 +331,10 @@ export async function handleUpdateEmailCandidate(
       actor: "agent",
     });
     if (!candidate) throw new AgentToolError("NOT_FOUND", "Email candidate not found");
+    // An address at a private company is private with it.
+    if (candidate.orgId && getOrgById(candidate.orgId)?.scope === "local_only") {
+      return { id: candidate.id, status: candidate.status, redacted: true as const };
+    }
     return candidate;
   } catch (error) {
     if (error instanceof AgentToolError || error instanceof ExternalEffectDeniedError) throw error;
@@ -333,7 +359,14 @@ export async function handleAddOrgDomainAlias(input: z.infer<typeof addOrgDomain
 
 export async function handleLogOrgActivity(input: z.infer<typeof logOrgActivitySchema>) {
   requireOrg(input.orgId);
-  return logOrgActivity({ ...input, source: "agent:signal_scan" });
+  const { includeLocalOnly, ...entry } = input;
+  const { activity, created } = logOrgActivity({ ...entry, source: "agent:signal_scan" });
+  if (created || includeLocalOnly || activity.scope !== "local_only") return { activity, created };
+  return {
+    activity: { id: activity.id, orgId: input.orgId, scope: activity.scope, redacted: true as const },
+    created,
+    message: "This entry is in Signals already and is private. Nothing was written. includeLocalOnly: true returns it.",
+  };
 }
 
 export async function handleListOrgActivity(input: z.infer<typeof listOrgActivitySchema>) {
@@ -368,7 +401,7 @@ export async function handleGetOrg(input: z.infer<typeof getOrgSchema>) {
     const id = input.orgId ?? (input.domain ? getOrgByDomain(input.domain)?.id : undefined);
     const org = id ? getOrgDTO(id) : undefined;
     if (!org) throw new AgentToolError("NOT_FOUND", "Company not found");
-    return org;
+    return org.scope === "local_only" && !input.includeLocalOnly ? redactPrivateOrg(org.id) : org;
   } catch (error) {
     if (error instanceof OrgValidationError) {
       throw new AgentToolError("VALIDATION_ERROR", error.message, error.details);
@@ -383,19 +416,12 @@ export async function handleCreateOrg(input: z.infer<typeof createOrgSchema>) {
       workflowRunId: input.workflowRunId,
       templateId: input.templateId,
     });
+    const {
+      workflowRunId: _runId, templateId: _templateId, observedRole: _role, includeLocalOnly, ...sent
+    } = input;
+    const known = findOrgByName(input.name);
     const org = createOrg({
-      name: input.name,
-      orgType: input.orgType,
-      domain: input.domain,
-      website: input.website,
-      description: input.description,
-      location: input.location,
-      avatarUrl: input.avatarUrl,
-      industry: input.industry,
-      companySize: input.companySize,
-      tags: input.tags,
-      ownerContactId: input.ownerContactId,
-      accountStage: input.accountStage,
+      ...sent,
       source: "agent",
       provenance: {
         tag: "agent:create_org",
@@ -408,6 +434,14 @@ export async function handleCreateOrg(input: z.infer<typeof createOrgSchema>) {
       org.id,
       input.observedRole,
     );
+    if (org.scope === "local_only" && !includeLocalOnly) {
+      const { tags, ...fields } = sent;
+      const { kept } = fillPrivateEntry(known?.id === org.id ? known : org, {
+        ...fields,
+        tags: tags && JSON.stringify(tags),
+      });
+      return describePrivateEntry(org.id, sent, kept);
+    }
     return getOrgDTO(org.id)!;
   } catch (error) {
     if (error instanceof OrgValidationError) {
@@ -437,7 +471,10 @@ export async function handleUpdateOrg(input: z.infer<typeof updateOrgSchema>) {
       fieldSources,
     });
     if (!updated) throw new AgentToolError("NOT_FOUND", "Company not found");
-    return { org: getOrgDTO(orgId)!, fieldsUpdated };
+    return {
+      org: updated.scope === "local_only" ? redactPrivateOrg(orgId) : getOrgDTO(orgId)!,
+      fieldsUpdated,
+    };
   } catch (error) {
     if (error instanceof OrgValidationError) {
       throw new AgentToolError("VALIDATION_ERROR", error.message, error.details);
@@ -452,13 +489,42 @@ export async function handleUpdateOrg(input: z.infer<typeof updateOrgSchema>) {
   }
 }
 
+/** Edges that are private with the niche, company or launch at one of their ends. */
+const EDGES_PRIVATE_WITH_AN_END = new Set([
+  "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored",
+]);
+
+/** Leaves such edges out, whatever scope the edge itself has. */
+function withoutPrivateEnds<
+  T extends { edgeType: string; srcType: string; srcId: string; dstType: string; dstId: string },
+>(edges: T[]): T[] {
+  const ids = { niche: [] as string[], org: [] as string[], launch: [] as string[] };
+  const hasList = (type: string): type is keyof typeof ids => type in ids;
+  for (const edge of edges) {
+    if (!EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType)) continue;
+    if (hasList(edge.srcType)) ids[edge.srcType].push(edge.srcId);
+    if (hasList(edge.dstType)) ids[edge.dstType].push(edge.dstId);
+  }
+  const hidden = {
+    niche: listPrivateIds("niche", ids.niche),
+    org: listPrivateIds("org", ids.org),
+    launch: listPrivateIds("launch", ids.launch),
+  };
+  const isPrivate = (type: string, id: string) => hasList(type) && hidden[type].has(id);
+  return edges.filter(
+    (edge) => !EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType)
+      || !(isPrivate(edge.srcType, edge.srcId) || isPrivate(edge.dstType, edge.dstId)),
+  );
+}
+
 export async function handleQueryGraph(input: z.infer<typeof queryGraphSchema>) {
   const includeLocalOnly = input.includeLocalOnly ?? false;
-  const edges = getNeighbors(input.nodeType, input.nodeId, {
+  const neighbors = getNeighbors(input.nodeType, input.nodeId, {
     edgeTypes: input.edgeTypes,
     direction: input.direction,
     includeLocalOnly,
   });
+  const edges = includeLocalOnly ? neighbors : withoutPrivateEnds(neighbors);
 
   return {
     nodeType: input.nodeType,
@@ -472,9 +538,9 @@ export async function handleQueryGraph(input: z.infer<typeof queryGraphSchema>) 
       dstType: edge.dstType,
       dstId: edge.dstId,
       weight: edge.weight,
-      properties: JSON.parse(edge.properties ?? "{}"),
+      properties: readEdgeProperties(edge.properties),
       ...(includeLocalOnly && edge.propertiesPrivate
-        ? { propertiesPrivate: JSON.parse(edge.propertiesPrivate) }
+        ? { propertiesPrivate: readPrivateEdgeProperties(edge.propertiesPrivate) }
         : {}),
       scope: edge.scope,
     })),
@@ -516,6 +582,7 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
   }
 
   const contactRelationship = input.srcType === "contact" && input.dstType === "contact";
+  const left: string[] | undefined = input.includeLocalOnly ? undefined : [];
   const edgeInput = {
     srcType: input.srcType,
     srcId: input.srcId,
@@ -528,12 +595,16 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
       ? JSON.stringify(input.propertiesPrivate)
       : undefined,
     scope: input.scope,
+    keepPrivate: left,
     source: contactRelationship && ["connected_to", "follows"].includes(input.edgeType)
       ? "agent:upsert_edge" : input.source ?? "agent",
   };
   const edge = contactRelationship && input.edgeType === "connected_to"
-    ? upsertContactConnection(input.srcId, input.dstId, edgeInput)
+    ? upsertContactConnection(input.srcId, input.dstId, { ...edgeInput, preservePrivate: left !== undefined })
     : upsertGraphEdge(edgeInput);
+  // The source is this tool's own unless the call names one.
+  const kept = (left ?? []).filter((field) => field !== "source" || input.source !== undefined);
+  if (input.scope === "shared" && edge.scope === "local_only") kept.push("scope");
 
   return {
     id: edge.id,
@@ -543,7 +614,10 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     dstType: edge.dstType,
     dstId: edge.dstId,
     scope: edge.scope,
-    message: "Graph edge upserted.",
+    ...(kept.length > 0 ? { kept } : {}),
+    message: kept.length > 0
+      ? `Graph edge upserted. This edge is private and stays private (scope: local_only). Left as it was: ${kept.join(", ")}.${left ? " includeLocalOnly: true lets a write replace its values." : ""}`
+      : "Graph edge upserted.",
   };
 }
 
@@ -601,14 +675,21 @@ function serializeEvent(event: EventSummary) {
 export async function handleUpsertEvent(input: z.infer<typeof upsertEventSchema>) {
   let result;
   try {
-    result = upsertEvent({ ...input });
+    const { includeLocalOnly, ...event } = input;
+    result = upsertEvent(event, { keepPrivate: !includeLocalOnly });
   } catch (error) {
     eventError(error);
+  }
+  if (!result.created && result.event.scope === "local_only" && !input.includeLocalOnly) {
+    return describePrivateEntry(result.event.id, input, result.kept);
   }
   return {
     ...serializeEvent(summarizeEvent(result.event)),
     created: result.created,
-    message: result.created ? `Event "${result.event.name}" created.` : `Event "${result.event.name}" updated.`,
+    ...(result.kept.length > 0 ? { kept: result.kept } : {}),
+    message: result.created
+      ? `Event "${result.event.name}" created.`
+      : `Event "${result.event.name}" updated.${result.kept.length > 0 ? ` Left as it was: ${result.kept.join(", ")}.` : ""}`,
   };
 }
 
@@ -662,7 +743,7 @@ export async function handleDeleteEvent(input: z.infer<typeof deleteEventSchema>
   return {
     ...result,
     id: input.id,
-    message: `Event "${event.name}" deleted with ${result.edgesRemoved} link(s). Its contacts, orgs and goals are unchanged.`,
+    message: `Event ${event.scope === "local_only" ? "" : `"${event.name}" `}deleted with ${result.edgesRemoved} link(s). Its contacts, orgs and goals are unchanged.`,
   };
 }
 
@@ -670,7 +751,18 @@ export async function handleLogSeenPost(input: z.infer<typeof logSeenPostSchema>
   if (!getContactById(input.contactId)) {
     throw new AgentToolError("NOT_FOUND", `Contact not found: ${input.contactId}`);
   }
-  return logSeenPost({ ...input, source: "agent" });
+  const { includeLocalOnly, ...post } = input;
+  const result = logSeenPost({ ...post, source: "agent" });
+  if (result.created || includeLocalOnly || result.seenPost.scope !== "local_only") return result;
+  const kept = (["excerpt", "seenAt", "scope"] as const).filter((field) =>
+    field === "scope" ? input.scope === "shared" : input[field] !== undefined);
+  return {
+    seenPost: { id: result.seenPost.id, contactId: input.contactId, url: input.url, scope: "local_only" as const, redacted: true as const },
+    created: false,
+    excerptTruncated: false,
+    kept,
+    message: `This post is in Signals already and is private, so it stays as it was (${kept.join(", ")}). Its id is all you need to cite it. includeLocalOnly: true returns what is stored.`,
+  };
 }
 
 export async function handleLogInteraction(input: z.infer<typeof logInteractionSchema>) {
@@ -751,6 +843,8 @@ export async function handleQueryNiches(input: z.infer<typeof queryNichesSchema>
 }
 
 export async function handleUpsertNiche(input: z.infer<typeof upsertNicheSchema>) {
+  const met = input.id || input.includeLocalOnly ? undefined : fillPrivateNicheByName(input);
+  if (met) return describePrivateEntry(met.id, input, met.kept);
   const niche = upsertNiche({
     id: input.id,
     name: input.name,
@@ -761,6 +855,9 @@ export async function handleUpsertNiche(input: z.infer<typeof upsertNicheSchema>
     source: "agent",
     metadata: input.metadata,
   });
+  if (input.id && niche.scope === "local_only" && !input.includeLocalOnly) {
+    return describePrivateEntry(niche.id, input);
+  }
 
   return {
     id: niche.id,
@@ -814,7 +911,10 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
   return {
     id: launch.id,
     name: launch.name,
-    status: launch.status,
+    // A private launch shows only what this call sent.
+    ...(input.id && launch.scope === "local_only" && !input.includeLocalOnly && input.status === undefined
+      ? {}
+      : { status: launch.status }),
     scope: launch.scope,
     ...(launch.writing ? { writing: launch.writing } : {}),
     message: "Launch upserted.",
@@ -875,17 +975,25 @@ export async function handleSemanticSearch(input: z.infer<typeof semanticSearchS
     includeLocalOnly: input.includeLocalOnly ?? false,
   });
 
+  const redactedItems = input.includeLocalOnly
+    ? new Set<string>()
+    : listPrivateLaunchItemIds(hits.map((hit) => hit.nodeId));
+
   return {
     model: embedResult.qualifiedModel,
     dimensions: embedResult.dimensions,
     kind,
     resultCount: hits.length,
-    results: hits.map((hit) => ({
-      nodeType: hit.nodeType,
-      nodeId: hit.nodeId,
-      score: hit.score,
-      label: getNodeDisplayLabel(hit.nodeType, hit.nodeId),
-    })),
+    results: hits.map((hit) => {
+      const isRedacted = hit.nodeType === "content" && redactedItems.has(hit.nodeId);
+      return {
+        nodeType: hit.nodeType,
+        nodeId: hit.nodeId,
+        score: hit.score,
+        label: isRedacted ? null : getNodeDisplayLabel(hit.nodeType, hit.nodeId),
+        ...(isRedacted ? PRIVATE_LAUNCH_ITEM : {}),
+      };
+    }),
   };
 }
 
@@ -923,6 +1031,7 @@ export async function handleQueryOrgIdentities(
     platform: input.platform,
     page: input.page,
     pageSize: input.pageSize,
+    sharedOnly: !input.includeLocalOnly,
   });
 
   return {

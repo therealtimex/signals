@@ -122,7 +122,7 @@ function* readContacts(contactIds?: string[]): Paused<Read[]> {
 }
 
 /** Reads what the rules of the tiers need, of all contacts, the given ones or the oldest. `left` is how many aren't among those. */
-export function* readFacts(tiers: Set<number>, { contactIds, oldest }: { contactIds?: string[]; oldest?: number } = {}): Paused<{ all: ContactFacts[]; left: number }> {
+export function* readFacts(tiers: Set<number>, { contactIds, oldest, sharedOnly }: { contactIds?: string[]; oldest?: number; sharedOnly?: boolean } = {}): Paused<{ all: ContactFacts[]; left: number }> {
   const live = yield* readContacts(contactIds);
   const all = live.slice(0, oldest);
   const orgKeys = new Map<string, string>();
@@ -154,7 +154,11 @@ export function* readFacts(tiers: Set<number>, { contactIds, oldest }: { contact
       for (const channel of db
         .select({ contactId: contactChannels.contactId, valueNormalized: contactChannels.valueNormalized })
         .from(contactChannels)
-        .where(and(inArray(contactChannels.contactId, ids), eq(contactChannels.channelType, "email")))
+        .where(and(
+          inArray(contactChannels.contactId, ids),
+          eq(contactChannels.channelType, "email"),
+          sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
+        ))
         .all()) {
         // A shared inbox says nothing about identity, so it never becomes tier 1
         // evidence. Two people at one company really can both carry info@acme.com.
@@ -169,7 +173,11 @@ export function* readFacts(tiers: Set<number>, { contactIds, oldest }: { contact
       .select({ contactId: contactEmployments.contactId, orgId: contactEmployments.orgId, orgName: orgs.name })
       .from(contactEmployments)
       .innerJoin(orgs, eq(orgs.id, contactEmployments.orgId))
-      .where(and(inArray(contactEmployments.contactId, ids), eq(contactEmployments.isCurrent, true)))
+      .where(and(
+        inArray(contactEmployments.contactId, ids),
+        eq(contactEmployments.isCurrent, true),
+        sharedOnly ? and(eq(contactEmployments.scope, "shared"), eq(orgs.scope, "shared")) : undefined,
+      ))
       .all()) {
       const fact = facts.get(employment.contactId)!;
       fact.orgIds.add(employment.orgId);
@@ -187,7 +195,7 @@ export function* readFacts(tiers: Set<number>, { contactIds, oldest }: { contact
         contentPostId: interactions.contentPostId,
       })
       .from(interactions)
-      .where(inArray(interactions.contactId, ids))
+      .where(and(inArray(interactions.contactId, ids), sharedOnly ? eq(interactions.scope, "shared") : undefined))
       .all()) {
       const fact = facts.get(interaction.contactId)!;
       if (interaction.contentItemId) fact.threadKeys.add(`item:${interaction.contentItemId}`);

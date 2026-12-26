@@ -247,8 +247,8 @@ describe("event agent tools (#564)", () => {
     const annAll = await ok("get_contact", { contactId: ann.id, includeLocalOnly: true });
     expect(annAll.eventsTotal).toBe(2);
     expect(annAll.events).toHaveLength(2);
-    // get_contact_arpp derives from get_contact's schema but doesn't list events, so it doesn't take the flag.
-    expect(Object.keys(getContactArppSchema.shape)).not.toContain("includeLocalOnly");
+    // get_contact_arpp takes the flag for channels and employments; it doesn't list events, so its text names none.
+    expect(getContactArppSchema.shape.includeLocalOnly.description).not.toContain("event");
   });
 
   it("treats a local_only event like query_events does: query_event_members needs includeLocalOnly", async () => {

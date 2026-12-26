@@ -1,0 +1,130 @@
+import { z, ZodError, type ZodIssue } from "zod";
+
+/**
+ * `includeLocalOnly` of a tool that got the field with #8. A value that is no boolean counts as left
+ * out, so that a call that worked before still works.
+ */
+export function privateFlag(description: string) {
+  return z.boolean().optional().catch(undefined).describe(description);
+}
+
+/** In every `query_contacts` answer to a `nicheId` without `includeLocalOnly`, whatever is left out. */
+export const PRIVATE_NICHE_MEMBERS_NOTE =
+  "People of a private niche, and private memberships of any niche, are left out of contacts and total. Pass includeLocalOnly: true to include them.";
+
+/** What a private company answers without `includeLocalOnly`: that it exists, and none of its fields. */
+export function redactPrivateOrg(orgId: string) {
+  return {
+    id: orgId,
+    scope: "local_only" as const,
+    redacted: true as const,
+    redactionReason: "local_only" as const,
+    message:
+      "This company is in Signals already and is private, so its fields are left out here. Don't create it again, and don't take a missing field for an empty one. get_org returns them with includeLocalOnly: true.",
+  };
+}
+
+/** Marks a content item made from a private launch, in an answer without `includeLocalOnly`. */
+export const PRIVATE_LAUNCH_ITEM = {
+  scope: "local_only",
+  redacted: true,
+  redactionReason: "local_only",
+} as const;
+
+/**
+ * What a write answers when it met a private entry that the caller wasn't shown: the entry's ID and
+ * scope and what the call itself sent, without the fields in `kept`.
+ */
+export function describePrivateEntry(id: string, sent: Record<string, unknown>, kept: string[] = []) {
+  const { id: _id, scope: _scope, includeLocalOnly: _flag, ...values } = sent;
+  const left = new Set(kept);
+  const stored = Object.fromEntries(
+    Object.entries(values).filter(([field, value]) => value !== undefined && !left.has(field)),
+  );
+  return {
+    ...stored,
+    id,
+    scope: "local_only" as const,
+    redacted: true as const,
+    created: false as const,
+    ...(kept.length > 0 ? { kept } : {}),
+    message: `This entry is in Signals already and is private, so only what this call sent is shown.${
+      kept.length > 0 ? ` Left as it was: ${kept.join(", ")}.` : ""
+    } includeLocalOnly: true returns it, and lets a write replace its values.`,
+  };
+}
+
+function parseObject(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The shared properties of an edge; `{}` when the stored text is no JSON object. */
+export function readEdgeProperties(raw: string | null | undefined): Record<string, unknown> {
+  return parseObject(raw) ?? {};
+}
+
+/** The private part of an edge: an object as a tool wrote it, or the note a person typed. */
+export function readPrivateEdgeProperties(raw: string): Record<string, unknown> {
+  return parseObject(raw) ?? { private_notes: raw };
+}
+
+/** What a field should hold. Zod's own words for these codes quote the value or the key it found. */
+function expectedByIssue(issue: ZodIssue): string {
+  switch (issue.code) {
+    case "invalid_type":
+      return `expected ${issue.expected}`;
+    case "invalid_enum_value":
+      return `expected ${issue.options.map((option) => `'${option}'`).join(" | ")}`;
+    case "invalid_literal":
+      return `expected ${JSON.stringify(issue.expected)}`;
+    case "invalid_union_discriminator":
+      return `expected ${issue.options.map((option) => `'${String(option)}'`).join(" | ")}`;
+    case "unrecognized_keys":
+      return "expected no other fields";
+    case "invalid_union":
+      return "expected one of its allowed forms";
+    default:
+      return issue.message;
+  }
+}
+
+function errorCode(error: Error): { code?: string } {
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? { code } : {};
+}
+
+/**
+ * The answer to an error that a tool didn't foresee. A parser quotes the text it stopped at, and
+ * that text can be a private note, so these errors get words of our own: the tool, the field and
+ * what was expected. `details` holds chosen fields only, never the error object.
+ */
+export function describeExecutionError(
+  tool: string,
+  error: unknown,
+): { message: string; details: { tool: string; code?: string; fields?: { path: string; expected: string }[] } } {
+  if (!(error instanceof Error)) return { message: "Tool execution failed", details: { tool } };
+  if (error instanceof ZodError) {
+    const fields = error.issues.map((issue) => ({
+      path: issue.path.join(".") || "(value)",
+      expected: expectedByIssue(issue),
+    }));
+    return {
+      message: `${tool} met data in another form than it reads: ${fields.map((field) => `${field.path}: ${field.expected}`).join("; ")}`,
+      details: { tool, fields },
+    };
+  }
+  if (error instanceof SyntaxError) {
+    return { message: `${tool} met stored text that is not valid JSON.`, details: { tool } };
+  }
+  const details = { tool, ...errorCode(error) };
+  if (details.code === "ERR_INVALID_URL") {
+    return { message: `${tool} met a value that is not a valid web address.`, details };
+  }
+  return { message: error.message.trim() ? error.message : "Tool execution failed", details };
+}

@@ -6,11 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/contacts/[id]/dispatch-goal-tactic/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import type { AgentToolError } from "@/lib/agent-tools/types";
 import { db, sqlite } from "@/lib/db/client";
+import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { getOwnerContactId } from "@/lib/db/queries/contacts";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { createOrg } from "@/lib/db/queries/orgs";
 import { upsertPersona } from "@/lib/db/queries/personas";
 import { getTasksByContact, listTasks } from "@/lib/db/queries/tasks";
 import { contactPersonas, tasks, workflowRuns, workflowSteps } from "@/lib/db/schema";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
+import { PRIVATE_CONTACT_DATA_NOTE } from "@/lib/personas/goal-tactics";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { generatePersona } from "@/lib/workflows/generate-persona";
 import { resetWritingStore } from "@/lib/writing/voice-profile-store";
@@ -33,8 +39,9 @@ vi.mock("@/lib/workflows/contact-nurture-browser-preflight", () => ({
 }));
 
 // A private seen post makes the persona local_only (#593 part 2). dispatch_goal_tactic gives that
-// persona to the run's agent prompt only: the task it records, the run rows and its response use
-// the shared persona, or none, because tasks have no scope and show on the contact page.
+// persona to the run's agent prompt only, and only with includeLocalOnly: the task it records, the
+// run rows and its response use the shared persona, or none, because tasks have no scope and show on
+// the contact page. The page's own dispatch never uses it.
 
 const state = vi.hoisted(() => ({
   rtxCalls: [] as Array<{ systemPrompt?: string }>,
@@ -156,8 +163,7 @@ function rowsWithPrivateText(): Set<string> {
   return found;
 }
 
-async function dispatch(contactId: string, goal: string) {
-  const before = rowsWithPrivateText();
+async function viaRoute(contactId: string, goal: string) {
   const response = await POST(
     new NextRequest(`http://127.0.0.1:3000/api/contacts/${contactId}/dispatch-goal-tactic`, {
       method: "POST",
@@ -165,11 +171,25 @@ async function dispatch(contactId: string, goal: string) {
     }),
     { params: Promise.resolve({ id: contactId }) },
   );
-  const text = await response.text();
+  return { status: response.status, text: await response.text() };
+}
+
+async function viaTool(contactId: string, goal: string, flag: { includeLocalOnly?: boolean } = {}) {
+  return { status: 201, text: JSON.stringify(await invokeAgentTool("dispatch_goal_tactic", { contactId, goal, ...flag })) };
+}
+
+/** By an agent that asked for private data, unless another way is given. */
+async function dispatch(
+  contactId: string,
+  goal: string,
+  send: () => Promise<{ status: number; text: string }> = () => viaTool(contactId, goal, { includeLocalOnly: true }),
+) {
+  const before = rowsWithPrivateText();
+  const { status, text } = await send();
   // The private text stays where it was (the seen post, the persona, its niche): the dispatch
   // writes no row and changes no row that holds it.
   expect([...rowsWithPrivateText()].filter((row) => !before.has(row))).toEqual([]);
-  return { status: response.status, text };
+  return { status, text };
 }
 
 function expectNoPrivateTextStored(contactId: string, responseText: string) {
@@ -193,16 +213,24 @@ function dispatchRunId(responseText: string): string {
   return workflowRunId!;
 }
 
+function readBrief(responseText: string): string {
+  const briefPath = join(state.storageDir, "working-data/signals/workflow-runs", dispatchRunId(responseText), "brief.md");
+  expect(existsSync(briefPath)).toBe(true);
+  return readFileSync(briefPath, "utf8");
+}
+
 function expectPrivateTextInAgentPrompt(responseText: string) {
   expect(state.rtxCalls).toHaveLength(1);
   expect(state.rtxCalls[0]!.systemPrompt).toContain(SENTINEL);
   expect(state.rtxCalls[0]!.systemPrompt).not.toContain("seen post");
   // The prompt reaches the agent through the run's brief in the RealTimeX workspace, not a Signals row.
   const runId = dispatchRunId(responseText);
-  const briefPath = join(state.storageDir, "working-data/signals/workflow-runs", runId, "brief.md");
-  expect(existsSync(briefPath)).toBe(true);
-  const brief = readFileSync(briefPath, "utf8");
+  const brief = readBrief(responseText);
   expect(brief).toContain(SENTINEL);
+  // Directly before the values, and nowhere in what Signals stores or answers.
+  expect(brief).toContain(`${PRIVATE_CONTACT_DATA_NOTE}\nCONTACT DATA`);
+  expect(responseText).not.toContain("private persona and private entries");
+  expect(JSON.stringify(db.select().from(tasks).all())).not.toContain("private persona and private entries");
   expect(brief).toContain("Use the run-tagged update in nurture step N7d.");
   const writes = brief.match(/update_contact\s*\(?(?:\{[^}]*\})|"tool": "update_contact", "input": \{[^}]*\}|log_interaction\(\{[^}]*connection_accepted[^}]*\}|"tool": "log_interaction", "input": \{[^}]*connection_accepted[^}]*\}/g) ?? [];
   expect(writes.length).toBeGreaterThan(0);
@@ -270,6 +298,90 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
     expectPrivateTextInAgentPrompt(text);
   });
 
+  describe.each([
+    { by: "an agent without the flag", send: (id: string) => viaTool(id, "follow_back") },
+    { by: "the contact's page", send: (id: string) => viaRoute(id, "follow_back") },
+  ])("dispatched by $by", ({ send }) => {
+    /** The answer and the brief, without what differs between any two contacts and runs. */
+    async function outcome(contactId: string) {
+      const { status, text } = await dispatch(contactId, "follow_back", () => send(contactId));
+      const { workflowRunId, taskId } = JSON.parse(text) as { workflowRunId: string; taskId: string };
+      expect(status).toBe(201);
+      expect(dispatchRunId(text)).toBe(workflowRunId);
+      const plain = (value: string) => [contactId, workflowRunId, taskId]
+        .reduce((rest, id) => rest.replaceAll(id, "ID"), value)
+        .replace(/"(\w+At|dueDate)":\d+/g, '"$1":0')
+        .replace(/"writingScopeToken":\s*"[^"]+"/g, "TOKEN");
+      return { answer: plain(text), prompt: plain(state.rtxCalls.at(-1)!.systemPrompt!), brief: readBrief(text) };
+    }
+
+    const addPrivateEntries = async (contactId: string) => {
+      for (const interactionType of ["comment", "like", "follow"]) {
+        await invokeAgentTool("log_interaction", {
+          contactId, interactionType, direction: "outbound", platform: "linkedin", summary: SENTINEL, scope: "local_only",
+        });
+      }
+      await seePrivatePost(contactId);
+      const org = createOrg({ name: `${SENTINEL} Works` });
+      createContactEmployment({ contactId, orgId: org.id, title: `${SENTINEL} Lead`, isCurrent: true, scope: "local_only", source: "test" });
+      expect((await generate(contactId, privateSynthesis)).scope).toBe("local_only");
+    };
+
+    it.each(["thin", "shared"])("runs as if nothing private were there, on %s evidence", async (evidence) => {
+      const contacts = [createDispatchContact("Lee Probe"), createDispatchContact("Lee Probe")];
+      if (evidence === "shared") {
+        for (const contact of contacts) {
+          await invokeAgentTool("log_seen_post", {
+            contactId: contact.id, url: `${PRIVATE_URL}${contact.id}`, excerpt: "We ship devtools.", seenAt: 1_780_000_000, scope: "shared",
+          });
+        }
+      }
+      await addPrivateEntries(contacts[1]!.id);
+
+      const without = await outcome(contacts[0]!.id);
+      const withPrivate = await outcome(contacts[1]!.id);
+
+      expect(withPrivate.answer).toBe(without.answer);
+      expect(withPrivate.prompt).toBe(without.prompt);
+      expect(withPrivate.brief).not.toContain(SENTINEL);
+      expect(withPrivate.brief).not.toContain(PRIVATE_CONTACT_DATA_NOTE);
+      expect(withPrivate.answer).toContain(evidence === "shared" ? "We ship devtools." : '"readiness":"thin_evidence"');
+    });
+  });
+
+  it("says where a private connection was seen only when asked for private data", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    const ownerId = getOwnerContactId()!;
+    upsertGraphEdge({
+      srcType: "contact", srcId: ownerId, dstType: "contact", dstId: contact.id, edgeType: "connected_to", source: SENTINEL, scope: "local_only",
+    });
+    const refusal = async (flag: { includeLocalOnly?: boolean }) => {
+      const error = await viaTool(contact.id, "connect", flag).then(() => null, (thrown: unknown) => thrown as AgentToolError);
+      return JSON.stringify([error?.message, error?.details]);
+    };
+
+    expect(await refusal({})).toContain("already_connected");
+    expect(await refusal({})).not.toContain(SENTINEL);
+    expect(await refusal({ includeLocalOnly: true })).toContain(SENTINEL);
+    expect((await viaRoute(contact.id, "connect")).text).toContain(SENTINEL);
+  });
+
+  it("instructions of the caller's own hold no private text, and no word about any", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    upsertPersona({ contactId: contact.id, ...privateSynthesis, scope: "local_only" });
+
+    const { text } = await dispatch(contact.id, "connect", async () => ({
+      status: 201,
+      text: JSON.stringify(await invokeAgentTool("dispatch_goal_tactic", {
+        contactId: contact.id, goal: "connect", customPrompt: "Say hello.", includeLocalOnly: true,
+      })),
+    }));
+
+    expect(readBrief(text)).toContain("Say hello.");
+    expect(readBrief(text)).not.toContain(SENTINEL);
+    expect(readBrief(text)).not.toContain(PRIVATE_CONTACT_DATA_NOTE);
+  });
+
   it("a shared persona: the task, the response and the agent prompt carry the same tactic", async () => {
     const contact = createDispatchContact("Lee Probe");
     await generate(contact.id, sharedSynthesis);
@@ -277,6 +389,7 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
     const { status, text } = await dispatch(contact.id, "connect");
 
     expect(status).toBe(201);
+    expect(readBrief(text)).not.toContain(PRIVATE_CONTACT_DATA_NOTE);
     const body = JSON.parse(text) as { tactic: { agentPrompt: string }; task: { description: string } };
     expect(body.tactic.agentPrompt).toContain("devtools");
     expect(state.rtxCalls[0]!.systemPrompt).toBe(body.tactic.agentPrompt);

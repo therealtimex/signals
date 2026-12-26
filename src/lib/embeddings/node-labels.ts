@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, contentItems, events, launches, niches, orgs, variants } from "@/lib/db/schema";
 import type { GraphNodeType } from "@/lib/db/types";
+import { baseSensitivity } from "@/lib/writing/source-sensitivity";
 
 export function getNodeDisplayLabel(nodeType: GraphNodeType, nodeId: string): string | null {
   switch (nodeType) {
@@ -23,11 +24,16 @@ export function getNodeDisplayLabel(nodeType: GraphNodeType, nodeId: string): st
     }
     case "content": {
       const row = db
-        .select({ title: contentItems.title, body: contentItems.body })
+        .select({
+          title: contentItems.title,
+          body: contentItems.body,
+          contentType: contentItems.contentType,
+          direction: contentItems.direction,
+        })
         .from(contentItems)
         .where(eq(contentItems.id, nodeId))
         .get();
-      if (!row) return null;
+      if (!row || baseSensitivity(row).level === "private") return null;
       return row.title?.trim() || row.body?.trim()?.slice(0, 80) || null;
     }
     case "event": {

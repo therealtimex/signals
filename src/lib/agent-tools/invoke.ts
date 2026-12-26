@@ -1,4 +1,5 @@
 import { ContactGoalStatusError } from "@/lib/db/queries/contacts";
+import { describeExecutionError } from "@/lib/agent-tools/private-data";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { AgentToolError, type AgentToolContext } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
@@ -86,7 +87,7 @@ export async function invokeAgentTool(tool: string, input: unknown, context?: Ag
     if (error instanceof ExternalEffectDeniedError) {
       throw new AgentToolError(error.code, error.message, { effect: error.effect });
     }
-    const message = error instanceof Error ? error.message : "Tool execution failed";
-    throw new AgentToolError("EXECUTION_ERROR", message, error);
+    const { message, details } = describeExecutionError(tool, error);
+    throw new AgentToolError("EXECUTION_ERROR", message, details);
   }
 }

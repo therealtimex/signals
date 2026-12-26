@@ -507,7 +507,7 @@ describe("persona generation spec §12", () => {
         chat: golden(),
         status: 409,
         code: "PERSONA_SCOPE_ERROR",
-        message: "Cannot generate a persona while an active local_only persona set by hand exists — re-scope via upsert_persona first",
+        message: "The persona of this contact was made private (local_only) by hand, so generation doesn't replace it. It is the person's decision to share it: only if they want that, call upsert_persona with scope: \"shared\" and includeLocalOnly: true, then generate again.",
         runs: [],
       },
       {

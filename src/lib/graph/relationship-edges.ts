@@ -89,6 +89,8 @@ export function upsertContactConnection(
       srcType: "contact", srcId: keptPrivateRow?.srcId ?? srcId,
       dstType: "contact", dstId: keptPrivateRow?.dstId ?? dstId, edgeType: "connected_to",
       scope: privateEdge ? "local_only" : edgeOptions.scope,
+      // A connection that this call makes private was shared before, so its values are stored.
+      keepPrivate: privateEdge ? edgeOptions.keepPrivate : undefined,
     });
   };
   return sqlite.inTransaction ? write() : db.transaction(() => write());

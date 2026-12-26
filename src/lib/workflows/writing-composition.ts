@@ -41,6 +41,7 @@ import {
   WRITING_LINEAGE_STEP,
   WRITING_PERSONALITY_FILES_STEP,
   WRITING_SKILL_LOAD_STEP,
+  WRITING_PRIVATE_LAUNCH_STEP,
   WRITING_SOURCE_STEPS,
   buildWritingCapabilityRows,
   buildWritingLaneBoundStep,
@@ -336,6 +337,7 @@ export function buildComposedWritingBriefSection(input: {
     input.writingScopeToken
       ? `2. Create this run's launch with upsert_launch, passing \`writingScopeToken: "${input.writingScopeToken}"\`. That token was issued to this dispatch and is what binds the launch to it: Signals stamps a server-owned composition scope from the token, and every proposal on that launch is validated against the scope. Naming the run in \`writing.runs\` does not bind anything. A launch without the token cannot carry a proposal — do not share the token or reuse another run's. Then call get_writing_context with that launch and the intent surfaces, and treat its redactions and capability rows as authoritative.`
       : "2. No writing scope token was issued for this run, so no launch can be scoped to it and no proposal can be created. Report that and stop.",
+    WRITING_PRIVATE_LAUNCH_STEP,
     ...WRITING_SOURCE_STEPS,
     WRITING_LANE_GATE_STEP,
     buildWritingLaneBoundStep({

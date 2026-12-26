@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { contactPersonas } from "@/lib/db/schema";
 import { PersonaPrivateTextError } from "@/lib/db/queries/persona-errors";
+import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import type { ContactPersona } from "@/lib/db/types";
 
 export type SerializedContactPersona = ContactPersona;
@@ -78,9 +79,22 @@ const PERSONA_TEXT_FIELDS = [
   "engagementFormats",
 ] as const;
 
+/** What says where a persona's text came from. */
+const PERSONA_ORIGIN_FIELDS = ["model", "confidence", "workflowRunId", "sourceWindow"] as const;
+
 function textValues(value: unknown): string[] {
   const items = Array.isArray(value) ? value : [value];
   return items.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+}
+
+function readTextField(persona: ContactPersona, field: (typeof PERSONA_TEXT_FIELDS)[number]): unknown {
+  const raw = persona[field];
+  if (field !== "interests" && field !== "conversionTriggers" && field !== "engagementFormats") return raw;
+  try {
+    return JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -88,19 +102,8 @@ function textValues(value: unknown): string[] {
  * to the active one, or a list item the active list holds. Inherited fields are equal by definition.
  */
 function keepsPersonaText(active: ContactPersona, next: Record<(typeof PERSONA_TEXT_FIELDS)[number], unknown>): boolean {
-  const activeValue = (field: (typeof PERSONA_TEXT_FIELDS)[number]): unknown => {
-    const raw = active[field];
-    if (field === "interests" || field === "conversionTriggers" || field === "engagementFormats") {
-      try {
-        return JSON.parse((raw as string | null) ?? "[]");
-      } catch {
-        return [];
-      }
-    }
-    return raw;
-  };
   return PERSONA_TEXT_FIELDS.some((field) => {
-    const kept = new Set(textValues(activeValue(field)));
+    const kept = new Set(textValues(readTextField(active, field)));
     return textValues(next[field]).some((item) => kept.has(item));
   });
 }
@@ -137,20 +140,16 @@ function inheritedSourceWindow(raw: string | null | undefined, scope: string | u
   return sharedPosts.length > 0 ? { ...withoutPosts, seenPosts: sharedPosts } : withoutPosts;
 }
 
-function upsertPersonaWithRunner(
-  runner: DbRunner,
-  input: UpsertPersonaInput,
-  now: number,
-  id: string,
-): ContactPersona {
-  const active = runner
+function readActivePersona(runner: DbRunner, contactId: string): ContactPersona | undefined {
+  return runner
     .select()
     .from(contactPersonas)
-    .where(
-      and(eq(contactPersonas.contactId, input.contactId), eq(contactPersonas.status, "active")),
-    )
+    .where(and(eq(contactPersonas.contactId, contactId), eq(contactPersonas.status, "active")))
     .get();
+}
 
+/** The next version: omitted fields keep the active persona's value. */
+function mergePersona(active: ContactPersona | undefined, input: UpsertPersonaInput) {
   const merged = {
     archetype: input.archetype !== undefined ? (input.archetype ?? null) : (active?.archetype ?? null),
     tone: input.tone !== undefined ? (input.tone ?? null) : (active?.tone ?? null),
@@ -202,6 +201,17 @@ function upsertPersonaWithRunner(
     const { [PRIVATE_EVIDENCE_TEXT_KEY]: _marker, ...rest } = merged.sourceWindow;
     merged.sourceWindow = rest;
   }
+  return merged;
+}
+
+function upsertPersonaWithRunner(
+  runner: DbRunner,
+  input: UpsertPersonaInput,
+  now: number,
+  id: string,
+): ContactPersona {
+  const active = readActivePersona(runner, input.contactId);
+  const merged = mergePersona(active, input);
 
   if (active) {
     runner
@@ -253,4 +263,48 @@ export function upsertPersona(
   }
 
   return db.transaction((tx) => upsertPersonaWithRunner(tx, input, now, id));
+}
+
+/**
+ * The same write from a caller who isn't shown private personas: a private one stays active and
+ * private, its empty fields are filled, and `kept` names the rest. `metPrivate`: that was the case.
+ * A call with nothing but `local_only` counts as set by hand, so generation won't replace the
+ * persona. This caller can't mark a persona as one that generation may replace. Where the text came
+ * from is stored only with the first text, so it never describes text that someone else wrote.
+ */
+export function upsertPersonaKeepingPrivate(
+  input: UpsertPersonaInput,
+): { persona: ContactPersona; metPrivate: boolean; kept: string[] } {
+  return db.transaction((tx) => {
+    const active = readActivePersona(tx, input.contactId);
+    if (active?.scope !== "local_only") {
+      return { persona: upsertPersonaWithRunner(tx, input, nowUnix(), nanoid()), metPrivate: false, kept: [] };
+    }
+    const { contactId: _contactId, generated: _generated, ...sent } = input;
+    const { interests, conversionTriggers, engagementFormats, sourceWindow, ...plain } = sent;
+    const { evidenceScope: _evidenceScope, ...sentWindow } = sourceWindow ?? {};
+    const json = {
+      interests, conversionTriggers, engagementFormats, sourceWindow: sourceWindow === undefined ? undefined : sentWindow,
+    };
+    const hasText = PERSONA_TEXT_FIELDS.some((field) => textValues(readTextField(active, field)).length > 0);
+    const { fields, kept } = fillPrivateEntry<ContactPersona>(active, {
+      ...plain,
+      ...Object.fromEntries(
+        Object.entries(json).map(([key, value]) => [key, value === undefined ? undefined : JSON.stringify(value)]),
+      ),
+    });
+    for (const field of hasText ? PERSONA_ORIGIN_FIELDS : []) {
+      if (fields[field] === undefined) continue;
+      delete fields[field];
+      kept.push(field);
+    }
+    const isScopeOnly = Object.entries(sent).every(([key, value]) => key === "scope" || value === undefined);
+    if (isScopeOnly && sent.scope === "local_only" && parseWindow(active.sourceWindow).evidenceScope !== undefined) {
+      fields.sourceWindow = JSON.stringify(inheritedSourceWindow(active.sourceWindow, sent.scope));
+    }
+    if (Object.keys(fields).length > 0) {
+      tx.update(contactPersonas).set({ ...fields, updatedAt: nowUnix() }).where(eq(contactPersonas.id, active.id)).run();
+    }
+    return { persona: readActivePersona(tx, input.contactId)!, metPrivate: true, kept };
+  }, { behavior: "immediate" });
 }

@@ -9,6 +9,8 @@ origin.
 1. Call `get_writing_context` with `includeSources: true` and accept its redactions.
 2. Create one `SourceRef` per source actually used. Generate its `src_` ID with the helper.
 3. Do not refetch a redacted source with `get_content`. That would bypass the launch snapshot.
+   A source with `itemRedacted: true` is another case: it belongs to another, private launch. Read it
+   with `get_content` and `includeLocalOnly: true` only when the operator named it as a source.
 4. Mark notes, files, and URLs private when the user says so. Email, DM, inbound, and local-only
    sources remain private regardless of agent input.
 5. Record a context approval only after an explicit user message permitting that private source in

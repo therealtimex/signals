@@ -32,12 +32,13 @@ class DryRunRollback extends Error {
  * Work that is started for later (a job, a request, a file) would survive a dry run.
  */
 export function enrichContactCall(input: EnrichContactInput): EnrichContactAnswer {
-  const { contactId, linkedinConnection, runId, dryRun, strict, createEmployerOrgs, ...data } = input;
+  const { contactId, linkedinConnection, runId, dryRun, strict, createEmployerOrgs, includeLocalOnly, ...data } = input;
 
   const write = (): EnrichContactAnswer => {
     const result: EnrichContactAnswer = enrichContactSync(contactId, data, undefined, {
       createEmployerOrgs,
       strict,
+      showPrivate: includeLocalOnly ?? false,
     });
     if (linkedinConnection) {
       const { isProjected, field } = recordConnection(contactId);

@@ -16,6 +16,10 @@ export class PersonaEvidenceError extends Error {
   }
 }
 
+/** Generation meets a private persona that somebody scoped by hand. An agent can read it, so it names nothing else of the persona. */
+export const PRIVATE_PERSONA_MESSAGE =
+  "The persona of this contact was made private (local_only) by hand, so generation doesn't replace it. It is the person's decision to share it: only if they want that, call upsert_persona with scope: \"shared\" and includeLocalOnly: true, then generate again.";
+
 export class PersonaScopeError extends Error {
   readonly code = "PERSONA_SCOPE_ERROR" as const;
 

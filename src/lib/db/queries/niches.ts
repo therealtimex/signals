@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { graphEdges, niches } from "@/lib/db/schema";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
+import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
 
@@ -182,6 +183,33 @@ export function upsertNiche(input: UpsertNicheInput): Niche {
     .run();
 
   return getNicheById(id)!;
+}
+
+/**
+ * The same write by name, from a caller who isn't shown private niches: when the name belongs to one,
+ * only its empty fields are filled. Undefined when it doesn't, and then nothing is written.
+ */
+export function fillPrivateNicheByName(
+  input: Omit<UpsertNicheInput, "id" | "source">,
+): { id: string; kept: string[] } | undefined {
+  const slug = nicheSlugFromName(input.name);
+  const existing = slug ? getNicheBySlug(slug) : undefined;
+  if (existing?.scope !== "local_only") return undefined;
+  const { fields, kept } = fillPrivateEntry(existing, {
+    name: input.name.trim(),
+    description: input.description,
+    nicheType: input.nicheType,
+    status: input.status,
+    scope: input.scope,
+    metadata: input.metadata && JSON.stringify(input.metadata),
+  });
+  if (Object.keys(fields).length > 0) {
+    db.update(niches)
+      .set({ ...fields, updatedAt: Math.floor(Date.now() / 1000) })
+      .where(eq(niches.id, existing.id))
+      .run();
+  }
+  return { id: existing.id, kept };
 }
 
 /** Count belongs_to_niche edges pointing at this niche (shared scope by default). */
