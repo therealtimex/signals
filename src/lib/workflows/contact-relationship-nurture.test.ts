@@ -307,6 +307,16 @@ describe("the brief's browser lines agree with the platform the dispatch check r
     );
   });
 
+  it("asks for a tab of its own, and for a look at the page before a contact is written (#556)", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-tab",
+      config: { ...buildContactNurtureTemplateConfig(), targetPlatform: "linkedin", ...checked("linkedin") },
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    expect(brief).toContain("Other agents can use `signals-publish` at the same time. Open a tab of your own in it, work only in that tab");
+    expect(brief).toContain("check in your tab that the page's address and the name on it are that contact's.");
+  });
+
   it("adds no caveat when the run's platform is the checked one", () => {
     const brief = buildContactNurtureBriefSection({
       workflowRunId: "run-linkedin",

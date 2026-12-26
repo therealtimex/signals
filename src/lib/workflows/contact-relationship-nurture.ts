@@ -279,6 +279,7 @@ function buildContactNurtureBrowserLines(
   return [
     `    Browser: use only the RealTimeX Browser session \`${session}\` for every page you read.${checked}`,
     ...otherPlatforms,
+    `    Other agents can use \`${session}\` at the same time. Open a tab of your own in it, work only in that tab, close it at the end, and leave the other tabs alone. Before you record anything about a contact, check in your tab that the page's address and the name on it are that contact's.`,
     "    Never run `create-browser-session`, `stop-browser-session` or `delete-browser-session`, and never use another session name, even if a skill suggests an isolated session.",
     `    If \`${session}\` is missing, stopped, or no longer signed in when you browse, read nothing: call complete_workflow_run with status "failed", result.errorCode "${NO_SIGNED_IN_SESSION_ERROR_CODE}" and the reason.`,
   ];
