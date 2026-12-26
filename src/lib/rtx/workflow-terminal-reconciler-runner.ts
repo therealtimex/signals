@@ -11,6 +11,7 @@ import {
   releaseStaleWorkflowTerminalRuns,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
 import { sweepRunbookJobs } from "@/lib/runbook/research-release";
+import { startStoredFollowOns } from "@/lib/webhooks/workflow-events";
 
 export const WORKFLOW_TERMINAL_CLEANUP_INTERVAL_MS = 60_000;
 
@@ -44,7 +45,8 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  * 3. end overdue contact runbook jobs and close the sessions of ended ones (#733);
  * 4. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
  * 5. send the runs that wait until the agent of their template is done (#556), after step 4 has closed
- *    the terminals of ended runs. It runs even if step 4 fails, and its own failure is logged;
+ *    the terminals of ended runs. It runs even if step 4 fails, and its own failure is logged. Before
+ *    that, start the follow-on runs that a stop of Signals left behind (#812);
  * 6. stop browser sessions a late agent left open after its run was settled (#645). Last, because
  *    listing sessions can take RealTimeX many seconds. It runs even if step 4 fails; its own failure,
  *    or a session it could not stop, is logged and tried again later.
@@ -61,6 +63,7 @@ export async function runWorkflowTerminalMaintenancePass(
     releaseStaleRuns?: () => Promise<unknown>;
     sweepRunbooks?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
+    startFollowOns?: () => unknown;
     sendWaiting?: () => Promise<unknown>;
     stopLateBrowsers?: () => Promise<BrowserSessionTeardownResult>;
     reportSweepFailure?: boolean;
@@ -83,6 +86,9 @@ export async function runWorkflowTerminalMaintenancePass(
   try {
     await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
   } finally {
+    await Promise.resolve()
+      .then(deps.startFollowOns ?? (() => startStoredFollowOns()))
+      .catch((error) => console.warn("[workflow-terminal-cleanup] Stored follow-on runs were not started:", error));
     await Promise.resolve()
       .then(deps.sendWaiting ?? (() => sendWaitingRuns()))
       .catch((error) => console.warn("[workflow-terminal-cleanup] Waiting runs were not sent:", error));

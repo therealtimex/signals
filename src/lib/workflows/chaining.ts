@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import type { WorkflowType } from "@/lib/workflows/types";
@@ -116,6 +117,30 @@ function runEndFollowOnId(parentRunId: string, action: FollowOnActionType): stri
 
 function readCascadeRecord(run: WorkflowRun): Record<string, unknown> {
   return parseTemplateConfig(JSON.stringify(parseTemplateConfig(run.config)[CASCADE_CONFIG_KEY] ?? {}));
+}
+
+/** Its own report normally starts a run within this time, so a younger one isn't left behind. */
+const STORED_START_AFTER_S = 2 * 60;
+/** An older one stays: nobody expects it any more, and it can come from a time without RealTimeX. */
+const STORED_START_BEFORE_S = 24 * 60 * 60;
+
+/**
+ * Follow-on runs that the end of a run stored and that nothing started, for example because Signals
+ * stopped in between. Whoever starts one goes through `launchFollowOnOnce`.
+ */
+export function listStoredRunEndFollowOns(nowMs = Date.now()): string[] {
+  const nowS = Math.floor(nowMs / 1000);
+  return db.select().from(workflowRuns)
+    .where(and(
+      eq(workflowRuns.status, "pending"),
+      gte(workflowRuns.createdAt, nowS - STORED_START_BEFORE_S),
+      lte(workflowRuns.createdAt, nowS - STORED_START_AFTER_S),
+      sql`json_valid(${workflowRuns.config})`,
+      sql`json_extract(${workflowRuns.config}, ${`$.${CASCADE_CONFIG_KEY}.${STARTED_BY_KEY}`}) = 'run_end'`,
+    ))
+    .orderBy(asc(workflowRuns.createdAt))
+    .all()
+    .flatMap((run) => (isWaitingRun(run) ? [] : [run.id]));
 }
 
 /** The profile pipeline works on the contacts it is given and can do nothing without them. */

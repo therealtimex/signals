@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates, contacts, contactIdentities } from "@/lib/db/schema";
 import {
   dispatchWorkflowCascade,
+  listStoredRunEndFollowOns,
   nameContactsNotPassedOn,
   readWorkflowCascadeConfig,
   withFailedStart,
@@ -140,6 +141,17 @@ export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
   launches.set(childRunId, launch);
   await launch;
   return true;
+}
+
+/** Start the follow-on runs that a stop of Signals left behind. The maintenance pass doesn't wait for them. */
+export function startStoredFollowOns(): string[] {
+  if (!isRtxEmbedded()) return [];
+  const stored = listStoredRunEndFollowOns();
+  for (const childRunId of stored) {
+    launchFollowOnOnce(childRunId).catch((error) =>
+      console.warn(`[workflow-events] could not start the stored follow-on run ${childRunId}:`, error));
+  }
+  return stored;
 }
 
 async function launchImmediateCascadeChild(childRunId: string): Promise<void> {

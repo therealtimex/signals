@@ -18,6 +18,7 @@ import * as browserTeardown from "@/lib/rtx/run-browser-teardown";
 import * as rtxEnv from "@/lib/rtx/env";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
+import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
 import { TERMINAL_RUN_TIMEOUT_SUMMARY } from "@/lib/rtx/workflow-run-watchdog-markers";
 import {
   beginWorkflowTerminalDispatch, settleWorkflowTerminalDispatch, writeWorkflowTerminalLifecycle,
@@ -163,6 +164,66 @@ describe("follow-on runs of a run whose end is reported again", () => {
     expect(childrenOf(run.id).map((entry) => entry.status)).toEqual(["running"]);
     expect(launch).toHaveBeenCalledTimes(1);
     expect(hooks).toHaveLength(1);
+  });
+
+  describe("the maintenance pass", () => {
+    const MINUTE = 60_000;
+    /** The end of a run is stored with its follow-on, and Signals stops before it starts that one. */
+    async function stopBeforeTheStart() {
+      template(PATROL);
+      const run = parentRun();
+      vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockRejectedValueOnce(new Error("Signals was stopped"));
+      await expect(report(run.id, "completed", [contact()])).rejects.toThrow();
+      return childrenOf(run.id)[0]!.id;
+    }
+    const later = (ms: number) => {
+      const now = Date.now() + ms;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+    };
+    const pass = () => runWorkflowTerminalMaintenancePass({
+      releaseLostDispatches: async () => {}, releaseStaleRuns: async () => {}, sweepRunbooks: async () => {},
+      reconcileCleanups: async () => {}, sendWaiting: async () => {},
+      stopLateBrowsers: async () => ({ stopped: [], failed: [], skipped: [] }) as never,
+    });
+
+    it("starts it once, also with a report at the same time", async () => {
+      const launch = withRealTimeX(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      const childRunId = await stopBeforeTheStart();
+      await pass();
+      expect(launch).not.toHaveBeenCalled();
+
+      later(3 * MINUTE);
+      await pass();
+      await Promise.all([pass(), workflowEvents.launchFollowOnOnce(childRunId)]);
+      await pass();
+      expect(getWorkflowRun(childRunId)!.status).toBe("running");
+      expect(launch).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves it alone after a day, and without RealTimeX", async () => {
+      const childRunId = await stopBeforeTheStart();
+      later(3 * MINUTE);
+      await pass();
+      const launch = withRealTimeX();
+      later(24 * 60 * MINUTE);
+      await pass();
+      expect(launch).not.toHaveBeenCalled();
+      expect(getWorkflowRun(childRunId)!.status).toBe("pending");
+    });
+
+    it("starts no other pending run", async () => {
+      const launch = withRealTimeX();
+      const { id: templateId } = template(PATROL);
+      const cascadeConfig = { followOnActions: [], startedBy: "run_end" };
+      const waiting = { since: Date.now(), behindRunId: null, start: {} };
+      for (const config of [{}, { cascadeConfig: { ...cascadeConfig, startedBy: "dispatch" } }, { cascadeConfig, _waiting: waiting }]) {
+        createWorkflowRun({ templateId, workflowType: "agent", status: "pending", config: JSON.stringify(config) });
+      }
+      later(3 * MINUTE);
+      await pass();
+      expect(launch).not.toHaveBeenCalled();
+    });
   });
 
   it("starts the follow-on of an end that an older version stored without one", async () => {

@@ -19,7 +19,7 @@ import { createContact } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { createTemplate, getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { orgActivities, workflowTemplates } from "@/lib/db/schema";
+import { orgActivities, workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import {
   COMPANY_SIGNAL_SCAN_TEMPLATE_NAME,
   CONTACT_WEB_RESEARCH_TEMPLATE_NAME,
@@ -29,6 +29,8 @@ import { getOrgSignalScanState } from "@/lib/orgs/signal-scan-state";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import { readWaitingRunRecord } from "@/lib/rtx/waiting-run-record";
 import { sendWaitingRuns } from "@/lib/rtx/waiting-runs";
+import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import { createRunEndFollowOns } from "@/lib/webhooks/workflow-events";
 import { buildWorkflowCascadeConfig } from "@/lib/workflows/cascade-types";
 import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball";
 import { resetCoreTables } from "@/test/db";
@@ -188,6 +190,30 @@ describe("callers of a run that waits", () => {
       expect((await report()).cascadeResult.contactsNotPassedOn).toEqual([
         { followOnAction: "social_patrol", childRunId: runId, contactIds: [ada] },
       ]);
+    });
+
+    it("one that a stop of Signals left behind goes out once, also when it has to wait first", async () => {
+      const { parent, ada, free } = endOfParent();
+      updateWorkflowRun(parent, { status: "completed" });
+      const runId = createRunEndFollowOns(parent, [ada])!.childRunId!;
+      const pass = () => runWorkflowTerminalMaintenancePass({
+        releaseLostDispatches: async () => {}, releaseStaleRuns: async () => {}, sweepRunbooks: async () => {},
+        reconcileCleanups: async () => {}, stopLateBrowsers: async () => ({ stopped: [], failed: [], skipped: [] }) as never,
+      });
+      await pass();
+      expect(readWaitingRunRecord(getWorkflowRun(runId)!.config)).toBeNull();
+
+      const madeAt = Math.floor(Date.now() / 1000) - 5 * 60;
+      db.update(workflowRuns).set({ createdAt: madeAt }).where(eq(workflowRuns.id, runId)).run();
+      await pass();
+      await vi.waitFor(() => expect(readWaitingRunRecord(getWorkflowRun(runId)!.config)).not.toBeNull());
+      await pass();
+      expect(host.state.sent).toHaveLength(0);
+
+      free();
+      for (let count = 0; count < 3; count += 1) await pass();
+      expect(getWorkflowRun(runId)!.status).toBe("running");
+      expect(host.state.sent).toHaveLength(1);
     });
 
     it("dispatch_follow_on_workflow says it, too", async () => {
