@@ -26,6 +26,16 @@ export function recomputeJobStatus(targets: PublishJobTarget[]): PublishJobStatu
   return "completed";
 }
 
+/** A LinkedIn repost that ended without proof: a run took the job and never gave it back. */
+export function isUnconfirmedRepost(target: PublishJobTarget): boolean {
+  return target.status === "failed" && target.repostRun !== undefined;
+}
+
+/** What the app shows for an item: a failed repost that may be out isn't just "Failed", and has no "Retry". */
+export function shownStatus(itemStatus: string, targets: PublishJobTarget[] | undefined): string {
+  return itemStatus === "failed" && targets?.some(isUnconfirmedRepost) ? "unconfirmed" : itemStatus;
+}
+
 export type ItemStatusFromJob = "queued" | "publishing" | "published" | "failed" | null;
 
 /** Map active job status to content_items.status (null = do not change item). */

@@ -21,11 +21,12 @@ const NEW_POST = "https://www.linkedin.com/feed/update/urn:li:activity:712345678
 const BLANK = "about:blank#signals-own-tab";
 const FEED = "https://www.linkedin.com/feed/";
 
-/** The file the script leaves before a click that may post a repost. */
-const markName = (jobId) => `signals-linkedin-repost-${createHash("sha256").update(jobId).digest("hex").slice(0, 32)}`;
+/** The file a dry run leaves while its click on Repost may have posted. */
+const markName = (itemId) => `signals-linkedin-repost-${createHash("sha256").update(itemId).digest("hex").slice(0, 32)}`;
 
-async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, mark } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "linkedin-publish-"));
+async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, mark, taken = false, trouble = {}, keep } = {}) {
+  // `keep` is the folder of an earlier run: the same browser, temporary folder and Signals.
+  const dir = keep ?? mkdtempSync(join(tmpdir(), "linkedin-publish-"));
   try {
     const payloadPath = join(dir, "payload.json");
     const stateFile = join(dir, "state.json");
@@ -36,7 +37,11 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, ma
       jobId: "job-li", contentItemId: "item-li", targetId: "tgt-li", text: TEXT,
       expectedHandle: "/in/session-owner", ...payload,
     }));
-    if (mark) writeFileSync(join(dir, markName(mark.jobId ?? "job-li")), mark.clicked);
+    if (mark) writeFileSync(join(dir, markName(mark)), "Repost");
+    const runFile = join(dir, "run");
+    const requestsFile = join(dir, "requests");
+    rmSync(requestsFile, { force: true });
+    if (taken) writeFileSync(runFile, "another run");
     const child = spawn(process.execPath, [script, "--port", "9222", "--payload", payloadPath, ...(dryRun ? ["--dry-run"] : [])], {
       env: {
         ...process.env,
@@ -48,6 +53,9 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, ma
         FAKE_AB_STATE_FILE: stateFile,
         FAKE_LI: JSON.stringify(site),
         FAKE_SIGNALS_PUBLISH_PAYLOAD_FILE: payloadPath,
+        FAKE_SIGNALS_RUN_FILE: runFile,
+        FAKE_SIGNALS_REQUESTS_FILE: requestsFile,
+        FAKE_SIGNALS_TROUBLE: JSON.stringify(trouble),
         SIGNALS_BASE_URL: "http://127.0.0.1:3010",
         NODE_OPTIONS: `--require ${JSON.stringify(fakeFetch)} --require ${JSON.stringify(clock)}`,
       },
@@ -59,9 +67,10 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, ma
     await new Promise((resolve) => child.on("close", resolve));
     const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { clicks: [] };
     const marks = readdirSync(dir).filter((name) => name.startsWith("signals-linkedin-repost-"));
-    return { marks, out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
+    const requests = existsSync(requestsFile) ? readFileSync(requestsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+    return { marks, isTaken: existsSync(runFile), asked: requests.flatMap(({ action }) => action ?? []), urls: requests.map(({ url }) => url), out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    if (!keep) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -271,13 +280,35 @@ const REPOST = { kind: "quote", sourcePostUrl: SOURCE, sourcePost: { author: "Al
 const repost = ({ site, payload, ...rest } = {}) => publish({ site, payload: { ...REPOST, ...payload }, ...rest });
 const REPOST_CLICKS = ["repost", "with-thoughts", "editor", "post"];
 
-/** Nothing that can post was clicked, and the result says why. */
+/** Post wasn't clicked, the result says why, and no run holds the job. */
 async function stopsBeforePost(site, errorCode, message, clicks = [], payload = {}) {
-  const { out, state } = await repost({ site, payload });
+  const { out, state, isTaken, asked } = await repost({ site, payload });
   const name = JSON.stringify({ site, payload });
   assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.posted], [false, undefined, errorCode, false], `${name} ${out.error}`);
   assert.match(out.error, message, name);
   assert.deepEqual(state.clicks, clicks, name);
+  assert.deepEqual([isTaken, asked], [false, clicks.length > 0 ? ["take", "give_back"] : []], name);
+}
+
+/** The repost may be out: the result says so, invites no other try, and the job stays taken. */
+async function staysUncertain(options, message) {
+  const run = await repost(options);
+  const name = JSON.stringify(options);
+  assert.deepEqual([run.out.success, run.out.postSubmitted, run.out.errorCode], [false, true, "verify_uncertain"], `${name} ${run.out.error}`);
+  assert.match(run.out.error, message, name);
+  assert.doesNotMatch(run.out.error, /nothing was posted|try again/i, name);
+  if (!options.dryRun) assert.deepEqual([run.isTaken, run.asked.includes("give_back")], [true, false], name);
+  return run;
+}
+
+/** A folder for several runs of the same job. */
+async function inOneWorld(run) {
+  const keep = mkdtempSync(join(tmpdir(), "linkedin-publish-"));
+  try {
+    await run(keep);
+  } finally {
+    rmSync(keep, { recursive: true, force: true });
+  }
 }
 
 Object.assign(cases, {
@@ -300,24 +331,71 @@ Object.assign(cases, {
   },
   "without a menu after the click on Repost the result is uncertain": async () => {
     for (const site of [{ noMenu: true }, { entries: 0 }]) {
-      const { out, state, stderr } = await repost({ site });
-      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks], [false, true, "verify_uncertain", ["repost"]]);
-      assert.match(out.error, /LinkedIn Repost was clicked.*do not click Repost again/);
+      const { state, stderr } = await staysUncertain({ site }, /LinkedIn Repost was clicked.*do not click Repost again/);
+      assert.deepEqual(state.clicks, ["repost"]);
       assert.match(stderr, /clicking Repost/);
     }
   },
-  "a run that was cut off after the click is never repeated": async () => {
-    for (const clicked of ["Post", "Repost"]) {
-      const { out, state } = await repost({ mark: { clicked } });
-      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks, state.commands], [false, true, "verify_uncertain", [], []]);
-      assert.match(out.error, new RegExp(`LinkedIn ${clicked} was clicked.*earlier run`));
+  "asks Signals for the job right before the click on Repost, and keeps it after Post": async () => {
+    const { asked, isTaken, urls, marks } = await repost();
+    assert.deepEqual([asked, isTaken, marks], [["take"], true, []]);
+    assert.ok(urls[0].endsWith("/api/content/publish-jobs/job-li?adapter=linkedin-quote"), urls[0]);
+    assert.ok(urls.every((url) => url.startsWith("http://127.0.0.1:3010/")));
+    const plain = await publish();
+    assert.deepEqual([plain.out.success, plain.asked, plain.isTaken], [true, [], false]);
+    assert.ok(plain.urls[0].endsWith("/api/content/publish-jobs/job-li"));
+  },
+  "clicks nothing while another run holds the job": async () => {
+    const { state, asked } = await staysUncertain({ taken: true }, /Another run.*This run clicked nothing/);
+    assert.deepEqual([state.clicks, state.commands, asked], [[], [], []]);
+  },
+  "clicks nothing when another run takes the job after this one has looked": async () => {
+    const { state, asked } = await staysUncertain({ trouble: { take: "other run first" } }, /Another run.*This run clicked nothing/);
+    assert.deepEqual([state.clicks, asked], [[], ["take"]]);
+  },
+  "clicks nothing without a clear yes from Signals": async () => {
+    for (const [how, isTaken, note] of [["refused", false, false], ["error", false, false], ["no answer", false, false], ["lost", false, false]]) {
+      const { out, state, ...after } = await repost({ trouble: { take: how } });
+      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks], [false, undefined, "unknown", []], how);
+      assert.match(out.error, /didn't give the job to this run.*Nothing was posted\./, how);
+      assert.deepEqual([after.isTaken, /may be out/.test(out.error)], [isTaken, note], how);
+      assert.deepEqual(after.asked, how === "refused" ? ["take"] : ["take", "give_back"], how);
     }
-    const [other, dry, posted, noMenu, plain] = await Promise.all([
-      repost({ mark: { clicked: "Post", jobId: "another-job" } }), repost({ dryRun: true }), repost(), repost({ site: { noMenu: true } }),
-      publish({ mark: { clicked: "Post" } }),
-    ]);
+  },
+  "says so when it can't give the job back, and doesn't ask twice": async () => {
+    for (const how of ["error", "no answer"]) {
+      const { out, asked, isTaken } = await repost({ site: { postDisabled: true }, trouble: { give_back: how } });
+      assert.deepEqual([out.errorCode, asked, isTaken], ["post_button_disabled", ["take", "give_back"], true]);
+      assert.match(out.error, /Signals didn't confirm that this run is over/);
+    }
+  },
+  "a run that was cut off after a click that may post is never repeated": async () => {
+    for (const [killAt, posts] of [["repost", undefined], ["with-thoughts", undefined], ["post", 1]]) await inOneWorld(async (keep) => {
+      const first = await repost({ keep, site: { killAt } });
+      assert.deepEqual([first.out, first.isTaken], [null, true], killAt);
+      const { state } = await staysUncertain({ keep }, /Another run/);
+      assert.deepEqual([state.posts, state.clicks.at(-1)], [posts, killAt]);
+    });
+  },
+  "a stopped run can be repeated, also after a dry run": async () => {
+    await inOneWorld(async (keep) => {
+      assert.equal((await repost({ keep, dryRun: true })).out.success, true);
+      assert.equal((await repost({ keep, site: { entries: 2 } })).out.errorCode, "unknown");
+      const { out, state } = await repost({ keep });
+      assert.deepEqual([out.success, state.posts], [true, 1]);
+    });
+  },
+  "a dry run asks Signals for nothing, and its click on Repost counts for every later run": async () => {
+    const dry = await repost({ dryRun: true });
+    assert.deepEqual([dry.out.success, dry.urls, dry.marks], [true, [], []]);
+    const noMenu = await staysUncertain({ dryRun: true, site: { noMenu: true } }, /LinkedIn Repost was clicked/);
+    assert.deepEqual(noMenu.marks, [markName("item-li")]);
+    for (const dryRun of [false, true]) {
+      const { state } = await staysUncertain({ dryRun, mark: "item-li", payload: { jobId: "a-later-job" } }, /Another run/);
+      assert.deepEqual(state.clicks, []);
+    }
+    const [other, plain] = await Promise.all([repost({ mark: "another-item" }), publish({ mark: "item-li" })]);
     assert.deepEqual([other.out.success, plain.out.success], [true, true]);
-    assert.deepEqual([dry.marks, posted.marks, noMenu.marks], [[], [markName("job-li")], [markName("job-li")]]);
   },
   "opens the new post only on linkedin.com itself": async () => {
     const { out, state } = await repost({ site: { newPost: "https://evil.linkedin.com/feed/update/urn:li:activity:7123456789/" } });
@@ -331,12 +409,17 @@ Object.assign(cases, {
     await stopsBeforePost({ urn: "urn:li:activity:7300000000000000002" }, "source_unavailable", /another post/);
     await stopsBeforePost({ postUrl: "https://www.linkedin.com/feed/" }, "source_unavailable", /doesn't say which post/);
     await stopsBeforePost({ postUrl: "https://example.com/feed/update/urn:li:activity:7300000000000000001/" }, "source_unavailable", /didn't open on LinkedIn/);
+    await stopsBeforePost({ text: "Something else entirely.", comment: "Most teams measure the wrong thing. Here is what we changed." }, "source_unavailable", /approved first words/);
+    await stopsBeforePost({ author: "Kim Other", commenter: "Alex Example" }, "source_unavailable", /another author/);
+    await stopsBeforePost({ noAuthorLink: true, commenter: "Alex Example" }, "source_unavailable", /another author/);
+    await stopsBeforePost({ noAuthorLink: true, noReactions: true, commenter: "Alex Example" }, "source_unavailable", /another author/);
+    await stopsBeforePost({ menuInPage: true }, "source_unavailable", /already in the page/);
     await stopsBeforePost({ related: true }, "source_unavailable", /more than one post/);
     await stopsBeforePost({ postUrl: "https://www.linkedin.com/authwall?x=1" }, "session_expired", /isn't signed in/);
   },
   "takes the same post under its share number, and a button whose label says more": async () => {
-    const { out } = await repost({ site: { postUrl: "https://www.linkedin.com/feed/update/urn:li:share:7299999999999999999/", buttonLabel: "Repost this post" } });
-    assert.equal(out.success, true);
+    const { out, state } = await repost({ site: { postUrl: "https://www.linkedin.com/feed/update/urn:li:share:7299999999999999999/", buttonLabel: "Repost this post" } });
+    assert.deepEqual([out.success, state.clicks], [true, REPOST_CLICKS]);
   },
   "a post without a text needs its number, on the page and in the window": async () => {
     const payload = { sourcePost: { author: "Alex Example", opening: "" } };
@@ -351,6 +434,7 @@ Object.assign(cases, {
       [{ noCard: true, above: "<p>Alex Example</p><p>Most teams measure the wrong thing. Here is what we changed.</p>" }, /approved author/],
       [{ cardAuthor: "Kim Other" }, /approved author/],
       [{ cardText: "The original post that Alex had reposted." }, /approved post/],
+      [{ cardLink: SOURCE.replace("0001/", "0002/") }, /another post/],
     ]) await stopsBeforePost(site, "source_unavailable", message, REPOST_CLICKS.slice(0, 3));
     assert.equal((await repost({ site: { cardText: "Most teams measure the wrong thing. Here…more" } })).out.success, true);
   },
@@ -358,8 +442,17 @@ Object.assign(cases, {
     const { out, state } = await repost({ site: { commentDraft: "A comment" }, dryRun: true });
     assert.equal(out.success, true);
     assert.ok(!state.clicks.includes("comment"));
+    await stopsBeforePost({ fields: 2 }, "timeout", /one text field/, REPOST_CLICKS.slice(0, 2));
     await stopsBeforePost({ draft: "An old draft" }, "tiptap_desync", /another text/, REPOST_CLICKS.slice(0, 3));
     await stopsBeforePost({ postDisabled: true }, "post_button_disabled", /disabled/, REPOST_CLICKS.slice(0, 3));
+  },
+  "takes a short beginning before a link only from the page with the approved number": async () => {
+    const payload = { sourcePost: { author: "Alex Example", opening: "Read our new report:" } };
+    const text = "Read our new report: https://lnkd.in/abc";
+    assert.equal((await repost({ site: { text }, payload })).out.success, true);
+    const share = "https://www.linkedin.com/feed/update/urn:li:share:7299999999999999999/";
+    await stopsBeforePost({ text, postUrl: share }, "source_unavailable", /approved first words/, [], payload);
+    await stopsBeforePost({ text: "Read our new report: it is out" }, "source_unavailable", /approved first words/, [], payload);
   },
   "says that a repost is there only when its page shows the text and the approved author": async () => {
     const opensNothingElse = [];
@@ -369,16 +462,23 @@ Object.assign(cases, {
       [{ repostGone: true }, /doesn't show its text/, 1],
       [{ repostText: "Other words" }, /doesn't show its text/, 1],
       [{ repostAuthor: "Kim Other" }, /doesn't show the approved author/, 1],
+      [{ repostAuthor: "Kim Other", repostHeader: "Alex Example" }, /doesn't show the approved author/, 1],
+      [{ repostUrl: "https://www.linkedin.com/authwall?x=1" }, /asked for a sign-in when the new repost was opened/, 1],
+      [{ repostUrl: "https://www.linkedin.com/login" }, /asked for a sign-in/, 1],
+      [{ repostUrl: "https://example.com/" }, /didn't open on LinkedIn/, 1],
+      [{ noUrlAfterPost: true }, /didn't open on LinkedIn/, 1],
+      ...["click", "eval", "open", "wait"].map((command) => [{ failAfterPost: command }, /Target closed/, 0]),
     ]) {
-      const { out, state } = await repost({ site });
-      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.posted], [false, true, "verify_uncertain", true], JSON.stringify(site));
-      assert.match(out.error, message);
+      const { out, state } = await staysUncertain({ site }, message);
+      assert.equal(state.posts, 1, JSON.stringify(site));
       assert.match(out.error, /do not click Post again/);
       const after = state.opened.slice(2);
       assert.equal(after.length, opened, JSON.stringify(after));
       opensNothingElse.push(...after);
     }
     assert.ok(opensNothingElse.every((url) => url === NEW_POST));
+    const text = "This is what we saw last week, too, in three teams.";
+    await staysUncertain({ payload: { text }, site: { repostText: `${text} And more.` } }, /doesn't show its text/);
   },
   "refuses a payload that isn't an approved repost before it opens anything": async () => {
     for (const payload of [
@@ -401,7 +501,12 @@ Object.assign(cases, {
       ["Read what we found out in these two years: https://lnkd.in/x now", "Read what we found out in these two years: https://example.com/a", true, true],
       ["https://lnkd.in/x", "https://example.com/a", false, false],
       ["", "", false, false],
+      ["That’s “it”", "That's \"it\"", false, true],
+      ["\u2066Short\u2069 po\u00ADst\u200F", "Short\u2060 post", false, true],
+      ["Step  done", "Step 1\uFE0F\u20E3 done", false, true],
+      ["Read this: https://lnkd.in/x", "Read this:", false, false],
     ]) assert.equal(isSameText(shown, known, whole), expected, JSON.stringify([shown, known, whole]));
+    assert.equal(isAuthorName("Kim O’Neil", "Kim O'Neil"), true);
     for (const [shown, expected] of [
       ["Alex Example", true], ["Alex ExampleAlex Example", true], ["Alex Example • 2nd", true], ["Alex Example, PhD", true],
       ["Alex Example Smith", false], ["Dr. Alex Example", false], ["Alex Examples", false], ["", false],

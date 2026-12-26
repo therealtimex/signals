@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { z } from "zod";
 import { AgentToolError, type AgentToolContext } from "@/lib/agent-tools/types";
 import { createContentItem, getContentItem } from "@/lib/db/queries/content";
-import { getLaunchById } from "@/lib/db/queries/launches";
 import { getMediaAsset, MEDIA_DIR } from "@/lib/db/queries/media";
 import { resolveTargetById } from "@/lib/db/queries/platform-targets";
 import { listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
@@ -15,12 +14,12 @@ import {
   PUBLISH_JOB_KINDS,
   PUBLISH_PLATFORM_TARGETS,
 } from "@/lib/publish/payload";
+import { withoutHiddenRepost } from "@/lib/publish/linkedin-repost";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import type { PublishPlatformTarget } from "@/lib/publish/types";
 import { isProfilePublishTemplateConfig, readProfilePublishConfig } from "@/lib/workflows/profile-publish";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
-import { readContentWriting, readContentWritingState } from "@/lib/writing/content-writing";
-import { repostForAgent } from "@/lib/writing/repost-source";
+import { readContentWritingState } from "@/lib/writing/content-writing";
 
 export const uploadPublishMediaSchema = z.object({
   filename: z.string().min(1).max(255).regex(/^[^/\\]+$/),
@@ -164,12 +163,5 @@ export async function handleSendContentToAgent(
   }
   const payload: Partial<typeof result.payload> = { ...result.payload };
   if (listPrivateLaunchItemIds([item.id]).has(item.id)) delete payload.title;
-  // The agent that sends the item isn't the one that publishes it: a private source stays hidden here (#563).
-  const writing = readContentWriting(item);
-  if (!payload.sourcePost || !repostForAgent(writing, writing?.launchId ? getLaunchById(writing.launchId) : null).repostOfRedacted) {
-    return { ...result, payload };
-  }
-  delete payload.sourcePost;
-  delete payload.sourcePostUrl;
-  return { ...result, payload: { ...payload, sourcePostRedacted: true as const } };
+  return { ...result, payload: withoutHiddenRepost(payload, item.id) };
 }

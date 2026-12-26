@@ -97,10 +97,11 @@ a draft with another text or another post needs a new one. Signals takes the add
 words of your own isn't supported.
 
 When you say to publish it, an agent reposts it with the LinkedIn profile you chose. That profile must be
-signed in in its RealTimeX Browser session, and LinkedIn must be in English. The agent stops before posting
-when the page doesn't show the approved post. Sometimes LinkedIn gives no proof that the repost is out.
-Signals then says so and doesn't try again: look at the activity of your profile. If the repost is there,
-give the agent its link. If not, ask for a new draft.
+signed in in its RealTimeX Browser session, and LinkedIn must be in English. The publish script stops
+before posting when the page doesn't show the approved author and first words. Sometimes LinkedIn gives
+no proof that the repost is out. The content list then normally says "Not confirmed" and has no "Retry": look at
+the activity of your profile. If the repost is
+there, give the agent its link. If not, ask for a new draft of it and approve that.
 
 The evidence spine prevents unsupported facts, numbers, dates, names, quotes, and citations from
 slipping into a rewrite. A changed spine, body, target, voice, or audit invalidates old approval

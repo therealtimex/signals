@@ -10,12 +10,12 @@
  */
 "use strict";
 
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { existsSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { verifyPublishJob } = require("./publish-job-guard.cjs");
+const { askForRepostJob, verifyPublishJob } = require("./publish-job-guard.cjs");
 const { parseEvalJsonValue } = require("./parse-eval-json-array.cjs");
 const { PAGE_JS, WITH_THOUGHTS_LABEL, approvedRepost } = require("./linkedin-repost-page.cjs");
 
@@ -37,6 +37,10 @@ let resultEmitted = false;
 let submittedAs = null;
 /** What was clicked that may have posted. */
 let submittedWith = "Post";
+/** The repost job that this run holds in Signals: { payload, run }. */
+let held = null;
+/** Another run for this repost may have posted it; this one clicked nothing. */
+let otherRunMayHavePosted = false;
 
 function logPhase(message) {
   process.stderr.write(`linkedin-publish: ${message}\n`);
@@ -48,9 +52,29 @@ function emit(result) {
   process.exit(result.success ? 0 : 1);
 }
 
+/** Gives the job back once, because this run posted nothing. Returns what to say when Signals can't be told. */
+async function giveBackJob() {
+  if (!held) return "";
+  const { payload, run } = held;
+  held = null;
+  const { answer } = await askForRepostJob("give_back", { payload, run, baseUrl: process.env.SIGNALS_BASE_URL });
+  return answer === null ? " Signals didn't confirm that this run is over, so it can still treat the repost as one that may be out." : "";
+}
+
 /** Every way to fail ends here. Once Post may have been clicked, no failure may invite another try. */
-function emitFailure(message, errorCode = "unknown") {
-  if (submittedAs === null) emit({ success: false, error: message, errorCode });
+async function emitFailure(message, errorCode = "unknown") {
+  if (otherRunMayHavePosted) {
+    emit({
+      success: false,
+      postSubmitted: true,
+      error: "Another run of this script for the same repost may have posted it. This run clicked nothing. Look at the profile's activity on LinkedIn, and don't run the script again.",
+      errorCode: "verify_uncertain",
+    });
+  }
+  if (submittedAs === null) {
+    const note = await giveBackJob();
+    emit({ success: false, error: `${message}${note}`, errorCode });
+  }
   emit({
     success: false,
     postSubmitted: true,
@@ -485,12 +509,31 @@ function findPublishedPost(linksBefore, deadline) {
 }
 
 /**
- * A file that says that a run for this job clicked something that may have posted a repost. It outlives
- * a run that was cut off, for example by the time limit of the agent's shell.
+ * A dry run doesn't take the job, and can run without one. This file says that a dry run is about to click
+ * "Repost", or has clicked it and saw no menu yet. It goes as soon as the menu is there.
  */
-function repostMark(payload) {
-  const job = createHash("sha256").update(String(payload.jobId ?? payload.contentItemId ?? payload.sourcePostUrl)).digest("hex");
-  return join(tmpdir(), `signals-linkedin-repost-${job.slice(0, 32)}`);
+function dryRunMark(payload) {
+  const item = createHash("sha256").update(String(payload.contentItemId ?? payload.jobId ?? payload.sourcePostUrl)).digest("hex");
+  return join(tmpdir(), `signals-linkedin-repost-${item.slice(0, 32)}`);
+}
+
+/** Makes a real run the only one that may post, or stops. A dry run only writes down that it clicks. */
+async function takeJob(payload, dryRun) {
+  if (dryRun) {
+    try {
+      writeFileSync(dryRunMark(payload), "Repost", { flag: "wx" });
+    } catch (error) {
+      otherRunMayHavePosted ||= error?.code === "EEXIST";
+      throw { message: `Could not write down that this run clicks: ${error?.message}. Nothing was posted.` };
+    }
+    return;
+  }
+  held = { payload, run: randomUUID() };
+  const { answer, code, error } = await askForRepostJob("take", { ...held, baseUrl: process.env.SIGNALS_BASE_URL });
+  if (answer === "done") return;
+  if (answer === "refused") held = null;
+  otherRunMayHavePosted ||= code === "REPOST_MAY_BE_OUT";
+  throw { message: `Signals didn't give the job to this run${error ? ` (${error})` : ""}. Nothing was posted.` };
 }
 
 /** Runs one of the readings of `linkedin-repost-page.cjs` in the page. */
@@ -512,29 +555,36 @@ function unavailable(message) {
   return { message: `${message} Nothing was posted.`, errorCode: "source_unavailable" };
 }
 
-/** The page the tab shows; stops when that is a sign-in page or another site. */
-function assertOnLinkedIn(context) {
+/** Where the tab is: `url` on LinkedIn, or null, and whether that page asks for a sign-in. */
+function whereOnLinkedIn() {
   let url = null;
   try {
     url = new URL(runAb(["get", "url"]).stdout);
   } catch {
     // No page.
   }
-  if (!url || !/(^|\.)linkedin\.com$/i.test(url.hostname)) throw unavailable(`${context} didn't open on LinkedIn.`);
-  if (LINKEDIN_SIGNED_OUT_PATHS.some((part) => url.pathname.toLowerCase().startsWith(part))) {
+  if (!url || !/(^|\.)linkedin\.com$/i.test(url.hostname)) return { url: null, isSignedOut: false };
+  return { url: url.href, isSignedOut: LINKEDIN_SIGNED_OUT_PATHS.some((part) => url.pathname.toLowerCase().startsWith(part)) };
+}
+
+/** The address of the approved post's page. Only for the time before anything is clicked. */
+function sourcePageUrl() {
+  const { url, isSignedOut } = whereOnLinkedIn();
+  if (!url) throw unavailable("The post to repost didn't open on LinkedIn.");
+  if (isSignedOut) {
     throw { message: "LinkedIn isn't signed in. Sign in to LinkedIn in this browser session, then try again. Nothing was posted.", errorCode: "session_expired" };
   }
-  return url.href;
+  return url;
 }
 
 /**
  * Opens the approved post and its "Repost with your thoughts". The entry "Repost" next to it posts at
  * once and is never clicked. Nor is a "Repost" button that doesn't say that it opens a menu.
  */
-function openRepostComposer(approved, handle, mark) {
+async function openRepostComposer(approved, handle, payload, dryRun) {
   requireAb(["open", approved.url], "open the post to repost", "source_unavailable");
   sleep(2000);
-  const read = () => readPage("readSource", { ...approved, pageUrl: assertOnLinkedIn("The post to repost") }, "read the post to repost");
+  const read = () => readPage("readSource", { ...approved, pageUrl: sourcePageUrl() }, "read the post to repost");
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
   let source = read();
   while (source?.problem && Date.now() < deadline) {
@@ -543,15 +593,15 @@ function openRepostComposer(approved, handle, mark) {
   }
   if (source?.problem !== null) throw unavailable(source?.problem ?? "The post to repost can't be read.");
 
+  await takeJob(payload, dryRun);
   logPhase('clicking Repost to open its menu; without a menu the repost may be out');
-  writeFileSync(mark, "Repost");
   submittedAs = handle;
   submittedWith = "Repost";
   requireAb(["click", '[data-signals-button="repost"]'], "open LinkedIn's repost menu");
   const menu = readPageUntil("readMenu", { withThoughtsLabel: WITH_THOUGHTS_LABEL }, "read LinkedIn's repost menu", (answer) => answer?.entries > 0);
   if (!(menu?.entries > 0)) throw { message: 'no menu with "Repost with your thoughts" opened' };
   // The menu is open, so that click has posted nothing.
-  unlinkSync(mark);
+  if (dryRun) unlinkSync(dryRunMark(payload));
   submittedAs = null;
   submittedWith = "Post";
   logPhase("the menu is open, nothing is posted");
@@ -561,11 +611,12 @@ function openRepostComposer(approved, handle, mark) {
   const editors = readPageUntil("markRepostEditor", { css: LI_SELECTORS.tiptapEditor }, "find the repost's editor", (count) => count === 1);
   if (editors !== 1) throw { message: "LinkedIn's repost window didn't open with one text field. Nothing was posted.", errorCode: "timeout" };
   editorSelector = REPOST_EDITOR;
+  return source.showsNumber === true;
 }
 
 /** The window for the repost must show the approved post below the text. */
-function assertRepostCard(approved) {
-  const card = readPageUntil("readCard", { ...approved, editor: editorSelector }, "read the post in the repost window", (answer) => answer?.problem === null);
+function assertRepostCard(approved, showsNumber) {
+  const card = readPageUntil("readCard", { ...approved, showsNumber, editor: editorSelector }, "read the post in the repost window", (answer) => answer?.problem === null);
   if (card?.problem !== null) throw unavailable(card?.problem ?? "The repost window can't be read.");
 }
 
@@ -576,7 +627,9 @@ function assertRepostCard(approved) {
 function assertRepostIsThere(post, approved, text) {
   requireAb(["open", post.platformUrl], "open the new repost");
   sleep(2000);
-  assertOnLinkedIn("The new repost");
+  const { url, isSignedOut } = whereOnLinkedIn();
+  if (!url) throw { message: `the page of the new repost didn't open on LinkedIn, at the address ${post.platformUrl}` };
+  if (isSignedOut) throw { message: `LinkedIn asked for a sign-in when the new repost was opened, at the address ${post.platformUrl}` };
   const found = readPageUntil("readRepost", { ...approved, text }, "read the new repost", (answer) => answer?.problem === null);
   if (found?.problem !== null) throw { message: `${found?.problem ?? "The new repost can't be read."} LinkedIn gave the address ${post.platformUrl}` };
 }
@@ -588,12 +641,6 @@ async function main() {
   try {
     validatePayload(payload);
     const approved = approvedRepost(payload);
-    const mark = approved && repostMark(payload);
-    if (mark && existsSync(mark)) {
-      submittedAs = payload.expectedHandle ?? null;
-      submittedWith = readFileSync(mark, "utf8") || "Post";
-      throw { message: "an earlier run of this script for the same job did that and didn't finish", errorCode: "verify_uncertain" };
-    }
     logPhase(`start dryRun=${dryRun}`);
     if (!dryRun) {
       await verifyPublishJob({
@@ -601,6 +648,12 @@ async function main() {
         platform: "linkedin",
         baseUrl: process.env.SIGNALS_BASE_URL,
       });
+    }
+    if (approved && existsSync(dryRunMark(payload))) {
+      // The real run takes the job, so that Signals knows it, too.
+      otherRunMayHavePosted = true;
+      if (!dryRun) await takeJob(payload, dryRun);
+      throw { message: "a dry run clicked Repost and didn't finish" };
     }
     connectSession(port);
     const startedInBlankTab = runAb(["get", "url"]).stdout === SIGNALS_BLANK_TAB_URL;
@@ -619,8 +672,9 @@ async function main() {
     }
     const handle = expectedHandle ?? `/in/${detectedHandle}`;
 
+    let showsNumber = false;
     if (approved) {
-      openRepostComposer(approved, handle, mark);
+      showsNumber = await openRepostComposer(approved, handle, payload, dryRun);
     } else {
       openLinkedInFeed();
       openComposer();
@@ -637,7 +691,7 @@ async function main() {
     // pictures come last: nothing else is asked of the browser between that count and the click.
     const postButton = assertPreFlight(payload.text);
     const linksBefore = readPostLinks();
-    if (approved) assertRepostCard(approved);
+    if (approved) assertRepostCard(approved, showsNumber);
     if (mediaPaths.length > 0) assertMediaKept(confirmedMedia, payload.text);
 
     if (dryRun) {
@@ -651,7 +705,6 @@ async function main() {
     }
 
     logPhase("clicking Post; from here on the post may be out");
-    if (mark) writeFileSync(mark, "Post");
     submittedAs = handle;
     const deadline = Date.now() + WAIT_TIMEOUT_MS;
     requireAb(["click", postButton], "click linkedin post button");
@@ -659,7 +712,7 @@ async function main() {
 
     const post = findPublishedPost(linksBefore, deadline);
     if (!post) {
-      emitFailure("LinkedIn showed no link to it");
+      await emitFailure("LinkedIn showed no link to it");
       return;
     }
     if (approved) {
@@ -671,8 +724,9 @@ async function main() {
     if (startedInBlankTab) runAb(["open", SIGNALS_BLANK_TAB_URL], 10_000);
     emit({ success: true, handle, ...post });
   } catch (err) {
+    otherRunMayHavePosted ||= err?.isTaken === true;
     const message = err?.message ?? String(err);
-    emitFailure(message, err?.errorCode ?? (message.toLowerCase().includes("captcha") ? "captcha" : "unknown"));
+    await emitFailure(message, err?.errorCode ?? (message.toLowerCase().includes("captcha") ? "captcha" : "unknown"));
   }
 }
 

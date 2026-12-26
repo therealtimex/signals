@@ -36,7 +36,7 @@ export function RepostSourceCard({ writing }: { writing: unknown }) {
         </a>
         {profile && <p className="break-words">Repost as {profile}</p>}
         <p className="text-muted-foreground">
-          Once this one is approved, an agent reposts it on LinkedIn when you say so. This is in beta.
+          Signals never reposts by itself: an agent does it, once you have approved it and say so. This is in beta.
         </p>
       </CardContent>
     </Card>

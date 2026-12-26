@@ -295,7 +295,7 @@ describe("what the person sees (#563)", () => {
   it("shows whose post it is, its link, the profile, and that the agent read it", async () => {
     const { contentItemId } = await materialize(await save(draft(await launch())));
     const html = render(readContentWriting(getContentItem(contentItemId)!));
-    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "Once this one is approved, an agent reposts it on LinkedIn when you say so"]) {
+    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "an agent does it, once you have approved it and say so"]) {
       expect(html).toContain(text);
     }
   });

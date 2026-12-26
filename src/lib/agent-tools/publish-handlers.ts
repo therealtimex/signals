@@ -33,6 +33,7 @@ import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 import { normalizePublishJobKind, resolveSourcePostUrl } from "@/lib/publish/payload";
 import { PUBLISH_PLATFORM_TARGETS } from "@/lib/publish/payload";
+import { isUnconfirmedRepost } from "@/lib/publish/job-state";
 import { isLinkedInRepost, REPOST_ADAPTER, whyNotNewRepost, whyNotStarted } from "@/lib/publish/linkedin-repost";
 import type { PublishJobStatus, PublishJobTarget, PublishPlatformTarget } from "@/lib/publish/types";
 import type { PublishErrorCode } from "@/lib/browser/publishers/types";
@@ -319,7 +320,7 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
   const isRepost = isLinkedInRepost(job.payloadParsed);
   // A repost without proof can turn up later on the profile. Then, once, the result is put right.
   const isFoundLater = isRepost && normalized.success
-    && existingTarget.status === "failed" && existingTarget.errorCode === "verify_uncertain";
+    && isUnconfirmedRepost(existingTarget);
   if (isTerminalTarget(existingTarget.status) && !isFoundLater) {
     if (targetMatchesResult(existingTarget, normalized)) {
       return {
@@ -345,7 +346,7 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     if (!normalized.handle?.trim() || !normalized.platformPostId?.trim()) {
       return { error: "handle and platformPostId are required on success" };
     }
-    const repostProblem = isRepost ? whyNotNewRepost(job.payloadParsed, normalized.platformPostId, normalized.platformUrl) : null;
+    const repostProblem = isRepost ? whyNotNewRepost(job.payloadParsed, existingTarget, normalized) : null;
     if (repostProblem) return { error: repostProblem, ...(leaseStale ? { leaseStale: true } : {}) };
 
     if (!recordOnly) {

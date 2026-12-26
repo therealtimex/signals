@@ -1,17 +1,19 @@
 import { getContentItem } from "@/lib/db/queries/content";
 import type { PublishJobView } from "@/lib/db/queries/publish-jobs";
+import { isUnconfirmedRepost } from "@/lib/publish/job-state";
+import { isLinkedInRepost } from "@/lib/publish/linkedin-repost";
 import type { PublishJobTarget } from "@/lib/publish/types";
 import { appendRtxThreadMessage } from "@/lib/rtx/runtime-sessions";
 import type { EnvLike } from "@/lib/rtx/env";
 
-function formatTargetLine(target: PublishJobTarget): string {
+function formatTargetLine(target: PublishJobTarget, isRepost: boolean): string {
   if (target.status === "published") {
     const handle = target.handle?.trim();
     const url = target.platformUrl?.trim();
     const details = [handle, url].filter(Boolean).join(" · ");
     return `- **${target.platform}**: published${details ? ` — ${details}` : ""}`;
   }
-  if (target.status === "failed" && target.errorCode === "verify_uncertain") {
+  if (isRepost ? isUnconfirmedRepost(target) : target.status === "failed" && target.errorCode === "verify_uncertain") {
     return `- **${target.platform}**: not confirmed, it may be out — ${target.error?.trim() || "look at the profile before anything else"}`;
   }
   if (target.status === "failed") {
@@ -34,7 +36,7 @@ export function formatPublishCompletionThreadMessage(
     `Status: **${job.status}**`,
     ...(job.payloadParsed.sourcePost ? [`Repost of: ${job.payloadParsed.sourcePost.author} · ${job.payloadParsed.sourcePostUrl}`] : []),
     "",
-    ...job.targetsParsed.map(formatTargetLine),
+    ...job.targetsParsed.map((target) => formatTargetLine(target, isLinkedInRepost(job.payloadParsed))),
   ];
   return lines.join("\n");
 }

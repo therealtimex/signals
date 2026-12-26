@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { withoutHiddenRepost } from "@/lib/publish/linkedin-repost";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import {
   ExternalEffectDeniedError,
@@ -50,7 +51,10 @@ export async function POST(req: Request) {
       );
     }
 
-    return NextResponse.json(result, { status: 202 });
+    return NextResponse.json(
+      { ...result, payload: withoutHiddenRepost(result.payload, parsed.data.contentItemId) },
+      { status: 202 }
+    );
   } catch (err) {
     if (err instanceof ExternalEffectDeniedError) return externalEffectDeniedResponse(err);
     return NextResponse.json(

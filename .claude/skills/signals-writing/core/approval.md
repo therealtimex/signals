@@ -64,6 +64,7 @@ Take it from `variants[].repostOf`: `author`, `opening`, `url`. Say "no text" wh
 the draft with a new `repostOf`. Don't ask for an approval of the repost before the card shows whose post it is.
 Sending it works as in "Publish handoff": Signals takes the reposted post from the approved item. When Signals answers
 `repost_may_be_out`, an earlier try may have posted it: ask the person to look at the profile's activity on LinkedIn first.
+If the repost isn't there, store the text as a new variant, not as a change of this one, and ask for a new approval.
 
 ### Audit, Text and Length lines
 

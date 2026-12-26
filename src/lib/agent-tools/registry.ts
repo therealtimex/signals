@@ -1203,7 +1203,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   complete_publish: {
     name: "complete_publish",
     description:
-      "Record per-platform publish results for a terminal-agent job and update CRM bookkeeping. A LinkedIn repost that ended with verify_uncertain can be reported once more with success: true when it is found.",
+      "Record per-platform publish results for a terminal-agent job and update CRM bookkeeping. A LinkedIn repost that ended without proof can be reported once more with success: true when it is found.",
     category: "content",
     schema: completePublishSchema,
     parameters: zodToParameters(completePublishSchema),

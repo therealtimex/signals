@@ -26,6 +26,9 @@ function localBaseUrl(value) {
   return url.origin;
 }
 
+/** What this skill says it can do, when it asks for the job of a LinkedIn repost. */
+const REPOST_ADAPTER = "linkedin-quote";
+
 async function readJson(fetchImpl, url) {
   let response;
   try {
@@ -75,13 +78,18 @@ async function verifyPublishJob({ payload, platform, baseUrl, fetchImpl = fetch 
     fail("payload.jobId and payload.contentItemId are required for a live post");
   }
   const origin = localBaseUrl(baseUrl);
+  const isRepost = platform === "linkedin" && payload.kind === "quote";
   const jobResponse = await readJson(
     fetchImpl,
-    `${origin}/api/content/publish-jobs/${encodeURIComponent(jobId)}`
+    `${origin}/api/content/publish-jobs/${encodeURIComponent(jobId)}${isRepost ? `?adapter=${REPOST_ADAPTER}` : ""}`
   );
   const job = jobResponse?.job;
   if (jobResponse?.success !== true || job?.id !== jobId) fail("publish job was not found");
   if (job.contentItemId !== contentItemId) fail("job points to a different Content item");
+  // A repost that another run has taken may be out, whatever became of the job since.
+  if (isRepost && (job.targets ?? []).some((target) => target.platform === platform && target.repostRun && target.status !== "published")) {
+    throw { message: "another run has taken this job", errorCode: "verify_uncertain", isTaken: true };
+  }
   if (job.status !== "publishing" || job.stale) fail("job is not actively publishing");
   if (!Array.isArray(job.payload?.platforms) || !job.payload.platforms.includes(platform)) {
     fail("job does not include this platform");
@@ -151,4 +159,26 @@ async function verifyPublishJob({ payload, platform, baseUrl, fetchImpl = fetch 
   return { jobId, contentItemId, targetId: target.targetId ?? null };
 }
 
-module.exports = { localBaseUrl, verifyPublishJob };
+/**
+ * Asks Signals once to give the job of a LinkedIn repost to this run ("take"), or tells it that this run
+ * posted nothing ("give_back"). `answer` is null when no clear one came: then the script doesn't know
+ * who holds the job.
+ */
+async function askForRepostJob(action, { payload, run, baseUrl, fetchImpl = fetch }) {
+  const url = `${localBaseUrl(baseUrl)}/api/content/publish-jobs/${encodeURIComponent(String(payload.jobId))}`;
+  try {
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, run, adapter: REPOST_ADAPTER, targetId: payload.targetId }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await response.json();
+    if (response.ok && body?.success === true) return { answer: "done" };
+    return { answer: response.status === 409 ? "refused" : null, code: body?.code, error: body?.error };
+  } catch {
+    return { answer: null };
+  }
+}
+
+module.exports = { askForRepostJob, localBaseUrl, verifyPublishJob };

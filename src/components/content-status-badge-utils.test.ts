@@ -9,6 +9,7 @@ describe("getContentStatusPresentation", () => {
     ["published", { tone: "success", label: "Published" }],
     ["imported", { tone: "neutral", label: "Imported" }],
     ["failed", { tone: "danger", label: "Failed", icon: "alert" }],
+    ["unconfirmed", { tone: "danger", label: "Not confirmed", icon: "alert" }],
   ])("maps %s to its semantic presentation", (status, expected) => {
     expect(getContentStatusPresentation(status)).toEqual(expected);
   });

@@ -48,6 +48,8 @@ export interface PublishJobTarget {
   errorCode?: string;
   startedAt?: number;
   completedAt?: number;
+  /** The one run of the script that may post a LinkedIn repost. While it is here, the repost may be out. */
+  repostRun?: { id: string; takenAt: number };
   /** What was reported before the post was found (LinkedIn reposts). */
   earlierResult?: { status: "failed"; error?: string; errorCode?: string; completedAt?: number };
 }

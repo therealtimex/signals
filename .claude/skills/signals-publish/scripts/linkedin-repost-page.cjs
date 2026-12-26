@@ -12,11 +12,17 @@
 const REPOST_LABEL = "Repost";
 const WITH_THOUGHTS_LABEL = "Repost with your thoughts";
 
-/** Text as it can be compared: LinkedIn shows emoji as pictures and breaks lines in its own way. */
+/**
+ * Text as it can be compared: LinkedIn shows emoji and keycaps as pictures and breaks lines in its own way,
+ * and quotation marks and marks that nobody sees differ between two copies of a text.
+ */
 function plainText(value) {
   return String(value ?? "")
     .normalize("NFC")
-    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200B-\u200D\u20E3\uFE0E\uFE0F\uFEFF]/gu, "")
+    .replace(/[0-9#*]\uFE0F?\u20E3/g, "")
+    .replace(/[\u2018\u2019\u201A\u201B\u02BC\u2032\u00B4\u0060]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/g, '"')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\u20E3\uFE0E\uFE0F\uFEFF]/gu, "")
     .replace(/hashtag(?=#)/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -31,13 +37,15 @@ function comparable(value) {
 
 /**
  * Whether a text in the page is the known one. `known` can be only the first words, unless `isWhole`.
- * Anything shorter than 30 characters must be the same from end to end.
+ * Anything shorter than 30 characters must be the same from end to end, or, when the page shows the
+ * number of the approved post (`showsNumber`), up to exactly where the page has a link or cuts the text.
  */
-function isSameText(shown, known, isWhole) {
+function isSameText(shown, known, isWhole, showsNumber) {
   const page = comparable(shown);
   const own = comparable(known);
   if (!page.all || !own.all) return false;
   if (page.all === own.all) return true;
+  if (showsNumber && page.isCut && page.start && page.start === own.start) return true;
   const length = Math.min(page.start.length, own.start.length);
   if (length < 30 || page.start.slice(0, length) !== own.start.slice(0, length)) return false;
   // The page may show less only where it cuts the text, and more only when just the first words are known.
@@ -98,8 +106,9 @@ function readSource(document, { key, author, opening, pageUrl, repostLabel, with
   // One post can have an activity number and a share number, but not two of a kind.
   const [kind] = key.split(":");
   if (shown.some((other) => other !== key && other.startsWith(`${kind}:`))) return problem("The page shows another post than the approved one.");
-  const hasText = Array.from(post.querySelectorAll("*")).some((element) => comesBefore(element, button) && isSameText(element.textContent, opening, false));
-  if (opening ? !hasText : !shown.includes(key)) {
+  const showsNumber = shown.includes(key);
+  const hasText = Array.from(post.querySelectorAll("*")).some((element) => comesBefore(element, button) && isSameText(element.textContent, opening, false, showsNumber));
+  if (opening ? !hasText : !showsNumber) {
     return problem(opening ? "The post on the page doesn't begin with the approved first words." : "The page doesn't prove that it shows the approved post, which has no text.");
   }
   const opensMenu = [button, button.parentElement].some((element) =>
@@ -108,7 +117,7 @@ function readSource(document, { key, author, opening, pageUrl, repostLabel, with
   if (menuEntries(document, withThoughtsLabel).length > 0) return problem("LinkedIn's repost menu is already in the page.");
   document.querySelectorAll('[data-signals-button="repost"]').forEach((element) => element.removeAttribute("data-signals-button"));
   button.setAttribute("data-signals-button", "repost");
-  return { problem: null };
+  return { problem: null, showsNumber };
 }
 
 /** Counts the entries for a repost with own words and marks a single one. */
@@ -126,7 +135,7 @@ function markRepostEditor(document, { css }) {
 }
 
 /** Checks that the window shows the approved post below the text. */
-function readCard(document, { key, author, opening, editor }) {
+function readCard(document, { key, author, opening, editor, showsNumber }) {
   const field = document.querySelector(editor);
   const composer = field && field.closest('[role="dialog"], .share-box');
   if (!composer) return { problem: "LinkedIn's repost window is no longer open." };
@@ -134,9 +143,14 @@ function readCard(document, { key, author, opening, editor }) {
   if (!below.some((element) => isAuthorName(element.textContent, author))) {
     return { problem: "The repost window doesn't show the approved author below the text." };
   }
+  const numbers = below.flatMap((element) => [element.getAttribute("href"), element.getAttribute("data-urn")]).map(postKey).filter(Boolean);
+  const [kind] = key.split(":");
+  if (!numbers.includes(key) && numbers.some((other) => other.startsWith(`${kind}:`))) {
+    return { problem: "The repost window shows another post than the approved one." };
+  }
   const isThere = opening
-    ? below.some((element) => isSameText(element.textContent, opening, false))
-    : below.some((element) => [element.getAttribute("href"), element.getAttribute("data-urn")].some((value) => value && postKey(value) === key));
+    ? below.some((element) => isSameText(element.textContent, opening, false, showsNumber))
+    : numbers.includes(key);
   return { problem: isThere ? null : "The repost window doesn't show the approved post below the text." };
 }
 
