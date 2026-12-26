@@ -294,7 +294,10 @@ export async function createRtxPublishThread(
     },
     env,
     fetchImpl
-  );
+  ).catch((error: unknown) => {
+    // For a caller that would try again: RealTimeX stores the thread before it answers.
+    throw error instanceof Error ? Object.assign(error, { whileCreatingThread: true }) : error;
+  });
 
   const thread = body.thread as { slug?: string } | undefined;
   const threadSlug =

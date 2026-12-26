@@ -36,7 +36,9 @@ import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball
 import { resetCoreTables } from "@/test/db";
 import { createRunThreadHost, type RunThreadHost } from "@/test/run-thread-host";
 
-const source = vi.hoisted(() => ({ read: [] as Array<{ eventReportKeyHash?: string }> }));
+const source = vi.hoisted(() => ({
+  read: [] as Array<{ eventReportKeyHash?: string }>,
+}));
 vi.mock("@/lib/workflows/snowball-sources/service", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   prepareNetworkSnowballSource: async (input: { eventReportKeyHash?: string }) => {
@@ -251,6 +253,24 @@ describe("callers of a run that waits", () => {
       updateWorkflowRun(ahead, { status: "failed", config: "{}" });
       await sendWaitingRuns();
       expect(source.read.map(({ eventReportKeyHash }) => eventReportKeyHash)).toEqual([keyHash]);
+    });
+
+    it("keeps the key when another run gets in before it", async () => {
+      const { ahead, answer } = await startSnowball(signedIn);
+      const { id: templateId } = getSystemTemplateByName(NETWORK_SNOWBALL_TEMPLATE_NAME)!;
+      const { start } = readWaitingRunRecord(getWorkflowRun(answer.workflowRunId)!.config)!;
+      updateWorkflowRun(ahead, { status: "failed", config: "{}" });
+      let between = "";
+      host.state.whileSending = () => (between = occupy(templateId));
+      expect(await sendWaitingRuns()).toEqual({ sent: [], failed: [], cancelled: [] });
+      expect(source.read).toEqual([]);
+      const record = readWaitingRunRecord(getWorkflowRun(answer.workflowRunId)!.config);
+      expect(record).toMatchObject({ behindRunId: between, start });
+      expect(start.eventReportKeyHash).toEqual(expect.any(String));
+
+      updateWorkflowRun(between, { status: "failed", config: "{}" });
+      await sendWaitingRuns();
+      expect(source.read).toMatchObject([{ eventReportKeyHash: start.eventReportKeyHash }]);
     });
 
     it.each([

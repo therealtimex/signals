@@ -27,13 +27,21 @@ export function createRunThreadHost() {
     /** `hang` never answers, whatever the signal says. */
     listing: "ok" as "ok" | "fails" | "hang",
     /** The first call of a start, before it has a thread. */
-    workspace: "ok" as "ok" | "unreachable" | "hang",
+    workspace: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out" | "hang",
+    /** What the call that makes a thread answers. Except for "refused", the thread is there then. */
+    creation: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out",
     whileSending: null as null | (() => void),
     /** The calls that can't take longer than their time limit. */
     limited: [] as string[],
   };
   let created = 0;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const answer = (how: "ok" | "unreachable" | "refused" | "fails" | "times out", body: unknown) => {
+    if (how === "unreachable") throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    if (how === "refused") throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+    if (how === "times out") throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    return how === "fails" ? json({ error: "Not now" }, 503) : json(body);
+  };
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const slug = decodeURIComponent(url.pathname.split("/").at(-1)!);
@@ -45,15 +53,15 @@ export function createRunThreadHost() {
       state.whileSending = null;
       whileSending?.();
       if (state.workspace === "hang") return new Promise<Response>(() => {});
-      if (state.workspace === "unreachable") throw new TypeError("fetch failed");
-      return json({ workspace: { slug: "signals" } });
+      return answer(state.workspace, { workspace: { slug: "signals" } });
     }
     if (url.pathname === "/cli/create-thread/signals") {
+      if (state.creation === "refused") return answer("refused", {});
       const thread = { slug: `thread-${++created}`, name: String(body.name) };
       // A real host takes a moment, so a second start can get in between.
       await new Promise((resolve) => setTimeout(resolve, 5));
       state.threads.set(thread.slug, thread.name);
-      return json({ thread });
+      return answer(state.creation, { thread });
     }
     if (url.pathname.startsWith("/cli/get-thread/")) {
       return state.threads.has(slug) ? json({ thread: { slug, name: state.threads.get(slug) } }) : json({}, 404);

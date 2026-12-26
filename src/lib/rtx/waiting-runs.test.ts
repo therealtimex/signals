@@ -56,6 +56,18 @@ vi.mock("@/lib/workflows/contact-nurture-browser-preflight", () => ({
     },
   }),
 }));
+/** Writing the brief is a step that comes after the run has its thread. */
+const brief = vi.hoisted(() => ({ error: null as Error | null }));
+vi.mock("@/lib/rtx/workspace-brief-files", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rtx/workspace-brief-files")>();
+  return {
+    ...actual,
+    writeRtxWorkspaceBriefFile: async (...args: Parameters<typeof actual.writeRtxWorkspaceBriefFile>) => {
+      if (brief.error) throw brief.error;
+      return actual.writeRtxWorkspaceBriefFile(...args);
+    },
+  };
+});
 vi.mock("@/lib/personality/status", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/personality/status")>();
   return {
@@ -484,16 +496,64 @@ describe("runs that wait in Signals (#556)", () => {
       return second.id;
     }
 
-    it("the run waits again, since the same time", async () => {
+    it.each(["unreachable", "refused", "fails", "times out"] as const)("the run waits again, since the same time (%s)", async (how) => {
       const id = await freeAgainWithOneWaiting();
       const { since } = readWaitingRunRecord(read(id).config)!;
-      host.state.workspace = "unreachable";
+      host.state.workspace = how;
       expect(await pass()).toEqual({ sent: [], failed: [], cancelled: [] });
       expect(isWaitingRun(read(id))).toBe(true);
       expect(readWaitingRunRecord(read(id).config)?.since).toBe(since);
 
       host.state.workspace = "ok";
       expect((await pass()).sent).toEqual([id]);
+    });
+
+    /** Its conversation is gone in RealTimeX, so the run needs a new one. */
+    async function oneWaitingWithoutConversation() {
+      const id = await freeAgainWithOneWaiting();
+      host.state.threads.clear();
+      host.state.sessions.clear();
+      return id;
+    }
+
+    it.each(["unreachable", "fails", "times out"] as const)("fails the run when the new conversation isn't confirmed (%s)", async (how) => {
+      const id = await oneWaitingWithoutConversation();
+      host.state.creation = how;
+      const failed: string[] = [];
+      for (let count = 0; count < 5; count += 1) {
+        failed.push(...(await pass()).failed);
+        later(MINUTE);
+      }
+      expect(failed).toEqual([id]);
+      expect(host.state.threads.size).toBe(1);
+      expect(read(id).status).toBe("failed");
+      expect(JSON.parse(read(id).errors!)[0]).toContain("didn't confirm the new conversation");
+      expect(host.state.sent).toHaveLength(1);
+    });
+
+    it("waits on when RealTimeX can't have got the call for a new conversation", async () => {
+      const id = await oneWaitingWithoutConversation();
+      host.state.creation = "refused";
+      for (let count = 0; count < 5; count += 1) expect(await pass()).toEqual({ sent: [], failed: [], cancelled: [] });
+      expect(isWaitingRun(read(id))).toBe(true);
+      expect(host.state.threads.size).toBe(0);
+
+      host.state.creation = "ok";
+      expect((await pass()).sent).toEqual([id]);
+      expect(host.state.threads.size).toBe(1);
+    });
+
+    it("fails the run when a step after that gives no answer", async () => {
+      const id = await freeAgainWithOneWaiting();
+      brief.error = new TypeError("fetch failed");
+      try {
+        expect((await pass()).failed).toEqual([id]);
+      } finally {
+        brief.error = null;
+      }
+      expect(read(id).status).toBe("failed");
+      expect((await pass()).sent).toEqual([]);
+      expect(host.state.sent).toHaveLength(1);
     });
 
     it("a send that hangs doesn't hold up the pass, and isn't repeated", async () => {

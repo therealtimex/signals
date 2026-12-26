@@ -61,6 +61,7 @@ import { isRtxEmbedded } from "@/lib/rtx/env";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   dispatchTerminalAgentViaSendMessage,
+  isConnectionRefused,
   openRtxRuntimeLauncher,
 } from "@/lib/rtx/runtime-sessions";
 import {
@@ -305,8 +306,22 @@ function describeWaitingRun(
   };
 }
 
-/** RealTimeX didn't answer, or only that it can't: worth another try later. */
+/** RealTimeX didn't confirm a new conversation. It may be there, and another try would make another one. */
+function mayHaveLeftThread(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "whileCreatingThread" in error &&
+    isNoAnswerAtAll(error) &&
+    !isConnectionRefused(error)
+  );
+}
+
+/** RealTimeX didn't answer, or only that it can't, and has made nothing: worth another try later. */
 function isNoAnswer(error: unknown): boolean {
+  return isNoAnswerAtAll(error) && !mayHaveLeftThread(error);
+}
+
+function isNoAnswerAtAll(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const { status } = error as Error & { status?: unknown };
   if (typeof status === "number") return status >= 500;
@@ -1534,6 +1549,9 @@ export async function runTemplateViaRtx(
       if (held) return describeWaitingRun(held, waitedRecord.behindRunId);
     }
     let message = error instanceof Error ? error.message : "Launch failed";
+    if (waitedRecord && mayHaveLeftThread(error)) {
+      message = `RealTimeX didn't confirm the new conversation for this run, so Signals sent nothing. You can start the run again. (${message})`;
+    }
     if (!dispatchAccepted) {
       try {
         releaseLauncherOwnedResources();

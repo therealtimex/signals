@@ -7,7 +7,7 @@ import { requestPipelineRunStop } from "@/lib/workflows/pipeline/stop-pipeline-r
 const REFUSALS = {
   not_found: { error: "Workflow run not found", httpStatus: 404 },
   not_a_pipeline_run: { error: "Only pipeline runs and runs that wait can be stopped here", httpStatus: 400 },
-  already_sent: { error: "This run has just been sent to its agent, so it can't be cancelled here any more", httpStatus: 409 },
+  already_sent: { error: "This run no longer waits, so it can't be cancelled here", httpStatus: 409 },
   already_ended: { error: "This run has already ended", httpStatus: 409 },
 } as const;
 
