@@ -571,7 +571,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_writing_context: {
     name: "get_writing_context",
     description:
-      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy. A private launch or niche comes without names and texts (redacted: true) unless includeLocalOnly is true; pass it when you work on that launch. A variant of a Contact Relationship Nurture run has `outdated` when a newer shared entry came after the recorded next step.",
+      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy. A private launch or niche comes without names and texts (redacted: true) unless includeLocalOnly is true; pass it when you work on that launch. A text of launch.writing.spine that comes as null with a mark such as coreRedacted: true is hidden, not empty: draft without it, send it back as null with its mark, and replace it only when the person agrees. A variant of a Contact Relationship Nurture run has `outdated` when a newer shared entry came after the recorded next step.",
     category: "content",
     schema: getWritingContextSchema,
     parameters: zodToParameters(getWritingContextSchema),
@@ -1073,7 +1073,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   upsert_launch: {
     name: "upsert_launch",
-    description: "Create or update a GTM launch by explicit id (insert when id omitted).",
+    description: "Create or update a GTM launch by explicit id (insert when id omitted). The answer can have texts: message and audience texts that agents can't read now (hidden) and the sources whose approval these texts wait for (waitingForApproval), both for a private launch only with includeLocalOnly: true; hidden texts that this call replaced (replaced); and, in a launch without schemaVersion, hidden texts that it left out and that stay (stayed). It names them and never contains their words. Send a text that you read as null back as null with its mark; replace it only when the person agrees, because the stored one is then gone.",
     category: "graph",
     schema: upsertLaunchSchema,
     parameters: zodToParameters(upsertLaunchSchema),

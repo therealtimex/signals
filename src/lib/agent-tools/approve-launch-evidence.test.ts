@@ -735,9 +735,7 @@ describe("approve_launch_evidence (#562)", () => {
       const id = await launch("shared", titled);
       const before = stored(id);
       const hidden = asRead((await read(id)).sources);
-      // A note can't be sent without its text: such a call is refused, as before, and nothing is lost.
-      await expect(send(id, { sources: hidden })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-      await send(id, { sources: hidden.map((source) => (source.id === "src_note0001" ? before.sources[2] : source)) });
+      await send(id, { sources: hidden });
       expect(stored(id).sources).toEqual(before.sources);
       expect(await approveContext(id)).toMatchObject({ context: { approved: SOURCES } });
 

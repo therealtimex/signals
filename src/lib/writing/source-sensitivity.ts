@@ -91,3 +91,14 @@ export function hiddenSourceIds(sources: unknown, launchScope: string): Set<unkn
   }
   return ids;
 }
+
+/**
+ * IDs of the hidden sources that a claim can come from. A launch without a schema version can name in a
+ * claim a source that stands only in the launch's own list.
+ */
+export function hiddenClaimSourceIds(writing: { sources?: unknown; spine?: unknown }, launchScope: string): Set<unknown> {
+  const spineSources = object(writing.spine).sources;
+  const inSpine = new Set((Array.isArray(spineSources) ? spineSources : []).map((entry) => object(entry).id));
+  const others = [...hiddenSourceIds(writing.sources, launchScope)].filter((id) => !inSpine.has(id));
+  return new Set([...hiddenSourceIds(spineSources, launchScope), ...others]);
+}

@@ -67,6 +67,20 @@ describe("text of a hidden URL source (#562)", () => {
     expect(stored(id)).toEqual(before);
   });
 
+  it("survives next to the claims of a launch without a schema version only when the entry comes back as it was read", async () => {
+    const { schemaVersion: _version, ...legacy } = spine([urlSource()]);
+    for (const [change, isKept] of [[(entry: Entry) => entry, true], [({ redacted: _redacted, ...entry }: Entry) => entry, false]] as const) {
+      const { id } = await invokeAgentTool("upsert_launch", { name: "L", metadata: { writing: { sources: [urlSource()], spine: legacy } } }) as { id: string };
+      const shown = await view(id);
+      const read = shown.launch.writing.spine;
+      await send(id, { sources: shown.sources.map(change), spine: { ...read, sources: read.sources.map(change) } });
+      expect(stored(id).sources[0]).toMatchObject({ title: "Hidden title", excerpt: EXCERPT });
+      expect(stored(id).spine.sources[0].title).toBe(isKept ? "Hidden title" : undefined);
+      expect(stored(id).spine.sources[0].excerpt).toBe(isKept ? EXCERPT : undefined);
+      expect(JSON.stringify(await view(id))).not.toContain(EXCERPT);
+    }
+  });
+
   it("keeps only the text that is missing", async () => {
     const id = await launch();
     await send(id, { sources: [partial({ excerpt: "New excerpt" })] });

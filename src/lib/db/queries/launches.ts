@@ -9,6 +9,8 @@ import { listVariantsByLaunchId } from "@/lib/db/queries/variants";
 import type { Launch, PaginatedResult } from "@/lib/db/types";
 import { withoutEvidenceKey } from "@/lib/writing/evidence-approval";
 import { mergeLaunchMetadata } from "@/lib/writing/launch-writing";
+import { hiddenLaunchTexts, recordLaunchTexts } from "@/lib/writing/launch-texts";
+import { settleSentSources } from "@/lib/writing/sent-sources";
 import { revokeVariantsForSpineChange } from "@/lib/writing/variant-writing";
 
 export type LaunchVariantSummary = {
@@ -182,11 +184,21 @@ function writeLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
     const scope = input.scope ?? existing.scope;
     const merged = mergeLaunchMetadata({
       existingMetadata: existing.metadata,
-      incomingMetadata: input.metadata,
+      incomingMetadata: settleSentSources(input, existing.id, existing).metadata,
+      hiddenTexts: hiddenLaunchTexts(existing, false),
       launchId: existing.id,
       scope,
       storedScope: existing.scope,
       writingScopeToken: input.writingScopeToken,
+    });
+    const audienceSpec = input.audienceSpec ? JSON.stringify(input.audienceSpec) : existing.audienceSpec;
+    const metadata = recordLaunchTexts({
+      before: existing,
+      after: {
+        id: existing.id, name: input.name.trim(), brief: input.brief !== undefined ? input.brief : existing.brief, scope, audienceSpec,
+        metadata: merged.metadata,
+      },
+      sent: input,
     });
     const revokedVariantIds = db.transaction(() => {
       db.update(launches)
@@ -198,16 +210,14 @@ function writeLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
           input.primaryPlatform !== undefined
             ? normalizePrimaryPlatform(input.primaryPlatform)
             : existing.primaryPlatform,
-        audienceSpec: input.audienceSpec
-          ? JSON.stringify(input.audienceSpec)
-          : existing.audienceSpec,
+        audienceSpec,
         workflowTemplateId:
           input.workflowTemplateId !== undefined
             ? input.workflowTemplateId
             : existing.workflowTemplateId,
         scope,
         // A brief can be a hidden source too: an unchanged revision would confirm a guess of it.
-        metadata: JSON.stringify(input.brief !== undefined ? withoutEvidenceKey(merged.metadata) : merged.metadata),
+        metadata: JSON.stringify(input.brief !== undefined ? withoutEvidenceKey(metadata) : metadata),
         launchedAt: input.launchedAt !== undefined ? input.launchedAt : existing.launchedAt,
         completedAt:
           input.completedAt !== undefined ? input.completedAt : existing.completedAt,
@@ -230,10 +240,16 @@ function writeLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
   const scope = input.scope ?? "shared";
   const merged = mergeLaunchMetadata({
     existingMetadata: {},
-    incomingMetadata: input.metadata,
+    incomingMetadata: settleSentSources(input, id, null).metadata,
     launchId: id,
     scope,
     writingScopeToken: input.writingScopeToken,
+  });
+  const audienceSpec = JSON.stringify(input.audienceSpec ?? {});
+  const metadata = recordLaunchTexts({
+    before: null,
+    after: { id, name: input.name.trim(), brief: input.brief ?? null, scope, audienceSpec, metadata: merged.metadata },
+    sent: input,
   });
   db.insert(launches)
     .values({
@@ -242,11 +258,11 @@ function writeLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
       brief: input.brief ?? null,
       status: input.status ?? "draft",
       primaryPlatform: normalizePrimaryPlatform(input.primaryPlatform) ?? null,
-      audienceSpec: JSON.stringify(input.audienceSpec ?? {}),
+      audienceSpec,
       workflowTemplateId: input.workflowTemplateId ?? null,
       scope,
       source: "agent",
-      metadata: JSON.stringify(merged.metadata),
+      metadata: JSON.stringify(metadata),
       launchedAt: input.launchedAt ?? null,
       completedAt: input.completedAt ?? null,
     })

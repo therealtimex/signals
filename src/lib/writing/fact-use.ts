@@ -210,9 +210,9 @@ export function holdsText(within: string, text: string): boolean {
 }
 
 /** Whether the run's offering has this proof point and shows the claim's words. */
-function isInOffering(claim: Entry, objective: AccountObjective | null | undefined): boolean {
+function isInOffering(claim: Entry, locator: unknown, objective: AccountObjective | null | undefined): boolean {
   const offering = objective?.offering;
-  const [, slug, position] = /^offering:([^#]+)#proof\[(\d+)\]$/.exec(String(claim.locator)) ?? [];
+  const [, slug, position] = /^offering:([^#]+)#proof\[(\d+)\]$/.exec(String(locator)) ?? [];
   if (!offering || slug !== offering.slug || Number(position) >= offering.proofPointCount) return false;
   const excerpt = objective.mentions[offering.mentionIndex]?.resolved?.excerpt ?? "";
   return holdsText(excerpt, String(claim.text ?? ""));
@@ -221,11 +221,13 @@ function isInOffering(claim: Entry, objective: AccountObjective | null | undefin
 /**
  * Compare a spine with a draft's claim map. Pass the spine as the reader may see it: texts and
  * reasons are taken from it as they are. `objective` is the run's, with the offering it carries.
+ * `locators` is where the stored claims come from, by claim ID, when the reader's spine leaves that out.
  */
 export function describeFactUse(
   spineValue: unknown,
   claimMap: unknown,
   objective?: AccountObjective | null,
+  locators: ReadonlyMap<unknown, unknown> = new Map(),
 ): FactUse {
   const spine = object(spineValue);
   const claims = new Map(entries(spine.claims).map((claim) => [claim.id, claim]));
@@ -251,8 +253,11 @@ export function describeFactUse(
       };
     }),
     alsoUsed: usedClaims.flatMap((claim) => needed.has(claim.id) ? [] : [fact(claim)]),
-    sellerProof: usedClaims.flatMap((claim) => typeof claim.locator === "string" && claim.locator.startsWith("offering:")
-      ? [{ ...fact(claim), inOffering: typeof claim.text === "string" ? isInOffering(claim, objective) : null }]
-      : []),
+    sellerProof: usedClaims.flatMap((claim) => {
+      const locator = locators.get(claim.id) ?? claim.locator;
+      return typeof locator === "string" && locator.startsWith("offering:")
+        ? [{ ...fact(claim), inOffering: typeof claim.text === "string" ? isInOffering(claim, locator, objective) : null }]
+        : [];
+    }),
   };
 }

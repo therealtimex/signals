@@ -36,7 +36,7 @@ import { db } from "@/lib/db/client";
 import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
-import { listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
+import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
@@ -114,6 +114,7 @@ import type {
 } from "@/lib/agent-tools/graph-schemas";
 import { calibrateSimulationRun, serializeCalibration } from "@/lib/db/queries/calibrations";
 import { serializeSimulationRun } from "@/lib/serializers/gtm";
+import { describeLaunchTexts } from "@/lib/writing/launch-texts-note";
 import {
   describePrivateEntry,
   readEdgeProperties,
@@ -897,6 +898,7 @@ export async function handleQueryLaunches(input: z.infer<typeof queryLaunchesSch
 }
 
 export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchema>) {
+  const before = input.id ? getLaunchById(input.id) ?? null : null;
   const launch = upsertLaunch({
     id: input.id,
     name: input.name,
@@ -912,6 +914,7 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
     writingScopeToken: input.writingScopeToken,
   });
 
+  const { texts, sentences } = describeLaunchTexts({ before, after: launch, sent: input, includeLocalOnly: input.includeLocalOnly ?? false });
   return {
     id: launch.id,
     name: launch.name,
@@ -921,7 +924,8 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
       : { status: launch.status }),
     scope: launch.scope,
     ...(launch.writing ? { writing: launch.writing } : {}),
-    message: "Launch upserted.",
+    ...(texts ? { texts } : {}),
+    message: ["Launch upserted.", ...sentences].join(" "),
   };
 }
 

@@ -18,7 +18,8 @@ import {
 } from "@/lib/writing/evidence-approval";
 import { settleMessage } from "@/lib/writing/fact-use";
 import { canonicalJson, computeSpineHash, sha256 } from "@/lib/writing/hash";
-import { baseSensitivity, hiddenSourceIds, isHiddenSource, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
+import { settleHiddenClaim, settleSentTexts, withoutClaimMarks } from "@/lib/writing/launch-texts";
+import { baseSensitivity, hiddenClaimSourceIds, hiddenSourceIds, isHiddenSource, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
 import { db } from "@/lib/db/client";
 import {
   launchCompositionSchema,
@@ -240,10 +241,13 @@ function withoutItemMark(source: Record<string, unknown>, stored: Record<string,
   return keepsTitle ? { ...entry, title: stored.title } : entry;
 }
 
+/** The texts of its own that the view leaves out of a hidden source. */
+const TEXTS_LEFT_OUT: Record<string, string[]> = { url: ["title", "excerpt"], content_item: ["title"], note: ["text"] };
+
 /**
  * What a sent source entry means when the caller read it in `get_writing_context` (#562). The view
- * leaves the excerpt and title out of a hidden source, so an entry without them can't mean to delete
- * them. A key that is there, also with an empty text, still replaces the stored text. The view's
+ * leaves the excerpt and title out of a hidden source, and the text out of a hidden note, so an entry
+ * without them can't mean to delete them. A key that is there, also with an empty text, still replaces the stored text. The view's
  * `redacted` and the body of a content item are never stored.
  *
  * Kept text stays hidden: an entry that turns the source public keeps nothing, and an approval that comes without a page's excerpt is not
@@ -266,12 +270,13 @@ function readSentSource(sourceValue: unknown, stored: StoredSource, scopes: Laun
   );
   const result = Object.keys(sensitivity).length > 0 ? { ...source, sensitivity } : source;
 
-  if (!samePlace(source, prior) || !isHiddenSource(prior, scopes.stored) || (source.kind !== "url" && source.kind !== "content_item")) return result;
-  const missing = ["title", "excerpt"].filter((key) => source[key] === undefined && typeof prior[key] === "string");
+  const texts = TEXTS_LEFT_OUT[String(source.kind)];
+  if (!texts || !samePlace(source, prior) || !isHiddenSource(prior, scopes.stored)) return result;
+  const missing = texts.filter((key) => source[key] === undefined && typeof prior[key] === "string");
   const keepsText = scopes.next === "local_only" || sensitivity.level === "private" || keepsLaunchLocalOnly(prior, sent);
   if (missing.length === 0 || !keepsText) return result;
   if (sensitivity.contextApproval !== undefined && !isBoundApproval(sensitivity.contextApproval)) {
-    if (source.kind !== "url" || source.excerpt !== undefined) return result;
+    if (source.kind === "content_item" || source.excerpt !== undefined) return result;
     delete sensitivity.contextApproval;
   }
   return {
@@ -304,7 +309,10 @@ function readSentClaim(
   hiddenBefore: Set<unknown>,
   hiddenAfter: Set<unknown>,
 ): Record<string, unknown> {
-  const { redacted: _redacted, ...sent } = parseObject(claimValue);
+  const { redacted: _redacted, ...read } = parseObject(claimValue);
+  const sent = prior && hiddenBefore.has(prior.sourceId) && hiddenAfter.has(read.sourceId)
+    ? settleHiddenClaim(read, prior)
+    : withoutClaimMarks(read);
   const claim = normalizeApproval(sent, prior, "outputApproval");
   if (!prior || !hiddenBefore.has(prior.sourceId)) return claim;
   if (typeof sent.text === "string") {
@@ -322,18 +330,33 @@ function readSentClaim(
   return claim;
 }
 
+/** A hidden source that comes back with the view's mark and stays private and unapproved has its text still. */
+function withUnreadText(source: Record<string, unknown>, prior: Record<string, unknown> | undefined, scopes: LaunchScopes) {
+  if (source.redacted !== true || !prior || !samePlace(source, prior) || !isHiddenSource(prior, scopes.stored)) return source;
+  const { redacted: _mark, ...entry } = source;
+  if (!isHiddenSource(entry, scopes.next)) return source;
+  const missing = (TEXTS_LEFT_OUT[String(source.kind)] ?? []).filter((key) => entry[key] === undefined && typeof prior[key] === "string");
+  return { ...entry, ...Object.fromEntries(missing.map((key) => [key, prior[key]])) };
+}
+
 /**
  * A spine in a launch without a schema version is stored as it is sent. Only what belongs to an
  * approval given by ID, the view's body and mark of a content item, a private source without a level,
- * and the reasons are settled here.
+ * the hidden texts and the reasons are settled here. `sources` is the launch's own list after this write.
  */
-function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>, scopes: LaunchScopes): unknown {
-  const spine = parseObject(spineValue);
+function settleLegacySpine(
+  spineValue: unknown,
+  stored: Record<string, unknown>,
+  sources: unknown,
+  hiddenTexts: ReadonlySet<string>,
+  scopes: LaunchScopes,
+): unknown {
+  const spine = settleSentTexts(parseObject(spineValue), parseObject(stored.spine), hiddenTexts);
   const storedSpine = parseObject(stored.spine);
   const own = entriesById(storedSpine.sources);
   const copies = entriesById(stored.sources);
   const claims = entriesById(storedSpine.claims);
-  const hidden = hiddenSourceIds(storedSpine.sources, scopes.stored);
+  const hidden = hiddenClaimSourceIds(stored, scopes.stored);
   const settled: Record<string, unknown> = {
     ...spine,
     ...(Array.isArray(spine.sources) ? {
@@ -341,9 +364,9 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
         const { id } = parseObject(value);
         const prior = own.get(id) ?? copies.get(id);
         const entry = withoutItemMark(withoutViewedBody(parseObject(value), own.get(id)), prior ?? {}, scopes.stored);
-        const source = prior && staysPrivate(entry, prior, scopes.stored)
+        const source = withUnreadText(prior && staysPrivate(entry, prior, scopes.stored)
           ? { ...entry, sensitivity: { reason: parseObject(prior.sensitivity).reason, ...privateSensitivity(entry, prior, scopes) } }
-          : entry;
+          : entry, prior, scopes);
         const sensitivity = parseObject(source.sensitivity);
         const priorSensitivity = parseObject(prior?.sensitivity);
         if (!claimsApprovalById(sensitivity.contextApproval) && !isBoundApproval(priorSensitivity.contextApproval)) return source;
@@ -355,9 +378,12 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
     } : {}),
     ...(Array.isArray(spine.claims) ? {
       claims: spine.claims.map((value) => {
-        const claim = parseObject(value);
-        const prior = claims.get(claim.id);
-        if (!claimsApprovalById(claim.outputApproval) && !isBoundApproval(prior?.outputApproval)) return value;
+        const read = parseObject(value);
+        const prior = claims.get(read.id);
+        // A claim that comes back without its hidden text, for the same source, is the stored one.
+        const isUnread = prior !== undefined && hidden.has(prior.sourceId) && read.sourceId === prior.sourceId && (read.text ?? null) === null;
+        const claim = isUnread ? { ...settleHiddenClaim(read, prior), text: prior.text } : read;
+        if (!claimsApprovalById(claim.outputApproval) && !isBoundApproval(prior?.outputApproval)) return isUnread ? claim : value;
         const approved = normalizeApproval(claim, prior, "outputApproval");
         if (hidden.has(prior?.sourceId) && typeof claim.text === "string" && isBoundApproval(approved.outputApproval)) delete approved.outputApproval;
         return dropFallenOutputApproval(approved);
@@ -368,7 +394,7 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
   return {
     ...settled,
     message: settleMessage(
-      { spine: settled, hiddenSources: hiddenSourceIds(settled.sources, scopes.next) },
+      { spine: settled, hiddenSources: hiddenClaimSourceIds({ sources, spine: settled }, scopes.next) },
       { spine: storedSpine, hiddenSources: hidden },
       true,
     ),
@@ -485,11 +511,14 @@ export function mergeLaunchMetadata(input: {
   storedScope?: "shared" | "local_only";
   /** Dispatch-issued capability; the only way a launch becomes a composed scope. */
   writingScopeToken?: string;
+  /** IDs of the stored texts that an agent can't read (`hiddenLaunchTexts`). */
+  hiddenTexts?: ReadonlySet<string>;
 }): { metadata: Record<string, unknown>; writing: LaunchWritingDocument | null; spineChanged: boolean } {
   // Before any early return: a presented capability is validated whatever the metadata shape is.
   const presentedScope = resolvePresentedWritingScope(input.writingScopeToken);
   const existingRoot = parseObject(input.existingMetadata);
   const scopes: LaunchScopes = { stored: input.storedScope ?? input.scope, next: input.scope };
+  const hiddenTexts = input.hiddenTexts ?? new Set<string>();
   if (!input.incomingMetadata) {
     return { metadata: existingRoot, writing: readLaunchWriting(existingRoot), spineChanged: false };
   }
@@ -503,7 +532,6 @@ export function mergeLaunchMetadata(input: {
     const legacy = { ...storedWriting, ...rawWriting };
     const storedSources = entriesById(storedWriting.sources);
     const spineSources = entriesById(parseObject(storedWriting.spine).sources);
-    if (rawWriting.spine && typeof rawWriting.spine === "object") legacy.spine = settleLegacySpine(rawWriting.spine, storedWriting, scopes);
     if (Array.isArray(rawWriting.sources)) {
       legacy.sources = rawWriting.sources.map((value) => {
         const { id } = parseObject(value);
@@ -528,6 +556,9 @@ export function mergeLaunchMetadata(input: {
         return dropFallenContextApproval(normalized);
       });
     }
+    if (rawWriting.spine && typeof rawWriting.spine === "object") {
+      legacy.spine = settleLegacySpine(rawWriting.spine, storedWriting, legacy.sources, hiddenTexts, scopes);
+    }
     keepStoredEvidenceKey(legacy, storedWriting, rawWriting);
     const metadata = { ...existingRoot, ...incomingRoot, writing: legacy };
     return { metadata, writing: null, spineChanged: false };
@@ -550,7 +581,7 @@ export function mergeLaunchMetadata(input: {
   if (patch.data.spine) {
     const storedSpine = parseObject(stored.spine);
     const incomingSpine: Record<string, unknown> = {
-      ...(deepMerge(storedSpine, patch.data.spine) as Record<string, unknown>),
+      ...(deepMerge(storedSpine, settleSentTexts(patch.data.spine, storedSpine, hiddenTexts)) as Record<string, unknown>),
       launchId: input.launchId,
     };
     const spineSources = Array.isArray(incomingSpine.sources) ? incomingSpine.sources : [];

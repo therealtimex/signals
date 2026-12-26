@@ -111,9 +111,14 @@ characters. Nobody has measured these numbers; they are a starting point:
 - Correct or remove the ID only when the person says so. A change of only these IDs, in the spine or in
   `audienceSpec`, ends no audit and no approval. Send the spine back as you read it, with only the ID
   changed; send `audienceSpec` whole, because it is replaced.
-- While the text of a private note in the spine is hidden, Signals refuses a spine that is sent back. Ask
-  the person to approve the note as a source first. Never fill in its text, and never leave the note out:
-  either one loses the note's text in the spine and ends the approval.
+- A private note comes without its text while it is hidden. Send it back like that: Signals keeps the
+  stored text. Never fill it in, and never leave the note out: either one can lose the note's text in the
+  spine and end the approval.
+- An entry of `message.selection` that names no claim or source of the spine hides the reasons, too. The
+  `precheck` note `selection_entry_unknown` gives its position. Correct its ID or take the entry out; both
+  change the spine hash.
+- Hidden texts of the launch, such as `coreRedacted`, hide the reasons as well (`core/lineage.md`, "Texts
+  that are hidden from you"). Judging again doesn't help then.
 - If every ID is known and nothing in the answer is `redacted`, something private was taken off or changed
   after the text was judged. Judge the text again.
 - When an audit finding covers the same thing, keep the finding. A remark replaces no finding and never

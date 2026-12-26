@@ -8,7 +8,7 @@ description: >-
   humanize, audit, or approve platform-native posts.
 author: RealtimeX
 license: Apache-2.0
-version: "1.4.0"
+version: "1.5.0"
 coreVersion: 1
 allowed-tools: Read Bash
 ---
@@ -88,7 +88,8 @@ requested supported surface. Use `.claude/skills/signals-writing/reference.md` f
 5. **Spine** — extract verbatim claims only from public or durably approved source views. Then choose
    the few claims this message needs, with a reason for each (`core/claims.md`, "Choosing what the
    message needs"). Persist a complete launch-writing document and read the server-derived spine
-   hash back.
+   hash back. When the launch already has a message whose texts are hidden from you, leave them as they
+   are and draft without them (`core/lineage.md`, "Texts that are hidden from you").
 6. **Draft per surface** — start each surface from the same spine, not another surface's body.
    Select a versioned formula and preserve approved voice evidence under the chosen precedence.
    A draft is not better for using more of the spine.
@@ -220,6 +221,8 @@ publish.
 14. Never author or copy `core/voice/personality-source-stale`; the server inserts it.
 15. Never declare another skill version to bypass the Personality gate or present a
     legacy-unbound sketch as Personality-bound.
+16. Never guess a text of the launch that is hidden from you, and never replace it unless the user
+    agreed after you said that the stored text will be gone.
 
 ## Related
 

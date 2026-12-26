@@ -108,7 +108,7 @@ tools included, with `403` and a `code`:
 | `get_content` | content | Read one content item with an untruncated body and durable privacy redaction. An item of a private launch comes with `scope: "local_only"` and `redacted: true`: no title and no writing intent, the text only once the item is published, and in `gtm` the launch and the variant by ID and status. `includeLocalOnly: true` opens it |
 | `create_content_draft` | content | Idempotently create one platform-native writing draft with ordered units |
 | `update_content_draft` | content | Revise an editable writing draft with optional optimistic concurrency |
-| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, variant labels, intents, facts, revision requests, account objective and the reasons for its sources and claims, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval. A variant of a nurture run has `outdated` (`entryType`, `on`, `message`) when a newer shared entry came after the recorded next step |
+| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, message texts, variant labels, intents, facts, text judgements, revision requests, account objective and the reasons for its sources and claims, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval. A variant of a nurture run has `outdated` (`entryType`, `on`, `message`) when a newer shared entry came after the recorded next step |
 | `list_voice_profiles` | content | List immutable voice-profile versions and lifecycle states |
 | `get_voice_profile` | content | Read one voice-profile version with authoritative lifecycle projection |
 | `upsert_voice_profile` | content | Register immutable voice content as a draft version |
@@ -167,7 +167,7 @@ tools included, with `403` and a `code`:
 | `query_event_members` | graph | An event's members in one call, one row per contact or org with all its `roles`; filter by `roles`, `memberType`, or `orgId` + `employment` (`current` \| `past` \| `any`) for "people at the event who work or worked at org Y"; paged |
 | `delete_event` | graph | Delete an event and every link to it (member roles, goal `targets`) in one transaction; contacts, orgs and goals are unchanged; can't be undone |
 | `query_launches` | graph | List GTM launches with variant summaries (`variantType`, `predictionConfidence`, `simulatedAt`, `contentItemId` additive fields) and goal links |
-| `upsert_launch` | graph | Create or update a GTM launch. An omitted `scope` keeps the stored one. A call that carries `metadata.writing` cannot widen a `local_only` launch to `shared`: it is refused with `VALIDATION_ERROR` (`details.reason: "launch_scope_widening"`, `details.launchId`) and nothing is written; widen with a scope-only update (`scope: "shared"`, no `metadata.writing`), then send the content write. Narrowing to `local_only` is accepted in any call. `PUT /api/launches/{id}` applies the same rule. See "Writing content tools" for what a widening does to sources |
+| `upsert_launch` | graph | Create or update a GTM launch. An omitted `scope` keeps the stored one. A call that carries `metadata.writing` cannot widen a `local_only` launch to `shared`: it is refused with `VALIDATION_ERROR` (`details.reason: "launch_scope_widening"`, `details.launchId`) and nothing is written; widen with a scope-only update (`scope: "shared"`, no `metadata.writing`), then send the content write. Narrowing to `local_only` is accepted in any call. `PUT /api/launches/{id}` applies the same rule. See "Writing content tools" for what a widening does to sources. The answer can have `texts`: the texts of the launch that agents can't read and the sources whose approval these texts wait for (for a private launch both only with `includeLocalOnly: true`), and hidden texts that the call replaced or, in a launch without `schemaVersion`, left out. "Writing content tools" says when |
 | `approve_launch_evidence` | content | Record by ID, without any text, the approval that the agent reports for a launch's private sources (`context`) and private claims (`output`), or withdraw it; see "Approving sources and claims by ID" below |
 | `upsert_variant` | graph | Create/update a launch variant; writing variants derive audit, approval, capability, and lineage server-side |
 | `materialize_variant` | graph | Create or refresh the one approved content artifact for a current writing variant. The result has the same `outdated` note as `get_writing_context`; it stops nothing |
@@ -1254,6 +1254,50 @@ private source still needs its approval. In a shared launch the same goes for th
 with `itemRedacted: true`, and for every reason of the selection while one of its `niches` is `redacted`,
 while only the spine names a private niche, or while the launch or the spine names a niche that doesn't exist.
 
+**Texts of a launch that can quote something private (#8).** `spine.message` (`core`, `supporting`,
+`opinion`, `cta.text`), `spine.audience` (`cohortLabel`, `personaHints`) and any other field that an agent
+adds there are free text, so nobody can tell what they quote. When such a text is stored, Signals records
+what is private in the launch then: sources, the brief, niches, items of private launches, and a private
+launch's name and `audienceSpec`. It normally leaves out a source or brief that agents
+couldn't read before the call and of which the call brings nothing. `get_writing_context` shows the text while each of these is open to the
+caller: approved, shared, or shown by `includeLocalOnly: true`. Else the field is `null`, with a mark next
+to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: true`.
+
+- **The flag doesn't open what needs an approval.** A private source and a private brief need the person's
+  approval by ID (`approve_launch_evidence`). In a private launch every text is hidden without the flag.
+- **What is gone opens nothing.** When a source, a niche or the brief that was private is taken off, or when
+  a source or the brief gets another text, the text normally stays hidden until it is written
+  anew. Another name or
+  audience of a private launch, or another description of a private niche that the launch still names,
+  hides nothing from a caller with the flag.
+- **A new text.** An agent that can't read the core can store one of its own when the person agrees.
+- **Texts from before the record** are judged by what is private in the launch now.
+- **Sending back.** `null` with the mark stands for the stored text; so does a field that is
+  still hidden when the call arrives and is `null` or left out. The marks are never stored. A field with a value replaces the stored text, also when
+  that was hidden from the caller: do that only when the person agrees. An empty text or list removes it.
+  No page of Signals shows these texts, and Signals keeps no earlier version of them.
+- **A draft needs none of them.** `upsert_variant` takes the spine's `id` and `hash`, which the view has.
+- **Hidden claims** come without `locator`, too (`locatorRedacted: true`). `facts.sellerProof` still names
+  the claims that come from the offering. A hidden note comes without its text; sent back like that
+  while it is hidden, it keeps the stored one.
+- **The reasons of `message.selection`** follow their own source. They are all hidden while a private
+  source outside the spine, the brief or a niche is, as for the other texts.
+- **The brief** counts as private when its entry (`kind: "brief"` with this launch's ID) is private in
+  `writing.sources` or in `spine.sources`. A private brief stays private when a list is sent without the entry. `level: "public"` counts
+  for a brief that agents can't read only when the same call sends the `brief`; else the entry stays
+  private. When a call makes a launch, an entry whose `launchId` belongs to no launch means the new one.
+- **In a launch without `schemaVersion`,** a private source stays in one of the lists while a claim is taken from it
+  whose text the call doesn't bring.
+
+`upsert_launch` answers with `texts` when there is something to say, and explains it in `message`:
+`hidden` (texts that agents can't read now), `waitingForApproval` (IDs of the sources whose approval
+a hidden text waits for), `replaced` (texts that were hidden from the caller and that this call replaced or took out, also
+the `brief`) and `stayed` (hidden texts that the call left out and that stay, in a launch without
+`schemaVersion`). `hidden` and `waitingForApproval` come only after a call that sends `metadata.writing` or
+`brief`, or that hides a text which its caller could read; for a launch that is private then, they also need
+`includeLocalOnly: true`. `texts` never contains the words of a text. When the launch
+was there already, `message` also names a brief or source that stays private.
+
 **Judgement of the text (#552).** The audit checks facts against the sources, private facts, platform
 limits and writing rules. It doesn't say whether the text is worth sending. For that, an agent may store
 `metadata.writing.textJudgement` next to `audit` with `upsert_variant`; the skill's helper builds it. It
@@ -1278,13 +1322,17 @@ Each `variants[]` entry there has `textJudgement`, computed on read, or `null` i
   or `itemRedacted`. A source counts also with `includeSources: false`. A niche that only the spine
   names counts, too, when it is private or unknown. `briefRedacted` counts when the
   launch has a brief; for a private launch it is also `true` without one.
+  An entry of `message.selection` that names no claim or source of the spine counts, too, and so does a
+  hidden text of the launch.
   The reasons also stay out when something of the launch that was private when the text was judged has
   gone or changed since. A new judgement brings them back, or an unchanged source that the user approves.
+  Another wording of a private launch's name or audience, or of a niche that the launch still names, hides
+  nothing from a caller with `includeLocalOnly: true`.
 - `counted`: `characters`; `lengthGuide`, about how many characters serve the purpose (a guide that
   nobody has measured, not a limit; `null` where there is none); and `repeated`, facts whose exact words
   stand in the text more than once (`null` when the draft was written from another version of the spine).
 
-The packaged `signals-writing` skill declares version 1.4.0 (judgement of the text, #552); 1.3.0 added the needed facts (#551); 1.2.0 added the
+The packaged `signals-writing` skill declares version 1.5.0 (texts of the launch that are hidden from the agent, #8); 1.4.0 added the judgement of the text (#552); 1.3.0 added the needed facts (#551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,

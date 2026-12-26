@@ -2512,7 +2512,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources or the brief."
+                            "description": "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources, the brief, or texts that can quote them."
                           }
                         },
                         "required": [
@@ -5726,7 +5726,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Return a private launch's stored status too. Default false: only what this call sent."
+                            "description": "Return a private launch's stored status too and, in texts, its hidden texts and the sources whose approval they wait for. Default false: neither list, and normally only a status that this call sends."
                           }
                         },
                         "required": [

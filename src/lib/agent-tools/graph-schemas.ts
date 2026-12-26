@@ -415,7 +415,7 @@ export const upsertLaunchSchema = z.object({
   /** Dispatch-issued capability from a composed workflow brief; binds this launch to that run. */
   writingScopeToken: z.string().min(1).optional(),
   includeLocalOnly: privateFlag(
-    "Return a private launch's stored status too. Default false: only what this call sent.",
+    "Return a private launch's stored status too and, in texts, its hidden texts and the sources whose approval they wait for. Default false: neither list, and normally only a status that this call sends.",
   ),
 });
 

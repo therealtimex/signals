@@ -356,8 +356,8 @@ describe("judgement of the text, next to the audit (#552)", () => {
       const variantId = await save(input);
       await remove(id);
       const answer = await read(id, flag);
-      // Only the record knows: nothing in the answer says that something is left out.
-      expect(marksIn(answer)).toEqual([]);
+      // Only the records know: nothing but the core, which was written then, says that something is left out.
+      expect(marksIn(answer)).toEqual(["coreRedacted"]);
       expect(await judgementOf(id, variantId, flag)).toMatchObject({ status: "judged", reasonsHidden: true });
       expect(JSON.stringify(answer)).not.toContain("SECRETWORD");
       // Sent once more, for this draft or for a copy, it is still the earlier judgement.
@@ -365,9 +365,18 @@ describe("judgement of the text, next to the audit (#552)", () => {
       const copyId = await save({ ...input, generationMetadata: { ...input.generationMetadata, requestHash: "r-copy" } });
       expect(copyId).not.toBe(variantId);
       expect([await reasonOf(id, variantId, flag), await reasonOf(id, copyId, flag)]).toEqual([null, null]);
-      const again = structuredClone(input);
-      again.metadata.writing.textJudgement = helper.buildJudgement(again.metadata.writing, all("could_be_better", "A new remark."), { purpose: "question", voiceText: "Warm and brief.", at: 40 });
-      await save({ ...again, id: variantId });
+      // With a new core nothing in the answer is left out, and the earlier judgement still has no reasons.
+      await invokeAgentTool("upsert_launch", {
+        id, name: getLaunchById(id)!.name,
+        // A write checks every source, so one whose item or file is gone goes first.
+        metadata: { writing: { sources: [NEWS_SOURCE], spine: { sources: [NEWS_SOURCE], message: { core: "Ask them." } } } },
+      });
+      expect(marksIn(await read(id, flag))).toEqual([]);
+      const anew = draft(id, QUESTION);
+      anew.metadata.writing.textJudgement = input.metadata.writing.textJudgement;
+      await save({ ...anew, id: variantId });
+      expect(await reasonOf(id, variantId, flag) ?? null).toBeNull();
+      await save({ ...judge(draft(id, QUESTION), all("could_be_better", "A new remark.")), id: variantId });
       // A deleted niche that the launch still names counts as an unknown one.
       expect(await reasonOf(id, variantId, flag)).toBe(isStillNamed ? null : "A new remark.");
     });
@@ -471,10 +480,12 @@ describe("judgement of the text, next to the audit (#552)", () => {
         expect(await stateOf(id, variantId)).toMatchObject({ approvalState: "approved", auditStale: false, contentItemStatus: "approved" });
       });
 
-      it("is refused while a private note is hidden, and goes through once the user approved the note", async () => {
-        const { id, variantId, before, send } = await approvedDraft(HIDDEN);
-        await expect(send()).rejects.toThrow("Invalid launch source");
-        expect(storedSpine(id)).toEqual(before);
+      it("keeps a private note, a private claim, the hash and the approval", async () => {
+        const { id, variantId, seen, before, send } = await approvedDraft(HIDDEN);
+        expect(JSON.stringify(seen)).not.toMatch(/Hidden note|Private claim/);
+        await send();
+        expect({ ...storedSpine(id), audience: null }).toEqual({ ...before, audience: null });
+        expect(await stateOf(id, variantId)).toMatchObject({ approvalState: "approved", auditStale: false, contentItemStatus: "approved" });
         await openSource(id, "src_hidden1");
         const { spine } = (await read(id)).launch.writing;
         await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { spine: { ...spine, audience: { nicheIds: [] } } } } });
