@@ -526,10 +526,11 @@ it writes.
   matters, makes the decision out of date. The run page, the report, `get_writing_context` and
   `materialize_variant` say so, with the kind and the day of the entry and never its text. No approval
   is withdrawn. These notes to an agent never mention a private entry.
+- **Optional.** A run without a record completes as before, and the run page says that no decision was
+  recorded. A step grants no permission: drafts, approval and sending stay as they are. Signals doesn't
+  come back to the contact by itself (#553).
 
-### Report of a nurture run
-
-When an agent has worked on a Contact Relationship Nurture run and the run ends, one report goes to
+**Report of a nurture run** (#553). When an agent has worked on a Contact Relationship Nurture run and the run ends, one report goes to
 one thread. A run that fails before it is handed to an agent, or that has no thread, gets none; the
 run page then says so. The report has fixed wording: the state of the run, the step for each contact
 (at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
@@ -559,9 +560,6 @@ on the run page. The orchestrator brief and `workflow.completed` webhooks carry 
   report and on the run page.
 - **"Sent"** counts only content that Signals published and that the platform gave an id. "Saved as
   content, not sent by Signals" doesn't rule out that a person sent the text by hand.
-- **Optional.** A run without a record completes as before, and the run page says that no decision was
-  recorded. A step grants no permission: drafts, approval and sending stay as they are. Signals doesn't
-  come back to the contact by itself (#553).
 
 **Name aliases** (#571). `get_contact.aliases` is a string array of other names the contact goes by,
 such as "Sas P" on Luma for "Sasmita S" on LinkedIn. Add aliases with `enrich_contact.aliases`

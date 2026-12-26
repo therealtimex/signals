@@ -98,8 +98,9 @@ export function listCurrentDecisions(decisions: readonly NurtureDecision[]): Map
 }
 
 /**
- * The decision that a contact's draft stands on: its own, or the newest one for the same person. After a merge the entries are on the contact that was kept,
- * so another contact's decision counts, too, when both are the same person now.
+ * The decision that a contact's draft stands on: its own, or the newest one for the same person. After a
+ * merge the entries are on the contact that was kept, so another contact's decision counts, too, when
+ * both are the same person now.
  */
 export function findDecision(decisions: readonly NurtureDecision[], contactId: string): NurtureDecision | undefined {
   const own = decisions.find((decision) => decision.contactId === contactId);

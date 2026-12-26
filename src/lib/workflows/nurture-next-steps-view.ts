@@ -57,9 +57,12 @@ export type NurtureNextStepsView = {
   finished: boolean;
   /** Empty when the run recorded no decision at all. */
   rows: NurtureNextStepRow[];
-  /** The short sentence for a contact's draft, by contact id. */
+  /** For the card of a draft, by the id of its recipient: the short sentence on a private entry. */
   privateEntries: Record<string, string>;
-  /** The same for a shared entry that the decision doesn't know, or a waiting time without a decision. */
+  /**
+   * The same for a shared entry that the decision for the recipient doesn't know, or a waiting time
+   * without a decision. After a merge it can differ from the row, which shows the person's newest decision.
+   */
   sharedEntries: Record<string, string>;
   /** What became of the last report to a thread (#553); null while the run goes on. */
   report: NurtureReport | null;
@@ -118,20 +121,16 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
   const now = Math.floor(Date.now() / 1000);
   const waitDays = readContactNurtureConfig(config).waitDaysAfterTouch;
   const waitStart = now - waitDays * DAY_SECONDS;
-  const privateEntries: Record<string, string> = {};
+  const privateNotes: Record<string, string> = {};
   for (const entry of listNurtureEntries([...contacts.keys()], "local_only", waitStart, now)) {
-    if (entry.occurredAt > waitStart) privateEntries[entry.contactId] ??= privateEntryText(entry);
+    if (entry.occurredAt > waitStart) privateNotes[entry.contactId] ??= privateEntryText(entry);
   }
   const newer = listNewerSharedEntries(run.id, recorded, now);
-  const newerText = (decision: NurtureDecision | undefined) => {
-    const entry = decision && newer.get(decision.contactId);
+  const newerText = (decision: NurtureDecision) => {
+    const entry = newer.get(decision.contactId);
     return entry ? `${sharedEntryText(entry)} The decision was made without it.` : null;
   };
-  const sharedEntries: Record<string, string> = {};
-  for (const [id, decision] of decisions) {
-    const text = newerText(decision);
-    if (text) sharedEntries[id] = text;
-  }
+  const sharedNotes = new Map([...decisions].map(([id, decision]) => [id, newerText(decision)]));
   // A run from before this setting had no waiting time, so nothing is said about one.
   const own = listOwnEntries(run.id, [...contacts.keys()]);
   const undecided = typeof config.waitDaysAfterTouch === "number" ? contactIds.filter((id) => !decisions.has(id)) : [];
@@ -139,14 +138,16 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
     const contact = contacts.get(id);
     const touch = contact && readWaitingTouch(config, contact, now, own);
     if (touch) {
-      sharedEntries[id] = `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
+      sharedNotes.set(id, `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`);
     }
   }
-  // The proposal cards look their notes up by the recipient. A draft stands on its own contact's decision.
+  // A draft stands on its own contact's decision, as `readOutdatedDecision` tells an agent.
+  const privateEntries: Record<string, string> = {};
+  const sharedEntries: Record<string, string> = {};
   for (const [recipient, kept] of keptIds) {
-    if (recipient === kept) continue;
-    const text = newerText(findDecision(recorded, recipient)) ?? sharedEntries[kept];
-    if (privateEntries[kept]) privateEntries[recipient] = privateEntries[kept];
+    const decision = findDecision(recorded, recipient);
+    const text = decision ? newerText(decision) : sharedNotes.get(kept);
+    if (privateNotes[kept]) privateEntries[recipient] = privateNotes[kept];
     if (text) sharedEntries[recipient] = text;
   }
   const finished = ["completed", "failed", "cancelled"].includes(run.status);
@@ -160,8 +161,8 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
         href: contact ? `/dashboard/contacts/${contact.id}` : null,
         decision: decisions.get(contactId) ?? null,
         drafts: drafts.get(contactId) ?? 0,
-        privateEntry: privateEntries[contactId] ?? null,
-        sharedEntry: sharedEntries[contactId] ?? null,
+        privateEntry: privateNotes[contactId] ?? null,
+        sharedEntry: sharedNotes.get(contactId) ?? null,
       };
     }),
     privateEntries,

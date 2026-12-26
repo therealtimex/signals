@@ -457,12 +457,51 @@ describe("the proposals in the report", () => {
     expect(await noteOf()).toEqual(note);
     const view = buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
     expect(view.rows.map(({ contactId }) => contactId)).not.toContain(contactIds[0]);
-    expect(view.rows.find(({ contactId }) => contactId === kept.id)).toMatchObject({ name: "Kim Probe", drafts: 1 });
-    expect(view.sharedEntries[contactIds[0]!]).toBe(view.sharedEntries[kept.id]);
-    expect(view.sharedEntries[kept.id]).toContain("The decision was made without it.");
+    expect(view.rows.find(({ contactId }) => contactId === kept.id))
+      .toMatchObject({ name: "Kim Probe", drafts: 1, sharedEntry: view.sharedEntries[contactIds[0]!] });
+    expect(view.sharedEntries).toEqual({ [contactIds[0]!]: expect.stringContaining("The decision was made without it.") });
     db.delete(interactions).where(eq(interactions.id, entry.id)).run();
     expect(await noteOf()).toBeUndefined();
     expect(await materialize()).not.toHaveProperty("outdated");
+  });
+
+  it("keep their own warning when another contact with a newer step is merged into theirs", async () => {
+    const { workflowRunId: runId, contactIds } = await runWithDrafts();
+    const [kept, merged] = contactIds as [string, string];
+    db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, runId)).run();
+    await record(runId, kept, { step: "public_comment" });
+    const stored = JSON.parse(getWorkflowRun(runId)!.result!) as { nurtureDecisions: Array<{ recordedAt: number }> };
+    stored.nurtureDecisions[0]!.recordedAt -= 120;
+    db.update(workflowRuns).set({ result: JSON.stringify(stored) }).where(eq(workflowRuns.id, runId)).run();
+    const reply = email(kept, 0, { direction: "inbound", occurredAt: now() - 60 });
+    db.update(interactions).set({ createdAt: now() - 60 }).where(eq(interactions.id, reply.id)).run();
+    await record(runId, merged, { step: "wait", lookAgainWhen: "x" });
+    const viewOf = () => buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
+    const own = viewOf().sharedEntries;
+    expect(Object.keys(own)).toEqual([kept]);
+    expect(own[kept]).toMatch(/^Shared entries now show an email from this person on .* The decision was made without it\.$/);
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [merged] });
+    expect(viewOf().sharedEntries).toEqual(own);
+    expect(viewOf().rows.find(({ contactId }) => contactId === kept)).toMatchObject({ decision: { step: "wait" }, sharedEntry: null, drafts: 2 });
+    const proposal = listWorkflowRunProposals(runId).proposals.find((entry) => entry.valid && entry.recipient?.contactId === kept)!;
+    const context = await invokeAgentTool("get_writing_context", { launchId: proposal.launchId }) as { variants: Array<{ id: string; outdated?: unknown }> };
+    expect(context.variants.filter(({ outdated }) => outdated).map(({ id }) => id)).toEqual([proposal.variantId]);
+  });
+
+  it("take no warning over from the newest step when their own step isn't out of date", async () => {
+    const { workflowRunId: runId, contactIds } = await runWithDrafts();
+    const [kept, merged] = contactIds as [string, string];
+    db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, runId)).run();
+    email(kept, 1);
+    await record(runId, kept, { step: "wait" });
+    await record(runId, merged, { step: "wait", lookAgainWhen: "x" });
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [merged] });
+    // Older than the last contact that the first step knew, and unknown to the second.
+    email(kept, 2, { direction: "inbound" });
+    const view = buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
+    const note = view.rows.find(({ contactId }) => contactId === kept)!.sharedEntry;
+    expect(note).toContain("The decision was made without it.");
+    expect(view.sharedEntries).toEqual({ [merged]: note });
   });
 
   it("are not called approved after the approval was withdrawn or the saved text was changed", async () => {
