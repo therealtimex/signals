@@ -194,23 +194,24 @@ Auto-commit or a human quarantine promote writes them.
 
 The last check of a row with `checkFinished: false` compared nothing: LinkedIn, the sign-in or the
 browser failed, or the checks were paused. It needs another check in a new run, not a decision, so
-don't present it as a doubt about the person. When an attestation answers with reason
-`check_paused`, Signals starts no more LinkedIn checks in this run. Don't open the remaining
-profiles yourself either. Pass each remaining candidate once so that it is saved, repeat none, and
-finish the run with `partial: true`.
+don't present it as a doubt about the person. In a new run, check people first whom no run has
+opened yet, and leave those that an earlier run found unavailable for the end. When an attestation
+answers with reason `check_paused`, Signals starts no more LinkedIn checks in this run, except for
+people this run has already confirmed. Don't open the remaining profiles yourself either. Pass each
+remaining candidate once so that it is saved, repeat none, and finish the run with `partial: true`.
 
 When the user asks you to clear candidates from the queue, list them, then call
 `update_snowball_candidates` with `action: "dismiss"` and at most 100 `candidateIds` per call.
 `action: "reopen"` brings dismissed ones back. Read each result: promoted rows are left alone.
 
 Operators can review the same queue under **Signals → Quarantine**, where **Not checked** holds the
-rows with `checkFinished: false`. The page filters by review
-status, reason, source run, person, and company, and can dismiss or reopen every matching row at
-once; its review modal links back to the source workflow and agent thread. Dismissing a candidate is
-reversible and does not create or remove a canonical CRM record. Promoting a candidate requires the
-operator to confirm they opened the LinkedIn profile; that path is dashboard-only, so never offer to
-promote candidates yourself. Re-attestation still requires a fresh run-bound
-browser scope. Do not call `create_contact` as a quarantine fallback.
+open rows with `checkFinished: false`. The page filters by review status, reason, source run,
+person, and company, and can dismiss or reopen every matching row at once; its review modal links
+back to the source workflow and agent thread. Dismissing a candidate is reversible and does not
+create or remove a canonical CRM record. Promoting a candidate requires the operator to confirm they
+opened the LinkedIn profile; that path is dashboard-only, so never offer to promote candidates
+yourself. Re-attestation still requires a fresh run-bound browser scope. Do not call
+`create_contact` as a quarantine fallback.
 
 ## Contact avatars
 

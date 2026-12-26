@@ -782,13 +782,15 @@ details of a failed `attest_snowball_linkedin_identity`, tells them apart. It fo
 
 When LinkedIn calls a profile unavailable, Signals loads it once more after 5 seconds, unless a
 profile of the run was already unavailable since the last page a check could read, another check of
-the run is taking its second look, or the answer would take longer than a client waits. The second
-look counts only when it could read the profile page; otherwise the reason stays
-`profile_unavailable`. A profile page that a check could read starts the count again. After three
-different unavailable profiles in a row, Signals starts no more LinkedIn checks in this run, also
-when a check that was still under way reads its page afterwards. From then on the tool answers
-`VALIDATION_ERROR` with reason `check_paused` at once: a new candidate is saved with
-`attemptCount: 0`, and a row that exists already stays as it is. Pass each remaining candidate once
+the run is taking its second look, the check already had to start over, or the answer would take
+longer than a client waits. The second look counts only when it could read the profile page;
+otherwise the reason stays `profile_unavailable`. A profile page that a check could read starts the
+count again. After three different unavailable profiles in a row, Signals starts no more LinkedIn
+checks in this run, also when a check that was still under way reads its page afterwards. From then
+on the tool answers `VALIDATION_ERROR` with reason `check_paused` at once: a new candidate is saved
+with `attemptCount: 0`, and a row that exists already stays as it is. Only people this run has
+already confirmed can still be checked again, with one look each, for example when their
+`identityEvidenceToken` has expired; that doesn't lift the stop. Pass each remaining candidate once
 and finish the run with `partial: true`; a new run can check them.
 
 The result of a finished run counts both kinds in `snowballCandidates.awaitingVerification`, as
