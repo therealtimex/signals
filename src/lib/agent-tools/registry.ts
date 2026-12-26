@@ -362,7 +362,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   update_contact: {
     name: "update_contact",
-    description: "Update fields on an existing contact by ID. Include runId for workflow goal writes.",
+    description:
+      "Update fields on an existing contact by ID. Include runId for workflow goal writes. A relationshipGoal that differs from the stored one starts as not_started, unless relationshipGoalStatus is sent with it; to keep the old status, send it. Unless it had no status, the stored goal sent again changes neither its status nor its date.",
     category: "contacts",
     schema: updateContactSchema,
     parameters: updateContactParameters(),
