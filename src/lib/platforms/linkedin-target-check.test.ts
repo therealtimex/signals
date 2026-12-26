@@ -4,6 +4,7 @@
  * tabs open. Real service, adapter, lease and database; only the browser and RealTimeX are fakes.
  */
 import { readFileSync } from "node:fs";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chromium } from "playwright";
 import {
@@ -12,7 +13,9 @@ import {
   isLinkedInLoggedInUrl,
   isLinkedInLoggedOutUrl,
 } from "@/lib/platforms/browser-connection";
+import { db } from "@/lib/db/client";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
+import { browserConnections } from "@/lib/db/schema";
 import { acquireSessionLease, getSessionLease } from "@/lib/leases/session-lease";
 import {
   discoverAndRegisterPlatformTargets,
@@ -340,6 +343,19 @@ describe("LinkedIn target preparation on LinkedIn's current pages", () => {
       expect(error?.message).toMatch(message);
       expect(getSessionLease(connection.id)).toBeUndefined();
       expect(browser.tabs[0].url()).toBe(BLANK);
+    });
+
+    it("signed in as somebody else in the account's own browser session", async () => {
+      const browser = fakeBrowser({ member: "someone-else" });
+      const { fetchImpl } = rtx(browser.open);
+      const { connection, target } = storedTarget();
+      db.update(browserConnections).set({ kind: "dedicated" }).where(eq(browserConnections.id, connection.id)).run();
+
+      const { error } = await settle(preparePlatformTarget({ targetId: target.id, intent: "publish" }, ENV, fetchImpl));
+
+      expect(error).toMatchObject({ code: "TARGET_ACTIVATION_UNSUPPORTED" });
+      expect(error?.message).toContain('a browser session of its own ("signals-publish"): sign in as /in/session-owner there');
+      expect(error?.message).not.toMatch(/shared browser session|dedicated connection/);
     });
 
     it("RealTimeX refuses the tab", async () => {

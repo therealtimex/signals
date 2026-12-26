@@ -16,7 +16,6 @@ import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/q
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { browserConnections, mediaAssets, platformAccounts, platformTargets, variants } from "@/lib/db/schema";
-import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildWritingUnits, readContentWriting } from "@/lib/writing/content-writing";
 import { computeAuditInputHash } from "@/lib/writing/hash";
 import { evaluateWritingPublishGate } from "@/lib/writing/publish-gate";
@@ -117,25 +116,15 @@ describe("draft of a LinkedIn repost with own words (#563)", () => {
   it("keeps the reposted post with the draft, from the source to the approved item", async () => {
     const launchId = await launch();
     const variantId = await save(draft(launchId));
-    expect(stored(variantId)).toMatchObject({ surface: "linkedin/quote", capability: { publish: "draft_only" }, repostOf: STORED });
+    expect(stored(variantId)).toMatchObject({ surface: "linkedin/quote", capability: { publish: "beta" }, repostOf: STORED });
     expect(await variantView(launchId)).toMatchObject({ repostOf: STORED, lineage: { sourceIds: ["src_repost1"] } });
 
     const { contentItemId, nextAction } = await materialize(variantId);
-    expect(nextAction).toBe("export");
+    expect(nextAction).toBe("publish");
     const item = getContentItem(contentItemId)!;
     expect(item).toMatchObject({ body: OWN_WORDS, platformTarget: "linkedin", contentType: "post", status: "approved" });
     expect(readContentWriting(item)).toMatchObject({ surface: "linkedin/quote", repostOf: STORED });
     expect(await invokeAgentTool("get_content", { contentItemId })).toMatchObject({ contentItem: { writing: { repostOf: STORED } } });
-  });
-
-  it("doesn't post it, whatever the caller asks for", async () => {
-    const { contentItemId } = await materialize(await save(draft(await launch())));
-    const env = { ...process.env, RTX_APP_ID: "app-test", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
-    for (const kind of [undefined, "original", "quote"] as const) {
-      expect(await sendContentToAgent({
-        contentItemId, platforms: ["linkedin"], targets: [{ targetId: "target-1" }], text: OWN_WORDS, sourcePostUrl: ADDRESS, ...(kind ? { kind } : {}),
-      }, env)).toMatchObject({ success: false, errorCode: "capability_unsupported" });
-    }
   });
 
   it.each([
@@ -306,7 +295,7 @@ describe("what the person sees (#563)", () => {
   it("shows whose post it is, its link, the profile, and that the agent read it", async () => {
     const { contentItemId } = await materialize(await save(draft(await launch())));
     const html = render(readContentWriting(getContentItem(contentItemId)!));
-    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "doesn’t post reposts on LinkedIn yet", "Once this one is approved"]) {
+    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "Once this one is approved, an agent reposts it on LinkedIn when you say so"]) {
       expect(html).toContain(text);
     }
   });

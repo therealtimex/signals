@@ -1,4 +1,5 @@
 import type { PublishJobPayload, PublishJobKind, PublishPlatformTarget } from "@/lib/publish/types";
+import type { RepostOf } from "@/lib/writing/repost-source";
 
 export const PUBLISH_JOB_KINDS = ["original", "repost", "quote"] as const;
 
@@ -49,9 +50,14 @@ export function validatePublishJobPayload(input: {
   kind?: PublishJobKind;
   sourcePostUrl?: string;
   sourcePostId?: string;
+  /** The post of an approved LinkedIn repost, from the item and never from the caller. */
+  approvedRepost?: RepostOf;
   composedAt?: number;
 }): PublishPayloadValidationResult {
-  const kind = normalizePublishJobKind(input.kind);
+  const repost = input.approvedRepost;
+  const kind = repost ? "quote" : normalizePublishJobKind(input.kind);
+  const sourcePostUrl = repost ? repost.url : input.sourcePostUrl?.trim();
+  const sourcePostId = repost ? undefined : input.sourcePostId?.trim();
   const text = input.text ?? "";
   const mediaAssetIds = input.mediaAssetIds ?? [];
   const platforms = [...new Set(input.platforms)];
@@ -96,8 +102,8 @@ export function validatePublishJobPayload(input: {
     }
   } else {
     const sourceUrl = resolveSourcePostUrl({
-      sourcePostUrl: input.sourcePostUrl,
-      sourcePostId: input.sourcePostId,
+      sourcePostUrl,
+      sourcePostId,
       platform: platforms[0],
     });
     if (!sourceUrl) {
@@ -114,10 +120,12 @@ export function validatePublishJobPayload(input: {
         errorCode: "invalid_request",
       };
     }
-    if (platforms.length !== 1 || platforms[0] !== "x") {
+    if (platforms.length !== 1 || platforms[0] !== (repost ? "linkedin" : "x")) {
       return {
         ok: false,
-        error: "Repost and quote jobs are supported on X only in v1",
+        error: kind === "quote" && platforms.includes("linkedin")
+          ? "A LinkedIn repost with own words needs a linkedin/quote draft that the person approved (signals-writing). Other repost and quote jobs are supported on X only"
+          : "Repost and quote jobs are supported on X only in v1",
         errorCode: "invalid_request",
       };
     }
@@ -131,8 +139,9 @@ export function validatePublishJobPayload(input: {
     platforms,
     composedAt: input.composedAt ?? Math.floor(Date.now() / 1000),
     ...(input.title ? { title: input.title } : {}),
-    ...(input.sourcePostUrl?.trim() ? { sourcePostUrl: input.sourcePostUrl.trim() } : {}),
-    ...(input.sourcePostId?.trim() ? { sourcePostId: input.sourcePostId.trim() } : {}),
+    ...(sourcePostUrl ? { sourcePostUrl } : {}),
+    ...(sourcePostId ? { sourcePostId } : {}),
+    ...(repost ? { sourcePost: { author: repost.author, opening: repost.opening } } : {}),
   };
 
   return { ok: true, payload };

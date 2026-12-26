@@ -1194,7 +1194,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   update_publish_job: {
     name: "update_publish_job",
     description:
-      "Mark a publish job or platform target as publishing or failed before completion callbacks.",
+      "Mark a publish job or platform target as publishing or failed before completion callbacks. A LinkedIn repost starts only with adapter and the leaseId of its target.",
     category: "content",
     schema: updatePublishJobSchema,
     parameters: zodToParameters(updatePublishJobSchema),
@@ -1203,7 +1203,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   complete_publish: {
     name: "complete_publish",
     description:
-      "Record per-platform publish results for a terminal-agent job and update CRM bookkeeping.",
+      "Record per-platform publish results for a terminal-agent job and update CRM bookkeeping. A LinkedIn repost that ended with verify_uncertain can be reported once more with success: true when it is found.",
     category: "content",
     schema: completePublishSchema,
     parameters: zodToParameters(completePublishSchema),

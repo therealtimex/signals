@@ -5,7 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +21,10 @@ const NEW_POST = "https://www.linkedin.com/feed/update/urn:li:activity:712345678
 const BLANK = "about:blank#signals-own-tab";
 const FEED = "https://www.linkedin.com/feed/";
 
-async function publish({ site = {}, payload = {}, dryRun = false, speed = 10 } = {}) {
+/** The file the script leaves before a click that may post a repost. */
+const markName = (jobId) => `signals-linkedin-repost-${createHash("sha256").update(jobId).digest("hex").slice(0, 32)}`;
+
+async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, mark } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "linkedin-publish-"));
   try {
     const payloadPath = join(dir, "payload.json");
@@ -31,9 +36,13 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10 } =
       jobId: "job-li", contentItemId: "item-li", targetId: "tgt-li", text: TEXT,
       expectedHandle: "/in/session-owner", ...payload,
     }));
+    if (mark) writeFileSync(join(dir, markName(mark.jobId ?? "job-li")), mark.clicked);
     const child = spawn(process.execPath, [script, "--port", "9222", "--payload", payloadPath, ...(dryRun ? ["--dry-run"] : [])], {
       env: {
         ...process.env,
+        TMPDIR: dir,
+        TEMP: dir,
+        TMP: dir,
         AGENT_BROWSER_BIN: process.execPath,
         AGENT_BROWSER_BIN_ARGS: fakeAb,
         FAKE_AB_STATE_FILE: stateFile,
@@ -49,7 +58,8 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10 } =
     child.stderr.on("data", (chunk) => (stderr += chunk));
     await new Promise((resolve) => child.on("close", resolve));
     const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { clicks: [] };
-    return { out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
+    const marks = readdirSync(dir).filter((name) => name.startsWith("signals-linkedin-repost-"));
+    return { marks, out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -254,6 +264,150 @@ const cases = {
     assert.deepEqual([out.success, out.errorCode, state.posted], [false, "post_button_disabled", false]);
   },
 };
+
+const { isAuthorName, isSameText } = createRequire(import.meta.url)("../.claude/skills/signals-publish/scripts/linkedin-repost-page.cjs");
+const SOURCE = "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/";
+const REPOST = { kind: "quote", sourcePostUrl: SOURCE, sourcePost: { author: "Alex Example", opening: "Most teams measure the wrong thing. Here is" } };
+const repost = ({ site, payload, ...rest } = {}) => publish({ site, payload: { ...REPOST, ...payload }, ...rest });
+const REPOST_CLICKS = ["repost", "with-thoughts", "editor", "post"];
+
+/** Nothing that can post was clicked, and the result says why. */
+async function stopsBeforePost(site, errorCode, message, clicks = [], payload = {}) {
+  const { out, state } = await repost({ site, payload });
+  const name = JSON.stringify({ site, payload });
+  assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.posted], [false, undefined, errorCode, false], `${name} ${out.error}`);
+  assert.match(out.error, message, name);
+  assert.deepEqual(state.clicks, clicks, name);
+}
+
+Object.assign(cases, {
+  "a repost goes above the approved post, and its new link is proven": async () => {
+    const { out, state } = await repost({ site: { startUrl: BLANK } });
+    assert.deepEqual([out.success, out.platformUrl, out.platformPostId, out.handle], [true, NEW_POST, "7123456789", "/in/session-owner"]);
+    assert.deepEqual(state.clicks, REPOST_CLICKS);
+    // Only the approved post and, once, the address from LinkedIn's message; then the blank tab again.
+    assert.deepEqual(state.opened, ["https://www.linkedin.com/in/me/", SOURCE, NEW_POST, BLANK]);
+  },
+  "a dry run of a repost does everything but the click on Post": async () => {
+    const { out, state } = await repost({ dryRun: true });
+    assert.deepEqual([out.success, out.dryRun, state.posted], [true, true, false]);
+    assert.deepEqual(state.clicks, REPOST_CLICKS.slice(0, 3));
+    assert.ok(state.html.includes("Second"));
+  },
+  "never clicks the entry that reposts at once, nor a button that may do so": async () => {
+    await stopsBeforePost({ plainButton: true }, "source_unavailable", /doesn't say that it opens a menu/);
+    await stopsBeforePost({ entries: 2 }, "unknown", /2 times/, ["repost"]);
+  },
+  "without a menu after the click on Repost the result is uncertain": async () => {
+    for (const site of [{ noMenu: true }, { entries: 0 }]) {
+      const { out, state, stderr } = await repost({ site });
+      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks], [false, true, "verify_uncertain", ["repost"]]);
+      assert.match(out.error, /LinkedIn Repost was clicked.*do not click Repost again/);
+      assert.match(stderr, /clicking Repost/);
+    }
+  },
+  "a run that was cut off after the click is never repeated": async () => {
+    for (const clicked of ["Post", "Repost"]) {
+      const { out, state } = await repost({ mark: { clicked } });
+      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks, state.commands], [false, true, "verify_uncertain", [], []]);
+      assert.match(out.error, new RegExp(`LinkedIn ${clicked} was clicked.*earlier run`));
+    }
+    const [other, dry, posted, noMenu, plain] = await Promise.all([
+      repost({ mark: { clicked: "Post", jobId: "another-job" } }), repost({ dryRun: true }), repost(), repost({ site: { noMenu: true } }),
+      publish({ mark: { clicked: "Post" } }),
+    ]);
+    assert.deepEqual([other.out.success, plain.out.success], [true, true]);
+    assert.deepEqual([dry.marks, posted.marks, noMenu.marks], [[], [markName("job-li")], [markName("job-li")]]);
+  },
+  "opens the new post only on linkedin.com itself": async () => {
+    const { out, state } = await repost({ site: { newPost: "https://evil.linkedin.com/feed/update/urn:li:activity:7123456789/" } });
+    assert.deepEqual([out.errorCode, state.opened.length], ["verify_uncertain", 2]);
+  },
+  "stops when the page isn't the approved post": async () => {
+    await stopsBeforePost({ gone: true }, "source_unavailable", /may be deleted, private or not visible/);
+    await stopsBeforePost({ author: "Alex Example Smith" }, "source_unavailable", /another author/);
+    await stopsBeforePost({ text: "Something else that this person wrote on another day." }, "source_unavailable", /approved first words/);
+    await stopsBeforePost({ postUrl: "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000002/" }, "source_unavailable", /another post/);
+    await stopsBeforePost({ urn: "urn:li:activity:7300000000000000002" }, "source_unavailable", /another post/);
+    await stopsBeforePost({ postUrl: "https://www.linkedin.com/feed/" }, "source_unavailable", /doesn't say which post/);
+    await stopsBeforePost({ postUrl: "https://example.com/feed/update/urn:li:activity:7300000000000000001/" }, "source_unavailable", /didn't open on LinkedIn/);
+    await stopsBeforePost({ related: true }, "source_unavailable", /more than one post/);
+    await stopsBeforePost({ postUrl: "https://www.linkedin.com/authwall?x=1" }, "session_expired", /isn't signed in/);
+  },
+  "takes the same post under its share number, and a button whose label says more": async () => {
+    const { out } = await repost({ site: { postUrl: "https://www.linkedin.com/feed/update/urn:li:share:7299999999999999999/", buttonLabel: "Repost this post" } });
+    assert.equal(out.success, true);
+  },
+  "a post without a text needs its number, on the page and in the window": async () => {
+    const payload = { sourcePost: { author: "Alex Example", opening: "" } };
+    const share = "https://www.linkedin.com/feed/update/urn:li:share:7299999999999999999/";
+    assert.equal((await repost({ site: { text: "" }, payload })).out.success, true);
+    await stopsBeforePost({ text: "", postUrl: share }, "source_unavailable", /has no text/, [], payload);
+    await stopsBeforePost({ text: "", cardLink: share }, "source_unavailable", /doesn't show the approved post/, REPOST_CLICKS.slice(0, 3), payload);
+  },
+  "posts only while the window shows the approved post below the text": async () => {
+    for (const [site, message] of [
+      [{ noCard: true }, /approved author/],
+      [{ noCard: true, above: "<p>Alex Example</p><p>Most teams measure the wrong thing. Here is what we changed.</p>" }, /approved author/],
+      [{ cardAuthor: "Kim Other" }, /approved author/],
+      [{ cardText: "The original post that Alex had reposted." }, /approved post/],
+    ]) await stopsBeforePost(site, "source_unavailable", message, REPOST_CLICKS.slice(0, 3));
+    assert.equal((await repost({ site: { cardText: "Most teams measure the wrong thing. Here…more" } })).out.success, true);
+  },
+  "writes in the repost's own window, not in the comment field of the page": async () => {
+    const { out, state } = await repost({ site: { commentDraft: "A comment" }, dryRun: true });
+    assert.equal(out.success, true);
+    assert.ok(!state.clicks.includes("comment"));
+    await stopsBeforePost({ draft: "An old draft" }, "tiptap_desync", /another text/, REPOST_CLICKS.slice(0, 3));
+    await stopsBeforePost({ postDisabled: true }, "post_button_disabled", /disabled/, REPOST_CLICKS.slice(0, 3));
+  },
+  "says that a repost is there only when its page shows the text and the approved author": async () => {
+    const opensNothingElse = [];
+    for (const [site, message, opened] of [
+      [{ noToast: true }, /no link to it/, 0],
+      [{ newPost: SOURCE }, /links to the reposted post/, 0],
+      [{ repostGone: true }, /doesn't show its text/, 1],
+      [{ repostText: "Other words" }, /doesn't show its text/, 1],
+      [{ repostAuthor: "Kim Other" }, /doesn't show the approved author/, 1],
+    ]) {
+      const { out, state } = await repost({ site });
+      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.posted], [false, true, "verify_uncertain", true], JSON.stringify(site));
+      assert.match(out.error, message);
+      assert.match(out.error, /do not click Post again/);
+      const after = state.opened.slice(2);
+      assert.equal(after.length, opened, JSON.stringify(after));
+      opensNothingElse.push(...after);
+    }
+    assert.ok(opensNothingElse.every((url) => url === NEW_POST));
+  },
+  "refuses a payload that isn't an approved repost before it opens anything": async () => {
+    for (const payload of [
+      { kind: "repost" }, { sourcePost: undefined }, { sourcePost: { author: " ", opening: "x" } }, { sourcePost: { author: "Alex Example" } },
+      { sourcePostUrl: "https://lnkd.in/abc" }, { sourcePostUrl: `${SOURCE}?utm=1` }, { mediaPaths: ["/tmp/a.png"] }, { text: " " },
+    ]) await stopsBeforePost({}, "unknown", /./, [], payload);
+  },
+  "compares names and first words strictly": async () => {
+    const LONG = "Most teams measure the wrong thing. Here is what we changed.";
+    for (const [shown, known, whole, expected] of [
+      [LONG, "Most teams measure the wrong thing. Here", false, true],
+      [LONG, "Most teams measure", false, false],
+      ["Short post", "Short post", false, true],
+      ["Short  post 🎉", "Short post", false, true],
+      ["Most teams measure\nthe wrong thing.\nHere is what we changed.", LONG, true, true],
+      ["Most teams measure the wrong thing. Here…see more", LONG, true, true],
+      ["Most teams measure the wrong thing. Here", LONG, true, false],
+      ["Most teams measure the wrong thing. Here", LONG, false, false],
+      [`${LONG} And more`, LONG, true, false],
+      ["Read what we found out in these two years: https://lnkd.in/x now", "Read what we found out in these two years: https://example.com/a", true, true],
+      ["https://lnkd.in/x", "https://example.com/a", false, false],
+      ["", "", false, false],
+    ]) assert.equal(isSameText(shown, known, whole), expected, JSON.stringify([shown, known, whole]));
+    for (const [shown, expected] of [
+      ["Alex Example", true], ["Alex ExampleAlex Example", true], ["Alex Example • 2nd", true], ["Alex Example, PhD", true],
+      ["Alex Example Smith", false], ["Dr. Alex Example", false], ["Alex Examples", false], ["", false],
+    ]) assert.equal(isAuthorName(shown, "Alex Example"), expected, shown);
+  },
+});
 
 const queue = Object.entries(cases);
 let failures = 0;

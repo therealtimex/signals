@@ -10,7 +10,7 @@ sources: [docs-dev/refs/manifest.json, src/lib/writing/variant-writing.ts]
 # LinkedIn overlay
 
 Use this overlay for `linkedin/post`, `linkedin/quote`, `linkedin/comment`, and `linkedin/direct_message`. Drafts are
-one ordered unit. Publishing is beta for `linkedin/post`, so the approval card must preserve that
+one ordered unit. Publishing is beta for `linkedin/post` and `linkedin/quote`, so the approval card must preserve that
 capability label.
 
 `linkedin/quote` is a repost with the person's own words above somebody else's post. A repost without own words
@@ -18,7 +18,7 @@ isn't supported. Store the post as a `url` source with its own address (`/feed/u
 `lnkd.in` link), name it in `lineage.sourceIds`, and add to the draft:
 `"repostOf":{"sourceId":"src_…","author":"<name as shown>","opening":"<first words as shown, at most 200 characters>"}`.
 Take both from the post itself, and stop `opening` before "…more" or a link; `""` only when the post has no text. If
-you couldn't read the post, ask the person; never guess. Only the person can approve a repost, and Signals can't post it yet.
+you couldn't read the post, ask the person; never guess. Only the person can approve a repost.
 
 `linkedin/comment` and `linkedin/direct_message` are assist-only: draft, audit, and propose them
 like a post, but neither has a submit or send adapter. Their limits are 1 250 and 8 000 code units.

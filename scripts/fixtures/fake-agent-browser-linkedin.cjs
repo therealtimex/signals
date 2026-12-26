@@ -19,6 +19,13 @@
  * messages are read before the one about the post is there),
  * linksFail (messages can't be read before the click), failAfterPost (command that fails once the
  * post is out), newPost (its link), feedPostAfter (somebody's new post appears in the feed).
+ *
+ * The page of a post, for reposts with own words. It is made up from what the script expects, not
+ * recorded: author, text (of the post), postUrl (where its address ends), urn, gone (no post), related (another post
+ * with a Repost button), buttonLabel (its aria-label), plainButton (the button says nothing of a menu), noMenu (the click opens none),
+ * entries (how many "Repost with your thoughts"), commentDraft (words in the page's comment field),
+ * above (HTML above the text field of the window), cardAuthor and cardText (what the repost window shows), noCard, cardLink (its address), repostText and repostAuthor
+ * (what the new post's page shows), repostGone (that page shows nothing).
  */
 "use strict";
 
@@ -64,9 +71,39 @@ function composer() {
   const post = site.oldMarkup
     ? `<button class="share-actions__primary-action" data-fake="post" ${disabled}>Publish</button>`
     : `<button class="x2f" data-fake="post" ${disabled}> Post </button>`;
-  return `<div role="dialog"><button data-fake="settings">Post settings</button>
+  return `<div role="dialog">${site.above || ""}<button data-fake="settings">Post settings</button>
     <div class="tiptap ProseMirror" contenteditable="true" data-fake="editor">${site.draft ? `<p>${site.draft}</p>` : ""}</div>
     ${site.noPhoto ? "" : '<img alt="Member photo">'}${site.mediaInFeed ? "" : '<button aria-label="Add a photo" data-fake="media">+</button>'}<input type="file" multiple>${post}</div>`;
+}
+
+const post = { author: "Alex Example", text: "Most teams measure the wrong thing. Here is what we changed.", ...site };
+
+function sourcePage() {
+  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
+  if (site.gone) return "<main><p>This post cannot be displayed.</p></main>";
+  return `<main><div data-urn="${site.urn || ""}"><div><a href="/in/alex/"><span aria-hidden="true">${post.author}</span><span>${post.author}</span> • 2nd</a></div>
+    <div><span dir="ltr">${post.text}</span></div>
+    <div><a href="/in/somebody-else/">Kim Other</a> and 12 others <span>3 reposts</span></div>
+    <div><button>Like</button>${button}<button>Send</button></div>
+    <div class="ql-editor" contenteditable="true" data-fake="comment">${site.commentDraft || ""}</div>
+    <div><a href="/in/commenter/">Sam Commenter</a> <span>I agree</span></div></div>
+    ${site.related ? "<div><a href='/in/x/'>Someone</a><button>Repost</button></div>" : ""}</main>`;
+}
+
+function repostMenu() {
+  const entry = '<li role="menuitem" data-fake="with-thoughts"><span>Repost with your thoughts</span><span>Create a new post with this one attached</span></li>';
+  return `<ul id="menu"><li role="menuitem" data-fake="instant"><span>Repost</span><span>Instantly bring this post to others' feeds</span></li>${entry.repeat(site.entries ?? 1)}</ul>`;
+}
+
+function repostComposer() {
+  const card = `<div class="card"><a href="${site.cardLink || state.source}"><span>${site.cardAuthor || post.author}</span></a><p>${site.cardText ?? post.text}</p></div>`;
+  return composer().replace('<input type="file" multiple>', site.noCard ? "" : card);
+}
+
+function repostPage() {
+  if (site.repostGone) return "<main></main>";
+  return `<main><a href="/in/${site.self}/">Session Owner</a><div><p>${site.repostText ?? state.typed}</p></div>
+    <div><a href="/in/alex/">${site.repostAuthor || post.author}</a><p>${post.text}</p></div></main>`;
 }
 
 function showToast(document) {
@@ -106,7 +143,12 @@ switch (cmd) {
     else if (sub === "https://www.linkedin.com/in/me/") {
       state.url = site.selfUrl || `https://www.linkedin.com/in/${site.self}/?isSelfProfile=true`;
     } else state.url = sub;
-    state.html = state.url.includes("/feed/") ? feed() : "";
+    state.opened = [...(state.opened || []), sub];
+    if (site.self && sub.includes("/feed/update/")) {
+      if (!state.posted) state.source = sub;
+      state.html = state.posted ? repostPage() : sourcePage();
+      if (!state.posted && site.postUrl) state.url = site.postUrl;
+    } else state.html = state.url.includes("/feed/") ? feed() : "";
     done();
     break;
   }
@@ -129,6 +171,11 @@ switch (cmd) {
     const action = element.getAttribute("data-fake");
     state.clicks.push(action);
     if (action === "start") document.body.insertAdjacentHTML("beforeend", composer());
+    if (action === "repost" && !site.noMenu) document.body.insertAdjacentHTML("beforeend", repostMenu());
+    if (action === "with-thoughts") {
+      document.querySelector("#menu").remove();
+      document.body.insertAdjacentHTML("beforeend", repostComposer());
+    }
     if (action === "next") {
       document.querySelector("#crop").remove();
       const previews = '<img alt="Preview">'.repeat(site.attached ?? state.uploaded);
@@ -149,6 +196,7 @@ switch (cmd) {
   }
   case "keyboard": {
     const document = page();
+    state.typed = site.typed ?? more.join(" ");
     for (const line of (site.typed ?? more.join(" ")).split("\n").filter(Boolean)) {
       const paragraph = document.createElement("p");
       paragraph.textContent = line;

@@ -41,6 +41,8 @@ global.fetch = async (input, init) => {
           kind: payload.kind ?? "original",
           text: payload.text,
           threadTexts: payload.threadTexts,
+          sourcePostUrl: payload.sourcePostUrl,
+          sourcePost: payload.sourcePost,
           platforms: ["x", "facebook", "linkedin"],
           mediaAssetIds,
         },

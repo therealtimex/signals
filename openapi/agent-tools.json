@@ -6470,6 +6470,13 @@
                           },
                           "leaseId": {
                             "type": "string"
+                          },
+                          "adapter": {
+                            "type": "string",
+                            "enum": [
+                              "linkedin-quote"
+                            ],
+                            "description": "What the publish skill can do, as that skill says it. Send it only when the skill you follow tells you to."
                           }
                         },
                         "required": [
@@ -6533,6 +6540,8 @@
                               "upload_failed",
                               "timeout",
                               "wrong_account",
+                              "source_unavailable",
+                              "verify_uncertain",
                               "unknown"
                             ]
                           }

@@ -71,6 +71,12 @@ await rejects("Signals returned HTTP 404", { jobValue: null });
 await rejects("Signals returned HTTP 404", { itemValue: null });
 await rejects("browser payload differs from the queued post text", { payload: { text: "Changed text" } });
 await rejects("browser payload differs from the queued source post", { payload: { sourcePostUrl: "https://x.com/a/status/1" } });
+const sourcePost = { author: "Alex Example", opening: "Most teams" };
+const approvedJob = { ...job, payload: { ...job.payload, sourcePost } };
+for (const other of [undefined, { ...sourcePost, author: "Kim" }, { ...sourcePost, opening: "Most" }]) {
+  await rejects("approved author and first words", { jobValue: approvedJob, payload: { sourcePost: other } });
+}
+await rejects("approved author and first words", { payload: { sourcePost } });
 await rejects("browser payload omits queued media", { payload: { mediaPaths: [] } });
 await rejects("queued media is not attached", { assets: [] });
 await rejects("browser payload media does not match the attached Content asset", {

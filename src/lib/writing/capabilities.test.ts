@@ -61,8 +61,8 @@ describe("writing capability registry", () => {
     }
   });
 
-  it("drafts a LinkedIn repost with own words, which only a person approves and nothing posts (#563)", () => {
-    expect(getSurfaceCapabilities("linkedin/quote")).toMatchObject({ draft: "supported", audit: "supported", export: "supported", target: "supported", publish: "draft_only", mandate: null });
+  it("publishes a LinkedIn repost with own words in beta, after a person approved it (#563)", () => {
+    expect(getSurfaceCapabilities("linkedin/quote")).toMatchObject({ draft: "supported", audit: "supported", export: "supported", target: "supported", publish: "beta", mandate: null });
     expect(SURFACE_IDS.filter((surface) => needsExplicitApproval(surface) && !isAssistOnlySurface(surface))).toEqual(["linkedin/quote"]);
   });
 

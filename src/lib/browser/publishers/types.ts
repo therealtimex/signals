@@ -7,6 +7,8 @@ export type PublishErrorCode =
   | "captcha"
   | "upload_failed"
   | "wrong_account"
+  | "source_unavailable"
+  | "verify_uncertain"
   | "timeout"
   | "unknown";
 

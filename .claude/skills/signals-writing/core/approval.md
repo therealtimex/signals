@@ -62,8 +62,8 @@ Take it from `variants[].repostOf`: `author`, `opening`, `url`. Say "no text" wh
 `variants[].repostOfRedacted` is true, its source is usually private: ask the person to approve that source with
 `approve_launch_evidence` and read again. If the source is no longer private, read the post again and store
 the draft with a new `repostOf`. Don't ask for an approval of the repost before the card shows whose post it is.
-After the approval Signals can't post it: give the person the text and the address, and say that they repost it
-on LinkedIn themselves.
+Sending it works as in "Publish handoff": Signals takes the reposted post from the approved item. When Signals answers
+`repost_may_be_out`, an earlier try may have posted it: ask the person to look at the profile's activity on LinkedIn first.
 
 ### Audit, Text and Length lines
 

@@ -11,6 +11,9 @@ function formatTargetLine(target: PublishJobTarget): string {
     const details = [handle, url].filter(Boolean).join(" · ");
     return `- **${target.platform}**: published${details ? ` — ${details}` : ""}`;
   }
+  if (target.status === "failed" && target.errorCode === "verify_uncertain") {
+    return `- **${target.platform}**: not confirmed, it may be out — ${target.error?.trim() || "look at the profile before anything else"}`;
+  }
   if (target.status === "failed") {
     return `- **${target.platform}**: failed — ${target.error?.trim() || "unknown"}`;
   }
@@ -29,6 +32,7 @@ export function formatPublishCompletionThreadMessage(
     "",
     `Job \`${job.id}\`${title?.trim() ? ` · "${title.trim()}"` : ""}`,
     `Status: **${job.status}**`,
+    ...(job.payloadParsed.sourcePost ? [`Repost of: ${job.payloadParsed.sourcePost.author} · ${job.payloadParsed.sourcePostUrl}`] : []),
     "",
     ...job.targetsParsed.map(formatTargetLine),
   ];

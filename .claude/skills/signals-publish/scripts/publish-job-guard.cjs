@@ -101,6 +101,10 @@ async function verifyPublishJob({ payload, platform, baseUrl, fetchImpl = fetch 
   ) {
     fail("browser payload differs from the queued source post");
   }
+  const { author, opening } = job.payload.sourcePost ?? {};
+  if (author !== payload.sourcePost?.author || opening !== payload.sourcePost?.opening) {
+    fail("browser payload differs from the approved author and first words of the source post");
+  }
   const mediaIds = Array.isArray(job.payload.mediaAssetIds) ? job.payload.mediaAssetIds : [];
   const mediaPaths = Array.isArray(payload.mediaPaths) ? payload.mediaPaths.flat(Infinity) : [];
   if (mediaIds.length !== mediaPaths.length || mediaPaths.some((path) => typeof path !== "string" || !path)) {

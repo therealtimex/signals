@@ -96,6 +96,27 @@ Inline replies are for Social Intent Patrol / agent-browser outbound comments. T
 {"success":true,"kind":"reply","handle":"@user","platformPostId":"456","platformUrl":"https://x.com/user/status/456","sourcePostUrl":"https://x.com/user/status/123"}
 ```
 
+## linkedin-publish.cjs payload for a repost
+
+`kind`, `sourcePostUrl` and `sourcePost` come from `get_publish_job` without a change. Before a real run, the script's check of the job refuses any difference. A dry run doesn't make this check.
+
+```jsonc
+{
+  "jobId": "Signals publish job ID",
+  "contentItemId": "Signals Content item ID",
+  "targetId": "target ID of the job",
+  "kind": "quote",
+  "text": "The person's own words",
+  "sourcePostUrl": "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/",
+  "sourcePost": { "author": "Alex Example", "opening": "The post's first words" },
+  "expectedHandle": "/in/name"
+}
+```
+
+How it compares: white space and emoji don't count, and a text ends at "…more" or at its first link, because LinkedIn shortens both. First words shorter than 30 characters (without spaces) must be the whole text. When in doubt it stops.
+
+No page of LinkedIn's repost was recorded for this script. It relies on: one button "Repost" on the post's page that says it opens a menu; one entry that starts with "Repost with your thoughts"; a window with one text field, the post below it and a "Post" button. If one of them is different, it stops before Post; only a click on Repost that opens no menu ends as `verify_uncertain`. Start with `--dry-run`. It opens the post, fills in the text and checks the window, but it doesn't ask Signals for the job and doesn't click Post.
+
 ## Verification invariant (P6a port) (owned status ids + max snowflake) **before** compose.
 2. Post via compose UI.
 3. Poll profile timeline for a **new** owned status where text matches and snowflake id > baseline max.

@@ -635,7 +635,7 @@ MVP registry (`src/lib/writing/capabilities.ts`, static):
 | `x/post`, `x/thread` | supported | supported | **direct** | supported | unsupported | `x-publish.cjs` |
 | `x/reply`, `x/quote` | #353 | supported | draft_only | — | unsupported | quote publish exists in the lane (`kind: quote`) but writing overlays for it land in #353 |
 | `linkedin/post` | supported | supported | **beta** | supported | unsupported | shared connections verify-only (`signals-publish` §LinkedIn) |
-| `linkedin/quote` | supported | supported | draft_only | — | unsupported | a repost with own words (#563); `repostOf` names the reposted post, belongs to the audit hash and follows the privacy of its source; approval is always `explicit` |
+| `linkedin/quote` | supported | supported | beta | — | unsupported | a repost with own words (#563); `repostOf` names the reposted post, belongs to the audit hash and follows the privacy of its source; approval is always `explicit` |
 | `linkedin/comment` | #353 | supported | draft_only | — | unsupported | |
 | `facebook/post` | supported | supported | **direct** | beta | unsupported | target kind `profile` or `page`; `facebook-publish.cjs` |
 | `threads/*`, `instagram/*`, `tiktok/*`, `youtube/*` | #353 | unsupported | draft_only / export_only | unsupported | unsupported | no target adapter, no publisher |
