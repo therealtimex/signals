@@ -36,6 +36,7 @@ const candidate: QuarantineCandidateItem = {
   failureReason: "profile_corroboration_missing",
   failureMessage: "Company was not visible",
   failureDetails: {},
+  checkFinished: true,
   failureHistory: [],
   attemptCount: 2,
   lastAttemptAt: 200,
@@ -65,6 +66,22 @@ describe("CandidateCard", () => {
     expect(html).toContain("Review candidate");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
   });
+
+  it("asks for another check, not for a decision, when the check could not finish", () => {
+    const html = renderToStaticMarkup(createElement(CandidateCard, {
+      candidate: {
+        ...candidate,
+        failureReason: "profile_not_authenticated",
+        checkFinished: false,
+      },
+      onReview: vi.fn(),
+    }));
+
+    expect(html).toContain("Not checked");
+    expect(html).not.toContain("Needs verification");
+    expect(html).toContain("Look at the sign-in first, then check again.");
+    expect(html).toContain("Check again</button>");
+  });
 });
 
 describe("quarantine filter parameters", () => {
@@ -80,6 +97,19 @@ describe("quarantine filter parameters", () => {
       .toBe("profile_corroboration_missing");
     expect(failureReasonFilterParam("all")).toBeUndefined();
     expect(formatCandidateTimestamp(0)).toBe("1970-01-01 00:00 UTC");
+  });
+
+  it("drops a reason only when the tab a person opens can't have it", () => {
+    const go = (query: string, status: "identity_unverified" | "unfinished" | "all") =>
+      updateQuarantineFilterUrl(new URLSearchParams(query), "status", statusFilterParam(status));
+    expect(go("status=unfinished&reason=profile_unavailable&search=ann", "identity_unverified"))
+      .toBe("/dashboard/quarantine?search=ann");
+    expect(go("reason=profile_name_mismatch", "unfinished"))
+      .toBe("/dashboard/quarantine?status=unfinished");
+    expect(go("status=dismissed&reason=profile_unavailable", "unfinished"))
+      .toBe("/dashboard/quarantine?status=unfinished&reason=profile_unavailable");
+    expect(go("reason=profile_name_mismatch", "all"))
+      .toBe("/dashboard/quarantine?reason=profile_name_mismatch&status=all");
   });
 });
 
@@ -146,7 +176,7 @@ describe("selecting candidates", () => {
       total: 60,
       page: 1,
       pageSize: 25,
-      stats: { identity_unverified: 60, promoted: 0, dismissed: 0 },
+      stats: { identity_unverified: 60, unfinished: 0, promoted: 0, dismissed: 0 },
       selectableTotal: 60,
       reasonCounts: [{ reason: "profile_corroboration_missing", count: 60 }],
       currentStatus: "identity_unverified",
@@ -187,6 +217,37 @@ describe("selecting candidates", () => {
     await act(async () => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("counts what a person can decide apart from what could not be checked", async () => {
+    const stats = { identity_unverified: 60, unfinished: 53, promoted: 2, dismissed: 1 };
+    await render({ stats });
+    const tabs = [...container.querySelectorAll('[aria-label="Candidate status filters"] button')]
+      .map((tab) => tab.textContent);
+    expect(tabs).toEqual(["Awaiting7", "Not checked53", "Promoted2", "Dismissed1", "All63"]);
+    expect(container.textContent).toContain("7 awaiting verification");
+    expect(container.textContent).not.toContain("could not finish");
+    await click("button", "Not checked53");
+    expect(router.push).toHaveBeenCalledWith("/dashboard/quarantine?status=unfinished");
+
+    await render({ stats, currentStatus: "unfinished" });
+    expect(container.textContent).toContain("The check of these candidates could not finish");
+  });
+
+  it("doesn't call the quarantine clear while candidates still need a check", async () => {
+    const empty = { candidates: [], total: 0, selectableTotal: 0, reasonCounts: [] };
+    await render({
+      ...empty,
+      stats: { identity_unverified: 1, unfinished: 1, promoted: 0, dismissed: 0 },
+    });
+    expect(container.textContent).toContain("Nothing awaits your decision");
+    expect(container.textContent).toContain("1 candidate could not be checked and needs another check.");
+    expect(container.querySelector('a[href="/dashboard/quarantine?status=unfinished"]')).not.toBeNull();
+    await render({
+      ...empty,
+      stats: { identity_unverified: 0, unfinished: 0, promoted: 0, dismissed: 0 },
+    });
+    expect(container.textContent).toContain("Quarantine is clear");
   });
 
   it("gives each row a focusable checkbox with the person's name and says how many are selected", async () => {

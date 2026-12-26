@@ -26,7 +26,12 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { failureReasonLabel, formatCandidateTimestamp } from "./quarantine-utils";
+import {
+  candidateStatusBadge,
+  checkAgainHint,
+  failureReasonLabel,
+  formatCandidateTimestamp,
+} from "./quarantine-utils";
 import type { QuarantineCandidateItem } from "./types";
 import type { LinkedInObservedProfileSnapshot } from "@/lib/workflows/snowball-identity-evidence";
 
@@ -63,10 +68,9 @@ function readObservedProfile(
   };
 }
 
-function CandidateStatusBadge({ status }: { status: QuarantineCandidateItem["status"] }) {
-  if (status === "promoted") return <Badge variant="success">Promoted</Badge>;
-  if (status === "dismissed") return <Badge variant="neutral">Dismissed</Badge>;
-  return <Badge variant="warning">Needs verification</Badge>;
+function CandidateStatusBadge({ candidate }: { candidate: QuarantineCandidateItem }) {
+  const { label, variant } = candidateStatusBadge(candidate);
+  return <Badge variant={variant}>{label}</Badge>;
 }
 
 type ReviewStatusAction = "dismiss" | "reopen";
@@ -117,7 +121,7 @@ function CandidateDialogHeader({ candidate }: { candidate: QuarantineCandidateIt
     <DialogHeader className="pr-8">
       <div className="flex flex-wrap items-center gap-2">
         <DialogTitle>{candidate.proposedName}</DialogTitle>
-        <CandidateStatusBadge status={candidate.status} />
+        <CandidateStatusBadge candidate={candidate} />
       </div>
       <DialogDescription>{description}</DialogDescription>
     </DialogHeader>
@@ -200,13 +204,26 @@ function CandidateRetryPanel({ candidate }: { candidate: QuarantineCandidateItem
   if (candidate.status !== "identity_unverified") return null;
   return (
     <section className="min-w-0 rounded-lg border border-warning/30 bg-warning/5 p-4">
-      <h3 className="text-sm font-medium">Retry safely in an agent run</h3>
-      <p className="mt-1 break-words text-xs text-muted-foreground">
-        Re-attestation needs a fresh, run-bound browser scope. Open the source thread to coordinate
-        a new Network Snowball run, then use list_snowball_candidates before retrying this profile.
-        If you already opened the LinkedIn profile, promote it below instead of retrying the same
-        gate.
-      </p>
+      {candidate.checkFinished ? (
+        <>
+          <h3 className="text-sm font-medium">Retry safely in an agent run</h3>
+          <p className="mt-1 break-words text-xs text-muted-foreground">
+            Re-attestation needs a fresh, run-bound browser scope. Open the source thread to
+            coordinate a new Network Snowball run, then use list_snowball_candidates before retrying
+            this profile. If you already opened the LinkedIn profile, promote it below instead of
+            retrying the same gate.
+          </p>
+        </>
+      ) : (
+        <>
+          <h3 className="text-sm font-medium">Check again</h3>
+          <p className="mt-1 break-words text-xs text-muted-foreground">
+            {checkAgainHint(candidate.failureReason)} Ask the agent in the source thread for a new
+            Network Snowball run, and name this person. If you open the LinkedIn profile yourself
+            and it is the right person, you can promote the candidate below instead.
+          </p>
+        </>
+      )}
       <div className="mt-3 flex justify-start">
         <WorkflowRunAgentThreadButton
           runId={candidate.workflowRunId}

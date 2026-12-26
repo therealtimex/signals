@@ -54,6 +54,7 @@ function buildQuarantineCandidate(
     failureReason: "profile_corroboration_missing",
     failureMessage: "LinkedIn profile did not corroborate the proposed company.",
     failureDetails,
+    checkFinished: true,
     failureHistory: [],
     attemptCount: 1,
     lastAttemptAt: 1_800_000_200,

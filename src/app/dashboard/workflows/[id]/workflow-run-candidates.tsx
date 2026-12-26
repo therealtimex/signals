@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { SnowballCandidateView } from "@/lib/workflows/snowball-candidates";
+import { countOpenCandidates } from "@/lib/workflows/snowball-check-reasons";
 
-function statusLabel(status: SnowballCandidateView["status"]): string {
+function statusLabel({ status, checkFinished }: SnowballCandidateView): string {
   if (status === "promoted") return "Promoted";
   if (status === "dismissed") return "Dismissed";
-  return "Needs verification";
+  return checkFinished ? "Needs verification" : "Not checked";
 }
 
 function failureLabel(reason: string): string {
@@ -21,9 +22,8 @@ export function WorkflowRunCandidates({
   candidates: SnowballCandidateView[];
 }) {
   if (candidates.length === 0) return null;
-  const awaitingVerification = candidates.filter(
-    (candidate) => candidate.status === "identity_unverified",
-  ).length;
+  const { awaiting, unfinished } = countOpenCandidates(candidates);
+  const queue = awaiting === 0 && unfinished > 0 ? "&status=unfinished" : "";
 
   return (
     <section className="space-y-3" data-testid="snowball-candidate-quarantine">
@@ -34,12 +34,13 @@ export function WorkflowRunCandidates({
             Preserved discoveries stay outside contacts and the relationship graph until verified.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant={awaitingVerification > 0 ? "outline" : "secondary"}>
-            {awaitingVerification} awaiting verification
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={awaiting > 0 ? "outline" : "secondary"}>
+            {awaiting} awaiting verification
           </Badge>
+          {unfinished > 0 ? <Badge variant="outline">{unfinished} not checked</Badge> : null}
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/dashboard/quarantine?workflowRunId=${candidates[0].workflowRunId}`}>
+            <Link href={`/dashboard/quarantine?workflowRunId=${candidates[0].workflowRunId}${queue}`}>
               View queue
             </Link>
           </Button>
@@ -62,7 +63,7 @@ export function WorkflowRunCandidates({
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-medium">{candidate.proposedName}</p>
                   <Badge variant={promoted ? "secondary" : "outline"}>
-                    {statusLabel(candidate.status)}
+                    {statusLabel(candidate)}
                   </Badge>
                 </div>
                 {(candidate.proposedTitle || candidate.proposedCompany) && (
@@ -95,7 +96,13 @@ export function WorkflowRunCandidates({
           );
         })}
       </Card>
-      {awaitingVerification > 0 && (
+      {unfinished > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Not checked means that the check could not finish. It says nothing about the person, and a
+          new run can check them again.
+        </p>
+      ) : null}
+      {awaiting + unfinished > 0 && (
         <p className="text-xs text-muted-foreground">
           Use list_snowball_candidates from an active enrichment or Network Snowball run to re-attest these leads.
         </p>

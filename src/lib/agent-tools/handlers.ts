@@ -2634,6 +2634,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
           snowballCandidateSummary.dismissed,
         committed: cohort.contactIds.length,
         awaitingVerification: snowballCandidateSummary.awaitingVerification,
+        checkUnfinished: snowballCandidateSummary.checkUnfinished,
         promotedFromQuarantine: snowballCandidateSummary.promoted,
         dismissed: snowballCandidateSummary.dismissed,
       }
@@ -2645,7 +2646,14 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     }
   }
   const snowballOutcomeSummary = snowballCandidateOutcome
-    ? `${snowballCandidateOutcome.discovered} discovered · ${snowballCandidateOutcome.committed} committed · ${snowballCandidateOutcome.awaitingVerification} awaiting verification`
+    ? [
+        `${snowballCandidateOutcome.discovered} discovered`,
+        `${snowballCandidateOutcome.committed} committed`,
+        `${snowballCandidateOutcome.awaitingVerification - snowballCandidateOutcome.checkUnfinished} awaiting verification`,
+        ...(snowballCandidateOutcome.checkUnfinished > 0
+          ? [`${snowballCandidateOutcome.checkUnfinished} not checked`]
+          : []),
+      ].join(" · ")
     : null;
   const completionSummary = [input.summary, snowballOutcomeSummary]
     .filter((value): value is string => Boolean(value))

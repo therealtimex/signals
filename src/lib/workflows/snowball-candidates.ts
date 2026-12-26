@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
@@ -6,11 +6,19 @@ import type { SnowballCandidate } from "@/lib/db/types";
 import { isExpiredLinkedInPhotoUrl } from "@/lib/platforms/linkedin/profile-photo-url";
 import { readNetworkSnowballConfig } from "@/lib/workflows/network-snowball";
 import type { SnowballCandidateFilter } from "@/lib/workflows/snowball-candidate-filter";
+import {
+  countOpenCandidates,
+  isUnfinishedCheckReason,
+  UNFINISHED_CHECK_REASONS,
+} from "@/lib/workflows/snowball-check-reasons";
 import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
 
-export type SnowballCandidateStats = Record<SnowballCandidateStatus, number>;
+/** `identity_unverified` counts every open row, `unfinished` those of them nobody could check. */
+export type SnowballCandidateStats = Record<SnowballCandidateStatus, number> & {
+  unfinished: number;
+};
 
 export type SnowballCandidateView = Omit<
   SnowballCandidate,
@@ -18,6 +26,8 @@ export type SnowballCandidateView = Omit<
 > & {
   failureDetails: Record<string, unknown>;
   failureHistory: SnowballCandidateFailureEvent[];
+  /** False when the last check could not finish, so it says nothing about the person. */
+  checkFinished: boolean;
 };
 
 type SnowballCandidateFailureEvent = {
@@ -137,6 +147,7 @@ export function serializeSnowballCandidate(candidate: SnowballCandidate): Snowba
     ...candidate,
     failureDetails,
     failureHistory: parseFailureHistory(candidate.failureHistory),
+    checkFinished: !isUnfinishedCheckReason(candidate.failureReason),
   };
 }
 
@@ -238,6 +249,11 @@ function snowballCandidateConditions(filter: SnowballCandidateFilter) {
       ? eq(snowballCandidates.workflowRunId, filter.workflowRunId)
       : undefined,
     filter.status ? eq(snowballCandidates.status, filter.status) : undefined,
+    filter.checkFinished === undefined
+      ? undefined
+      : filter.checkFinished
+        ? notInArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS])
+        : inArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS]),
     filter.failureReason
       ? eq(snowballCandidates.failureReason, filter.failureReason)
       : undefined,
@@ -320,12 +336,19 @@ export function getSnowballCandidateStats(): SnowballCandidateStats {
     identity_unverified: 0,
     promoted: 0,
     dismissed: 0,
+    unfinished: 0,
   };
   for (const row of db.select({
     status: snowballCandidates.status,
+    reason: snowballCandidates.failureReason,
     value: count(),
-  }).from(snowballCandidates).groupBy(snowballCandidates.status).all()) {
-    stats[row.status] = row.value;
+  }).from(snowballCandidates)
+    .groupBy(snowballCandidates.status, snowballCandidates.failureReason)
+    .all()) {
+    stats[row.status] += row.value;
+    if (row.status === "identity_unverified" && isUnfinishedCheckReason(row.reason)) {
+      stats.unfinished += row.value;
+    }
   }
   return stats;
 }
@@ -464,16 +487,19 @@ export function markUnverifiedSnowballCandidatesPromotedByProfile(input: {
 
 export function summarizeSnowballCandidates(workflowRunId: string): {
   total: number;
+  /** Every open row, whether its check finished or not. */
   awaitingVerification: number;
+  /** Those of them nobody could check. */
+  checkUnfinished: number;
   promoted: number;
   dismissed: number;
 } {
   const candidates = listSnowballCandidates({ workflowRunId, pageSize: 500 }).data;
+  const { awaiting, unfinished } = countOpenCandidates(candidates);
   return {
     total: candidates.length,
-    awaitingVerification: candidates.filter((candidate) =>
-      candidate.status === "identity_unverified"
-    ).length,
+    awaitingVerification: awaiting + unfinished,
+    checkUnfinished: unfinished,
     promoted: candidates.filter((candidate) => candidate.status === "promoted").length,
     dismissed: candidates.filter((candidate) => candidate.status === "dismissed").length,
   };

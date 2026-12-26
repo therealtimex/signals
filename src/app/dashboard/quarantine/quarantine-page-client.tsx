@@ -33,6 +33,9 @@ import { CandidateReviewDialog } from "./candidate-review-dialog";
 import { QuarantineBulkBar } from "./quarantine-bulk-bar";
 import {
   buildQuarantineFilterParams,
+  candidateStatusBadge,
+  checkAgainHint,
+  countCandidates,
   failureReasonLabel,
   failureReasonFilterParam,
   groupReasonCounts,
@@ -51,18 +54,27 @@ import { useQuarantineBulk } from "./use-quarantine-bulk";
 const STATUS_FILTERS: Array<{
   value: QuarantineStatusFilter;
   label: string;
-  stat?: keyof QuarantinePageStats;
+  count: (stats: QuarantinePageStats) => number;
 }> = [
-  { value: "identity_unverified", label: "Awaiting", stat: "identity_unverified" },
-  { value: "promoted", label: "Promoted", stat: "promoted" },
-  { value: "dismissed", label: "Dismissed", stat: "dismissed" },
-  { value: "all", label: "All" },
+  { value: "identity_unverified", label: "Awaiting", count: awaitingCount },
+  { value: "unfinished", label: "Not checked", count: (stats) => stats.unfinished },
+  { value: "promoted", label: "Promoted", count: (stats) => stats.promoted },
+  { value: "dismissed", label: "Dismissed", count: (stats) => stats.dismissed },
+  {
+    value: "all",
+    label: "All",
+    count: (stats) => stats.identity_unverified + stats.promoted + stats.dismissed,
+  },
 ];
 
-function CandidateStatusBadge({ status }: { status: QuarantineCandidateItem["status"] }) {
-  if (status === "promoted") return <Badge variant="success">Promoted</Badge>;
-  if (status === "dismissed") return <Badge variant="neutral">Dismissed</Badge>;
-  return <Badge variant="warning">Needs verification</Badge>;
+/** The open candidates a person can decide. */
+function awaitingCount(stats: QuarantinePageStats): number {
+  return stats.identity_unverified - stats.unfinished;
+}
+
+function CandidateStatusBadge({ candidate }: { candidate: QuarantineCandidateItem }) {
+  const { label, variant } = candidateStatusBadge(candidate);
+  return <Badge variant={variant}>{label}</Badge>;
 }
 
 export function CandidateCard({
@@ -77,6 +89,7 @@ export function CandidateCard({
   onSelect?: (candidate: QuarantineCandidateItem) => void;
   onReview: (candidate: QuarantineCandidateItem) => void;
 }) {
+  const needsCheck = candidate.status === "identity_unverified" && !candidate.checkFinished;
   return (
     <Card
       className={cn("gap-4 p-5", selected && "border-primary")}
@@ -98,7 +111,7 @@ export function CandidateCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-medium">{candidate.proposedName}</h2>
-            <CandidateStatusBadge status={candidate.status} />
+            <CandidateStatusBadge candidate={candidate} />
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {[candidate.proposedTitle, candidate.proposedCompany].filter(Boolean).join(" · ") ||
@@ -116,6 +129,9 @@ export function CandidateCard({
             Source: {candidate.seedValue}
           </p>
         ) : null}
+        {needsCheck ? (
+          <p className="sm:col-span-2">{checkAgainHint(candidate.failureReason)}</p>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
         <a
@@ -127,7 +143,7 @@ export function CandidateCard({
           LinkedIn <ExternalLink className="size-3" />
         </a>
         <Button size="sm" variant="outline" onClick={() => onReview(candidate)}>
-          Review candidate
+          {needsCheck ? "Check again" : "Review candidate"}
         </Button>
       </div>
     </Card>
@@ -143,7 +159,6 @@ function StatusFilters({
   stats: QuarantinePageStats;
   onChange: (status: QuarantineStatusFilter) => void;
 }) {
-  const total = stats.identity_unverified + stats.promoted + stats.dismissed;
   return (
     <div className="flex flex-wrap gap-2" aria-label="Candidate status filters">
       {STATUS_FILTERS.map((filter) => (
@@ -156,7 +171,7 @@ function StatusFilters({
         >
           {filter.label}
           <Badge variant={currentStatus === filter.value ? "secondary" : "neutral"}>
-            {filter.stat ? stats[filter.stat] : total}
+            {filter.count(stats)}
           </Badge>
         </Button>
       ))}
@@ -267,14 +282,28 @@ function QuarantineFiltersCard({
   );
 }
 
+function UnfinishedChecksNotice() {
+  return (
+    <Card role="note" className="gap-1 p-4 text-sm">
+      <p className="font-medium">The check of these candidates could not finish</p>
+      <p className="text-muted-foreground">
+        That says nothing about the person, so there is nothing to decide yet. A new Network
+        Snowball run can check them again. Open a candidate to see what to do first.
+      </p>
+    </Card>
+  );
+}
+
 function QuarantineCandidateResults({
   candidates,
+  unfinished,
   filtersActive,
   isSelected,
   onSelect,
   onReview,
 }: {
   candidates: QuarantineCandidateItem[];
+  unfinished: number;
   filtersActive: boolean;
   isSelected: (id: string) => boolean;
   onSelect: (candidate: QuarantineCandidateItem) => void;
@@ -293,6 +322,21 @@ function QuarantineCandidateResults({
           />
         ))}
       </div>
+    );
+  }
+  if (!filtersActive && unfinished > 0) {
+    return (
+      <EmptyState
+        icon={CheckCircle2}
+        mood="curious"
+        title="Nothing awaits your decision"
+        description={`${countCandidates(unfinished)} could not be checked and ${unfinished === 1 ? "needs" : "need"} another check.`}
+        action={
+          <Button asChild>
+            <Link href="/dashboard/quarantine?status=unfinished">Show not checked</Link>
+          </Button>
+        }
+      />
     );
   }
   return (
@@ -317,6 +361,7 @@ function QuarantineQueue({
   page,
   pageSize,
   selectableTotal,
+  unfinished,
   filterParams,
   filtersActive,
 }: {
@@ -325,6 +370,7 @@ function QuarantineQueue({
   page: number;
   pageSize: number;
   selectableTotal: number;
+  unfinished: number;
   filterParams: URLSearchParams;
   filtersActive: boolean;
 }) {
@@ -336,6 +382,7 @@ function QuarantineQueue({
 
       <QuarantineCandidateResults
         candidates={candidates}
+        unfinished={unfinished}
         filtersActive={filtersActive}
         isSelected={(id) => bulk.state.rows.has(id)}
         onSelect={(candidate) => bulk.dispatch({ type: "toggle", candidate })}
@@ -405,7 +452,7 @@ export function QuarantinePageClient({
       <PageHeader
         title="Candidate quarantine"
         description="Review Snowball discoveries that remain isolated from canonical contacts and companies until their LinkedIn identity is verified."
-        actions={<AwaitingCountBadge count={stats.identity_unverified} />}
+        actions={<AwaitingCountBadge count={awaitingCount(stats)} />}
       />
 
       <QuarantineFiltersCard
@@ -419,6 +466,8 @@ export function QuarantinePageClient({
         onFilter={updateFilter}
       />
 
+      {currentStatus === "unfinished" && total > 0 ? <UnfinishedChecksNotice /> : null}
+
       <QuarantineQueue
         key={filterParams.toString()}
         candidates={candidates}
@@ -426,6 +475,7 @@ export function QuarantinePageClient({
         page={page}
         pageSize={pageSize}
         selectableTotal={selectableTotal}
+        unfinished={stats.unfinished}
         filterParams={filterParams}
         filtersActive={filtersActive}
       />

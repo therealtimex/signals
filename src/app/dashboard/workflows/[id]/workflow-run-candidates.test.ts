@@ -21,6 +21,7 @@ const candidate: SnowballCandidateView = {
   failureReason: "profile_corroboration_missing",
   failureMessage: "Company was not visible",
   failureDetails: {},
+  checkFinished: true,
   failureHistory: [],
   attemptCount: 2,
   lastAttemptAt: 200,
@@ -46,6 +47,27 @@ describe("WorkflowRunCandidates", () => {
     expect(html).toContain("list_snowball_candidates");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
     expect(html).toContain("/dashboard/quarantine?workflowRunId=run-1");
+  });
+
+  it("says both numbers, and leads to the tab that has the candidates", () => {
+    const unchecked = {
+      ...candidate,
+      id: "candidate-2",
+      failureReason: "profile_unavailable",
+      checkFinished: false,
+    };
+    const both = renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, { candidates: [candidate, unchecked] }),
+    );
+    expect(both).toContain("1 awaiting verification");
+    expect(both).toContain("1 not checked");
+    expect(both).toContain('href="/dashboard/quarantine?workflowRunId=run-1"');
+
+    const only = renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, { candidates: [unchecked] }),
+    );
+    expect(only).toContain("0 awaiting verification");
+    expect(only).toContain("workflowRunId=run-1&amp;status=unfinished");
   });
 
   it("stays hidden for runs without candidates", () => {

@@ -334,6 +334,14 @@ describe("complete_workflow_run terminal teardown", () => {
       reason: "profile_corroboration_missing",
       message: "Company was not visible",
     });
+    recordSnowballCandidateFailure({
+      run,
+      candidateName: "John Roe",
+      candidateCompany: "Acme",
+      profileUrl: "https://www.linkedin.com/in/john-roe/",
+      reason: "profile_unavailable",
+      message: "LinkedIn reported that the proposed profile is unavailable.",
+    });
     vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
       mockWorkflowCompletedEvent,
     );
@@ -356,15 +364,16 @@ describe("complete_workflow_run terminal teardown", () => {
     if (!result.success) throw new Error(result.error);
 
     expect(result.snowballCandidates).toEqual({
-      discovered: 1,
+      discovered: 2,
       committed: 0,
-      awaitingVerification: 1,
+      awaitingVerification: 2,
+      checkUnfinished: 1,
       promotedFromQuarantine: 0,
       dismissed: 0,
     });
     expect(JSON.parse(getWorkflowRun(run.id)?.result ?? "{}")).toMatchObject({
       partial: true,
-      summary: "1 discovered · 0 committed · 1 awaiting verification",
+      summary: "2 discovered · 0 committed · 1 awaiting verification · 1 not checked",
       snowballCandidates: result.snowballCandidates,
     });
   });
