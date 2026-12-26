@@ -16,6 +16,7 @@ import {
   type Sensitivity,
 } from "@/lib/writing/source-sensitivity";
 import { hiddenClaimView, hiddenLaunchTexts, SELECTION, SPINE_TEXTS, withoutHiddenTexts } from "@/lib/writing/launch-texts";
+import { repostForAgent } from "@/lib/writing/repost-source";
 import { describeFactUse, messageView, type FactUse } from "@/lib/writing/fact-use";
 import { describeTextJudgement, hidesText, withoutReasons } from "@/lib/writing/text-judgement";
 import {
@@ -215,13 +216,16 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
         })
       : false;
   const redacted = sensitivity.level === "private" && !approved;
-  const writing = readContentWriting(item);
-  const platformData = parseObject(item.platformData);
+  const writing = withAgentsRepost(readContentWriting(item));
+  const storedData = parseObject(item.platformData);
+  const platformData = storedData.writing === undefined
+    ? storedData
+    : { ...storedData, writing: withAgentsRepost(storedData.writing) };
   // An item of a private launch follows its launch. Once it is published, its text is public.
   const followsLaunch = !input.includeLocalOnly && listPrivateLaunchItemIds([item.id]).has(item.id);
   const isTextHidden = redacted || (followsLaunch && item.status !== "published");
   const publishedWriting = followsLaunch && writing
-    ? { platform: writing.platform, surface: writing.surface, units: writing.units }
+    ? { platform: writing.platform, surface: writing.surface, units: writing.units, ...repostForAgent(writing, null) }
     : writing;
 
   return {
@@ -272,11 +276,21 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
   };
 }
 
+/** An item's or variant's writing for an agent: a reposted post follows the privacy of its source (#563). */
+function withAgentsRepost<T>(writing: T, launchId: unknown = parseObject(writing).launchId): T {
+  const view = repostForAgent(writing, typeof launchId === "string" ? getLaunchById(launchId) : null);
+  return "repostOf" in view ? { ...writing, ...view } : writing;
+}
+
+function withAgentsVariantRepost(metadata: Record<string, unknown>, launchId: string): Record<string, unknown> {
+  return metadata.writing === undefined ? metadata : { ...metadata, writing: withAgentsRepost(metadata.writing, launchId) };
+}
+
 function readGtmContext(contentItemId: string, includeLocalOnly: boolean) {
   const stored = getContentGtmContext(contentItemId);
   // The judgement of the text has one way to an agent, get_writing_context, which decides about its reasons.
   const gtm = stored?.variant
-    ? { ...stored, variant: { ...stored.variant, metadata: withoutTextJudgement(stored.variant.metadata) } }
+    ? { ...stored, variant: { ...stored.variant, metadata: withAgentsVariantRepost(withoutTextJudgement(stored.variant.metadata), stored.variant.launchId) } }
     : stored;
   if (!gtm?.launch || includeLocalOnly || gtm.launch.scope !== "local_only") return gtm;
   const { variant, launch } = gtm;
@@ -873,6 +887,7 @@ export async function handleGetWritingContext(
       revisionRequest: isHidden ? null : projection?.revisionRequest ?? null,
       contentItemStatus: variant.contentItemId ? getContentItem(variant.contentItemId)?.status ?? null : null,
       lineage: projection?.lineage ?? null,
+      ...repostForAgent(projection, launch),
       intent: isHidden ? null : projectVariantIntent(variant),
       // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none,
       // and a private launch shows them like its intents.

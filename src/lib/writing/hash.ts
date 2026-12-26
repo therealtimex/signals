@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 
 function normalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalize);
@@ -47,6 +48,8 @@ export function computeAuditInputHash(
     // audit — same body, different artifact. Absent on every non-composed variant, where `normalize`
     // drops the undefined entry and the hash is unchanged.
     "intent",
+    // The same words above another post are another repost (#563).
+    ...(writing.surface === REPOST_SURFACE ? ["repostOf"] : []),
   ];
   return sha256Canonical({
     body: body ?? null,

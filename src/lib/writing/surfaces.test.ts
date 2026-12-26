@@ -8,7 +8,7 @@ import {
 
 describe("writing surfaces", () => {
   it("keeps the accepted vocabulary closed", () => {
-    expect(SURFACE_IDS).toHaveLength(22);
+    expect(SURFACE_IDS).toHaveLength(23);
     expect(parseSurfaceId("x/thread")).toBe("x/thread");
     expect(parseSurfaceId("x/Thread")).toBeNull();
     expect(parseSurfaceId("bluesky/post")).toBeNull();
@@ -37,6 +37,7 @@ describe("writing surfaces", () => {
     expect(contentTypeForSurface("x/post")).toBe("post");
     expect(contentTypeForSurface("x/thread")).toBe("thread");
     expect(contentTypeForSurface("x/reply")).toBe("reply");
+    expect(contentTypeForSurface("linkedin/quote")).toBe("post");
     expect(contentTypeForSurface("linkedin/comment")).toBe("reply");
     expect(contentTypeForSurface("facebook/comment")).toBe("reply");
     expect(contentTypeForSurface("facebook/direct_message")).toBe("dm");

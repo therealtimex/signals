@@ -12,6 +12,7 @@ Use the `upsert_variant` response plus context, never a model-side risk estimate
 ```text
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
+Repost of  <author>  ·  "<opening>"|no text  ·  <address>  ·  author and first words are as the agent read them: open the post to check it
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
@@ -54,6 +55,14 @@ A `text` of null is "a private fact"; Signals then doesn't compare it with the o
 null or absent, write "not available: the spine changed after this draft, or this Signals version
 doesn't report it"; for a private launch, first read it with `includeLocalOnly: true`. Never show how
 many facts of the spine a draft uses or leaves out.
+
+### Repost of line (`linkedin/quote` only)
+
+Take it from `variants[].repostOf`: `author`, `opening`, `url`. Say "no text" when `opening` is empty. When
+`variants[].repostOfRedacted` is true, its source is usually private: ask the person to approve that source with
+`approve_launch_evidence` and read again. Don't ask for an approval of the repost before the card shows whose post it is.
+After the approval Signals can't post it: give the person the text and the address, and say that they repost it
+on LinkedIn themselves.
 
 ### Audit, Text and Length lines
 

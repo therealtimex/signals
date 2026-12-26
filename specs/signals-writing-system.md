@@ -148,7 +148,7 @@ Status vocabularies are reused, not extended:
 | Kind | Pattern | Examples |
 |---|---|---|
 | Platform | value of `PLATFORMS` (`src/lib/db/platforms.ts`) | `x`, `linkedin`, `facebook`, `threads`, `instagram`, `tiktok`, `youtube` |
-| Surface | `<platform>/<surface>` — lowercase, `_` inside a surface | `x/post`, `x/thread`, `x/reply`, `x/quote`, `linkedin/post`, `linkedin/comment`, `facebook/post`, `threads/post`, `threads/thread`, `instagram/caption`, `instagram/carousel`, `tiktok/caption`, `tiktok/script`, `youtube/title`, `youtube/description`, `youtube/community_post`, `youtube/hook_script`, `youtube/thumbnail_brief` |
+| Surface | `<platform>/<surface>` — lowercase, `_` inside a surface | `x/post`, `x/thread`, `x/reply`, `x/quote`, `linkedin/post`, `linkedin/quote`, `linkedin/comment`, `facebook/post`, `threads/post`, `threads/thread`, `instagram/caption`, `instagram/carousel`, `tiktok/caption`, `tiktok/script`, `youtube/title`, `youtube/description`, `youtube/community_post`, `youtube/hook_script`, `youtube/thumbnail_brief` |
 | Formula | `<platform>/<surface>/<slug>@<overlayVersion>` or `core/<slug>@<coreVersion>` | `x/post/one-liner-contrarian@1`, `linkedin/post/anaphora@1`, `core/story-arc@1` |
 | Rule | `<platform>/<surface>/<class>/<slug>` or `core/<class>/<slug>` | `x/post/hard/char-limit`, `linkedin/post/heuristic/hook-before-fold`, `core/claim/no-invented-numbers` |
 | Overlay | `overlay:<platform>@<version>` | `overlay:x@1` |
@@ -635,6 +635,7 @@ MVP registry (`src/lib/writing/capabilities.ts`, static):
 | `x/post`, `x/thread` | supported | supported | **direct** | supported | unsupported | `x-publish.cjs` |
 | `x/reply`, `x/quote` | #353 | supported | draft_only | — | unsupported | quote publish exists in the lane (`kind: quote`) but writing overlays for it land in #353 |
 | `linkedin/post` | supported | supported | **beta** | supported | unsupported | shared connections verify-only (`signals-publish` §LinkedIn) |
+| `linkedin/quote` | supported | supported | draft_only | — | unsupported | a repost with own words (#563); `repostOf` names the reposted post, belongs to the audit hash and follows the privacy of its source; approval is always `explicit` |
 | `linkedin/comment` | #353 | supported | draft_only | — | unsupported | |
 | `facebook/post` | supported | supported | **direct** | beta | unsupported | target kind `profile` or `page`; `facebook-publish.cjs` |
 | `threads/*`, `instagram/*`, `tiktok/*`, `youtube/*` | #353 | unsupported | draft_only / export_only | unsupported | unsupported | no target adapter, no publisher |
@@ -779,6 +780,7 @@ MVP formula catalog (namespaced from the corpus; see `docs-dev/refs/manifest.jso
 - `x/post`: `one-liner-contrarian`, `data-point`, `build-in-public-confession`, `mini-list`, `relatable-cold-open`, `third-party-case-study` (requires consent/public-source claim for the named party).
 - `x/thread`: `listicle-promise`, `story-arc`, `curiosity-gap-opener`, `how-i-teardown`.
 - `linkedin/post`: `anaphora`, `rip-obituary`, `year-over-year-pivot`, `time-anchor-confession`, `self-proving-meta`, `precise-ledger`, `paid-vs-free-reversal`, `curiosity-gap`, `contrarian-with-receipts`, `emotional-cold-open`, `permission-slip`, `expectation-reversal`, `named-tribute` (consent rule), `explain-simply`, `status-strip`, `controlled-comparison`, `false-binary-dissolve`, `anecdote-evidence-bridge`, `diverging-curves-close`.
+- `linkedin/quote`: `own-view`.
 - `facebook/post`: `one-line-opinion`, `tiny-number`, `genuine-question`, `relatable-one-liner`, `behind-the-scenes`, `useful-tip`, `story-with-a-turn`, `announcement-with-stakes`, `community-spotlight` (consent rule).
 - Not adopted: comment-gating and vote-bait shapes (`F6`, `FB4`), quote-dunk shapes (`X4`, `T4`).
 
@@ -789,6 +791,7 @@ The agent renders one card per variant, in the thread, before asking for approva
 ```
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads>
+Repost of  <author>  ·  "<opening>"|no text  ·  <address>  ·  author and first words are as the agent read them: open the post to check it
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>

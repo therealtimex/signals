@@ -3,6 +3,8 @@ import { getLaunchById } from "@/lib/db/queries/launches";
 import { listSimulationRuns } from "@/lib/db/queries/simulations";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { findProjectionSourceRunId } from "@/lib/simulation-run-display";
+import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
+import { RepostSourceCard } from "@/components/repost-source-card";
 import { VariantDetailView } from "./variant-detail-view";
 
 const RUNS_PAGE_SIZE = 20;
@@ -45,6 +47,7 @@ export default async function VariantDetailPage({
       runsPage={page}
       runsPageSize={RUNS_PAGE_SIZE}
       projectionSourceRunId={projectionSourceRunId}
+      repostSource={<RepostSourceCard writing={readVariantWritingProjection(variant)} />}
     />
   );
 }

@@ -1132,6 +1132,20 @@ linked variant. The REST route returns `writing_approval_required` for missing o
 draft/export-only surface. For approved X threads, the job's `text` and ordered `threadTexts` are
 derived from persisted units; caller-supplied text is ignored.
 
+A draft for `linkedin/quote`, a LinkedIn repost with own words, also carries
+`metadata.writing.repostOf: { sourceId, author, opening }` (#563). `sourceId` is a `url` source of the
+spine that is also in `lineage.sourceIds`, and its URL is the address of one LinkedIn post
+(`/feed/update/urn:li:…` or `/posts/…`). `opening` is the post's first words, at most 200 characters,
+and empty only for a post without a text. Signals adds `url`, the post's address without what a copied
+link adds, and never opens it. Both parts belong to the audit input hash, so a draft with another text
+or another post needs a new approval, and only a person can give one, also under `auto_low_risk`. `upsert_variant`
+refuses with `repost_text_required`, `repost_media_unsupported`, `repost_source_required`,
+`repost_source_unknown`, `repost_source_invalid`, `repost_source_not_in_lineage` or
+`repost_source_mismatch`. `repostOf` follows its source: while the source is private and not approved
+for context, and when the launch no longer has it, `get_writing_context` and `get_content` return
+`repostOf: null` with `repostOfRedacted: true`. `includeLocalOnly` doesn't change that. The surface is
+`draft_only`. A Signals version from before it doesn't know the surface and refuses such an item.
+
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.
 For `generationMetadata.kind: "signals-writing"`, `upsert_variant` requires the complete writing
 document and derives the body, audit input hash, verdict, risk tier, approval state, capability,
@@ -1351,7 +1365,7 @@ Each `variants[]` entry there has `textJudgement`, computed on read, or `null` i
   nobody has measured, not a limit; `null` where there is none); and `repeated`, facts whose exact words
   stand in the text more than once (`null` when the draft was written from another version of the spine).
 
-The packaged `signals-writing` skill declares version 1.5.0 (texts of the launch that are hidden from the agent, #8); 1.4.0 added the judgement of the text (#552); 1.3.0 added the needed facts (#551); 1.2.0 added the
+The packaged `signals-writing` skill declares version 1.6.0 (LinkedIn reposts, #563); 1.5.0 covers texts of the launch that are hidden from the agent (#8); 1.4.0 added the judgement of the text (#552); 1.3.0 added the needed facts (#551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,
