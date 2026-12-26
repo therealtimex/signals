@@ -781,8 +781,10 @@ details of a failed `attest_snowball_linkedin_identity`, tells them apart. It fo
 | `false` | `profile_unavailable`, `profile_not_authenticated`, `browser_target_unavailable`, `attestation_execution_error`, `check_paused`, `run_not_active`, `run_not_found`, `scope_invalid` | Another check in a new run |
 
 When LinkedIn calls a profile unavailable, Signals loads it once more after 5 seconds, unless
-another profile of the run was unavailable just before or the answer would take longer than a client
-waits. After three different unavailable profiles in a row, the run opens no more LinkedIn profiles.
+another profile of the run was unavailable just before, another check of the run is taking its
+second look, or the answer would take longer than a client waits. The second look counts only when
+it could read the profile page; otherwise the reason stays `profile_unavailable`. After three
+different unavailable profiles in a row, Signals makes no more LinkedIn checks in this run.
 A profile page that a check could read starts the count again. From then on the tool answers
 `VALIDATION_ERROR` with reason `check_paused` at once: a new candidate is saved with
 `attemptCount: 0`, and a row that exists already stays as it is. Pass each remaining candidate once

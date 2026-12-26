@@ -194,9 +194,9 @@ Auto-commit or a human quarantine promote writes them.
 
 A row with `checkFinished: false` was never compared: LinkedIn, the sign-in or the browser failed.
 It needs another check in a new run, not a decision, so don't present it as a doubt about the
-person. When an attestation answers with reason `check_paused`, the run opens no more LinkedIn
-profiles. Pass each remaining candidate once so that it is saved, repeat none, and finish the run
-with `partial: true`.
+person. When an attestation answers with reason `check_paused`, Signals makes no more LinkedIn
+checks in this run. Don't open the remaining profiles yourself either. Pass each remaining candidate
+once so that it is saved, repeat none, and finish the run with `partial: true`.
 
 When the user asks you to clear candidates from the queue, list them, then call
 `update_snowball_candidates` with `action: "dismiss"` and at most 100 `candidateIds` per call.
