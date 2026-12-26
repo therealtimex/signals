@@ -15,6 +15,8 @@ describe("ExploreTargetPlaybookTactic", () => {
       dispatchError: "No approved voice profile",
       onCopyPrompt: vi.fn(),
       onCopyDraft: vi.fn(),
+      waitDays: 5,
+      onWaitDaysChange: vi.fn(),
       onDispatch: vi.fn(),
     }));
 

@@ -3,6 +3,9 @@
 import { useId } from "react";
 import type { GoalTactic } from "@/lib/personas/goal-tactics";
 import type { RelationshipGoalStatus } from "@/lib/relationship-goals";
+import { BoundedSlider } from "@/app/dashboard/workflows/workflow-config-fields";
+import { CONTACT_NURTURE_SLIDERS } from "@/lib/workflows/contact-relationship-nurture";
+import { NURTURE_WAIT_HINT, NURTURE_WAIT_LABEL, formatWaitDays } from "@/lib/workflows/nurture-next-step";
 import { CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +29,9 @@ interface ExploreTargetPlaybookTacticProps {
   };
   onCopyPrompt: () => void;
   onCopyDraft: () => void;
+  /** The waiting time that a run started here gets (#550). */
+  waitDays: number;
+  onWaitDaysChange: (days: number) => void;
   onDispatch: () => void;
 }
 
@@ -39,9 +45,12 @@ export function ExploreTargetPlaybookTactic({
   runbook,
   onCopyPrompt,
   onCopyDraft,
+  waitDays,
+  onWaitDaysChange,
   onDispatch,
 }: ExploreTargetPlaybookTacticProps) {
   const forecastId = useId();
+  const waitDaysId = useId();
   return (
     <CardContent className="space-y-4">
       {/* Strategy section */}
@@ -130,6 +139,16 @@ export function ExploreTargetPlaybookTactic({
             ) : null}
           </div>
         ) : null}
+        <BoundedSlider
+          id={waitDaysId}
+          label={NURTURE_WAIT_LABEL}
+          bounds={CONTACT_NURTURE_SLIDERS.waitDaysAfterTouch}
+          value={waitDays}
+          onChange={onWaitDaysChange}
+          disabled={isDispatching}
+          format={formatWaitDays}
+          hint={NURTURE_WAIT_HINT}
+        />
         <div className="flex items-center gap-2">
           <Button
             size="sm"

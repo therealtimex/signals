@@ -15,6 +15,7 @@ import {
   type ContactGoalContext,
   type PersonaGoalContext,
 } from "@/lib/personas/goal-tactics";
+import { CONTACT_NURTURE_SLIDERS } from "@/lib/workflows/contact-relationship-nurture";
 import { selectGoalTacticIdentity } from "@/lib/contact-identity-selection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PrerequisiteState } from "@/components/explore/explore-target-playbook-prerequisite";
@@ -97,6 +98,7 @@ export function ExploreTargetPlaybook({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedDraft, setCopiedDraft] = useState(false);
   const [isDispatching, setIsDispatching] = useState(false);
+  const [waitDays, setWaitDays] = useState<number>(CONTACT_NURTURE_SLIDERS.waitDaysAfterTouch.fallback);
   const [dispatchOutcome, setDispatchOutcome] = useState<DispatchOutcome | null>(null);
 
   const storedGoal = validRelationshipGoal(storedContact.relationshipGoal);
@@ -167,7 +169,7 @@ export function ExploreTargetPlaybook({
       const res = await fetch(`/api/contacts/${contact.id}/dispatch-goal-tactic`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ goal }),
+        body: JSON.stringify({ goal, waitDaysAfterTouch: waitDays }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -294,6 +296,8 @@ export function ExploreTargetPlaybook({
           }}
           onCopyPrompt={handleCopyPrompt}
           onCopyDraft={handleCopyDraft}
+          waitDays={waitDays}
+          onWaitDaysChange={setWaitDays}
           onDispatch={handleDispatchAgentTask}
         />
       )}

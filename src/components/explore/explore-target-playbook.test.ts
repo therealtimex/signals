@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ExploreTargetPlaybook } from "@/components/explore/explore-target-playbook";
 
@@ -229,5 +230,41 @@ describe("ExploreTargetPlaybook", () => {
 
     const sharedLike = render({ interactions: [{ interactionType: "like", direction: "outbound", occurredAt: 1_700_000_000, scope: "shared" }] });
     expect(sharedLike).toContain("Last signal 2023-11-14 22:13 UTC");
+  });
+
+  it("shows the waiting time of the run it starts, and sends the one that is chosen (#550)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (!String(url).endsWith("/dispatch-goal-tactic")) return Response.json({ error: "not here" }, { status: 404 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ rtxDispatched: true }, { status: 201 });
+    }));
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(createElement(ExploreTargetPlaybook, { contact: mockContact, persona: mockPersona })));
+      const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!;
+      expect(container.querySelector(`label[for="${slider.id}"]`)!.textContent).toBe("Wait after your last message");
+      expect(container.textContent).toContain("5 days");
+      expect(container.textContent).toContain("Entries are private unless they are saved as shared");
+      const dispatch = () => act(async () => {
+        [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Agent"))!.click();
+      });
+      await dispatch();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "9");
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(container.textContent).toContain("9 days");
+      await dispatch();
+      expect(bodies).toEqual([
+        { goal: "repost_amplification", waitDaysAfterTouch: 5 },
+        { goal: "repost_amplification", waitDaysAfterTouch: 9 },
+      ]);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });

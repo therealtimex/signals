@@ -88,12 +88,18 @@ function ProposalCard({
   proposal,
   runId,
   objective,
+  privateEntry,
+  sharedEntry,
   onChanged,
 }: {
   proposal: WorkflowRunProposal;
   runId: string;
   /** The run objective; `null` for runs from before #549, which show no Ask box. */
   objective: AccountObjective | null;
+  /** A recent private entry about the recipient (#550). Comes from the page, never from the API. */
+  privateEntry: string | null;
+  /** A shared entry that the decision doesn't know. Comes from the page, too. */
+  sharedEntry: string | null;
   onChanged: () => Promise<void>;
 }) {
   const [decision, setDecision] = useState<"reject" | "revision" | null>(null);
@@ -198,6 +204,13 @@ function ProposalCard({
         </div>
       </div>
 
+      {privateEntry ? (
+        <p className="text-sm" data-testid="proposal-private-entry">
+          {`${privateEntry} The agent may not know about it.`}
+        </p>
+      ) : null}
+      {sharedEntry ? <p className="text-sm" data-testid="proposal-shared-entry">{sharedEntry}</p> : null}
+
       {objective && proposal.ask ? <ProposalAsk ask={proposal.ask} objective={objective} /> : null}
 
       {connectionNote && proposal.body === "" ? (
@@ -296,10 +309,14 @@ function ProposalCard({
 export function WorkflowRunProposalsPanel({
   runId,
   refreshKey,
+  privateEntries,
+  sharedEntries,
   onSummaryChange,
 }: {
   runId: string;
   refreshKey: string;
+  privateEntries?: Record<string, string>;
+  sharedEntries?: Record<string, string>;
   onSummaryChange: (summary: WorkflowRunProposalSummary) => void;
 }) {
   const [data, setData] = useState<WorkflowRunProposals | null>(null);
@@ -395,6 +412,8 @@ export function WorkflowRunProposalsPanel({
           proposal={proposal}
           runId={runId}
           objective={data.objective ?? null}
+          privateEntry={(proposal.valid && proposal.recipient && privateEntries?.[proposal.recipient.contactId]) || null}
+          sharedEntry={(proposal.valid && proposal.recipient && sharedEntries?.[proposal.recipient.contactId]) || null}
           onChanged={refresh}
         />
       ))}
