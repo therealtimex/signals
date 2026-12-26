@@ -320,9 +320,11 @@ type EvidenceSpine = {
   sources: SourceRef[];
   claims: PreservedClaim[];
   message: {
-    core: string;                     // one sentence, must be supported by ≥1 claim or be opinion-marked
+    core: string;                     // one sentence; a stated fact needs a claim or an opinion mark, a plain question neither
     supporting: string[];
-    proofClaimIds: `clm_${string}`[];
+    proofClaimIds: `clm_${string}`[]; // the few claims this message needs; may be empty (#551)
+    selection?: ({ claimId: `clm_${string}`; reason: string } | { sourceId: `src_${string}`; reason: string })[];
+                                      // why each matters for this message; read leniently, never refused
     opinion?: string[];               // explicitly the author's stance, not a claim
     cta?: { intent: "reply" | "bookmark" | "follow" | "click" | "share" | "none"; text?: string };
   };
@@ -483,7 +485,7 @@ deterministic `core/voice/personality-source-stale` warning before deriving verd
 Verdict derivation (deterministic, tested):
 
 - `block` if any finding has `severity: "blocker"`. Blockers are exactly: any `hard` violation; any `claims.invented`; any `claims.altered` whose claim is `verbatimRequired`; any `claims.privateIncluded` whose claim has `includeInOutput: false`; a publish-capable surface with no resolvable `targetId` at materialization time.
-- `warn` if no blockers and any `warning` (missing non-verbatim claim, voice drift ≥ 0.4,
+- `warn` if no blockers and any `warning` (a needed claim left out, voice drift ≥ 0.4,
   heuristic conflict, `rules_first` used, or `core/voice/personality-source-stale`).
 - `pass` otherwise. `info` findings never change the verdict.
 - `inputHash` is SHA-256 over canonical JSON (sorted object keys) containing the variant `body`
@@ -732,7 +734,8 @@ The agent renders one card per variant, in the thread, before asking for approva
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
-Claims   <preserved>/<total> preserved  ·  altered: <ids or none>  ·  missing: <ids or none>  ·  invented: none
+Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
+Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
 Fit      <fit|not stated>  ·  unknowns: <1. … 2. …|none listed>
@@ -748,6 +751,13 @@ Next     approve <variantId> | revise <instruction> | reject
 
 The card is the human-readable projection of §5.4–§5.6; it never contains information that is not
 also persisted. "approve" from the user is recorded as `ApprovalEvidence { kind: "thread_message" }`.
+
+The Facts line (#551) shows `get_writing_context.variants[].facts`, which Signals computes on read
+from the redacted spine and the variant's claim map: the facts the message needs with their reasons,
+the facts used beyond them, and used facts said to be from the offering, checked against the run's
+stored offering. `claims.total` and
+`claims.preserved` stay in the stored audit and are not shown: a count that grows with every used
+fact would reward a recap.
 
 The Objective through Sources lines (#549) appear only on workflow-composed runs. They map to
 `get_writing_context.launch.writing.composition.objective` (the server-stamped account objective),

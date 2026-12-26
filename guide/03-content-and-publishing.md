@@ -64,7 +64,7 @@ Start from a Launch and run the **Platform-native writing** template. The RealTi
 reads the workspace Personality files first, then uses the approved binding, voice evidence, and a
 source-backed evidence spine to create independent X,
 LinkedIn, and Facebook variants. Each variant is measured, audited, and shown as an approval card
-with its claims, voice drift, risk, and publishing capability.
+with the facts it needs and uses, voice drift, risk, and publishing capability.
 
 If no approved voice exists, the agent asks for at least three real, self-authored samples, shows
 the derived profile, and waits for your approval. It then extracts source claims once and drafts

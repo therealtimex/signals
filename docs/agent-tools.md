@@ -105,7 +105,7 @@ tools included, with `403` and a `code`:
 | `get_content` | content | Read one content item with an untruncated body and durable privacy redaction. An item of a private launch comes with `scope: "local_only"` and `redacted: true`: no title and no writing intent, the text only once the item is published, and in `gtm` the launch and the variant by ID and status. `includeLocalOnly: true` opens it |
 | `create_content_draft` | content | Idempotently create one platform-native writing draft with ordered units |
 | `update_content_draft` | content | Revise an editable writing draft with optional optimistic concurrency |
-| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, variant labels, intents, revision requests and account objective, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval |
+| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, variant labels, intents, facts, revision requests, account objective and the reasons for its sources and claims, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval |
 | `list_voice_profiles` | content | List immutable voice-profile versions and lifecycle states |
 | `get_voice_profile` | content | Read one voice-profile version with authoritative lifecycle projection |
 | `upsert_voice_profile` | content | Register immutable voice content as a draft version |
@@ -1143,8 +1143,37 @@ the run dialog's preview use `GET /api/objectives`, `GET|PUT /api/objectives/[na
 `POST /api/objectives/preview` and `GET /api/objectives/mentions`; they are REST routes, not agent
 tools. Contract: `docs/composable-writing-intent.md`.
 
-The packaged `signals-writing` skill declares version 1.2.0 (account objective and ask, #549);
-1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
+**Needed facts and their reasons (#551).** `spine.message.proofClaimIds` names the few claims that the
+message needs, and may be empty. The optional `spine.message.selection` says why:
+`[{ "claimId": "clm_…", "reason": "…" }, { "sourceId": "src_…", "reason": "…" }]`. Signals stores it as
+part of the spine, so any change to it changes `spineHash` and puts approved variants that are not
+queued yet back to draft. It refuses no form of it; an entry it can't read counts as no reason.
+`get_writing_context` leaves out the reason for a hidden source or claim and marks the entry
+`redacted: true`. Send such an entry back as you read it and the stored reason stays, as long as it is
+about the same thing: a source with the same place and content, a claim with the same text and source.
+Otherwise the reason is dropped, also when the call leaves the selection out, and so is a hidden
+reason whose source the call makes readable. An entry may name both IDs when the source is the
+claim's own; `null` counts as absent.
+Each `variants[]` entry has `facts`, computed on read, or `null` when the variant was drafted from
+another version of the spine:
+
+- `needed`: `claimId`, `text`, `reason` and `use` (`used`, `left_out`, or `not_approved` for a private
+  claim without output approval).
+- `alsoUsed`: claims the draft uses beyond the needed ones.
+- `sellerProof`: used claims whose locator starts with `offering:`. `inOffering` is `true` when the
+  locator is `offering:<slug>#proof[i]` with the slug and an existing position of the run's offering,
+  and the claim's text stands in the excerpt that the run carries, as whole words and numbers (spaces
+  and line breaks don't matter). `false` is no proof of an invention: the excerpt ends after 8 KiB, and a claim can be
+  reworded. It is `null` while the text is hidden.
+- `noNote: true`: a LinkedIn connection request without a note; the lists are empty then.
+
+`text` and `reason` are `null` where the spine in the same answer hides them. In a private launch,
+`facts` is `null` and every entry of the selection `redacted` until you pass `includeLocalOnly: true`; a
+private source still needs its approval. In a shared launch the same goes for the reason for a source
+with `itemRedacted: true`.
+
+The packaged `signals-writing` skill declares version 1.3.0 (needed facts, #551); 1.2.0 added the
+account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,
 source, workspace, represented-identity, and target snapshot. Caller-supplied hashes, workspace

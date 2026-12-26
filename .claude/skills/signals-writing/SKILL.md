@@ -8,7 +8,7 @@ description: >-
   humanize, audit, or approve platform-native posts.
 author: RealtimeX
 license: Apache-2.0
-version: "1.2.0"
+version: "1.3.0"
 coreVersion: 1
 allowed-tools: Read Bash
 ---
@@ -85,12 +85,15 @@ requested supported surface. Use `.claude/skills/signals-writing/reference.md` f
 4. **Voice** — with an active binding, `VOICE.md` is live voice and the approved profile is
    evidence/attribution. Resolve ambiguity with the user; build from three admissible self-authored
    samples when none exists; stop on a missing pin.
-5. **Spine** — extract verbatim claims only from public or durably approved source views. Persist a
-   complete launch-writing document and read the server-derived spine hash back.
+5. **Spine** — extract verbatim claims only from public or durably approved source views. Then choose
+   the few claims this message needs, with a reason for each (`core/claims.md`, "Choosing what the
+   message needs"). Persist a complete launch-writing document and read the server-derived spine
+   hash back.
 6. **Draft per surface** — start each surface from the same spine, not another surface's body.
    Select a versioned formula and preserve approved voice evidence under the chosen precedence.
-7. **Persist by lane** — for `bound`/`source_stale`, run `measure`, create the structured audit,
-   run `verdict` then `precheck`, fix every problem, and call `upsert_variant` with the current
+   A draft is not better for using more of the spine.
+7. **Persist by lane** — for `bound`/`source_stale`, run `measure` and `claims`, create the structured
+   audit, run `verdict` then `precheck`, fix every problem, and call `upsert_variant` with the current
    `bindingId`. For `unbound`, run `measure`, omit `targetId` and `personality`, send `audit: null`,
    set the persisted variant `label` suffix to `legacy_unbound sketch`, call `upsert_variant`,
    then confirm its context `personalityState` is `legacy_unbound`. Do not audit or precheck that
@@ -139,7 +142,8 @@ Render every value from the persisted response and context:
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
-Claims   <preserved>/<total> preserved  ·  altered: <ids or none>  ·  missing: <ids or none>  ·  invented: none
+Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
+Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Personality  <variants[].personality.bindingId>  ·  <variants[].personalityState>  ·  self <variants[].personality.identity.selfContactId> (org <variants[].personality.identity.representedOrgId|none>)  ·  target represents <variants[].personality.target.represents.kind|none>
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
@@ -154,6 +158,7 @@ Publish  <direct|beta|draft_only|export_only>  — draft_only: this platform has
 Next     approve <variantId> | revise <instruction> | reject
 ```
 
+The Facts line comes from `variants[].facts`; map it with the table in `core/approval.md`.
 The Personality placeholders above are exact paths on the selected persisted
 `get_writing_context.variants[]` entry; do not substitute names inferred from workspace files.
 The Objective, Fit, Ask, Next, Objective limits, and Sources lines appear on composed runs; map

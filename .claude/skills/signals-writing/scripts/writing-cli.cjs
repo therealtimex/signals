@@ -106,6 +106,95 @@ function deriveVerdict(audit, spine) {
     : "pass";
 }
 
+// The audit's claim block from the spine and the claim map. Only two parts are a judgement: which
+// used claims were altered in meaning, and which spans were invented. A claim outside proofClaimIds is never
+// missing, and neither is a private one that nobody approved for output.
+function deriveClaims(spine, claimMap, judged) {
+  const altered = Array.isArray(judged?.altered) ? judged.altered : [];
+  const invented = Array.isArray(judged?.invented) ? judged.invented : [];
+  const claims = spine?.claims ?? [];
+  const byId = new Map(claims.map((claim) => [claim.id, claim]));
+  const entries = Array.isArray(claimMap) ? claimMap : [];
+  const present = new Set(
+    entries.filter((entry) => entry.present && byId.has(entry.claimId)).map((entry) => entry.claimId),
+  );
+  const changed = new Set(altered.filter((id) => present.has(id)));
+  for (const entry of entries) {
+    if (present.has(entry.claimId) && entry.present && entry.verbatim === false &&
+        byId.get(entry.claimId).verbatimRequired) changed.add(entry.claimId);
+  }
+  const isUsable = (claim) => claim.sensitivity !== "private" || claim.includeInOutput === true;
+  return {
+    total: claims.length,
+    preserved: present.size - changed.size,
+    altered: [...changed],
+    missing: [...new Set(spine?.message?.proofClaimIds ?? [])].filter(
+      (id) => byId.has(id) && !present.has(id) && isUsable(byId.get(id)),
+    ),
+    invented,
+    privateIncluded: [...present].filter((id) => byId.get(id).sensitivity === "private"),
+  };
+}
+
+// `verbatim: false` only says that the wording differs. Whether the meaning does too is for the agent
+// to say, so the helper asks for it.
+function unjudgedClaims(spine, claimMap, altered, reworded) {
+  const required = new Set((spine?.claims ?? []).filter((claim) => claim.verbatimRequired).map((claim) => claim.id));
+  const ids = [...new Set(
+    claimMap.filter((entry) => entry.present && entry.verbatim === false).map((entry) => entry.claimId),
+  )];
+  return {
+    unnamed: ids.filter((id) => !altered.includes(id) && !reworded.includes(id)),
+    mustStayVerbatim: reworded.filter((id) => required.has(id)),
+    both: reworded.filter((id) => altered.includes(id)),
+  };
+}
+
+function comparable(text) { return String(text ?? "").normalize("NFC").replace(/\s+/g, " ").trim(); }
+
+// Whether a text holds another one as whole words and whole numbers: "340 customers" isn't in
+// "1340 customers", "1,340 customers" or "1 340 customers". Signals has the same function in
+// src/lib/writing/fact-use.ts; one test runs both.
+function holdsText(within, text) {
+  const all = comparable(within);
+  const part = comparable(text);
+  if (!part) return false;
+  const isGroup = /(?:^|[^\p{L}\p{N}])\p{N}{1,3}$/u;
+  for (let at = all.indexOf(part); at >= 0; at = all.indexOf(part, at + 1)) {
+    const before = all.slice(0, at);
+    const after = all.slice(at + part.length);
+    const startsInside = (/[\p{L}\p{M}\p{N}]$/u.test(before) && /^[\p{L}\p{M}\p{N}]/u.test(part))
+      || (/\p{N}[.,'’]$/u.test(before) && /^\p{N}/u.test(part))
+      || (before.endsWith(" ") && isGroup.test(before.slice(0, -1)) && /^\p{N}{3}(?!\p{N})/u.test(part));
+    const endsInside = (/[\p{L}\p{M}\p{N}]$/u.test(part) && /^[\p{L}\p{M}\p{N}]/u.test(after))
+      || (/\p{N}$/u.test(part) && /^[.,'’]\p{N}/u.test(after))
+      || (isGroup.test(part) && /^ \p{N}{3}(?!\p{N})/u.test(after));
+    if (!startsInside && !endsInside) return true;
+  }
+  return false;
+}
+
+// Claims whose exact words are in the draft, although the claim map doesn't mark them as used.
+function unmarkedClaims(spine, claimMap, texts) {
+  const used = new Set((claimMap ?? []).filter((entry) => entry.present).map((entry) => entry.claimId));
+  return (spine?.claims ?? []).filter((claim) => !used.has(claim.id) && texts.some((text) => holdsText(text, claim.text)))
+    .map((claim) => claim.id);
+}
+
+// The claim block of an audit by an earlier skill was written by hand. It stays accepted.
+function hasComputedClaims(audit) {
+  const [major, minor] = String(audit.auditor?.skillVersion ?? "").split(".").map(Number);
+  return major > 1 || (major === 1 && minor >= 3);
+}
+
+function sameClaims(left, right) {
+  const ids = (value) => JSON.stringify([...(value ?? [])].sort());
+  return left?.total === right.total && left?.preserved === right.preserved &&
+    ["altered", "missing", "privateIncluded"].every((key) => ids(left?.[key]) === ids(right[key]));
+}
+
+function readSpine(payload) { return payload?.spine ?? payload?.metadata?.writing?.spine ?? payload; }
+
 function sameHard(left, right) {
   return ["units", "limit", "hashtags", "links", "mediaCount"].every(
     (key) => left?.[key] === right?.[key],
@@ -170,7 +259,7 @@ function precheck(payload, spinePayload, launchPayload) {
   const input = payload?.input ?? payload;
   const writing = input?.metadata?.writing;
   const generation = input?.generationMetadata;
-  const spine = spinePayload?.spine ?? spinePayload?.metadata?.writing?.spine ?? spinePayload;
+  const spine = readSpine(spinePayload);
   const launch = launchPayload?.input?.metadata?.writing
     ?? launchPayload?.metadata?.writing
     ?? launchPayload?.launch?.writing
@@ -255,6 +344,12 @@ function precheck(payload, spinePayload, launchPayload) {
         problem("audit_voice_skip_class", ["metadata", "writing", "audit", "findings", index]);
       }
     }
+    // Stricter than the server, which takes the block as it is sent. A connection request without a
+    // note states nothing, so it is audited without claims.
+    const hasNoNote = isEmptyConnectionNote(writing.surface, writing.intent?.goal?.id, writing.units?.texts ?? []);
+    if (hasComputedClaims(audit) && !sameClaims(audit.claims, deriveClaims(hasNoNote ? null : spine, writing.claimMap, audit.claims))) {
+      problem("audit_claims_mismatch", ["metadata", "writing", "audit", "claims"]);
+    }
     if (audit.verdict !== deriveVerdict(audit, spine)) {
       problem("audit_verdict_mismatch", ["metadata", "writing", "audit", "verdict"]);
     }
@@ -268,7 +363,9 @@ function precheck(payload, spinePayload, launchPayload) {
   if (TARGETED_SURFACES.has(writing.surface) && !writing.targetId) {
     problem("target_required_for_publish_surface", ["metadata", "writing", "targetId"]);
   }
-  return { ok: problems.length === 0, problems };
+  const notes = unmarkedClaims(spine, writing.claimMap, writing.units?.texts ?? [])
+    .map((claimId) => ({ reason: "claim_text_not_marked_as_used", claimId }));
+  return { ok: problems.length === 0, problems, ...(notes.length ? { notes } : {}) };
 }
 
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
@@ -287,6 +384,7 @@ function usage() {
   return [
     "writing-cli.cjs id <spn|clm|src|vs|vp>",
     "writing-cli.cjs measure --surface <surface> [--relationship-goal <goal>] (--units <file> | --text <text> [...])",
+    "writing-cli.cjs claims --spine <file> --claim-map <file> [--altered <claim id> ...] [--reworded <claim id> ...]",
     "writing-cli.cjs verdict --audit <file> --spine <file>",
     "writing-cli.cjs precheck --variant <file> --spine <file> [--launch <file>]",
   ].join("\n");
@@ -310,6 +408,26 @@ function main(argv) {
     const relationshipGoal = option(args, "--relationship-goal");
     if (relationshipGoal) source.relationshipGoal = relationshipGoal;
     process.stdout.write(`${JSON.stringify(measure(surface, source))}\n`);
+    return 0;
+  }
+  if (command === "claims") {
+    const spineFile = option(args, "--spine");
+    const claimMapFile = option(args, "--claim-map");
+    if (!spineFile || !claimMapFile) throw new Error("--spine and --claim-map are required");
+    const claimMap = readJson(claimMapFile);
+    if (!Array.isArray(claimMap)) throw new Error("--claim-map must hold the claimMap array");
+    const spine = readSpine(readJson(spineFile));
+    const altered = options(args, "--altered");
+    const reworded = options(args, "--reworded");
+    const claims = deriveClaims(spine, claimMap, { altered });
+    const used = new Set(claimMap.filter((entry) => entry.present).map((entry) => entry.claimId));
+    const unused = [...altered, ...reworded].filter((id) => !used.has(id));
+    if (unused.length) throw new Error(`--altered or --reworded names a claim that the draft doesn't use: ${unused.join(", ")}`);
+    const { unnamed, mustStayVerbatim, both } = unjudgedClaims(spine, claimMap, altered, reworded);
+    if (both.length) throw new Error(`Name each claim under --altered or --reworded, not both: ${both.join(", ")}`);
+    if (mustStayVerbatim.length) throw new Error(`These claims must keep their exact words, so other words alter them; name them under --altered: ${mustStayVerbatim.join(", ")}`);
+    if (unnamed.length) throw new Error(`These claims have other words in the draft (verbatim: false). Name each one under --altered if its meaning changed, or under --reworded if it didn't: ${unnamed.join(", ")}`);
+    process.stdout.write(`${JSON.stringify(claims)}\n`);
     return 0;
   }
   if (command === "verdict") {
@@ -346,4 +464,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { newId, hardLimit, measure, deriveVerdict, precheck };
+module.exports = { newId, hardLimit, measure, holdsText, deriveClaims, deriveVerdict, precheck };

@@ -32,7 +32,7 @@ import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relat
 import { materializeVariantWithRunner } from "@/lib/writing/materialize";
 import { withPersonalityWritingGuard } from "@/lib/writing/personality-guard";
 import { upsertVariantUseCase } from "@/lib/writing/variant-use-cases";
-import { buildWritingIntentDraft, toWritingIntentRecord } from "@/lib/writing/writing-intent";
+import { WRITING_INTENT_CONSUMER_SURFACES, buildWritingIntentDraft, toWritingIntentRecord } from "@/lib/writing/writing-intent";
 import {
   WRITING_SCOPE_TOKEN_CONFIG_KEY,
   mintWritingScopeToken,
@@ -721,6 +721,66 @@ describe("assist-only writing intent authority", () => {
     )).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
   });
 
+  it("completes a run with a launch for each contact, and approves one without the other (#551)", async () => {
+    const fixture = await newFixture();
+    const dispatch = composedRun();
+    const [first, second] = [await composedLaunch(dispatch), await composedLaunch(dispatch)];
+    expect(first).not.toBe(second);
+    const drafts = [];
+    for (const [launchId, contactId] of [[first, "contact_first"], [second, "contact_second"]]) {
+      drafts.push(await propose(fixture, {
+        workflowRunId: dispatch.run.id, launchId, body: `A question for ${contactId}?`, intent: intentFor(dispatch, { contactId }),
+      }));
+    }
+    await invokeAgentTool("complete_workflow_run", { runId: dispatch.run.id, status: "completed", summary: "Two proposals." });
+    expect(db.select().from(workflowRuns).where(eq(workflowRuns.id, dispatch.run.id)).get()!.status).toBe("completed");
+
+    const states = () => {
+      const { launches: listed, proposals } = listWorkflowRunProposals(dispatch.run.id);
+      expect(listed.map((launch) => launch.id).sort()).toEqual([first, second].sort());
+      return Object.fromEntries(proposals.map((proposal) => [proposal.variantId, proposal.valid && proposal.approval.state]));
+    };
+    expect(states()).toEqual({ [drafts[0].id]: "pending", [drafts[1].id]: "pending" });
+    await approve(fixture, drafts[0].id);
+    expect(states()).toEqual({ [drafts[0].id]: "approved", [drafts[1].id]: "pending" });
+  });
+
+  it("takes a plain question without any needed fact on every message surface (#551)", async () => {
+    const fixture = await newFixture();
+    const dispatch = composedRun();
+    const targets: Record<string, string> = { x: fixture.target.id };
+    for (const platform of ["linkedin", "facebook"] as const) {
+      const target = registerPlatformTarget({
+        connectionId: fixture.connection.id, platform, kind: "profile", name: platform, handle: `personality-${platform}`, capabilities: [], source: "test",
+      });
+      await setTargetRepresentation({
+        targetId: target.id, bindingId: fixture.binding.id, represents: { kind: "self", contactId: fixture.self.id }, evidence: { kind: "ui", route: "/settings/personality" },
+      }, fixture.dependencies);
+      targets[platform] = target.id;
+    }
+    for (const surface of WRITING_INTENT_CONSUMER_SURFACES.contact_relationship_nurture) {
+      const platform = surface.split("/")[0];
+      const targetId = targets[platform];
+      const input = personalityLaunchPayload({ name: surface, targetId, workflowRunId: dispatch.run.id, surfaces: [{ platform, surface, targetId }] });
+      Object.assign(input.metadata.writing.spine.message, { core: "How do you get new engineers set up?", proofClaimIds: [] });
+      const { id: launchId } = await invokeAgentTool("upsert_launch", { ...input, writingScopeToken: dispatch.token }) as { id: string };
+      const intent = { ...intentFor(dispatch, { targetId }), surface, target: { platform, targetId }, recipient: { kind: "contact", contactId: "contact_recipient", platform } };
+      const payload = personalityVariantPayload({
+        launchId, bindingId: fixture.binding.id, targetId, surface: surface as "x/reply", body: "How do you get new engineers set up?",
+        voiceProfile: fixture.voiceProfile, workflowRunId: dispatch.run.id, intent,
+      });
+      payload.metadata.writing.formulaId = `${surface}/plain-question@1`;
+      payload.metadata.writing.claimMap = [];
+      payload.metadata.writing.audit.claims.preserved = 0;
+      const variant = await upsertVariantUseCase(payload, fixture.dependencies);
+      const context = await invokeAgentTool("get_writing_context", { launchId }) as { variants: Array<{ id: string; auditVerdict: string; facts: unknown }> };
+      expect({ surface, ...context.variants.find((entry) => entry.id === variant.id) }).toMatchObject({
+        surface, auditVerdict: "pass", facts: { needed: [], alsoUsed: [], sellerProof: [] },
+      });
+    }
+    expect(listWorkflowRunProposals(dispatch.run.id).summary).toMatchObject({ total: 6, pendingReview: 6 });
+  });
+
   it("never lets an approved proposal reach the publish lane", async () => {
     const fixture = await newFixture();
     const dispatch = composedRun();
@@ -1039,6 +1099,28 @@ describe("account objective through the writing handoff (#549)", () => {
     const after = writingOf(revised.id);
     expect(after.audit.inputHash).not.toBe(approved.audit.inputHash);
     expect(after.approval).toMatchObject({ state: "revoked", revokedReason: "audit_stale" });
+  });
+
+  it("finds a used proof point in the offering that the run carries (#551)", async () => {
+    const fixture = await newFixture();
+    const objective = await stampedObjective(fixture, { kind: "commercial", brief: { kind: "inline", text: COMMERCIAL_BRIEF } });
+    const dispatch = objectiveRun(objective);
+    const input = personalityLaunchPayload({
+      name: "Proof", targetId: actingTargetId, workflowRunId: dispatch.run.id, surfaces: [{ platform: "x", surface: "x/reply", targetId: actingTargetId }],
+    });
+    const [claim] = input.metadata.writing.spine.claims;
+    const inOffering = async (text: string) => {
+      Object.assign(claim, { text, locator: "offering:engineering-workflow#proof[0]" });
+      const { id: launchId } = await invokeAgentTool("upsert_launch", { ...input, writingScopeToken: dispatch.token }) as { id: string };
+      await propose(fixture, {
+        launchId, workflowRunId: dispatch.run.id, body: text,
+        intent: objectiveIntent(dispatch, { contactId: syntheticFounder(), objective: refOf(objective), ask: ASK_TESTS_UNKNOWN }),
+      });
+      const context = await invokeAgentTool("get_writing_context", { launchId }) as { variants: Array<{ facts: { sellerProof: unknown } }> };
+      return context.variants[0].facts.sellerProof;
+    };
+    expect(await inOffering("Runs on the developer's machine.")).toEqual([{ claimId: "clm_personality1", text: "Runs on the developer's machine.", inOffering: true }]);
+    expect(await inOffering("Cuts costs by 90%.")).toEqual([{ claimId: "clm_personality1", text: "Cuts costs by 90%.", inOffering: false }]);
   });
 
   it("stamps relationship-only by default and refuses a commercial ask under it", async () => {
@@ -1404,6 +1486,9 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       audit: { verdict: string; claims: { total: number } };
     };
     expect(writing.units.texts).toEqual([""]);
+    // #551: the launch needs a fact, but a request without a note can't leave one out.
+    const context = await invokeAgentTool("get_writing_context", { launchId }) as { variants: Array<{ facts: unknown }> };
+    expect(context.variants[0].facts).toEqual({ needed: [], alsoUsed: [], sellerProof: [], noNote: true });
     expect(writing.audit).toMatchObject({ verdict: "pass", claims: { total: 0 } });
     expect(writing.approval).toMatchObject({ state: "pending", policy: "explicit" });
 

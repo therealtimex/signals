@@ -11,8 +11,9 @@ supplies hard measurements and the deterministic verdict; Signals revalidates bo
 1. Run `writing-cli.cjs measure` on the unit file and copy its `hard` object unchanged. A
    `unit_blank` violation means a unit has no text: write it, or, for a LinkedIn connection note
    with no note, follow the LinkedIn overlay (one exact empty unit, no claims).
-2. Check every factual span against the claim map and classify preserved, altered, missing proof
-   claims, invented spans, and included private claims.
+2. Check every factual span against the spine. Mark the claims it uses in the claim map, and find
+   altered claims and invented spans. `writing-cli.cjs claims` then computes the `claims` block
+   (`core/claims.md`). Leaving out a claim that isn't needed is no finding.
 3. Apply hard and claim rules first, then approved voice, then dated heuristics and aesthetics under
    the selected precedence.
 4. A finding code's penultimate path segment must equal its `class`. Only hard/claim findings may
@@ -28,7 +29,7 @@ and risk. Never author that finding; the server owns its exact bytes.
 
 Verdict is `block` for applied blockers, invented claims, altered verbatim-required claims,
 unapproved private inclusion, or over-limit units. It is `warn` for applicable warnings,
-rules-first mode, missing proof claims, or non-blocking alterations. Otherwise it is `pass`.
+rules-first mode, missing needed claims, or non-blocking alterations. Otherwise it is `pass`.
 
 ## Humanizing observations
 
@@ -70,6 +71,13 @@ when it conflicts with an approved protected quirk under voice-first precedence 
     "class":"heuristic", "statement":"Remove a redundant summary ending when the message already lands clearly.",
     "applies":["core"], "severity":"info",
     "source":[{"kind":"corpus","path":"docs-dev/refs/humanizer-skill/SKILL.md","observedAt":"2026-07"}], "confidence":"low",
+    "reviewBy":"2027-02-28", "status":"active"
+  },
+  {
+    "id":"core/heuristic/known-fact-recap",
+    "class":"heuristic", "statement":"In a message, comment or reply, review facts about the recipient that they already know and that the message does not need.",
+    "applies":["core"], "severity":"info",
+    "source":[{"kind":"spec","path":"specs/signals-writing-system.md","observedAt":"2026-12-26"}], "confidence":"low",
     "reviewBy":"2027-02-28", "status":"active"
   },
   {

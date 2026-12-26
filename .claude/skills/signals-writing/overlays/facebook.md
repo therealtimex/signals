@@ -172,6 +172,22 @@ units.
     "claimRules":["core/claim/no-unverifiable-promise","core/claim/no-manipulation"], "consent":false,
     "source":[{"kind":"server","path":"src/lib/writing/writing-intent.ts","observedAt":"2026-09"}], "confidence":"low",
     "reviewBy":"2027-02-28", "status":"active"
+  },
+  {
+    "id":"facebook/comment/plain-question@1",
+    "surfaces":["facebook/comment"], "goals":["replies","follows"],
+    "shape":"Ask one genuine question that the recipient can answer, without stating facts about them or about a product.", "slots":[{"name":"genuine question","from":"message.core","required":true}],
+    "claimRules":["core/claim/no-assumed-customer-pain","core/claim/no-manipulation"], "consent":false,
+    "source":[{"kind":"spec","path":"specs/signals-writing-system.md","observedAt":"2026-12-26"}], "confidence":"low",
+    "reviewBy":"2027-02-28", "status":"active"
+  },
+  {
+    "id":"facebook/direct_message/plain-question@1",
+    "surfaces":["facebook/direct_message"], "goals":["replies","leads","follows"],
+    "shape":"Ask one genuine question that the recipient can answer, without stating facts about them or about a product.", "slots":[{"name":"genuine question","from":"message.core","required":true}],
+    "claimRules":["core/claim/no-assumed-customer-pain","core/claim/no-manipulation"], "consent":false,
+    "source":[{"kind":"spec","path":"specs/signals-writing-system.md","observedAt":"2026-12-26"}], "confidence":"low",
+    "reviewBy":"2027-02-28", "status":"active"
   }
 ]
 ```

@@ -15,9 +15,10 @@ audit input never includes Personality. `unbound` uses the separate terminal ske
   self-authored samples → `upsert_voice_profile` → present profile → wait →
   `approve_voice_profile` with the user's thread evidence.
 - **spine:** `get_writing_context` → `get_content` only for explicit unredacted sources → write a
-  complete launch-writing file → `upsert_launch` → read the server-derived spine hash.
+  complete launch-writing file with the needed claims and their reasons → `upsert_launch` → read the
+  server-derived spine hash.
 - **full-lane draft (`bound`/`source_stale`):** run `writing-cli.cjs id` as needed → draft from the
-  spine under one overlay → `measure` → create audit → `verdict` → `precheck` → `upsert_variant`.
+  spine under one overlay → `measure` → `claims` → create audit → `verdict` → `precheck` → `upsert_variant`.
 - **legacy-unbound draft:** draft from the spine under one overlay → `measure` → omit `targetId` and
   `personality` → send `audit: null` → set top-level `label` suffix to
   `legacy_unbound sketch` → `upsert_variant` → re-read context and confirm
@@ -50,19 +51,19 @@ request hash while correcting only the server-reported reason.
 ## Launch writing patch
 
 ```json signals-writing:example:launch-writing-patch
-{"schemaVersion":1,"goal":"awareness","surfaces":[{"platform":"x","surface":"x/post","targetId":"target_x_demo"}],"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"spine":{"schemaVersion":1,"id":"spn_demo001","launchId":"launch_demo","goal":"awareness","audience":{"nicheIds":[]},"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"claims":[{"id":"clm_demo001","kind":"number","text":"10 minutes to 6 minutes","sourceId":"src_demo001","verbatimRequired":true,"sensitivity":"public","includeInOutput":true}],"message":{"core":"Aster reduced review time.","supporting":[],"proofClaimIds":["clm_demo001"]},"extractedBy":{"workflowRunId":"run_demo","at":1750000000}},"voiceProfile":null,"voicePrecedence":"voice_first","approvalPolicy":"explicit","runs":[{"workflowRunId":"run_demo","mode":"draft","startedAt":1750000000,"rtxThreadSlug":"thread_demo"}]}
+{"schemaVersion":1,"goal":"awareness","surfaces":[{"platform":"x","surface":"x/post","targetId":"target_x_demo"}],"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"spine":{"schemaVersion":1,"id":"spn_demo001","launchId":"launch_demo","goal":"awareness","audience":{"nicheIds":[]},"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"claims":[{"id":"clm_demo001","kind":"number","text":"10 minutes to 6 minutes","sourceId":"src_demo001","verbatimRequired":true,"sensitivity":"public","includeInOutput":true}],"message":{"core":"Aster reduced review time.","supporting":[],"proofClaimIds":["clm_demo001"],"selection":[{"claimId":"clm_demo001","reason":"The post is about this change, so the numbers are its point."}]},"extractedBy":{"workflowRunId":"run_demo","at":1750000000}},"voiceProfile":null,"voicePrecedence":"voice_first","approvalPolicy":"explicit","runs":[{"workflowRunId":"run_demo","mode":"draft","startedAt":1750000000,"rtxThreadSlug":"thread_demo"}]}
 ```
 
 ## Evidence spine (read-back shape includes server hash)
 
 ```json signals-writing:example:spine
-{"schemaVersion":1,"id":"spn_demo001","launchId":"launch_demo","goal":"awareness","audience":{"nicheIds":[]},"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"claims":[{"id":"clm_demo001","kind":"number","text":"10 minutes to 6 minutes","sourceId":"src_demo001","verbatimRequired":true,"sensitivity":"public","includeInOutput":true}],"message":{"core":"Aster reduced review time.","supporting":[],"proofClaimIds":["clm_demo001"],"cta":{"intent":"none"}},"extractedBy":{"workflowRunId":"run_demo","at":1750000000},"hash":"spine_hash_demo"}
+{"schemaVersion":1,"id":"spn_demo001","launchId":"launch_demo","goal":"awareness","audience":{"nicheIds":[]},"sources":[{"id":"src_demo001","kind":"note","text":"Aster reduced review time from 10 minutes to 6 minutes.","enteredAt":1750000000,"sensitivity":{"level":"public","reason":"public_default"}}],"claims":[{"id":"clm_demo001","kind":"number","text":"10 minutes to 6 minutes","sourceId":"src_demo001","verbatimRequired":true,"sensitivity":"public","includeInOutput":true}],"message":{"core":"Aster reduced review time.","supporting":[],"proofClaimIds":["clm_demo001"],"selection":[{"claimId":"clm_demo001","reason":"The post is about this change, so the numbers are its point."}],"cta":{"intent":"none"}},"extractedBy":{"workflowRunId":"run_demo","at":1750000000},"hash":"spine_hash_demo"}
 ```
 
 ## Variant writing input
 
 ```json signals-writing:example:variant-input
-{"schemaVersion":1,"platform":"x","surface":"x/post","targetId":"target_x_demo","goal":"awareness","formulaId":"x/post/data-point@1","overlay":{"id":"overlay:x","version":1},"core":{"version":1},"voiceProfile":null,"voicePrecedence":"voice_first","spine":{"id":"spn_demo001","hash":"spine_hash_demo"},"units":{"texts":["Aster reduced review time from 10 minutes to 6 minutes."],"count":1,"chars":[55]},"claimMap":[{"claimId":"clm_demo001","present":true,"unit":0,"verbatim":true}],"lineage":{"sourceIds":["src_demo001"]},"media":{"assetIds":[]},"personality":{"bindingId":"pb_demo001"},"audit":{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.2.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}}
+{"schemaVersion":1,"platform":"x","surface":"x/post","targetId":"target_x_demo","goal":"awareness","formulaId":"x/post/data-point@1","overlay":{"id":"overlay:x","version":1},"core":{"version":1},"voiceProfile":null,"voicePrecedence":"voice_first","spine":{"id":"spn_demo001","hash":"spine_hash_demo"},"units":{"texts":["Aster reduced review time from 10 minutes to 6 minutes."],"count":1,"chars":[55]},"claimMap":[{"claimId":"clm_demo001","present":true,"unit":0,"verbatim":true}],"lineage":{"sourceIds":["src_demo001"]},"media":{"assetIds":[]},"personality":{"bindingId":"pb_demo001"},"audit":{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.3.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}}
 ```
 
 ## Writing intent with account objective and ask
@@ -77,13 +78,13 @@ Attach as `metadata.writing.intent` on a composed run. Copy `objective` exactly 
 ## Generation metadata
 
 ```json signals-writing:example:generation
-{"schemaVersion":1,"kind":"signals-writing","mode":"draft","model":null,"skill":{"name":"signals-writing","version":"1.2.0"},"agent":{"workflowRunId":"run_demo","rtxThreadSlug":"thread_demo","briefPath":"workflow-runs/run_demo/brief.md"},"requestHash":"wr1:run_demo:x/post:draft:1","generatedAt":1750000001}
+{"schemaVersion":1,"kind":"signals-writing","mode":"draft","model":null,"skill":{"name":"signals-writing","version":"1.3.0"},"agent":{"workflowRunId":"run_demo","rtxThreadSlug":"thread_demo","briefPath":"workflow-runs/run_demo/brief.md"},"requestHash":"wr1:run_demo:x/post:draft:1","generatedAt":1750000001}
 ```
 
 ## Audit input
 
 ```json signals-writing:example:audit-input
-{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.2.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}
+{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.3.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}
 ```
 
 ## Voice profile input
