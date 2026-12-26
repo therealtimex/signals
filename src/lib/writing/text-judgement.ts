@@ -143,6 +143,11 @@ function repeatedFacts(spine: Entry, texts: string[]) {
       : []);
 }
 
+/** A cut can go through an emoji or another character that takes two places; its first half goes, too. */
+function wholeCharacters(text: string): string {
+  return text.replace(/[\uD800-\uDBFF]$/, "");
+}
+
 function readPoints(value: unknown, voiceFile: TextJudgementView["voiceFile"]): JudgedPoint[] {
   const points = object(value);
   return JUDGED_POINTS.map((point) => {
@@ -153,7 +158,7 @@ function readPoints(value: unknown, voiceFile: TextJudgementView["voiceFile"]): 
     return {
       point,
       mark,
-      reason: reason.length > REASON_MAX ? `${reason.slice(0, REASON_MAX - 1).trimEnd()}…` : reason || null,
+      reason: reason.length > REASON_MAX ? `${wholeCharacters(reason.slice(0, REASON_MAX - 1)).trimEnd()}…` : reason || null,
     };
   });
 }
