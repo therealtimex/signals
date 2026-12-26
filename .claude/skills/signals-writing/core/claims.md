@@ -1,7 +1,8 @@
 # Claims and evidence spine
 
-The spine is the common evidence boundary for every surface. A short post may omit supporting
-claims, but it may never add a factual span that lacks a claim or a clearly marked opinion/CTA
+The spine is the common evidence boundary for every surface: it holds what is known, and
+`message.proofClaimIds` names what this message needs. A draft may leave out every other claim, but
+it may never add a factual span that lacks a claim or a clearly marked opinion/CTA
 origin.
 
 ## Source procedure
@@ -38,19 +39,48 @@ origin.
   out yet, call `update_publish_job` with its `publishJobId` as
   `jobId` and `status: "failed"`. A publish script that has already checked the job can still post.
   A post that is out has to be deleted on the platform.
-- Make the message core supported by at least one proof claim, or state it under `opinion`.
-- Keep proof claim IDs limited to claims a valid output is expected to carry.
+
+## Choosing what the message needs
+
+Choose before drafting, from the purpose of the message. On a run with an `ask`, the ask is the purpose.
+
+- Put a claim into `message.proofClaimIds` only when the message would lose its point or its support
+  without it. That is often one claim in a message, comment or reply, and one per item in a list or
+  comparison. That a fact was found, is recent or sounds impressive is no reason: funding totals,
+  investors, customer counts and platform names stay out unless the purpose turns on them.
+- The list may be empty. A plain question, also one that names no product, is a complete message.
+- Support the message core with a needed claim, or state it under `opinion`. A core that only asks
+  and states no fact needs neither.
+- Of the offering, take only the proof point that this message needs. Say what the offering does or
+  achieves only with a claim that shows it. If that proof is missing, leave the statement out and
+  tell the operator in the thread which proof is missing.
+- Give the reason for each needed claim, and for a source the choice rests on, in `message.selection`:
+  `{"claimId":"clm_…","reason":"…"}` or `{"sourceId":"src_…","reason":"…"}`, one sentence on why it
+  matters for this message.
+- The operator reads the reasons on the card. Write them for that reader, and never put text or links
+  from a private source, a private claim, a private entry, a private message, a private CRM field, a
+  private runbook or a private persona into them, also not into the reason for a public claim.
+- The selection is part of the message: any change, also in the wording of a reason, changes the
+  spine hash. Drafts of this launch then need a new audit, and approved ones that aren't queued yet a
+  new approval. Don't polish a reason after an approval. To keep the selection when you send the
+  spine again, send `message` back as you read it, also the entries marked `redacted`.
 
 ## Variant claim accounting
 
-Create one `claimMap` entry for every spine claim:
+Put into `claimMap` each claim the draft uses and each needed claim it leaves out. Other claims don't
+have to be listed. Leaving out a claim that isn't needed changes nothing in the audit or on the card:
 
 - `present: true, verbatim: true` when the required text is preserved.
 - `present: true, verbatim: false` when it was altered. A verbatim-required alteration blocks.
 - `present: false` when omitted.
-- `claims.total` is the full spine claim count.
-- `claims.preserved` counts present claims satisfying their verbatim requirement.
-- `claims.missing` contains absent `message.proofClaimIds`, not every omitted supporting claim.
+
+`writing-cli.cjs claims --spine … --claim-map …` computes the audit's `claims` block. Name each altered
+claim with `--altered <claim id>`, and add the invented spans yourself:
+
+- `claims.total` and `claims.preserved` are counts for the stored audit. They are no score: never aim
+  for a higher one and never show them to the operator.
+- `claims.missing` contains only needed claims that the draft leaves out. A private claim without
+  output approval is never missing.
 - `claims.invented` lists any factual span with no claim/opinion/CTA origin.
 - `claims.privateIncluded` lists present private claims.
 

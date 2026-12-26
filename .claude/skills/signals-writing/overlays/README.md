@@ -28,7 +28,9 @@ test and do not expire.
 
 Formula records carry `surfaces`, `goals`, `shape`, ordered `slots`, `claimRules`, `consent`,
 `source`, `confidence`, `reviewBy`, and `status`. Shapes are containers, not factual templates:
-every factual slot resolves to the evidence spine. `consent: true` means a named-party formula
+every factual slot resolves to the evidence spine. A slot takes the facts that the message needs
+(`message.proofClaimIds`), never everything the spine could fill it with.
+`consent: true` means a named-party formula
 requires public-source evidence or explicit consent.
 
 ## Promotion and retirement

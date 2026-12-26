@@ -1,0 +1,195 @@
+// #551: a message uses the few facts that matter, not everything that was found.
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/lib/db/client";
+import { browserConnections, platformTargets } from "@/lib/db/schema";
+import { getLaunchById } from "@/lib/db/queries/launches";
+import { getVariantById } from "@/lib/db/queries/variants";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { WRITING_SURFACE_CAPABILITIES } from "@/lib/writing/capabilities";
+import type { SurfaceId } from "@/lib/writing/surfaces";
+import { resetCoreTables } from "@/test/db";
+
+type Entry = Record<string, unknown>;
+const helper = createRequire(import.meta.url)(path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)), "../../../.claude/skills/signals-writing/scripts/writing-cli.cjs",
+)) as {
+  measure(surface: string, input: { texts: string[] }): { units: Entry; hard: Entry };
+  deriveClaims(spine: Entry, claimMap: Entry[], judged?: Entry): Entry & { missing: string[] };
+  deriveVerdict(audit: Entry, spine: Entry): string;
+  precheck(variant: Entry, spine: Entry): { ok: boolean; problems: { reason: string }[] };
+};
+
+/** Later skill versions need a bound Personality, which these tests don't look at. */
+const UNBOUND = "1.0.0";
+const PUBLIC = { level: "public", reason: "public_default" };
+const PRIVATE = { level: "private", reason: "user_marked" };
+const NEWS = "Example Robotics raised $12 million led by Sample Ventures. It has 340 customers. It runs on Samplecloud. It is hiring its first ten engineers.";
+const PROOF = "Runs on the developer's machine.";
+const source = (id: string, text: string, sensitivity: Entry = PUBLIC) => ({ id, kind: "note", text, enteredAt: 10, sensitivity });
+const HIDDEN = { id: "src_hidden1", kind: "url", url: "https://example.test/a", title: "T", retrievedAt: 5, excerpt: "Hidden excerpt", sensitivity: PRIVATE };
+const claim = (id: string, text: string, sourceId = "src_news01", over: Entry = {}) =>
+  ({ id, kind: "fact", text, sourceId, verbatimRequired: false, sensitivity: "public", includeInOutput: true, ...over });
+
+/** Everything that was found: buyer news and one proven capability of the seller. */
+const SOURCES = [source("src_news01", NEWS), source("src_proof01", PROOF)];
+const CLAIMS = [
+  claim("clm_funding1", "raised $12 million"),
+  claim("clm_investor", "led by Sample Ventures"),
+  claim("clm_customer", "340 customers"),
+  claim("clm_platform", "runs on Samplecloud"),
+  claim("clm_hiring01", "hiring its first ten engineers"),
+  claim("clm_proof001", PROOF, "src_proof01", { locator: "offering:engineering-workflow#proof[0]" }),
+];
+const NEEDED = {
+  core: "The hiring start is a good moment to ask how new engineers get set up.", supporting: [],
+  proofClaimIds: ["clm_hiring01"],
+  selection: [{ claimId: "clm_hiring01", reason: "The question is about their first engineers." }],
+};
+const SHORT = "You're hiring your first ten engineers. How will they get set up?";
+const RECAP = "Congrats on raising $12 million, led by Sample Ventures! With 340 customers, running on Samplecloud and hiring your first ten engineers, you'll love that ours runs on the developer's machine.";
+
+async function launch(message: Entry, sources: Entry[] = SOURCES, claims: Entry[] = CLAIMS): Promise<string> {
+  return (await invokeAgentTool("upsert_launch", {
+    name: "Example Robotics",
+    metadata: { writing: {
+      schemaVersion: 1, goal: "replies", surfaces: [{ platform: "x", surface: "x/post", targetId: "target-x" }], sources,
+      spine: { schemaVersion: 1, id: "spn_facts001", launchId: "placeholder", goal: "replies", audience: { nicheIds: [] }, sources, claims, message, extractedBy: { at: 10 }, hash: "replaced" },
+      voiceProfile: null, voicePrecedence: "voice_first", approvalPolicy: "explicit",
+      runs: [{ workflowRunId: "run-1", mode: "draft", startedAt: 10 }],
+    } },
+  }) as { id: string }).id;
+}
+
+const storedSpine = (id: string) => JSON.parse(getLaunchById(id)!.metadata ?? "{}").writing.spine as Entry & { hash: string; message: Entry };
+type Context = { launch: { writing: { spine: Entry & { hash: string; sources: Entry[]; claims: Entry[]; message: Entry & { selection: Entry[] } } } }; variants: Array<{ id: string; facts: Entry | null; approvalState?: string }> };
+const read = (id: string) => invokeAgentTool("get_writing_context", { launchId: id }) as Promise<Context>;
+const sendSpine = (id: string, spine: Entry) => invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { spine } } });
+
+function draft(launchId: string, texts: string[], claimIds: string[], surface = "x/post", formulaId = `${surface}/data-point@1`) {
+  const spine = storedSpine(launchId);
+  const platform = surface.split("/")[0];
+  const claimMap = claimIds.map((claimId) => ({ claimId, present: true, unit: 0, verbatim: false }));
+  const { units, hard } = helper.measure(surface, { texts });
+  const audit: Entry = {
+    schemaVersion: 1, auditedAt: 20, auditor: { kind: "agent", skillVersion: UNBOUND }, overlay: { id: `overlay:${platform}`, version: 1 }, core: { version: 1 },
+    findings: [], claims: helper.deriveClaims(spine, claimMap), hard, voice: { status: "none", skipped: [] }, heuristics: { applied: [], conflicts: [], skippedForVoice: [] },
+  };
+  audit.verdict = helper.deriveVerdict(audit, spine);
+  return {
+    launchId, body: texts[0],
+    generationMetadata: { schemaVersion: 1, kind: "signals-writing", mode: "draft", model: "m", skill: { name: "signals-writing", version: UNBOUND }, agent: { workflowRunId: "run-1" }, requestHash: `r-${surface}-${texts[0]}`, generatedAt: 20 },
+    metadata: { writing: {
+      schemaVersion: 1, platform, surface, targetId: `target-${platform}`, goal: "replies", formulaId, overlay: { id: `overlay:${platform}`, version: 1 }, core: { version: 1 },
+      voiceProfile: null, voicePrecedence: "voice_first", spine: { id: spine.id, hash: spine.hash }, units, claimMap, audit, lineage: { sourceIds: ["src_news01"] },
+    } },
+  };
+}
+const save = async (input: ReturnType<typeof draft>) => (await invokeAgentTool("upsert_variant", input) as { id: string }).id;
+const factsOf = async (launchId: string, variantId: string) => (await read(launchId)).variants.find((variant) => variant.id === variantId)!.facts;
+const approve = (variantId: string) => invokeAgentTool("materialize_variant", {
+  variantId, approval: { by: "user", at: 100, evidence: { kind: "thread_message", workspaceSlug: "w", threadSlug: "t", note: "yes" } },
+});
+const approvalOf = (variantId: string) => JSON.parse(getVariantById(variantId)!.metadata ?? "{}").writing.approval.state;
+
+describe("needed facts and their reasons (#551)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    db.insert(browserConnections).values({ id: "connection-1", sessionName: "facts-test", kind: "dedicated", status: "active" }).run();
+    for (const platform of ["x", "linkedin", "facebook"] as const) {
+      db.insert(platformTargets).values({ id: `target-${platform}`, connectionId: "connection-1", platform, kind: "profile", name: platform, capabilities: "[]", status: "active" }).run();
+    }
+  });
+
+  it("gives a short message a clean audit without the funding, investors, customers, platform or product", async () => {
+    const id = await launch(NEEDED);
+    const short = draft(id, [SHORT], ["clm_hiring01"]);
+    expect(short.metadata.writing.audit).toMatchObject({ verdict: "pass", findings: [], claims: { altered: [], missing: [], invented: [], privateIncluded: [] } });
+    expect(helper.precheck(short, storedSpine(id))).toEqual({ ok: true, problems: [] });
+    expect(await factsOf(id, await save(short))).toEqual({
+      needed: [{ claimId: "clm_hiring01", text: "hiring its first ten engineers", reason: "The question is about their first engineers.", use: "used" }],
+      alsoUsed: [], sellerProof: [],
+    });
+  });
+
+  it("shows a recap as facts that the message doesn't need, and gives it no better audit", async () => {
+    const id = await launch(NEEDED);
+    const recap = draft(id, [RECAP], CLAIMS.map((entry) => entry.id));
+    const short = draft(id, [SHORT], ["clm_hiring01"]);
+    expect(recap.metadata.writing.audit.verdict).toBe(short.metadata.writing.audit.verdict);
+    const facts = await factsOf(id, await save(recap)) as { needed: Entry[]; alsoUsed: Entry[]; sellerProof: Entry[] };
+    expect(facts.needed.map((fact) => fact.claimId)).toEqual(["clm_hiring01"]);
+    expect(facts.alsoUsed.map((fact) => fact.claimId)).toEqual(["clm_funding1", "clm_investor", "clm_customer", "clm_platform", "clm_proof001"]);
+    expect(facts.sellerProof).toEqual([{ claimId: "clm_proof001", text: PROOF }]);
+  });
+
+  it("takes a plain question that needs no fact on every surface that needs no composed run", async () => {
+    const id = await launch({ core: "How do you get new engineers set up?", supporting: [], proofClaimIds: [] });
+    const surfaces = (Object.keys(WRITING_SURFACE_CAPABILITIES) as SurfaceId[]).filter((surface) => WRITING_SURFACE_CAPABILITIES[surface].draft === "supported" && WRITING_SURFACE_CAPABILITIES[surface].mandate !== "assist_only");
+    expect(surfaces).toEqual(["x/post", "x/thread", "linkedin/post", "facebook/post"]);
+    for (const surface of surfaces) {
+      const texts = surface === "x/thread" ? ["How do you get new engineers set up?", "And who helps them?"] : [`How do you get new engineers set up? ${surface}`];
+      const question = draft(id, texts, [], surface, `${surface}/plain-question@1`);
+      expect({ surface, ...helper.precheck(question, storedSpine(id)) }).toEqual({ surface, ok: true, problems: [] });
+      expect(question.metadata.writing.audit).toMatchObject({ verdict: "pass", claims: { missing: [] } });
+      expect(await factsOf(id, await save(question))).toEqual({ needed: [], alsoUsed: [], sellerProof: [] });
+    }
+  });
+
+  it("keeps the approval when the spine is sent back as it was read, and ends it with another reason", async () => {
+    const id = await launch(NEEDED);
+    const variantId = await save(draft(id, [SHORT], ["clm_hiring01"]));
+    await approve(variantId);
+    const { spine } = (await read(id)).launch.writing;
+    await sendSpine(id, spine);
+    expect(storedSpine(id).hash).toBe(spine.hash);
+    expect(approvalOf(variantId)).toBe("approved");
+    await sendSpine(id, { ...spine, message: { ...spine.message, selection: [{ claimId: "clm_hiring01", reason: "Better words." }] } });
+    expect(storedSpine(id).hash).not.toBe(spine.hash);
+    expect(approvalOf(variantId)).toBe("revoked");
+    expect(await factsOf(id, variantId)).toBeNull();
+  });
+
+  it("hides the reason for a hidden claim, and keeps it when the view is sent back", async () => {
+    const reason = "They said it in SECRETWORD.";
+    const sources = [...SOURCES, HIDDEN];
+    const claims = [...CLAIMS, claim("clm_hidden01", "Hidden text", "src_hidden1", { sensitivity: "private", includeInOutput: false })];
+    const selection = [...NEEDED.selection, { claimId: "clm_hidden01", reason }, { sourceId: "src_hidden1", reason }];
+    const id = await launch({ ...NEEDED, proofClaimIds: ["clm_hiring01", "clm_hidden01"], selection }, sources, claims);
+    const variantId = await save(draft(id, [SHORT], ["clm_hiring01"]));
+    const context = await read(id);
+    expect(JSON.stringify(context)).not.toContain("SECRETWORD");
+    expect(context.variants[0].facts).toMatchObject({ needed: [{ use: "used" }, { claimId: "clm_hidden01", text: null, reason: null, use: "not_approved" }] });
+
+    const { spine } = context.launch.writing;
+    expect(spine.message.selection.slice(1)).toEqual([{ claimId: "clm_hidden01", redacted: true }, { sourceId: "src_hidden1", redacted: true }]);
+    await sendSpine(id, spine);
+    expect(storedSpine(id).message.selection).toEqual(selection);
+    expect(storedSpine(id).hash).toBe(spine.hash);
+    expect(await factsOf(id, variantId)).not.toBeNull();
+
+    // A caller that omits the selection leaves it as it is.
+    const { selection: _selection, ...message } = spine.message;
+    await sendSpine(id, { ...spine, message });
+    expect(storedSpine(id).message.selection).toEqual(selection);
+  });
+
+  it("does not open a hidden reason by making its source public", async () => {
+    const sources = [...SOURCES, HIDDEN];
+    const id = await launch({ ...NEEDED, selection: [...NEEDED.selection, { sourceId: "src_hidden1", reason: "SECRETWORD" }] }, sources);
+    const { spine } = (await read(id)).launch.writing;
+    const opened = spine.sources.map((entry) => entry.id === "src_hidden1" ? { ...HIDDEN, excerpt: "Replaced", sensitivity: PUBLIC } : entry);
+    await sendSpine(id, { ...spine, sources: opened }).catch(() => undefined);
+    expect(JSON.stringify(await read(id))).not.toContain("SECRETWORD");
+  });
+
+  it("precheck reports a claim block that doesn't fit the claim map", async () => {
+    const id = await launch(NEEDED);
+    const missing = draft(id, ["How do you get set up?"], []);
+    expect(missing.metadata.writing.audit).toMatchObject({ claims: { missing: ["clm_hiring01"] } });
+    (missing.metadata.writing.audit.claims as Entry).missing = [];
+    expect(helper.precheck(missing, storedSpine(id)).problems.map((problem) => problem.reason)).toContain("audit_claims_mismatch");
+  });
+});

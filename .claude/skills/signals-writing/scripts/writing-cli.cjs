@@ -106,6 +106,44 @@ function deriveVerdict(audit, spine) {
     : "pass";
 }
 
+// The audit's claim block from the spine and the claim map. Only two parts are a judgement: which
+// used claims were altered, and which spans were invented. A claim outside proofClaimIds is never
+// missing, and neither is a private one that nobody approved for output.
+function deriveClaims(spine, claimMap, judged) {
+  const altered = Array.isArray(judged?.altered) ? judged.altered : [];
+  const invented = Array.isArray(judged?.invented) ? judged.invented : [];
+  const claims = spine?.claims ?? [];
+  const byId = new Map(claims.map((claim) => [claim.id, claim]));
+  const entries = Array.isArray(claimMap) ? claimMap : [];
+  const present = new Set(
+    entries.filter((entry) => entry.present && byId.has(entry.claimId)).map((entry) => entry.claimId),
+  );
+  const changed = new Set(altered.filter((id) => present.has(id)));
+  for (const entry of entries) {
+    if (present.has(entry.claimId) && entry.present && entry.verbatim === false &&
+        byId.get(entry.claimId).verbatimRequired) changed.add(entry.claimId);
+  }
+  const isUsable = (claim) => claim.sensitivity !== "private" || claim.includeInOutput === true;
+  return {
+    total: claims.length,
+    preserved: present.size - changed.size,
+    altered: [...changed],
+    missing: [...new Set(spine?.message?.proofClaimIds ?? [])].filter(
+      (id) => byId.has(id) && !present.has(id) && isUsable(byId.get(id)),
+    ),
+    invented,
+    privateIncluded: [...present].filter((id) => byId.get(id).sensitivity === "private"),
+  };
+}
+
+function sameClaims(left, right) {
+  const ids = (value) => JSON.stringify([...(value ?? [])].sort());
+  return left?.total === right.total && left?.preserved === right.preserved &&
+    ["altered", "missing", "privateIncluded"].every((key) => ids(left?.[key]) === ids(right[key]));
+}
+
+function readSpine(payload) { return payload?.spine ?? payload?.metadata?.writing?.spine ?? payload; }
+
 function sameHard(left, right) {
   return ["units", "limit", "hashtags", "links", "mediaCount"].every(
     (key) => left?.[key] === right?.[key],
@@ -170,7 +208,7 @@ function precheck(payload, spinePayload, launchPayload) {
   const input = payload?.input ?? payload;
   const writing = input?.metadata?.writing;
   const generation = input?.generationMetadata;
-  const spine = spinePayload?.spine ?? spinePayload?.metadata?.writing?.spine ?? spinePayload;
+  const spine = readSpine(spinePayload);
   const launch = launchPayload?.input?.metadata?.writing
     ?? launchPayload?.metadata?.writing
     ?? launchPayload?.launch?.writing
@@ -255,6 +293,12 @@ function precheck(payload, spinePayload, launchPayload) {
         problem("audit_voice_skip_class", ["metadata", "writing", "audit", "findings", index]);
       }
     }
+    // Stricter than the server, which takes the block as it is sent. A connection request without a
+    // note states nothing, so it is audited without claims.
+    const hasNoNote = isEmptyConnectionNote(writing.surface, writing.intent?.goal?.id, writing.units?.texts ?? []);
+    if (!sameClaims(audit.claims, deriveClaims(hasNoNote ? null : spine, writing.claimMap, audit.claims))) {
+      problem("audit_claims_mismatch", ["metadata", "writing", "audit", "claims"]);
+    }
     if (audit.verdict !== deriveVerdict(audit, spine)) {
       problem("audit_verdict_mismatch", ["metadata", "writing", "audit", "verdict"]);
     }
@@ -287,6 +331,7 @@ function usage() {
   return [
     "writing-cli.cjs id <spn|clm|src|vs|vp>",
     "writing-cli.cjs measure --surface <surface> [--relationship-goal <goal>] (--units <file> | --text <text> [...])",
+    "writing-cli.cjs claims --spine <file> --claim-map <file> [--altered <claim id> ...]",
     "writing-cli.cjs verdict --audit <file> --spine <file>",
     "writing-cli.cjs precheck --variant <file> --spine <file> [--launch <file>]",
   ].join("\n");
@@ -310,6 +355,19 @@ function main(argv) {
     const relationshipGoal = option(args, "--relationship-goal");
     if (relationshipGoal) source.relationshipGoal = relationshipGoal;
     process.stdout.write(`${JSON.stringify(measure(surface, source))}\n`);
+    return 0;
+  }
+  if (command === "claims") {
+    const spineFile = option(args, "--spine");
+    const claimMapFile = option(args, "--claim-map");
+    if (!spineFile || !claimMapFile) throw new Error("--spine and --claim-map are required");
+    const claimMap = readJson(claimMapFile);
+    if (!Array.isArray(claimMap)) throw new Error("--claim-map must hold the claimMap array");
+    const altered = options(args, "--altered");
+    const claims = deriveClaims(readSpine(readJson(spineFile)), claimMap, { altered });
+    const unused = altered.filter((id) => !claims.altered.includes(id));
+    if (unused.length) throw new Error(`--altered names a claim that the draft doesn't use: ${unused.join(", ")}`);
+    process.stdout.write(`${JSON.stringify(claims)}\n`);
     return 0;
   }
   if (command === "verdict") {
@@ -346,4 +404,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { newId, hardLimit, measure, deriveVerdict, precheck };
+module.exports = { newId, hardLimit, measure, deriveClaims, deriveVerdict, precheck };

@@ -59,6 +59,7 @@ import { extractTaggedBlocks, FORMULA_ID_RE, parseFrontmatter, RULE_ID_RE } from
 type Helper = {
   hardLimit(surface: string): number;
   measure(surface: string, input: { texts: string[]; media?: { assetIds: string[] }; relationshipGoal?: string }):{ units: { texts: string[]; count: number; chars: number[] }; hard: ReturnType<typeof deriveHard>; violations: { reason: string }[] };
+  deriveClaims(spine: Record<string, unknown>, claimMap: Record<string, unknown>[], judged?: Record<string, unknown>): Record<string, unknown>;
   deriveVerdict(audit: Record<string, unknown>, spine: Record<string, unknown>): string;
   precheck(variant: Record<string, unknown>, spine: Record<string, unknown>, launch?: Record<string, unknown>): { ok: boolean; problems: { reason: string }[] };
 };
@@ -82,6 +83,15 @@ type VariantCardReadModelFields = {
   "variants[].personality.identity.selfContactId": VariantPersonality["identity"]["selfContactId"];
   "variants[].personality.identity.representedOrgId": VariantPersonality["identity"]["representedOrgId"];
   "variants[].personality.target.represents.kind": NonNullable<VariantPersonality["target"]>["represents"]["kind"];
+};
+type VariantFacts = NonNullable<WritingContextVariant["facts"]>;
+/** Facts card line (#551). `F` abbreviates `variants[].facts`. */
+type FactsCardReadModelFields = {
+  "F.needed[].text": VariantFacts["needed"][number]["text"];
+  "F.needed[].reason": VariantFacts["needed"][number]["reason"];
+  "F.needed[].use": VariantFacts["needed"][number]["use"];
+  "F.alsoUsed[].text": VariantFacts["alsoUsed"][number]["text"];
+  "F.sellerProof[].text": VariantFacts["sellerProof"][number]["text"];
 };
 type BindingStatus = PersonalityBindingView["status"];
 type Binding = NonNullable<BindingStatus["binding"]>;
@@ -229,7 +239,7 @@ describe("signals-writing skill package", () => {
   });
 
   it("parses namespaced overlay records and the complete formula catalog", () => {
-    const expected = { x: 14, linkedin: 23, facebook: 13 };
+    const expected = { x: 16, linkedin: 25, facebook: 15 };
     const overlaySurfaces = new Set<string>();
     for (const [platform, formulaCount] of Object.entries(expected)) {
       const text = fs.readFileSync(path.join(skillDir, `overlays/${platform}.md`), "utf8");
@@ -344,6 +354,20 @@ describe("signals-writing skill package", () => {
     }
     expect(personality).not.toContain("record.actions.approvalBlockers");
 
+    // #551: the card shows the needed facts and no count that grows with every fact used.
+    expect(approvalCard(skill)).toContain('\nFacts    needed: "<text>" — <reason>[; …]|none, this message needs no fact');
+    expect(approvalCard(skill)).toContain("missing: <ids or none>  ·  invented: <spans or none>");
+    expect(approvalCard(skill)).not.toMatch(/preserved>|<total>/);
+    const specCard = fs.readFileSync(path.join(root, "specs/signals-writing-system.md"), "utf8");
+    for (const line of approvalCard(skill)!.split("\n").filter((text) => /^(Facts|Claims) /.test(text))) {
+      expect(specCard).toContain(line);
+    }
+    expect(approval).toContain("`F` is the selected variant's `variants[].facts`");
+    const factPaths = [
+      "F.needed[].text", "F.needed[].reason", "F.needed[].use", "F.alsoUsed[].text", "F.sellerProof[].text",
+    ] as const satisfies readonly (keyof FactsCardReadModelFields)[];
+    for (const persistedPath of factPaths) expect(approval).toContain(`\`${persistedPath}\``);
+
     // #549: the objective lines sit between Personality and Audit, and every value maps to a
     // persisted read-model field in approval.md's table.
     const card = approvalCard(skill)!;
@@ -407,7 +431,7 @@ describe("signals-writing skill package", () => {
       "personality_source_stale", "target_identity_mismatch", "workspace_mismatch",
       "personality_workspace_unavailable", "unclaimed_only",
       "relationship_only", "run_config", "template_config", "objective_source_stale", "none_assumed",
-      "unit_blank",
+      "unit_blank", "left_out", "not_approved",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];
@@ -460,6 +484,42 @@ describe("signals-writing skill package", () => {
       expect(helper.deriveVerdict(audit, currentSpine)).toBe(verdict);
       expect(deriveAuditVerdict(audit as never, currentSpine as never)).toBe(verdict);
       expect(validateAuditFindingSemantics(audit as never)).toBeNull();
+    }
+  });
+
+  it("offers a question that needs no fact on every message, reply and comment surface (#551)", () => {
+    for (const surface of ["x/reply", "x/direct_message", "linkedin/comment", "linkedin/direct_message", "facebook/comment", "facebook/direct_message"]) {
+      const text = fs.readFileSync(path.join(skillDir, `overlays/${surface.split("/")[0]}.md`), "utf8");
+      const formulas = extractTaggedBlocks(text, "signals-writing:formulas", surface).flat() as { id: string; surfaces: string[]; slots: { from: string }[] }[];
+      const question = formulas.find((formula) => formula.id === `${surface}/plain-question@1`);
+      expect(question).toMatchObject({ surfaces: [surface] });
+      expect(question!.slots.map((slot) => slot.from)).toEqual(["message.core"]);
+    }
+  });
+
+  it("computes the claim block, without a word on optional facts (#551)", () => {
+    const claim = (id: string, over: Record<string, unknown> = {}) => ({ id, text: id, sensitivity: "public", includeInOutput: true, verbatimRequired: false, ...over });
+    const spine = {
+      claims: [claim("clm_need0001"), claim("clm_option01"), claim("clm_private1", { sensitivity: "private", includeInOutput: false }), claim("clm_exact001", { verbatimRequired: true })],
+      message: { proofClaimIds: ["clm_need0001", "clm_private1"] },
+    };
+    const inDraft = (claimId: string, over: Record<string, unknown> = {}) => ({ claimId, present: true, unit: 0, ...over });
+    expect(helper.deriveClaims(spine, [inDraft("clm_need0001")])).toEqual({ total: 4, preserved: 1, altered: [], missing: [], invented: [], privateIncluded: [] });
+    expect(helper.deriveClaims(spine, [])).toMatchObject({ preserved: 0, missing: ["clm_need0001"] });
+    // Other wording of a claim is fine unless the claim must stay verbatim.
+    expect(helper.deriveClaims(spine, [inDraft("clm_need0001", { verbatim: false }), inDraft("clm_exact001", { verbatim: false })])).toMatchObject({ preserved: 1, altered: ["clm_exact001"] });
+    expect(helper.deriveClaims(spine, [inDraft("clm_need0001"), inDraft("clm_private1")], { altered: ["clm_need0001"] })).toMatchObject({ preserved: 1, altered: ["clm_need0001"], privateIncluded: ["clm_private1"] });
+    expect(helper.deriveClaims({ claims: spine.claims, message: { proofClaimIds: [] } }, [])).toMatchObject({ missing: [] });
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "signals-551-claims-"));
+    try {
+      fs.writeFileSync(path.join(dir, "spine.json"), JSON.stringify({ spine }));
+      fs.writeFileSync(path.join(dir, "map.json"), JSON.stringify([inDraft("clm_need0001")]));
+      const run = (...args: string[]) => execFileSync(process.execPath, [path.join(skillDir, "scripts/writing-cli.cjs"), "claims", "--spine", path.join(dir, "spine.json"), "--claim-map", path.join(dir, "map.json"), ...args], { encoding: "utf8", stdio: "pipe" });
+      expect(JSON.parse(run("--altered", "clm_need0001"))).toMatchObject({ total: 4, preserved: 0, altered: ["clm_need0001"] });
+      expect(() => run("--altered", "clm_option01")).toThrow(/doesn't use: clm_option01/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
