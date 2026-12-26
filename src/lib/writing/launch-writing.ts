@@ -16,6 +16,7 @@ import {
   isBoundApproval,
   outputApprovalHolds,
 } from "@/lib/writing/evidence-approval";
+import { settleMessage } from "@/lib/writing/fact-use";
 import { canonicalJson, computeSpineHash, sha256 } from "@/lib/writing/hash";
 import { baseSensitivity, hiddenSourceIds, isHiddenSource, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
 import { db } from "@/lib/db/client";
@@ -320,7 +321,7 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
   const copies = entriesById(stored.sources);
   const claims = entriesById(storedSpine.claims);
   const hidden = hiddenSourceIds(storedSpine.sources, scopes.stored);
-  return {
+  const settled: Record<string, unknown> = {
     ...spine,
     ...(Array.isArray(spine.sources) ? {
       sources: spine.sources.map((value) => {
@@ -344,11 +345,20 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
         const claim = parseObject(value);
         const prior = claims.get(claim.id);
         if (!claimsApprovalById(claim.outputApproval) && !isBoundApproval(prior?.outputApproval)) return value;
-        const settled = normalizeApproval(claim, prior, "outputApproval");
-        if (hidden.has(prior?.sourceId) && typeof claim.text === "string" && isBoundApproval(settled.outputApproval)) delete settled.outputApproval;
-        return dropFallenOutputApproval(settled);
+        const approved = normalizeApproval(claim, prior, "outputApproval");
+        if (hidden.has(prior?.sourceId) && typeof claim.text === "string" && isBoundApproval(approved.outputApproval)) delete approved.outputApproval;
+        return dropFallenOutputApproval(approved);
       }),
     } : {}),
+  };
+  if (spine.message === undefined) return settled;
+  return {
+    ...settled,
+    message: settleMessage(
+      { spine: settled, hiddenSources: hiddenSourceIds(settled.sources, scopes.next) },
+      { spine: storedSpine, hiddenSources: hidden },
+      true,
+    ),
   };
 }
 
@@ -543,6 +553,11 @@ export function mergeLaunchMetadata(input: {
         ? parseObject(claimValue)
         : readSentClaim(claimValue, storedClaims.get(parseObject(claimValue).id), hiddenBefore, hiddenAfter)));
     const candidate: Record<string, unknown> = { ...incomingSpine, sources, claims };
+    candidate.message = settleMessage(
+      { spine: candidate, hiddenSources: hiddenAfter },
+      { spine: storedSpine, hiddenSources: hiddenBefore },
+      parseObject(patch.data.spine.message).selection !== undefined,
+    );
     candidate.hash = computeSpineHash(candidate);
     merged.spine = candidate;
   } else if (stored.spine) {

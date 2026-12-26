@@ -1143,8 +1143,26 @@ the run dialog's preview use `GET /api/objectives`, `GET|PUT /api/objectives/[na
 `POST /api/objectives/preview` and `GET /api/objectives/mentions`; they are REST routes, not agent
 tools. Contract: `docs/composable-writing-intent.md`.
 
-The packaged `signals-writing` skill declares version 1.2.0 (account objective and ask, #549);
-1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
+**Needed facts and their reasons (#551).** `spine.message.proofClaimIds` names the few claims that the
+message needs, and may be empty. The optional `spine.message.selection` says why:
+`[{ "claimId": "clm_…", "reason": "…" }, { "sourceId": "src_…", "reason": "…" }]`. Signals stores it as
+part of the spine, so any change to it changes `spineHash` and puts approved variants that are not
+queued yet back to draft. It refuses no form of it; an entry it can't read counts as no reason.
+`get_writing_context` leaves out the reason for a hidden source or claim and marks the entry
+`redacted: true`. Send such an entry back as you read it and the stored reason stays. If the same call
+makes the source readable, the reason that was hidden is dropped, not shown.
+Each `variants[]` entry has `facts`, computed on read, or `null` when the variant was drafted from
+another version of the spine:
+
+- `needed`: `claimId`, `text`, `reason` and `use` (`used`, `left_out`, or `not_approved` for a private
+  claim without output approval).
+- `alsoUsed`: claims the draft uses although the message doesn't need them.
+- `sellerProof`: used claims from the run's offering, by their `offering:<slug>#proof[i]` locator.
+
+`text` and `reason` are `null` where the spine in the same answer hides them.
+
+The packaged `signals-writing` skill declares version 1.3.0 (needed facts, #551); 1.2.0 added the
+account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,
 source, workspace, represented-identity, and target snapshot. Caller-supplied hashes, workspace

@@ -14,6 +14,7 @@ import {
   effectiveSourceSensitivity,
   type Sensitivity,
 } from "@/lib/writing/source-sensitivity";
+import { describeFactUse, messageView } from "@/lib/writing/fact-use";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
 import { readWritingIntentRecord } from "@/lib/writing/writing-intent";
 import { PRIVATE_LAUNCH_ITEM, privateFlag } from "@/lib/agent-tools/private-data";
@@ -661,7 +662,7 @@ function projectSpine(
     audience: spine.audience,
     ...(includeSources ? { sources: sourceViews } : {}),
     claims,
-    message: spine.message,
+    message: messageView(spine, redacted),
     extractedBy: spine.extractedBy,
     hash: spine.hash,
   };
@@ -772,6 +773,7 @@ export async function handleGetWritingContext(
   const capabilities = Object.fromEntries(
     surfaces.map((surface) => [surface, getSurfaceCapabilities(surface)]),
   );
+  const spineView = projectSpine(writing?.spine, true, launch.scope, input.includeLocalOnly ?? false);
   const variants = listVariantsByLaunchId(launch.id).map((variant) => {
     const projection = readVariantWritingProjection(variant);
     const variantPersonality = projection?.personality;
@@ -823,6 +825,10 @@ export async function handleGetWritingContext(
       contentItemStatus: variant.contentItemId ? getContentItem(variant.contentItemId)?.status ?? null : null,
       lineage: projection?.lineage ?? null,
       intent: isHidden ? null : projectVariantIntent(variant),
+      // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none.
+      facts: !isHidden && spineView && projection?.spine?.hash === spineView.hash
+        ? describeFactUse(spineView, projection.claimMap)
+        : null,
       personality: variantPersonality ?? null,
       personalityState: !variantPersonality
         ? "legacy_unbound"
