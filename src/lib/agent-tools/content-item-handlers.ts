@@ -15,6 +15,13 @@ import {
   type Sensitivity,
 } from "@/lib/writing/source-sensitivity";
 import { describeFactUse, messageView, type FactUse } from "@/lib/writing/fact-use";
+import { describeTextJudgement, hidesText, withoutReasons } from "@/lib/writing/text-judgement";
+import {
+  briefSensitivity,
+  launchNicheIds,
+  readPrivateEntriesCheck,
+  withoutTextJudgement,
+} from "@/lib/writing/text-judgement-record";
 import type { AccountObjective } from "@/lib/writing/account-objective";
 import { isConnectionNote } from "@/lib/writing/connection-note";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
@@ -264,7 +271,11 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
 }
 
 function readGtmContext(contentItemId: string, includeLocalOnly: boolean) {
-  const gtm = getContentGtmContext(contentItemId);
+  const stored = getContentGtmContext(contentItemId);
+  // The judgement of the text has one way to an agent, get_writing_context, which decides about its reasons.
+  const gtm = stored?.variant
+    ? { ...stored, variant: { ...stored.variant, metadata: withoutTextJudgement(stored.variant.metadata) } }
+    : stored;
   if (!gtm?.launch || includeLocalOnly || gtm.launch.scope !== "local_only") return gtm;
   const { variant, launch } = gtm;
   return {
@@ -576,6 +587,7 @@ function projectLaunchWriting(
   includeSources: boolean,
   launchScope: string,
   includeLocalOnly: boolean,
+  isNicheHidden: boolean,
 ): Record<string, unknown> | null {
   if (!writing) return null;
   const surfaces = parseArray(writing.surfaces).flatMap((entry) => {
@@ -617,8 +629,8 @@ function projectLaunchWriting(
       : {}),
     runs,
     ...(includeSources ? { sources: sourceViews } : {}),
-    ...(projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly)
-      ? { spine: projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly) }
+    ...(projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly, isNicheHidden)
+      ? { spine: projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly, isNicheHidden) }
       : {}),
   };
 }
@@ -637,6 +649,7 @@ function projectSpine(
   includeSources: boolean,
   launchScope: string,
   includeLocalOnly: boolean,
+  isNicheHidden: boolean,
 ) {
   const spine = parseObject(value);
   if (!spine.id || !spine.hash) return null;
@@ -670,7 +683,8 @@ function projectSpine(
     ...(includeSources ? { sources: sourceViews } : {}),
     claims,
     message: messageView(spine, redacted, {
-      isLaunchPrivate: launchScope === "local_only" && !includeLocalOnly,
+      // Any reason can name the audience, so a niche that this answer hides hides them all.
+      all: (launchScope === "local_only" && !includeLocalOnly) || isNicheHidden,
       items: privateItems,
     }),
     extractedBy: spine.extractedBy,
@@ -768,6 +782,11 @@ export async function handleGetWritingContext(
       ...(redacted ? { redacted: true } : {}),
     }];
   });
+  // The spine can name a niche that isn't in `niches`, so it has no mark there. An unknown one could be anything.
+  const isNicheHidden = launchNicheIds(launch).some((id) => {
+    const niche = getNicheById(id);
+    return !niche || (niche.scope === "local_only" && !input.includeLocalOnly);
+  });
   const platforms = new Set(surfaces.map((surface) => surface.split("/")[0]));
   const personality = await getPersonalityBindingView();
   const compatibleTargetIds = new Set(personality.status.compatibleTargets);
@@ -795,11 +814,13 @@ export async function handleGetWritingContext(
   const capabilities = Object.fromEntries(
     surfaces.map((surface) => [surface, getSurfaceCapabilities(surface)]),
   );
-  const spineView = projectSpine(writing?.spine, true, launch.scope, input.includeLocalOnly ?? false);
+  const spineView = projectSpine(writing?.spine, true, launch.scope, input.includeLocalOnly ?? false, isNicheHidden);
   const composition = launchCompositionSchema.safeParse(writing?.composition);
   const objective = composition.success ? composition.data.objective : null;
+  const arePrivateEntriesThere = readPrivateEntriesCheck(launch);
   const variants = listVariantsByLaunchId(launch.id).map((variant) => {
     const projection = readVariantWritingProjection(variant);
+    const textJudgement = !isHidden && projection ? describeTextJudgement(projection, spineView) : null;
     const variantPersonality = projection?.personality;
     const currentPersonality = Boolean(
       variantPersonality
@@ -854,6 +875,10 @@ export async function handleGetWritingContext(
       facts: !isHidden && spineView && projection?.spine?.hash === spineView.hash
         ? describeVariantFacts(spineView, projection, objective)
         : null,
+      // The agent's own view of the text (#552). Nothing that decides about approval or sending reads it.
+      textJudgement: textJudgement && !arePrivateEntriesThere(projection?.textJudgement)
+        ? withoutReasons(textJudgement)
+        : textJudgement,
       personality: variantPersonality ?? null,
       personalityState: !variantPersonality
         ? "legacy_unbound"
@@ -865,19 +890,11 @@ export async function handleGetWritingContext(
     };
   });
 
-  const briefRef = sources.find(
-    (source) => source.kind === "brief" && source.launchId === launch.id,
-  );
-  const briefSensitivity: Sensitivity = briefRef
-    ? effectiveSourceSensitivity({ stored: briefRef, launchScope: launch.scope })
-    : launch.scope === "local_only"
-      ? ({ level: "private", reason: "launch_local_only" } as const)
-      : ({ level: "public", reason: "public_default" } as const);
-  const briefApproved = briefSensitivity.contextApproval === true;
-  const briefRedacted = briefSensitivity.level === "private" && !briefApproved;
+  const { level: briefLevel, contextApproval: isBriefApproved } = briefSensitivity(launch);
+  const briefRedacted = briefLevel === "private" && isBriefApproved !== true;
   const includeLocalOnly = input.includeLocalOnly ?? false;
   const sourceViews = sources.map((source) => sourceView(source, launch.scope, includeLocalOnly));
-  const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope, includeLocalOnly);
+  const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope, includeLocalOnly, isNicheHidden);
   if (writingView && writing && evidenceKey) {
     // approve_launch_evidence asks for it, so that what was read is what gets approved (#562).
     writingView.evidenceRevision = evidenceRevision(launch.id, writing, evidenceKey);
@@ -898,7 +915,7 @@ export async function handleGetWritingContext(
   }
   const voice = resolveContextVoice(writing);
 
-  return {
+  const answer = {
     launch: {
       id: launch.id,
       name: isHidden ? null : launch.name,
@@ -909,7 +926,7 @@ export async function handleGetWritingContext(
       ...(isHidden
         ? {
             redacted: true as const,
-            message: "This launch is private: its name, audience, variant labels, intents, facts, revision requests and reasons for sources and claims are left out. includeLocalOnly: true returns them, for work on this launch.",
+            message: "This launch is private: its name, audience, variant labels, intents, facts, text judgements, revision requests and reasons for sources and claims are left out. includeLocalOnly: true returns them, for work on this launch.",
           }
         : {}),
       brief: briefRedacted ? null : launch.brief,
@@ -933,5 +950,17 @@ export async function handleGetWritingContext(
     },
     personality: personality.status,
     approvalPolicy: typeof writing?.approvalPolicy === "string" ? writing.approvalPolicy : getWritingApprovalPolicy(),
+  };
+  // Decided from the finished answer. The two source lists are looked at also when the caller left them out.
+  // `briefRedacted` is set for a private launch without a brief, too, and then it hides nothing.
+  const { briefRedacted: _briefRedacted, ...launchView } = answer.launch;
+  const isBriefHidden = briefRedacted && Boolean(launch.brief?.trim());
+  if (!isBriefHidden && !isNicheHidden && !hidesText([{ ...answer, launch: launchView }, sourceViews, spineView])) return answer;
+  return {
+    ...answer,
+    variants: variants.map((variant) => ({
+      ...variant,
+      textJudgement: variant.textJudgement && withoutReasons(variant.textJudgement),
+    })),
   };
 }

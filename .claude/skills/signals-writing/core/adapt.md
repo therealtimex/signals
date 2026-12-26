@@ -43,6 +43,7 @@ or the original is locked by the publish lane.
 - A derived variant uses mode `revise`, `humanize`, or `adapt` and a request hash of
   `wr1:<runId>:<surface>:<mode>:<n>` where `n` advances only for new alternatives.
 - A derived create omits the top-level variant `id`; only in-place revision sends the stored ID.
+- Revisions never reuse an old text judgement; judge the new text (`core/judgement.md`).
 - Revisions never reuse an old audit ID/input hash. Those fields remain server-owned.
 - `body` stays equal to ordered unit 0; thread continuations remain explicit units.
 - The needed claims stay the same, and `missing` still means a needed claim that the draft leaves out.

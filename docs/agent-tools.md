@@ -1212,9 +1212,40 @@ another version of the spine:
 `text` and `reason` are `null` where the spine in the same answer hides them. In a private launch,
 `facts` is `null` and every entry of the selection `redacted` until you pass `includeLocalOnly: true`; a
 private source still needs its approval. In a shared launch the same goes for the reason for a source
-with `itemRedacted: true`.
+with `itemRedacted: true`, and for every reason of the selection while one of its `niches` is `redacted`,
+while only the spine names a private niche, or while the launch or the spine names a niche that doesn't exist.
 
-The packaged `signals-writing` skill declares version 1.3.0 (needed facts, #551); 1.2.0 added the
+**Judgement of the text (#552).** The audit checks facts against the sources, private facts, platform
+limits and writing rules. It doesn't say whether the text is worth sending. For that, an agent may store
+`metadata.writing.textJudgement` next to `audit` with `upsert_variant`; the skill's helper builds it. It
+is the agent's own view, no permission to send and no promise of an answer: it changes no verdict, risk
+or approval, and a new one leaves the audit ID and an approval as they are. Signals refuses no form of
+it. Like the rest of `metadata.writing`, it is replaced with each call, so a call without it removes it.
+`get_content` leaves it out of `gtm.variant.metadata`; `get_writing_context` is where agents read it.
+Each `variants[]` entry there has `textJudgement`, computed on read, or `null` in a private launch without
+`includeLocalOnly: true` and for a variant whose writing metadata can't be read:
+
+- `status`: `judged`, `not_judged`, `other_version` (the judgement was made for another version of this
+  draft, so the points are left out), `unreadable`, or `no_text` (a connection request without a note).
+- `purpose`: what the agent takes the text for: `greeting`, `question`, `information`, `proposal` or
+  `other`; `null` unless `judged`.
+- `points`: `point` (`reader`, `aim`, `facts`, `tone`, `length`, `repetition`, `ask`, `voice`), `mark`
+  (`good`, `could_be_better`, `not_sure`, `not_judged`) and `reason`. There is no score.
+- `voiceFile`: `read` (the mark is for `VOICE.md` as it was when the text was judged; after a change of the
+  file the agent has to judge again), or `none` when the agent had no `VOICE.md` with text in it; the point `voice` is
+  `not_judged` then. `audit.voice.status` is about an approved voice profile and says nothing about this.
+- `reasonsHidden: true`: all reasons are left out, and the marks stay, because the answer leaves out
+  something that a reason could repeat: a source, a niche, or anything else with a mark such as `redacted`
+  or `itemRedacted`. A source counts also with `includeSources: false`. A niche that only the spine
+  names counts, too, when it is private or unknown. `briefRedacted` counts when the
+  launch has a brief; for a private launch it is also `true` without one.
+  The reasons also stay out when something of the launch that was private when the text was judged has
+  gone or changed since. A new judgement brings them back, or an unchanged source that the user approves.
+- `counted`: `characters`; `lengthGuide`, about how many characters serve the purpose (a guide that
+  nobody has measured, not a limit; `null` where there is none); and `repeated`, facts whose exact words
+  stand in the text more than once (`null` when the draft was written from another version of the spine).
+
+The packaged `signals-writing` skill declares version 1.4.0 (judgement of the text, #552); 1.3.0 added the needed facts (#551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,

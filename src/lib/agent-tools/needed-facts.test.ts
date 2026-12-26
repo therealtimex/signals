@@ -184,6 +184,21 @@ describe("needed facts and their reasons (#551)", () => {
     expect(storedSpine(id).message.selection).toEqual(selection);
   });
 
+  it("leaves out every reason while a niche of the launch is hidden, and keeps them when the view is sent back", async () => {
+    const niche = await invokeAgentTool("upsert_niche", { name: "Private niche", scope: "local_only" }) as { id: string };
+    const id = await launch({ ...NEEDED, selection: [...NEEDED.selection, { sourceId: "src_news01", reason: "SECRETWORD" }] });
+    const variantId = await save(draft(id, [SHORT], ["clm_hiring01"]));
+    expect(JSON.stringify(await read(id))).toContain("SECRETWORD");
+    await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", audienceSpec: { nicheIds: [niche.id] } });
+    const before = storedSpine(id);
+    const context = await read(id);
+    expect(context.launch.writing.spine.message.selection).toEqual([{ claimId: "clm_hiring01", redacted: true }, { sourceId: "src_news01", redacted: true }]);
+    expect(context.variants.find((variant) => variant.id === variantId)?.facts).toMatchObject({ needed: [{ claimId: "clm_hiring01", text: "hiring its first ten engineers", reason: null }] });
+    await sendSpine(id, context.launch.writing.spine);
+    expect(storedSpine(id)).toEqual(before);
+    expect(JSON.stringify(await invokeAgentTool("get_writing_context", { launchId: id, includeLocalOnly: true }))).toContain("SECRETWORD");
+  });
+
   const secretReason = { ...NEEDED, selection: [...NEEDED.selection, { sourceId: "src_hidden1", reason: "SECRETWORD" }] };
   const openContext = async (id: string, sourceIds: string[]) => invokeAgentTool("approve_launch_evidence", {
     launchId: id, evidenceRevision: ((await read(id)).launch.writing as unknown as { evidenceRevision: string }).evidenceRevision,

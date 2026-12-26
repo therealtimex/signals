@@ -62,7 +62,7 @@ Choose before drafting, from the purpose of the message. On a run with an `ask`,
   matters for this message.
 - The operator reads the reasons on the card. Write them for that reader, and never put text or links
   from a private source, a private claim, a private entry, a private message, a private CRM field, a
-  private runbook or a private persona into them, also not into the reason for a public claim.
+  private runbook, persona, niche or brief, or a private launch's name into them, also not for a public claim.
 - The selection is part of the message: any change, also in the wording of a reason, changes the
   spine hash. Drafts of this launch then need a new audit, and approved ones that aren't queued yet a
   new approval. Don't polish a reason after an approval. To keep the selection when you send the

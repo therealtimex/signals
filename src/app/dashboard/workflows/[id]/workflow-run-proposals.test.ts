@@ -23,6 +23,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     ask: null,
     body: "",
     audit: { verdict: "pass", findings: [] },
+    textJudgement: { status: "not_judged", purpose: null, points: [], voiceFile: null, counted: { characters: 0, lengthGuide: null, repeated: null } },
     approval: { schemaVersion: 1, state: "pending", riskTier: "low", policy: "explicit" },
     capability: { publish: "draft_only" },
     mandate: "assist_only",
@@ -120,5 +121,50 @@ describe("workflow run proposal card: LinkedIn connection request (#644)", () =>
     expect(cards[0]!.textContent).toContain("Approved · saved text is different");
     expect(cards[1]!.textContent).toContain("Revoked · user");
     for (const card of cards) expect(card.textContent).not.toContain("Materialized");
+  });
+
+  it("shows the audit and the agent's view of the text as two statements (#552)", async () => {
+    const judged = (over: Partial<ValidWorkflowRunProposal["textJudgement"]>) => proposal({
+      body: "Congrats!",
+      textJudgement: {
+        status: "judged", purpose: "greeting", voiceFile: "none",
+        points: [
+          { point: "reader", mark: "could_be_better", reason: "It would fit anybody." },
+          { point: "aim", mark: "good", reason: null },
+          { point: "tone", mark: "not_sure", reason: null },
+          { point: "voice", mark: "not_judged", reason: null },
+        ],
+        counted: { characters: 312, lengthGuide: { for: "greeting", characters: 300 }, repeated: [{ claimId: "clm_1", text: "340 customers" }] },
+        ...over,
+      },
+    });
+    const [passed, worst, changed, old, noNote, withVoice] = await render([
+      judged({}),
+      { ...judged({}), variantId: "v2", audit: { verdict: "block", findings: [] } },
+      { ...judged({ status: "other_version", points: [], purpose: null }), variantId: "v3" },
+      proposal({ variantId: "v4", body: "Hi" }),
+      { ...judged({ status: "no_text", points: [] }), variantId: "v5" },
+      { ...judged({ voiceFile: "read", points: [{ point: "voice", mark: "good", reason: "Warm and brief." }] }), variantId: "v6" },
+    ]);
+    const block = (card: Element) => card.querySelector('[data-testid="proposal-text-judgement"]');
+    expect(passed.textContent).toContain("Audit: pass");
+    expect(passed.textContent).toContain("Not checked: whether the text is worth sending.");
+    expect(block(passed)?.textContent).not.toContain("pass");
+    expect(block(passed)?.textContent).toContain("The agent's own view. It is no permission to send and no promise of an answer.");
+    const point = (name: string) => block(passed)?.querySelector(`[data-point="${name}"]`)?.textContent;
+    expect(point("reader")).toBe("Use for the readercould be better — It would fit anybody.");
+    expect(point("aim")).toBe("Fit with the aimgood");
+    expect(point("tone")).toBe("Tonenot sure — no reason recorded");
+    expect(point("voice")).toBe("Sounds like VOICE.mdnot judged, because the agent had no VOICE.md with text in it");
+    expect(block(passed)?.textContent).toContain("312 characters. Guide for a greeting: about 300.");
+    expect(block(passed)?.textContent).toContain("In the text more than once: “340 customers”");
+    // The view of the text is the same whatever the audit says, and the buttons don't depend on it.
+    expect(block(worst)?.textContent).toBe(block(passed)?.textContent);
+    const buttons = (card: Element) => [...card.querySelectorAll("button")].map((button) => [button.textContent, button.disabled]);
+    expect(buttons(old)).toEqual(buttons(passed));
+    expect(block(changed)?.textContent).toContain("The agent's judgement was made for another version of this draft, so its remarks aren't shown.");
+    expect(block(old)?.textContent).toContain("Not judged.");
+    expect(block(noNote)).toBeNull();
+    expect(block(withVoice)?.querySelector('[data-point="voice"]')?.textContent).toBe("Sounds like VOICE.mdgood, compared with the file as it was then — Warm and brief.");
   });
 });

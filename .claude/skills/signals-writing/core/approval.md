@@ -15,7 +15,7 @@ Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connect
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
-Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
+Voice    <profile label v<version>|no voice profile used>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Personality  <variants[].personality.bindingId>  ·  <variants[].personalityState>  ·  self <variants[].personality.identity.selfContactId> (org <variants[].personality.identity.representedOrgId|none>)  ·  target represents <variants[].personality.target.represents.kind|none>
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
 Fit      <fit|not stated>  ·  unknowns: <1. … 2. …|none listed>
@@ -23,7 +23,9 @@ Ask      <relation badge> — <statement>  ·  customer pain: <none assumed|aske
 Next     <next step|not stated>  ·  success: <success|not defined>
 Objective limits  <short limitation labels|none>
 Sources  changed since this run started: <changed paths> — drafts still use the snapshot[ · <n> approval(s) revoked] | couldn't be checked
-Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)
+Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)  ·  checked: facts against the sources, private facts, platform limits and writing rules; not checked: whether the text is worth sending
+Text     The agent's own view. It is no permission to send and no promise of an answer.  ·  <point>: <good|could be better|not sure>[ — <reason>][; …]|not judged|<why the remarks aren't shown>
+Length   <n> characters[  ·  guide for <a greeting|a question|information|a proposal|a connection note>: about <n>][  ·  more than once: "<text>"]
 Risk     <tier>  ·  policy <explicit|auto_low_risk>
 Publish  <direct|beta|draft_only|export_only>  — draft_only: this platform has no publish adapter; export only
 Next     approve <variantId> | revise <instruction> | reject
@@ -34,7 +36,7 @@ Map the Personality line exactly from that entry's `personality.bindingId`, `per
 `personality.identity.selfContactId`, `personality.identity.representedOrgId`, and nullable
 `personality.target.represents.kind`; do not substitute names inferred from workspace files. Map
 target handle/kind from the context `targets[]` entry, hard limits and the Claims line from persisted `audit`, voice
-label/version from the resolved profile, risk/policy from `approval`, and publish text from
+label/version from the resolved profile (`audit.voice.status: none` means only that no profile was used), risk/policy from `approval`, and publish text from
 `capability.publish`.
 
 ### Facts line
@@ -43,7 +45,7 @@ label/version from the resolved profile, risk/policy from `approval`, and publis
 
 | Card value | Field | Rendering |
 |---|---|---|
-| needed | `F.needed[].text`, `F.needed[].reason`, `F.needed[].use` | each fact with its reason, or "no reason recorded"; add "(left out)" for `left_out` and "(private, not approved for output)" for `not_approved` |
+| needed | `F.needed[].text`, `F.needed[].reason`, `F.needed[].use` | each fact with its reason, or "no reason recorded"; "the reason isn't shown here" when the entry for this claim in `launch.writing.spine.message.selection` is `redacted`; add "(left out)" for `left_out` and "(private, not approved for output)" for `not_approved` |
 | also used | `F.alsoUsed[].text` | facts that the draft uses beyond the needed ones; no praise and no warning |
 | seller proof | `F.sellerProof[].text`, `F.sellerProof[].inOffering` | used facts whose locator names the offering; add "(said to be from the offering, not found there)" when `inOffering` is false. That is no error: the excerpt can be cut, or the claim reworded |
 | no note | `F.noNote` | when true, write only `Facts    no note` for the line |
@@ -52,6 +54,25 @@ A `text` of null is "a private fact"; Signals then doesn't compare it with the o
 null or absent, write "not available: the spine changed after this draft, or this Signals version
 doesn't report it"; for a private launch, first read it with `includeLocalOnly: true`. Never show how
 many facts of the spine a draft uses or leaves out.
+
+### Audit, Text and Length lines
+
+The Audit line says what was checked, also when the verdict is `pass`. The Text line is another
+statement and never changes the verdict, the risk or what you ask the operator to approve. `T` is the
+selected variant's `variants[].textJudgement`; `core/judgement.md` explains the points.
+
+| Card value | Field | Rendering |
+|---|---|---|
+| state | `T.status` | `judged` → the sentence of the card and the points; `not_judged` → not judged; `other_version` → the agent's judgement was made for another version of this draft, so its remarks aren't shown; `unreadable` → the judgement can't be read; `no_text` → leave out both lines |
+| points | `T.points[].point`, `T.points[].mark`, `T.points[].reason` | in the order given: use for the reader, fit with the aim, choice of facts, tone, length, repetition, clear ask, sounds like VOICE.md; "no reason recorded" when a point that isn't good has none |
+| voice | `T.voiceFile` | `read` → after the mark: "compared with the file as it was then"; `none` → "sounds like VOICE.md: not judged, because the agent had no VOICE.md with text in it" |
+| hidden reasons | `T.reasonsHidden` | when true, show the marks. If you have made this judgement yourself in this run, take the reasons from the points file that you wrote for it; else write "the reasons aren't shown here" once, never that there are none |
+| length | `T.counted.characters`, `T.counted.lengthGuide` | name the guide as a guide, never as a limit; without one, only the count |
+| more than once | `T.counted.repeated[].text` | facts whose exact words stand in the text more than once |
+
+When `T` is null or absent, write "not available" for the Text line and leave out Length; for a
+private launch, first read it with `includeLocalOnly: true`. Never sum the marks up, never call a draft
+ready because of them, and never say that they make an answer likely.
 
 ### Objective lines (composed runs)
 
@@ -86,7 +107,7 @@ ask for a fresh approval.
 - Always require the user for high risk: blocked audit, private inclusion, named-party quote/name,
   or page/organization target. Medium/high never inherit low-risk policy.
 - Approval of a voice profile does not approve a variant. Approval of one surface does not approve
-  another. Simulation scores never approve anything.
+  another. Simulation scores and text judgements never approve anything.
 
 Thread evidence is:
 

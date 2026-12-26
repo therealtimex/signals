@@ -22,6 +22,7 @@ import {
   sourcesChangedAnnouncement,
 } from "@/app/dashboard/workflows/account-objective-copy";
 import { ProposalAsk, RunObjectiveBlock } from "@/app/dashboard/workflows/[id]/workflow-run-objective";
+import { AUDIT_SCOPE, TextJudgement } from "@/app/dashboard/workflows/[id]/workflow-run-text-judgement";
 
 function surfaceLabel(surface: string): string {
   const [platform, kind] = surface.split("/");
@@ -248,6 +249,7 @@ function ProposalCard({
         <p>
           Audit: <strong>{proposal.audit?.verdict ?? "not run"}</strong>
         </p>
+        {proposal.audit ? <p className="text-muted-foreground">{AUDIT_SCOPE}</p> : null}
         {proposal.audit?.findings.map((finding) => (
           <p key={`${finding.code}-${finding.message}`} className="text-muted-foreground">
             {finding.severity} · {finding.code} · {finding.message}
@@ -259,6 +261,7 @@ function ProposalCard({
           </p>
         ) : null}
       </div>
+      <TextJudgement judgement={proposal.textJudgement} />
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" asChild>

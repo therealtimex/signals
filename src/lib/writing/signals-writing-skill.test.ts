@@ -41,6 +41,7 @@ import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import type { PersonalityBindingView } from "@/lib/personality/status";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
 import { resetCoreTables } from "@/test/db";
+import { AUDIT_SCOPE, OWN_VIEW } from "@/app/dashboard/workflows/[id]/workflow-run-text-judgement";
 import {
   normalizeAccountObjective,
   type AccountObjective,
@@ -94,6 +95,19 @@ type FactsCardReadModelFields = {
   "F.sellerProof[].text": VariantFacts["sellerProof"][number]["text"];
   "F.sellerProof[].inOffering": VariantFacts["sellerProof"][number]["inOffering"];
   "F.noNote": VariantFacts["noNote"];
+};
+type VariantTextJudgement = NonNullable<WritingContextVariant["textJudgement"]>;
+/** Text and Length card lines (#552). `T` abbreviates `variants[].textJudgement`. */
+type TextCardReadModelFields = {
+  "T.status": VariantTextJudgement["status"];
+  "T.points[].point": VariantTextJudgement["points"][number]["point"];
+  "T.points[].mark": VariantTextJudgement["points"][number]["mark"];
+  "T.points[].reason": VariantTextJudgement["points"][number]["reason"];
+  "T.voiceFile": VariantTextJudgement["voiceFile"];
+  "T.reasonsHidden": VariantTextJudgement["reasonsHidden"];
+  "T.counted.characters": VariantTextJudgement["counted"]["characters"];
+  "T.counted.lengthGuide": VariantTextJudgement["counted"]["lengthGuide"];
+  "T.counted.repeated[].text": NonNullable<VariantTextJudgement["counted"]["repeated"]>[number]["text"];
 };
 type BindingStatus = PersonalityBindingView["status"];
 type Binding = NonNullable<BindingStatus["binding"]>;
@@ -361,7 +375,7 @@ describe("signals-writing skill package", () => {
     expect(approvalCard(skill)).toContain("missing: <ids or none>  ·  invented: <spans or none>");
     expect(approvalCard(skill)).not.toMatch(/preserved>|<total>/);
     const specCard = fs.readFileSync(path.join(root, "specs/signals-writing-system.md"), "utf8");
-    for (const line of approvalCard(skill)!.split("\n").filter((text) => /^(Facts|Claims) /.test(text))) {
+    for (const line of approvalCard(skill)!.split("\n").filter((text) => /^(Facts|Claims|Voice|Audit|Text|Length) /.test(text))) {
       expect(specCard).toContain(line);
     }
     expect(approval).toContain("`F` is the selected variant's `variants[].facts`");
@@ -370,10 +384,38 @@ describe("signals-writing skill package", () => {
     ] as const satisfies readonly (keyof FactsCardReadModelFields)[];
     for (const persistedPath of factPaths) expect(approval).toContain(`\`${persistedPath}\``);
 
+    // #552: the audit names what it checked, and the agent's own view of the text stands in a line of its own.
+    const line = (label: string) => approvalCard(skill)!.split("\n").find((text) => text.startsWith(`${label} `))!;
+    expect(line("Audit")).toContain(`checked: ${AUDIT_SCOPE.match(/^Checked: (.*?)\. Not checked: /)![1]}; not checked: whether the text is worth sending`);
+    expect(line("Text")).toContain(OWN_VIEW);
+    expect(fs.readFileSync(path.join(skillDir, "core/judgement.md"), "utf8").replace(/\s+/g, " ")).toContain(OWN_VIEW);
+    // A reversed sentence would turn the instruction round.
+    const judgement = fs.readFileSync(path.join(skillDir, "core/judgement.md"), "utf8").replace(/\s+/g, " ");
+    // An unknown niche ID hides the reasons without a mark, so the agent has to look for it.
+    expect(judgement).toContain("aren't in `niches[]`, and look each one up with `query_niches` and its `id`.");
+    expect(judgement).toContain("When `reasonsHidden` is true, look for IDs in");
+    expect(judgement).toContain("Correct or remove the ID only when the person says so. A change of only these IDs, in the spine or in `audienceSpec`, ends no audit and no approval.");
+    expect(judgement).toContain("While the text of a private note in the spine is hidden, Signals refuses a spine that is sent back. Ask the person to approve the note as a source first. Never fill in its text, and never leave the note out:");
+    expect(judgement).toContain("If every ID is known and nothing in the answer is `redacted`,");
+    for (const sentence of [
+      "**Not every message sells.** A greeting, a congratulation on an occasion, a thank-you or a plain question is a complete message, under `reader` as under every other point.",
+      "Two things give the reader nothing: a list of their own news (their funding, investors, customers, hiring), unless the message turns on it, and praise that would fit anybody",
+      "There is no score and no overall mark. Don't add one,",
+      "Never write `VOICE.md` or an approved voice profile from generated text to fill the gap.",
+      "1. **Right facts, no use.**", "2. **Short, but unsupported.**", "3. **The right voice, empty praise.**", "4. **A useful question.**", "5. **A thank-you.**",
+    ]) expect(judgement).toContain(sentence);
+    expect(line("Voice")).toContain("no voice profile used");
+    expect(approval).toContain("selected variant's `variants[].textJudgement`");
+    const textPaths = [
+      "T.status", "T.points[].point", "T.points[].mark", "T.points[].reason", "T.voiceFile", "T.reasonsHidden",
+      "T.counted.characters", "T.counted.lengthGuide", "T.counted.repeated[].text",
+    ] as const satisfies readonly (keyof TextCardReadModelFields)[];
+    for (const persistedPath of textPaths) expect(approval).toContain(`\`${persistedPath}\``);
+
     // #549: the objective lines sit between Personality and Audit, and every value maps to a
     // persisted read-model field in approval.md's table.
     const card = approvalCard(skill)!;
-    const lineOrder = ["Personality", "Objective ", "Fit ", "Ask ", "Next ", "Objective limits", "Sources ", "Audit "]
+    const lineOrder = ["Personality", "Objective ", "Fit ", "Ask ", "Next ", "Objective limits", "Sources ", "Audit ", "Text ", "Length "]
       .map((label) => card.indexOf(`\n${label}`));
     expect(lineOrder.every((index) => index > 0)).toBe(true);
     expect([...lineOrder].sort((left, right) => left - right)).toEqual(lineOrder);
@@ -422,7 +464,7 @@ describe("signals-writing skill package", () => {
   it("names only registered agent tools in operational prose", () => {
     const markdownFiles = [
       "SKILL.md", "reference.md",
-      "core/claims.md", "core/voice.md", "core/audit.md", "core/adapt.md", "core/approval.md", "core/lineage.md", "core/personality.md",
+      "core/claims.md", "core/voice.md", "core/audit.md", "core/judgement.md", "core/adapt.md", "core/approval.md", "core/lineage.md", "core/personality.md",
       "overlays/README.md", "overlays/x.md", "overlays/linkedin.md", "overlays/facebook.md",
     ];
     const nonToolTokens = new Set([
@@ -434,6 +476,8 @@ describe("signals-writing skill package", () => {
       "personality_workspace_unavailable", "unclaimed_only",
       "relationship_only", "run_config", "template_config", "objective_source_stale", "none_assumed",
       "unit_blank", "left_out", "not_approved", "claim_text_not_marked_as_used",
+      "could_be_better", "not_sure", "not_judged", "other_version", "no_text",
+      "text_not_judged", "text_judgement_unreadable", "text_judgement_of_another_draft",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];
@@ -608,6 +652,46 @@ describe("signals-writing skill package", () => {
     expect(claimProblems()).toEqual([]);
     Object.assign(audit.claims, { total: 1, missing: ["clm_fixture01"] });
     expect(claimProblems()).toEqual(["audit_claims_mismatch"]);
+  });
+
+  it("counts and stores a judgement from the command line, and only reminds of a missing one (#552)", () => {
+    const spine = json("spine.json");
+    const payload = structuredClone(variantInput(json<VariantFixture>("linkedin-post.variant.json")));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "signals-judgement-"));
+    try {
+      const file = (name: string, content: unknown) => {
+        const target = path.join(dir, name);
+        fs.writeFileSync(target, typeof content === "string" ? content : JSON.stringify(content));
+        return target;
+      };
+      const run = (command: string, ...args: string[]) => JSON.parse(execFileSync(process.execPath, [
+        path.join(skillDir, "scripts/writing-cli.cjs"), command, "--variant", file("variant.json", payload), ...args,
+      ], { encoding: "utf8", stdio: "pipe" })) as Record<string, unknown>;
+      const points = Object.fromEntries(["reader", "aim", "facts", "tone", "length", "repetition", "ask", "voice"].map((point) => [point, { mark: "good" }]));
+      const judge = ["--points", file("points.json", points), "--purpose", "information"];
+      expect(run("count", "--spine", file("spine.json", spine), "--purpose", "information")).toMatchObject({ lengthGuide: null, repeated: [] });
+      expect(() => run("judgement", ...judge)).toThrow("Give either --voice-file");
+      expect(() => run("judgement", ...judge, "--no-voice-file")).toThrow("leave out the point voice");
+      expect(() => run("judgement", ...judge, "--voice-file", file("EMPTY.md", "\n"))).toThrow("leave out the point voice");
+      const judgement = run("judgement", ...judge, "--voice-file", file("VOICE.md", "Warm."));
+      expect(judgement).toMatchObject({ schemaVersion: 1, purpose: "information", voiceFile: "read", points });
+
+      const writing = payload.metadata.writing as Record<string, unknown> & { audit: { auditor: { skillVersion: string } } };
+      const notes = () => ((helper.precheck(payload, spine) as { notes?: { reason: string }[] }).notes ?? []).map((note) => note.reason).filter((reason) => reason.startsWith("text_"));
+      // An audit by an earlier skill knew no judgement.
+      writing.audit.auditor.skillVersion = "1.3.0";
+      expect(notes()).toEqual([]);
+      writing.audit.auditor.skillVersion = "1.4.0";
+      expect(notes()).toEqual(["text_not_judged"]);
+      writing.textJudgement = judgement;
+      expect(notes()).toEqual([]);
+      writing.textJudgement = "good";
+      expect(notes()).toEqual(["text_judgement_unreadable"]);
+      const { problems } = helper.precheck(payload, spine);
+      expect(problems.filter((problem) => problem.reason.startsWith("text_"))).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("prechecks the objective reference and the ask the way the server does (#549)", async () => {

@@ -181,10 +181,118 @@ function unmarkedClaims(spine, claimMap, texts) {
     .map((claim) => claim.id);
 }
 
-// The claim block of an audit by an earlier skill was written by hand. It stays accepted.
-function hasComputedClaims(audit) {
+function isFromSkill(audit, minMinor) {
   const [major, minor] = String(audit.auditor?.skillVersion ?? "").split(".").map(Number);
-  return major > 1 || (major === 1 && minor >= 3);
+  return major > 1 || (major === 1 && minor >= minMinor);
+}
+
+// The claim block of an audit by an earlier skill was written by hand. It stays accepted.
+function hasComputedClaims(audit) { return isFromSkill(audit, 3); }
+
+// The agent's own view of the text (core/judgement.md). It stands next to the audit and changes neither
+// verdict, risk nor approval. Mirrors src/lib/writing/text-judgement.ts; one test compares both.
+const JUDGED_POINTS = ["reader", "aim", "facts", "tone", "length", "repetition", "ask", "voice"];
+const JUDGEMENT_MARKS = ["good", "could_be_better", "not_sure"];
+const TEXT_PURPOSES = ["greeting", "question", "information", "proposal", "other"];
+const LENGTH_GUIDES = {
+  direct_message: { greeting: 300, question: 400, information: 800, proposal: 700 },
+  comment: { greeting: 200, question: 300, information: 600, proposal: 400 },
+  reply: { greeting: 200 },
+};
+const CONNECTION_NOTE_GUIDE = 200;
+
+function lengthGuide({ surface, purpose, relationshipGoal }) {
+  if (surface === CONNECTION_NOTE_SURFACE && relationshipGoal === "connect") {
+    return { for: "connection_note", characters: CONNECTION_NOTE_GUIDE };
+  }
+  const characters = LENGTH_GUIDES[String(surface).split("/")[1]]?.[purpose];
+  return characters ? { for: purpose, characters } : null;
+}
+
+function writingTexts(writing) {
+  return Array.isArray(writing?.units?.texts) ? writing.units.texts.map(String) : [];
+}
+
+function judgedFingerprint(writing) {
+  const ask = writing.intent?.ask;
+  return crypto.createHash("sha256").update(JSON.stringify([
+    writing.surface ?? null,
+    writingTexts(writing),
+    writing.targetId ?? null,
+    writing.spine?.hash ?? null,
+    writing.personality?.bindingId ?? null,
+    writing.intent?.recipient?.contactId ?? null,
+    writing.intent?.goal?.id ?? null,
+    ask?.relation ?? null,
+    typeof ask?.statement === "string" ? comparable(ask.statement) : null,
+  ])).digest("hex");
+}
+
+function repeatsText(within, text) {
+  const part = comparable(text);
+  if (!part) return false;
+  const pieces = comparable(within).split(part);
+  let times = 0;
+  for (let at = 0; at + 1 < pieces.length; at += 1) {
+    if (holdsText(`${pieces[at].slice(-12)}${part}${pieces[at + 1].slice(0, 12)}`, part)) times += 1;
+  }
+  return times > 1;
+}
+
+// What can be counted before the agent judges. None of it is a mark.
+function countText(writing, spine, purpose) {
+  const texts = writingTexts(writing);
+  const claims = spine?.claims ?? [];
+  const needed = new Set(spine?.message?.proofClaimIds ?? []);
+  const used = new Set((writing.claimMap ?? []).filter((entry) => entry.present).map((entry) => entry.claimId));
+  return {
+    characters: texts.reduce((sum, text) => sum + text.length, 0),
+    lengthGuide: lengthGuide({ surface: writing.surface, purpose, relationshipGoal: writing.intent?.goal?.id }),
+    repeated: claims.filter((claim) => typeof claim.text === "string" && claim.kind !== "name" && repeatsText(texts.join("\n"), claim.text))
+      .map((claim) => claim.id),
+    usedBeyondNeeded: claims.filter((claim) => used.has(claim.id) && !needed.has(claim.id)).map((claim) => claim.id),
+  };
+}
+
+function hasText(value) { return typeof value === "string" && value.trim() !== ""; }
+
+// `voiceText` is the text of VOICE.md, or null when the workspace has none.
+function buildJudgement(writing, points, { purpose, voiceText, at }) {
+  if (writingTexts(writing).every((text) => !hasText(text))) throw new Error("The draft has no text to judge. Leave textJudgement out.");
+  if (!TEXT_PURPOSES.includes(purpose)) throw new Error(`--purpose must be one of ${TEXT_PURPOSES.join(", ")}`);
+  const given = points && typeof points === "object" && !Array.isArray(points) ? points : {};
+  const unknown = Object.keys(given).filter((point) => !JUDGED_POINTS.includes(point));
+  if (unknown.length) throw new Error(`Unknown points: ${unknown.join(", ")}. Use ${JUDGED_POINTS.join(", ")}`);
+  const hasVoice = hasText(voiceText);
+  if (!hasVoice && given.voice) throw new Error("There is no VOICE.md with text in it, so leave out the point voice");
+  const expected = JUDGED_POINTS.filter((point) => point !== "voice" || hasVoice);
+  const missing = expected.filter((point) => !given[point]);
+  if (missing.length) throw new Error(`Judge every point; missing: ${missing.join(", ")}. Use not_sure where you can't tell`);
+  const judged = Object.fromEntries(expected.map((point) => {
+    const { mark, reason } = given[point];
+    if (!JUDGEMENT_MARKS.includes(mark)) throw new Error(`${point}: mark must be one of ${JUDGEMENT_MARKS.join(", ")}`);
+    if (mark !== "good" && !hasText(reason)) throw new Error(`${point}: ${mark} needs a reason`);
+    return [point, { mark, ...(hasText(reason) ? { reason: reason.trim() } : {}) }];
+  }));
+  return {
+    schemaVersion: 1,
+    judgedAt: at,
+    of: judgedFingerprint(writing),
+    purpose,
+    voiceFile: hasVoice ? "read" : "none",
+    points: judged,
+  };
+}
+
+// Only notes: a missing or old judgement never holds a draft up.
+function judgementNote(writing) {
+  if (writingTexts(writing).every((text) => !hasText(text))) return [];
+  const judgement = writing.textJudgement;
+  if (judgement === undefined || judgement === null) {
+    return writing.audit && isFromSkill(writing.audit, 4) ? [{ reason: "text_not_judged" }] : [];
+  }
+  if (typeof judgement.of !== "string" || !judgement.points) return [{ reason: "text_judgement_unreadable" }];
+  return judgement.of === judgedFingerprint(writing) ? [] : [{ reason: "text_judgement_of_another_draft" }];
 }
 
 function sameClaims(left, right) {
@@ -363,8 +471,11 @@ function precheck(payload, spinePayload, launchPayload) {
   if (TARGETED_SURFACES.has(writing.surface) && !writing.targetId) {
     problem("target_required_for_publish_surface", ["metadata", "writing", "targetId"]);
   }
-  const notes = unmarkedClaims(spine, writing.claimMap, writing.units?.texts ?? [])
-    .map((claimId) => ({ reason: "claim_text_not_marked_as_used", claimId }));
+  const notes = [
+    ...unmarkedClaims(spine, writing.claimMap, writing.units?.texts ?? [])
+      .map((claimId) => ({ reason: "claim_text_not_marked_as_used", claimId })),
+    ...judgementNote(writing),
+  ];
   return { ok: problems.length === 0, problems, ...(notes.length ? { notes } : {}) };
 }
 
@@ -386,6 +497,8 @@ function usage() {
     "writing-cli.cjs measure --surface <surface> [--relationship-goal <goal>] (--units <file> | --text <text> [...])",
     "writing-cli.cjs claims --spine <file> --claim-map <file> [--altered <claim id> ...] [--reworded <claim id> ...]",
     "writing-cli.cjs verdict --audit <file> --spine <file>",
+    "writing-cli.cjs count --variant <file> --spine <file> [--purpose <greeting|question|information|proposal|other>]",
+    "writing-cli.cjs judgement --variant <file> --points <file> --purpose <purpose> (--voice-file <VOICE.md> | --no-voice-file)",
     "writing-cli.cjs precheck --variant <file> --spine <file> [--launch <file>]",
   ].join("\n");
 }
@@ -440,6 +553,32 @@ function main(argv) {
     process.stdout.write(`${JSON.stringify({ verdict, reasons: [] })}\n`);
     return 0;
   }
+  if (command === "count" || command === "judgement") {
+    const variantFile = option(args, "--variant");
+    const spineFile = option(args, "--spine");
+    if (!variantFile) throw new Error("--variant is required");
+    const payload = readJson(variantFile);
+    const writing = (payload?.input ?? payload)?.metadata?.writing;
+    if (!writing) throw new Error("--variant must hold the upsert_variant input with metadata.writing");
+    const purpose = option(args, "--purpose");
+    if (command === "count") {
+      if (!spineFile) throw new Error("--spine is required");
+      if (purpose && !TEXT_PURPOSES.includes(purpose)) throw new Error(`--purpose must be one of ${TEXT_PURPOSES.join(", ")}`);
+      process.stdout.write(`${JSON.stringify(countText(writing, readSpine(readJson(spineFile)), purpose))}\n`);
+      return 0;
+    }
+    const pointsFile = option(args, "--points");
+    if (!pointsFile) throw new Error("--points is required");
+    const voiceFile = option(args, "--voice-file");
+    if (Boolean(voiceFile) === args.includes("--no-voice-file")) throw new Error("Give either --voice-file <VOICE.md> or --no-voice-file");
+    const judgement = buildJudgement(writing, readJson(pointsFile), {
+      purpose,
+      voiceText: voiceFile ? fs.readFileSync(voiceFile, "utf8") : null,
+      at: Math.floor(Date.now() / 1000),
+    });
+    process.stdout.write(`${JSON.stringify(judgement)}\n`);
+    return 0;
+  }
   if (command === "precheck") {
     const variantFile = option(args, "--variant");
     const spineFile = option(args, "--spine");
@@ -464,4 +603,7 @@ if (require.main === module) {
   }
 }
 
-module.exports = { newId, hardLimit, measure, holdsText, deriveClaims, deriveVerdict, precheck };
+module.exports = {
+  newId, hardLimit, measure, holdsText, deriveClaims, deriveVerdict, precheck,
+  lengthGuide, judgedFingerprint, repeatsText, countText, buildJudgement,
+};

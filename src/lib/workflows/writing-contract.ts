@@ -69,7 +69,7 @@ export function buildWritingLaneBoundStep(input: {
   deliverable: string;
   extraContract?: string;
 }): string {
-  return `   - For \`bound\`/\`source_stale\`, ${input.deliverable}, run \`measure\`, create the structured audit, run \`verdict\` then \`precheck\`, and call \`upsert_variant\` with \`generationMetadata.kind=signals-writing\`, the complete \`metadata.writing\` contract,${input.extraContract ? ` ${input.extraContract},` : ""} and only the current \`bindingId\`. \`source_stale\` remains a full lane with its persisted warning and requires fresh explicit approval before materialization.`;
+  return `   - For \`bound\`/\`source_stale\`, ${input.deliverable}, run \`measure\`, create the structured audit, run \`verdict\`, judge the text as the skill describes (your own view; it changes no verdict, risk or approval), run \`precheck\`, and call \`upsert_variant\` with \`generationMetadata.kind=signals-writing\`, the complete \`metadata.writing\` contract,${input.extraContract ? ` ${input.extraContract},` : ""} and only the current \`bindingId\`. \`source_stale\` remains a full lane with its persisted warning and requires fresh explicit approval before materialization.`;
 }
 
 /** Honest per-surface capability rows, so a lane never implies a send path it does not have. */
