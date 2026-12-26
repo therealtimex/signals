@@ -17,7 +17,7 @@ import {
  *
  * - `previous_dispatch_unconfirmed`: the last handoff into the thread was never confirmed by the
  *   terminal (RTX `SEND_MESSAGE_OUTCOME_UNKNOWN`, relay timeout, or a process that died mid-send).
- *   The terminal may still hold that turn, so new turns queue behind it and never run. Not while
+ *   The terminal may still hold that turn, and a new one there may never run. Not while
  *   that run is still live, nor once its agent has reported back (#581).
  * - `previous_dispatch_failed`: the last handoff was refused by the terminal for a non-configuration
  *   reason (`launch_failed`, relay error).
