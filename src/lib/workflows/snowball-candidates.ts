@@ -262,7 +262,7 @@ export function recordSnowballCandidateFailure(input: {
 }
 
 /** Only after these did a check read the profile page that it compares. */
-const PAGE_READ_REASONS = ["profile_name_mismatch", "profile_corroboration_missing"];
+export const PAGE_READ_REASONS = ["profile_name_mismatch", "profile_corroboration_missing"];
 
 /**
  * How many different profiles LinkedIn has called unavailable in this run since a check last read a

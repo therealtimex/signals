@@ -298,11 +298,12 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
 
 describe("a profile that LinkedIn calls unavailable", () => {
   const START = 1_800_000_000_000;
-  type Load = "profile" | "unavailable" | "another person" | Error;
+  type Load = "profile" | "unavailable" | "another person" | "no name" | Error;
 
   /** A tab whose every load takes `loadMs` and shows the next of `loads`; the last one stays. */
   function openTab(loads: Load[], loadMs = 1_000) {
     const requests: Array<{ url: string; timeout: number; at: number }> = [];
+    const waits: number[] = [];
     let url = "about:blank";
     let shown: Load = "unavailable";
     let visits = 0;
@@ -318,12 +319,20 @@ describe("a profile that LinkedIn calls unavailable", () => {
         visits += 1;
         if (shown instanceof Error) throw shown;
       },
-      waitForTimeout: async (ms: number) => pass(ms),
+      waitForTimeout: async (ms: number) => {
+        waits.push(ms);
+        pass(ms);
+      },
       waitForLoadState: async () => undefined,
       evaluate: async () => {
         if (shown === "profile") return usableExtraction();
         if (shown === "another person") return { ...usableExtraction(), visibleName: "Janet Roe" };
-        return { ...usableExtraction(), visibleName: "", headline: "", unavailable: true };
+        return {
+          ...usableExtraction(),
+          visibleName: "",
+          headline: "",
+          unavailable: shown === "unavailable",
+        };
       },
     } as unknown as Page;
     vi.mocked(withPlatformBrowserPage).mockImplementation((async (
@@ -331,7 +340,7 @@ describe("a profile that LinkedIn calls unavailable", () => {
       _sessionName: string,
       callback: (page: Page) => Promise<unknown>,
     ) => callback(page)) as never);
-    return { requests, profileLoads: () => requests.filter(({ url: to }) => to === PROFILE) };
+    return { requests, waits, profileLoads: () => requests.filter(({ url: to }) => to === PROFILE) };
   }
 
   beforeEach(() => {
@@ -354,8 +363,8 @@ describe("a profile that LinkedIn calls unavailable", () => {
     const tab = openTab(["unavailable", "profile"]);
     await expect(check()).resolves.toMatchObject({ displayName: "Jane Doe" });
     expect(tab.requests.map(({ url }) => url)).toEqual([HOME, PROFILE, PROFILE]);
-    const [first, second] = tab.profileLoads();
-    expect(second.at - first.at).toBeGreaterThanOrEqual(5_000);
+    // Reading a page waits too, 150 ms at a time.
+    expect(tab.waits.filter((ms) => ms !== 150)).toEqual([5_000]);
   });
 
   it("fails after exactly one more load when it stays unavailable", async () => {
@@ -369,9 +378,16 @@ describe("a profile that LinkedIn calls unavailable", () => {
     await expect(check()).rejects.toMatchObject({ reason: "profile_name_mismatch" });
   });
 
-  it("keeps LinkedIn's first answer when the second load breaks off", async () => {
-    const tab = openTab(["unavailable", new Error("Timeout 30000ms exceeded")]);
-    await expect(check()).rejects.toMatchObject({ reason: "profile_unavailable" });
+  it.each([
+    ["breaks off", new Error("Timeout 30000ms exceeded")],
+    ["shows a page without a name", "no name"],
+  ] as const)("keeps LinkedIn's first answer when the second load %s", async (_, second) => {
+    const tab = openTab(["unavailable", second]);
+    // No word about the picture either, so one that an earlier check saved stays.
+    await expect(check()).rejects.toMatchObject({
+      reason: "profile_unavailable",
+      observedPicture: undefined,
+    });
     expect(tab.profileLoads()).toHaveLength(2);
   });
 

@@ -309,7 +309,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   attest_snowball_linkedin_identity: {
     name: "attest_snowball_linkedin_identity",
     description:
-      "Open a proposed LinkedIn /in/ profile in Signals' trusted authenticated browser session, verify visible name plus company/role evidence, and return a short-lived one-use identityEvidenceToken plus the top-card avatarUrl. The final browser URL determines the stored LinkedIn handle; caller-supplied slugs are not trusted. Navbar/session-viewer photos are never bound. A failed gate automatically persists the proposed person and company in the quarantined candidate inbox without creating canonical graph records. Reason check_paused means that LinkedIn called several profiles in a row unavailable and this run opens no more of them: the candidate is saved unchecked, so don't ask for it again in this run.",
+      "Open a proposed LinkedIn /in/ profile in Signals' trusted authenticated browser session, verify visible name plus company/role evidence, and return a short-lived one-use identityEvidenceToken plus the top-card avatarUrl. The final browser URL determines the stored LinkedIn handle; caller-supplied slugs are not trusted. Navbar/session-viewer photos are never bound. A failed gate automatically persists the proposed person and company in the quarantined candidate inbox without creating canonical graph records. Reason check_paused means that LinkedIn called several profiles in a row unavailable and Signals makes no more LinkedIn checks in this run: the candidate is saved unchecked, so don't ask for it again in this run.",
     category: "platforms",
     schema: attestSnowballLinkedInIdentitySchema,
     parameters: zodToParameters(attestSnowballLinkedInIdentitySchema),
