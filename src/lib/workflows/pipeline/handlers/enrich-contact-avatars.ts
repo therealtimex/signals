@@ -626,7 +626,10 @@ async function enrichOneContact(
     const blueskyAnswered = [...answered].filter((url) => url.startsWith(BLUESKY_PROFILE_URL));
     const survivor = resolveSurvivingContactId(contactId);
     if (isRequested && blueskyAnswered.length > 0 && openRequest(survivor) === state.autoRequested) {
-      patchAvatarEnrichMetadata(survivor, { blueskyAnswered });
+      // The contact it was merged into can have answers of its own.
+      const kept = db.select({ metadata: contacts.metadata }).from(contacts).where(eq(contacts.id, survivor)).get();
+      const known = readAvatarEnrich(kept?.metadata ?? null).blueskyAnswered ?? [];
+      patchAvatarEnrichMetadata(survivor, { blueskyAnswered: [...new Set([...known, ...blueskyAnswered])] });
     }
   };
 
