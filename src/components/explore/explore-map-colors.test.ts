@@ -42,6 +42,7 @@ describe("explore-map-colors", () => {
       primary: "oklch(0.55 0.18 195)",
       mutedForeground: oklchMuted,
       foreground: oklchForeground,
+      background: "oklch(0.995 0.005 270)",
       chart: ["oklch(0.65 0.15 195)"],
     };
 
