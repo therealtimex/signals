@@ -211,8 +211,10 @@ import {
   isRunningNetworkSnowballRun,
   resolveSnowballIdentityScope,
   snowballEvidencePlatformData,
+  storeStopAfterUnavailableProfiles,
   type ClaimedSnowballLinkedInEvidence,
 } from "@/lib/workflows/snowball-identity-evidence";
+import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
 import {
   listSnowballCandidates,
   markMatchingSnowballCandidatesPromoted,
@@ -539,6 +541,7 @@ export async function handleAttestSnowballLinkedInIdentity(
           observedPicture:
             error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
         });
+    storeStopAfterUnavailableProfiles(run.id);
     throw snowballEvidenceToolError(error, candidate ? {
       candidateId: candidate.id,
       candidateStatus: candidate.status,
@@ -2565,6 +2568,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const preparedTarget = getContactWebResearchTargetFromRunConfig(run.config);
   const callbackResult: Record<string, unknown> = { ...(input.result ?? {}) };
   delete callbackResult[SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY];
+  delete callbackResult[SNOWBALL_CHECKS_STOPPED_RESULT_KEY];
   removeServerOwnedEventResult(callbackResult);
   removeServerOwnedSnowballSourceResult(callbackResult);
   removeWatchdogMarkersFromCallbackResult(callbackResult);

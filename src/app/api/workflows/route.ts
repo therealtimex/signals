@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
+import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 
 /**
  * GET /api/workflows
@@ -26,5 +27,5 @@ export async function GET(req: NextRequest) {
     pageSize,
   });
 
-  return NextResponse.json(result);
+  return NextResponse.json({ ...result, data: result.data.map(withoutStoredStop) });
 }

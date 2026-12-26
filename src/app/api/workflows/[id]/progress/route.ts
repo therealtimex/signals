@@ -3,6 +3,7 @@ import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { summarizeWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { resolveWorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
+import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 
 /**
  * GET /api/workflows/[id]/progress
@@ -40,7 +41,7 @@ export async function GET(
       completedAt: run.completedAt,
       config: run.config,
       errors: run.errors,
-      result: run.result,
+      result: withoutStoredStop(run).result,
     },
     steps: run.steps,
     agentThread: resolveWorkflowRunAgentThread(run),

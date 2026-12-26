@@ -279,13 +279,8 @@ export function readUnavailableStreaks(
   current: number;
   /** The most there were in any streak of this run. */
   longest: number;
-  /** Whether a candidate was already saved unopened because the run had stopped. */
-  heldBack: boolean;
 } {
-  const rows = db.select({
-    history: snowballCandidates.failureHistory,
-    reason: snowballCandidates.failureReason,
-  })
+  const rows = db.select({ history: snowballCandidates.failureHistory })
     .from(snowballCandidates)
     .where(eq(snowballCandidates.workflowRunId, workflowRunId))
     .all();
@@ -316,7 +311,6 @@ export function readUnavailableStreaks(
     // A page read after the last unavailable profile ended the streak.
     current: nextPage < pagesRead.length ? 0 : streak.size,
     longest,
-    heldBack: rows.some(({ reason }) => reason === "check_paused"),
   };
 }
 

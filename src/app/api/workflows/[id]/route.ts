@@ -4,6 +4,7 @@ import { countContactsByCreatedWorkflowRun } from "@/lib/db/queries/contacts";
 import { countOrgsByCreatedWorkflowRun } from "@/lib/db/queries/orgs";
 import { summarizeWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { listSnowballCandidates } from "@/lib/workflows/snowball-candidates";
+import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 
 /**
  * GET /api/workflows/[id]
@@ -21,7 +22,7 @@ export async function GET(
   }
 
   return NextResponse.json({
-    ...run,
+    ...withoutStoredStop(run),
     contactsCreated: countContactsByCreatedWorkflowRun(id),
     orgsCreated: countOrgsByCreatedWorkflowRun(id),
     proposalSummary: summarizeWorkflowRunProposals(id),

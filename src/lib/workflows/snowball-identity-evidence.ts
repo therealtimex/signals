@@ -27,6 +27,7 @@ import {
   PAGE_READ_REASONS,
   readUnavailableStreaks,
 } from "@/lib/workflows/snowball-candidates";
+import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
 import {
   assertNetworkSnowballTargetLeaseCurrent,
   getNetworkSnowballTargetFromRunConfig,
@@ -1248,15 +1249,53 @@ function isLeaseBackedBrowserTargetError(error: unknown): boolean {
     error.reason === "browser_target_unavailable";
 }
 
-/** A stopped run stays stopped, also when a check that was under way reads its page afterwards. */
+function hasStoredStop(run: Pick<WorkflowRunWithSteps, "result">): boolean {
+  return parseJsonObject(run.result)[SNOWBALL_CHECKS_STOPPED_RESULT_KEY] === true;
+}
+
 function readRunUnavailability(
   run: Pick<WorkflowRunWithSteps, "id" | "result">,
 ): { current: number; longest: number; stopped: boolean } {
-  const { current, longest, heldBack } = readUnavailableStreaks(
+  const streaks = readUnavailableStreaks(
     run.id,
     readEvidenceLedger(run).map(({ observedAt }) => observedAt),
   );
-  return { current, longest, stopped: heldBack || longest >= UNAVAILABLE_PROFILES_LIMIT };
+  return {
+    ...streaks,
+    // A run from before the update can have the profiles, but not the stored stop.
+    stopped: hasStoredStop(run) || streaks.longest >= UNAVAILABLE_PROFILES_LIMIT,
+  };
+}
+
+/**
+ * Call it right after a failed check is saved. Once the run has stopped, that is stored for good:
+ * nothing a later check finds can lift it, neither one that was under way nor another look at a
+ * confirmed person.
+ */
+export function storeStopAfterUnavailableProfiles(workflowRunId: string): void {
+  db.transaction((tx) => {
+    const run = tx.select().from(workflowRuns).where(eq(workflowRuns.id, workflowRunId)).get();
+    if (run?.status !== "running" || hasStoredStop(run) || !readRunUnavailability(run).stopped) return;
+    updateWorkflowRun(run.id, {
+      result: JSON.stringify({
+        ...parseJsonObject(run.result),
+        [SNOWBALL_CHECKS_STOPPED_RESULT_KEY]: true,
+      }),
+    }, tx);
+  }, { behavior: "immediate" });
+}
+
+/** Whether a check of this run has matched the profile, under any spelling of its address. */
+function hasConfirmedProfile(
+  run: Pick<WorkflowRunWithSteps, "result">,
+  profileUrl: string,
+): boolean {
+  const handleOf = (url: string | undefined) =>
+    url && canonicalLinkedInProfile(url)?.platformHandle.toLocaleLowerCase("en-US");
+  const asked = handleOf(profileUrl);
+  return Boolean(asked) && readEvidenceLedger(run).some((record) =>
+    handleOf(record.platformUrl) === asked || handleOf(record.proposedProfileUrl) === asked
+  );
 }
 
 function isProfileUnavailable(error: unknown): boolean {
@@ -1291,12 +1330,13 @@ export async function attestSnowballLinkedInIdentity(
     );
   }
   const { stopped, longest } = readRunUnavailability(run);
-  if (stopped) {
-    // Three stood in a row when the run stopped, whatever was saved in the same second since.
+  // A confirmation runs out after 15 minutes; the people approved later need a fresh one.
+  if (stopped && !hasConfirmedProfile(run, input.profileUrl)) {
+    // That many stood in a row when the run stopped, whatever was saved in the same second since.
     const unavailableInARow = Math.max(longest, UNAVAILABLE_PROFILES_LIMIT);
     throw new SnowballIdentityEvidenceError(
       "check_paused",
-      `LinkedIn answered for ${unavailableInARow} profiles in a row that there is no such page, so Signals starts no more LinkedIn checks in this run. The candidate stays in quarantine. Don't ask for it again in this run; a new run can check it.`,
+      `LinkedIn answered for ${unavailableInARow} profiles in a row that there is no such page, so Signals starts no more LinkedIn checks in this run, except for people it has already confirmed. The candidate stays in quarantine. Don't ask for it again in this run; a new run can check it.`,
       { unavailableInARow },
     );
   }
@@ -1441,9 +1481,10 @@ export async function attestSnowballLinkedInIdentity(
     const reloadTimeout = profileReloadTimeout(startedAt);
     // A candidate without a name isn't saved, so its failure would never count.
     if (reloadTimeout === null || !input.candidateName.trim()) throw firstError;
-    // When a profile of this streak was unavailable already, or while another check of the run
-    // looks again, asking twice would only add requests.
-    if (secondLooks.has(run.id) || readRunNow()?.current !== 0) throw firstError;
+    // After the stop, when a profile of this streak was unavailable already, or while another check
+    // of the run looks again, asking twice would only add requests.
+    const now = readRunNow();
+    if (secondLooks.has(run.id) || !now || now.stopped || now.current > 0) throw firstError;
     secondLooks.add(run.id);
     hasSecondLook = true;
     try {

@@ -19,6 +19,7 @@ import {
   getSessionLeaseById,
 } from "@/lib/leases/session-lease";
 import { recordSnowballCandidateFailure } from "@/lib/workflows/snowball-candidates";
+import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
 import { promoteSnowballCandidate } from "@/lib/workflows/snowball-candidate-promote";
 import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 
@@ -762,6 +763,32 @@ describe("complete_workflow_run terminal teardown", () => {
         "https://www.linkedin.com/authwall",
       ],
     });
+  });
+
+  it.each([true, undefined])("leaves a stored stop of the LinkedIn checks as it is (%s)", async (stop) => {
+    const { run } = createSnowballRunWithTarget();
+    if (stop) {
+      updateWorkflowRun(run.id, { result: JSON.stringify({ [SNOWBALL_CHECKS_STOPPED_RESULT_KEY]: stop }) });
+    }
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(
+      mockWorkflowCompletedEvent,
+    );
+    vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({
+      posted: true,
+    });
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({
+      stopped: [],
+      failed: [],
+    });
+
+    await handleCompleteWorkflowRun({
+      runId: run.id,
+      status: "completed",
+      result: { note: "done", [SNOWBALL_CHECKS_STOPPED_RESULT_KEY]: "from the agent" },
+    });
+    const stored = JSON.parse(getWorkflowRun(run.id)?.result ?? "{}");
+    expect(stored.note).toBe("done");
+    expect(stored[SNOWBALL_CHECKS_STOPPED_RESULT_KEY]).toBe(stop);
   });
 
   it("completes when accepted evidence predates a legitimate employment graph update", async () => {
