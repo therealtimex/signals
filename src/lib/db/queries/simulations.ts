@@ -153,8 +153,9 @@ function sampleContactIds(contactIds: string[], sampleSize: number, seed?: numbe
 }
 
 /**
- * The links of a deleted contact stay until the next start. A condition and not a join, so that the
- * order of the people, and with it the choice for a seed, stays the same.
+ * A deletion takes the contact's links with it since #8. A link that an earlier one left can still be
+ * there. A condition and not a join, so that the order of the people, and with it the choice for a
+ * seed, stays the same.
  */
 function linkedContactExists(): SQL {
   return exists(db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, graphEdges.srcId)));
