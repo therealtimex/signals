@@ -449,8 +449,12 @@ export function generateGoalTactic(
   const grounding = evidenceInstruction({ seenPostQuote, topic, purpose: "touch" });
   const dispatched = Boolean(options?.dispatched);
   const proposalContext = { contactId: contact.id, baseUrl, dispatched, progressInstruction };
+  // The goal alone doesn't fix the channel (#550): a dispatched run decides the next step first.
+  const nextStepFirst = dispatched
+    ? ` First decide and record the next step, as nurture step N3a says. The text below is for the case that it is a ${goal === "connect" || goal === "warm_conversation" || goal === "partnership" ? "private message" : "public comment"}; for another step, go by N3a and N4 instead.`
+    : "";
   const proposalPrompt = (task: string, steps: string[]) =>
-    `${task} You propose; the operator decides.\n\n${contactData()}\n\n${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`;
+    `${task} You propose; the operator decides.${nextStepFirst}\n\n${contactData()}\n\n${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`;
   const readOnly = dispatched
     ? "Follow the browser rules in nurture step N0, and only read."
     : "Use RealTimeX Browser / CDP, and only read.";
@@ -510,7 +514,7 @@ export function generateGoalTactic(
             : `When ${name} accepts, log connection_accepted; that marks the goal achieved.`,
         ],
         suggestedDraft: note,
-        agentPrompt: `Prepare a LinkedIn connection request to the contact from the acting profile.
+        agentPrompt: `Prepare a LinkedIn connection request to the contact from the acting profile.${nextStepFirst}
 
 ${contactData({ proposedNote: note || undefined })}
 

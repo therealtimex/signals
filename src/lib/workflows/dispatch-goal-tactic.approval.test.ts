@@ -89,9 +89,17 @@ function expectOneMandate(brief: string, goal: RelationshipGoal) {
   const steps = [...instructions.matchAll(/\bN(\d)([a-d])?\b/g)];
   expect(steps.length).toBeGreaterThan(0);
   for (const [, step, letter] of steps) {
+    if (step === "3" && letter === "a") {
+      expect(contract).toContain("\nN3a. Next step");
+      continue;
+    }
     expect(contract).toContain(`\nN${step}. `);
     if (letter) expect(contract.split(`\nN${step}. `)[1]).toMatch(new RegExp(`^ {4}${letter}\\. `, "m"));
   }
+  // The decision comes first (#550), and the prompt says which step its own text is for.
+  expect(instructions).toContain(`First decide and record the next step, as nurture step N3a says. The text below is for the case that it is a ${
+    NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind === "comment" ? "public comment" : "private message"
+  }; for another step, go by N3a and N4 instead.`);
   if (goal === "connect") {
     expect(instructions).toMatch(/^3\. Propose the connection request [^\n]*\. It is sent only after the operator approves it\.$/m);
     return;

@@ -52,6 +52,24 @@ describe("dispatch-goal-tactic tactic text for a LinkedIn contact (#593)", () =>
     rmSync(storageDir, { recursive: true, force: true });
   });
 
+  it("gives the run the waiting time chosen for it, else the template's, and refuses no value (#550)", async () => {
+    const contact = createDispatchContact("Yuri Probe");
+    const cases: Array<[Record<string, unknown>, number]> = [
+      [{ waitDaysAfterTouch: 12 }, 12], [{ waitDaysAfterTouch: 0 }, 0], [{ waitDaysAfterTouch: 99 }, 30],
+      [{}, 5], [{ waitDaysAfterTouch: "soon" }, 5], [{ waitDaysAfterTouch: null }, 5],
+    ];
+    for (const [body] of cases) {
+      const response = await POST(
+        new NextRequest(`http://127.0.0.1:3000/api/contacts/${contact.id}/dispatch-goal-tactic`, {
+          method: "POST", body: JSON.stringify({ goal: "warm_conversation", ...body }),
+        }),
+        { params: Promise.resolve({ id: contact.id }) },
+      );
+      expect(response.status).toBe(201);
+    }
+    expect(state.rtxCalls.map((call) => call.config?.waitDaysAfterTouch)).toEqual(cases.map(([, days]) => days));
+  });
+
   it("writes the LinkedIn tactic the run is for, with no placeholder and no unsupported trigger", async () => {
     const contact = createDispatchContact("Yuri Probe");
     upsertPersona({

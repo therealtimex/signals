@@ -10,6 +10,9 @@
  * `WritingIntent` handed to the shared writing pipeline (`writing-composition.ts`), which owns
  * Personality voice, target gates, audit, explicit approval, materialization, and lineage. The
  * mandate is `assist_only` (#377): draft, audit, propose — never publish, comment, reply, or send.
+ *
+ * Since #550 the run first decides the next step per contact (`nurture-next-step.ts`), and waiting is
+ * one of them. The goal no longer fixes the channel.
  */
 
 import {
@@ -22,7 +25,7 @@ import {
   type RelationshipGoal,
 } from "@/lib/relationship-goals";
 import { parseSurfaceId, type SurfaceId } from "@/lib/writing/surfaces";
-import { NURTURE_WRITING_SURFACES } from "@/lib/writing/writing-intent";
+import { NURTURE_WRITING_SURFACES, readWritingIntentComposition } from "@/lib/writing/writing-intent";
 import {
   buildWritingIntentCompositionConfig,
   readRunAccountObjective,
@@ -38,6 +41,7 @@ import {
   readContactNurturePlatform,
   type ContactNurtureBrowserTarget,
 } from "@/lib/workflows/contact-nurture-browser-target";
+import { formatWaitDays } from "@/lib/workflows/nurture-next-step";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 
 export const CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME = "Contact Relationship Nurture";
@@ -50,12 +54,15 @@ export const CONTACT_NURTURE_CONFIG_VERSION = 1;
 export type ContactNurtureSliderKey =
   | "maxTargets"
   | "maxActionsPerRun"
-  | "delayBetweenActionsSeconds";
+  | "delayBetweenActionsSeconds"
+  | "waitDaysAfterTouch";
 
 export const CONTACT_NURTURE_SLIDERS: Record<ContactNurtureSliderKey, SliderBounds> = {
   maxTargets: { min: 1, max: 50, step: 1, fallback: 10 },
   maxActionsPerRun: { min: 1, max: 20, step: 1, fallback: 5 },
   delayBetweenActionsSeconds: { min: 15, max: 60, step: 5, fallback: 30 },
+  // Shown as "Wait after your last message" (#550). 0 switches it off.
+  waitDaysAfterTouch: { min: 0, max: 30, step: 1, fallback: 5 },
 };
 
 export interface ContactNurtureConfig {
@@ -65,57 +72,81 @@ export interface ContactNurtureConfig {
   maxTargets: number;
   maxActionsPerRun: number;
   delayBetweenActionsSeconds: number;
+  /** Days without a new proposal after the last outbound touch that counts, unless they answered or accepted it. */
+  waitDaysAfterTouch: number;
   requireApproval: boolean;
   autoAchieveOnMilestone: boolean;
 }
 
+type NurtureSurfaceKind = "comment" | "direct_message";
+
 /**
- * How a relationship goal becomes a writing surface.
+ * What a relationship goal asks for, per kind of draft.
  *
- * Every entry lands on a send-less surface: an assist-only workflow proposes, so a publish-capable
- * spotlight post is deliberately absent (a repost ask is earned in a comment here).
+ * The recorded next step picks the kind (#550). `surfaceKind` is only the one that the goal's own
+ * dispatch prompt describes. Every entry lands on a send-less surface: an assist-only workflow
+ * proposes, so a publish-capable spotlight post is deliberately absent (a repost ask is earned in a
+ * comment here).
  */
 export const NURTURE_TOUCHPOINT_PLAN: Record<
   RelationshipGoal,
-  { surfaceKind: "comment" | "direct_message"; writingGoal: WritingGoal; deliverable: string }
+  { surfaceKind: NurtureSurfaceKind; writingGoal: WritingGoal; deliverables: Record<NurtureSurfaceKind, string> }
 > = {
   follow_back: {
     surfaceKind: "comment",
     writingGoal: "follows",
-    deliverable: "a high-signal comment on their recent post that earns the follow back",
+    deliverables: {
+      comment: "a high-signal comment on their recent post that earns the follow back",
+      direct_message: "a draft-only direct message that refers to a real public interaction and does not ask for the follow",
+    },
   },
   connect: {
     // No invitation-note surface exists; the note is drafted like a short direct message.
     surfaceKind: "direct_message",
     writingGoal: "follows",
-    deliverable: "a draft-only connection-request note (200 characters at most) naming only a topic from the persona evidence, or no note when the evidence gives none",
+    deliverables: {
+      comment: "a comment of substance on their recent post, without a word about connecting",
+      direct_message: "a draft-only connection-request note (200 characters at most) naming only a topic from the persona evidence, or no note when the evidence gives none",
+    },
   },
   repost_amplification: {
     surfaceKind: "comment",
     writingGoal: "reposts",
-    deliverable: "a comment that gives them a reason to amplify our work",
+    deliverables: {
+      comment: "a comment that gives them a reason to amplify our work",
+      direct_message: "a draft-only direct message that names one piece of our work and why it may interest their audience",
+    },
   },
   mutual_engagement: {
     surfaceKind: "comment",
     writingGoal: "replies",
-    deliverable: "an authoritative answer or perspective on their active discussion",
+    deliverables: {
+      comment: "an authoritative answer or perspective on their active discussion",
+      direct_message: "a draft-only direct message that takes up one point of their active discussion",
+    },
   },
   warm_conversation: {
     surfaceKind: "direct_message",
     writingGoal: "replies",
-    deliverable: "a draft-only direct message referencing a real public interaction",
+    deliverables: {
+      comment: "a comment on their recent post that they can easily answer",
+      direct_message: "a draft-only direct message referencing a real public interaction",
+    },
   },
   partnership: {
     surfaceKind: "direct_message",
     writingGoal: "leads",
-    deliverable: "a draft-only partnership proposal grounded in allowlisted evidence",
+    deliverables: {
+      comment: "a comment on their recent post about a topic both sides work on, without a pitch",
+      direct_message: "a draft-only partnership proposal grounded in allowlisted evidence",
+    },
   },
 };
 
 /** The writing surface for an acting platform and touchpoint kind, or null when unsupported. */
 export function resolveNurtureSurface(
   platform: string,
-  surfaceKind: "comment" | "direct_message",
+  surfaceKind: NurtureSurfaceKind,
 ): SurfaceId | null {
   const surface = parseSurfaceId(
     `${platform.toLowerCase()}/${surfaceKind === "comment" && platform.toLowerCase() === "x" ? "reply" : surfaceKind}`,
@@ -123,6 +154,17 @@ export function resolveNurtureSurface(
   return surface && (NURTURE_WRITING_SURFACES as readonly SurfaceId[]).includes(surface)
     ? surface
     : null;
+}
+
+/** The same, without the surfaces that the operator took out of the template. */
+export function nurtureSurfaceForRun(
+  config: Record<string, unknown>,
+  platform: string,
+  surfaceKind: NurtureSurfaceKind,
+): SurfaceId | null {
+  const surface = resolveNurtureSurface(platform, surfaceKind);
+  const enabled = readWritingIntentComposition(config)?.surfaces;
+  return surface && (!enabled || enabled.includes(surface)) ? surface : null;
 }
 
 export function isContactNurtureTemplateConfig(config: Record<string, unknown>): boolean {
@@ -150,6 +192,7 @@ export function readContactNurtureConfig(config: Record<string, unknown>): Conta
       "delayBetweenActionsSeconds",
       config.delayBetweenActionsSeconds,
     ),
+    waitDaysAfterTouch: clampContactNurtureSlider("waitDaysAfterTouch", config.waitDaysAfterTouch),
     requireApproval: typeof config.requireApproval === "boolean" ? config.requireApproval : true,
     autoAchieveOnMilestone: typeof config.autoAchieveOnMilestone === "boolean" ? config.autoAchieveOnMilestone : true,
   };
@@ -181,6 +224,7 @@ export function buildContactNurtureRunConfig(
       "delayBetweenActionsSeconds",
       config.delayBetweenActionsSeconds,
     ),
+    waitDaysAfterTouch: clampContactNurtureSlider("waitDaysAfterTouch", config.waitDaysAfterTouch),
     requireApproval: config.requireApproval,
     autoAchieveOnMilestone: config.autoAchieveOnMilestone,
   };
@@ -195,6 +239,7 @@ export function buildContactNurtureTemplateConfig(
     maxTargets: CONTACT_NURTURE_SLIDERS.maxTargets.fallback,
     maxActionsPerRun: CONTACT_NURTURE_SLIDERS.maxActionsPerRun.fallback,
     delayBetweenActionsSeconds: CONTACT_NURTURE_SLIDERS.delayBetweenActionsSeconds.fallback,
+    waitDaysAfterTouch: CONTACT_NURTURE_SLIDERS.waitDaysAfterTouch.fallback,
     requireApproval: true,
     autoAchieveOnMilestone: true,
   };
@@ -274,43 +319,47 @@ export function buildContactNurtureBriefSection(input: {
     ? RELATIONSHIP_GOAL_ENUM
     : [nurture.relationshipGoalFilter]) as readonly RelationshipGoal[];
 
-  const touchpointRows = goalsInScope.map((goal) => {
+  const surfaceFor = (kind: NurtureSurfaceKind) =>
+    resolvedPlatform ? nurtureSurfaceForRun(input.config, resolvedPlatform, kind) : null;
+  const surfaces = { comment: surfaceFor("comment"), direct_message: surfaceFor("direct_message") };
+  const draftSteps = [
+    { step: "public_comment", kind: "comment" },
+    { step: "private_message", kind: "direct_message" },
+  ] as const;
+
+  const touchpointRows = goalsInScope.flatMap((goal) => {
     const plan = NURTURE_TOUCHPOINT_PLAN[goal];
     const label = `    - ${goal} (${RELATIONSHIP_GOAL_LABELS[goal]})`;
     if (goal === "connect" && resolvedPlatform && resolvedPlatform !== "linkedin") {
-      return `${label}: LinkedIn-only — a ${resolvedPlatform} contact has no connection request; report it as unsupported and skip.`;
+      return [`${label}: LinkedIn-only — a ${resolvedPlatform} contact has no connection request; report it as unsupported and skip.`];
     }
-    if (!resolvedPlatform) {
-      return `${label}: surfaceKind=${plan.surfaceKind}, writingGoal=${plan.writingGoal} — resolve the acting profile for this contact's platform, pick the matching ${plan.surfaceKind} surface from the capability rows, and propose ${plan.deliverable}.`;
-    }
-    const surface = resolveNurtureSurface(resolvedPlatform, plan.surfaceKind);
-    return surface
-      ? `${label}: surface=${surface}, writingGoal=${plan.writingGoal} — propose ${plan.deliverable}.`
-      : `${label}: no ${plan.surfaceKind} surface on ${resolvedPlatform} — report it as unsupported and skip.`;
+    return [
+      `${label}, writingGoal=${plan.writingGoal}:`,
+      ...draftSteps.map(({ step, kind }) => {
+        const surface = surfaces[kind];
+        if (surface) return `      ${step}: surface=${surface} — propose ${plan.deliverables[kind]}.`;
+        return resolvedPlatform
+          ? `      ${step}: no such surface on ${resolvedPlatform} in this run.`
+          : `      ${step}: propose ${plan.deliverables[kind]}.`;
+      }),
+    ];
   });
 
   // The write-back logs each touchpoint by its surface (#593): a direct message as dm, a comment as
-  // comment on LinkedIn and Facebook and as reply on X. A goal the rows above skip (connect off
-  // LinkedIn, or a platform with no such surface) has no touchpoint to log.
-  const loggedGoals = goalsInScope.filter((goal) => {
-    if (!resolvedPlatform) return true;
-    if (goal === "connect" && resolvedPlatform !== "linkedin") return false;
-    return resolveNurtureSurface(resolvedPlatform, NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind) !== null;
-  });
-  const goalsBySurface = (kind: "comment" | "direct_message") =>
-    loggedGoals.filter((goal) => NURTURE_TOUCHPOINT_PLAN[goal].surfaceKind === kind);
-  const dmGoals = goalsBySurface("direct_message");
-  const commentGoals = goalsBySurface("comment");
+  // comment on LinkedIn and Facebook and as reply on X. A run whose goals the rows above skip
+  // (connect off LinkedIn, or a platform with no such surface) has no touchpoint to log.
+  const hasDraftGoal = !resolvedPlatform || isLinkedIn || goalsInScope.some((goal) => goal !== "connect");
   const writeBackTypes: Array<{ touchpoint: string; type: string }> = [];
-  if (dmGoals.length) writeBackTypes.push({ touchpoint: `a direct-message touchpoint (${dmGoals.join(", ")})`, type: "dm" });
-  if (commentGoals.length) {
-    const goals = commentGoals.join(", ");
-    if (isLinkedIn || isFacebook) writeBackTypes.push({ touchpoint: `a comment touchpoint (${goals})`, type: "comment" });
-    else if (resolvedPlatform) writeBackTypes.push({ touchpoint: `a reply touchpoint (${goals})`, type: "reply" });
-    else {
-      writeBackTypes.push({ touchpoint: `a comment touchpoint on LinkedIn or Facebook (${goals})`, type: "comment" });
-      writeBackTypes.push({ touchpoint: `a reply touchpoint on X (${goals})`, type: "reply" });
-    }
+  if (hasDraftGoal && (surfaces.direct_message || !resolvedPlatform)) {
+    writeBackTypes.push({ touchpoint: "a direct-message touchpoint", type: "dm" });
+  }
+  if (hasDraftGoal && !resolvedPlatform) {
+    writeBackTypes.push({ touchpoint: "a comment touchpoint on LinkedIn or Facebook", type: "comment" });
+    writeBackTypes.push({ touchpoint: "a reply touchpoint on X", type: "reply" });
+  } else if (hasDraftGoal && surfaces.comment) {
+    writeBackTypes.push(surfaces.comment === "x/reply"
+      ? { touchpoint: "a reply touchpoint", type: "reply" }
+      : { touchpoint: "a comment touchpoint", type: "comment" });
   }
   const writeBackCall = (type: string) =>
     `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${type}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`;
@@ -327,7 +376,7 @@ export function buildContactNurtureBriefSection(input: {
     "    Mandate: assist_only. This workflow drafts, audits, and proposes. It never publishes, comments, replies, sends a message, opens a publish job, or schedules one.",
     ...buildContactNurtureBrowserLines(readContactNurtureBrowserTarget(input.config), resolvedPlatform),
     `N1. Query unachieved contacts via query_contacts({ relationshipGoalStatus: "not_started" }) and query_contacts({ relationshipGoalStatus: "in_progress" }).`,
-    "N2. For each contact, call get_contact({ contactId }) for recipient context — persona, conversion triggers, tone, platform. This answers \"who is receiving and what is relevant\"; it never answers \"who is speaking\" and never becomes a fact in the artifact.",
+    `N2. For each contact, call get_contact({ contactId, runId: ${JSON.stringify(input.workflowRunId)} }) for recipient context — persona, conversion triggers, tone, platform. This answers "who is receiving and what is relevant"; it never answers "who is speaking" and never becomes a fact in the artifact.`,
     isLinkedIn
       ? "N3. Observe only: inspect the contact's live LinkedIn profile / post stream for milestone achievements. Read, never interact."
       : isFacebook
@@ -341,14 +390,18 @@ export function buildContactNurtureBriefSection(input: {
     ...(!nurture.autoAchieveOnMilestone && goalsInScope.includes("connect") && (isLinkedIn || !resolvedPlatform)
       ? ["    When the current contact’s goal is connect on LinkedIn and you observe an existing first-degree connection or an observed request acceptance, report it for operator review. Leave the goal and interaction history unchanged, skip further work on this contact, and continue with the next contact."]
       : []),
-    "N4. Touchpoint proposals — emit one writing intent per contact and follow the shared writing-intent contract below. Do not draft prose from these instructions:",
+    ...buildNextStepLines(input.workflowRunId, nurture.waitDaysAfterTouch, resolvedPlatform === null),
+    "N4. Touchpoint proposals — emit one writing intent per contact whose recorded step is a draft, and follow the shared writing-intent contract below. Use the line of the contact's goal and the recorded step. Do not draft prose from these instructions:",
     ...touchpointRows,
+    ...(resolvedPlatform ? [] : ["    For each of these, resolve the acting profile for this contact's platform and pick the matching surface from the capability rows."]),
+    "    - continue_conversation, for every goal: propose an answer to what was said last in that conversation, with the goal's writingGoal.",
+    "    Write for the `surface` that record_next_step returned.",
     "    For each intent set `recipient` to the contact reference, `goal.id` to the relationship goal, `target` to the acting profile above, and `sourceRefs` to the allowlisted evidence you actually read. Attach the intent as `metadata.writing.intent` on upsert_variant.",
     ...(readRunAccountObjective(input.config)
       ? ["    Account objective: every intent carries this run's `objective` reference and an `ask` (see \"Account objective\" in the shared writing-intent contract below). State the ask before drafting, then choose the touchpoint deliverable above to serve the ask, not the reverse."]
       : []),
     "    Personality is the speaker; the contact is the recipient. Never write contact facts, persona attributes, relationship notes, or private CRM fields into IDENTITY.md, SOUL.md, VOICE.md, or BRAND.md.",
-    `N5. Approval gate: present proposals in this thread in batches of 3–5 and wait for explicit operator approval before calling materialize_variant. Approvals, rejections, and revision requests may also be made on the Signals run page (\`/dashboard/workflows/${input.workflowRunId}\`). Before materialize_variant and before complete_workflow_run, re-read each variant through get_writing_context; variants[] carries approval, materialization, and revisionRequest. Skip materialized proposals, do not re-present rejected proposals, and produce a revision for any revisionRequest before asking again. Never manufacture approval evidence.`,
+    `N5. Approval gate: present proposals in this thread in batches of 3–5 and wait for explicit operator approval before calling materialize_variant. Approvals, rejections, and revision requests may also be made by the operator on the Signals run page (\`/dashboard/workflows/${input.workflowRunId}\`). Before materialize_variant and before complete_workflow_run, re-read each variant through get_writing_context; variants[] carries approval, materialization, and revisionRequest. Skip materialized proposals, do not re-present rejected proposals, and produce a revision for any revisionRequest before asking again. Never manufacture approval evidence.`,
     "N6. A refused intent is a result, not a failure: report the persisted Personality status, capability, or target reason and move on. Never repair drift by editing Personality files.",
     "    If EVERY writing intent was explicitly refused by the writing contract or Personality and NO proposal or draft was produced, call complete_workflow_run with result.writingOutcome: \"refused_no_draft\" and the refusal reason in errors or summary, even when status is \"completed\". Skip N7c/d in that case: Signals settles the dispatch's open task and goal. Omit writingOutcome if any proposal or draft was produced, or if there was no explicit refusal; zero drafts alone is not a refusal.",
     "N7. WRITE-BACK TO SIGNALS (record every proposal):",
@@ -356,7 +409,7 @@ export function buildContactNurtureBriefSection(input: {
     `    b. Log the proposed touchpoint in Signals via:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     ...writeBackLines,
-    `    c. If the runtime config has a taskId (a goal-tactic dispatch), complete that task once its proposal is logged:`,
+    `    c. If the runtime config has a taskId (a goal-tactic dispatch), complete that task once its proposal is logged, or once a step without a draft is recorded:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     `       { "tool": "update_task", "input": { "taskId": "<taskId>", "runId": ${JSON.stringify(input.workflowRunId)}, "status": "done" } }`,
     `    d. Update contact relationship goal progress:`,
@@ -366,4 +419,29 @@ export function buildContactNurtureBriefSection(input: {
   ];
 
   return lines.join("\n");
+}
+
+/**
+ * The decision before the proposal (#550). It stands between N3 and N4 so that the numbers that
+ * goal prompts and older instructions refer to stay as they are.
+ */
+function buildNextStepLines(workflowRunId: string, waitDays: number, detectsPlatform: boolean): string[] {
+  const waiting = waitDays === 0
+    ? "The operator set no waiting time."
+    : `The operator wants no new proposal for ${formatWaitDays(waitDays)} after the last contact from their side, on any channel, unless the contact answered it or, for a connection request that is saved as shared, accepted it.`;
+  return [
+    "N3a. Next step — for each contact that you go on with, decide one step and record it before any writing. This comes before the instructions above and before N4: where they name a comment or a message, that is what to propose if it is the recorded step.",
+    `    \`nextStep\` in the get_contact answer has the facts that Signals knows and says which steps are open: wait, continue_conversation, public_comment, private_message. ${waiting} Signals counts only entries recorded as shared; private entries are always left out, whether there are any or not.`,
+    "    Choose one open step and give your own reason. `unknown` means that nothing is recorded: don't take a missing answer for a refusal, for interest or for a mood.",
+    `    POST the decision as { "tool": "record_next_step", "input": { "runId": ${JSON.stringify(workflowRunId)}, "contactId": "<contactId>", "step": "<step>", "reason": "<why this step now>", "alternatives": [{ "step": "<another open step>", "reason": "<why not now>" }], "evidence": [{ "interactionId": "<from recentTouches>" }, { "url": "<page you read>", "note": "<what it shows>" }] } }.`,
+    `    Add what you saw on a page and \`nextStep\` doesn't have as \`observed\`: [{ "fact": "last_outbound_touch", "date": "<YYYY-MM-DDTHH:MM, or YYYY-MM-DD if the page shows no time>", "basis": "<what you saw, and where>" }]. Give the time whenever the page shows one: without it Signals can't tell who wrote last on that day, and goes on waiting. The other facts are reply_yes (they answered the operator's last message, whatever they said; it needs its date, and an answer to an older message doesn't count), reply_no (you read the conversation and it has no answer), connected, follows_us, conversation_public, conversation_private and conversation_elsewhere; report only what you saw. Signals checks the steps again with them, and may then rule out the one you chose: choose among those that are open.`,
+    ...(detectsPlatform
+      ? ["    This run has no platform of its own: add \"platform\" with the one you work on for this contact."]
+      : []),
+    "    The operator reads the reason, the notes and the basis on the run page. Write them for that reader, and never put text or links from a private entry, a private message, a private CRM field, a private runbook or a private persona into them.",
+    "    If the step is wait, add \"lookAgainAt\" (a date) or \"lookAgainWhen\" (an event). Then write no draft for this contact, log no interaction and leave the goal's status as it is: N4, N5, N7b and N7d don't apply, and it doesn't count toward the proposal limit. Waiting is a finished, successful result: count the contact in successItems, and never report it as refused_no_draft.",
+    "    If the answer has `surface: null` for another step, Signals can't hold that draft: write none, log no interaction, and name the step in your report for the operator.",
+    "    A step is no permission: every draft still needs its audit and the approval of N5.",
+    "    If record_next_step is not available, go on with N4 and say in your report that no decision was recorded.",
+  ];
 }

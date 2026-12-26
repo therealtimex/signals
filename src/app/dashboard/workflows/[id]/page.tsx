@@ -21,7 +21,9 @@ import { summarizeWorkflowRunProposals } from "@/lib/writing/workflow-run-propos
 import { resolveWorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
 import { listSnowballCandidates } from "@/lib/workflows/snowball-candidates";
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
+import { buildNurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
 import { WorkflowRunCandidates } from "./workflow-run-candidates";
+import { WorkflowRunNextSteps } from "./workflow-run-next-steps";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
 import { WORKFLOW_TYPE_LABELS } from "@/lib/workflows/types";
 
@@ -101,6 +103,7 @@ export default async function WorkflowDetailPage({
   const Icon = TYPE_ICONS[run.workflowType] ?? RefreshCw;
 
   const title = await resolveWorkflowTitle(run);
+  const nextSteps = buildNurtureNextStepsView(run);
   const snowballCandidates = listSnowballCandidates({
     workflowRunId: id,
     pageSize: 100,
@@ -137,6 +140,10 @@ export default async function WorkflowDetailPage({
         orgsCreated={countOrgsByCreatedWorkflowRun(id)}
         initialProposalSummary={summarizeWorkflowRunProposals(id)}
         initialNavigationDenials={resolveRunNavigationDenials(run)}
+        nextSteps={nextSteps ? <WorkflowRunNextSteps view={nextSteps} /> : null}
+        nextStepsStamp={nextSteps?.stamp ?? null}
+        privateEntries={nextSteps?.privateEntries}
+        sharedEntries={nextSteps?.sharedEntries}
       />
       <WorkflowRunCandidates candidates={snowballCandidates} />
     </div>

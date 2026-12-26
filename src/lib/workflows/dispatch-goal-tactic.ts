@@ -44,7 +44,10 @@ import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relations
 import { describeContactRunbookUse } from "@/lib/runbook/hand-off";
 import { wrapUntrustedText } from "@/lib/untrusted-data";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
-import { CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME } from "@/lib/workflows/contact-relationship-nurture";
+import {
+  CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
+  clampContactNurtureSlider,
+} from "@/lib/workflows/contact-relationship-nurture";
 import {
   claimRelationshipGoalForDispatch,
   settleGoalTacticDispatchFailure,
@@ -374,6 +377,8 @@ export type DispatchGoalTacticInput = {
   contactId: string;
   goal?: RelationshipGoal;
   customPrompt?: string;
+  /** The waiting time for this run (#550); without it, the template's. */
+  waitDaysAfterTouch?: number;
   signalsBaseUrl?: string;
 };
 
@@ -522,6 +527,9 @@ export async function dispatchGoalTactic(
       templateId: template.id,
       config: {
         ...parseTemplateConfig(template.config),
+        ...(input.waitDaysAfterTouch === undefined
+          ? {}
+          : { waitDaysAfterTouch: clampContactNurtureSlider("waitDaysAfterTouch", input.waitDaysAfterTouch) }),
         targetContactId: contact.id,
         targetContactName: contact.name,
         targetPlatform: contactPlatform,

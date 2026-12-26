@@ -106,8 +106,10 @@ function convert(schema: z.ZodTypeAny): Record<string, unknown> {
   switch (def.typeName) {
     // `.optional().describe(...)` hangs the description on the wrapper, so unwrapping blind
     // silently drops it — and the tool schema is the only place an agent reads field guidance.
+    // A `.catch()` ignores a value of another type; the inner schema says what it reads.
     case "ZodOptional":
     case "ZodDefault":
+    case "ZodCatch":
       return {
         ...convert(def.innerType!),
         ...(def.description ? { description: def.description } : {}),

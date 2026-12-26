@@ -213,6 +213,14 @@ hard limits in `src/lib/writing/variant-writing.ts` and the skill's `writing-cli
 A partnership proposal is a `direct_message` draft with `goal.id = "partnership"`. There is no
 publish-capable spotlight-post surface for an assist-only consumer.
 
+## The step before the proposal
+
+Since #550 a nurture run records one step per contact before any writing: wait, continue a
+conversation, comment in public, or write privately. The goal no longer fixes the surface. The step
+does, and `NURTURE_TOUCHPOINT_PLAN` holds what to propose for the goal on each. The rules are in
+`src/lib/workflows/nurture-next-step.ts`, and `docs/agent-tools.md` describes the tool
+(`record_next_step`). A step is no approval: a draft still passes the audit and the approval gate.
+
 ## Opting a workflow in
 
 Four edits, no new engine:
@@ -235,7 +243,7 @@ Four edits, no new engine:
    internally valid — an X sample handed to a LinkedIn run is both wrong advice and an intent the
    schema rejects. With no target resolved, the brief says so and defers surface choice per contact.
 4. **Emit intents from the workflow's own brief section**, as
-   `buildContactNurtureBriefSection` does: map the workflow's goal to a surface, name the
+   `buildContactNurtureBriefSection` does: map the workflow's goal (and, for nurture, the recorded step) to a surface, name the
    recipient reference and evidence, and tell the agent to attach the intent as
    `metadata.writing.intent` on `upsert_variant`.
 
@@ -269,6 +277,7 @@ own goals map onto it.
 | Reusable opt-in + composed brief | `src/lib/workflows/writing-composition.ts` |
 | Platform-native lane | `src/lib/workflows/signals-writing.ts` |
 | First consumer | `src/lib/workflows/contact-relationship-nurture.ts` |
+| Next step of a nurture run: rules, record | `src/lib/workflows/nurture-next-step.ts`, `src/lib/workflows/nurture-decisions.ts` |
 | Approval gate | `src/lib/writing/variant-writing.ts`, `src/lib/writing/materialize.ts` |
 | Publish refusal | `src/lib/publish/send-to-agent.ts` |
 | Account objective schema, normalization, preview | `src/lib/writing/account-objective.ts` |

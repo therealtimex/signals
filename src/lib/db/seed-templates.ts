@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 44;
+export const SEED_VERSION = 45;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -665,7 +665,8 @@ assist_only. You draft, audit, and propose. You never publish, comment, reply, s
 2. For each target contact:
    - Read recipient context with get_contact({ contactId }) — interests, conversion triggers, tone, archetype. Recipient context selects relevance; it never becomes the speaker and never becomes a fact.
    - Observe their live stream read-only to check whether the milestone is already achieved (followed back, reposted). If achieved, call update_contact({ contactId, relationshipGoalStatus: "achieved" }).
-   - If unachieved, emit one writing intent and hand it to the shared writing-intent contract in the brief. Do not author prose from these instructions.
+   - If unachieved, decide the next step before any writing, as the brief says: wait and look again, continue an existing conversation, propose a public comment, or propose a private message. Record it with record_next_step. Waiting is a finished, successful result.
+   - Only if the recorded step is a draft, emit one writing intent and hand it to the shared writing-intent contract in the brief. Do not author prose from these instructions.
 
 ## Voice and privacy boundary
 - The workspace Personality answers "who is speaking". The contact answers "who is receiving".

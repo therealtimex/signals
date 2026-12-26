@@ -48,6 +48,8 @@ describe("ContactNurtureFields", () => {
     expect(html).toContain("8 actions");
     expect(html).toContain("Safety sleep delay");
     expect(html).toContain("45s delay");
+    expect(html).toContain("Wait after your last message");
+    expect(html).toContain("5 days");
     expect(html).toContain('data-mode="locked_explicit"');
     expect(html).toContain('data-reason="assist_only_mandate"');
     expect(html).toContain("Approval before anything is sent");

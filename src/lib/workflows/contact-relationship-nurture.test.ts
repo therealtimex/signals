@@ -57,9 +57,12 @@ describe("nurture touchpoint plan", () => {
       const plan = NURTURE_TOUCHPOINT_PLAN[goal];
       expect(plan).toBeDefined();
       for (const platform of ["x", "linkedin", "facebook"]) {
-        const surface = resolveNurtureSurface(platform, plan.surfaceKind);
-        expect(surface).not.toBeNull();
-        expect(getSurfaceCapabilities(surface!).publish).toBe("draft_only");
+        for (const kind of ["comment", "direct_message"] as const) {
+          const surface = resolveNurtureSurface(platform, kind);
+          expect(surface).not.toBeNull();
+          expect(getSurfaceCapabilities(surface!).publish).toBe("draft_only");
+          expect(plan.deliverables[kind]).toBeTruthy();
+        }
       }
     }
   });
@@ -81,6 +84,7 @@ describe("buildContactNurtureRunConfig", () => {
       maxTargets: 99,
       maxActionsPerRun: 0,
       delayBetweenActionsSeconds: 10,
+      waitDaysAfterTouch: 31,
       requireApproval: false,
       autoAchieveOnMilestone: true,
     });
@@ -92,6 +96,7 @@ describe("buildContactNurtureRunConfig", () => {
       maxTargets: 50,
       maxActionsPerRun: 1,
       delayBetweenActionsSeconds: 15,
+      waitDaysAfterTouch: 30,
       requireApproval: false,
       autoAchieveOnMilestone: true,
     });
@@ -202,7 +207,7 @@ describe("buildContactNurtureBriefSection", () => {
       });
 
       expect(brief).toContain("Approval gate: locked_explicit (assist_only_mandate)");
-      expect(brief).toContain("Approvals, rejections, and revision requests may also be made on the Signals run page");
+      expect(brief).toContain("Approvals, rejections, and revision requests may also be made by the operator on the Signals run page");
       expect(brief).toContain("revisionRequest");
       expect(brief).toContain("Never manufacture approval evidence");
       expect(brief).not.toContain("still required");

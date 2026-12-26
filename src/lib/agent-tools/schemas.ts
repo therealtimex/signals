@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PLATFORMS } from "@/lib/db/platforms";
+import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
   IDENTITY_PROVENANCE_KIND_ENUM,
@@ -15,6 +15,7 @@ import {
   RELATIONSHIP_GOAL_ENUM,
   RELATIONSHIP_GOAL_STATUS_ENUM,
 } from "@/lib/relationship-goals";
+import { NURTURE_OBSERVED_FACTS, NURTURE_STEPS } from "@/lib/workflows/nurture-next-step";
 
 const funnelStage = z.enum([
   "prospect",
@@ -229,9 +230,13 @@ export const getContactSchema = z.object({
   includeLocalOnly: z.boolean().optional().describe(
     "Include local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
   ),
+  // Ignored before #550, so a value that names no nurture run still changes nothing.
+  runId: z.string().optional().catch(undefined).describe(
+    "The Contact Relationship Nurture run you work in. Adds nextStep: the facts for the contact's next step and which steps are open. Any other value is ignored.",
+  ),
 });
 
-export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true }).extend({
+export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, runId: true }).extend({
   visibility: z.enum(["internal", "public"]).optional(),
 });
 
@@ -730,6 +735,41 @@ export const upsertPersonaSchema = z
       data.workflowRunId !== undefined,
     { message: "At least one persona field is required besides contactId" },
   );
+
+const nextStepText = (max: number) => z.string().trim().min(1).max(max);
+
+export const recordNextStepSchema = z.object({
+  runId: z.string().min(1).describe("The Contact Relationship Nurture run you work in."),
+  contactId: z.string().min(1),
+  step: z.enum(NURTURE_STEPS).describe(
+    "wait: write nothing now and look again later. continue_conversation: answer in a conversation that exists. public_comment, private_message: propose one.",
+  ),
+  reason: nextStepText(1_000).describe("Why this step now, for the operator. No text or links from private entries, private messages, private CRM fields, a private runbook or a private persona. At most 1000 characters."),
+  alternatives: z.array(z.object({
+    step: z.enum(NURTURE_STEPS),
+    reason: nextStepText(500).describe("Why not now. At most 500 characters."),
+  })).max(10).optional().describe("The other steps you considered. Signals adds the ones it ruled out."),
+  evidence: z.array(z.object({
+    interactionId: z.string().min(1).max(200).optional().describe("A shared entry of this contact, from nextStep.recentTouches or list_interactions."),
+    url: z.string().url().max(2_000).regex(/^https?:\/\//i, "url must be an http(s) link").optional().describe("A page you read. Never fetched."),
+    note: nextStepText(300).optional().describe("What it shows. At most 300 characters."),
+  }).refine((entry) => (entry.interactionId === undefined) !== (entry.url === undefined), "Give interactionId or url, one of the two."))
+    .max(10).optional().describe("What the decision rests on: up to 10 entries, each with interactionId or url."),
+  observed: z.array(z.object({
+    fact: z.enum(NURTURE_OBSERVED_FACTS).describe(
+      "last_outbound_touch: the operator's last message to them, on any channel. reply_yes: they answered that message, whatever they said; an answer to an older message is a conversation, not reply_yes. reply_no: you read that conversation and it has no answer. connected: connected on LinkedIn. follows_us: they follow the operator. conversation_public, conversation_private, conversation_elsewhere: a conversation exists in public on this platform, in its private messages, or on another channel.",
+    ),
+    date: z.string().max(40).optional().describe("When it happened: 2026-01-31T15:00 when the page shows the time (any ISO 8601 time), else 2026-01-31. A day without a time is the whole day where Signals runs. Required for last_outbound_touch. reply_yes counts as an answer only with its date, and only if it isn't older than the last message."),
+    basis: nextStepText(300).describe("What you saw, and where. At most 300 characters."),
+  })).max(20).optional().describe(
+    "Facts you saw on a page and nextStep doesn't have. Shown as your report. The last report of a fact counts.",
+  ),
+  lookAgainAt: z.string().max(40).optional().describe(
+    "When to look again: 2026-01-31 or an ISO 8601 time, in the future. For wait it defaults to the end of the waiting time, when one runs.",
+  ),
+  lookAgainWhen: nextStepText(300).optional().describe("Or the event after which to look again. At most 300 characters. Signals stores and shows it; it sets no reminder."),
+  platform: z.enum(PLATFORM_ENUM).optional().describe("The platform you work on for this contact. Read only when the run has no platform of its own."),
+});
 
 export const listMailAccountsSchema = z.object({});
 

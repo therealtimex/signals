@@ -429,7 +429,8 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       platformTarget: { id: `tgt_${platform}`, platform, name: "Owner", handle: "owner" },
     });
 
-    expect(brief("linkedin")).toContain("- connect (Connect): surface=linkedin/direct_message");
+    expect(brief("linkedin")).toContain("- connect (Connect), writingGoal=follows:\n      public_comment: surface=linkedin/comment");
+    expect(brief("linkedin")).toContain("      private_message: surface=linkedin/direct_message");
     expect(brief("linkedin")).toContain("connection-request note");
     expect(brief("x")).toContain("- connect (Connect): LinkedIn-only");
   });
@@ -447,18 +448,23 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       return brief.slice(brief.indexOf("b. Log the proposed touchpoint"), brief.indexOf("c. If target taskId"));
     };
 
+    // The recorded step picks the surface (#550), so a goal can end in either.
     it.each([
-      { platform: "linkedin", goal: "connect", type: "dm" },
-      { platform: "linkedin", goal: "warm_conversation", type: "dm" },
-      { platform: "linkedin", goal: "follow_back", type: "comment" },
-      { platform: "facebook", goal: "partnership", type: "dm" },
-      { platform: "facebook", goal: "repost_amplification", type: "comment" },
-      { platform: "x", goal: "warm_conversation", type: "dm" },
-      { platform: "x", goal: "mutual_engagement", type: "reply" },
-    ] as const)("$platform $goal logs $type", ({ platform, goal, type }) => {
+      { platform: "linkedin", goal: "connect", publicType: "comment" },
+      { platform: "linkedin", goal: "follow_back", publicType: "comment" },
+      { platform: "facebook", goal: "partnership", publicType: "comment" },
+      { platform: "x", goal: "warm_conversation", publicType: "reply" },
+      { platform: "x", goal: "mutual_engagement", publicType: "reply" },
+      { platform: "x", goal: "all", publicType: "reply" },
+    ] as const)("$platform $goal logs a direct message as dm and the public one as $publicType", ({ platform, goal, publicType }) => {
       const text = writeBack(platform, goal);
-      expect(text).toContain(`"interactionType": "${type}"`);
-      expect(text.match(/"interactionType"/g)).toHaveLength(1);
+      expect(text).toMatch(/For a direct-message touchpoint:\n.*"interactionType": "dm"/);
+      expect(text).toMatch(new RegExp(`For a ${publicType} touchpoint:\\n.*"interactionType": "${publicType}"`));
+      expect(text.match(/"interactionType"/g)).toHaveLength(2);
+    });
+
+    it("logs nothing for a connection request off LinkedIn", () => {
+      expect(writeBack("x", "connect")).toContain("(None: this run's goals have no touchpoint on this platform.)");
     });
 
     // #610 review: the brief skips a platform with no such surface, yet logged a reply for it.
@@ -468,11 +474,11 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
       expect(text).toContain("(None: this run's goals have no touchpoint on this platform.)");
     });
 
-    it("names each type by surface when the run covers every goal", () => {
-      const text = writeBack("linkedin", "all");
-      expect(text).toMatch(/For a direct-message touchpoint \(connect, warm_conversation, partnership\):\n.*"interactionType": "dm"/);
-      expect(text).toMatch(/For a comment touchpoint \(follow_back, repost_amplification, mutual_engagement\):\n.*"interactionType": "comment"/);
-      expect(writeBack("x", "all")).toMatch(/For a direct-message touchpoint \(warm_conversation, partnership\):\n.*"interactionType": "dm"/);
+    it("names each type by platform when the run finds the platform per contact", () => {
+      const text = writeBack("", "all");
+      expect(text).toMatch(/For a direct-message touchpoint:\n.*"interactionType": "dm"/);
+      expect(text).toMatch(/For a comment touchpoint on LinkedIn or Facebook:\n.*"interactionType": "comment"/);
+      expect(text).toMatch(/For a reply touchpoint on X:\n.*"interactionType": "reply"/);
     });
   });
 

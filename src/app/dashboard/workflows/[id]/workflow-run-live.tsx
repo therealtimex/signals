@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -35,6 +36,7 @@ import { WorkflowRunProposalsPanel } from "./workflow-run-proposals";
 import { WorkflowRunAgentThreadButton } from "./workflow-run-agent-thread-button";
 import type { WorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
 import { getWorkflowOutcomeMetrics } from "@/lib/workflows/snowball-outcome";
+import { nurtureNextStepsStamp } from "@/lib/workflows/nurture-next-step";
 
 const NO_NAVIGATION_DENIALS: RunNavigationDenial[] = [];
 
@@ -150,6 +152,10 @@ export function WorkflowRunLive({
   orgsCreated = 0,
   initialProposalSummary = null,
   initialNavigationDenials = NO_NAVIGATION_DENIALS,
+  nextSteps = null,
+  nextStepsStamp = null,
+  privateEntries,
+  sharedEntries,
 }: {
   initialRun: WorkflowRunWithSteps;
   initialAgentThread: WorkflowRunAgentThread;
@@ -158,6 +164,14 @@ export function WorkflowRunLive({
   orgsCreated?: number;
   initialProposalSummary?: WorkflowRunProposalSummary | null;
   initialNavigationDenials?: RunNavigationDenial[];
+  /** The next-step decisions of a nurture run (#550), rendered on the server. */
+  nextSteps?: ReactNode;
+  /** What `nextSteps` was rendered from; null for a run without next steps. */
+  nextStepsStamp?: string | null;
+  /** By contact id: a recent private entry, for the person who approves. */
+  privateEntries?: Record<string, string>;
+  /** The same for a shared entry that the decision doesn't know. */
+  sharedEntries?: Record<string, string>;
 }) {
   const { data, isPolling } = useWorkflowPolling(initialRun.id, initialRun.status);
   const [proposalSummary, setProposalSummary] = useState(initialProposalSummary);
@@ -186,6 +200,22 @@ export function WorkflowRunLive({
   useEffect(() => {
     if (polledProposalSummary !== undefined) setProposalSummary(polledProposalSummary);
   }, [polledProposalSummary]);
+  // The decisions are rendered on the server, and polling brings only their stored part. When it
+  // brings something new, the page renders again, once per change.
+  const router = useRouter();
+  const shownStamp = useRef(nextStepsStamp);
+  const polledStamp = nextStepsStamp !== null && data
+    ? nurtureNextStepsStamp({
+        result: data.run.result,
+        drafts: data.proposalSummary?.total ?? 0,
+        finished: data.isComplete,
+      })
+    : null;
+  useEffect(() => {
+    if (polledStamp === null || polledStamp === shownStamp.current) return;
+    shownStamp.current = polledStamp;
+    router.refresh();
+  }, [polledStamp, router]);
   const updateProposalSummary = useCallback((summary: WorkflowRunProposalSummary) => {
     setProposalSummary(summary);
   }, []);
@@ -323,9 +353,13 @@ export function WorkflowRunLive({
 
       <WorkflowRunSubjectsPanel subjects={subjects} />
 
+      {nextSteps}
+
       {proposalSummary !== null ? (
         <WorkflowRunProposalsPanel
           runId={run.id}
+          privateEntries={privateEntries}
+          sharedEntries={sharedEntries}
           refreshKey={`${run.status}:${run.processedItems}:${proposalSummary.pendingReview}:${proposalSummary.materialized}:${proposalSummary.rejected}`}
           onSummaryChange={updateProposalSummary}
         />

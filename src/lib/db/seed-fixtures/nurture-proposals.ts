@@ -392,6 +392,7 @@ export async function seedNurtureProposalFixture(
     maxTargets: 3,
     maxActionsPerRun: 3,
     delayBetweenActionsSeconds: 30,
+    waitDaysAfterTouch: 5,
     requireApproval: true,
     autoAchieveOnMilestone: true,
   };

@@ -10,6 +10,8 @@ import { dispatchGoalTactic, DISPATCH_PREFLIGHT_FAILED } from "@/lib/workflows/d
 const dispatchSchema = z.object({
   goal: z.enum(RELATIONSHIP_GOAL_ENUM).optional(),
   customPrompt: z.string().optional(),
+  // Ignored before #550, so a value that is no number still changes nothing.
+  waitDaysAfterTouch: z.number().optional().catch(undefined),
 });
 
 export async function POST(
@@ -33,6 +35,7 @@ export async function POST(
       contactId: id,
       goal: data.goal,
       customPrompt: data.customPrompt,
+      waitDaysAfterTouch: data.waitDaysAfterTouch,
       signalsBaseUrl: resolveSignalsBaseUrlFromRequest(req),
     });
     return NextResponse.json(result, { status: 201 });
