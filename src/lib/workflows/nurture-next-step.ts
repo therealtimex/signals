@@ -51,6 +51,7 @@ const TOUCH_LABELS: Partial<Record<InteractionType, string>> = {
   intro: "an introduction",
   quote: "a quote post",
   connection_request: "a connection request",
+  follow: "a follow",
 };
 
 export function nurtureTouchLabel(type: string): string {

@@ -7,6 +7,7 @@
  * else: not in a tool answer, the brief, the stored result, or a JSON route.
  *
  * A shared entry that the decision doesn't know is told, too: the proposal may be approved days later.
+ * What was sent for the run itself isn't: that is the decision carried out.
  */
 import { and, desc, eq, gte, inArray, isNull, lte, not, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
@@ -17,7 +18,7 @@ import {
   isContactNurtureTemplateConfig,
   readContactNurtureConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
-import { readNurtureDecisions, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
+import { readNurtureDecisions, readWaitingTouch, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
 import {
   NURTURE_TOUCH_TYPES,
   formatNurtureDate,
@@ -47,7 +48,7 @@ export type NurtureNextStepsView = {
   rows: NurtureNextStepRow[];
   /** The short sentence for a contact's draft, by contact id. */
   privateEntries: Record<string, string>;
-  /** The same for a shared entry that the decision doesn't know, or that has no decision. */
+  /** The same for a shared entry that the decision doesn't know, or a waiting time without a decision. */
   sharedEntries: Record<string, string>;
   stamp: string;
 };
@@ -58,8 +59,10 @@ const PROPOSAL_LOG_TYPES = ["dm", "comment", "reply"];
 /** The contacts' entries of one scope that happened or were recorded since a moment, newest first. */
 function listEntries(contactIds: string[], scope: "shared" | "local_only", since: number, now: number) {
   if (contactIds.length === 0) return [];
+  const types = inArray(interactions.interactionType, [...NURTURE_TOUCH_TYPES]);
   return db
     .select({
+      id: interactions.id,
       contactId: interactions.contactId,
       type: interactions.interactionType,
       direction: interactions.direction,
@@ -70,7 +73,12 @@ function listEntries(contactIds: string[], scope: "shared" | "local_only", since
     .where(and(
       inArray(interactions.contactId, contactIds),
       eq(interactions.scope, scope),
-      inArray(interactions.interactionType, [...NURTURE_TOUCH_TYPES]),
+      // A new connection or follower changes which steps are open, as a message does.
+      scope === "local_only" ? types : or(
+        types,
+        eq(interactions.interactionType, "connection_accepted"),
+        and(eq(interactions.interactionType, "follow"), eq(interactions.direction, "inbound")),
+      ),
       or(gte(interactions.occurredAt, since), gte(interactions.createdAt, since)),
       lte(interactions.occurredAt, now),
       not(and(
@@ -85,12 +93,30 @@ function listEntries(contactIds: string[], scope: "shared" | "local_only", since
 
 type Entry = ReturnType<typeof listEntries>[number];
 
+/** Ids of the entries that this run caused: replies that Signals sent for it after an approval. */
+function listOwnEntries(runId: string, contactIds: string[]): Set<string> {
+  if (contactIds.length === 0) return new Set();
+  const rows = db
+    .select({ id: interactions.id })
+    .from(interactions)
+    .where(and(
+      inArray(interactions.contactId, contactIds),
+      eq(interactions.workflowRunId, runId),
+      eq(interactions.direction, "outbound"),
+    ))
+    .all();
+  return new Set(rows.map(({ id }) => id));
+}
+
 function privateEntryText(entry: Entry): string {
   // A synced entry doesn't say who wrote, so it is "with", not "to" or "from".
   return `Your private entries show ${nurtureTouchLabel(entry.type)} with this person on ${formatNurtureDate(entry.occurredAt)}.`;
 }
 
-function sharedEntryText(entry: Entry): string {
+function sharedEntryText(entry: Pick<Entry, "type" | "direction" | "occurredAt">): string {
+  if (entry.type === "connection_accepted") {
+    return `Shared entries now show that you and this person connected on ${formatNurtureDate(entry.occurredAt)}.`;
+  }
   const who = entry.direction === "outbound" ? "from you" : entry.direction === "inbound" ? "from this person" : "with this person";
   return `Shared entries now show ${nurtureTouchLabel(entry.type)} ${who} on ${formatNurtureDate(entry.occurredAt)}.`;
 }
@@ -115,7 +141,8 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
   }
   const decisions = new Map(readNurtureDecisions(run.result).map((decision) => [decision.contactId, decision]));
   const contactIds = [...new Set([...decisions.keys(), ...drafts.keys()])];
-  const names = new Map(getContactsByIds(contactIds).map((contact) => [contact.id, contact.name]));
+  const contacts = getContactsByIds(contactIds);
+  const names = new Map(contacts.map((contact) => [contact.id, contact.name]));
   const now = Math.floor(Date.now() / 1000);
   const waitDays = readContactNurtureConfig(config).waitDaysAfterTouch;
   const waitStart = now - waitDays * DAY_SECONDS;
@@ -124,14 +151,19 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
     if (entry.occurredAt > waitStart) privateEntries[entry.contactId] ??= privateEntryText(entry);
   }
   const sharedEntries: Record<string, string> = {};
-  const since = Math.min(waitStart, ...Array.from(decisions.values(), (decision) => decision.recordedAt));
-  for (const entry of listEntries(contactIds, "shared", since, now)) {
-    if (sharedEntries[entry.contactId]) continue;
-    const decision = decisions.get(entry.contactId);
-    if (decision && isNewToDecision(entry, decision)) {
-      sharedEntries[entry.contactId] = `${sharedEntryText(entry)} The decision was made without it.`;
-    } else if (!decision && entry.occurredAt > waitStart) {
-      sharedEntries[entry.contactId] = `${sharedEntryText(entry)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
+  const own = listOwnEntries(run.id, contactIds);
+  const since = Math.min(...Array.from(decisions.values(), (decision) => decision.recordedAt));
+  for (const entry of listEntries([...decisions.keys()], "shared", since, now)) {
+    const decision = decisions.get(entry.contactId)!;
+    if (sharedEntries[entry.contactId] || own.has(entry.id) || !isNewToDecision(entry, decision)) continue;
+    sharedEntries[entry.contactId] = `${sharedEntryText(entry)} The decision was made without it.`;
+  }
+  // A run from before this setting had no waiting time, so nothing is said about one.
+  const undecided = typeof config.waitDaysAfterTouch === "number" ? contacts.filter(({ id }) => !decisions.has(id)) : [];
+  for (const contact of undecided) {
+    const touch = readWaitingTouch(config, contact, now, own);
+    if (touch) {
+      sharedEntries[contact.id] = `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
     }
   }
   const finished = ["completed", "failed", "cancelled"].includes(run.status);

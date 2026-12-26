@@ -7,16 +7,20 @@ import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getProgress } from "@/app/api/workflows/[id]/progress/route";
 import { GET as getProposals } from "@/app/api/workflows/[id]/proposals/route";
 import { GET as getRun } from "@/app/api/workflows/[id]/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { db } from "@/lib/db/client";
 import { createContact, deleteContact } from "@/lib/db/queries/contacts";
+import { createEngagement } from "@/lib/db/queries/engagements";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { interactions, workflowRuns } from "@/lib/db/schema";
 import { seedNurtureProposalFixture } from "@/lib/db/seed-fixtures/nurture-proposals";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
@@ -56,6 +60,13 @@ function text(runId: string): string {
 
 const record = (runId: string, contactId: string, extra: Record<string, unknown>) =>
   invokeAgentTool("record_next_step", { runId, contactId, reason: "They were just written to.", ...extra });
+
+/** As Signals stores an approved reply that it sent on X. */
+const sentReply = (contactId: string, workflowRunId: string) => createEngagement({
+  contactId, platformAccountId: null, engagementType: "reply", direction: "outbound", content: "Sent.",
+  templateId: null, workflowRunId, contentPostId: null, platform: "x", platformEngagementId: null,
+  threadId: null, source: "agent", platformData: "{}",
+});
 
 beforeEach(() => {
   resetCoreTables();
@@ -203,6 +214,36 @@ describe("a shared entry that the decision was made without", () => {
     entry(contact.id, "inbound", now() - 2 * DAY);
     expect(text(run.id)).toContain("Shared entries now show an email from this person");
   });
+
+  it("is told for a new connection and a new follower, and not for a follow of your own", async () => {
+    for (const [interactionType, said] of [
+      ["connection_accepted", /Shared entries now show that you and this person connected on \d+ \w+ \d{4}\. The decision was made without it\./],
+      ["follow", /Shared entries now show a follow from this person on \d+ \w+ \d{4}\. The decision was made without it\./],
+    ] as const) {
+      const contact = createContact({ name: "Lee Probe" });
+      const run = nurtureRun();
+      await record(run.id, contact.id, { step: "wait", lookAgainWhen: "They accept." });
+      const later = { contactId: contact.id, interactionType, platform: "linkedin" as const, occurredAt: now() };
+      logInteraction({ ...later, direction: "inbound" });
+      if (interactionType === "follow") logInteraction({ ...later, direction: "outbound", scope: "shared" });
+      expect(text(run.id)).not.toMatch(/Shared entries|private entries/);
+      logInteraction({ ...later, direction: "inbound", scope: "shared" });
+      expect(text(run.id)).toMatch(said);
+    }
+  });
+
+  it("is not what the run itself sent, but what others sent and what came back", async () => {
+    const contact = createContact({ name: "Lee Probe" });
+    const [run, other] = [nurtureRun(), nurtureRun()];
+    await record(run.id, contact.id, { step: "public_comment" });
+    sentReply(contact.id, run.id);
+    expect(text(run.id)).not.toContain("Shared entries now show");
+    const elsewhere = sentReply(contact.id, other.id);
+    expect(text(run.id)).toContain("Shared entries now show a reply from you");
+    db.delete(interactions).where(eq(interactions.engagementId, elsewhere.id)).run();
+    entry(contact.id, "inbound", now());
+    expect(text(run.id)).toContain("Shared entries now show an email from this person");
+  });
 });
 
 describe("with drafts of the same run", () => {
@@ -237,9 +278,6 @@ describe("with drafts of the same run", () => {
     await record(run.id, waiting!, { step: "wait", lookAgainWhen: "They answer." });
     updateWorkflowRun(stored.id, { processedItems: 3 });
     // The same decision on the run that holds the drafts.
-    const { db } = await import("@/lib/db/client");
-    const { interactions, workflowRuns } = await import("@/lib/db/schema");
-    const { eq } = await import("drizzle-orm");
     db.update(workflowRuns).set({ result: getWorkflowRun(run.id)!.result }).where(eq(workflowRuns.id, stored.id)).run();
 
     expect(text(stored.id)).toContain("The decision is to wait, and there is a draft for this contact under Proposals.");
@@ -255,6 +293,31 @@ describe("with drafts of the same run", () => {
     });
     expect(view.rows.find((row) => row.contactId === undecided)).toMatchObject({ decision: null, sharedEntry: view.sharedEntries[undecided] });
     db.delete(interactions).where(eq(interactions.id, shared.id)).run();
+
+    // No waiting time runs, or the run never had one: nothing is said about it.
+    const { config } = getWorkflowRun(stored.id)!;
+    const sharedNow = (days: number | undefined, entries: Array<Partial<Parameters<typeof logInteraction>[0]>>) => {
+      const rows = entries.map((entry) => logInteraction({
+        contactId: undecided, interactionType: "email", direction: "outbound", scope: "shared", occurredAt: now() - DAY, ...entry,
+      }));
+      updateWorkflowRun(stored.id, { config: JSON.stringify({ ...JSON.parse(config!), waitDaysAfterTouch: days }) });
+      const said = buildNurtureNextStepsView(getWorkflowRun(stored.id)!)!.sharedEntries;
+      updateWorkflowRun(stored.id, { config });
+      for (const row of rows) db.delete(interactions).where(eq(interactions.id, row.id)).run();
+      return said;
+    };
+    expect(sharedNow(5, [{}])).toHaveProperty(undecided);
+    expect(sharedNow(undefined, [{}])).toEqual({});
+    expect(sharedNow(0, [{}])).toEqual({});
+    expect(sharedNow(5, [{ direction: "inbound" }])).toEqual({});
+    expect(sharedNow(5, [{ direction: null }])).toEqual({});
+    // A newer entry without a direction starts no wait and doesn't hide the one that did.
+    expect(sharedNow(5, [{ occurredAt: now() - 2 * DAY }, { interactionType: "call", direction: null }])[undecided])
+      .toContain("Shared entries now show an email from you");
+    expect(sharedNow(5, [{ occurredAt: now() - 2 * DAY }, { direction: "inbound" }])).toEqual({});
+    const own = sentReply(undecided, stored.id);
+    expect(sharedNow(5, [])).toEqual({});
+    db.delete(interactions).where(eq(interactions.engagementId, own.id)).run();
 
     const params = { params: Promise.resolve({ id: stored.id }) };
     const request = () => new Request("http://127.0.0.1/api") as never;

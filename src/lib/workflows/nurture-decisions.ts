@@ -271,6 +271,23 @@ export function readNurtureNextStep(runId: string, contact: ContactDTO) {
   };
 }
 
+/**
+ * The contact entry that this run's waiting time counts from, by the shared entries alone, or null
+ * when none runs now: no such entry, an answer, an accepted request, or the setting is off.
+ * `leaveOut` holds ids of entries that don't count here.
+ */
+export function readWaitingTouch(
+  config: Record<string, unknown>,
+  contact: ContactDTO,
+  now: number,
+  leaveOut: ReadonlySet<string>,
+): NurtureTouch | null {
+  const record = readRecord(config, contact, now);
+  const touches = record.touches.filter((touch) => !leaveOut.has(touch.interactionId));
+  const running = evaluateNurtureNextStep({ ...record, touches }, [], now).waitUntil !== null;
+  return (running && touches.find((touch) => touch.direction === "outbound")) || null;
+}
+
 export type RecordNextStepInput = {
   runId: string;
   contactId: string;

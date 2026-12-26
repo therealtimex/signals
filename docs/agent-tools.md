@@ -484,7 +484,8 @@ it writes.
   holds for the message that an agent records after the operator has sent it, too. Mail sync also stores
   `local_only` entries. None of these start the waiting time. A note in the answer says that private
   entries are left out; it reads the same whether there are any or not. The run page tells the operator
-  about a recent private entry, and about a shared one that the decision was made without.
+  about a recent private entry, and about a shared touch, connection or new follower that the decision was
+  made without, except for what the run itself sent.
 - **Rules.** `wait` is always open. For `waitDaysAfterTouch` days (0 to 30, 5 by default, 0 is off) after
   the last outbound touch that counts, on whichever channel it was, it is the only open step, unless the
   contact answered it or accepted the connection request. A connection with a known date, from a shared
