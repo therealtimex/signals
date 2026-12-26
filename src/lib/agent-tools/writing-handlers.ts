@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { getLaunchById } from "@/lib/db/queries/launches";
+import { getVariantById } from "@/lib/db/queries/variants";
+import { outdatedDecision } from "@/lib/workflows/nurture-decision-news";
 import { approvalEvidenceSchema } from "@/lib/writing/contracts";
 import {
   approveLaunchEvidence,
@@ -69,7 +72,10 @@ export async function handleApproveVoiceProfile(input: z.infer<typeof approveVoi
 }
 
 export async function handleMaterializeVariant(input: z.infer<typeof materializeVariantSchema>) {
-  return materializeVariant(input);
+  const result = await materializeVariant(input);
+  const variant = getVariantById(input.variantId);
+  const launch = variant && getLaunchById(variant.launchId);
+  return { ...result, ...outdatedDecision(launch, variant) };
 }
 
 export async function handleRevokeVariantApproval(input: z.infer<typeof revokeVariantApprovalSchema>) {

@@ -25,6 +25,7 @@ import {
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 type VisibilityOptions = { includeLocalOnly?: boolean };
@@ -72,6 +73,7 @@ export function getContactRelationshipStrength(
     .where(
       and(
         eq(interactions.contactId, contactId),
+        isNotProposed(),
         options?.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
       ),
     )
@@ -196,6 +198,7 @@ export function getOrgRelationshipSummary(orgId: string, options?: SummaryOption
           or(eq(interactions.orgId, orgId), inArray(interactions.contactId, allIds)),
           // A seen post isn't an exchange with the contact (#593).
           ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+          isNotProposed(),
           options?.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
         ),
       ).all()
@@ -204,6 +207,7 @@ export function getOrgRelationshipSummary(orgId: string, options?: SummaryOption
           eq(interactions.orgId, orgId),
           ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
           countPrivate ? undefined : eq(interactions.scope, "shared"),
+          isNotProposed(),
         ),
       ).all();
 

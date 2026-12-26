@@ -321,7 +321,7 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
 
     expect(answer).toMatchObject({ success: true, rtxDispatched: true, runbook: null });
     expect(Object.keys(answer).sort()).toEqual([
-      "rtxDispatched", "runbook", "success", "tactic", "task", "taskId", "threadName", "threadPath", "workflowRunId",
+      "replyThread", "rtxDispatched", "runbook", "success", "tactic", "task", "taskId", "threadName", "threadPath", "workflowRunId",
     ]);
     expect(answer.tactic.readiness).toBe("thin_evidence");
     expect(lastBrief()).not.toContain(TAG);

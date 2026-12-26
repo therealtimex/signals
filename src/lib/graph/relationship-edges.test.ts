@@ -33,6 +33,21 @@ describe("relationship-edges", () => {
     expect(db.select().from(graphEdges).all()).toHaveLength(0);
   });
 
+  it("gives a connect goal the time at which the connection was seen last, not first", () => {
+    seedOwner();
+    const contact = createContact({ name: "Known for long" });
+    projectOwnerConnectedTo(contact.id, "sync:linkedin");
+    db.update(graphEdges).set({ firstSeenAt: 1_700_000_000, lastSeenAt: 1_700_000_000 }).run();
+    updateContact(contact.id, { relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+
+    projectOwnerConnectedTo(contact.id, "sync:linkedin");
+
+    const edge = db.select().from(graphEdges).get()!;
+    expect(edge.firstSeenAt).toBe(1_700_000_000);
+    expect(edge.lastSeenAt).toBeGreaterThan(1_700_000_000);
+    expect(getContactById(contact.id)).toMatchObject({ relationshipGoalStatus: "achieved", relationshipGoalUpdatedAt: edge.lastSeenAt });
+  });
+
   it("writes owner → contact follows for X sync", () => {
     const owner = seedOwner();
     const contact = createContact({ name: "Following" });

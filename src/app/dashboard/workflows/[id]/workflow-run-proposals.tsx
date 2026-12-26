@@ -13,6 +13,7 @@ import type {
   WorkflowRunProposalSummary,
   WorkflowRunProposals,
 } from "@/lib/writing/workflow-run-proposals";
+import { resolveProposalState, type ProposalDelivery } from "@/lib/writing/proposal-state";
 import type { AccountObjective } from "@/lib/writing/account-objective";
 import { RELATIONSHIP_GOAL_LABELS } from "@/lib/relationship-goals";
 import { isConnectionNote } from "@/lib/writing/connection-note";
@@ -43,25 +44,42 @@ function capabilityLabel(capability: string): string {
   return "Unsupported";
 }
 
+const DELIVERY_LABELS: Record<Exclude<ProposalDelivery, "none">, string> = {
+  scheduled: "Scheduled",
+  sending: "Being sent · not confirmed",
+  unconfirmed: "Marked as sent · not confirmed",
+  sent: "Sent",
+  failed: "Sending failed",
+};
+
 function proposalStatus(proposal: ValidWorkflowRunProposal): string {
-  if (proposal.materializedContentItemId) {
-    return proposal.capability.publish === "draft_only" || proposal.capability.publish === "export_only"
-      ? "Materialized · export only"
-      : "Materialized";
+  const state = resolveProposalState(proposal);
+  switch (state) {
+    case "materialized":
+      return proposal.capability.publish === "draft_only" || proposal.capability.publish === "export_only"
+        ? "Materialized · export only"
+        : "Materialized";
+    case "changed":
+      return "Approved · saved text is different";
+    case "rejected":
+      return "Rejected";
+    case "invalid":
+    case "blocked":
+      return "Blocked by audit";
+    case "revision_requested":
+      return "Revision requested";
+    case "revoked":
+      if (proposal.approval.revokedReason === "objective_source_stale") return OBJECTIVE_CHANGED_STATUS;
+      return proposal.approval.revokedReason
+        ? `Revoked · ${proposal.approval.revokedReason.replaceAll("_", " ")}`
+        : "Revoked";
+    case "approved":
+      return "Approved";
+    case "awaiting_review":
+      return "Awaiting review";
+    default:
+      return DELIVERY_LABELS[state];
   }
-  if (proposal.variantStatus === "rejected" || proposal.approval.state === "rejected") {
-    return "Rejected";
-  }
-  if (proposal.audit?.verdict === "block") return "Blocked by audit";
-  if (proposal.revisionRequest) return "Revision requested";
-  if (proposal.approval.state === "revoked") {
-    if (proposal.approval.revokedReason === "objective_source_stale") return OBJECTIVE_CHANGED_STATUS;
-    return proposal.approval.revokedReason
-      ? `Revoked · ${proposal.approval.revokedReason.replaceAll("_", " ")}`
-      : "Revoked";
-  }
-  if (proposal.approval.state === "approved") return "Approved";
-  return "Awaiting review";
 }
 
 function isPendingReview(proposal: ValidWorkflowRunProposal): boolean {
@@ -191,7 +209,7 @@ function ProposalCard({
           <Badge variant="secondary">{capabilityLabel(proposal.capability.publish)}</Badge>
           <Badge
             variant={
-              status === "Rejected" || status === "Blocked by audit"
+              status === "Rejected" || status === "Blocked by audit" || status === DELIVERY_LABELS.failed
                 ? "destructive"
                 : status === OBJECTIVE_CHANGED_STATUS
                   ? "warning"
@@ -372,6 +390,8 @@ export function WorkflowRunProposalsPanel({
             <p className="text-xs text-muted-foreground">
               {data.summary.total} total · {data.summary.pendingReview} awaiting review ·{" "}
               {data.summary.materialized} materialized · {data.summary.rejected} rejected
+              {data.summary.scheduled ? ` · ${data.summary.scheduled} scheduled` : ""}
+              {data.summary.sent ? ` · ${data.summary.sent} sent` : ""}
             </p>
           ) : null}
         </div>

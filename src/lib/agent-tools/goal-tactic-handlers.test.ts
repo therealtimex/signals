@@ -146,6 +146,20 @@ describe("dispatch_goal_tactic and set_default_platform_target (#593)", () => {
     });
   });
 
+  it("dispatch_goal_tactic hands on the caller's thread, and a wrong form of it stops nothing (#553)", async () => {
+    const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+    for (const [replyThread, handedOn] of [
+      [{ threadSlug: "mine" }, { threadSlug: "mine" }],
+      ["mine", { threadSlug: "" }],
+      [undefined, undefined],
+    ] as const) {
+      state.rtxCalls.length = 0;
+      const answer = await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "warm_conversation", replyThread });
+      expect(answer).toMatchObject({ success: true, rtxDispatched: true });
+      expect((state.rtxCalls[0] as { replyThread?: unknown }).replyThread).toEqual(handedOn);
+    }
+  });
+
   it("keeps a formerly valid first-identity dispatch when the preferred identity's target is incompatible", async () => {
     const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
     createIdentity({

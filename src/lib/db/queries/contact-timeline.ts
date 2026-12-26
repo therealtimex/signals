@@ -6,6 +6,7 @@ import {
   isInteractionType,
 } from "@/lib/db/interaction-types";
 import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
+import { isProposedInteraction } from "@/lib/db/queries/interaction-proposals";
 import { listAttachmentsForParent } from "@/lib/db/queries/media-attachments";
 import { contentActivities, contentItems, interactions, mediaAssets } from "@/lib/db/schema";
 import { serializeMediaAttachment, type MediaAttachmentDTO } from "@/lib/serializers/media-attachment";
@@ -25,6 +26,8 @@ export type ContactTimelineItem = {
   contentPostId: string | null;
   platform: string | null;
   isMeaningful: boolean;
+  /** Only proposed: nothing was sent (#553). */
+  isProposal: boolean;
   attachments: MediaAttachmentDTO[];
 };
 
@@ -41,6 +44,7 @@ type TimelineRow = {
   contentPostId: string | null;
   platform: string | null;
   isMeaningful: number;
+  isProposal: boolean;
 };
 
 function resolveAttachments(
@@ -89,14 +93,16 @@ export function listContactTimeline(
       contentPostId: interactions.contentPostId,
       platform: interactions.platform,
       isMeaningful: interactions.isMeaningful,
+      metadata: interactions.metadata,
     })
     .from(interactions)
     .where(eq(interactions.contactId, contactId))
     .all()
-    .map((row) => ({
+    .map(({ metadata, ...row }) => ({
       ...row,
       kind: "interaction" as const,
       isMeaningful: row.isMeaningful ? 1 : 0,
+      isProposal: isProposedInteraction(metadata),
     }));
 
   const activityRows = db
@@ -123,6 +129,7 @@ export function listContactTimeline(
       ...row,
       kind: "content_activity" as const,
       isMeaningful: 0,
+      isProposal: false,
     }));
 
   const merged: TimelineRow[] = [...interactionRows, ...activityRows].sort(
@@ -153,6 +160,7 @@ export function listContactTimeline(
       contentPostId: row.contentPostId,
       platform: row.platform,
       isMeaningful: row.isMeaningful === 1,
+      isProposal: row.isProposal,
       attachments,
     };
   });

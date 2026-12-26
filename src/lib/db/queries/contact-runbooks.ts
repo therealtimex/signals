@@ -2,6 +2,7 @@ import { and, eq, gt, gte, inArray, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 import { contactRunbooks, interactions, runbookJobs } from "@/lib/db/schema";
 import type { ContactRunbook } from "@/lib/db/types";
@@ -127,6 +128,7 @@ function hasNewInboundInteraction(contactId: string, since: number, sharedOnly =
           inArray(interactions.direction, ["inbound", "mutual"]),
           ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
           sharedOnly ? eq(interactions.scope, "shared") : undefined,
+          isNotProposed(),
         ),
       )
       .limit(1)

@@ -489,7 +489,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_goal_tactic: {
     name: "dispatch_goal_tactic",
     description:
-      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix. The run works with shared evidence, or says that it is missing; with includeLocalOnly: true its agent also gets the contact's private persona, seen posts, exchanges and runbook. The recorded task and the returned tactic use the shared persona, or none, either way. A fresh runbook for the contact and goal also goes to the run's agent; `runbook` in the result says whether it was used, and is null when there is none. A runbook that is stale or expired is left out, and the dispatch runs without it.",
+      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix. The run works with shared evidence, or says that it is missing; with includeLocalOnly: true its agent also gets the contact's private persona, seen posts, exchanges and runbook. The recorded task and the returned tactic use the shared persona, or none, either way. A fresh runbook for the contact and goal also goes to the run's agent; `runbook` in the result says whether it was used, and is null when there is none. A runbook that is stale or expired is left out, and the dispatch runs without it. Name your own thread in replyThread to get the run's one short report there when it ends; `replyThread` in the result says where the report goes.",
     category: "workflows",
     schema: dispatchGoalTacticSchema,
     parameters: zodToParameters(dispatchGoalTacticSchema),
@@ -507,7 +507,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   complete_workflow_run: {
     name: "complete_workflow_run",
     description:
-      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed.",
+      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed. A Contact Relationship Nurture run's thread, the orchestrator brief and the webhook get a report with fixed wording instead of your summary, which stays with the run; the thread gets it once, also when you call this again.",
     category: "workflows",
     schema: completeWorkflowRunSchema,
     parameters: zodToParameters(completeWorkflowRunSchema),
@@ -570,7 +570,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_writing_context: {
     name: "get_writing_context",
     description:
-      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy. A private launch or niche comes without names and texts (redacted: true) unless includeLocalOnly is true; pass it when you work on that launch.",
+      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy. A private launch or niche comes without names and texts (redacted: true) unless includeLocalOnly is true; pass it when you work on that launch. A variant of a Contact Relationship Nurture run has `outdated` when a newer shared entry came after the recorded next step.",
     category: "content",
     schema: getWritingContextSchema,
     parameters: zodToParameters(getWritingContextSchema),
@@ -987,7 +987,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   log_interaction: {
     name: "log_interaction",
-    description: "Append an interaction event for a contact, including manual comments, posts, messages and connection requests. Optional url/platform record the action; repeated links append separate events. A connection request does not achieve a connect goal.",
+    description: "Append an interaction event for a contact, including manual comments, posts, messages and connection requests. Optional url/platform record the action; repeated links append separate events. A connection request does not achieve a connect goal. Set proposal: true for something that was only proposed: the entry then doesn't count as contact with the person.",
     category: "graph",
     schema: logInteractionSchema,
     parameters: zodToParameters(logInteractionSchema),
@@ -1089,7 +1089,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   materialize_variant: {
     name: "materialize_variant",
-    description: "Materialize a current audited and approved writing variant into one approved content artifact.",
+    description: "Materialize a current audited and approved writing variant into one approved content artifact. For a draft of a Contact Relationship Nurture run, `outdated` in the result says that a newer shared entry came after the recorded next step.",
     category: "graph",
     schema: materializeVariantSchema,
     parameters: zodToParameters(materializeVariantSchema),

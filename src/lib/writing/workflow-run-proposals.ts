@@ -1,6 +1,6 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { launches, variants } from "@/lib/db/schema";
+import { contentItems, contentPosts, launches, variants } from "@/lib/db/schema";
 import type { Variant } from "@/lib/db/types";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
 import { listVariantsByLaunchId, isWritingVariant } from "@/lib/db/queries/variants";
@@ -13,6 +13,8 @@ import {
   variantWritingSchema,
   type ApprovalState,
 } from "@/lib/writing/contracts";
+import { resolveProposalDelivery, type ProposalDelivery } from "@/lib/writing/proposal-state";
+import { readContentWritingState } from "@/lib/writing/content-writing";
 import { contentTypeForSurface, type SurfaceId } from "@/lib/writing/surfaces";
 import { isWritingComposedConfig, type WritingIntentAsk } from "@/lib/writing/writing-intent";
 import type { AccountObjective } from "@/lib/writing/account-objective";
@@ -44,6 +46,9 @@ export interface WorkflowRunProposalSummary {
   rejected: number;
   blocked: number;
   revoked: number;
+  /** Of the materialized ones: scheduled, and really sent (#553). */
+  scheduled: number;
+  sent: number;
 }
 
 /** ADR-549-17: an evidenced customer pain carries the cited claims' text, never just ids. */
@@ -85,6 +90,10 @@ export interface ValidWorkflowRunProposal {
   capability: { publish: PublishCapability };
   mandate: "assist_only" | null;
   materializedContentItemId: string | null;
+  /** What Signals knows about sending the materialized content (#553). */
+  delivery: ProposalDelivery;
+  /** The content item no longer holds the text of this proposal, or it never did. */
+  isSavedTextChanged: boolean;
   revisionRequest: { requestedAt: number; note: string; evidenceKind: "ui" } | null;
   variantStatus: Variant["status"];
   href: string;
@@ -164,7 +173,34 @@ function emptySummary(): WorkflowRunProposalSummary {
     rejected: 0,
     blocked: 0,
     revoked: 0,
+    scheduled: 0,
+    sent: 0,
   };
+}
+
+/** `texts`: null when the item has no writing record, empty when it can't be read. */
+type SavedContent = { delivery: ProposalDelivery; body: string | null; texts: string[] | null };
+
+/** By content item id: how far sending got, and the text that is saved now. */
+function listSavedContent(contentItemIds: string[]): Map<string, SavedContent> {
+  if (contentItemIds.length === 0) return new Map();
+  // Only a post that the platform gave an id proves that the text went out.
+  const confirmed = new Set(db.select({ id: contentPosts.contentItemId }).from(contentPosts)
+    .where(and(
+      inArray(contentPosts.contentItemId, contentItemIds),
+      eq(contentPosts.status, "published"),
+      isNotNull(contentPosts.platformPostId),
+    )).all().map(({ id }) => id));
+  return new Map(db.select().from(contentItems)
+    .where(inArray(contentItems.id, contentItemIds)).all()
+    .map((item) => {
+      const state = readContentWritingState(item);
+      return [item.id, {
+        delivery: resolveProposalDelivery(item.status, confirmed.has(item.id)),
+        body: item.body,
+        texts: state.kind === "absent" ? null : state.kind === "valid" ? state.writing.units.texts : [],
+      }];
+    }));
 }
 
 function invalidReason(issues: Array<{ path: PropertyKey[]; message: string }>): string {
@@ -206,6 +242,8 @@ export function listWorkflowRunProposals(
       : [],
   ))];
   const contacts = new Map(getContactsByIds(contactIds).map((contact) => [contact.id, contact]));
+  const savedContent = listSavedContent(parsedRows.flatMap(({ parsed }) =>
+    parsed.success && parsed.data.materializedContentItemId ? [parsed.data.materializedContentItemId] : []));
   const claimsByLaunch = new Map(launchRows.map((launch) => [launch.id, spineClaims(launch.metadata)]));
   // Every launch of a run stamps the same objective (same run config); read the first one.
   const objectiveLaunch = [...launchRows]
@@ -245,6 +283,7 @@ export function listWorkflowRunProposals(
       };
     }
     const writing = parsed.data;
+    const saved = savedContent.get(writing.materializedContentItemId ?? "");
     const recipientRef = writing.intent?.recipient ?? null;
     const contact = recipientRef ? contacts.get(recipientRef.contactId) : undefined;
     const identity = contact?.identities.find((entry) => entry.platform === recipientRef?.platform)
@@ -292,6 +331,11 @@ export function listWorkflowRunProposals(
       capability: writing.capability,
       mandate: composition.success ? composition.data.mandate : null,
       materializedContentItemId: writing.materializedContentItemId ?? null,
+      delivery: saved?.delivery ?? "none",
+      isSavedTextChanged: saved !== undefined && (
+        saved.body !== writing.units.texts[0]
+        || (saved.texts !== null && JSON.stringify(saved.texts) !== JSON.stringify(writing.units.texts))
+      ),
       revisionRequest: writing.revisionRequest
         ? {
             requestedAt: writing.revisionRequest.requestedAt,
@@ -316,6 +360,8 @@ export function listWorkflowRunProposals(
     if (rejected) result.rejected += 1;
     if (blocked) result.blocked += 1;
     if (materialized) result.materialized += 1;
+    if (proposal.delivery === "scheduled") result.scheduled += 1;
+    if (proposal.delivery === "sent") result.sent += 1;
     if (proposal.approval.state === "approved" && !materialized) result.approved += 1;
     if (proposal.approval.state === "revoked") result.revoked += 1;
     if (
