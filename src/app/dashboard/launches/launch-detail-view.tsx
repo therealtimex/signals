@@ -18,9 +18,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { AudienceNiches } from "@/components/audience-niches";
+import type { LaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { LaunchWithDetails } from "@/lib/db/queries/launches";
 import {
   formatLaunchDate,
+  formatPeopleCount,
   parseAudienceSpec,
   sortVariantsForBoard,
 } from "@/lib/launches-display";
@@ -45,6 +48,8 @@ export type LinkedGoalChip = {
 interface LaunchDetailViewProps {
   launch: LaunchWithDetails;
   linkedGoals: LinkedGoalChip[];
+  /** Set when the audience can be said in words. */
+  audience?: LaunchAudience | null;
   onEditLaunch?: () => void;
   onAddVariant?: () => void;
   onEditVariant?: (variantId: string) => void;
@@ -89,9 +94,32 @@ function AudienceSpecCard({ audienceSpecRaw }: { audienceSpecRaw: string | null 
   );
 }
 
+function simulationText({ peopleCount, sampleLimit }: LaunchAudience): string {
+  if (peopleCount === 0) return "";
+  const taken = peopleCount > sampleLimit ? `${sampleLimit} of them, chosen at random` : "all of them";
+  return ` A simulation takes ${taken}, unless it is started with other settings.`;
+}
+
+function NicheAudience({ audience }: { audience: LaunchAudience }) {
+  const several = audience.niches.length > 1;
+  return (
+    <div className="space-y-2 text-sm">
+      <AudienceNiches niches={audience.niches} />
+      <p>
+        {formatPeopleCount(audience.peopleCount)} now{several && ", each counted once"}
+      </p>
+      <p className="text-muted-foreground">
+        This number changes when people join or leave the {several ? "niches" : "niche"}.
+        {simulationText(audience)}
+      </p>
+    </div>
+  );
+}
+
 export function LaunchDetailView({
   launch,
   linkedGoals,
+  audience,
   onEditLaunch,
   onAddVariant,
   onEditVariant,
@@ -159,7 +187,11 @@ export function LaunchDetailView({
           <CardTitle className="text-base">Audience</CardTitle>
         </CardHeader>
         <CardContent>
-          <AudienceSpecCard audienceSpecRaw={launch.audienceSpec} />
+          {audience ? (
+            <NicheAudience audience={audience} />
+          ) : (
+            <AudienceSpecCard audienceSpecRaw={launch.audienceSpec} />
+          )}
         </CardContent>
       </Card>
 

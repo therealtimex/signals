@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -21,13 +22,17 @@ import {
 } from "@/components/ui/select";
 import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { PLATFORMS } from "@/lib/db/platforms";
+import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
+import { formatPeopleCount } from "@/lib/launches-display";
 
 interface LaunchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess: () => void;
+  onSuccess: (launchId: string) => void;
   editLaunch?: Launch;
+  /** Whom a new launch is for. */
+  audience?: NewLaunchAudience;
 }
 
 export function LaunchDialog({
@@ -35,6 +40,7 @@ export function LaunchDialog({
   onOpenChange,
   onSuccess,
   editLaunch,
+  audience,
 }: LaunchDialogProps) {
   const [name, setName] = useState("");
   const [brief, setBrief] = useState("");
@@ -73,6 +79,7 @@ export function LaunchDialog({
         status,
         primaryPlatform: primaryPlatform === "none" ? null : primaryPlatform,
         scope,
+        ...(audience ? { audienceSpec: { nicheIds: [audience.nicheId] } } : {}),
       };
 
       const url = editLaunch ? `/api/launches/${editLaunch.id}` : "/api/launches";
@@ -84,8 +91,9 @@ export function LaunchDialog({
       });
 
       if (res.ok) {
+        const saved = (await res.json()) as { id: string };
         onOpenChange(false);
-        onSuccess();
+        onSuccess(saved.id);
         return;
       }
 
@@ -101,6 +109,14 @@ export function LaunchDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{editLaunch ? "Edit Launch" : "New Launch"}</DialogTitle>
+          {audience && (
+            <DialogDescription className="break-words">
+              For the niche “{audience.name}”:{" "}
+              {audience.peopleCount === 0
+                ? "it has no people now, so a simulation would have nobody to take."
+                : `${formatPeopleCount(audience.peopleCount)} now, including any the map doesn’t show.`}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="space-y-4">

@@ -78,7 +78,7 @@ Pagination: `PaginationControls`, pageSize 20 (REST default). Empty states: no l
 1. **Header block** (not a card): back link ("← Launches"), launch name `text-heading-1`, status `Badge`, **Private** badge when `local_only`, `primaryPlatform` badge when set, `launchedAt`/`completedAt` line when set, "Edit" button → launch dialog.
 2. **Shared-scope guard callout** — only when `scope === "local_only"`: a full-width muted callout (bordered `div`, not a new component): **"Private launch — Wind Tunnel simulation is blocked."** body: "Simulations only run against shared launches. Set scope to Shared (Edit above, or via your terminal agent) to simulate variants." This is the §6-rule messaging surface the issue's second acceptance test asserts; it names the unblock action and sits directly above the board whose predicted columns will be empty.
 3. **Brief card** — `brief` as `whitespace-pre-wrap` text; null → "No brief yet."
-4. **Audience card** — from parsed `audienceSpec`: render `nicheIds` as a count + monospace id chips and `sampleSize` when present; any remaining keys as a small `<pre>` JSON block; `{}` → "No audience spec yet." Read-only (out of scope §1).
+4. **Audience card** — from parsed `audienceSpec`: render `nicheIds` as a count + monospace id chips and `sampleSize` when present; any remaining keys as a small `<pre>` JSON block; `{}` → "No audience spec yet." Read-only (out of scope §1). Since #86, an audience of only `nicheIds` (and `sampleSize`) is said in words instead: ui-4.6 §11.
 5. **Linked goals card** — resolved goal name chips linking to `/dashboard/goals/[id]`; none → "No linked goals. Link goals from your terminal agent."
 6. **Variant board card** (last, full card width) — see below.
 

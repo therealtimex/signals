@@ -9,10 +9,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { AudienceNiches } from "@/components/audience-niches";
+import type { NicheAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch, SimulationRun } from "@/lib/db/types";
 import type { Variant } from "@/lib/db/types";
 import type { serializeCalibration } from "@/lib/db/queries/calibrations";
-import { formatLaunchDate, parseAudienceSpec } from "@/lib/launches-display";
+import { formatLaunchDate, formatPeopleCount, parseAudienceSpec } from "@/lib/launches-display";
 import {
   buildCalibrationRows,
   type CalibrationMetricRow,
@@ -76,6 +78,21 @@ function PopulationSpecSummary({ populationSpecRaw }: { populationSpecRaw: strin
           {JSON.stringify(remaining, null, 2)}
         </pre>
       )}
+    </div>
+  );
+}
+
+function RunAudience({ audience, agentCount }: { audience: NicheAudience; agentCount: number }) {
+  const several = audience.niches.length > 1;
+  return (
+    <div className="space-y-1">
+      <p>Audience: {formatPeopleCount(agentCount)} from {several ? "these niches" : "this niche"}</p>
+      <AudienceNiches niches={audience.niches} />
+      {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
+      <p className="text-muted-foreground">
+        These people were chosen when the run was created. The {several ? "niches" : "niche"} can have
+        other members today.
+      </p>
     </div>
   );
 }
@@ -160,6 +177,8 @@ function CalibrationPanel({
 
 interface RunDetailViewProps {
   run: SimulationRun;
+  /** Set when the population can be said in words. */
+  audience?: NicheAudience | null;
   agents: RunAgentRow[];
   calibrations: CalibrationDto[];
   variant?: Variant;
@@ -168,6 +187,7 @@ interface RunDetailViewProps {
 
 export function RunDetailView({
   run,
+  audience,
   agents,
   calibrations,
   variant,
@@ -241,10 +261,14 @@ export function RunDetailView({
           </p>
           <p>Prediction model: {run.predictionModel ?? "—"}</p>
           <p>Agent count: {run.agentCount}</p>
-          <div>
-            <p className="font-medium">Population spec</p>
-            <PopulationSpecSummary populationSpecRaw={run.populationSpec} />
-          </div>
+          {audience ? (
+            <RunAudience audience={audience} agentCount={run.agentCount} />
+          ) : (
+            <div>
+              <p className="font-medium">Population spec</p>
+              <PopulationSpecSummary populationSpecRaw={run.populationSpec} />
+            </div>
+          )}
           <p>Started: {formatLaunchDate(run.startedAt)}</p>
           <p>Completed: {formatLaunchDate(run.completedAt)}</p>
           {run.workflowRunId && (

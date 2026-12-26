@@ -99,7 +99,8 @@ const TERMINAL_STATUSES = new Set<SimulationRun["status"]>([
   "cancelled",
 ]);
 
-const DEFAULT_SAMPLE_SIZE = 100;
+/** The most people a simulation takes when nothing sets a sample size. */
+export const DEFAULT_SAMPLE_SIZE = 100;
 
 function nowUnix(): number {
   return Math.floor(Date.now() / 1000);
@@ -187,16 +188,21 @@ function contactsForOrgs(orgIds: string[]): string[] {
     .map((row) => row.contactId);
 }
 
+/** Everyone a population names, each person once, before the sample is taken. */
+export function listPopulationContactIds(spec: PopulationSpec): string[] {
+  const ids = new Set<string>(spec.contactIds ?? []);
+  for (const id of contactsForNiches(spec.nicheIds ?? [])) ids.add(id);
+  for (const id of contactsForOrgs(spec.orgIds ?? [])) ids.add(id);
+  return [...ids];
+}
+
 export function resolvePopulationContactIds(
   spec: PopulationSpec,
   launchAudienceSpec?: string | null,
 ): string[] {
   const merged = mergePopulationSpec(spec, launchAudienceSpec);
-  const ids = new Set<string>(merged.contactIds ?? []);
-  for (const id of contactsForNiches(merged.nicheIds ?? [])) ids.add(id);
-  for (const id of contactsForOrgs(merged.orgIds ?? [])) ids.add(id);
   const sampleSize = merged.sampleSize ?? DEFAULT_SAMPLE_SIZE;
-  return sampleContactIds([...ids], sampleSize, merged.seed);
+  return sampleContactIds(listPopulationContactIds(merged), sampleSize, merged.seed);
 }
 
 function primaryOrgIdForContact(contactId: string): string | undefined {

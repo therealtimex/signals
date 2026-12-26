@@ -1,0 +1,183 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { NextRequest } from "next/server";
+import { GET as getLaunch } from "@/app/api/launches/[id]/route";
+import { POST as createLaunch } from "@/app/api/launches/route";
+import LaunchDetailPage from "@/app/dashboard/launches/[id]/page";
+import LaunchesPage from "@/app/dashboard/launches/page";
+import SimulationRunDetailPage from "@/app/dashboard/simulations/[id]/page";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { createContact } from "@/lib/db/queries/contacts";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { listLaunches, upsertLaunch } from "@/lib/db/queries/launches";
+import { upsertNiche } from "@/lib/db/queries/niches";
+import { createSimulationRun } from "@/lib/db/queries/simulations";
+import { upsertVariant } from "@/lib/db/queries/variants";
+import { getNewLaunchHref } from "@/lib/launches-display";
+import { resetCoreTables } from "@/test/db";
+
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useSearchParams: () => new URLSearchParams(),
+  notFound: () => {
+    throw new Error("not found");
+  },
+}));
+
+let people = 0;
+function seedNiche(name: string, members: number) {
+  const niche = upsertNiche({ name });
+  for (let i = 0; i < members; i++) {
+    const contact = createContact({ name: `Person ${++people}`, platform: "x", platformUserId: `p-${people}` });
+    upsertGraphEdge({
+      edgeType: "belongs_to_niche",
+      srcType: "contact",
+      srcId: contact.id,
+      dstType: "niche",
+      dstId: niche.id,
+      source: "test",
+    });
+  }
+  return niche;
+}
+
+describe("a launch for a niche of the Explore map", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const post = vi.fn((_url: string, init: RequestInit) =>
+    createLaunch(new NextRequest("http://localhost/api/launches", { method: "POST", body: String(init.body) })),
+  );
+
+  beforeEach(() => {
+    resetCoreTables();
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", post);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+  });
+
+  const show = (page: ReactNode) => act(async () => root.render(page));
+  const openFor = async (nicheId: string) => {
+    const params = new URL(getNewLaunchHref(nicheId), "http://localhost").searchParams;
+    await show(await LaunchesPage({ searchParams: Promise.resolve(Object.fromEntries(params)) }));
+  };
+  const showLaunch = async (id: string) =>
+    show(await LaunchDetailPage({ params: Promise.resolve({ id }) }));
+  const showRun = async (id: string) =>
+    show(await SimulationRunDetailPage({ params: Promise.resolve({ id }) }));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const press = (name: string) =>
+    act(async () => [...dialog()!.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
+  const typeName = (value: string) =>
+    act(async () => {
+      const input = dialog()!.querySelector<HTMLInputElement>("#launch-name")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const saved = () => listLaunches({ includeLocalOnly: true }).data;
+
+  it("saves the niche on Create and not before, and its page and its run say it in words", async () => {
+    const niche = seedNiche("Robotics & more", 3);
+    await openFor(niche.id);
+    expect(dialog()!.textContent).toContain(
+      "For the niche “Robotics & more”: 3 people now, including any the map doesn’t show.",
+    );
+    // A launch's name reaches agents, also after the niche became private: it isn't filled in.
+    expect(dialog()!.querySelector<HTMLInputElement>("#launch-name")!.value).toBe("");
+    await typeName("Spring launch");
+    expect(saved()).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+
+    await press("Create");
+    const [launch] = saved();
+    expect(launch).toMatchObject({ name: "Spring launch", status: "draft", audienceSpec: JSON.stringify({ nicheIds: [niche.id] }) });
+    expect(dialog()).toBeNull();
+    // Replaced, so that going back leads to the map and not to the dialog.
+    expect(router.replace).toHaveBeenLastCalledWith(`/dashboard/launches/${launch.id}`);
+    expect(router.push).not.toHaveBeenCalled();
+
+    await showLaunch(launch.id);
+    expect(container.textContent).toContain("Robotics & more");
+    expect(container.textContent).toContain("3 people now");
+    expect(container.textContent).toContain("A simulation takes all of them, unless");
+    expect(container.textContent).not.toContain(niche.id);
+
+    const variant = upsertVariant({ launchId: launch.id, label: "A", body: "Copy" });
+    const { run } = createSimulationRun({ variantId: variant.id });
+    await showRun(run.id);
+    expect(container.textContent).toContain("Audience: 3 people from this niche");
+    expect(container.textContent).toContain("Robotics & more");
+    expect(container.textContent).not.toContain("Population spec");
+  });
+
+  it("closes without saving", async () => {
+    await openFor(seedNiche("Robotics", 1).id);
+    expect(dialog()!.textContent).toContain("1 person now");
+    await typeName("Not this one");
+    await press("Cancel");
+    expect(dialog()).toBeNull();
+    expect(saved()).toEqual([]);
+    expect(router.replace.mock.calls).toEqual([["/dashboard/launches"]]);
+  });
+
+  it("says when a niche has nobody a simulation could take, and still makes the launch", async () => {
+    await openFor(seedNiche("Empty", 0).id);
+    expect(dialog()!.textContent).toContain("it has no people now, so a simulation would have nobody to take.");
+    await typeName("For later");
+    await press("Create");
+    await showLaunch(saved()[0].id);
+    expect(container.textContent).toContain("0 people now");
+    expect(container.textContent).not.toContain("A simulation takes");
+  });
+
+  it("opens nothing for a niche that became private, and doesn't name it", async () => {
+    const niche = seedNiche("Secret circle", 1);
+    upsertNiche({ id: niche.id, name: niche.name, scope: "local_only" });
+    await openFor(niche.id);
+    expect(dialog()).toBeNull();
+    expect(container.textContent).toContain("A launch can’t be made for this niche any more.");
+    expect(container.textContent).not.toContain("Secret circle");
+  });
+
+  it("names a niche that became private on the user's page only", async () => {
+    const niche = seedNiche("Secret circle", 2);
+    const launch = upsertLaunch({ name: "Launch", audienceSpec: { nicheIds: [niche.id] } });
+    const variant = upsertVariant({ launchId: launch.id, label: "A", body: "Copy" });
+    upsertNiche({ id: niche.id, name: niche.name, scope: "local_only" });
+    await showLaunch(launch.id);
+    expect(container.textContent).toContain("Secret circlePrivate");
+
+    const answers = [
+      await (await getLaunch(new NextRequest("http://localhost"), { params: Promise.resolve({ id: launch.id }) })).json(),
+      await invokeAgentTool("query_launches", {}),
+      await invokeAgentTool("create_simulation_run", { variantId: variant.id }),
+    ];
+    expect(JSON.stringify(answers)).toContain(niche.id);
+    expect(JSON.stringify(answers)).not.toContain("Secret circle");
+  });
+
+  it("shows an audience stored in another form as before", async () => {
+    const niche = seedNiche("Robotics", 1);
+    const launch = upsertLaunch({ name: "Launch", audienceSpec: { nicheIds: [niche.id], region: "EU" } });
+    await showLaunch(launch.id);
+    expect(container.textContent).toContain("1 niche(s)");
+    expect(container.textContent).toContain(niche.id);
+    expect(container.textContent).toContain('"region": "EU"');
+
+    const variant = upsertVariant({ launchId: launch.id, label: "A", body: "Copy" });
+    const { run } = createSimulationRun({ variantId: variant.id, populationSpec: { seed: 7 } });
+    await showRun(run.id);
+    expect(container.textContent).toContain("Population spec");
+    expect(container.textContent).toContain('"seed": 7');
+  });
+});

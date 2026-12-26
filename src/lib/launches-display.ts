@@ -48,3 +48,12 @@ export function parseAudienceSpec(raw: string | null | undefined): Record<string
     return {};
   }
 }
+
+export function formatPeopleCount(count: number): string {
+  return `${count} ${count === 1 ? "person" : "people"}`;
+}
+
+/** Opens the New Launch dialog for the people of a niche. */
+export function getNewLaunchHref(nicheId: string): string {
+  return `/dashboard/launches?audienceNiche=${encodeURIComponent(nicheId)}`;
+}
