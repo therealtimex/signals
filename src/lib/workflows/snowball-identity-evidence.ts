@@ -24,8 +24,8 @@ import { sha256 } from "@/lib/writing/hash";
 import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
 import { isNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
 import {
-  countUnavailableProfilesInARow,
   PAGE_READ_REASONS,
+  readUnavailableStreaks,
 } from "@/lib/workflows/snowball-candidates";
 import {
   assertNetworkSnowballTargetLeaseCurrent,
@@ -996,7 +996,7 @@ const LINKEDIN_TOP_CARD_POLL_ATTEMPTS = 54;
  * only when it can end before that, counted from the start of the check.
  */
 const CHECK_TIME_LIMIT_MS = 55_000;
-/** After this many different unavailable profiles in a row, a run gets no more checks. */
+/** After this many different unavailable profiles in a row, a run starts no more checks. */
 const UNAVAILABLE_PROFILES_LIMIT = 3;
 const UNAVAILABLE_RETRY_WAIT_MS = 5_000;
 const MIN_PROFILE_LOAD_MS = 5_000;
@@ -1248,11 +1248,15 @@ function isLeaseBackedBrowserTargetError(error: unknown): boolean {
     error.reason === "browser_target_unavailable";
 }
 
-function countRunUnavailableProfiles(run: Pick<WorkflowRunWithSteps, "id" | "result">): number {
-  return countUnavailableProfilesInARow(
+/** A stopped run stays stopped, also when a check that was under way reads its page afterwards. */
+function readRunUnavailability(
+  run: Pick<WorkflowRunWithSteps, "id" | "result">,
+): { current: number; longest: number; stopped: boolean } {
+  const { current, longest, heldBack } = readUnavailableStreaks(
     run.id,
-    Math.max(0, ...readEvidenceLedger(run).map(({ observedAt }) => observedAt)),
+    readEvidenceLedger(run).map(({ observedAt }) => observedAt),
   );
+  return { current, longest, stopped: heldBack || longest >= UNAVAILABLE_PROFILES_LIMIT };
 }
 
 function isProfileUnavailable(error: unknown): boolean {
@@ -1286,11 +1290,13 @@ export async function attestSnowballLinkedInIdentity(
       "LinkedIn identity attestation requires the server-bound authenticated LinkedIn browser target for this run.",
     );
   }
-  const unavailableInARow = countRunUnavailableProfiles(run);
-  if (unavailableInARow >= UNAVAILABLE_PROFILES_LIMIT) {
+  const { stopped, longest } = readRunUnavailability(run);
+  if (stopped) {
+    // Three stood in a row when the run stopped, whatever was saved in the same second since.
+    const unavailableInARow = Math.max(longest, UNAVAILABLE_PROFILES_LIMIT);
     throw new SnowballIdentityEvidenceError(
       "check_paused",
-      `LinkedIn answered for ${unavailableInARow} profiles in a row that there is no such page, so Signals makes no more LinkedIn checks in this run. The candidate stays in quarantine. Don't ask for it again in this run; a new run can check it.`,
+      `LinkedIn answered for ${unavailableInARow} profiles in a row that there is no such page, so Signals starts no more LinkedIn checks in this run. The candidate stays in quarantine. Don't ask for it again in this run; a new run can check it.`,
       { unavailableInARow },
     );
   }
@@ -1421,10 +1427,10 @@ export async function attestSnowballLinkedInIdentity(
     };
   };
 
-  // Other checks of the run can have saved their result since this one started.
-  const countUnavailableNow = (): number => {
-    const current = getWorkflowRun(run.id);
-    return current ? countRunUnavailableProfiles(current) : 0;
+  // Since this check started, others can have saved their result, and the run can have ended.
+  const readRunNow = () => {
+    const now = getWorkflowRun(run.id);
+    return now?.status === "running" ? readRunUnavailability(now) : null;
   };
   let hasSecondLook = false;
   /** One more look, because LinkedIn can call a profile unavailable that it shows a little later. */
@@ -1433,16 +1439,16 @@ export async function attestSnowballLinkedInIdentity(
     firstError: unknown,
   ): Promise<SnowballLinkedInAttestationResult> => {
     const reloadTimeout = profileReloadTimeout(startedAt);
-    // Right after another profile was unavailable, or while another check of the run looks again,
-    // asking twice would only add requests.
-    if (reloadTimeout === null || secondLooks.has(run.id) || countUnavailableNow() > 0) {
-      throw firstError;
-    }
+    // A candidate without a name isn't saved, so its failure would never count.
+    if (reloadTimeout === null || !input.candidateName.trim()) throw firstError;
+    // When a profile of this streak was unavailable already, or while another check of the run
+    // looks again, asking twice would only add requests.
+    if (secondLooks.has(run.id) || readRunNow()?.current !== 0) throw firstError;
     secondLooks.add(run.id);
     hasSecondLook = true;
     try {
       await page?.waitForTimeout(UNAVAILABLE_RETRY_WAIT_MS);
-      if (countUnavailableNow() >= UNAVAILABLE_PROFILES_LIMIT) throw firstError;
+      if (readRunNow()?.stopped !== false) throw firstError;
       return await runAttempt(page, { navigateHome: false, reloadTimeout });
     } catch (error) {
       // Unless the second look read a profile page, LinkedIn's first answer is still what we know.

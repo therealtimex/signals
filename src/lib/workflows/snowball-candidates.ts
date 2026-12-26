@@ -265,26 +265,50 @@ export function recordSnowballCandidateFailure(input: {
 export const PAGE_READ_REASONS = ["profile_name_mismatch", "profile_corroboration_missing"];
 
 /**
- * How many different profiles LinkedIn has called unavailable in this run since a check last read a
- * profile page. One profile asked again counts once. Failures that say nothing about LinkedIn's
- * answer, such as a lost browser, neither count nor start the count again.
+ * What LinkedIn has called unavailable in this run, in streaks. A streak lasts from one profile page
+ * that a check could read (`attestedAt` has the ones that matched) to the next. One profile asked
+ * again counts once. Failures that say nothing about LinkedIn's answer, such as a lost browser,
+ * neither count nor end a streak. Times are whole seconds: when a page was read in the same second,
+ * the page counts, and the unavailable profile belongs to no streak.
  */
-export function countUnavailableProfilesInARow(
+export function readUnavailableStreaks(
   workflowRunId: string,
-  lastAttestedAt: number,
-): number {
-  const histories = db.select({ history: snowballCandidates.failureHistory })
+  attestedAt: number[],
+): {
+  /** Different unavailable profiles since the last page read. */
+  current: number;
+  /** The most there were in any streak of this run. */
+  longest: number;
+  /** Whether a candidate was already saved unopened because the run had stopped. */
+  heldBack: boolean;
+} {
+  const rows = db.select({
+    history: snowballCandidates.failureHistory,
+    reason: snowballCandidates.failureReason,
+  })
     .from(snowballCandidates)
     .where(eq(snowballCandidates.workflowRunId, workflowRunId))
-    .all()
-    .map(({ history }) => parseFailureHistory(history));
-  const lastReadAt = histories.flat().reduce(
-    (latest, { reason, at }) => PAGE_READ_REASONS.includes(reason) ? Math.max(latest, at) : latest,
-    lastAttestedAt,
+    .all();
+  const events = rows.flatMap(({ history }, profile) =>
+    parseFailureHistory(history).map(({ reason, at }) => ({ profile, reason, at }))
   );
-  return histories.filter((history) =>
-    history.some(({ reason, at }) => reason === "profile_unavailable" && at > lastReadAt)
-  ).length;
+  const readAt = [
+    ...attestedAt,
+    ...events.filter(({ reason }) => PAGE_READ_REASONS.includes(reason)).map(({ at }) => at),
+  ];
+  const streaks = new Map<number, Set<number>>();
+  const lastStreak = Math.max(0, ...readAt);
+  for (const { profile, reason, at } of events) {
+    if (reason !== "profile_unavailable" || readAt.includes(at)) continue;
+    // A streak is named after the page read before it.
+    const streak = Math.max(0, ...readAt.filter((read) => read < at));
+    streaks.set(streak, (streaks.get(streak) ?? new Set()).add(profile));
+  }
+  return {
+    current: streaks.get(lastStreak)?.size ?? 0,
+    longest: Math.max(0, ...[...streaks.values()].map(({ size }) => size)),
+    heldBack: rows.some(({ reason }) => reason === "check_paused"),
+  };
 }
 
 function snowballCandidateConditions(filter: SnowballCandidateFilter) {
