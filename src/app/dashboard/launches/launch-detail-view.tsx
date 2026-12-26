@@ -100,7 +100,7 @@ function simulationText({ peopleCount, sampleLimit }: LaunchAudience): string {
   return ` A simulation takes ${taken}, unless it is started with other settings.`;
 }
 
-function NicheAudience({ audience }: { audience: LaunchAudience }) {
+function NicheAudience({ audience, isPrivate }: { audience: LaunchAudience; isPrivate: boolean }) {
   const several = audience.niches.length > 1;
   return (
     <div className="space-y-2 text-sm">
@@ -108,9 +108,10 @@ function NicheAudience({ audience }: { audience: LaunchAudience }) {
       <p>
         {formatPeopleCount(audience.peopleCount)} now{several && ", each counted once"}
       </p>
+      {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
       <p className="text-muted-foreground">
         This number changes when people join or leave the {several ? "niches" : "niche"}.
-        {simulationText(audience)}
+        {!isPrivate && simulationText(audience)}
       </p>
     </div>
   );
@@ -188,7 +189,7 @@ export function LaunchDetailView({
         </CardHeader>
         <CardContent>
           {audience ? (
-            <NicheAudience audience={audience} />
+            <NicheAudience audience={audience} isPrivate={launch.scope === "local_only"} />
           ) : (
             <AudienceSpecCard audienceSpecRaw={launch.audienceSpec} />
           )}

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, SQL } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
@@ -151,6 +151,14 @@ function sampleContactIds(contactIds: string[], sampleSize: number, seed?: numbe
   return scored.slice(0, sampleSize).map((row) => row.id);
 }
 
+/**
+ * The links of a deleted contact stay until the next start. A condition and not a join, so that the
+ * order of the people, and with it the choice for a seed, stays the same.
+ */
+function linkedContactExists(): SQL {
+  return exists(db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, graphEdges.srcId)));
+}
+
 function contactsForNiches(nicheIds: string[]): string[] {
   if (nicheIds.length === 0) return [];
   return db
@@ -163,6 +171,7 @@ function contactsForNiches(nicheIds: string[]): string[] {
         eq(graphEdges.dstType, "niche"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, nicheIds),
+        linkedContactExists(),
       ),
     )
     .all()
@@ -181,6 +190,7 @@ function contactsForOrgs(orgIds: string[]): string[] {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, orgIds),
+        linkedContactExists(),
         worksAtLinkedSql,
       ),
     )

@@ -8,7 +8,7 @@ import { parseAudienceSpec } from "@/lib/launches-display";
 /** For the user's own pages only: it names private niches too, so no API or tool may answer with it. */
 export type AudienceNiche = {
   id: string;
-  /** Null when the niche no longer exists. */
+  /** Null when there is no niche with this ID, or no longer. */
   name: string | null;
   isPrivate: boolean;
   closed: "merged" | "archived" | null;

@@ -89,10 +89,12 @@ function RunAudience({ audience, agentCount }: { audience: NicheAudience; agentC
       <p>Audience: {formatPeopleCount(agentCount)} from {several ? "these niches" : "this niche"}</p>
       <AudienceNiches niches={audience.niches} />
       {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
-      <p className="text-muted-foreground">
-        These people were chosen when the run was created. The {several ? "niches" : "niche"} can have
-        other members today.
-      </p>
+      {agentCount > 0 && (
+        <p className="text-muted-foreground">
+          These people were chosen when the run was created. The {several ? "niches" : "niche"} can have
+          other members today.
+        </p>
+      )}
     </div>
   );
 }

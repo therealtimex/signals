@@ -53,7 +53,9 @@ export function formatPeopleCount(count: number): string {
   return `${count} ${count === 1 ? "person" : "people"}`;
 }
 
-/** Opens the New Launch dialog for the people of a niche. */
+/** The launches page opens the New Launch dialog for the niche with this ID. */
+export const AUDIENCE_NICHE_PARAM = "audienceNiche";
+
 export function getNewLaunchHref(nicheId: string): string {
-  return `/dashboard/launches?audienceNiche=${encodeURIComponent(nicheId)}`;
+  return `/dashboard/launches?${AUDIENCE_NICHE_PARAM}=${encodeURIComponent(nicheId)}`;
 }
