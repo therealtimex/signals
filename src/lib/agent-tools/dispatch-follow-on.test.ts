@@ -1,9 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCoreTables } from "@/test/db";
-import { createWorkflowRun } from "@/lib/db/queries/workflows";
+import { withProfilePipeline } from "@/test/follow-on-pipeline";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { handleDispatchFollowOnWorkflow } from "@/lib/agent-tools/handlers";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
+import * as templateRunner from "@/lib/agents/run-template-via-rtx";
+import * as rtxEnv from "@/lib/rtx/env";
+import * as orchestratorDone from "@/lib/rtx/orchestrator-completion-thread";
+import * as orchestratorThread from "@/lib/rtx/orchestrator-thread";
 
 describe("dispatch_follow_on_workflow Agent Tool", () => {
   beforeEach(() => {
@@ -38,5 +44,45 @@ describe("dispatch_follow_on_workflow Agent Tool", () => {
     expect(result.success).toBe(true);
     expect(result.childRunId).toBeDefined();
     expect(result.targetTemplateName).toBe("Contact profile pipeline");
+  });
+
+  describe("the start of the run (#812)", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    const parentRun = () => createWorkflowRun({ workflowType: "search", status: "completed" });
+
+    it("runs the profile pipeline with the runner for pipelines", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+      const { reached } = withProfilePipeline();
+      const ada = createContact({ name: "Ada Probe" }).id;
+      const result = await handleDispatchFollowOnWorkflow({
+        parentWorkflowRunId: parentRun().id, followOnAction: "profile_pipeline", contactIds: [ada],
+      });
+      expect(result.success).toBe(true);
+      await vi.waitFor(() => expect(getWorkflowRun(result.childRunId!)!.status).toBe("completed"));
+      expect(reached).toEqual([ada]);
+      expect(templateRunner.runTemplateViaRtx).not.toHaveBeenCalled();
+    });
+
+    it("says so when the run fails, and leaves the orchestrator at work", async () => {
+      vi.spyOn(rtxEnv, "isRtxEmbedded").mockReturnValue(true);
+      const thread = vi.spyOn(orchestratorThread, "getOrCreateOrchestratorThread");
+      const done = vi.spyOn(orchestratorDone, "postOrchestratorDispatchThreadMessage");
+      vi.spyOn(templateRunner, "runTemplateViaRtx").mockResolvedValue({
+        success: false, error: "No terminal agent took this job.", errorCode: "terminal_dispatch_required", httpStatus: 409,
+      });
+      createTemplate({ name: "Social Intent Patrol", templateType: "engagement", status: "active" });
+      const result = await handleDispatchFollowOnWorkflow({
+        parentWorkflowRunId: parentRun().id, followOnAction: "social_patrol", contactIds: [createContact({ name: "Ada Probe" }).id],
+      });
+      expect(result).toMatchObject({
+        success: false, childRunStatus: "failed", reason: expect.stringContaining("No terminal agent took this job."),
+      });
+      expect(getWorkflowRun(result.childRunId!)!.status).toBe("failed");
+      expect(thread).not.toHaveBeenCalled();
+      expect(done).not.toHaveBeenCalled();
+    });
   });
 });

@@ -94,7 +94,7 @@ import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platform
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import { dispatchWorkflowCascade, type DispatchCascadeResult } from "@/lib/workflows/chaining";
-import { createRunEndFollowOns, emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
+import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
@@ -2195,6 +2195,7 @@ export async function handleDispatchFollowOnWorkflow(
   const response: {
     success: boolean;
     childRunId: string | undefined;
+    childRunStatus?: string;
     targetTemplateName: string | undefined;
     followOnAction: typeof result.followOnAction;
     reason: string | undefined;
@@ -2211,23 +2212,18 @@ export async function handleDispatchFollowOnWorkflow(
   };
 
   if (result.triggered && result.childRunIds && result.childRunIds.length > 0 && isRtxEmbedded()) {
-    await Promise.all(
-      result.childRunIds.map(async (childRunId) => {
-        try {
-          const childRun = getWorkflowRun(childRunId);
-          if (childRun && childRun.templateId) {
-            const childConfig = JSON.parse(childRun.config ?? "{}") as Record<string, unknown>;
-            await runTemplateViaRtx({
-              templateId: childRun.templateId,
-              config: childConfig,
-              existingRunId: childRun.id,
-            });
-          }
-        } catch (err) {
-          console.warn(`[handleDispatchFollowOnWorkflow] Failed to launch RTX agent for child run ${childRunId}:`, err);
-        }
-      }),
-    );
+    await Promise.all(result.childRunIds.map(launchFollowOnOnce));
+    const childRun = result.childRunId ? getWorkflowRun(result.childRunId) : undefined;
+    response.childRunStatus = childRun?.status;
+    if (childRun?.status === "failed") {
+      // The orchestrator isn't done, so this answer closes neither its terminal nor its browser.
+      const errors = parseSerializedStrings(childRun.errors).join(" ");
+      return {
+        ...response,
+        success: false,
+        reason: `The follow-on run ${childRun.id} was created, but it failed. ${errors}`.trim(),
+      };
+    }
 
     try {
       const orchestratorThread = await getOrCreateOrchestratorThread();

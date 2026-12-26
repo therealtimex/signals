@@ -106,11 +106,12 @@ const launches = ((globalThis as { [LAUNCHES_KEY]?: Map<string, Promise<void>> }
   new Map<string, Promise<void>>());
 
 /**
- * Start a follow-on run once (#812). Reports that arrive together share one launch. A run that is
+ * Start a follow-on run once (#812), with the runner for its kind. A launch that fails is recorded in
+ * the run, and nothing is thrown. Reports that arrive together share one launch. A run that is
  * still `pending` afterwards was never handed over: Signals stopped before its launch, or ran
  * without RealTimeX.
  */
-function launchFollowOnOnce(childRunId: string): Promise<void> {
+export function launchFollowOnOnce(childRunId: string): Promise<void> {
   const atWork = launches.get(childRunId);
   if (atWork) return atWork;
   if (getWorkflowRun(childRunId)?.status !== "pending") return Promise.resolve();
