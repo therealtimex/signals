@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/table";
 import { usePublishJobs } from "@/hooks/use-publish-jobs";
 import type { ContentItemWithPost } from "@/lib/db/types";
+import { RETRY_UNANSWERED, retryErrorMessage } from "@/lib/publish/client-errors";
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
@@ -173,6 +174,7 @@ function ContentListInner({
   const [composeDraftId, setComposeDraftId] = useState<string | null>(null);
   const [sentBanner, setSentBanner] = useState<SentBanner | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [retryProblem, setRetryProblem] = useState<{ itemId: string; message: string } | null>(null);
 
   const contentIds = useMemo(() => content.map((item) => item.id), [content]);
   const { jobsByItemId, fetchJobs, checkTerminalTransitions } = usePublishJobs(contentIds);
@@ -228,32 +230,24 @@ function ContentListInner({
 
   async function retryPublish(itemId: string) {
     const job = jobsByItemId[itemId];
-    if (!job?.payload) return;
+    if (!job) return;
     setActionLoading(`retry-${itemId}`);
+    setRetryProblem(null);
     try {
-      const response = await fetch("/api/content/send-to-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contentItemId: itemId,
-          platforms: job.payload.platforms,
-          targets: job.targets
-            .filter((target) => target.targetId)
-            .map((target) => ({ targetId: target.targetId })),
-          text: job.payload.text,
-          mediaAssetIds: job.payload.mediaAssetIds?.length ? job.payload.mediaAssetIds : undefined,
-        }),
-      });
-      if (!response.ok) return;
-      const data = await response.json();
-      if (data.success) {
+      const response = await fetch(`/api/content/publish-jobs/${job.id}/retry`, { method: "POST" });
+      const data = response.ok ? await response.json() : await response.json().catch(() => ({}));
+      if (response.ok && data.success) {
         const threadPath = data.rtxWorkspaceSlug && data.rtxThreadSlug
           ? `/workspace/${data.rtxWorkspaceSlug}/t/${data.rtxThreadSlug}`
           : null;
         setSentBanner({ jobId: data.jobId, threadPath });
-        await fetchJobs();
-        router.refresh();
+      } else {
+        setRetryProblem({ itemId, message: retryErrorMessage(data) });
       }
+      await fetchJobs();
+      router.refresh();
+    } catch {
+      setRetryProblem({ itemId, message: RETRY_UNANSWERED });
     } finally {
       setActionLoading(null);
     }
@@ -502,6 +496,9 @@ function ContentListInner({
                             </button>
                           )}
                         </div>
+                        {retryProblem?.itemId === item.id && (
+                          <p role="alert" className="text-sm break-words text-danger">{retryProblem.message}</p>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">

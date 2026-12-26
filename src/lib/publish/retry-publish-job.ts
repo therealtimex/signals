@@ -1,0 +1,86 @@
+import { getContentItem, updateContentItem } from "@/lib/db/queries/content";
+import {
+  getPublishJobById,
+  listPublishJobsForContentItem,
+  type PublishJobView,
+} from "@/lib/db/queries/publish-jobs";
+import { assertExternalEffectAllowed } from "@/lib/instance/guard";
+import { sendContentToAgent, type SendToAgentResult } from "@/lib/publish/send-to-agent";
+import { deriveWritingPublishText, readContentWritingState } from "@/lib/writing/content-writing";
+
+function refused(error: string, errorCode: string, httpStatus = 409): SendToAgentResult {
+  return { success: false, error, errorCode, httpStatus };
+}
+
+/** Why this job isn't the one to send again, or null. */
+function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
+  const others = listPublishJobsForContentItem(job.contentItemId).filter(({ id }) => id !== job.id);
+  if ([job, ...others].some(({ status }) => status === "queued" || status === "publishing")) {
+    return refused("This post is already being sent.", "retry_in_progress");
+  }
+  if (job.status !== "failed") {
+    return refused("This publish job didn't fail, so there is nothing to send again.", "retry_not_failed");
+  }
+  return others.some(({ createdAt }) => createdAt > job.createdAt)
+    ? refused("This post was sent again after this publish job failed.", "retry_outdated")
+    : null;
+}
+
+/** Whether the approved draft now says something else than the job did. Other drafts are sent as the job has them. */
+function wasRewritten(job: PublishJobView): boolean {
+  const item = getContentItem(job.contentItemId);
+  const state = item ? readContentWritingState(item) : null;
+  if (item?.status !== "approved" || state?.kind !== "valid") return false;
+  const { text, threadTexts = [] } = deriveWritingPublishText(state.writing, item);
+  const sent = [job.payloadParsed.text, ...(job.payloadParsed.threadTexts ?? [])];
+  return JSON.stringify([text, ...threadTexts].map((part) => part.trim())) !== JSON.stringify(sent.map((part) => part.trim()));
+}
+
+/**
+ * Sends a failed publish job again, as a new job (#823). Everything that is posted comes from the failed job
+ * itself, so no page can leave out the quoted post, the further posts of a thread or the profile.
+ */
+export async function retryPublishJob(
+  input: { jobId: string; signalsBaseUrl?: string },
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendToAgentResult> {
+  assertExternalEffectAllowed("publish.dispatch", env);
+  const job = getPublishJobById(input.jobId);
+  if (!job) return refused("Publish job not found", "not_found", 404);
+  const refusal = whyNotThisJob(job);
+  if (refusal) return refusal;
+  if (wasRewritten(job)) {
+    return refused("The approved text was changed after this publish job failed.", "retry_text_changed");
+  }
+
+  const { contentItemId, payloadParsed: payload, targetsParsed: targets } = job;
+  const before = getContentItem(contentItemId);
+  const result = await sendContentToAgent(
+    {
+      contentItemId,
+      platforms: payload.platforms,
+      targets: targets.flatMap(({ targetId }) => (targetId ? [{ targetId }] : [])),
+      text: payload.text,
+      threadTexts: payload.threadTexts,
+      mediaAssetIds: payload.mediaAssetIds ?? [],
+      kind: payload.kind,
+      sourcePostUrl: payload.sourcePostUrl,
+      sourcePostId: payload.sourcePostId,
+      signalsBaseUrl: input.signalsBaseUrl,
+    },
+    env,
+    fetchImpl,
+  );
+  // A first send that no agent takes leaves a draft to edit. After a retry the post stays failed: the editor
+  // knows only the text and the images, so from there a quote would go out as a post of its own.
+  if (
+    !result.success &&
+    before?.status === "failed" &&
+    readContentWritingState(before).kind === "absent" &&
+    getContentItem(contentItemId)?.status === "draft"
+  ) {
+    updateContentItem(contentItemId, { status: "failed" });
+  }
+  return result;
+}
