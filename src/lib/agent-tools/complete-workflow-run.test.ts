@@ -549,6 +549,7 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(emitSpy).toHaveBeenCalledWith(run.id, {
       summary: undefined,
       createdContactIds: [explicit.id, stored.id, birth.id],
+      reportedStatus: "completed",
     });
   });
 

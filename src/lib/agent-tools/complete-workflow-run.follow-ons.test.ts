@@ -12,7 +12,9 @@ import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/q
 import { workflowRuns } from "@/lib/db/schema";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { acquireSessionLease, getSessionLeaseById } from "@/lib/leases/session-lease";
+import * as orchestratorBrief from "@/lib/rtx/orchestrator-brief";
 import * as orchestratorThread from "@/lib/rtx/orchestrator-thread";
+import * as browserTeardown from "@/lib/rtx/run-browser-teardown";
 import * as rtxEnv from "@/lib/rtx/env";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
@@ -20,6 +22,7 @@ import { TERMINAL_RUN_TIMEOUT_SUMMARY } from "@/lib/rtx/workflow-run-watchdog-ma
 import * as workflowEvents from "@/lib/webhooks/workflow-events";
 import { buildWorkflowCascadeConfig, type FollowOnActionType } from "@/lib/workflows/cascade-types";
 import { resetCoreTables } from "@/test/db";
+import { withProfilePipeline } from "@/test/follow-on-pipeline";
 
 type Answer = {
   success: boolean;
@@ -27,8 +30,11 @@ type Answer = {
   message: string;
   cascadeResult?: {
     triggered: boolean;
+    childRunId?: string;
     childRunIds?: string[];
     existingChildRunIds?: string[];
+    childRuns?: Array<{ runId: string; status: string; startedNow: boolean }>;
+    reason?: string;
     contactsNotPassedOn?: Array<{ followOnAction: string; childRunId: string; contactIds: string[] }>;
   };
 };
@@ -54,6 +60,7 @@ beforeEach(() => {
   vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: false });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -79,6 +86,10 @@ function parentRun(followOnActions: FollowOnActionType[] = ["social_patrol"], co
 const contact = (name = "Ada Probe") => createContact({ name }).id;
 const report = (runId: string, status: "completed" | "failed", createdContactIds: string[] = [], more: Record<string, unknown> = {}) =>
   invokeAgentTool("complete_workflow_run", { runId, status, createdContactIds, ...more }) as Promise<Answer>;
+const postRoute = async (runId: string, createdContactIds: string[] = []) =>
+  (await postWorkflowCompleted(new Request("http://localhost/api/webhooks/workflow-completed", {
+    method: "POST", body: JSON.stringify({ runId, createdContactIds }),
+  }) as never)).json() as Promise<Answer & { outboundDelivered: boolean }>;
 const childrenOf = (runId: string) =>
   db.select().from(workflowRuns).where(eq(workflowRuns.parentWorkflowId, runId)).all();
 const contactsOf = (childRunId: string) =>
@@ -139,9 +150,14 @@ describe("follow-on runs of a run whose end is reported again", () => {
     expect(childrenOf(run.id).map((child) => child.status)).toEqual(["pending"]);
     expect(launch).not.toHaveBeenCalled();
 
-    await report(run.id, "completed", [ada]);
-    await report(run.id, "completed", [ada]);
-    expect(childrenOf(run.id).map((child) => child.status)).toEqual(["running"]);
+    const next = await report(run.id, "completed", [ada]);
+    const [child] = childrenOf(run.id);
+    expect(next.cascadeResult!.childRuns).toEqual([{ runId: child!.id, status: "running", startedNow: true }]);
+    expect(next.message).toContain(`${child!.id} (running, started now)`);
+    const last = await report(run.id, "completed", [ada]);
+    expect(last.cascadeResult!.childRuns).toEqual([{ runId: child!.id, status: "running", startedNow: false }]);
+    expect(last.message).toContain(`${child!.id} (running, there already, not started again)`);
+    expect(childrenOf(run.id).map((entry) => entry.status)).toEqual(["running"]);
     expect(launch).toHaveBeenCalledTimes(1);
     expect(hooks).toHaveLength(1);
   });
@@ -189,9 +205,13 @@ describe("follow-on runs of a run whose end is reported again", () => {
     const run = parentRun();
     const ada = contact();
     const { cascadeResult } = await report(run.id, "completed", [ada]);
-    await report(run.id, "completed", [ada]);
+    const second = await report(run.id, "completed", [ada]);
     expect(launch).toHaveBeenCalledTimes(1);
-    expect(getWorkflowRun(cascadeResult!.childRunIds![0]!)!.status).toBe("failed");
+    const childRunId = cascadeResult!.childRunIds![0]!;
+    expect(getWorkflowRun(childRunId)!.status).toBe("failed");
+    expect(cascadeResult!.childRuns).toEqual([{ runId: childRunId, status: "failed", startedNow: true }]);
+    expect(second.cascadeResult!.childRuns).toEqual([{ runId: childRunId, status: "failed", startedNow: false }]);
+    expect(second.message).toContain(`${childRunId} (failed, there already, not started again)`);
   });
 
   it("leaves dispatch_follow_on_workflow as it is: each call starts one", async () => {
@@ -207,6 +227,63 @@ describe("follow-on runs of a run whose end is reported again", () => {
     await report(run.id, "completed", [ada]);
     await report(run.id, "completed", [ada]);
     expect(childrenOf(run.id)).toHaveLength(3);
+  });
+});
+
+describe("the profile pipeline as a follow-on, with its real runner", () => {
+  it("reaches contacts of a later report with the tool that the answer names", async () => {
+    const { reached } = withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const [ada, bo] = [contact(), contact("Bo Probe")];
+    await report(run.id, "failed", [ada]);
+    await vi.waitFor(() => expect(reached).toEqual([ada]));
+
+    const answer = await report(run.id, "completed", [ada, bo]);
+    const [missing] = answer.cascadeResult!.contactsNotPassedOn!;
+    expect(missing!.contactIds).toEqual([bo]);
+    expect(answer.message).toContain("dispatch_follow_on_workflow");
+    const dispatched = await invokeAgentTool("dispatch_follow_on_workflow", {
+      parentWorkflowRunId: run.id, followOnAction: missing!.followOnAction, contactIds: missing!.contactIds,
+    }) as { success: boolean };
+    expect(dispatched.success).toBe(true);
+    await vi.waitFor(() => expect(reached).toEqual([ada, bo]));
+
+    // The answer got lost, and the agent asks again: nobody is left to name.
+    const again = await report(run.id, "completed", [ada, bo]);
+    expect(again.cascadeResult!.contactsNotPassedOn).toBeUndefined();
+    expect(templateRunner.runTemplateViaRtx).not.toHaveBeenCalled();
+  });
+
+  it("isn't used up by a report without contacts", async () => {
+    const { reached } = withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const empty = await report(run.id, "completed");
+    expect(childrenOf(run.id)).toHaveLength(0);
+    expect(empty.cascadeResult).toMatchObject({ triggered: false, reason: expect.stringContaining("profile_pipeline") });
+
+    const ada = contact();
+    await report(run.id, "completed", [ada]);
+    await report(run.id, "completed", [ada]);
+    await vi.waitFor(() => expect(reached).toEqual([ada]));
+    expect(childrenOf(run.id)).toHaveLength(1);
+  });
+
+  it("isn't used up by a run of an older version that failed for want of contacts", async () => {
+    const { reached } = withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const ada = contact();
+    const { cascadeResult } = await report(run.id, "completed", [ada]);
+    const child = getWorkflowRun(cascadeResult!.childRunId!)!;
+    db.delete(workflowRuns).where(eq(workflowRuns.id, child.id)).run();
+    createWorkflowRun({
+      templateId: child.templateId, workflowType: "enrich", status: "failed", parentWorkflowId: run.id,
+      errors: JSON.stringify(["Pipeline cascade has no target contacts"]),
+      config: JSON.stringify({ targetContactIds: [], cascadeConfig: buildWorkflowCascadeConfig({ followOnActions: [], targetContactIds: [] }) }),
+    });
+    reached.length = 0;
+    await report(run.id, "completed", [ada]);
+    await vi.waitFor(() => expect(reached).toEqual([ada]));
+    expect(childrenOf(run.id)).toHaveLength(2);
   });
 });
 
@@ -391,6 +468,59 @@ describe("the webhook", () => {
     expect(hooks.map((hook) => hook.body.status)).toEqual(["completed"]);
   });
 
+  it("sends the text of the report that counts when it overtakes another one", async () => {
+    const run = parentRun([], { contactWebResearch: { version: 1 }, contactId: contact() });
+    const cleanUps: Array<() => void> = [];
+    vi.spyOn(browserTeardown, "stopReportedRunBrowserSessions").mockImplementation(
+      () => new Promise((resolve) => { cleanUps.push(() => resolve({ stopped: [], failed: [] })); }),
+    );
+    const failed = report(run.id, "failed", [], { summary: "The browser was signed out." });
+    await vi.waitFor(() => expect(cleanUps).toHaveLength(1));
+    const completed = report(run.id, "completed", [], { summary: "The profile was found." });
+    await vi.waitFor(() => expect(cleanUps).toHaveLength(2));
+    // The report that was overtaken goes on first, while the run is completed already.
+    cleanUps[0]!();
+    await failed;
+    expect(hooks).toHaveLength(0);
+    cleanUps[1]!();
+    await completed;
+    expect(hooks.map(({ body }) => [body.status, body.summary])).toEqual([["completed", "The profile was found."]]);
+  });
+
+  it("never sends the text of a failure that Signals refused to store", async () => {
+    const run = parentRun([], { contactWebResearch: { version: 1 }, contactId: contact() });
+    let cleanedUp = () => {};
+    const none = { stopped: [], failed: [] };
+    vi.spyOn(browserTeardown, "stopReportedRunBrowserSessions")
+      .mockImplementationOnce(() => new Promise((resolve) => { cleanedUp = () => resolve(none); }))
+      .mockResolvedValue(none);
+    const completed = report(run.id, "completed", [], { summary: "The profile was found." });
+    await vi.waitFor(() => expect(getWorkflowRun(run.id)!.status).toBe("completed"));
+    await report(run.id, "failed", [], { summary: "The browser was signed out." });
+    expect(hooks).toHaveLength(0);
+    cleanedUp();
+    await completed;
+    expect(hooks.map(({ body }) => [body.status, body.summary])).toEqual([["completed", "The profile was found."]]);
+  });
+
+  it("isn't sent for a report on a run that somebody cancelled", async () => {
+    const run = parentRun([]);
+    updateWorkflowRun(run.id, { status: "cancelled", completedAt: 1_800_000_050 });
+    expect((await report(run.id, "completed")).status).toBe("cancelled");
+    expect(hooks).toHaveLength(0);
+  });
+
+  it("has another body for each try, also within one second", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_100_000 });
+    const run = parentRun([]);
+    answerHook = () => new Response("busy", { status: 503 });
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    await report(run.id, "completed");
+    expect(hooks.map(({ body }) => body.attempt)).toEqual([1, 2, 3]);
+    expect(new Set(hooks.map(({ body }) => body.timestamp)).size).toBe(1);
+  });
+
   it("corrects nothing that its receiver refused", async () => {
     const run = parentRun([]);
     answerHook = () => new Response("busy", { status: 503 });
@@ -405,10 +535,7 @@ describe("the webhook", () => {
     const run = parentRun();
     const ada = contact();
     updateWorkflowRun(run.id, { status: "completed", completedAt: 1_800_000_050 });
-    const post = async () => (await postWorkflowCompleted(new Request("http://localhost/api/webhooks/workflow-completed", {
-      method: "POST", body: JSON.stringify({ runId: run.id, createdContactIds: [ada] }),
-    }) as never)).json() as Promise<Answer & { outboundDelivered: boolean }>;
-    const [first, second] = [await post(), await post()];
+    const [first, second] = [await postRoute(run.id, [ada]), await postRoute(run.id, [ada])];
     await report(run.id, "completed", [ada]);
     expect(childrenOf(run.id)).toHaveLength(1);
     expect(hooks).toHaveLength(1);
@@ -416,6 +543,39 @@ describe("the webhook", () => {
     expect(second).toMatchObject({
       success: true, outboundDelivered: false, cascadeResult: { existingChildRunIds: first.cascadeResult!.childRunIds },
     });
+  });
+});
+
+describe("the route for finished workflows", () => {
+  it("leaves the end of a run alone while the run is still at work", async () => {
+    template(PATROL);
+    const run = parentRun();
+    const ada = contact();
+    await postRoute(run.id);
+    await postRoute(run.id);
+    // As before: each call starts a run and sends a message. None of them is the end.
+    expect(childrenOf(run.id)).toHaveLength(2);
+    expect(hooks).toHaveLength(2);
+    for (const { body } of hooks) {
+      expect(body).not.toHaveProperty("eventId");
+      expect(body).not.toHaveProperty("attempt");
+    }
+
+    const end = await report(run.id, "completed", [ada]);
+    expect(end.cascadeResult!.existingChildRunIds).toBeUndefined();
+    expect(contactsOf(end.cascadeResult!.childRunId!)).toEqual([ada]);
+    expect(hooks).toHaveLength(3);
+    expect(hooks[2]!.body).toMatchObject({ status: "completed", eventId: expect.any(String), attempt: 1 });
+    await report(run.id, "completed", [ada]);
+    expect(childrenOf(run.id)).toHaveLength(3);
+    expect(hooks).toHaveLength(3);
+  });
+
+  it("says that a refused message didn't arrive", async () => {
+    const run = parentRun([]);
+    updateWorkflowRun(run.id, { status: "completed", completedAt: 1_800_000_050 });
+    answerHook = () => new Response("busy", { status: 503 });
+    expect((await postRoute(run.id)).outboundDelivered).toBe(false);
   });
 });
 
@@ -431,6 +591,7 @@ describe("the orchestrator's brief", () => {
   it("is one message for each end, and a corrected end says so", async () => {
     const run = routedRun();
     const send = vi.spyOn(runtimeSessions, "dispatchTerminalAgentViaSendMessage").mockResolvedValue(accepted);
+    const write = vi.spyOn(orchestratorBrief, "writeOrchestratorBriefFile");
     await report(run.id, "failed");
     await Promise.all([report(run.id, "failed"), report(run.id, "failed")]);
     expect(send).toHaveBeenCalledTimes(1);
@@ -439,6 +600,7 @@ describe("the orchestrator's brief", () => {
     await report(run.id, "completed");
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]![0].message).toContain("Correction: this run was reported as failed before");
+    expect(write.mock.calls.map(([, , brief]) => brief.includes("**Correction:**"))).toEqual([false, true]);
   });
 
   it("is sent again after a refusal, and not after an unknown outcome", async () => {

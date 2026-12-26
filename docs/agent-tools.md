@@ -539,22 +539,29 @@ run, for example when an answer got lost or when a run that failed is completed 
 - **Follow-on workflows.** Each workflow that the run is set up to start by itself when it ends
   (`cascadePolicy: "immediate"`, without `agentic_router`) starts once, however often the end is reported, also when two calls
   arrive together. `cascadeResult.childRunIds` names those of these runs that are there after the call;
-  `cascadeResult.existingChildRunIds` names those that an earlier call had started.
+  `cascadeResult.existingChildRunIds` names those that were there before this call. `cascadeResult.childRuns`
+  has the state of each: `runId`, `status`, and `startedNow` if this call started it.
 - **After a failure.** A run reported as `failed` starts them only if it has contacts to pass on.
   Without contacts it starts none. They start once the run is reported as `completed`, or as `failed`
   with contacts.
+- **The profile pipeline needs contacts.** `profile_pipeline` starts with the first report that brings
+  some, whatever the status. Until then `cascadeResult.reason` says that no run was created for it.
 - **More contacts than before.** A follow-on run keeps the contacts it was started with. When a later
   call brings others, `cascadeResult.contactsNotPassedOn` lists them for each follow-on run
   (`followOnAction`, `childRunId`, `contactIds`). Start a run for them with
-  `dispatch_follow_on_workflow` if they need one; a repeated call of that tool starts another run.
+  `dispatch_follow_on_workflow` if they need one; a repeated call of that tool starts another run. Contacts
+  that such a run has got are not listed again.
 - **After a stop of Signals.** The follow-on runs are stored together with the end of the run. If
   Signals stops before it has started one, the run stays `pending`, and the next report of the end
-  starts it. A follow-on run that failed isn't started again.
+  starts it; Signals doesn't do so by itself. A follow-on run that failed isn't started again.
 - **Webhook and orchestrator.** Each gets one message for each end: one for `failed`, and one more if
-  the run is completed after that. A message that was certainly refused (no connection, or for the
-  webhook an answer outside 2xx) goes out again with the next report. When nobody knows whether it
-  arrived, it doesn't. See "Workflow webhook egress" in [`local-app.md`](./local-app.md) for how a
-  receiver tells the two apart.
+  the run is completed after that. If `completed` arrives while the report of `failed` is still at work,
+  only the message for `completed` goes out. A report whose status Signals doesn't store, such as
+  `failed` for a completed run or any report for a cancelled one, sends none. A message that was
+  certainly refused (for the webhook, a refused connection or an answer outside 2xx) goes out again with the
+  next report. When nobody knows whether it arrived, it doesn't. A refused message is a failed step on
+  the run page, also when the run itself is completed. See "Workflow webhook egress" in
+  [`local-app.md`](./local-app.md) for how a receiver tells the two apart.
 
 **Report of a nurture run** (#553). When an agent has worked on a Contact Relationship Nurture run and the run ends, one report goes to
 one thread. A run that fails before it is handed to an agent, or that has no thread, gets none; the

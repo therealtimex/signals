@@ -2592,11 +2592,19 @@ export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSch
   };
 }
 
-function describeExistingFollowOns(cascade: DispatchCascadeResult | undefined): string {
-  if (!cascade?.existingChildRunIds) return "";
-  return `These follow-on runs were there already and weren't started again: ${cascade.existingChildRunIds.join(", ")}. ${
+/** Which follow-on runs this report started, which were there before it, and the state of each. */
+function describeFollowOns(cascade: DispatchCascadeResult | undefined): string {
+  if (!cascade?.childRuns?.length) return "";
+  const known = new Set(cascade.existingChildRunIds);
+  const runs = cascade.childRuns.map(({ runId, status, startedNow }) => {
+    if (startedNow) return `${runId} (${status}, started now)`;
+    return known.has(runId)
+      ? `${runId} (${status}, there already, not started again)`
+      : `${runId} (${status}, created now)`;
+  });
+  return `Follow-on runs: ${runs.join(", ")}. ${
     cascade.contactsNotPassedOn
-      ? "They don't know the contacts in cascadeResult.contactsNotPassedOn; dispatch_follow_on_workflow starts a run for those. "
+      ? "cascadeResult.contactsNotPassedOn names contacts that a follow-on workflow didn't get; dispatch_follow_on_workflow starts a run for them. "
       : ""
   }`;
 }
@@ -2780,6 +2788,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       summary: completionSummary,
       createdContactIds: reportedContactIds,
       followOns,
+      reportedStatus: effectiveStatus,
     }),
     postWorkflowCompletionThreadMessage(updatedRun ?? run, {
       status: updatedRun?.status ?? effectiveStatus,
@@ -2820,7 +2829,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(updatedRun && isNurtureRun(updatedRun) ? { completionCard: buildNurtureCompletionCard(updatedRun) } : {}),
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
-    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeExistingFollowOns(eventResult.cascadeResult)}Follow-on cascades and webhook dispatch completed.${teardownNote}`,
+    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeFollowOns(eventResult.cascadeResult)}Follow-on cascades and webhook dispatch completed.${teardownNote}`,
   };
 }
 

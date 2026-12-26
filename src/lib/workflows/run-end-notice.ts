@@ -32,7 +32,10 @@ const inputSchema = z.object({
   end: z.string(),
   eventId: z.string(),
 });
-const outputSchema = z.object({ state: z.enum(["sending", "sent", "refused", "unknown"]) });
+const outputSchema = z.object({
+  state: z.enum(["sending", "sent", "refused", "unknown"]),
+  attempt: z.number().int().positive(),
+});
 
 const STEP_STATUS = {
   sending: "pending", sent: "completed", refused: "failed", unknown: "pending",
@@ -44,9 +47,14 @@ export function runEndEventId(runId: string, status: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-export type RunEndClaim =
-  | { send: true; stepId: string; corrects?: CorrectedRunEnd }
-  | { send: false };
+/** Has the run ended? Only an end has an event id and a record of its messages. */
+export function hasRunEnded(run: Pick<WorkflowRun, "status">): boolean {
+  return run.status === "completed" || run.status === "failed" || run.status === "cancelled";
+}
+
+/** The record of one message. `attempt` counts the tries to send it, from 1. */
+export type RunEndNotice = { stepId: string; attempt: number; corrects?: CorrectedRunEnd };
+export type RunEndClaim = { send: true; record: RunEndNotice } | { send: false };
 
 /**
  * The right to send the message about this end. Not when a message about it went out already, nor
@@ -69,7 +77,7 @@ export function claimRunEndNotice(
         const input = inputSchema.safeParse(parseTemplateConfig(step.input));
         const output = outputSchema.safeParse(parseTemplateConfig(step.output));
         return input.success && output.success && input.data.notice === notice
-          ? [{ id: step.id, ...input.data, state: output.data.state }]
+          ? [{ id: step.id, ...input.data, ...output.data }]
           : [];
       });
     const earlier = notices.find((entry) => entry.end === run.status);
@@ -80,11 +88,12 @@ export function claimRunEndNotice(
       ? notices.find((entry) => entry.end === "failed" && entry.state !== "refused")
       : undefined;
     const corrects = failed ? { corrects: { eventId: failed.eventId, status: "failed" as const } } : {};
-    const output = JSON.stringify({ notice, end: run.status, state: "sending" });
+    const attempt = (earlier?.attempt ?? 0) + 1;
+    const output = JSON.stringify({ notice, end: run.status, state: "sending", attempt });
     if (earlier) {
       tx.update(workflowSteps).set({ status: STEP_STATUS.sending, output, error: null })
         .where(eq(workflowSteps.id, earlier.id)).run();
-      return { send: true, stepId: earlier.id, ...corrects };
+      return { send: true, record: { stepId: earlier.id, attempt, ...corrects } };
     }
     const step = createWorkflowStep({
       workflowRunId: run.id,
@@ -96,23 +105,23 @@ export function claimRunEndNotice(
       output,
       durationMs: 0,
     });
-    return { send: true, stepId: step.id, ...corrects };
+    return { send: true, record: { stepId: step.id, attempt, ...corrects } };
   }, { behavior: "immediate" });
 }
 
 export function settleRunEndNotice(
   run: Pick<WorkflowRun, "status">,
   notice: RunEndChannel,
-  stepId: string,
+  record: RunEndNotice,
   state: Exclude<RunEndNoticeState, "sending">,
   error?: string,
 ): void {
   db.update(workflowSteps)
     .set({
       status: STEP_STATUS[state],
-      output: JSON.stringify({ notice, end: run.status, state }),
+      output: JSON.stringify({ notice, end: run.status, state, attempt: record.attempt }),
       error: error ?? null,
     })
-    .where(eq(workflowSteps.id, stepId))
+    .where(eq(workflowSteps.id, record.stepId))
     .run();
 }

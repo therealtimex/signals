@@ -72,8 +72,10 @@ export interface DispatchCascadeResult {
   targetTemplateName?: string;
   followOnActions: FollowOnActionType[];
   followOnAction?: FollowOnActionType;
-  /** Those of `childRunIds` that an earlier report of the run's end had started. */
+  /** Those of `childRunIds` that were there before this report of the run's end. */
   existingChildRunIds?: string[];
+  /** The state of each of `childRunIds` once this report has started what was left to start. */
+  childRuns?: Array<{ runId: string; status: string; startedNow: boolean }>;
   contactsNotPassedOn?: ContactsNotPassedOn[];
   reason?: string;
 }
@@ -93,6 +95,14 @@ function readCascadeRecord(run: WorkflowRun): Record<string, unknown> {
   return parseTemplateConfig(JSON.stringify(parseTemplateConfig(run.config)[CASCADE_CONFIG_KEY] ?? {}));
 }
 
+/** The profile pipeline works on the contacts it is given and can do nothing without them. */
+const needsContacts = (action: FollowOnActionType) => action === "profile_pipeline";
+
+function contactsPassedTo(run: WorkflowRun): string[] {
+  const contactIds = readCascadeRecord(run).targetContactIds;
+  return Array.isArray(contactIds) ? contactIds.filter((id): id is string => typeof id === "string") : [];
+}
+
 function findRunEndFollowOn(
   parentRunId: string,
   action: FollowOnActionType,
@@ -101,21 +111,29 @@ function findRunEndFollowOn(
   const own = db.select().from(workflowRuns)
     .where(eq(workflowRuns.id, runEndFollowOnId(parentRunId, action))).get();
   if (own || !templateId) return own;
-  // An older version started it and gave it any id: Signals may have been updated between two reports.
+  // An older version made it and gave it any id: Signals may have been updated between two reports.
+  // One that an agent had dispatched itself looks the same there, and counts as well.
   return db.select().from(workflowRuns)
     .where(and(eq(workflowRuns.parentWorkflowId, parentRunId), eq(workflowRuns.templateId, templateId)))
     .orderBy(asc(workflowRuns.createdAt))
     .all()
     .find((run) => {
       const cascade = readCascadeRecord(run);
-      return Object.keys(cascade).length > 0 && cascade[STARTED_BY_KEY] === undefined;
+      if (Object.keys(cascade).length === 0 || cascade[STARTED_BY_KEY] !== undefined) return false;
+      // Such a run could only fail, so it doesn't stand for the one that has contacts.
+      return !needsContacts(action) || contactsPassedTo(run).length > 0;
     });
 }
 
+/** Contacts that neither this run got nor another one that the same parent started from its template. */
 function contactsUnknownTo(child: WorkflowRun, contactIds: string[]): string[] {
-  const passedOn = readCascadeRecord(child).targetContactIds;
-  if (!Array.isArray(passedOn)) return [];
-  const known = new Set<unknown>(passedOn);
+  if (!Array.isArray(readCascadeRecord(child).targetContactIds)) return [];
+  const siblings = child.parentWorkflowId && child.templateId
+    ? db.select().from(workflowRuns)
+        .where(and(eq(workflowRuns.parentWorkflowId, child.parentWorkflowId), eq(workflowRuns.templateId, child.templateId)))
+        .all()
+    : [];
+  const known = new Set([child, ...siblings].flatMap(contactsPassedTo));
   return contactIds.filter((id) => !known.has(id));
 }
 
@@ -166,6 +184,7 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
   const existingChildRunIds: string[] = [];
   const contactsNotPassedOn: ContactsNotPassedOn[] = [];
   const targetTemplateNames: string[] = [];
+  const leftOut: FollowOnActionType[] = [];
 
   for (const action of input.atRunEnd ? new Set(actionsToExecute) : actionsToExecute) {
     const targetTemplate = resolveFollowOnTemplate(action);
@@ -183,6 +202,10 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
       continue;
     }
     if (!targetTemplate) continue;
+    if (needsContacts(action) && input.createdContactIds.length === 0) {
+      leftOut.push(action);
+      continue;
+    }
 
     const templateConfig = JSON.parse(targetTemplate.config ?? "{}") as Record<string, unknown>;
     const childConfig = {
@@ -214,11 +237,14 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     targetTemplateNames.push(targetTemplate.name);
   }
 
+  const reason = leftOut.length > 0
+    ? `No run was created for ${leftOut.join(", ")}, because there is no contact to pass on.`
+    : undefined;
   if (childRunIds.length === 0) {
     return {
       triggered: false,
       followOnActions: actionsToExecute,
-      reason: "Could not resolve templates for specified actions",
+      reason: reason ?? "Could not resolve templates for specified actions",
     };
   }
 
@@ -232,5 +258,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     followOnAction: actionsToExecute[0],
     ...(existingChildRunIds.length > 0 ? { existingChildRunIds } : {}),
     ...(contactsNotPassedOn.length > 0 ? { contactsNotPassedOn } : {}),
+    ...(reason ? { reason } : {}),
   };
 }
