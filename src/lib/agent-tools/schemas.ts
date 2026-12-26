@@ -663,7 +663,7 @@ export const startWorkflowSchema = z.object({
   config: z.record(z.unknown()).optional(),
   systemPrompt: z.string().optional(),
   freshThread: z.boolean().optional().describe(
-    "Leave it out: runs of a template normally share its thread, and an agent that still works there usually gets the new run too. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation.",
+    "Leave it out: agent runs of a template normally share its thread and go one after the other, so this run normally waits while an agent still works on another one. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation.",
   ),
   parentWorkflowId: z.string().optional(),
   targetContactIds: z.array(z.string().min(1)).optional(),

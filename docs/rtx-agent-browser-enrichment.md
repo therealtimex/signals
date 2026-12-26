@@ -90,7 +90,12 @@ Dashboard endpoints:
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/contacts/:id/web-research` | Poll the latest run state and structured result |
-| `POST` | `/api/contacts/:id/web-research` | Launch Contact Web Research (`202`), reject duplicate work (`409 ENRICHMENT_IN_PROGRESS` with `details.workflowRunId`), or return actionable `RESEARCH_TARGET_UNAVAILABLE` (`409`) |
+| `POST` | `/api/contacts/:id/web-research` | Launch Contact Web Research (`202`; `threadPath` is null and `waiting` has `{ behindRunId, message }` while the run waits for its turn, see below), reject duplicate work (`409 ENRICHMENT_IN_PROGRESS` with `details.workflowRunId`), or return actionable `RESEARCH_TARGET_UNAVAILABLE` (`409`) |
+
+**Runs that wait (#556).** Research runs normally share one RealTimeX thread and go one after the other. A run
+that starts while the agent works on another one is normally kept in Signals and sent when that
+agent is done, or cancelled after 24 hours. The `GET` reports it as `pending` with `waiting: true`. A new `POST` for
+the contact answers `409` meanwhile. `POST /api/workflows/:id/stop` cancels a run that waits.
 
 **Unconfirmed handoffs (#581).** RealTimeX sometimes cannot confirm that the terminal took the
 handoff (`SEND_MESSAGE_OUTCOME_UNKNOWN`, a relay 5xx), although the agent often has it and reports
@@ -108,18 +113,18 @@ research lease and browser session.
   (`WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS`), it asks RealTimeX what the run's terminal is doing:
   - **idle**, or Signals has no RealTimeX API configured: the run fails;
   - **busy**: the run is kept and checked again on the next pass. That holds for every run in the
-    terminal: RealTimeX hands a new run to an agent that is still at work, and doesn't say which runs
-    that agent has in hand. So a run that was lost while a newer one works there fails once the
-    terminal is idle, or at the timeout below;
+    terminal, because RealTimeX doesn't say which runs its agent has in hand. So a run that was lost
+    while another one works there fails once the terminal is idle, or at the timeout below;
   - **no answer** (an error, or nothing within 15 s, `WORKFLOW_DISPATCH_INSPECTION_TIMEOUT_MS`): the
     run is kept, as long as it has had a heartbeat within the terminal-run timeout below.
-- **No run stays in research past the terminal-run timeout**, 4 hours from the run's start by
-  default (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), whatever its terminal reports. The same pass fails
+- **No run that was sent stays in research past the terminal-run timeout**, 4 hours after it was
+  sent by default (`WORKFLOW_TERMINAL_RUN_TIMEOUT_MS`), whatever its terminal reports. The same pass fails
   such a run, also in an installed app, where the scheduler is off, and needs no answer from
   RealTimeX to do it. The run fails with the timeout message and no `errorCode`, rather than as
   `dispatch_lost`; cleanup of its terminal session is scheduled, and retried while the terminal is
   still busy. So a terminal that stays busy, or a RealTimeX that stays down, keeps the contact in
-  research for at most 4 hours plus one pass. Passes start every 60 s; one that is still running
+  research for at most 4 hours plus one pass after the run was sent. A run can normally wait for up to 24 hours
+  before that. Passes start every 60 s; one that is still running
   when the next is due (RealTimeX slow to answer) delays it until it ends.
 - **A new `POST` is accepted once the run has failed**, and only then moves the template to a new
   thread. Poll for that instead of re-POSTing on a timer.
