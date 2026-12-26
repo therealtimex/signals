@@ -236,6 +236,16 @@ describe("formatWorkflowError", () => {
     expect(formatWorkflowError("Connection timeout occurred").category).toBe("network");
   });
 
+  it("keeps the text of a longer message that has such a word in it (#816)", () => {
+    const long = "The agent's answer didn't arrive within the timeout of 300 seconds. To go on, open the thread and send the job again.";
+    const title = "Network error — check your connection";
+    expect(formatWorkflowError(long)).toEqual({ title, detail: long, category: "network" });
+    expect(formatWorkflowError(`Mention sync failed: ${long}`).detail).toBe(`${title}. ${long}`);
+    for (const bare of ["fetch failed", "TypeError: fetch failed", "ETIMEDOUT", "Timeout."]) {
+      expect(formatWorkflowError(bare)).toEqual({ title, category: "network" });
+    }
+  });
+
   it("keeps a long unknown error whole, with its line breaks (#816)", () => {
     const long = `The export stopped at row 17 of 240. ${"Some context. ".repeat(20)}\nTo go on, free some space.`;
     expect(formatWorkflowError(long)).toEqual({ title: long, category: "unknown" });

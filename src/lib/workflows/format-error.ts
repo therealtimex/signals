@@ -70,6 +70,8 @@ function formatNavigationBlocked(raw: string, context?: FormatErrorContext): For
   };
 }
 
+const BARE_NETWORK_ERROR = /^\s*(?:\w*Error:\s*)?(?:fetch failed|ECONNREFUSED|ETIMEDOUT|timeout)\.?\s*$/i;
+
 const PATTERNS: PatternMatcher[] = [
   // ── Prefix-anchored patterns (composite messages) ─────────────────
 
@@ -247,12 +249,14 @@ const PATTERNS: PatternMatcher[] = [
     format: (m) => ({ title: m[1], detail: m[2], category: "terminal_agent" }),
   },
 
-  // 15. Network errors
+  // 15. Network errors. A message that says more than that keeps its text below the short line: such a
+  // word may stand in the middle of it, and what to do at its end (#816).
   {
     pattern: /fetch failed|ECONNREFUSED|ETIMEDOUT|timeout/i,
     category: "network",
-    format: () => ({
+    format: (_match, raw) => ({
       title: "Network error — check your connection",
+      ...(BARE_NETWORK_ERROR.test(raw) ? {} : { detail: raw }),
       category: "network",
     }),
   },
