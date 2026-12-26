@@ -50,7 +50,8 @@ export const sourceRefInputSchema = z.discriminatedUnion("kind", [
   z.object({ ...sourceBase, kind: z.literal("content_item"), contentItemId: z.string().min(1), title: z.string().optional(), sha256: z.string().min(1).optional(), contentType: z.string().optional(), direction: z.enum(["inbound", "outbound"]).nullable().optional() }).passthrough(),
   z.object({ ...sourceBase, kind: z.literal("url"), url: z.string().url(), title: z.string().optional(), retrievedAt: unixSeconds, sha256: z.string().min(1).optional(), excerpt: z.string().optional() }).passthrough(),
   z.object({ ...sourceBase, kind: z.literal("file"), path: z.string().min(1), sha256: z.string().min(1).optional() }).passthrough(),
-  // A hidden note is read without its text and sent back like that; a stored one always has a text.
+  // A hidden note is read without its text and sent back like that. In an agent's call, `assertNoteTexts`
+  // refuses any other in the launch's own list.
   z.object({ ...sourceBase, kind: z.literal("note"), text: z.string().optional(), enteredAt: unixSeconds }).passthrough(),
   z.object({ ...sourceBase, kind: z.literal("brief"), launchId: z.string().min(1) }).passthrough(),
 ]);

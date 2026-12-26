@@ -1280,7 +1280,7 @@ to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: tru
 - **A draft needs none of them.** `upsert_variant` takes the spine's `id` and `hash`, which the view has.
 - **Hidden claims** come without `locator`, too (`locatorRedacted: true`). `facts.sellerProof` still names
   the claims that come from the offering. A hidden note comes without its text; sent back like that
-  while it is hidden, it keeps the stored one.
+  while it is hidden, it keeps the stored one. Any other note in `writing.sources` needs its text.
 - **The reasons of `message.selection`** follow their own source. They are all hidden while a private
   source outside the spine, the brief or a niche is, as for the other texts.
 - **The brief** counts as private when its entry (`kind: "brief"` with this launch's ID) is private in

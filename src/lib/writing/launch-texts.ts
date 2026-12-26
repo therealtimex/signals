@@ -11,7 +11,7 @@
  * A text that comes back as `null` with its mark is the stored one. An agent that can't read the core can
  * store one of its own when the person agrees.
  *
- * Stored texts without a record are judged by what is private now. The person sees everything.
+ * Stored texts without a record are judged by what is private now. The REST route returns everything.
  */
 import type { Launch } from "@/lib/db/types";
 import { EVIDENCE_KEY } from "@/lib/writing/evidence-approval";

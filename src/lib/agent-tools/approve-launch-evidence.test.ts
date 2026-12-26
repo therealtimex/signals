@@ -239,6 +239,20 @@ describe("approve_launch_evidence (#562)", () => {
     expect(await approveOutput(id)).toMatchObject({ output: { approved: ["clm_private1"] } });
   });
 
+  it("refuses it too when the claim's source stands only in the launch's own list", async () => {
+    const claim = { id: "clm_private1", kind: "fact", text: SECRET.claim, sourceId: "src_note0001", verbatimRequired: false, sensitivity: "private", includeInOutput: false };
+    const { id } = await invokeAgentTool("upsert_launch", { name: "Old", metadata: { writing: {
+      sources: [{ id: "src_note0001", kind: "note", text: SECRET.note, enteredAt: 1, sensitivity: PRIVATE }], spine: { sources: [], claims: [claim] },
+    } } }) as { id: Id };
+    const evidenceRevision = await revision(id);
+    const output = { claimIds: [claim.id], approval: approval() };
+    const expected = { code: "VALIDATION_ERROR", details: { reason: "claim_text_hidden", claimIds: [claim.id], sourceIds: ["src_note0001"] } };
+    await refusedUnchanged(id, { evidenceRevision, output }, expected);
+    await refusedUnchanged(id, { evidenceRevision, output, context: { sourceIds: ["src_note0001"], approval: approval() } }, expected);
+    await approveContext(id, ["src_note0001"]);
+    expect(await call({ launchId: id, evidenceRevision: await revision(id), output })).toMatchObject({ output: { approved: [claim.id] } });
+  });
+
   it("takes only a thread message with the person's words as evidence", async () => {
     const id = await launch();
     const evidenceRevision = await revision(id);

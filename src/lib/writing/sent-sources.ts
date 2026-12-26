@@ -4,6 +4,7 @@
  */
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { AgentToolError } from "@/lib/agent-tools/types";
 import { db } from "@/lib/db/client";
 import { launches } from "@/lib/db/schema";
 import { asJudged, bringsText, type LaunchRow, type SentLaunch, textsWrittenWith } from "@/lib/writing/launch-texts";
@@ -47,6 +48,25 @@ function isPrivateEntry(source: Entry): boolean {
 
 function isLaunch(id: string): boolean {
   return db.select({ id: launches.id }).from(launches).where(eq(launches.id, id)).get() !== undefined;
+}
+
+/**
+ * A note in the launch's own list needs its text. Only one that the caller reads without it can come back
+ * like that, and keeps the stored text.
+ */
+export function assertNoteTexts(sent: SentLaunch, existing: LaunchRow | null): void {
+  const stored = object(object(existing?.metadata).writing);
+  const storedEntry = (list: unknown, id: unknown) => entries(list).findLast((source) => source.id === id);
+  for (const note of entries(object(sent.metadata?.writing).sources)) {
+    if (note.kind !== "note" || typeof note.text === "string") continue;
+    const prior = storedEntry(stored.sources, note.id) ?? storedEntry(object(stored.spine).sources, note.id);
+    if (existing && prior?.kind === "note" && isHiddenSource(prior, existing.scope)) continue;
+    throw new AgentToolError(
+      "VALIDATION_ERROR",
+      "A note in metadata.writing.sources needs its text. Only a note that get_writing_context shows without its text can be sent back without it.",
+      { reason: "note_text_required", sourceIds: [note.id] },
+    );
+  }
 }
 
 /**

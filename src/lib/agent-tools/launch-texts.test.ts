@@ -273,6 +273,27 @@ describe("texts of a launch that can quote something private (#8)", () => {
       expect(stored(id).sources).toEqual(before);
     });
 
+    it.each([["with", false], ["without", true]] as const)("takes a note without its text only when it is hidden, %s a schema version", async (_name, legacy) => {
+      const bare = ({ text: _text, ...note }: Entry) => note;
+      const refused = { code: "VALIDATION_ERROR", details: { reason: "note_text_required" } };
+      const id = await launch({ legacy, sources: [NEWS, HIDDEN] });
+      await write(id, { sources: [NEWS, bare(HIDDEN)] });
+      const before = stored(id);
+      expect(before.sources[1]).toMatchObject({ text: HIDDEN.text });
+      for (const note of [bare(NEWS), { ...bare(NEWS), sensitivity: PRIVATE }, { ...bare(HIDDEN), id: "src_new00001" }]) {
+        await expect(write(id, { sources: [note, HIDDEN] })).rejects.toMatchObject(refused);
+      }
+      await expect(launch({ legacy, sources: [bare(HIDDEN)] })).rejects.toMatchObject(refused);
+      // An approved note is read with its text, and one that stands only in the spine's list counts too.
+      await approve(id, HIDDEN.id);
+      await expect(write(id, { sources: [NEWS, bare(HIDDEN)] })).rejects.toMatchObject(refused);
+      const other = await launch({ legacy, sources: [], spineSources: [NEWS, HIDDEN] });
+      await write(other, { sources: [bare(HIDDEN)] });
+      expect(stored(other).sources[0]).toMatchObject({ text: HIDDEN.text });
+      await expect(write(other, { sources: [bare(NEWS)] })).rejects.toMatchObject(refused);
+      expect(stored(id).sources.map(({ text }) => text)).toEqual(before.sources.map(({ text }) => text));
+    });
+
     it("keeps the proof from the offering, with the locator hidden", async () => {
       const claims = [{ ...CLAIM, sourceId: HIDDEN.id, sensitivity: "private", outputApproval: { by: "user", at: 100, evidence: EVIDENCE }, locator: "offering:setup#proof[0]" }];
       const id = await launch({ sources: [NEWS, HIDDEN], spineSources: [NEWS, HIDDEN], spine: { claims } });
