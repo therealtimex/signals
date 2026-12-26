@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { browserConnections, platformTargets } from "@/lib/db/schema";
+import { createContentItem } from "@/lib/db/queries/content";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
@@ -243,6 +244,48 @@ describe("needed facts and their reasons (#551)", () => {
     expect(storedSpine(id).message.selection).toEqual(spine.message.selection);
     await sendSpine(id, { ...shown, sources: [{ ...HIDDEN, url: "https://example.test/b" }] });
     expect(storedSpine(id).message.selection).toEqual([]);
+  });
+
+  it("shows the reasons and facts of a private launch only with includeLocalOnly", async () => {
+    const id = await launch({ ...NEEDED, selection: [{ claimId: "clm_hiring01", reason: "PRIVATEWORD one" }, { sourceId: "src_news01", reason: "PRIVATEWORD two" }, { sourceId: "src_hidden1", reason: "SECRETWORD" }] }, [...SOURCES, HIDDEN]);
+    await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", scope: "local_only" });
+    // A note that is still hidden can't be sent back without its text, whatever the flag says.
+    await openContext(id, ["src_news01", "src_proof01"]);
+    const variantId = await save(draft(id, [SHORT], []));
+    const full = async () => await invokeAgentTool("get_writing_context", { launchId: id, includeLocalOnly: true }) as Context;
+    const before = storedSpine(id);
+
+    const plain = await read(id);
+    expect(JSON.stringify(plain)).not.toMatch(/PRIVATEWORD|SECRETWORD/);
+    expect(plain.launch.writing.spine.message.selection).toEqual([{ claimId: "clm_hiring01", redacted: true }, { sourceId: "src_news01", redacted: true }, { sourceId: "src_hidden1", redacted: true }]);
+    expect(plain.variants.find((variant) => variant.id === variantId)!.facts).toBeNull();
+
+    // The flag opens the launch, not a source that nobody approved.
+    const shown = await full();
+    expect(JSON.stringify(shown)).not.toContain("SECRETWORD");
+    expect(shown.launch.writing.spine.message.selection.map((entry) => entry.reason)).toEqual(["PRIVATEWORD one", "PRIVATEWORD two", undefined]);
+    expect(shown.variants.find((variant) => variant.id === variantId)!.facts).toMatchObject({ needed: [{ claimId: "clm_hiring01", reason: "PRIVATEWORD one" }] });
+
+    // Either view can be sent back without a loss.
+    for (const { launch: view } of [plain, shown]) {
+      await sendSpine(id, view.writing.spine).catch((error: Error) => { throw new Error(`${error.message}: ${JSON.stringify((error as { details?: unknown }).details)}`); });
+      expect(storedSpine(id).message).toEqual(before.message);
+    }
+  });
+
+  it("hides the reason for an item of another, private launch without includeLocalOnly", async () => {
+    const other = await invokeAgentTool("upsert_launch", { name: "Private", scope: "local_only" }) as { id: string };
+    const item = createContentItem({ body: "Draft of the private launch", title: "T", contentType: "post", status: "draft", origin: "authored", platformData: JSON.stringify({ writing: { launchId: other.id } }) } as Parameters<typeof createContentItem>[0]);
+    const selection = [{ sourceId: "src_item0001", reason: "PRIVATEWORD" }, { claimId: "clm_item0001", reason: "Like the claim's text" }];
+    const id = await launch({ ...NEEDED, selection }, [...SOURCES, { id: "src_item0001", kind: "content_item", contentItemId: item.id, sensitivity: PUBLIC }], [...CLAIMS, claim("clm_item0001", "From the item", "src_item0001")]);
+    const { spine } = (await read(id)).launch.writing;
+    expect(spine.message.selection).toEqual([{ sourceId: "src_item0001", redacted: true }, selection[1]]);
+    expect(JSON.stringify(await invokeAgentTool("get_writing_context", { launchId: id, includeLocalOnly: true }))).toContain("PRIVATEWORD");
+    await sendSpine(id, spine);
+    expect(storedSpine(id).message.selection).toEqual(selection);
+    // Another source under the same ID doesn't take the reason over.
+    await sendSpine(id, { ...spine, sources: spine.sources.map((entry) => entry.id === "src_item0001" ? source("src_item0001", "Open note") : entry) });
+    expect(JSON.stringify(await read(id))).not.toContain("PRIVATEWORD");
   });
 
   it("warns no surface about facts that only another one uses", async () => {

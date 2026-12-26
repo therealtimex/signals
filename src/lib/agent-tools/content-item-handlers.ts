@@ -641,7 +641,11 @@ function projectSpine(
   if (!spine.id || !spine.hash) return null;
   const sourceViews = parseArray(spine.sources).map((source) => sourceView(source, launchScope, includeLocalOnly));
   const redacted = new Set<string>();
+  const privateItems = new Set<string>();
   for (const source of sourceViews) {
+    if ("itemRedacted" in source && source.itemRedacted && typeof source.id === "string") {
+      privateItems.add(source.id);
+    }
     if ("redacted" in source && source.redacted && typeof source.id === "string") {
       redacted.add(source.id);
     }
@@ -664,7 +668,10 @@ function projectSpine(
     audience: spine.audience,
     ...(includeSources ? { sources: sourceViews } : {}),
     claims,
-    message: messageView(spine, redacted),
+    message: messageView(spine, redacted, {
+      isLaunchPrivate: launchScope === "local_only" && !includeLocalOnly,
+      items: privateItems,
+    }),
     extractedBy: spine.extractedBy,
     hash: spine.hash,
   };
@@ -841,7 +848,8 @@ export async function handleGetWritingContext(
       contentItemStatus: variant.contentItemId ? getContentItem(variant.contentItemId)?.status ?? null : null,
       lineage: projection?.lineage ?? null,
       intent: isHidden ? null : projectVariantIntent(variant),
-      // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none.
+      // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none,
+      // and a private launch shows them like its intents.
       facts: !isHidden && spineView && projection?.spine?.hash === spineView.hash
         ? describeVariantFacts(spineView, projection, objective)
         : null,
@@ -899,7 +907,7 @@ export async function handleGetWritingContext(
       ...(isHidden
         ? {
             redacted: true as const,
-            message: "This launch is private: its name, audience, variant labels, intents and revision requests are left out. includeLocalOnly: true returns them, for work on this launch.",
+            message: "This launch is private: its name, audience, variant labels, intents, facts, revision requests and reasons for sources and claims are left out. includeLocalOnly: true returns them, for work on this launch.",
           }
         : {}),
       brief: briefRedacted ? null : launch.brief,

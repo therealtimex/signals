@@ -105,7 +105,7 @@ tools included, with `403` and a `code`:
 | `get_content` | content | Read one content item with an untruncated body and durable privacy redaction. An item of a private launch comes with `scope: "local_only"` and `redacted: true`: no title and no writing intent, the text only once the item is published, and in `gtm` the launch and the variant by ID and status. `includeLocalOnly: true` opens it |
 | `create_content_draft` | content | Idempotently create one platform-native writing draft with ordered units |
 | `update_content_draft` | content | Revise an editable writing draft with optional optimistic concurrency |
-| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, variant labels, intents, revision requests and account objective, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval |
+| `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, variant labels, intents, facts, revision requests, account objective and the reasons for its sources and claims, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval |
 | `list_voice_profiles` | content | List immutable voice-profile versions and lifecycle states |
 | `get_voice_profile` | content | Read one voice-profile version with authoritative lifecycle projection |
 | `upsert_voice_profile` | content | Register immutable voice content as a draft version |
@@ -1167,7 +1167,10 @@ another version of the spine:
   reworded. It is `null` while the text is hidden.
 - `noNote: true`: a LinkedIn connection request without a note; the lists are empty then.
 
-`text` and `reason` are `null` where the spine in the same answer hides them.
+`text` and `reason` are `null` where the spine in the same answer hides them. In a private launch,
+`facts` is `null` and every entry of the selection `redacted` until you pass `includeLocalOnly: true`; a
+private source still needs its approval. In a shared launch the same goes for the reason for a source
+with `itemRedacted: true`; the reason for a claim taken from it comes like the claim's text.
 
 The packaged `signals-writing` skill declares version 1.3.0 (needed facts, #551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
