@@ -309,6 +309,10 @@ describe("runPipelineTemplate", () => {
     const isolated = await runPipelineTemplate({ ...runOptions, freshThread: true });
 
     expect(createThread).toHaveBeenCalledTimes(2);
+    // The name says when it began, and counts no contacts, because later batches land there too.
+    expect(createThread.mock.calls[1][1]).toMatch(
+      new RegExp(`^${createThread.mock.calls[0][1]}: \\d{1,2} \\w+ \\d{2}:\\d{2}$`),
+    );
     expect(isolated.success && isolated.threadPath).toBe("/workspace/signals/t/one-off-thread");
     expect(getTemplate(template.id)?.rtxThreadSlug).toBe("pipeline-thread");
   });

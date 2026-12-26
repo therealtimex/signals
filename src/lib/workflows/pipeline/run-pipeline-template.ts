@@ -69,6 +69,7 @@ import {
   getValidatedPipelineFromTemplate,
   profilePipelineRunInputSchema,
 } from "@/lib/workflows/pipeline/validate-pipeline-config";
+import { buildSeparateThreadName } from "@/lib/workflows/run-scope";
 import type { WorkflowType } from "@/lib/workflows/types";
 import { sampleIdList } from "@/lib/id-list-sample";
 
@@ -663,6 +664,8 @@ export async function runPipelineTemplate(
             workspaceSlug,
             threadName: resolveTemplateThreadName(template),
             freshThread: input.freshThread,
+            // Every batch lands there, so the name counts no contacts.
+            freshThreadName: buildSeparateThreadName(resolveTemplateThreadName(template), {}),
           },
           env,
           fetchImpl,

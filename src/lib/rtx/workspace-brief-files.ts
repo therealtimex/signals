@@ -27,6 +27,9 @@ export interface WorkflowRunBriefRoutingInput {
   runId: string;
   templateName?: string | null;
   runNumber?: number;
+  /** What the run is about, without a name (`describeRunScope`). */
+  scope?: string | null;
+  runPage?: string;
   absolutePath?: string;
 }
 
@@ -67,7 +70,7 @@ export function buildWorkflowRunBriefRoutingMessage(
     ].join("\n");
   }
 
-  const { runId, templateName, runNumber, absolutePath } = runIdOrInput;
+  const { runId, templateName, runNumber, scope, runPage, absolutePath } = runIdOrInput;
   const targetPath = absolutePath ? `@${absolutePath}` : `@workflow-runs/${runId}/brief.md`;
   const name = templateName?.trim() || "Workflow";
   const runLabel = runNumber && runNumber > 0 ? `#${runNumber} (${runId})` : runId;
@@ -75,6 +78,8 @@ export function buildWorkflowRunBriefRoutingMessage(
   return [
     `Signals workflow handoff -> ${name}`,
     `Run: ${runLabel}`,
+    ...(scope ? [`Scope: ${scope}`] : []),
+    ...(runPage ? [`Run page: ${runPage}`] : []),
     "State: ready",
     "Type: workflow-brief",
     "Context: Follow workspace guidelines and operating model in AGENTS.md.",

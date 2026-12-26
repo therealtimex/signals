@@ -72,6 +72,19 @@ describe("workspace brief files", () => {
       "File: @/path/to/workspace/workflow-runs/run-1/brief.md",
     ].join("\n"));
 
+    const full = buildWorkflowRunBriefRoutingMessage({
+      runId: "run-2",
+      templateName: "Social Intent Patrol",
+      scope: "2 contacts",
+      runPage: "http://127.0.0.1:3099/dashboard/workflows/run-2",
+    });
+    expect(full.split("\n").slice(1, 5)).toEqual([
+      "Run: run-2",
+      "Scope: 2 contacts",
+      "Run page: http://127.0.0.1:3099/dashboard/workflows/run-2",
+      "State: ready",
+    ]);
+
     // String fallback
     expect(buildWorkflowRunBriefRoutingMessage("run-1")).toContain(
       "File: @workflow-runs/run-1/brief.md"

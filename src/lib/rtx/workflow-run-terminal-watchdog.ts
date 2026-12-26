@@ -36,15 +36,21 @@ import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snow
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
 import {
+  DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS,
   DISPATCH_LOST_ERROR_CODE,
   DISPATCH_LOST_SCOPED_SUMMARY,
   DISPATCH_LOST_SUMMARY,
   TERMINAL_RUN_TIMEOUT_SUMMARY,
   UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY,
+  WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV,
+  resolveWorkflowTerminalRunTimeoutMs,
 } from "@/lib/rtx/workflow-run-watchdog-markers";
 
-export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
-export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
+export {
+  DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS,
+  WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV,
+  resolveWorkflowTerminalRunTimeoutMs,
+};
 
 /**
  * Dispatch-liveness window for Contact Web Research (#572), and for scoped runs kept live after an
@@ -94,13 +100,6 @@ function isUncertainDispatchScopeHold(runConfig: string | null): boolean {
     parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true &&
     readWorkflowTerminalLifecycle(runConfig)?.dispatch.state === "uncertain"
   );
-}
-
-export function resolveWorkflowTerminalRunTimeoutMs(env: EnvLike = process.env): number {
-  const parsed = Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS;
 }
 
 export function isWorkflowRunTerminalTimeout(

@@ -36,11 +36,11 @@ import {
   ensureRtxWorkspace,
   getSignalsRtxWorkspaceSlug,
 } from "@/lib/rtx/cli-provisioning";
-import { getOrCreateTemplateThread, replaceTemplateThread } from "@/lib/rtx/template-thread";
-import {
-  assessTemplateThreadLiveness,
-  type TemplateThreadLiveness,
-} from "@/lib/rtx/template-thread-liveness";
+import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
+import { takeRunThread, type RunThread } from "@/lib/rtx/run-thread";
+import { RUN_THREAD_CONFIG_KEY, type RunThreadRecord } from "@/lib/rtx/run-thread-record";
+import { buildSeparateThreadName, describeRunScope } from "@/lib/workflows/run-scope";
+import type { TemplateThreadLiveness } from "@/lib/rtx/template-thread-liveness";
 import { UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isRtxEmbedded } from "@/lib/rtx/env";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
@@ -375,6 +375,8 @@ export async function runTemplateViaRtx(
   delete mergedConfig[CONTACT_RUNBOOK_CONFIG_KEY];
   // And the thread its report goes to (#553), which is checked below.
   delete mergedConfig[REPLY_THREAD_CONFIG_KEY];
+  // Signals chooses the thread, and a run doesn't inherit another one's (#556).
+  delete mergedConfig[RUN_THREAD_CONFIG_KEY];
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -607,51 +609,41 @@ export async function runTemplateViaRtx(
       env,
       fetchImpl
     );
-    let thread = await getOrCreateTemplateThread(
-        {
-          template,
-          workspaceSlug,
-          threadName: resolveTemplateThreadName(template),
-          freshThread: input.freshThread,
-        },
-        env,
-        fetchImpl
-      );
-    // #572: a shared thread whose last handoff was never confirmed (or whose terminal vanished)
-    // swallows every later dispatch silently. Check it before sending anything, and move the
-    // template to a new thread instead of sending into a dead one.
-    if (thread.resolution === "reused") {
-      const liveness = await assessTemplateThreadLiveness(
-        { templateId: template.id, workspaceSlug, threadSlug: thread.threadSlug, excludeRunId: run.id },
-        env,
-        fetchImpl,
-      );
-      if (!liveness.alive) {
-        threadLivenessFailure = liveness;
-        const staleThreadSlug = thread.threadSlug;
-        thread = await replaceTemplateThread(
-          { template, workspaceSlug, threadName: thread.threadName, staleThreadSlug },
+    const threadName = resolveTemplateThreadName(template);
+    const thread: Omit<RunThread, "record"> & { record?: RunThreadRecord } = input.freshThread
+      ? await getOrCreateTemplateThread(
+          {
+            template,
+            workspaceSlug,
+            threadName,
+            freshThread: true,
+            freshThreadName: buildSeparateThreadName(threadName, mergedConfig),
+          },
           env,
           fetchImpl,
-        );
-        createWorkflowStep({
-          workflowRunId: run.id,
-          stepIndex: nextStepIndex(run.id),
-          stepType: "tool_call",
-          status: "completed",
-          tool: "rtx_thread_liveness",
-          output: JSON.stringify({
-            alive: false,
-            reason: liveness.reason,
-            previousRunId: liveness.previousRunId,
-            previousErrorCode: liveness.previousErrorCode,
-            staleThreadSlug,
-            threadSlug: thread.threadSlug,
-            threadResolution: thread.resolution,
-          }),
-          durationMs: 0,
-        });
-      }
+        )
+      : await takeRunThread({ template, workspaceSlug, threadName, runId: run.id }, env, fetchImpl);
+    if (thread.record) mergedConfig[RUN_THREAD_CONFIG_KEY] = thread.record;
+    if (thread.replaced) {
+      const { liveness, staleThreadSlug } = thread.replaced;
+      threadLivenessFailure = liveness;
+      createWorkflowStep({
+        workflowRunId: run.id,
+        stepIndex: nextStepIndex(run.id),
+        stepType: "tool_call",
+        status: "completed",
+        tool: "rtx_thread_liveness",
+        output: JSON.stringify({
+          alive: false,
+          reason: liveness.reason,
+          previousRunId: liveness.previousRunId,
+          previousErrorCode: liveness.previousErrorCode,
+          staleThreadSlug,
+          threadSlug: thread.threadSlug,
+          threadResolution: thread.resolution,
+        }),
+        durationMs: 0,
+      });
     }
     const { threadSlug, resolution: threadResolution } = thread;
 
@@ -1107,10 +1099,14 @@ export async function runTemplateViaRtx(
       });
     };
 
+    // Read again: another run of the template may have been counted since this one began.
+    const countRuns = () => getTemplate(template.id)?.totalRuns ?? template.totalRuns;
     const routingMessage = buildWorkflowRunBriefRoutingMessage({
       templateName: template.name,
       runId: run.id,
-      runNumber: template.totalRuns + 1,
+      runNumber: countRuns() + 1,
+      scope: describeRunScope(runtimeConfig),
+      runPage: `${signalsBaseUrl.replace(/\/+$/, "")}/dashboard/workflows/${run.id}`,
       absolutePath: briefWrite.absolutePath,
     });
     const dispatchLifecycle = beginWorkflowTerminalDispatch(
@@ -1198,7 +1194,7 @@ export async function runTemplateViaRtx(
         durationMs: 0,
       });
       updateTemplate(template.id, {
-        totalRuns: template.totalRuns + 1,
+        totalRuns: countRuns() + 1,
         lastRunAt: now,
       });
       return {
@@ -1361,7 +1357,7 @@ export async function runTemplateViaRtx(
     });
 
     updateTemplate(template.id, {
-      totalRuns: template.totalRuns + 1,
+      totalRuns: countRuns() + 1,
       lastRunAt: now,
     });
 

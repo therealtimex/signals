@@ -1,7 +1,12 @@
 import { listRecentDispatchedTemplateRunsOnThread } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
 import type { EnvLike } from "@/lib/rtx/env";
-import { inspectTerminalRuntimeSessions } from "@/lib/rtx/runtime-sessions";
+import {
+  inspectTerminalRuntimeSessions,
+  isTerminalRuntimeSessionBusy,
+  type TerminalRuntimeSessionInspection,
+  type TerminalRuntimeSessionSnapshot,
+} from "@/lib/rtx/runtime-sessions";
 import {
   parseWorkflowRunConfig,
   readWorkflowTerminalLifecycle,
@@ -19,7 +24,8 @@ import {
  * - `previous_dispatch_lost`: the last run that was accepted never reported back and was failed by
  *   the watchdog (`dispatch_lost`, or the overall terminal-run timeout).
  * - `dispatched_session_missing`: a run in this thread is still `running`, but RTX no longer lists
- *   the terminal session that accepted it: the thread's terminal is gone.
+ *   the terminal session that accepted it: the thread's terminal is gone. Not while another session
+ *   works in the thread (#556): a person wrote there, and RealTimeX started the agent again.
  */
 export type TemplateThreadDeadReason =
   | "previous_dispatch_unconfirmed"
@@ -54,7 +60,12 @@ function readResultErrorCode(run: Pick<WorkflowRun, "result">): string | null {
     : null;
 }
 
-function readSessionAliases(run: Pick<WorkflowRun, "config">): string[] {
+/** Whether a session has a turn, at work or still to be delivered, or work in the background. */
+export function hasTerminalSessionWork(session: TerminalRuntimeSessionSnapshot): boolean {
+  return isTerminalRuntimeSessionBusy(session) || Boolean(session.chatLinkedQueuedTurns?.length);
+}
+
+export function readRunSessionAliases(run: Pick<WorkflowRun, "config">): string[] {
   const lifecycle = readWorkflowTerminalLifecycle(run.config);
   const config = parseWorkflowRunConfig(run.config);
   const legacy =
@@ -84,7 +95,7 @@ function uncertainDispatchLiveOrReported(run: Pick<WorkflowRun, "status">): bool
 }
 
 function reachedDispatch(run: Pick<WorkflowRun, "config">): boolean {
-  return Boolean(readWorkflowTerminalLifecycle(run.config)) || readSessionAliases(run).length > 0;
+  return Boolean(readWorkflowTerminalLifecycle(run.config)) || readRunSessionAliases(run).length > 0;
 }
 
 /**
@@ -102,6 +113,8 @@ export async function assessTemplateThreadLiveness(
     threadSlug: string;
     /** The run about to be dispatched; it is not evidence about the thread. */
     excludeRunId?: string;
+    /** Asks RealTimeX for the thread's sessions, so that a caller who needs them too asks once. */
+    inspect?: (threadSlug: string) => Promise<TerminalRuntimeSessionInspection>;
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
@@ -150,27 +163,29 @@ export async function assessTemplateThreadLiveness(
     if (run.status !== "running") return false;
     const lifecycle = readWorkflowTerminalLifecycle(run.config);
     if (lifecycle && lifecycle.dispatch.state !== "accepted") return false;
-    if (readSessionAliases(run).length === 0) return false;
+    if (readRunSessionAliases(run).length === 0) return false;
     const acceptedAtMs =
       lifecycle?.dispatch.settledAt ?? lifecycle?.dispatch.startedAt ?? (run.startedAt ?? 0) * 1000;
     return nowMs - acceptedAtMs >= DISPATCHED_SESSION_LISTING_GRACE_MS;
   });
   if (runningOnSession.length === 0) return { alive: true, inspectedSessions: false };
 
-  const inspection = await inspectTerminalRuntimeSessions(
-    { workspaceSlug: input.workspaceSlug, threadSlug: input.threadSlug, includeClosed: false },
-    env,
-    fetchImpl,
-  );
+  const inspection = input.inspect
+    ? await input.inspect(input.threadSlug)
+    : await inspectTerminalRuntimeSessions(
+        { workspaceSlug: input.workspaceSlug, threadSlug: input.threadSlug, includeClosed: false },
+        env,
+        fetchImpl,
+      );
   if (!inspection.available) return { alive: true, inspectedSessions: true };
 
   const listed = new Set(
     inspection.sessions.flatMap((session) => [session.id, ...(session.aliases ?? [])]),
   );
   const orphan = runningOnSession.find(
-    (run) => !readSessionAliases(run).some((alias) => listed.has(alias)),
+    (run) => !readRunSessionAliases(run).some((alias) => listed.has(alias)),
   );
-  if (orphan) {
+  if (orphan && !inspection.sessions.some(hasTerminalSessionWork)) {
     return {
       alive: false,
       reason: "dispatched_session_missing",

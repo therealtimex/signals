@@ -1745,7 +1745,8 @@
                             "type": "string"
                           },
                           "freshThread": {
-                            "type": "boolean"
+                            "type": "boolean",
+                            "description": "Leave it out: runs of a template normally share its thread, and an agent that still works there usually gets the new run too. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation."
                           },
                           "parentWorkflowId": {
                             "type": "string"

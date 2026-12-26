@@ -30,6 +30,16 @@ export type ResolveTemplateThreadResult = {
   renameError?: string;
 };
 
+/**
+ * Where the slug of a thread is kept. The template's own thread has a column; a further thread of the
+ * template is found through its runs (`run-thread.ts`).
+ */
+export type ThreadPointer = {
+  read(): string | null;
+  /** Stores `next` if the pointer still holds `expected`, and returns the slug that holds now. */
+  claim(expected: string | null, next: string): string;
+};
+
 export type ResolveTemplateThreadInput = {
   template: Pick<WorkflowTemplate, "id" | "name" | "rtxThreadSlug">;
   workspaceSlug: string;
@@ -37,6 +47,10 @@ export type ResolveTemplateThreadInput = {
   threadName: string;
   /** Escape hatch: run in a throwaway thread and leave the template pointer alone. */
   freshThread?: boolean;
+  /** The name of that throwaway thread, which says what it is for. */
+  freshThreadName?: string;
+  /** Defaults to the template's own thread. */
+  pointer?: ThreadPointer;
 };
 
 /**
@@ -79,18 +93,18 @@ export async function getOrCreateTemplateThread(
   };
 
   if (input.freshThread) {
-    // Marked so a one-off is not mistaken for the dedicated thread, which RTX would
-    // otherwise disambiguate only with a `(2)` suffix.
+    // Named so that it is not mistaken for the dedicated thread, which RTX would otherwise
+    // disambiguate only with a `(2)` suffix.
     const threadSlug = await createRtxPublishThread(
       workspaceSlug,
-      `${threadName} — one-off`,
+      input.freshThreadName ?? `${threadName} — one-off`,
       env,
       fetchImpl
     );
     return { threadSlug, resolution: "fresh", ...baseResult };
   }
 
-  const storedSlug = template.rtxThreadSlug?.trim() || null;
+  const storedSlug = (input.pointer ? input.pointer.read() : template.rtxThreadSlug)?.trim() || null;
   if (storedSlug) {
     const lookup = await getRtxThread(
       workspaceSlug,
@@ -118,7 +132,9 @@ export async function getOrCreateTemplateThread(
 
   // A concurrent run may have pointed the template somewhere else while we were
   // provisioning; whoever won the swap owns the timeline and we join it.
-  const claimed = claimTemplateThreadSlug(template.id, storedSlug, threadSlug);
+  const claimed = input.pointer
+    ? input.pointer.claim(storedSlug, threadSlug)
+    : claimTemplateThreadSlug(template.id, storedSlug, threadSlug);
   if (claimed !== threadSlug) {
     return {
       threadSlug: claimed,
@@ -153,6 +169,7 @@ export async function replaceTemplateThread(
     workspaceSlug: string;
     threadName: string;
     staleThreadSlug: string;
+    pointer?: ThreadPointer;
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
@@ -182,7 +199,10 @@ async function replaceTemplateThreadNow(
     renameAttempted: false,
     renamed: false,
   };
-  const current = getTemplate(input.template.id)?.rtxThreadSlug?.trim() || null;
+  const stored = input.pointer
+    ? input.pointer.read()
+    : getTemplate(input.template.id)?.rtxThreadSlug;
+  const current = stored?.trim() || null;
   if (current && current !== input.staleThreadSlug) {
     return { threadSlug: current, resolution: "reused", ...baseResult };
   }
@@ -192,7 +212,9 @@ async function replaceTemplateThreadNow(
     env,
     fetchImpl,
   );
-  const claimed = claimTemplateThreadSlug(input.template.id, input.staleThreadSlug, threadSlug);
+  const claimed = input.pointer
+    ? input.pointer.claim(input.staleThreadSlug, threadSlug)
+    : claimTemplateThreadSlug(input.template.id, input.staleThreadSlug, threadSlug);
   return {
     threadSlug: claimed,
     resolution: claimed === threadSlug ? "replaced" : "reused",
