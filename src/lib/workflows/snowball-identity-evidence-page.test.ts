@@ -1,10 +1,11 @@
 import type { Page } from "playwright";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getPlatformHomeUrl,
   probeAuthenticatedPlatformIdentity,
   withPlatformBrowserPage,
 } from "@/lib/platforms/browser-connection";
+import { recordSnowballCandidateFailure } from "@/lib/workflows/snowball-candidates";
 import { resetCoreTables } from "@/test/db";
 import { createSnowballIdentityEvidenceRun } from "@/test/snowball-identity-evidence-run";
 import {
@@ -292,5 +293,129 @@ describe("Snowball LinkedIn attestation page-bound retry", () => {
     expect(evaluations).toBeGreaterThanOrEqual(3);
     expect(first.gotoUrls).toEqual([HOME, PROFILE]);
     expect(withPlatformBrowserPage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a profile that LinkedIn calls unavailable", () => {
+  const START = 1_800_000_000_000;
+  type Load = "profile" | "unavailable" | "another person" | "no name" | Error;
+
+  /** A tab whose every load takes `loadMs` and shows the next of `loads`; the last one stays. */
+  function openTab(loads: Load[], loadMs = 1_000) {
+    const requests: Array<{ url: string; timeout: number; at: number }> = [];
+    const waits: number[] = [];
+    let url = "about:blank";
+    let shown: Load = "unavailable";
+    let visits = 0;
+    const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const page = {
+      url: () => url,
+      goto: async (next: string, options: { timeout: number }) => {
+        requests.push({ url: next, timeout: options.timeout, at: Date.now() - START });
+        pass(loadMs);
+        url = next;
+        if (next !== PROFILE) return;
+        shown = loads[Math.min(visits, loads.length - 1)];
+        visits += 1;
+        if (shown instanceof Error) throw shown;
+      },
+      waitForTimeout: async (ms: number) => {
+        waits.push(ms);
+        pass(ms);
+      },
+      waitForLoadState: async () => undefined,
+      evaluate: async () => {
+        if (shown === "profile") return usableExtraction();
+        if (shown === "another person") return { ...usableExtraction(), visibleName: "Janet Roe" };
+        return {
+          ...usableExtraction(),
+          visibleName: "",
+          headline: "",
+          unavailable: shown === "unavailable",
+        };
+      },
+    } as unknown as Page;
+    vi.mocked(withPlatformBrowserPage).mockImplementation((async (
+      _platform: string,
+      _sessionName: string,
+      callback: (page: Page) => Promise<unknown>,
+    ) => callback(page)) as never);
+    return { requests, waits, profileLoads: () => requests.filter(({ url: to }) => to === PROFILE) };
+  }
+
+  beforeEach(() => {
+    resetCoreTables();
+    vi.useFakeTimers({ toFake: ["Date"], now: START });
+    vi.mocked(probeAuthenticatedPlatformIdentity).mockReset();
+    vi.mocked(withPlatformBrowserPage).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function check(run = createSnowballIdentityEvidenceRun()) {
+    mockConfirmedOwner(run.ownerHandle);
+    return attestSnowballLinkedInIdentity(inputFor(run.scopeToken));
+  }
+
+  it("is loaded once more after a pause, without the home page, and can pass then", async () => {
+    const tab = openTab(["unavailable", "profile"]);
+    await expect(check()).resolves.toMatchObject({ displayName: "Jane Doe" });
+    expect(tab.requests.map(({ url }) => url)).toEqual([HOME, PROFILE, PROFILE]);
+    // Reading a page waits too, 150 ms at a time.
+    expect(tab.waits.filter((ms) => ms !== 150)).toEqual([5_000]);
+  });
+
+  it("fails after exactly one more load when it stays unavailable", async () => {
+    const tab = openTab(["unavailable"]);
+    await expect(check()).rejects.toMatchObject({ reason: "profile_unavailable" });
+    expect(tab.profileLoads()).toHaveLength(2);
+  });
+
+  it("goes by what the second load shows", async () => {
+    openTab(["unavailable", "another person"]);
+    await expect(check()).rejects.toMatchObject({ reason: "profile_name_mismatch" });
+  });
+
+  it.each([
+    ["breaks off", new Error("Timeout 30000ms exceeded")],
+    ["shows a page without a name", "no name"],
+  ] as const)("keeps LinkedIn's first answer when the second load %s", async (_, second) => {
+    const tab = openTab(["unavailable", second]);
+    // No word about the picture either, so one that an earlier check saved stays.
+    await expect(check()).rejects.toMatchObject({
+      reason: "profile_unavailable",
+      observedPicture: undefined,
+    });
+    expect(tab.profileLoads()).toHaveLength(2);
+  });
+
+  it.each([1_000, 5_000, 10_000, 13_000, 14_000, 15_000, 20_000, 30_000])(
+    "ends within the client's 60 seconds, or doesn't load again, when a load takes %i ms",
+    async (loadMs) => {
+      const tab = openTab(["unavailable"], loadMs);
+      await expect(check()).rejects.toMatchObject({ reason: "profile_unavailable" });
+      const [, second] = tab.profileLoads();
+      if (loadMs <= 13_000) expect(second).toBeDefined();
+      if (loadMs >= 15_000) expect(second).toBeUndefined();
+      // The longest that this load and the reading after it can take.
+      if (second) expect(second.at + second.timeout + 54 * 150).toBeLessThanOrEqual(55_000);
+    },
+  );
+
+  it("isn't loaded again right after another profile was unavailable", async () => {
+    const run = createSnowballIdentityEvidenceRun();
+    recordSnowballCandidateFailure({
+      run: run.run,
+      candidateName: "John Roe",
+      candidateCompany: "Acme",
+      profileUrl: "https://www.linkedin.com/in/john-roe/",
+      reason: "profile_unavailable",
+      message: "Unavailable",
+    });
+    const tab = openTab(["unavailable"]);
+    await expect(check(run)).rejects.toMatchObject({ reason: "profile_unavailable" });
+    expect(tab.profileLoads()).toHaveLength(1);
   });
 });

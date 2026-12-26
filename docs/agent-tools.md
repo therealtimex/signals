@@ -771,6 +771,31 @@ normal evidence-token Auto-commit path marks the matching candidate promoted. Op
 promote an unverified candidate from `/dashboard/quarantine` after confirming the LinkedIn profile;
 that dashboard path does not mint an `identityEvidenceToken` and is not available as an agent tool.
 
+Not every failed attestation is a finding about the person. `checkFinished` on each row, and in the
+details of a failed `attest_snowball_linkedin_identity`, tells them apart. It follows from
+`failureReason` alone, so it also holds for older rows; `status` is `identity_unverified` for both.
+
+| `checkFinished` | `failureReason` | What it needs |
+|---|---|---|
+| `true` | `profile_name_mismatch`, `profile_corroboration_missing`, `profile_name_missing`, `profile_url_invalid`, and any reason this version doesn't know | A person's decision |
+| `false` | `profile_unavailable`, `profile_not_authenticated`, `browser_target_unavailable`, `attestation_execution_error`, `check_paused`, `run_not_active`, `run_not_found`, `scope_invalid` | Another check in a new run |
+
+When LinkedIn calls a profile unavailable, Signals loads it once more after 5 seconds, unless a
+profile of the run was already unavailable since the last page a check could read, another check of
+the run is taking its second look, the check already had to start over, or the answer would take
+longer than a client waits. The second look counts only when it could read the profile page;
+otherwise the reason stays `profile_unavailable`. A profile page that a check could read starts the
+count again. After three different unavailable profiles in a row, Signals starts no more LinkedIn
+checks in this run, also when a check that was still under way reads its page afterwards. From then
+on the tool answers `VALIDATION_ERROR` with reason `check_paused` at once: a new candidate is saved
+with `attemptCount: 0`, and a row that exists already stays as it is. Only people this run has
+already confirmed can still be checked again, with one look each, for example when their
+`identityEvidenceToken` has expired; that doesn't lift the stop. Pass each remaining candidate once
+and finish the run with `partial: true`; a new run can check them.
+
+The result of a finished run counts both kinds in `snowballCandidates.awaitingVerification`, as
+before, and says in `checkUnfinished` how many of them could not be checked.
+
 `update_snowball_candidates` takes `{ "action": "dismiss" | "reopen", "candidateIds": [...] }` with 1
 to 100 ids; 0 or more than 100 is a `VALIDATION_ERROR` and changes nothing. It returns `counts` per
 outcome and `results[]`, one per distinct id in the order given, each with `candidateId`, `name`,
@@ -786,8 +811,9 @@ outcome and `results[]`, one per distinct id in the order given, each with `cand
 A dismissed candidate returns to the queue by itself when a later attestation of the same profile in
 the same run fails again.
 
-The dashboard exposes this queue at `/dashboard/quarantine`. The sidebar badge counts only
-`identity_unverified` rows. Reviewers can filter the queue, inspect attempt history and source-run
+The dashboard exposes this queue at `/dashboard/quarantine`. **Awaiting** and the sidebar badge count
+only `identity_unverified` rows whose check finished; the others are under **Not checked**
+(`?status=unfinished`). Reviewers can filter the queue, inspect attempt history and source-run
 provenance, open the associated agent thread, dismiss an unverified candidate, reopen a dismissed
 one, or promote a confirmed identity into Contacts and Companies. They can also select many rows:
 dismissing and reopening work for every row that matches the filter, promoting only for up to 100 rows

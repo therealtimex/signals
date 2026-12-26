@@ -21,6 +21,7 @@ const candidate: SnowballCandidateView = {
   failureReason: "profile_corroboration_missing",
   failureMessage: "Company was not visible",
   failureDetails: {},
+  checkFinished: true,
   failureHistory: [],
   attemptCount: 2,
   lastAttemptAt: 200,
@@ -42,10 +43,50 @@ describe("WorkflowRunCandidates", () => {
     expect(html).toContain("1 awaiting verification");
     expect(html).toContain("Jane Doe");
     expect(html).toContain("Founder · Acme");
-    expect(html).toContain("profile corroboration missing");
+    expect(html).toContain("Company or role not on the profile");
     expect(html).toContain("list_snowball_candidates");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
     expect(html).toContain("/dashboard/quarantine?workflowRunId=run-1");
+  });
+
+  it("says both numbers, and leads to the tab that has the candidates", () => {
+    const unchecked = {
+      ...candidate,
+      id: "candidate-2",
+      failureReason: "profile_unavailable",
+      checkFinished: false,
+    };
+    const both = renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, { candidates: [candidate, unchecked] }),
+    );
+    expect(both).toContain("1 awaiting verification");
+    expect(both).toContain("1 not checked");
+    expect(both).toContain('href="/dashboard/quarantine?workflowRunId=run-1"');
+
+    const only = renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, { candidates: [unchecked] }),
+    );
+    expect(only).toContain("0 awaiting verification");
+    expect(only).toContain("workflowRunId=run-1&amp;status=unfinished");
+  });
+
+  it("says that Signals paused the checks only when it held somebody back", () => {
+    const render = (...reasons: string[]) => renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, {
+        candidates: reasons.map((failureReason, index) => ({
+          ...candidate,
+          id: `candidate-${index}`,
+          failureReason,
+          checkFinished: false,
+        })),
+      }),
+    );
+    // A run from before the pause existed can have any number of these.
+    const burst = Array<string>(5).fill("profile_unavailable");
+    expect(render(...burst)).not.toContain("paused");
+    expect(render(...burst, "check_paused"))
+      .toContain("Signals paused the LinkedIn checks of this run");
+    expect(render("check_paused")).toContain("Not opened, the checks were paused");
   });
 
   it("stays hidden for runs without candidates", () => {

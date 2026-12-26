@@ -12,10 +12,10 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const quarantineCount = getSnowballCandidateStats().identity_unverified;
+  const { identity_unverified: open, unfinished } = getSnowballCandidateStats();
   return (
     <SidebarProvider>
-      <AppSidebar quarantineCount={quarantineCount} />
+      <AppSidebar quarantineCount={open - unfinished} />
       <SidebarInset>
         <DashboardHeader />
         <main className="flex-1 overflow-auto p-6 min-w-0">{children}</main>

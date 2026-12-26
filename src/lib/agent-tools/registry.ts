@@ -309,7 +309,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   attest_snowball_linkedin_identity: {
     name: "attest_snowball_linkedin_identity",
     description:
-      "Open a proposed LinkedIn /in/ profile in Signals' trusted authenticated browser session, verify visible name plus company/role evidence, and return a short-lived one-use identityEvidenceToken plus the top-card avatarUrl. The final browser URL determines the stored LinkedIn handle; caller-supplied slugs are not trusted. Navbar/session-viewer photos are never bound. A failed gate automatically persists the proposed person and company in the quarantined candidate inbox without creating canonical graph records.",
+      "Open a proposed LinkedIn /in/ profile in Signals' trusted authenticated browser session, verify visible name plus company/role evidence, and return a short-lived one-use identityEvidenceToken plus the top-card avatarUrl. The final browser URL determines the stored LinkedIn handle; caller-supplied slugs are not trusted. Navbar/session-viewer photos are never bound. A failed gate automatically persists the proposed person and company in the quarantined candidate inbox without creating canonical graph records. Reason check_paused means that LinkedIn called several profiles in a row unavailable and Signals starts no more LinkedIn checks in this run: the candidate is saved unchecked, so don't ask for it again in this run. Only people this run has already confirmed can still be checked again.",
     category: "platforms",
     schema: attestSnowballLinkedInIdentitySchema,
     parameters: zodToParameters(attestSnowballLinkedInIdentitySchema),
@@ -318,7 +318,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   list_snowball_candidates: {
     name: "list_snowball_candidates",
     description:
-      "List quarantined Network Snowball contact/company candidates. identity_unverified rows are discovery leads that failed the server identity gate and are excluded from canonical contacts, organizations, graph edges, scoring, and outbound messaging until a later attestation Auto-commit or a human quarantine promote writes them.",
+      "List quarantined Network Snowball contact/company candidates. identity_unverified rows are discovery leads that failed the server identity gate and are excluded from canonical contacts, organizations, graph edges, scoring, and outbound messaging until a later attestation Auto-commit or a human quarantine promote writes them. checkFinished is false when the check could not finish (LinkedIn unavailable, not signed in, browser gone, checks paused): the last check of such a row says nothing about the person, and it needs another check, not a decision.",
     category: "contacts",
     schema: listSnowballCandidatesSchema,
     parameters: zodToParameters(listSnowballCandidatesSchema),

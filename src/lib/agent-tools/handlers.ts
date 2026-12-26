@@ -211,12 +211,15 @@ import {
   isRunningNetworkSnowballRun,
   resolveSnowballIdentityScope,
   snowballEvidencePlatformData,
+  storeStopAfterUnavailableProfiles,
   type ClaimedSnowballLinkedInEvidence,
 } from "@/lib/workflows/snowball-identity-evidence";
+import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
 import {
   listSnowballCandidates,
   markMatchingSnowballCandidatesPromoted,
   recordSnowballCandidateFailure,
+  recordUnopenedSnowballCandidate,
   summarizeSnowballCandidates,
 } from "@/lib/workflows/snowball-candidates";
 import {
@@ -521,21 +524,28 @@ export async function handleAttestSnowballLinkedInIdentity(
     const message = error instanceof Error
       ? error.message
       : "LinkedIn identity attestation failed";
-    const candidate = recordSnowballCandidateFailure({
+    const proposed = {
       run,
       candidateName: input.candidateName,
       candidateCompany: input.candidateCompany,
       candidateTitle: input.candidateTitle,
       profileUrl: input.profileUrl,
       reason,
-      message,
       details: error instanceof SnowballIdentityEvidenceError ? error.details : undefined,
-      observedPicture:
-        error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
-    });
+    };
+    const candidate = reason === "check_paused"
+      ? recordUnopenedSnowballCandidate(proposed)
+      : recordSnowballCandidateFailure({
+          ...proposed,
+          message,
+          observedPicture:
+            error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
+        });
+    storeStopAfterUnavailableProfiles(run.id);
     throw snowballEvidenceToolError(error, candidate ? {
       candidateId: candidate.id,
       candidateStatus: candidate.status,
+      checkFinished: candidate.checkFinished,
       quarantined: true,
     } : {});
   }
@@ -2558,6 +2568,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const preparedTarget = getContactWebResearchTargetFromRunConfig(run.config);
   const callbackResult: Record<string, unknown> = { ...(input.result ?? {}) };
   delete callbackResult[SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY];
+  delete callbackResult[SNOWBALL_CHECKS_STOPPED_RESULT_KEY];
   removeServerOwnedEventResult(callbackResult);
   removeServerOwnedSnowballSourceResult(callbackResult);
   removeWatchdogMarkersFromCallbackResult(callbackResult);
@@ -2634,6 +2645,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
           snowballCandidateSummary.dismissed,
         committed: cohort.contactIds.length,
         awaitingVerification: snowballCandidateSummary.awaitingVerification,
+        checkUnfinished: snowballCandidateSummary.checkUnfinished,
         promotedFromQuarantine: snowballCandidateSummary.promoted,
         dismissed: snowballCandidateSummary.dismissed,
       }
@@ -2645,7 +2657,14 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     }
   }
   const snowballOutcomeSummary = snowballCandidateOutcome
-    ? `${snowballCandidateOutcome.discovered} discovered · ${snowballCandidateOutcome.committed} committed · ${snowballCandidateOutcome.awaitingVerification} awaiting verification`
+    ? [
+        `${snowballCandidateOutcome.discovered} discovered`,
+        `${snowballCandidateOutcome.committed} committed`,
+        `${snowballCandidateOutcome.awaitingVerification - snowballCandidateOutcome.checkUnfinished} awaiting verification`,
+        ...(snowballCandidateOutcome.checkUnfinished > 0
+          ? [`${snowballCandidateOutcome.checkUnfinished} not checked`]
+          : []),
+      ].join(" · ")
     : null;
   const completionSummary = [input.summary, snowballOutcomeSummary]
     .filter((value): value is string => Boolean(value))

@@ -1,5 +1,6 @@
 import type { SnowballCandidatePromotionBlocker } from "@/lib/workflows/snowball-candidate-bulk";
 import type { SnowballCandidateReasonCount } from "@/lib/workflows/snowball-candidates";
+import { isUnfinishedCheckReason } from "@/lib/workflows/snowball-check-reasons";
 import type { QuarantineCandidateItem, QuarantineStatusFilter } from "./types";
 
 const REASON_GROUPS: Array<{ label: string; reasons: Record<string, string> }> = [
@@ -19,6 +20,10 @@ const REASON_GROUPS: Array<{ label: string; reasons: Record<string, string> }> =
       profile_not_authenticated: "Not signed in to LinkedIn",
       browser_target_unavailable: "Browser was unavailable",
       attestation_execution_error: "The check stopped with an error",
+      check_paused: "Not opened, the checks were paused",
+      run_not_active: "The run ended during the check",
+      run_not_found: "The run was gone during the check",
+      scope_invalid: "The run was started again during the check",
     },
   },
 ];
@@ -30,6 +35,34 @@ export function failureReasonLabel(reason: string): string {
   if (Object.hasOwn(REASON_LABELS, reason)) return REASON_LABELS[reason];
   const words = reason.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const CHECK_AGAIN_HINTS: Record<string, string> = {
+  profile_unavailable:
+    "LinkedIn answered that there is no such page. The profile may be gone, or LinkedIn didn't show it at that moment. Open it yourself, or check again later.",
+  profile_not_authenticated:
+    "Signals couldn't confirm that the browser is signed in to LinkedIn with the account of the run. Look at the sign-in first, then check again.",
+  check_paused:
+    "Signals didn't open this profile. For several others in a row, LinkedIn had answered that there is no such page. A new run can check this one.",
+  browser_target_unavailable:
+    "Signals couldn't use the browser session of this run. Check again in a new run.",
+};
+
+/** What to do about a check that could not finish. */
+export function checkAgainHint(reason: string): string {
+  return Object.hasOwn(CHECK_AGAIN_HINTS, reason)
+    ? CHECK_AGAIN_HINTS[reason]
+    : "The check ended before it could compare the profile. Check again in a new run.";
+}
+
+export function candidateStatusBadge(
+  candidate: Pick<QuarantineCandidateItem, "status" | "checkFinished">,
+): { label: string; variant: "success" | "neutral" | "warning" } {
+  if (candidate.status === "promoted") return { label: "Promoted", variant: "success" };
+  if (candidate.status === "dismissed") return { label: "Dismissed", variant: "neutral" };
+  return candidate.checkFinished
+    ? { label: "Needs verification", variant: "warning" }
+    : { label: "Not checked", variant: "neutral" };
 }
 
 export type ReasonOptionGroup = {
@@ -185,6 +218,11 @@ export function updateQuarantineFilterUrl(
   const params = new URLSearchParams(current);
   if (value) params.set(key, value);
   else params.delete(key);
+  const reason = params.get("reason");
+  const status = params.get("status");
+  // The two open tabs share no reason, so one from the other tab would leave this one empty.
+  if (key === "status" && reason && (!status || status === "unfinished") &&
+    isUnfinishedCheckReason(reason) !== (status === "unfinished")) params.delete("reason");
   return toQuarantineUrl(params);
 }
 

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
@@ -6,11 +6,19 @@ import type { SnowballCandidate } from "@/lib/db/types";
 import { isExpiredLinkedInPhotoUrl } from "@/lib/platforms/linkedin/profile-photo-url";
 import { readNetworkSnowballConfig } from "@/lib/workflows/network-snowball";
 import type { SnowballCandidateFilter } from "@/lib/workflows/snowball-candidate-filter";
+import {
+  countOpenCandidates,
+  isUnfinishedCheckReason,
+  UNFINISHED_CHECK_REASONS,
+} from "@/lib/workflows/snowball-check-reasons";
 import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
 
-export type SnowballCandidateStats = Record<SnowballCandidateStatus, number>;
+/** `identity_unverified` counts every open row, `unfinished` those of them nobody could check. */
+export type SnowballCandidateStats = Record<SnowballCandidateStatus, number> & {
+  unfinished: number;
+};
 
 export type SnowballCandidateView = Omit<
   SnowballCandidate,
@@ -18,6 +26,8 @@ export type SnowballCandidateView = Omit<
 > & {
   failureDetails: Record<string, unknown>;
   failureHistory: SnowballCandidateFailureEvent[];
+  /** False when the last check could not finish, so it says nothing about the person. */
+  checkFinished: boolean;
 };
 
 type SnowballCandidateFailureEvent = {
@@ -137,7 +147,23 @@ export function serializeSnowballCandidate(candidate: SnowballCandidate): Snowba
     ...candidate,
     failureDetails,
     failureHistory: parseFailureHistory(candidate.failureHistory),
+    checkFinished: !isUnfinishedCheckReason(candidate.failureReason),
   };
+}
+
+/**
+ * Saves a candidate that a paused run didn't open. It has no attempt, and a row that is there
+ * already keeps what its last check found.
+ */
+export function recordUnopenedSnowballCandidate(
+  input: Omit<Parameters<typeof recordSnowballCandidateFailure>[0], "message" | "observedPicture">,
+): SnowballCandidateView | null {
+  return recordSnowballCandidateFailure({
+    ...input,
+    message:
+      "LinkedIn answered for several profiles in a row that there is no such page, so Signals paused the checks of this run and didn't open this one.",
+    opened: false,
+  });
 }
 
 export function recordSnowballCandidateFailure(input: {
@@ -151,6 +177,8 @@ export function recordSnowballCandidateFailure(input: {
   details?: Record<string, unknown>;
   /** Null: the profile page had no usable picture. Undefined: the page wasn't read this time. */
   observedPicture?: ObservedProfilePicture | null;
+  /** False when no check was made. */
+  opened?: boolean;
   now?: number;
 }): SnowballCandidateView | null {
   const profile = normalizeSnowballCandidateProfile(input.profileUrl);
@@ -171,6 +199,8 @@ export function recordSnowballCandidateFailure(input: {
     eq(snowballCandidates.platform, "linkedin"),
     eq(snowballCandidates.profileKey, profile.profileKey),
   )).get();
+  const opened = input.opened !== false;
+  if (existing && !opened) return serializeSnowballCandidate(existing);
 
   // A failure that never reached the profile page says nothing about the picture saved earlier.
   const picture = input.observedPicture === undefined && existing
@@ -220,8 +250,8 @@ export function recordSnowballCandidateFailure(input: {
     failureReason: input.reason,
     failureMessage: input.message,
     failureDetails,
-    failureHistory: JSON.stringify([failure]),
-    attemptCount: 1,
+    failureHistory: JSON.stringify(opened ? [failure] : []),
+    attemptCount: opened ? 1 : 0,
     lastAttemptAt: now,
     createdAt: now,
     updatedAt: now,
@@ -231,6 +261,59 @@ export function recordSnowballCandidateFailure(input: {
   );
 }
 
+/** Only after these did a check read the profile page that it compares. */
+export const PAGE_READ_REASONS = ["profile_name_mismatch", "profile_corroboration_missing"];
+
+/**
+ * What LinkedIn has called unavailable in this run, in streaks. A streak lasts from one profile page
+ * that a check could read (`attestedAt` has the ones that matched) to the next. One profile asked
+ * again counts once. Failures that say nothing about LinkedIn's answer, such as a lost browser,
+ * neither count nor end a streak. Times are whole seconds: when a page was read in the same second,
+ * the page counts, and the unavailable profile belongs to no streak.
+ */
+export function readUnavailableStreaks(
+  workflowRunId: string,
+  attestedAt: number[],
+): {
+  /** Different unavailable profiles since the last page read. */
+  current: number;
+  /** The most there were in any streak of this run. */
+  longest: number;
+} {
+  const rows = db.select({ history: snowballCandidates.failureHistory })
+    .from(snowballCandidates)
+    .where(eq(snowballCandidates.workflowRunId, workflowRunId))
+    .all();
+  const readAt = new Set(attestedAt);
+  const unavailable: Array<{ profile: number; at: number }> = [];
+  for (const [profile, { history }] of rows.entries()) {
+    for (const { reason, at } of parseFailureHistory(history)) {
+      if (PAGE_READ_REASONS.includes(reason)) readAt.add(at);
+      else if (reason === "profile_unavailable") unavailable.push({ profile, at });
+    }
+  }
+  const pagesRead = [...readAt].sort((a, b) => a - b);
+  unavailable.sort((a, b) => a.at - b.at);
+
+  let streak = new Set<number>();
+  let longest = 0;
+  let nextPage = 0;
+  for (const { profile, at } of unavailable) {
+    if (readAt.has(at)) continue;
+    while (pagesRead[nextPage] < at) {
+      nextPage += 1;
+      streak = new Set();
+    }
+    streak.add(profile);
+    longest = Math.max(longest, streak.size);
+  }
+  return {
+    // A page read after the last unavailable profile ended the streak.
+    current: nextPage < pagesRead.length ? 0 : streak.size,
+    longest,
+  };
+}
+
 function snowballCandidateConditions(filter: SnowballCandidateFilter) {
   const search = filter.search?.trim();
   return and(
@@ -238,6 +321,11 @@ function snowballCandidateConditions(filter: SnowballCandidateFilter) {
       ? eq(snowballCandidates.workflowRunId, filter.workflowRunId)
       : undefined,
     filter.status ? eq(snowballCandidates.status, filter.status) : undefined,
+    filter.checkFinished === undefined
+      ? undefined
+      : filter.checkFinished
+        ? notInArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS])
+        : inArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS]),
     filter.failureReason
       ? eq(snowballCandidates.failureReason, filter.failureReason)
       : undefined,
@@ -320,12 +408,19 @@ export function getSnowballCandidateStats(): SnowballCandidateStats {
     identity_unverified: 0,
     promoted: 0,
     dismissed: 0,
+    unfinished: 0,
   };
   for (const row of db.select({
     status: snowballCandidates.status,
+    reason: snowballCandidates.failureReason,
     value: count(),
-  }).from(snowballCandidates).groupBy(snowballCandidates.status).all()) {
-    stats[row.status] = row.value;
+  }).from(snowballCandidates)
+    .groupBy(snowballCandidates.status, snowballCandidates.failureReason)
+    .all()) {
+    stats[row.status] += row.value;
+    if (row.status === "identity_unverified" && isUnfinishedCheckReason(row.reason)) {
+      stats.unfinished += row.value;
+    }
   }
   return stats;
 }
@@ -464,16 +559,19 @@ export function markUnverifiedSnowballCandidatesPromotedByProfile(input: {
 
 export function summarizeSnowballCandidates(workflowRunId: string): {
   total: number;
+  /** Every open row, whether its check finished or not. */
   awaitingVerification: number;
+  /** Those of them nobody could check. */
+  checkUnfinished: number;
   promoted: number;
   dismissed: number;
 } {
   const candidates = listSnowballCandidates({ workflowRunId, pageSize: 500 }).data;
+  const { awaiting, unfinished } = countOpenCandidates(candidates);
   return {
     total: candidates.length,
-    awaitingVerification: candidates.filter((candidate) =>
-      candidate.status === "identity_unverified"
-    ).length,
+    awaitingVerification: awaiting + unfinished,
+    checkUnfinished: unfinished,
     promoted: candidates.filter((candidate) => candidate.status === "promoted").length,
     dismissed: candidates.filter((candidate) => candidate.status === "dismissed").length,
   };

@@ -54,6 +54,7 @@ function buildQuarantineCandidate(
     failureReason: "profile_corroboration_missing",
     failureMessage: "LinkedIn profile did not corroborate the proposed company.",
     failureDetails,
+    checkFinished: true,
     failureHistory: [],
     attemptCount: 1,
     lastAttemptAt: 1_800_000_200,
@@ -116,5 +117,41 @@ describe("CandidateReviewDialog", () => {
       "Experience: Senior Engineer · Vybe · Full-time · 2022 – Present",
     );
     expect(document.body.textContent).toContain("Zalos");
+  });
+
+  it("says what to do about a check that could not finish", async () => {
+    const show = async (changes: Partial<QuarantineCandidateItem>) => {
+      await act(async () => {
+        root.render(createElement(CandidateReviewDialog, {
+          candidate: { ...buildQuarantineCandidate({}), ...changes },
+          open: true,
+          onOpenChange: vi.fn(),
+        }));
+      });
+      return document.body.textContent;
+    };
+
+    const finished = await show({});
+    expect(finished).toContain("Needs verification");
+    expect(finished).toContain("Last attempted");
+    expect(finished).not.toContain("How to check again");
+
+    const signedOut = await show({ failureReason: "profile_not_authenticated", checkFinished: false });
+    expect(signedOut).toContain("How to check again");
+    expect(signedOut).toContain("Start a new Network Snowball run from the same source.");
+    expect(signedOut).toContain("Look at the sign-in first");
+    expect(signedOut).toContain("Last attempted");
+    // A person who knows better can still decide.
+    expect(signedOut).toContain("Promote to contacts and companies");
+
+    const unopened = await show({
+      failureReason: "check_paused",
+      checkFinished: false,
+      attemptCount: 0,
+      agentThread: { state: "available", threadPath: "/thread" },
+    });
+    expect(unopened).toContain("Ask the agent in the source thread");
+    expect(unopened).toContain("Signals didn't open this profile.");
+    expect(unopened).not.toContain("Last attempted");
   });
 });

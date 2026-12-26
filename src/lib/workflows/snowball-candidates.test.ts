@@ -161,6 +161,7 @@ describe("Snowball candidate quarantine", () => {
     expect(summarizeSnowballCandidates(run.id)).toEqual({
       total: 1,
       awaitingVerification: 1,
+      checkUnfinished: 0,
       promoted: 0,
       dismissed: 0,
     });
@@ -216,6 +217,7 @@ describe("Snowball candidate quarantine", () => {
     });
     expect(getSnowballCandidateStats()).toEqual({
       identity_unverified: 0,
+      unfinished: 0,
       promoted: 0,
       dismissed: 1,
     });

@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CandidateCard, QuarantinePageClient } from "./quarantine-page-client";
 import {
+  buildQuarantineFilterParams,
   failureReasonFilterParam,
   failureReasonLabel,
   formatCandidateTimestamp,
@@ -36,6 +37,7 @@ const candidate: QuarantineCandidateItem = {
   failureReason: "profile_corroboration_missing",
   failureMessage: "Company was not visible",
   failureDetails: {},
+  checkFinished: true,
   failureHistory: [],
   attemptCount: 2,
   lastAttemptAt: 200,
@@ -65,6 +67,23 @@ describe("CandidateCard", () => {
     expect(html).toContain("Review candidate");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
   });
+
+  it("asks for another check, not for a decision, when the check could not finish", () => {
+    const html = renderToStaticMarkup(createElement(CandidateCard, {
+      candidate: {
+        ...candidate,
+        failureReason: "profile_not_authenticated",
+        checkFinished: false,
+      },
+      onReview: vi.fn(),
+    }));
+
+    expect(html).toContain("Not checked");
+    expect(html).not.toContain("Needs verification");
+    expect(html).toContain("Look at the sign-in first, then check again.");
+    // The button opens the same dialog as for every other candidate.
+    expect(html).toContain("Review candidate</button>");
+  });
 });
 
 describe("quarantine filter parameters", () => {
@@ -80,6 +99,26 @@ describe("quarantine filter parameters", () => {
       .toBe("profile_corroboration_missing");
     expect(failureReasonFilterParam("all")).toBeUndefined();
     expect(formatCandidateTimestamp(0)).toBe("1970-01-01 00:00 UTC");
+  });
+
+  it("keeps the tab in the address that paging and Select all use", () => {
+    const state = { status: "unfinished", search: "ann", workflowRunId: "run-1" } as const;
+    expect(buildQuarantineFilterParams(state).toString())
+      .toBe("status=unfinished&search=ann&workflowRunId=run-1");
+    expect(buildQuarantineFilterParams({ status: "identity_unverified" }).toString()).toBe("");
+  });
+
+  it("drops a reason only when the tab a person opens can't have it", () => {
+    const go = (query: string, status: "identity_unverified" | "unfinished" | "all") =>
+      updateQuarantineFilterUrl(new URLSearchParams(query), "status", statusFilterParam(status));
+    expect(go("status=unfinished&reason=profile_unavailable&search=ann", "identity_unverified"))
+      .toBe("/dashboard/quarantine?search=ann");
+    expect(go("reason=profile_name_mismatch", "unfinished"))
+      .toBe("/dashboard/quarantine?status=unfinished");
+    expect(go("status=dismissed&reason=profile_unavailable", "unfinished"))
+      .toBe("/dashboard/quarantine?status=unfinished&reason=profile_unavailable");
+    expect(go("reason=profile_name_mismatch", "all"))
+      .toBe("/dashboard/quarantine?reason=profile_name_mismatch&status=all");
   });
 });
 
@@ -146,9 +185,10 @@ describe("selecting candidates", () => {
       total: 60,
       page: 1,
       pageSize: 25,
-      stats: { identity_unverified: 60, promoted: 0, dismissed: 0 },
+      stats: { identity_unverified: 60, unfinished: 0, promoted: 0, dismissed: 0 },
       selectableTotal: 60,
       reasonCounts: [{ reason: "profile_corroboration_missing", count: 60 }],
+      uncheckedMatches: 0,
       currentStatus: "identity_unverified",
       ...overrides,
     }));
@@ -187,6 +227,62 @@ describe("selecting candidates", () => {
     await act(async () => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("counts what a person can decide apart from what could not be checked", async () => {
+    const stats = { identity_unverified: 60, unfinished: 53, promoted: 2, dismissed: 1 };
+    await render({ stats });
+    const tabs = [...container.querySelectorAll('[aria-label="Candidate status filters"] button')]
+      .map((tab) => tab.textContent);
+    expect(tabs).toEqual(["Awaiting7", "Not checked53", "Promoted2", "Dismissed1", "All63"]);
+    expect(container.textContent).toContain("7 awaiting verification");
+    expect(container.textContent).not.toContain("could not finish");
+    await click("button", "Not checked53");
+    expect(router.push).toHaveBeenCalledWith("/dashboard/quarantine?status=unfinished");
+
+    await render({ stats, currentStatus: "unfinished" });
+    expect(container.textContent).toContain("The check of these candidates could not finish");
+    expect(container.textContent).not.toContain("paused");
+
+    await render({
+      stats,
+      currentStatus: "unfinished",
+      reasonCounts: [{ reason: "check_paused", count: 4 }, { reason: "profile_unavailable", count: 3 }],
+    });
+    expect(container.textContent).toContain("4 candidates were not opened at all.");
+    expect(container.textContent).toContain("Signals paused the checks of their run");
+  });
+
+  it("doesn't call the quarantine clear while candidates still need a check", async () => {
+    const empty = { candidates: [], total: 0, selectableTotal: 0, reasonCounts: [] };
+    await render({
+      ...empty,
+      stats: { identity_unverified: 1, unfinished: 1, promoted: 0, dismissed: 0 },
+      uncheckedMatches: 1,
+    });
+    expect(container.textContent).toContain("Nothing awaits your decision");
+    expect(container.textContent).toContain("1 candidate could not be checked and needs another check.");
+    expect(container.querySelector('a[href="/dashboard/quarantine?status=unfinished"]')).not.toBeNull();
+    await render({
+      ...empty,
+      stats: { identity_unverified: 0, unfinished: 0, promoted: 0, dismissed: 0 },
+    });
+    expect(container.textContent).toContain("Quarantine is clear");
+  });
+
+  it("says that a search has matches under Not checked, and leads there with the same search", async () => {
+    const empty = { candidates: [], total: 0, selectableTotal: 0, reasonCounts: [] };
+    const filters = { currentSearch: "ann", currentWorkflowRunId: "run-1" };
+    await render({ ...empty, ...filters, uncheckedMatches: 2 });
+    expect(container.textContent)
+      .toContain("2 candidates with these filters could not be checked and need another check.");
+    const link = [...container.querySelectorAll("a")]
+      .find(({ textContent }) => textContent?.trim() === "Show not checked");
+    expect(link?.getAttribute("href"))
+      .toBe("/dashboard/quarantine?search=ann&workflowRunId=run-1&status=unfinished");
+
+    await render({ ...empty, ...filters, uncheckedMatches: 0 });
+    expect(container.textContent).toContain("No candidates match these filters");
   });
 
   it("gives each row a focusable checkbox with the person's name and says how many are selected", async () => {
