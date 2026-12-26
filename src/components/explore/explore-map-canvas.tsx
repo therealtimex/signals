@@ -66,6 +66,13 @@ export function buildExploreMapGraphData(
   return { nodes: graphNodes, links: graphLinks };
 }
 
+/** An element, so that the tooltip shows a name as text. The library's types name only strings. */
+function nameTooltip(node: NodeObject<GraphNode>): string {
+  const name = document.createElement("span");
+  name.textContent = node.label;
+  return name as unknown as string;
+}
+
 export function ExploreMapCanvas({
   nodes,
   edges,
@@ -98,7 +105,7 @@ export function ExploreMapCanvas({
       height={height}
       graphData={graphData}
       nodeId="id"
-      nodeLabel="label"
+      nodeLabel={nameTooltip}
       nodeVal="val"
       nodeColor="color"
       linkColor="color"
