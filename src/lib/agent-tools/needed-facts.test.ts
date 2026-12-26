@@ -1,4 +1,5 @@
 // #551: a message uses the few facts that matter, not everything that was found.
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +14,8 @@ import type { SurfaceId } from "@/lib/writing/surfaces";
 import { resetCoreTables } from "@/test/db";
 
 type Entry = Record<string, unknown>;
-const helper = createRequire(import.meta.url)(path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)), "../../../.claude/skills/signals-writing/scripts/writing-cli.cjs",
-)) as {
+const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.claude/skills/signals-writing");
+const helper = createRequire(import.meta.url)(path.join(SKILL_DIR, "scripts/writing-cli.cjs")) as {
   measure(surface: string, input: { texts: string[] }): { units: Entry; hard: Entry };
   deriveClaims(spine: Entry, claimMap: Entry[], judged?: Entry): Entry & { missing: string[] };
   deriveVerdict(audit: Entry, spine: Entry): string;
@@ -122,16 +122,20 @@ describe("needed facts and their reasons (#551)", () => {
     const facts = await factsOf(id, await save(recap)) as { needed: Entry[]; alsoUsed: Entry[]; sellerProof: Entry[] };
     expect(facts.needed.map((fact) => fact.claimId)).toEqual(["clm_hiring01"]);
     expect(facts.alsoUsed.map((fact) => fact.claimId)).toEqual(["clm_funding1", "clm_investor", "clm_customer", "clm_platform", "clm_proof001"]);
-    expect(facts.sellerProof).toEqual([{ claimId: "clm_proof001", text: PROOF }]);
+    // This launch has no offering, so nothing vouches for the proof.
+    expect(facts.sellerProof).toEqual([{ claimId: "clm_proof001", text: PROOF, inOffering: false }]);
   });
 
   it("takes a plain question that needs no fact on every surface that needs no composed run", async () => {
     const id = await launch({ core: "How do you get new engineers set up?", supporting: [], proofClaimIds: [] });
     const surfaces = (Object.keys(WRITING_SURFACE_CAPABILITIES) as SurfaceId[]).filter((surface) => WRITING_SURFACE_CAPABILITIES[surface].draft === "supported" && WRITING_SURFACE_CAPABILITIES[surface].mandate !== "assist_only");
     expect(surfaces).toEqual(["x/post", "x/thread", "linkedin/post", "facebook/post"]);
+    const formulas = { "x/post": "one-liner-contrarian", "x/thread": "curiosity-gap-opener", "linkedin/post": "curiosity-gap", "facebook/post": "genuine-question" } as Record<SurfaceId, string>;
     for (const surface of surfaces) {
+      const formulaId = `${surface}/${formulas[surface]}@1`;
+      expect(readFileSync(path.join(SKILL_DIR, `overlays/${surface.split("/")[0]}.md`), "utf8")).toContain(`"id":"${formulaId}"`);
       const texts = surface === "x/thread" ? ["How do you get new engineers set up?", "And who helps them?"] : [`How do you get new engineers set up? ${surface}`];
-      const question = draft(id, texts, [], surface, `${surface}/plain-question@1`);
+      const question = draft(id, texts, [], surface, formulaId);
       expect({ surface, ...helper.precheck(question, storedSpine(id)) }).toEqual({ surface, ok: true, problems: [] });
       expect(question.metadata.writing.audit).toMatchObject({ verdict: "pass", claims: { missing: [] } });
       expect(await factsOf(id, await save(question))).toEqual({ needed: [], alsoUsed: [], sellerProof: [] });
@@ -176,20 +180,106 @@ describe("needed facts and their reasons (#551)", () => {
     expect(storedSpine(id).message.selection).toEqual(selection);
   });
 
-  it("does not open a hidden reason by making its source public", async () => {
-    const sources = [...SOURCES, HIDDEN];
-    const id = await launch({ ...NEEDED, selection: [...NEEDED.selection, { sourceId: "src_hidden1", reason: "SECRETWORD" }] }, sources);
+  const secretReason = { ...NEEDED, selection: [...NEEDED.selection, { sourceId: "src_hidden1", reason: "SECRETWORD" }] };
+  const openContext = async (id: string, sourceIds: string[]) => invokeAgentTool("approve_launch_evidence", {
+    launchId: id, evidenceRevision: ((await read(id)).launch.writing as unknown as { evidenceRevision: string }).evidenceRevision,
+    context: { sourceIds, approval: { by: "user", at: 100, evidence: { kind: "thread_message", workspaceSlug: "w", threadSlug: "t", note: "yes" } } },
+  });
+
+  it("does not open a hidden reason by making its source public, with or without the selection", async () => {
+    // The same text, so that only the source's level changes.
+    for (const excerpt of ["Hidden excerpt", "Replaced"]) for (const omit of [false, true]) {
+      const id = await launch(secretReason, [...SOURCES, HIDDEN]);
+      const { spine } = (await read(id)).launch.writing;
+      const sources = spine.sources.map((entry) => entry.id === "src_hidden1" ? { ...HIDDEN, excerpt, sensitivity: PUBLIC } : entry);
+      const { selection, ...message } = spine.message;
+      await sendSpine(id, { ...spine, sources, message: omit ? message : { ...message, selection } });
+      const after = await read(id);
+      expect(JSON.stringify(after)).toContain(excerpt);
+      expect(JSON.stringify(after)).not.toContain("SECRETWORD");
+      expect(after.launch.writing.spine.message.selection).toEqual(NEEDED.selection);
+    }
+  });
+
+  it("drops the reason for a hidden source when another private page takes its place", async () => {
+    for (const other of [{ url: "https://example.test/b", excerpt: "Other page" }, { excerpt: "Other text" }]) {
+      const id = await launch(secretReason, [...SOURCES, HIDDEN]);
+      const { spine } = (await read(id)).launch.writing;
+      const sources = spine.sources.map((entry) => entry.id === "src_hidden1" ? { ...HIDDEN, ...other } : entry);
+      await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { sources, spine: { ...spine, sources } } } });
+      await openContext(id, ["src_hidden1"]);
+      const after = JSON.stringify(await read(id));
+      expect(after).toContain(other.excerpt);
+      expect(after).not.toContain("SECRETWORD");
+    }
+  });
+
+  it("drops the reason for a hidden claim that is moved to another private source", async () => {
+    const second = { ...HIDDEN, id: "src_hidden2", url: "https://example.test/b", excerpt: "Second page" };
+    const hiddenClaim = claim("clm_hidden01", "Hidden text", "src_hidden1", { sensitivity: "private", includeInOutput: false });
+    const id = await launch({ ...NEEDED, selection: [{ claimId: "clm_hidden01", reason: "SECRETWORD" }] }, [...SOURCES, HIDDEN, second], [...CLAIMS, hiddenClaim]);
     const { spine } = (await read(id)).launch.writing;
-    const opened = spine.sources.map((entry) => entry.id === "src_hidden1" ? { ...HIDDEN, excerpt: "Replaced", sensitivity: PUBLIC } : entry);
-    await sendSpine(id, { ...spine, sources: opened }).catch(() => undefined);
-    expect(JSON.stringify(await read(id))).not.toContain("SECRETWORD");
+    const claims = spine.claims.map((entry) => entry.id === "clm_hidden01" ? { ...hiddenClaim, text: "My own text", sourceId: "src_hidden2" } : entry);
+    await sendSpine(id, { ...spine, claims });
+    await openContext(id, ["src_hidden2"]);
+    const after = JSON.stringify(await read(id));
+    expect(after).toContain("My own text");
+    expect(after).not.toContain("SECRETWORD");
+  });
+
+  it("shows the reason again once the user approves the same source", async () => {
+    const id = await launch(secretReason, [...SOURCES, HIDDEN]);
+    await sendSpine(id, (await read(id)).launch.writing.spine);
+    await openContext(id, ["src_hidden1"]);
+    expect(JSON.stringify(await read(id))).toContain("SECRETWORD");
+  });
+
+  it("keeps and hides reasons in a launch of the older format too", async () => {
+    const spine = { id: "spn_old00001", hash: "old", sources: [HIDDEN], claims: [], message: { core: "Core", selection: [{ sourceId: "src_hidden1", reason: "SECRETWORD" }] } };
+    const { id } = await invokeAgentTool("upsert_launch", { name: "Old", metadata: { writing: { spine } } }) as { id: string };
+    const shown = (await read(id)).launch.writing.spine;
+    expect(shown.message.selection).toEqual([{ sourceId: "src_hidden1", redacted: true }]);
+    await sendSpine(id, { ...shown, sources: [HIDDEN] });
+    expect(storedSpine(id).message.selection).toEqual(spine.message.selection);
+    await sendSpine(id, { ...shown, sources: [{ ...HIDDEN, url: "https://example.test/b" }] });
+    expect(storedSpine(id).message.selection).toEqual([]);
+  });
+
+  it("warns no surface about facts that only another one uses", async () => {
+    // As the skill says: the list holds only what the thread and the post both need.
+    const id = await launch(NEEDED);
+    const thread = draft(id, ["Three things about hiring your first ten engineers.", "They raised $12 million.", "They have 340 customers."], ["clm_hiring01", "clm_funding1", "clm_customer"], "x/thread", "x/thread/listicle-promise@1");
+    const post = draft(id, [SHORT], ["clm_hiring01"]);
+    for (const input of [thread, post]) expect(input.metadata.writing.audit).toMatchObject({ verdict: "pass", claims: { missing: [] } });
+    const facts = await factsOf(id, await save(thread)) as { alsoUsed: Entry[] };
+    expect(facts.alsoUsed.map((fact) => fact.claimId)).toEqual(["clm_funding1", "clm_customer"]);
+    expect(await factsOf(id, await save(post))).toMatchObject({ needed: [{ use: "used" }], alsoUsed: [] });
+  });
+
+  it("precheck notes a claim whose words are in the draft but not marked as used", async () => {
+    const id = await launch(NEEDED);
+    const notes = (text: string, used: string[] = []) => helper.precheck(draft(id, [text], ["clm_hiring01", ...used]), storedSpine(id));
+    expect(notes("They raised  $12\nmillion.")).toEqual({ ok: true, problems: [], notes: [{ reason: "claim_text_not_marked_as_used", claimId: "clm_funding1" }] });
+    expect(notes("They raised $12 million.", ["clm_funding1"])).toEqual({ ok: true, problems: [] });
+    // Part of a longer number or word is another text.
+    expect(notes("They have 1340 customers, not 340 customersome ones.")).toEqual({ ok: true, problems: [] });
   });
 
   it("precheck reports a claim block that doesn't fit the claim map", async () => {
     const id = await launch(NEEDED);
     const missing = draft(id, ["How do you get set up?"], []);
     expect(missing.metadata.writing.audit).toMatchObject({ claims: { missing: ["clm_hiring01"] } });
-    (missing.metadata.writing.audit.claims as Entry).missing = [];
-    expect(helper.precheck(missing, storedSpine(id)).problems.map((problem) => problem.reason)).toContain("audit_claims_mismatch");
+    const reasons = (change: Entry, skillVersion = "1.3.0") => {
+      const changed = structuredClone(missing);
+      Object.assign(changed.metadata.writing.audit.claims as Entry, change);
+      (changed.metadata.writing.audit.auditor as Entry).skillVersion = skillVersion;
+      return helper.precheck(changed, storedSpine(id)).problems.map((problem) => problem.reason);
+    };
+    expect(reasons({})).not.toContain("audit_claims_mismatch");
+    for (const change of [{ missing: [] }, { altered: ["clm_hiring01"] }, { privateIncluded: ["clm_hiring01"] }, { total: 0 }, { preserved: 1 }]) {
+      expect(reasons(change)).toContain("audit_claims_mismatch");
+      // The block of an earlier skill was written by hand.
+      expect(reasons(change, "1.2.0")).not.toContain("audit_claims_mismatch");
+    }
   });
 });

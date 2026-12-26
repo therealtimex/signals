@@ -1149,15 +1149,23 @@ message needs, and may be empty. The optional `spine.message.selection` says why
 part of the spine, so any change to it changes `spineHash` and puts approved variants that are not
 queued yet back to draft. It refuses no form of it; an entry it can't read counts as no reason.
 `get_writing_context` leaves out the reason for a hidden source or claim and marks the entry
-`redacted: true`. Send such an entry back as you read it and the stored reason stays. If the same call
-makes the source readable, the reason that was hidden is dropped, not shown.
+`redacted: true`. Send such an entry back as you read it and the stored reason stays, as long as it is
+about the same thing: a source with the same place and content, a claim with the same text and source.
+Otherwise the reason is dropped, also when the call leaves the selection out, and so is a hidden
+reason whose source the call makes readable. An entry may name both IDs when the source is the
+claim's own; `null` counts as absent.
 Each `variants[]` entry has `facts`, computed on read, or `null` when the variant was drafted from
 another version of the spine:
 
 - `needed`: `claimId`, `text`, `reason` and `use` (`used`, `left_out`, or `not_approved` for a private
   claim without output approval).
-- `alsoUsed`: claims the draft uses although the message doesn't need them.
-- `sellerProof`: used claims from the run's offering, by their `offering:<slug>#proof[i]` locator.
+- `alsoUsed`: claims the draft uses beyond the needed ones.
+- `sellerProof`: used claims whose locator starts with `offering:`. `inOffering` is `true` when the
+  locator is `offering:<slug>#proof[i]` with the slug and an existing position of the run's offering,
+  and the claim's text stands in the excerpt that the run carries (spaces and line breaks don't
+  matter). `false` is no proof of an invention: the excerpt ends after 8 KiB, and a claim can be
+  reworded. It is `null` while the text is hidden.
+- `noNote: true`: a LinkedIn connection request without a note; the lists are empty then.
 
 `text` and `reason` are `null` where the spine in the same answer hides them.
 

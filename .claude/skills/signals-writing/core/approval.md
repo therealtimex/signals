@@ -13,7 +13,7 @@ Use the `upsert_variant` response plus context, never a model-side risk estimate
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
-Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"|none used
+Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Personality  <variants[].personality.bindingId>  ·  <variants[].personalityState>  ·  self <variants[].personality.identity.selfContactId> (org <variants[].personality.identity.representedOrgId|none>)  ·  target represents <variants[].personality.target.represents.kind|none>
@@ -44,12 +44,13 @@ label/version from the resolved profile, risk/policy from `approval`, and publis
 | Card value | Field | Rendering |
 |---|---|---|
 | needed | `F.needed[].text`, `F.needed[].reason`, `F.needed[].use` | each fact with its reason, or "no reason recorded"; add "(left out)" for `left_out` and "(private, not approved for output)" for `not_approved` |
-| also used | `F.alsoUsed[].text` | facts in the draft that the message doesn't need; no praise and no warning |
-| seller proof | `F.sellerProof[].text` | the used facts from the run's offering |
+| also used | `F.alsoUsed[].text` | facts that the draft uses beyond the needed ones; no praise and no warning |
+| seller proof | `F.sellerProof[].text`, `F.sellerProof[].inOffering` | used facts whose locator names the offering; add "(said to be from the offering, not found there)" when `inOffering` is false. That is no error: the excerpt can be cut, or the claim reworded |
+| no note | `F.noNote` | when true, write only `Facts    no note` for the line |
 
-A `text` of null is "a private fact". When `F` is null or absent, write "not available: the spine
-changed after this draft, or this Signals version doesn't report it". Never show how many facts of
-the spine a draft uses or leaves out.
+A `text` of null is "a private fact"; Signals then doesn't compare it with the offering. When `F` is
+null or absent, write "not available: the spine changed after this draft, or this Signals version
+doesn't report it". Never show how many facts of the spine a draft uses or leaves out.
 
 ### Objective lines (composed runs)
 

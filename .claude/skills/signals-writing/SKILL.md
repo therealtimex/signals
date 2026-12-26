@@ -142,7 +142,7 @@ Render every value from the persisted response and context:
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
-Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"|none used
+Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Personality  <variants[].personality.bindingId>  ·  <variants[].personalityState>  ·  self <variants[].personality.identity.selfContactId> (org <variants[].personality.identity.representedOrgId|none>)  ·  target represents <variants[].personality.target.represents.kind|none>

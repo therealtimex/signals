@@ -45,10 +45,13 @@ origin.
 Choose before drafting, from the purpose of the message. On a run with an `ask`, the ask is the purpose.
 
 - Put a claim into `message.proofClaimIds` only when the message would lose its point or its support
-  without it. That is often one claim in a message, comment or reply, and one per item in a list or
-  comparison. That a fact was found, is recent or sounds impressive is no reason: funding totals,
-  investors, customer counts and platform names stay out unless the purpose turns on them.
-- The list may be empty. A plain question, also one that names no product, is a complete message.
+  without it. That is often one claim, and in a list or comparison one per item. That a fact was found
+  or sounds impressive is no reason: funding totals, investors, customer counts and platform names
+  stay out unless the purpose turns on them.
+- When several surfaces share the spine, list only claims that every one of them needs. A draft may
+  still use others.
+- The list may be empty. A plain question, also one that names no product, is a complete message. The
+  `plain-question` formulas are for replies, comments and messages; a post uses its own formulas.
 - Support the message core with a needed claim, or state it under `opinion`. A core that only asks
   and states no fact needs neither.
 - Of the offering, take only the proof point that this message needs. Say what the offering does or
@@ -71,11 +74,14 @@ Put into `claimMap` each claim the draft uses and each needed claim it leaves ou
 have to be listed. Leaving out a claim that isn't needed changes nothing in the audit or on the card:
 
 - `present: true, verbatim: true` when the required text is preserved.
-- `present: true, verbatim: false` when it was altered. A verbatim-required alteration blocks.
+- `present: true, verbatim: false` when the wording differs, whether or not the meaning does.
 - `present: false` when omitted.
 
-`writing-cli.cjs claims --spine … --claim-map …` computes the audit's `claims` block. Name each altered
-claim with `--altered <claim id>`, and add the invented spans yourself:
+`writing-cli.cjs claims --spine … --claim-map …` computes the audit's `claims` block; add the
+invented spans yourself. For each claim with `verbatim: false` it needs `--altered <claim id>` when the
+meaning changed, or `--reworded <claim id>` when only the words did. Other words always alter a
+verbatim-required claim, and that blocks. A `precheck` note `claim_text_not_marked_as_used` means that
+the draft has a claim's exact words: mark it as used, or change the draft.
 
 - `claims.total` and `claims.preserved` are counts for the stored audit. They are no score: never aim
   for a higher one and never show them to the operator.

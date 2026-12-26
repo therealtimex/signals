@@ -107,7 +107,7 @@ function deriveVerdict(audit, spine) {
 }
 
 // The audit's claim block from the spine and the claim map. Only two parts are a judgement: which
-// used claims were altered, and which spans were invented. A claim outside proofClaimIds is never
+// used claims were altered in meaning, and which spans were invented. A claim outside proofClaimIds is never
 // missing, and neither is a private one that nobody approved for output.
 function deriveClaims(spine, claimMap, judged) {
   const altered = Array.isArray(judged?.altered) ? judged.altered : [];
@@ -134,6 +134,43 @@ function deriveClaims(spine, claimMap, judged) {
     invented,
     privateIncluded: [...present].filter((id) => byId.get(id).sensitivity === "private"),
   };
+}
+
+// `verbatim: false` only says that the wording differs. Whether the meaning does too is for the agent
+// to say, so the helper asks for it.
+function unjudgedClaims(spine, claimMap, altered, reworded) {
+  const required = new Set((spine?.claims ?? []).filter((claim) => claim.verbatimRequired).map((claim) => claim.id));
+  const ids = [...new Set(
+    claimMap.filter((entry) => entry.present && entry.verbatim === false).map((entry) => entry.claimId),
+  )];
+  return {
+    unnamed: ids.filter((id) => !altered.includes(id) && !reworded.includes(id)),
+    mustStayVerbatim: reworded.filter((id) => required.has(id)),
+    both: reworded.filter((id) => altered.includes(id)),
+  };
+}
+
+// Claims whose exact words are in the draft, although the claim map doesn't mark them as used.
+function unmarkedClaims(spine, claimMap, texts) {
+  const plain = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+  const used = new Set((claimMap ?? []).filter((entry) => entry.present).map((entry) => entry.claimId));
+  const draft = plain(texts.join(" "));
+  const isWordPart = (character) => character !== undefined && /[\p{L}\p{N}]/u.test(character);
+  const holds = (text) => {
+    for (let at = draft.indexOf(text); at >= 0; at = draft.indexOf(text, at + 1)) {
+      const end = at + text.length;
+      if (!(isWordPart(draft[at - 1]) && isWordPart(text[0])) && !(isWordPart(draft[end]) && isWordPart(text.at(-1)))) return true;
+    }
+    return false;
+  };
+  return (spine?.claims ?? []).filter((claim) => !used.has(claim.id) && plain(claim.text) !== "" && holds(plain(claim.text)))
+    .map((claim) => claim.id);
+}
+
+// The claim block of an audit by an earlier skill was written by hand. It stays accepted.
+function hasComputedClaims(audit) {
+  const [major, minor] = String(audit.auditor?.skillVersion ?? "").split(".").map(Number);
+  return major > 1 || (major === 1 && minor >= 3);
 }
 
 function sameClaims(left, right) {
@@ -296,7 +333,7 @@ function precheck(payload, spinePayload, launchPayload) {
     // Stricter than the server, which takes the block as it is sent. A connection request without a
     // note states nothing, so it is audited without claims.
     const hasNoNote = isEmptyConnectionNote(writing.surface, writing.intent?.goal?.id, writing.units?.texts ?? []);
-    if (!sameClaims(audit.claims, deriveClaims(hasNoNote ? null : spine, writing.claimMap, audit.claims))) {
+    if (hasComputedClaims(audit) && !sameClaims(audit.claims, deriveClaims(hasNoNote ? null : spine, writing.claimMap, audit.claims))) {
       problem("audit_claims_mismatch", ["metadata", "writing", "audit", "claims"]);
     }
     if (audit.verdict !== deriveVerdict(audit, spine)) {
@@ -312,7 +349,9 @@ function precheck(payload, spinePayload, launchPayload) {
   if (TARGETED_SURFACES.has(writing.surface) && !writing.targetId) {
     problem("target_required_for_publish_surface", ["metadata", "writing", "targetId"]);
   }
-  return { ok: problems.length === 0, problems };
+  const notes = unmarkedClaims(spine, writing.claimMap, writing.units?.texts ?? [])
+    .map((claimId) => ({ reason: "claim_text_not_marked_as_used", claimId }));
+  return { ok: problems.length === 0, problems, ...(notes.length ? { notes } : {}) };
 }
 
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
@@ -331,7 +370,7 @@ function usage() {
   return [
     "writing-cli.cjs id <spn|clm|src|vs|vp>",
     "writing-cli.cjs measure --surface <surface> [--relationship-goal <goal>] (--units <file> | --text <text> [...])",
-    "writing-cli.cjs claims --spine <file> --claim-map <file> [--altered <claim id> ...]",
+    "writing-cli.cjs claims --spine <file> --claim-map <file> [--altered <claim id> ...] [--reworded <claim id> ...]",
     "writing-cli.cjs verdict --audit <file> --spine <file>",
     "writing-cli.cjs precheck --variant <file> --spine <file> [--launch <file>]",
   ].join("\n");
@@ -363,10 +402,17 @@ function main(argv) {
     if (!spineFile || !claimMapFile) throw new Error("--spine and --claim-map are required");
     const claimMap = readJson(claimMapFile);
     if (!Array.isArray(claimMap)) throw new Error("--claim-map must hold the claimMap array");
+    const spine = readSpine(readJson(spineFile));
     const altered = options(args, "--altered");
-    const claims = deriveClaims(readSpine(readJson(spineFile)), claimMap, { altered });
-    const unused = altered.filter((id) => !claims.altered.includes(id));
-    if (unused.length) throw new Error(`--altered names a claim that the draft doesn't use: ${unused.join(", ")}`);
+    const reworded = options(args, "--reworded");
+    const claims = deriveClaims(spine, claimMap, { altered });
+    const used = new Set(claimMap.filter((entry) => entry.present).map((entry) => entry.claimId));
+    const unused = [...altered, ...reworded].filter((id) => !used.has(id));
+    if (unused.length) throw new Error(`--altered or --reworded names a claim that the draft doesn't use: ${unused.join(", ")}`);
+    const { unnamed, mustStayVerbatim, both } = unjudgedClaims(spine, claimMap, altered, reworded);
+    if (both.length) throw new Error(`Name each claim under --altered or --reworded, not both: ${both.join(", ")}`);
+    if (mustStayVerbatim.length) throw new Error(`These claims must keep their exact words, so other words alter them; name them under --altered: ${mustStayVerbatim.join(", ")}`);
+    if (unnamed.length) throw new Error(`These claims have other words in the draft (verbatim: false). Name each one under --altered if its meaning changed, or under --reworded if it didn't: ${unnamed.join(", ")}`);
     process.stdout.write(`${JSON.stringify(claims)}\n`);
     return 0;
   }

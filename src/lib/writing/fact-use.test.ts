@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AccountObjective } from "@/lib/writing/account-objective";
 import { describeFactUse, messageView, settleMessage } from "@/lib/writing/fact-use";
 
 const claim = (id: string, over: Record<string, unknown> = {}) => ({
@@ -39,17 +40,39 @@ describe("which facts a draft needs and uses (#551)", () => {
     ]);
   });
 
-  it("finds seller proof by the offering locator only", () => {
-    const value = spine({}, [
-      claim("clm_a", { locator: "offering:engineering-workflow#proof[0]" }),
-      claim("clm_b", { locator: "offering page, line 2" }),
-    ]);
-    expect(describeFactUse(value, present("clm_a", "clm_b")).sellerProof.map((fact) => fact.claimId)).toEqual(["clm_a"]);
-    expect(describeFactUse(value, present("clm_b")).sellerProof).toEqual([]);
+  it("compares seller proof with the offering that the run carries", () => {
+    const objective = {
+      offering: { slug: "engineering-workflow", proofPointCount: 2, mentionIndex: 1 },
+      mentions: [{ resolved: { excerpt: "Other file. Cuts costs by 90%." } }, { resolved: { excerpt: "- **Local control:** Runs on the\n  developer's machine.\n- Real tools…" } }],
+    } as unknown as AccountObjective;
+    const proof = (locator: string, over: Record<string, unknown> = {}, run: AccountObjective | null = objective) =>
+      describeFactUse(spine({}, [claim("clm_a", { text: "Runs on the developer's  machine.", locator, ...over })]), present("clm_a"), run).sellerProof
+        .map(({ inOffering }) => inOffering);
+    expect(proof("offering:engineering-workflow#proof[0]")).toEqual([true]);
+    expect(proof("offering:engineering-workflow#proof[1]")).toEqual([true]);
+    // Another product, a position that doesn't exist, another form, other words, no offering.
+    expect(proof("offering:no-such-product#proof[0]")).toEqual([false]);
+    expect(proof("offering:engineering-workflow#proof[2]")).toEqual([false]);
+    expect(proof("offering:engineering-workflow")).toEqual([false]);
+    expect(proof("offering:engineering-workflow#proof[0]", { text: "Cuts costs by 90%." })).toEqual([false]);
+    expect(proof("offering:engineering-workflow#proof[0]", { text: "  " })).toEqual([false]);
+    expect(proof("offering:engineering-workflow#proof[0]", {}, null)).toEqual([false]);
+    expect(proof("offering:engineering-workflow#proof[0]", { text: null })).toEqual([null]);
+    expect(proof("offering page, line 2")).toEqual([]);
+  });
+
+  it("takes an entry with both IDs, or with the other one as null", () => {
+    const reasonFor = (entry: Record<string, unknown>) =>
+      describeFactUse(spine({ proofClaimIds: ["clm_a"], selection: [{ reason: "Why", ...entry }] }), []).needed[0].reason;
+    expect(reasonFor({ claimId: "clm_a", sourceId: null })).toBe("Why");
+    expect(reasonFor({ claimId: "clm_a", sourceId: "src_open" })).toBe("Why");
+    expect(reasonFor({ claimId: "clm_a", sourceId: "src_secret" })).toBeNull();
+    const value = spine({ selection: [{ claimId: null, sourceId: "src_open", reason: "Why" }] });
+    expect(messageView(value, new Set())).toEqual(value.message);
   });
 
   it("reads any stored shape without failing", () => {
-    for (const selection of [null, "text", 5, {}, [null, "x", {}, { claimId: "clm_a" }, { claimId: "clm_a", sourceId: "src_open", reason: "both" }, { claimId: "clm_gone", reason: "r" }, { claimId: "clm_a", reason: 5 }]]) {
+    for (const selection of [null, "text", 5, {}, [null, "x", {}, { claimId: "clm_a" }, { claimId: "clm_a", sourceId: "src_secret", reason: "both" }, { claimId: "clm_gone", reason: "r" }, { claimId: "clm_a", reason: 5 }]]) {
       expect(describeFactUse(spine({ proofClaimIds: ["clm_a", "clm_a", "clm_gone"], selection }), null).needed)
         .toEqual([{ claimId: "clm_a", text: "Text of clm_a", reason: null, use: "left_out" }]);
     }
@@ -95,6 +118,19 @@ describe("reasons for hidden sources and claims (#551)", () => {
   it("takes a sent reason, and drops a marked entry that stands for nothing", () => {
     expect(settle({ selection: [{ claimId: "clm_h", redacted: true, reason: "My own" }, { claimId: "clm_new", redacted: true }] }))
       .toEqual([{ claimId: "clm_h", reason: "My own" }]);
+  });
+
+  it("keeps a hidden entry that names the other ID as null", () => {
+    const own = spine({ selection: [{ claimId: "clm_h", sourceId: null, reason: "SECRET" }] }, claims);
+    const state = { spine: own, hiddenSources: hidden };
+    const view = messageView(own, hidden) as { selection: unknown[] };
+    expect(view.selection).toEqual([{ claimId: "clm_h", redacted: true }]);
+    expect(settleMessage({ ...state, spine: { ...own, message: view } }, state, true)).toEqual(own.message);
+  });
+
+  it("drops a reason that would start to belong to a new claim", () => {
+    const withLost = [...claims, claim("clm_gone")];
+    expect(JSON.stringify(settle(stored.message, hidden, false, withLost))).not.toContain("SECRET lost");
   });
 
   it("drops a hidden reason instead of opening it with the claim's new source", () => {

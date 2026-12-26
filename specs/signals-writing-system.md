@@ -734,7 +734,7 @@ The agent renders one card per variant, in the thread, before asking for approva
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
-Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"|none used
+Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
 Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
@@ -754,7 +754,8 @@ also persisted. "approve" from the user is recorded as `ApprovalEvidence { kind:
 
 The Facts line (#551) shows `get_writing_context.variants[].facts`, which Signals computes on read
 from the redacted spine and the variant's claim map: the facts the message needs with their reasons,
-the facts used on top, and the used facts from the run's offering. `claims.total` and
+the facts used beyond them, and used facts said to be from the offering, checked against the run's
+stored offering. `claims.total` and
 `claims.preserved` stay in the stored audit and are not shown: a count that grows with every used
 fact would reward a recap.
 

@@ -213,7 +213,7 @@ describe("composed writing brief", () => {
   });
 
   it("gives contacts that need different facts a launch each, and only those (#551)", () => {
-    expect(composed).toContain("Contacts that need the same facts, or none, share this launch. For a contact that needs different facts, create another launch with the same token and name it so that the operator sees which contact it is for; put nothing from a private entry into the name.");
+    expect(composed).toContain("Contacts share a launch only when they need exactly the same facts; contacts that need none share one whose list of needed facts is empty. For every other contact, create another launch with the same token. Name each launch so that the operator sees which contact it is for; put nothing from a private entry into the name.");
     expect(composedFor({ platform: "x", targetId: "tgt_x" }, null)).not.toContain("create another launch");
   });
 

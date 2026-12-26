@@ -175,8 +175,8 @@ approval.
 which few claims go into `message.proofClaimIds`, each with a reason in `message.selection`. A plain
 question may need none. The brief tells the agent to use at most the one proof point of the offering
 that serves the ask, and to say so in the thread when that proof is missing. Contacts that need
-different facts get a launch each, because the needed claims belong to the launch's spine; all of a
-run's launches show up on its page.
+different facts get a launch each, because the needed claims belong to the launch's spine; those that
+need none share one with an empty list. All of a run's launches show up on its page.
 
 **Outcome is not the metric.** `goal.writingGoal` (replies, follows, …) stays the platform signal the
 spine is scored against; the business outcome lives only in the objective. Both cards show them

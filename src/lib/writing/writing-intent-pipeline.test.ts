@@ -1101,6 +1101,28 @@ describe("account objective through the writing handoff (#549)", () => {
     expect(after.approval).toMatchObject({ state: "revoked", revokedReason: "audit_stale" });
   });
 
+  it("finds a used proof point in the offering that the run carries (#551)", async () => {
+    const fixture = await newFixture();
+    const objective = await stampedObjective(fixture, { kind: "commercial", brief: { kind: "inline", text: COMMERCIAL_BRIEF } });
+    const dispatch = objectiveRun(objective);
+    const input = personalityLaunchPayload({
+      name: "Proof", targetId: actingTargetId, workflowRunId: dispatch.run.id, surfaces: [{ platform: "x", surface: "x/reply", targetId: actingTargetId }],
+    });
+    const [claim] = input.metadata.writing.spine.claims;
+    const inOffering = async (text: string) => {
+      Object.assign(claim, { text, locator: "offering:engineering-workflow#proof[0]" });
+      const { id: launchId } = await invokeAgentTool("upsert_launch", { ...input, writingScopeToken: dispatch.token }) as { id: string };
+      await propose(fixture, {
+        launchId, workflowRunId: dispatch.run.id, body: text,
+        intent: objectiveIntent(dispatch, { contactId: syntheticFounder(), objective: refOf(objective), ask: ASK_TESTS_UNKNOWN }),
+      });
+      const context = await invokeAgentTool("get_writing_context", { launchId }) as { variants: Array<{ facts: { sellerProof: unknown } }> };
+      return context.variants[0].facts.sellerProof;
+    };
+    expect(await inOffering("Runs on the developer's machine.")).toEqual([{ claimId: "clm_personality1", text: "Runs on the developer's machine.", inOffering: true }]);
+    expect(await inOffering("Cuts costs by 90%.")).toEqual([{ claimId: "clm_personality1", text: "Cuts costs by 90%.", inOffering: false }]);
+  });
+
   it("stamps relationship-only by default and refuses a commercial ask under it", async () => {
     const fixture = await newFixture();
     const objective = await stampedObjective(fixture, undefined);
@@ -1464,6 +1486,9 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       audit: { verdict: string; claims: { total: number } };
     };
     expect(writing.units.texts).toEqual([""]);
+    // #551: the launch needs a fact, but a request without a note can't leave one out.
+    const context = await invokeAgentTool("get_writing_context", { launchId }) as { variants: Array<{ facts: unknown }> };
+    expect(context.variants[0].facts).toEqual({ needed: [], alsoUsed: [], sellerProof: [], noNote: true });
     expect(writing.audit).toMatchObject({ verdict: "pass", claims: { total: 0 } });
     expect(writing.approval).toMatchObject({ state: "pending", policy: "explicit" });
 

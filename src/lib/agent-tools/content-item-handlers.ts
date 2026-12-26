@@ -14,7 +14,9 @@ import {
   effectiveSourceSensitivity,
   type Sensitivity,
 } from "@/lib/writing/source-sensitivity";
-import { describeFactUse, messageView } from "@/lib/writing/fact-use";
+import { describeFactUse, messageView, type FactUse } from "@/lib/writing/fact-use";
+import type { AccountObjective } from "@/lib/writing/account-objective";
+import { isConnectionNote } from "@/lib/writing/connection-note";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
 import { readWritingIntentRecord } from "@/lib/writing/writing-intent";
 import { PRIVATE_LAUNCH_ITEM, privateFlag } from "@/lib/agent-tools/private-data";
@@ -53,7 +55,7 @@ import {
   readContentWriting,
 } from "@/lib/writing/content-writing";
 import { parseSurfaceId, surfaceForDraft, SURFACE_IDS } from "@/lib/writing/surfaces";
-import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
+import { readVariantWritingProjection, type VariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 import { computeAuditInputHash } from "@/lib/writing/hash";
 import { getVoiceProfile, resolveActiveVoiceProfileContext } from "@/lib/writing/voice-profile-store";
 import { getNeighbors } from "@/lib/db/queries/graph";
@@ -668,6 +670,18 @@ function projectSpine(
   };
 }
 
+function describeVariantFacts(
+  spineView: NonNullable<ReturnType<typeof projectSpine>>,
+  draft: VariantWritingProjection,
+  objective: AccountObjective | null | undefined,
+): FactUse {
+  const goal = parseObject(parseObject(draft.intent).goal).id;
+  const hasNoNote = isConnectionNote({ surface: draft.surface ?? "", relationshipGoal: typeof goal === "string" ? goal : null })
+    && draft.units?.texts.length === 1 && draft.units.texts[0] === "";
+  if (hasNoNote) return { needed: [], alsoUsed: [], sellerProof: [], noNote: true };
+  return describeFactUse(spineView, draft.claimMap, objective);
+}
+
 function resolveContextVoice(writing: Record<string, unknown> | null) {
   const pinned = parseObject(writing?.voiceProfile);
   if (typeof pinned.id === "string" && typeof pinned.version === "number") {
@@ -774,6 +788,8 @@ export async function handleGetWritingContext(
     surfaces.map((surface) => [surface, getSurfaceCapabilities(surface)]),
   );
   const spineView = projectSpine(writing?.spine, true, launch.scope, input.includeLocalOnly ?? false);
+  const composition = launchCompositionSchema.safeParse(writing?.composition);
+  const objective = composition.success ? composition.data.objective : null;
   const variants = listVariantsByLaunchId(launch.id).map((variant) => {
     const projection = readVariantWritingProjection(variant);
     const variantPersonality = projection?.personality;
@@ -827,7 +843,7 @@ export async function handleGetWritingContext(
       intent: isHidden ? null : projectVariantIntent(variant),
       // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none.
       facts: !isHidden && spineView && projection?.spine?.hash === spineView.hash
-        ? describeFactUse(spineView, projection.claimMap)
+        ? describeVariantFacts(spineView, projection, objective)
         : null,
       personality: variantPersonality ?? null,
       personalityState: !variantPersonality
@@ -856,7 +872,6 @@ export async function handleGetWritingContext(
     // approve_launch_evidence asks for it, so that what was read is what gets approved (#562).
     writingView.evidenceRevision = evidenceRevision(launch.id, writing, evidenceKey);
   }
-  const composition = launchCompositionSchema.safeParse(writing?.composition);
   if (writingView && composition.success) {
     // The stamped scope, projected so the agent reads the operator's objective from Signals rather
     // than only from the brief (#549, ADR-549-12). The scope token is never stored in plaintext.

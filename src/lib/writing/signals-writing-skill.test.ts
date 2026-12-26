@@ -92,6 +92,8 @@ type FactsCardReadModelFields = {
   "F.needed[].use": VariantFacts["needed"][number]["use"];
   "F.alsoUsed[].text": VariantFacts["alsoUsed"][number]["text"];
   "F.sellerProof[].text": VariantFacts["sellerProof"][number]["text"];
+  "F.sellerProof[].inOffering": VariantFacts["sellerProof"][number]["inOffering"];
+  "F.noNote": VariantFacts["noNote"];
 };
 type BindingStatus = PersonalityBindingView["status"];
 type Binding = NonNullable<BindingStatus["binding"]>;
@@ -364,7 +366,7 @@ describe("signals-writing skill package", () => {
     }
     expect(approval).toContain("`F` is the selected variant's `variants[].facts`");
     const factPaths = [
-      "F.needed[].text", "F.needed[].reason", "F.needed[].use", "F.alsoUsed[].text", "F.sellerProof[].text",
+      "F.needed[].text", "F.needed[].reason", "F.needed[].use", "F.alsoUsed[].text", "F.sellerProof[].text", "F.sellerProof[].inOffering", "F.noNote",
     ] as const satisfies readonly (keyof FactsCardReadModelFields)[];
     for (const persistedPath of factPaths) expect(approval).toContain(`\`${persistedPath}\``);
 
@@ -431,7 +433,7 @@ describe("signals-writing skill package", () => {
       "personality_source_stale", "target_identity_mismatch", "workspace_mismatch",
       "personality_workspace_unavailable", "unclaimed_only",
       "relationship_only", "run_config", "template_config", "objective_source_stale", "none_assumed",
-      "unit_blank", "left_out", "not_approved",
+      "unit_blank", "left_out", "not_approved", "claim_text_not_marked_as_used",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];
@@ -518,6 +520,14 @@ describe("signals-writing skill package", () => {
       const run = (...args: string[]) => execFileSync(process.execPath, [path.join(skillDir, "scripts/writing-cli.cjs"), "claims", "--spine", path.join(dir, "spine.json"), "--claim-map", path.join(dir, "map.json"), ...args], { encoding: "utf8", stdio: "pipe" });
       expect(JSON.parse(run("--altered", "clm_need0001"))).toMatchObject({ total: 4, preserved: 0, altered: ["clm_need0001"] });
       expect(() => run("--altered", "clm_option01")).toThrow(/doesn't use: clm_option01/);
+      // #551: the helper never guesses whether other words also mean something else.
+      fs.writeFileSync(path.join(dir, "map.json"), JSON.stringify([inDraft("clm_need0001", { verbatim: false }), inDraft("clm_exact001", { verbatim: false })]));
+      expect(() => run()).toThrow(/under --altered if its meaning changed, or under --reworded if it didn't: clm_need0001, clm_exact001/);
+      expect(() => run("--reworded", "clm_need0001")).toThrow(/didn't: clm_exact001/);
+      expect(() => run("--reworded", "clm_need0001", "--reworded", "clm_exact001")).toThrow(/name them under --altered: clm_exact001/);
+      expect(() => run("--reworded", "clm_need0001", "--altered", "clm_need0001", "--altered", "clm_exact001")).toThrow(/not both: clm_need0001/);
+      expect(JSON.parse(run("--reworded", "clm_need0001", "--altered", "clm_exact001"))).toMatchObject({ preserved: 1, altered: ["clm_exact001"] });
+      expect(JSON.parse(run("--altered", "clm_need0001", "--altered", "clm_exact001"))).toMatchObject({ preserved: 0, altered: ["clm_need0001", "clm_exact001"] });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -586,6 +596,18 @@ describe("signals-writing skill package", () => {
     expect(blankReasons((writing) => Object.assign(writing, { units: emptyUnits }))).toEqual(["unit_blank"]);
     expect(blankReasons((writing) => Object.assign(writing, { surface: "linkedin/direct_message", units: emptyUnits }))).toEqual(["unit_blank"]);
     expect(blankReasons((writing) => Object.assign(writing, { surface: "linkedin/direct_message", units: emptyUnits, intent: connectIntent }))).toEqual([]);
+
+    // #551: no note states nothing, so its audit has no claims, whatever the launch needs.
+    const note = structuredClone(variantInput(json<VariantFixture>("linkedin-post.variant.json"))) as ReturnType<typeof variantInput>;
+    note.body = "";
+    const { audit } = note.metadata.writing;
+    Object.assign(note.metadata.writing, { surface: "linkedin/direct_message", units: emptyUnits, intent: connectIntent, claimMap: [] });
+    audit.auditor.skillVersion = "1.3.0";
+    const claimProblems = () => helper.precheck(note, spine, launch).problems.map((problem) => problem.reason).filter((reason) => reason === "audit_claims_mismatch");
+    Object.assign(audit.claims, { total: 0, preserved: 0 });
+    expect(claimProblems()).toEqual([]);
+    Object.assign(audit.claims, { total: 1, missing: ["clm_fixture01"] });
+    expect(claimProblems()).toEqual(["audit_claims_mismatch"]);
   });
 
   it("prechecks the objective reference and the ask the way the server does (#549)", async () => {

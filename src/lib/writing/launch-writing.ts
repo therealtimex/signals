@@ -563,7 +563,13 @@ export function mergeLaunchMetadata(input: {
   } else if (stored.spine) {
     const spine = parseObject(stored.spine);
     const sources = renormalizeSources(Array.isArray(spine.sources) ? spine.sources : [], scopes);
-    merged.spine = { ...spine, sources, hash: computeSpineHash({ ...spine, sources }) };
+    // A source can hold another text now, so a reason that was written for the old one can't stay.
+    const message = settleMessage(
+      { spine: { ...spine, sources }, hiddenSources: hiddenSourceIds(sources, scopes.next) },
+      { spine, hiddenSources: hiddenSourceIds(spine.sources, scopes.stored) },
+      false,
+    );
+    merged.spine = { ...spine, sources, message, hash: computeSpineHash({ ...spine, sources, message }) };
   }
   // Composition and the objective observation are server-owned: drop whatever the caller sent and
   // re-derive them.

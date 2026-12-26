@@ -340,7 +340,7 @@ export function buildComposedWritingBriefSection(input: {
       : "2. No writing scope token was issued for this run, so no launch can be scoped to it and no proposal can be created. Report that and stop.",
     WRITING_PRIVATE_LAUNCH_STEP,
     ...(input.writingScopeToken
-      ? ["   The facts a message needs belong to its launch. Contacts that need the same facts, or none, share this launch. For a contact that needs different facts, create another launch with the same token and name it so that the operator sees which contact it is for; put nothing from a private entry into the name."]
+      ? ["   The facts a message needs belong to its launch. Contacts share a launch only when they need exactly the same facts; contacts that need none share one whose list of needed facts is empty. For every other contact, create another launch with the same token. Name each launch so that the operator sees which contact it is for; put nothing from a private entry into the name."]
       : []),
     ...WRITING_SOURCE_STEPS,
     WRITING_LANE_GATE_STEP,
