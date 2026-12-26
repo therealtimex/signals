@@ -11,7 +11,7 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { mergedIntoContactId, resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { db, type DbRunner } from "@/lib/db/client";
 import { PLATFORM_ENUM, isPlatform, type Platform } from "@/lib/db/platforms";
-import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
+import { findOwnerConnection, isConnectGoalFromPrivateRecord } from "@/lib/db/queries/connect-goal";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { resolveTargetById } from "@/lib/db/queries/platform-targets";
@@ -247,7 +247,8 @@ function readRecord(
     waitDays: readContactNurtureConfig(config).waitDaysAfterTouch,
     touches: listSharedTouches(contact.id, now, runner),
     connected: platform === "linkedin" && (
-      achieved === "connect"
+      // The goal's status can come from a private entry, which nothing here may show (#553).
+      (achieved === "connect" && !isConnectGoalFromPrivateRecord(contact, runner))
       || findOwnerConnection(contact.id, { sharedOnly: true }) !== null
       || hasSharedEntry(contact.id, "connection_accepted", null, runner)
     ),

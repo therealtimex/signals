@@ -3,27 +3,37 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
-import { createContact } from "@/lib/db/queries/contacts";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { createContentItem } from "@/lib/db/queries/content";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { contentItems, contentPosts, interactions, platformAccounts, variants, workflowRuns } from "@/lib/db/schema";
+import { contacts, contentItems, contentPosts, interactions, platformAccounts, variants, workflowRuns } from "@/lib/db/schema";
 import { seedNurtureProposalFixture } from "@/lib/db/seed-fixtures/nurture-proposals";
+import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { setTargetRepresentation } from "@/lib/personality/use-cases";
 import { buildNurtureCompletionCard } from "@/lib/workflows/nurture-completion-card";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { formatNurtureDate } from "@/lib/workflows/nurture-next-step";
+import { buildNurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
 import { resolveProposalDelivery } from "@/lib/writing/proposal-state";
 import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { resetCoreTables } from "@/test/db";
 import { dispatchFixtureCapability } from "@/test/dispatch-goal-fixture";
 import { installPersonalityBinding, personalityWorkspace } from "@/test/personality-writing-fixture";
+
+// No RealTimeX here: the workspace is the one of the fixture.
+const personality = vi.hoisted(() => ({ workspace: undefined as unknown }));
+vi.mock("@/lib/personality/workspace", async (original) => ({
+  ...await original<typeof import("@/lib/personality/workspace")>(),
+  resolvePersonalityWorkspace: async () => personality.workspace,
+}));
 
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -48,6 +58,8 @@ function cardOf(runId: string, status: "completed" | "failed" = "completed", res
   updateWorkflowRun(runId, { status, result: JSON.stringify({ ...stored, ...result }) });
   return buildNurtureCompletionCard(getWorkflowRun(runId)!);
 }
+const reopen = (runId: string) =>
+  db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, runId)).run();
 const lineOf = (card: string, start: string) => card.split("\n").filter((line) => line.startsWith(start));
 
 beforeEach(() => resetCoreTables());
@@ -86,6 +98,102 @@ describe("the report of a nurture run", () => {
     }
     expect(cards[1]).toBe(cards[0]);
     expect(cards[0]).toContain("- Private message. Based on: see the run page.");
+  });
+
+  // Each of these also writes to a second place: the goal, the last contact, the relationship, or a connection.
+  const PRIVATE_RECORDS: Record<string, (contactId: string) => unknown> = {
+    "an accepted connection": (contactId) => email(contactId, 0, { interactionType: "connection_accepted", direction: "inbound", scope: "local_only" }),
+    "a connection seen by a sync": (contactId) => projectOwnerConnectedTo(contactId, "sync:linkedin", "local_only"),
+    "a reply": (contactId) => email(contactId, 0, { interactionType: "reply", direction: "inbound", scope: "local_only", isMeaningful: true }),
+    "a message from the person": (contactId) => email(contactId, 0, { interactionType: "dm", direction: "inbound", scope: "local_only", isMeaningful: true }),
+    "a message to the person": (contactId) => email(contactId, 0, { interactionType: "dm", scope: "local_only", isMeaningful: true }),
+    "a meeting": (contactId) => email(contactId, 0, { interactionType: "meeting", direction: "mutual", scope: "local_only", isMeaningful: true }),
+    "a new follow": (contactId) => email(contactId, 0, { interactionType: "follow", direction: "inbound", scope: "local_only", platform: "linkedin" }),
+    "a connection request": (contactId) => email(contactId, 0, { interactionType: "connection_request", scope: "local_only", platform: "linkedin" }),
+  };
+  it.each(Object.entries(PRIVATE_RECORDS).flatMap(([name, log]) =>
+    (["connect", "follow_back"] as const).map((goal) => [name, goal, log] as const)))(
+    "and what the agent is told are the same with and without %s on record as private, goal %s", async (_name, goal, log) => {
+      const at = now() - DAY;
+      const told: string[] = [];
+      for (const withPrivate of [false, true]) {
+        resetCoreTables();
+        updateContact(createContact({ name: "Olga Owner" }).id, { isSelf: true });
+        const contact = createContact({ name: "Lee Probe", relationshipGoal: goal, relationshipGoalStatus: "in_progress" });
+        const run = nurtureRun("run-pair");
+        logInteraction({
+          contactId: contact.id, interactionType: "connection_request", direction: "outbound", scope: "shared",
+          platform: "linkedin", occurredAt: at,
+        });
+        if (withPrivate) log(contact.id);
+        const { nextStep } = await invokeAgentTool("get_contact", { contactId: contact.id, runId: run.id }) as { nextStep: Record<string, unknown> };
+        await record(run.id, contact.id, { step: "wait", lookAgainWhen: "Lee Probe answers." });
+        if (withPrivate) log(contact.id);
+        told.push(`${JSON.stringify(nextStep).replace(/"interactionId":"[^"]+"/g, "")}\n${cardOf(run.id)}`);
+      }
+      expect(told[1]).toBe(told[0]);
+      expect(told[0]).toContain(`Look again from ${formatNurtureDate(at + 5 * DAY)}, the end of the waiting time`);
+    });
+
+  it("counts a connection that a shared entry or connection shows, or that was marked by hand", async () => {
+    const connectionOf = async (prove: (contactId: string) => unknown) => {
+      resetCoreTables();
+      updateContact(createContact({ name: "Olga Owner" }).id, { isSelf: true });
+      const contact = createContact({ name: "Lee Probe", relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+      const run = nurtureRun("run-proof");
+      await prove(contact.id);
+      const { nextStep } = await invokeAgentTool("get_contact", { contactId: contact.id, runId: run.id }) as { nextStep: { connection: string } };
+      return nextStep.connection;
+    };
+    const mark = (contactId: string) => updateContact(contactId, { relationshipGoalStatus: "achieved" });
+    const accepted = (contactId: string, scope: "shared" | "local_only") =>
+      email(contactId, 0, { interactionType: "connection_accepted", direction: "inbound", scope });
+    const markedAt = (contactId: string, at: number) =>
+      db.update(contacts).set({ relationshipGoalUpdatedAt: at }).where(eq(contacts.id, contactId)).run();
+    expect(await connectionOf(() => undefined)).toBe("unknown");
+    expect(await connectionOf(mark)).toBe("connected");
+    expect(await connectionOf((id) => accepted(id, "shared"))).toBe("connected");
+    expect(await connectionOf((id) => projectOwnerConnectedTo(id, "sync:linkedin"))).toBe("connected");
+    expect(await connectionOf((id) => { accepted(id, "local_only"); accepted(id, "shared"); })).toBe("connected");
+    // Marked by hand before a private record came, or after it.
+    for (const at of [now() - DAY, now() + DAY]) {
+      expect(await connectionOf((id) => { mark(id); accepted(id, "local_only"); markedAt(id, at); })).toBe("connected");
+      expect(await connectionOf((id) => { projectOwnerConnectedTo(id, "sync:linkedin", "local_only"); markedAt(id, at); })).toBe("connected");
+    }
+    const byHand = createContact({ name: "Kim Probe", relationshipGoal: "connect", relationshipGoalStatus: "achieved" });
+    accepted(byHand.id, "local_only");
+    const { nextStep } = await invokeAgentTool("get_contact", { contactId: byHand.id, runId: "run-proof" }) as { nextStep: { connection: string } };
+    expect(nextStep.connection).toBe("connected");
+  });
+
+  it("names no date that was counted from a day only the agent reported", async () => {
+    const contact = contactNamed("Lee Probe");
+    const run = nurtureRun("run-reported");
+    const observed = [{ fact: "last_outbound_touch", date: new Date((now() - DAY) * 1000).toISOString(), basis: "Inbox." }];
+    const hidden = "- Wait and look again. Based on: see the run page. Look again on the date that the run page names.";
+    await record(run.id, contact.id, { step: "wait", observed });
+    expect(cardOf(run.id)).toContain(hidden);
+    reopen(run.id);
+    email(contact.id, 3);
+    await record(run.id, contact.id, { step: "wait", observed });
+    expect(cardOf(run.id)).toContain(hidden);
+    reopen(run.id);
+    await record(run.id, contact.id, { step: "wait", observed, lookAgainAt: "2099-01-08" });
+    expect(cardOf(run.id)).toContain(`Look again from 8 January 2099 (${zone} time).`);
+    const older = JSON.parse(getWorkflowRun(run.id)!.result!) as { nurtureDecisions: Array<{ review?: unknown }> };
+    delete older.nurtureDecisions[0]!.review;
+    db.update(workflowRuns).set({ result: JSON.stringify(older) }).where(eq(workflowRuns.id, run.id)).run();
+    expect(buildNurtureCompletionCard(getWorkflowRun(run.id)!)).toContain(hidden);
+  });
+
+  it("says that a decision is out of date when the entry is on the contact that was kept after a merge", async () => {
+    const [merged, kept] = [contactNamed("Lee Probe"), contactNamed("Kim Probe")];
+    const run = nurtureRun("run-merged");
+    await record(run.id, merged.id, { step: "private_message" });
+    mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [merged.id] });
+    expect(cardOf(run.id)).not.toContain("Out of date");
+    email(kept.id, 0, { direction: "inbound" });
+    expect(cardOf(run.id)).toContain("\nOut of date: 1. ");
   });
 
   it("names no day of an entry that was made private after the decision", async () => {
@@ -142,6 +250,18 @@ describe("the report of a nurture run", () => {
     expect(card).not.toContain("Lee Probe");
   });
 
+  it.each([
+    ["the agent never reported", { errorCode: "dispatch_lost", dispatchLost: true }, true],
+    ["the time ran out", { timedOut: true }, true],
+    ["the agent reported a failure", { errorCode: "browser_blocked" }, false],
+  ])("says why a run failed only when nobody reported back: %s", (_name, result, isSaid) => {
+    const run = nurtureRun("run-lost");
+    expect(cardOf(run.id, "failed", result).split("\n").slice(3, 5)).toEqual([
+      "Run `run-lost`: **failed**. That is the state of the run. It doesn't mean that a message was sent.",
+      isSaid ? "Its agent didn't report back." : "",
+    ]);
+  });
+
   it("says that it corrects an earlier message", () => {
     const run = nurtureRun("run-corrected");
     updateWorkflowRun(run.id, { status: "completed" });
@@ -174,7 +294,9 @@ describe("the proposals in the report", () => {
   afterEach(() => rmSync(storageDir, { recursive: true, force: true }));
 
   async function runWithDrafts() {
-    const authority = await installPersonalityBinding(personalityWorkspace(storageDir));
+    const workspace = personalityWorkspace(storageDir);
+    personality.workspace = workspace;
+    const authority = await installPersonalityBinding(workspace);
     const target = registerPlatformTarget({
       connectionId: ensureBrowserConnection({ sessionName: "nurture-card" }).id, platform: "x", kind: "account",
       name: "Card target", handle: "@card", capabilities: ["publish"], source: "test",
@@ -204,8 +326,11 @@ describe("the proposals in the report", () => {
     const proposals = () => lineOf(cardOf(runId), "Proposals:")[0];
     expect(proposals()).toBe("Proposals: 3 (3 waiting for approval).");
 
-    const item = createContentItem({ title: "Card", body: "Hi", contentType: "reply", status: "approved" });
+    const item = createContentItem({ title: "Card", body: first!.body, contentType: "reply", status: "approved" });
     patchWriting(first!.variantId, { materializedContentItemId: item.id });
+    expect(proposals()).toBe("Proposals: 3 (3 waiting for approval).");
+    const approval = { schemaVersion: 1, riskTier: "low", policy: "explicit" };
+    patchWriting(first!.variantId, { approval: { ...approval, state: "approved" } });
     expect(proposals()).toBe("Proposals: 3 (2 waiting for approval; 1 approved and saved as content, not sent by Signals).");
     const words = {
       scheduled: "scheduled", publishing: "being sent, not confirmed",
@@ -248,9 +373,52 @@ describe("the proposals in the report", () => {
     expect(await noteOf()).toBeUndefined();
     const entry = email(contactIds[0]!, 0, { direction: "inbound", summary: "Not now." });
     const day = formatNurtureDate(entry.occurredAt);
-    expect(await noteOf()).toEqual({
+    const note = {
       entryType: "email", on: day,
       message: `The next step for this contact was decided without a newer shared entry: an email, ${day}. Tell the operator before anything is sent; the draft may no longer fit.`,
+    };
+    expect(await noteOf()).toEqual(note);
+    const materialize = () => invokeAgentTool("materialize_variant", {
+      variantId: proposal.variantId, approval: { by: "user", evidence: { kind: "api", caller: "test" } },
     });
+    expect(await materialize()).toMatchObject({ created: true, outdated: note });
+
+    // The person's entries move to the contact that is kept, and the note with them.
+    const kept = createContact({ name: "Kim Probe" });
+    mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [contactIds[0]!] });
+    expect(await noteOf()).toEqual(note);
+    // So does a decision that was recorded for the kept contact, and its row on the run page has the draft.
+    const result = getWorkflowRun(runId)!.result!.replaceAll(contactIds[0]!, kept.id);
+    db.update(workflowRuns).set({ result }).where(eq(workflowRuns.id, runId)).run();
+    expect(await noteOf()).toEqual(note);
+    const view = buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
+    expect(view.rows.map(({ contactId }) => contactId)).not.toContain(contactIds[0]);
+    expect(view.rows.find(({ contactId }) => contactId === kept.id)).toMatchObject({ name: "Kim Probe", drafts: 1 });
+    expect(view.sharedEntries[contactIds[0]!]).toBe(view.sharedEntries[kept.id]);
+    expect(view.sharedEntries[kept.id]).toContain("The decision was made without it.");
+    db.delete(interactions).where(eq(interactions.id, entry.id)).run();
+    expect(await noteOf()).toBeUndefined();
+    expect(await materialize()).not.toHaveProperty("outdated");
+  });
+
+  it("are not called approved after the approval was withdrawn or the saved text was changed", async () => {
+    const { workflowRunId: runId } = await runWithDrafts();
+    const { variantId } = listWorkflowRunProposals(runId).proposals[0]!;
+    const { contentItemId } = await invokeAgentTool("materialize_variant", {
+      variantId, approval: { by: "user", evidence: { kind: "api", caller: "test" } },
+    }) as { contentItemId: string };
+    const first = () => lineOf(cardOf(runId), "Proposals:")[0];
+    expect(first()).toBe("Proposals: 3 (2 waiting for approval; 1 approved and saved as content, not sent by Signals).");
+    const saved = db.select().from(contentItems).where(eq(contentItems.id, contentItemId)).get()!;
+    const changed = "Proposals: 3 (2 waiting for approval; 1 approved, but the text saved as content is a different one, not sent by Signals).";
+    db.update(contentItems).set({ body: "Another text.", status: "draft" }).where(eq(contentItems.id, contentItemId)).run();
+    expect(first()).toBe(changed);
+    const data = JSON.parse(saved.platformData ?? "{}") as { writing: { units: { texts: string[] } } };
+    data.writing.units.texts[0] = "Another text.";
+    db.update(contentItems).set({ body: saved.body, platformData: JSON.stringify(data) }).where(eq(contentItems.id, contentItemId)).run();
+    expect(first()).toBe(changed);
+    db.update(contentItems).set({ platformData: saved.platformData }).where(eq(contentItems.id, contentItemId)).run();
+    await invokeAgentTool("revoke_variant_approval", { variantId, reason: "user" });
+    expect(first()).toBe("Proposals: 3 (2 waiting for approval; 1 approval withdrawn).");
   });
 });

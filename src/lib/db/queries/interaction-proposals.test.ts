@@ -21,6 +21,7 @@ import { listOrgPeople } from "@/lib/db/queries/org-people";
 import { getContactRelationshipStrength, getOrgRelationshipSummary } from "@/lib/db/queries/org-relationships";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
+import { countProfilePipelineBacklog } from "@/lib/db/queries/profile-pipeline-backlog";
 import { completeRunbookJob, startRunbookJob } from "@/lib/db/queries/runbook-jobs";
 import { assembleAgentGrounding } from "@/lib/db/queries/simulations";
 import { contentItems } from "@/lib/db/schema";
@@ -77,6 +78,19 @@ describe("a logged proposal", () => {
     expect(read(ids)).toEqual(before);
     log(ids, false);
     expect(read(ids)).not.toEqual(before);
+  });
+
+  it("puts nobody on the list of contacts with enough evidence for a persona", () => {
+    resetCoreTables();
+    const contactId = createContact({ name: "Lee Probe" }).id;
+    const logThree = (proposal: boolean) => {
+      for (let count = 0; count < 3; count += 1) {
+        logInteraction({ contactId, interactionType: "dm", direction: "outbound", scope: "shared", proposal });
+      }
+      return countProfilePipelineBacklog({ needsAvatar: false, needsPersona: true, personaStale: false });
+    };
+    expect(logThree(true)).toBe(0);
+    expect(logThree(false)).toBe(1);
   });
 
   it("adds no engagement at startup", async () => {

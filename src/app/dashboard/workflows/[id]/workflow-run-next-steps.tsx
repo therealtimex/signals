@@ -20,7 +20,7 @@ import {
   type NurtureObservedFact,
   type NurtureRuledOutCode,
 } from "@/lib/workflows/nurture-next-step";
-import type { NurtureNextStepRow, NurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
+import type { NurtureNextStepRow, NurtureNextStepsView, NurtureReport } from "@/lib/workflows/nurture-next-steps-view";
 
 export const PRIVATE_ENTRY_FOLLOW_UP = "The agent may not know about it: Signals leaves private entries out of what it tells the agent about the next step.";
 
@@ -224,7 +224,23 @@ function NextStepCard({ row }: { row: NurtureNextStepRow }) {
 }
 
 /** Whether the report of the run reached a thread (#553). */
-function reportText({ kind, thread, state }: CompletionCardStep): string {
+function reportText(report: NurtureReport): string {
+  if (report.sent) {
+    // A report that didn't arrive says nothing that could be out of date.
+    const isOutOfDate = report.isRunChangedSince && report.step.state !== "refused";
+    return `${sentReportText(report.step)}${isOutOfDate ? " The state of the run has changed since then, and no other report follows." : ""}`;
+  }
+  switch (report.why) {
+    case "not_handed_over":
+      return "Signals sent no report: the run failed before it was handed to an agent.";
+    case "no_thread":
+      return "Signals sent no report: no thread is recorded for this run.";
+    case "unknown":
+      return "No report is recorded for this run.";
+  }
+}
+
+function sentReportText({ kind, thread, state }: CompletionCardStep): string {
   const report = kind === "correction" ? "corrected report" : "report";
   const where = thread === "reply_thread" ? "the thread that this run was started from" : "the thread of this run";
   if (state === "posted") return `Signals put a short ${report} into ${where}.`;

@@ -14,6 +14,8 @@ const inputSchema = z.object({
   /** The thread that started the run, or the run's own. */
   thread: z.enum(["reply_thread", "run_thread"]),
   saidWatchdogFailed: z.boolean(),
+  /** The state of the run that the report names. */
+  runStatus: z.string().optional(),
 });
 const outputSchema = z.object({
   /** `refused`: certainly not delivered. `unknown`, and `sending` that stays: it may have arrived. */

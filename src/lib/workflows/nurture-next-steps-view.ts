@@ -9,16 +9,21 @@
  * A shared entry that the decision doesn't know is told, too: the proposal may be approved days later.
  * What was sent for the run itself isn't: that is the decision carried out.
  */
+import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
 import { listWorkflowSteps } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
 import { readCompletionCardStep, type CompletionCardStep } from "@/lib/workflows/completion-card-step";
+import { readReplyThread } from "@/lib/rtx/reply-thread";
+import { getRtxRefsFromRunConfig, getRtxRuntimeSessionIdFromRunConfig } from "@/lib/rtx/workflow-run-refs";
+import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   isContactNurtureTemplateConfig,
   readContactNurtureConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
 import { readNurtureDecisions, readWaitingTouch, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
 import {
+  findDecision,
   listNurtureEntries,
   listNewerSharedEntries,
   listOwnEntries,
@@ -54,10 +59,28 @@ export type NurtureNextStepsView = {
   privateEntries: Record<string, string>;
   /** The same for a shared entry that the decision doesn't know, or a waiting time without a decision. */
   sharedEntries: Record<string, string>;
-  /** What became of the last report to a thread (#553); null when the run sent none. */
-  report: CompletionCardStep | null;
+  /** What became of the last report to a thread (#553); null while the run goes on. */
+  report: NurtureReport | null;
   stamp: string;
 };
+
+/** The last report, or why there is none, as far as Signals knows. */
+export type NurtureReport =
+  | { sent: true; step: CompletionCardStep; isRunChangedSince: boolean }
+  | { sent: false; why: "not_handed_over" | "no_thread" | "unknown" };
+
+function readReport(run: WorkflowRun, finished: boolean): NurtureReport | null {
+  const step = listWorkflowSteps(run.id).flatMap((entry) => readCompletionCardStep(entry) ?? []).at(-1);
+  if (step) return { sent: true, step, isRunChangedSince: step.runStatus !== undefined && step.runStatus !== run.status };
+  if (!finished) return null;
+  const lifecycle = readWorkflowTerminalLifecycle(run.config);
+  const isHandedOver = lifecycle
+    ? lifecycle.dispatch.state !== "failed"
+    : getRtxRuntimeSessionIdFromRunConfig(run.config) !== null;
+  if (run.status === "failed" && !isHandedOver) return { sent: false, why: "not_handed_over" };
+  const { workspaceSlug, threadSlug } = readReplyThread(run.config) ?? getRtxRefsFromRunConfig(run.config);
+  return { sent: false, why: workspaceSlug && threadSlug ? "unknown" : "no_thread" };
+}
 
 function privateEntryText(entry: NurtureEntry): string {
   // A synced entry doesn't say who wrote, so it is "with", not "to" or "from".
@@ -77,50 +100,68 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
   const config = parseTemplateConfig(run.config);
   if (!isContactNurtureTemplateConfig(config)) return null;
   const proposals = listWorkflowRunProposals(run.id).proposals;
-  const drafts = new Map<string, number>();
-  for (const proposal of proposals) {
-    const contactId = proposal.valid ? proposal.recipient?.contactId : undefined;
-    if (contactId) drafts.set(contactId, (drafts.get(contactId) ?? 0) + 1);
-  }
+  const recipients = proposals.flatMap((proposal) => (proposal.valid && proposal.recipient?.contactId) || []);
   const decisions = new Map(readNurtureDecisions(run.result).map((decision) => [decision.contactId, decision]));
-  const contactIds = [...new Set([...decisions.keys(), ...drafts.keys()])];
-  const contacts = getContactsByIds(contactIds);
-  const names = new Map(contacts.map((contact) => [contact.id, contact.name]));
+  // A draft for a contact that was merged since belongs to the decision for the same person.
+  const rowOf = new Map([...decisions.keys(), ...recipients].map((id) => [
+    id, findDecision([...decisions.values()], id)?.contactId ?? id,
+  ]));
+  const drafts = new Map<string, number>();
+  for (const recipient of recipients) {
+    const row = rowOf.get(recipient)!;
+    drafts.set(row, (drafts.get(row) ?? 0) + 1);
+  }
+  const contactIds = [...new Set(rowOf.values())];
+  // After a merge, the person and the entries are those of the contact that was kept.
+  const keptIds = new Map(contactIds.map((id) => [id, resolveSurvivingContactId(id)]));
+  const contacts = new Map(getContactsByIds([...new Set(keptIds.values())]).map((contact) => [contact.id, contact]));
   const now = Math.floor(Date.now() / 1000);
   const waitDays = readContactNurtureConfig(config).waitDaysAfterTouch;
   const waitStart = now - waitDays * DAY_SECONDS;
   const privateEntries: Record<string, string> = {};
-  for (const entry of listNurtureEntries(contactIds, "local_only", waitStart, now)) {
-    if (entry.occurredAt > waitStart) privateEntries[entry.contactId] ??= privateEntryText(entry);
+  for (const entry of listNurtureEntries([...contacts.keys()], "local_only", waitStart, now)) {
+    if (entry.occurredAt <= waitStart) continue;
+    for (const id of contactIds) {
+      if (keptIds.get(id) === entry.contactId) privateEntries[id] ??= privateEntryText(entry);
+    }
   }
   const sharedEntries: Record<string, string> = {};
   for (const [contactId, entry] of listNewerSharedEntries(run.id, [...decisions.values()], now)) {
     sharedEntries[contactId] = `${sharedEntryText(entry)} The decision was made without it.`;
   }
   // A run from before this setting had no waiting time, so nothing is said about one.
-  const own = listOwnEntries(run.id, contactIds);
-  const undecided = typeof config.waitDaysAfterTouch === "number" ? contacts.filter(({ id }) => !decisions.has(id)) : [];
-  for (const contact of undecided) {
-    const touch = readWaitingTouch(config, contact, now, own);
+  const own = listOwnEntries(run.id, [...contacts.keys()]);
+  const undecided = typeof config.waitDaysAfterTouch === "number" ? contactIds.filter((id) => !decisions.has(id)) : [];
+  for (const id of undecided) {
+    const contact = contacts.get(keptIds.get(id)!);
+    const touch = contact && readWaitingTouch(config, contact, now, own);
     if (touch) {
-      sharedEntries[contact.id] = `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
+      sharedEntries[id] = `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
     }
+  }
+  // The proposal cards look their notes up by the recipient.
+  for (const [id, row] of rowOf) {
+    if (privateEntries[row]) privateEntries[id] = privateEntries[row];
+    if (sharedEntries[row]) sharedEntries[id] = sharedEntries[row];
   }
   const finished = ["completed", "failed", "cancelled"].includes(run.status);
   return {
     finished,
-    rows: decisions.size === 0 ? [] : contactIds.map((contactId) => ({
-      contactId,
-      name: names.has(contactId) ? names.get(contactId) || "Contact" : "A contact that is no longer in Signals",
-      href: names.has(contactId) ? `/dashboard/contacts/${contactId}` : null,
-      decision: decisions.get(contactId) ?? null,
-      drafts: drafts.get(contactId) ?? 0,
-      privateEntry: privateEntries[contactId] ?? null,
-      sharedEntry: sharedEntries[contactId] ?? null,
-    })),
+    rows: decisions.size === 0 ? [] : contactIds.map((contactId) => {
+      const contact = contacts.get(keptIds.get(contactId)!);
+      return {
+        contactId,
+        name: contact ? contact.name || "Contact" : "A contact that is no longer in Signals",
+        href: contact ? `/dashboard/contacts/${contact.id}` : null,
+        decision: decisions.get(contactId) ?? null,
+        drafts: drafts.get(contactId) ?? 0,
+        privateEntry: privateEntries[contactId] ?? null,
+        sharedEntry: sharedEntries[contactId] ?? null,
+      };
+    }),
     privateEntries,
     sharedEntries,
-    report: listWorkflowSteps(run.id).flatMap((step) => readCompletionCardStep(step) ?? []).at(-1) ?? null,
+    report: readReport(run, finished),
     stamp: nurtureNextStepsStamp({ result: run.result, drafts: proposals.length, finished }),
   };
 }

@@ -28,6 +28,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     mandate: "assist_only",
     materializedContentItemId: null,
     delivery: "none",
+    isSavedTextChanged: false,
     revisionRequest: null,
     variantStatus: "draft",
     href: "/dashboard/launches/launch_1/variants/var_connect",
@@ -108,5 +109,16 @@ describe("workflow run proposal card: LinkedIn connection request (#644)", () =>
     const cards = await render(deliveries.map((delivery) => proposal({ ...saved, delivery, variantId: `var_${delivery}` })));
     deliveries.forEach((delivery, index) => expect(cards[index]!.textContent).toContain(words[delivery]));
     expect(cards[0]!.textContent).not.toMatch(/sent/i);
+  });
+
+  it("doesn't call saved content approved after its text changed or the approval was withdrawn (#553)", async () => {
+    const approval = { schemaVersion: 1 as const, riskTier: "low" as const, policy: "explicit" as const };
+    const cards = await render([
+      proposal({ materializedContentItemId: "content_1", isSavedTextChanged: true, approval: { ...approval, state: "approved" }, variantId: "var_changed" }),
+      proposal({ materializedContentItemId: "content_2", approval: { ...approval, state: "revoked", revokedReason: "user" }, variantId: "var_revoked" }),
+    ]);
+    expect(cards[0]!.textContent).toContain("Approved · saved text is different");
+    expect(cards[1]!.textContent).toContain("Revoked · user");
+    for (const card of cards) expect(card.textContent).not.toContain("Materialized");
   });
 });

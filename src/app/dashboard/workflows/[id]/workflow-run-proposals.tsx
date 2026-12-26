@@ -59,6 +59,8 @@ function proposalStatus(proposal: ValidWorkflowRunProposal): string {
       return proposal.capability.publish === "draft_only" || proposal.capability.publish === "export_only"
         ? "Materialized · export only"
         : "Materialized";
+    case "changed":
+      return "Approved · saved text is different";
     case "rejected":
       return "Rejected";
     case "invalid":

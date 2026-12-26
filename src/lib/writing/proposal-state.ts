@@ -21,6 +21,8 @@ export type ProposalState =
   | "rejected"
   | "approved"
   | "materialized"
+  /** Approved, but the text in the saved content isn't the approved one. */
+  | "changed"
   | Exclude<ProposalDelivery, "none">;
 
 export function resolveProposalDelivery(
@@ -46,7 +48,9 @@ export function resolveProposalState(proposal: WorkflowRunProposal): ProposalSta
   if (!proposal.valid) return "invalid";
   if (proposal.materializedContentItemId) {
     // A page that was loaded before this field existed may still hold an answer without it.
-    return !proposal.delivery || proposal.delivery === "none" ? "materialized" : proposal.delivery;
+    if (proposal.delivery && proposal.delivery !== "none") return proposal.delivery;
+    // Saved content outlives a withdrawn approval, so it says nothing by itself.
+    if (proposal.approval.state === "approved") return proposal.isSavedTextChanged ? "changed" : "materialized";
   }
   if (proposal.variantStatus === "rejected" || proposal.approval.state === "rejected") return "rejected";
   if (proposal.audit?.verdict === "block") return "blocked";

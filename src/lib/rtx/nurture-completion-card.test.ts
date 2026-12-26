@@ -63,7 +63,7 @@ describe("the report to a thread", () => {
       thread: "signals/own-thread", body: { skipTerminalDispatch: true, requireTerminalDispatch: false },
     });
     expect(messages[0]!.text).not.toContain("Lee Probe");
-    expect(cards(run.id)).toEqual([{ kind: "report", thread: "run_thread", saidWatchdogFailed: false, state: "posted" }]);
+    expect(cards(run.id)).toEqual([{ kind: "report", thread: "run_thread", saidWatchdogFailed: false, runStatus: "completed", state: "posted" }]);
   });
 
   it("goes to the thread the run was started from, and to no other when that fails", async () => {
@@ -71,7 +71,8 @@ describe("the report to a thread", () => {
     const { messages, impl } = rtx(json({ success: false, error: "Thread not found" }, 404));
     expect(await post(run.id, impl)).toMatchObject({ posted: false, state: "refused" });
     expect(messages.map(({ thread }) => thread)).toEqual(["signals/starting-thread"]);
-    expect(buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.report).toMatchObject({ thread: "reply_thread", state: "refused" });
+    expect(buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.report)
+      .toMatchObject({ sent: true, step: { thread: "reply_thread", state: "refused" }, isRunChangedSince: false });
   });
 
   it("is sent once when two ends of the run are reported together", async () => {
@@ -136,16 +137,35 @@ describe("the correction", () => {
       const { first, later } = await failThenReport(answer);
       expect(first).toHaveLength(1);
       expect(first[0]!.text).toContain("**failed**");
+      expect(first[0]!.text).toContain("\nIts agent didn't report back.\n");
       expect(later).toHaveLength(1);
       expect(later[0]!.text).toContain("**Contact Relationship Nurture: corrected report**");
       expect(later[0]!.text).toContain("**completed**");
+      expect(later[0]!.text).not.toContain("Its agent didn't report back.");
     });
+
+  it("doesn't follow a failure that the agent itself reported, and the run page tells of the change", async () => {
+    const run = nurtureRun({}, "running");
+    const { messages, impl } = rtx(json({ success: true }));
+    vi.stubEnv("RTX_APP_ID", env.RTX_APP_ID);
+    vi.stubEnv("RTX_API_BASE_URL", env.RTX_API_BASE_URL);
+    vi.stubGlobal("fetch", impl);
+    const isChanged = () => (buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.report as { isRunChangedSince: boolean }).isRunChangedSince;
+    await invokeAgentTool("complete_workflow_run", { runId: run.id, status: "failed" });
+    expect(isChanged()).toBe(false);
+    await invokeAgentTool("complete_workflow_run", { runId: run.id, status: "completed" });
+    const sent = messages.filter(({ thread }) => thread);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain("**failed**. That is the state of the run. It doesn't mean that a message was sent.\n\n");
+    expect(getWorkflowRun(run.id)!.status).toBe("completed");
+    expect(isChanged()).toBe(true);
+  });
 
   it("corrects nothing when that message never arrived", async () => {
     const { later, run } = await failThenReport(json({ success: false }, 404));
     expect(later).toHaveLength(1);
     expect(later[0]!.text).toContain("**Contact Relationship Nurture: report**");
-    expect(cards(run.id)).toEqual([{ kind: "report", thread: "run_thread", saidWatchdogFailed: false, state: "posted" }]);
+    expect(cards(run.id)).toEqual([{ kind: "report", thread: "run_thread", saidWatchdogFailed: false, runStatus: "completed", state: "posted" }]);
   });
 });
 

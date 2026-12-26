@@ -5,6 +5,7 @@
  * thread. What was sent for the run itself isn't news: that is the decision carried out.
  */
 import { and, desc, eq, gte, inArray, isNull, lte, not, or } from "drizzle-orm";
+import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
@@ -82,7 +83,21 @@ function isNewToDecision(entry: NurtureEntry, { facts, recordedAt }: NurtureDeci
     || (entry.createdAt >= recordedAt && entry.occurredAt > recordedAt - facts.waitDays * DAY_SECONDS);
 }
 
-/** By contact id: the newest shared entry that the contact's decision doesn't know. */
+/**
+ * The decision that holds for a contact. After a merge the entries are on the contact that was kept,
+ * so another contact's decision counts, too, when both are the same person now.
+ */
+export function findDecision(decisions: readonly NurtureDecision[], contactId: string): NurtureDecision | undefined {
+  const own = decisions.find((decision) => decision.contactId === contactId);
+  if (own) return own;
+  const kept = resolveSurvivingContactId(contactId);
+  return decisions.findLast((decision) => resolveSurvivingContactId(decision.contactId) === kept);
+}
+
+/**
+ * By the decision's contact id: the newest shared entry that the decision doesn't know. A contact that
+ * was merged since is looked up as the one that was kept.
+ */
 export function listNewerSharedEntries(
   runId: string,
   decisions: readonly NurtureDecision[],
@@ -90,13 +105,16 @@ export function listNewerSharedEntries(
 ): Map<string, NurtureEntry> {
   const newer = new Map<string, NurtureEntry>();
   if (decisions.length === 0) return newer;
-  const byContact = new Map(decisions.map((decision) => [decision.contactId, decision]));
-  const contactIds = [...byContact.keys()];
+  const kept = decisions.map((decision) => ({ decision, contactId: resolveSurvivingContactId(decision.contactId) }));
+  const contactIds = [...new Set(kept.map(({ contactId }) => contactId))];
   const own = listOwnEntries(runId, contactIds);
   const since = Math.min(...decisions.map((decision) => decision.recordedAt));
   for (const entry of listNurtureEntries(contactIds, "shared", since, now)) {
-    if (newer.has(entry.contactId) || own.has(entry.id)) continue;
-    if (isNewToDecision(entry, byContact.get(entry.contactId)!)) newer.set(entry.contactId, entry);
+    if (own.has(entry.id)) continue;
+    for (const { decision, contactId } of kept) {
+      if (contactId !== entry.contactId || newer.has(decision.contactId)) continue;
+      if (isNewToDecision(entry, decision)) newer.set(decision.contactId, entry);
+    }
   }
   return newer;
 }
@@ -108,8 +126,8 @@ export type OutdatedDecision = { entryType: string; on: string; message: string 
  * and the day of the entry, never its text. Null when nothing is newer, or no decision is recorded.
  */
 export function readOutdatedDecision(runId: string, contactId: string): OutdatedDecision | null {
-  const decision = readNurtureDecisions(getWorkflowRun(runId)?.result).find((entry) => entry.contactId === contactId);
-  const entry = decision && listNewerSharedEntries(runId, [decision]).get(contactId);
+  const decision = findDecision(readNurtureDecisions(getWorkflowRun(runId)?.result), contactId);
+  const entry = decision && listNewerSharedEntries(runId, [decision]).get(decision.contactId);
   if (!entry) return null;
   const what = entry.type === "connection_accepted"
     ? "an accepted connection"

@@ -249,6 +249,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     mandate: "assist_only",
     materializedContentItemId: null,
     delivery: "none",
+    isSavedTextChanged: false,
     revisionRequest: null,
     variantStatus: "draft",
     href: "/dashboard/launches/launch_1/variants/var_1",

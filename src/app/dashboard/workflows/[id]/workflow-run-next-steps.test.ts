@@ -13,6 +13,7 @@ import { GET as getProgress } from "@/app/api/workflows/[id]/progress/route";
 import { GET as getProposals } from "@/app/api/workflows/[id]/proposals/route";
 import { GET as getRun } from "@/app/api/workflows/[id]/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { createContact, deleteContact } from "@/lib/db/queries/contacts";
 import { createEngagement } from "@/lib/db/queries/engagements";
@@ -41,7 +42,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 
-function nurtureRun(status: "running" | "completed" = "running", extra: Record<string, unknown> = {}) {
+function nurtureRun(status: "running" | "completed" | "failed" = "running", extra: Record<string, unknown> = {}) {
   return createWorkflowRun({
     workflowType: "agent", status,
     config: JSON.stringify({ ...buildContactNurtureTemplateConfig(), targetPlatform: "linkedin", ...extra }),
@@ -119,12 +120,59 @@ describe("the next steps on the run page", () => {
     ["run_thread", "unknown", "report", "It isn't known whether the report from Signals reached the thread of this run. Signals doesn't send it again."],
   ])("say what became of the report: %s, %s", (thread, state, kind, sentence) => {
     const run = nurtureRun("completed");
-    expect(markup(run.id)).not.toContain("run-report-state");
-    createWorkflowStep({
+    const report = (runStatus: string) => createWorkflowStep({
       workflowRunId: run.id, stepIndex: 1, stepType: "tool_call", status: "completed", tool: "completion_card",
-      input: JSON.stringify({ kind, thread, saidWatchdogFailed: false }), output: JSON.stringify({ state }), durationMs: 0,
+      input: JSON.stringify({ kind, thread, saidWatchdogFailed: false, runStatus }), output: JSON.stringify({ state }), durationMs: 0,
     });
-    expect(text(run.id)).toContain(sentence);
+    report("completed");
+    expect(text(run.id).endsWith(sentence)).toBe(true);
+    report("failed");
+    expect(text(run.id).endsWith(state === "refused"
+      ? sentence
+      : `${sentence} The state of the run has changed since then, and no other report follows.`)).toBe(true);
+  });
+
+  it("say that there was no report, and why when Signals knows it", () => {
+    const thread = { rtxWorkspaceSlug: "signals", rtxThreadSlug: "own-thread" };
+    const dispatch = (state: string) => ({ ...thread, rtxTerminalLifecycle: {
+      version: 1,
+      dispatch: {
+        generation: 1, attempt: 1, state, startedAt: 1,
+        routing: { runId: "r", workspaceSlug: "signals", threadSlug: "own-thread", briefPath: "b", message: "m" },
+      },
+      cleanup: { requested: false, state: "not_requested", reason: "", attempt: 0 },
+    } });
+    const failedEarly = "Signals sent no report: the run failed before it was handed to an agent.";
+    const noThread = "Signals sent no report: no thread is recorded for this run.";
+    const unknown = "No report is recorded for this run.";
+    const cases: Array<["running" | "completed" | "failed", Record<string, unknown>, string | null]> = [
+      ["running", {}, null],
+      ["completed", {}, noThread],
+      ["completed", { _replyThread: { workspaceSlug: "signals", threadSlug: "t" } }, unknown],
+      ["completed", thread, unknown],
+      ["failed", thread, failedEarly],
+      ["failed", dispatch("failed"), failedEarly],
+      ["failed", dispatch("accepted"), unknown],
+      ["failed", { ...thread, rtxRuntimeSessionId: "session" }, unknown],
+      ["completed", dispatch("failed"), unknown],
+    ];
+    for (const [status, config, sentence] of cases) {
+      const html = markup(nurtureRun(status, config).id);
+      expect(/data-testid="run-report-state">([^<]*)</.exec(html)?.[1] ?? null, JSON.stringify([status, config])).toBe(sentence);
+    }
+  });
+
+  it("show a contact that was merged since as the one that was kept, with what is on record there", async () => {
+    const [merged, kept] = [createContact({ name: "Lee Probe" }), createContact({ name: "Kim Probe" })];
+    const run = nurtureRun();
+    await record(run.id, merged.id, { step: "public_comment" });
+    mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [merged.id] });
+    logInteraction({ contactId: kept.id, interactionType: "email", direction: "inbound", scope: "shared", occurredAt: now() });
+    logInteraction({ contactId: kept.id, interactionType: "email", direction: "inbound", scope: "local_only", occurredAt: now() });
+    const view = buildNurtureNextStepsView(getWorkflowRun(run.id)!)!;
+    expect(view.rows).toMatchObject([{ contactId: merged.id, name: "Kim Probe", href: `/dashboard/contacts/${kept.id}` }]);
+    expect(view.rows[0]!.sharedEntry).toMatch(/^Shared entries now show an email from this person on .* The decision was made without it\.$/);
+    expect(view.rows[0]!.privateEntry).toMatch(/^Your private entries show an email with this person on /);
   });
 
   it("mark what the agent reported, and show what it wrote as plain text", async () => {
@@ -160,7 +208,9 @@ describe("the next steps on the run page", () => {
 
   it("say when no decision was recorded: none yet, none at the end, none on another kind of run", () => {
     expect(text(nurtureRun("running").id)).toBe("Next stepNo decision recorded yet.");
-    expect(text(nurtureRun("completed").id)).toBe("Next stepNo decision about the next step was recorded for this run.");
+    expect(text(nurtureRun("completed").id)).toBe(
+      "Next stepNo decision about the next step was recorded for this run.Signals sent no report: no thread is recorded for this run.",
+    );
     const other = createWorkflowRun({ workflowType: "agent", status: "completed", config: "{}" });
     expect(buildNurtureNextStepsView(getWorkflowRun(other.id)!)).toBeNull();
   });

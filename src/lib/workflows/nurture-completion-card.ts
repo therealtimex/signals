@@ -10,6 +10,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { interactions } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
+import { isWatchdogReleased } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { listNewerSharedEntries } from "@/lib/workflows/nurture-decision-news";
 import { readNurtureDecisions, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
@@ -36,6 +37,7 @@ const STATE_WORDS: Record<ProposalState, string> = {
   rejected: "rejected",
   approved: "approved, not saved as content yet",
   materialized: "approved and saved as content, not sent by Signals",
+  changed: "approved, but the text saved as content is a different one, not sent by Signals",
   scheduled: "scheduled",
   sending: "being sent, not confirmed",
   unconfirmed: "marked as sent, not confirmed",
@@ -77,11 +79,12 @@ function basisText({ facts, review }: NurtureDecision, sharedIds: ReadonlySet<st
 }
 
 function lookAgainText({ lookAgainAt, lookAgainWhen, review }: NurtureDecision, sharedIds: ReadonlySet<string>): string {
-  // The end of the waiting time gives away the day of the contact that it was counted from.
-  const touchId = review?.rule === "waiting_time" ? review.lastTouchInteractionId : null;
+  // The end of the waiting time gives away the day of the contact that it was counted from, so that
+  // day must be the one of a shared entry. A decision without `review` may have been counted, too.
+  const isCounted = review?.rule !== "agent_date";
   const from = lookAgainAt === null
     ? null
-    : touchId !== null && !sharedIds.has(touchId)
+    : isCounted && !sharedIds.has(review?.lastTouchInteractionId ?? "")
       ? "on the date that the run page names"
       : `from ${describeLookAgainDate(lookAgainAt, review)}`;
   const event = lookAgainWhen === null ? null : "after an event that the run page names";
@@ -131,6 +134,7 @@ export function buildNurtureCompletionCard(run: WorkflowRun, kind: "report" | "c
       : []),
     "",
     `Run \`${run.id}\`: **${RUN_STATUS_WORDS[run.status] ?? "unknown"}**. That is the state of the run. It doesn't mean that a message was sent.`,
+    ...(isWatchdogReleased(result) ? ["Its agent didn't report back."] : []),
     ...(result.partial === true ? ["The run reports that its result is incomplete."] : []),
     ...(result.writingOutcome === "refused_no_draft" ? ["No draft was written: every one was refused."] : []),
     "",

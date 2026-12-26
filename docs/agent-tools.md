@@ -497,7 +497,9 @@ it writes.
   synced from LinkedIn, and any other `intro` is a message like the rest. The days come from the run dialog or the Target
   Playbook (`waitDaysAfterTouch` of the dispatch route; the tool `dispatch_goal_tactic` has no such field
   and uses the template's). An existing connection rules out the goals `connect` and
-  `follow_back` on LinkedIn, and a contact who already follows rules out `follow_back`.
+  `follow_back` on LinkedIn, and a contact who already follows rules out `follow_back`. A connection is
+  known here from a shared entry, a shared `connected_to` edge, the agent's report, or a `connect` goal
+  that somebody marked as achieved. A goal that a private entry achieved doesn't count.
 - **Record.** `record_next_step` checks the steps again with what the agent reports in `observed`. A
   reported touch can start the waiting time or make it longer, never shorter. `reply_yes` counts as an
   answer only with its date and only if it isn't older than the last touch; otherwise it shows that a
@@ -527,10 +529,12 @@ it writes.
 
 ### Report of a nurture run
 
-When a Contact Relationship Nurture run ends, one report goes to one thread. It has fixed wording: the
-state of the run, the step for each contact (at most ten), the shared entry it is based on, the date
-of the next look with its time zone, and how many proposals wait, are blocked, approved, saved as
-content, scheduled or sent. Names, reasons, drafts and the agent's `summary` are never in it; they are
+When an agent has worked on a Contact Relationship Nurture run and the run ends, one report goes to
+one thread. A run that fails before it is handed to an agent, or that has no thread, gets none; the
+run page then says so. The report has fixed wording: the state of the run, the step for each contact
+(at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
+many proposals wait, are blocked, approved, saved as content, scheduled or sent. A date that was
+counted from something other than a shared entry isn't in it. Names, reasons, drafts and the agent's `summary` are never in it; they are
 on the run page. The orchestrator brief and `workflow.completed` webhooks carry the same text in
 `summary` for these runs, so receivers get less than before. Other workflows are unchanged.
 
@@ -545,7 +549,11 @@ on the run page. The orchestrator brief and `workflow.completed` webhooks carry 
 - **Once.** Calling `complete_workflow_run` again sends no second report. If RealTimeX certainly
   refused it, a later call tries again; if the outcome isn't known, it doesn't. The run page shows
   whether it arrived. When the report said that the run had failed because its agent didn't report
-  back, and the agent does so later, one corrected report follows.
+  back, and the agent does so later, one corrected report follows. Nothing follows when the agent
+  itself reported a failure and then reports the run as completed: the run page says that the state
+  has changed since the report.
+- **"Approved"** counts only while the approval stands and the saved content still has the approved
+  text. An approval that was withdrawn counts as withdrawn, also when the content is still there.
 - **"Sent"** counts only content that Signals published and that the platform gave an id. "Saved as
   content, not sent by Signals" doesn't rule out that a person sent the text by hand.
 - **Optional.** A run without a record completes as before, and the run page says that no decision was

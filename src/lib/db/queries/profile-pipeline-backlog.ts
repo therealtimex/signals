@@ -9,6 +9,7 @@ import {
   interactions,
   mediaAttachments,
 } from "@/lib/db/schema";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import type { ContactIdentity } from "@/lib/db/types";
 import { PERSONA_STALE_AFTER_SECONDS } from "@/lib/persona/staleness";
 import { sampleIdList } from "@/lib/id-list-sample";
@@ -202,6 +203,7 @@ function hasEvidenceSufficiency(): SQL {
       SELECT COUNT(*) FROM ${interactions}
       WHERE ${interactions.contactId} = ${contacts.id}
       AND ${interactions.scope} = 'shared'
+      AND ${isNotProposed()}
     ) >= 3`,
   )!;
 }

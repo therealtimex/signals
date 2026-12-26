@@ -124,6 +124,8 @@ export function logInteraction(input: LogInteractionInput): Interaction {
       ...(url === undefined ? {} : { url }),
       ...(input.proposal ? { [PROPOSAL_METADATA_KEY]: true } : {}),
     }),
+    // The clock of the goal that this entry may achieve (`isConnectGoalFromPrivateRecord`).
+    createdAt: now,
   };
 
   return db.transaction((tx) => {

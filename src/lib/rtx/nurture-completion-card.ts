@@ -53,7 +53,7 @@ function claimCard(run: WorkflowRun, thread: "reply_thread" | "run_thread"): Cla
     const kind: CompletionCardKind = corrects ? "correction" : "report";
     const earlier = corrects ? steps.find((step) => step.kind === "correction") : report;
     if (earlier && earlier.state !== "refused") return earlier.state;
-    const input = JSON.stringify({ kind, thread, saidWatchdogFailed: isWatchdogReleased(result) });
+    const input = JSON.stringify({ kind, thread, saidWatchdogFailed: isWatchdogReleased(result), runStatus: run.status });
     const output = JSON.stringify({ state: "sending" });
     if (earlier) {
       tx.update(workflowSteps).set({ status: STEP_STATUS.sending, input, output, error: null })
