@@ -540,7 +540,9 @@ run, for example when an answer got lost or when a run that failed is completed 
   (`cascadePolicy: "immediate"`, without `agentic_router`) starts at most once, however often the end is reported, also when two calls
   arrive together. `cascadeResult.childRunIds` names those of these runs that are there after the call;
   `cascadeResult.existingChildRunIds` names those that were there already. `cascadeResult.childRuns`
-  has the state of each: `runId`, `status`, and `startedNow` if this call started it or tried to.
+  has the state of each: `runId`, `status`, `startedNow` if this call started it or tried to, and
+  `waiting: { behindRunId }` while the run is `pending` and waits for its turn. Signals normally
+  starts such a run by itself.
 - **After a failure.** A run reported as `failed` starts them only if it has contacts to pass on.
   Without contacts it starts none. They start once the run is reported as `completed`, or as `failed`
   with contacts.
@@ -552,13 +554,15 @@ run, for example when an answer got lost or when a run that failed is completed 
   (`followOnAction`, `childRunId`, `contactIds`). Start a run for them with
   `dispatch_follow_on_workflow` if they need one; a repeated call of that tool starts another run. Contacts
   that such a run has got are not listed again. A run that failed at its start hasn't got its contacts,
-  so the next report lists them; one that failed later has. When nobody knows whether RealTimeX started
-  its agent, they aren't listed.
+  so they are listed; one that failed later has. When nobody knows whether RealTimeX started its
+  agent, they aren't listed, and neither are those of a run that was cancelled while it waited.
 - **After a stop of Signals.** The follow-on runs are normally stored together with the end of the run.
   If they can't be created there, Signals saves the end and tries again right after it; the next report of
   the end creates what is still missing. If Signals stops before it begins to start one, the run stays
-  `pending`, and the next report of the end
-  starts it; Signals doesn't do so by itself. A follow-on run that failed, or whose start was cut off, isn't started again.
+  `pending`. Signals starts it within a few
+  minutes after it runs again, for up to 24 hours after it was stored, and so does the next report of
+  the end. Don't start another one for the same contacts. A follow-on run that failed isn't started
+  again.
 - **Webhook and orchestrator.** Each normally gets one message for each end: one for `failed`, and one
   more if the run is completed after that. If `completed` is stored before Signals has recorded that it
   sends the message for `failed` to one of the two, that one gets only the message for `completed`. A
