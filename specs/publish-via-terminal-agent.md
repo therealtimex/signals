@@ -190,7 +190,7 @@ The SDK launch route **targets** a workspace/thread but creates neither. Provisi
 1. **Workspace** (once, get-or-create): slug from `SIGNALS_RTX_WORKSPACE_SLUG`, default `"signals"`. `POST /cli/create-workspace`; treat "already exists" as success.
 2. **Thread** (one per job, never reused — mirrors the Personal Notes pattern of a fresh thread per editor session): `POST /cli/create-thread/:workspaceSlug` with name `Publish: <item title or first 40 chars> — <YYYY-MM-DD HH:mm>`. Store the returned slug on the job.
 
-ADR-118-1 (§11) records the dispatch split: provisioning stays on `/cli`; **new** workflow/publish launches use `/cli/send-message` with `requireTerminalDispatch: true` so RTX resolves the workspace or per-thread default terminal agent server-side (#159). `launchTerminalCliAgent` remains for resume/write paths that still need the SDK launch contract.
+ADR-118-1 (§11) records the dispatch split: provisioning stays on `/cli`; **new** workflow/publish launches use `/cli/send-message` with `requireTerminalDispatch: true` so RTX resolves the workspace or per-thread default terminal agent server-side (#159). `launchTerminalCliAgent` is still in the code, but nothing calls it (#127).
 
 ### 4.3 Dispatch contract (workflow runs + publish jobs)
 
@@ -216,7 +216,9 @@ Success → `{ success: true, terminalDispatchAccepted: true, descriptor, worksp
 
 When no terminal agent can handle the turn, RTX returns `409` with `code: "TERMINAL_DISPATCH_REQUIRED"` → Signals maps to `errorCode: "terminal_dispatch_required"` (clear user-facing error; no LLM chat fallback).
 
-### 4.3.1 Legacy SDK launch contract (resume paths only)
+### 4.3.1 Legacy SDK launch contract (not used)
+
+Nothing in Signals starts an agent this way today (#127), so `SIGNALS_RTX_AGENT_NAME` and the `"claude"` default below have no effect on a real start.
 
 ```
 POST {rtxApiBase}/sdk/desktop/runtime-sessions/launch-terminal-cli-agent
@@ -258,7 +260,7 @@ Known SDK-boundary limitations (verified against `desktopRuntimeSessions.js`) an
 | 403 permission | `permission_required` | Toast: "Grant 'Desktop Runtime Sessions' to Signals in RealTimeX → Local Apps" |
 | 404 APP_NOT_FOUND | `rtx_unavailable` | Toast: re-register hint |
 | 503 relay | `rtx_unavailable` | Toast: "RealTimeX desktop isn't running" |
-| 409 `TERMINAL_DISPATCH_REQUIRED` | `terminal_dispatch_required` | Toast: configure a workspace default terminal agent in RealTimeX |
+| 409 `TERMINAL_DISPATCH_REQUIRED` | `terminal_dispatch_required` | Message: no terminal agent took the job, and where in RealTimeX to check the workspace's default agent |
 | thread/workspace provisioning failure | `launch_failed` | Toast with error detail |
 
 ---
@@ -490,7 +492,7 @@ Suggested story split for dev: P1 is 3 stories (schema+jobs, bridge+send-to-agen
 
 ### ADR-118-1: Provision via `/cli`; dispatch new launches via `/cli/send-message`
 
-**Superseded (2026-08).** Original decision launched via `/sdk/desktop/runtime-sessions/launch-terminal-cli-agent` so `desktop.runtime-sessions` consent gated spawning, while provisioning used `/cli`. **#159** migrates **new** workflow/publish thread dispatch to `POST /cli/send-message` with `requireTerminalDispatch: true`, letting RTX resolve `thread.terminalAgent` → `workspace_configs.defaultAgent` (same path as channels and PromptInput). Brief instructions live in workspace markdown files (`workflow-runs/<runId>/brief.md`, `publish-jobs/<jobId>/brief.md`); the thread message is a short pointer. Consequences: (+) single source of truth for agent resolution; (+) per-thread agent overrides work without Signals changes; (+) cleaner thread UX; (−) dispatch uses the `/cli` auth surface (`x-app-id`) rather than the SDK launch route — acceptable for Local App flows that already provision via `/cli`. `launchTerminalCliAgent` remains for resume/write paths that still require the SDK launch contract.
+**Superseded (2026-08).** Original decision launched via `/sdk/desktop/runtime-sessions/launch-terminal-cli-agent` so `desktop.runtime-sessions` consent gated spawning, while provisioning used `/cli`. **#159** migrates **new** workflow/publish thread dispatch to `POST /cli/send-message` with `requireTerminalDispatch: true`, letting RTX resolve `thread.terminalAgent` → `workspace_configs.defaultAgent` (same path as channels and PromptInput). Brief instructions live in workspace markdown files (`workflow-runs/<runId>/brief.md`, `publish-jobs/<jobId>/brief.md`); the thread message is a short pointer. Consequences: (+) single source of truth for agent resolution; (+) per-thread agent overrides work without Signals changes; (+) cleaner thread UX; (−) dispatch uses the `/cli` auth surface (`x-app-id`) rather than the SDK launch route — acceptable for Local App flows that already provision via `/cli`. `launchTerminalCliAgent` remains for resume/write paths that still require the SDK launch contract (2026-12: no such path is left, see 4.3.1; #127).
 
 ### ADR-118-2: First-class `publish_jobs` table
 

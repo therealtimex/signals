@@ -1,0 +1,19 @@
+{
+  "_capture": "HTTP 409 body of POST /cli/send-message/:workspace/:thread with requireTerminalDispatch when neither the thread nor its workspace has a terminal agent. Read from realtimex-ai-app 1.2.429-dev, not recorded: terminalDispatchRequiredResult in server/utils/channels/ExternalConversationService.js and sendMessageOperation and answerWithReceipt in server/endpoints/cli/threads.js. The slugs and the deliveryId are made up.",
+  "success": false,
+  "error": "Terminal dispatch was required, but no active chat-linked terminal session or workspace default terminal agent handled this thread.",
+  "code": "TERMINAL_DISPATCH_REQUIRED",
+  "status": 409,
+  "message": "Terminal dispatch was required, but no active chat-linked terminal session or workspace default terminal agent handled this thread.",
+  "textResponse": "",
+  "sources": [],
+  "terminalDispatchAccepted": false,
+  "descriptor": null,
+  "spawnedRuntimeSession": false,
+  "reusedRuntimeSession": false,
+  "resumedRuntimeSession": false,
+  "workspaceSlug": "signals",
+  "threadSlug": "example-thread",
+  "deliveryId": "dlv_AAAAAAAAAAAAAAAAAAAAAA",
+  "deliveryStatus": "not_delivered"
+}

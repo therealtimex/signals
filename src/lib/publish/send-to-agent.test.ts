@@ -21,6 +21,8 @@ import {
 import { upsertVariant } from "@/lib/db/queries/variants";
 import { handleGetPublishJob } from "@/lib/agent-tools/publish-handlers";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
+import { NO_TERMINAL_AGENT_MESSAGE } from "@/lib/rtx/runtime-sessions";
+import terminalDispatchRequired from "@/lib/rtx/host-fixtures/send-message-terminal-dispatch-required.json";
 import { buildWritingUnits, mergeContentWriting } from "@/lib/writing/content-writing";
 import { resetCoreTables } from "@/test/db";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
@@ -58,15 +60,7 @@ function fakeRtxFetch(
     if (url.endsWith("/cli/send-message/signals/publish-thread") && init?.method === "POST") {
       await beforeDispatch?.();
       if (dispatch === "failure") {
-        return new Response(
-          JSON.stringify({
-            success: false,
-            terminalDispatchAccepted: false,
-            code: "TERMINAL_DISPATCH_REQUIRED",
-            error: "No terminal agent configured",
-          }),
-          { status: 409 },
-        );
+        return Response.json(terminalDispatchRequired, { status: 409 });
       }
       return new Response(
         JSON.stringify({
@@ -361,8 +355,16 @@ describe("send-to-agent writing gates", () => {
       env,
       fakeRtxFetch("failure"),
     );
-    expect(result).toMatchObject({ success: false, errorCode: "terminal_dispatch_required" });
+    expect(result).toMatchObject({
+      success: false,
+      errorCode: "terminal_dispatch_required",
+      error: NO_TERMINAL_AGENT_MESSAGE,
+    });
     expect(getContentItem(item.id)?.status).toBe("approved");
+    expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, item.id)).get()).toMatchObject({
+      status: "failed",
+      error: NO_TERMINAL_AGENT_MESSAGE,
+    });
   });
 
   it("keeps queued bound rows and job payload byte-identical after Personality unbind", async () => {

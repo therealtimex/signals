@@ -248,7 +248,15 @@ const PATTERNS: PatternMatcher[] = [
     }),
   },
 
-  // 14. Network errors
+  // 14. No terminal agent took the job (NO_TERMINAL_AGENT_MESSAGE, #127): what to do stays readable
+  // instead of being cut off.
+  {
+    pattern: /^(No terminal agent took this job)\. ([\s\S]+)/,
+    category: "terminal_agent",
+    format: (m) => ({ title: m[1], detail: m[2], category: "terminal_agent" }),
+  },
+
+  // 15. Network errors
   {
     pattern: /fetch failed|ECONNREFUSED|ETIMEDOUT|timeout/i,
     category: "network",

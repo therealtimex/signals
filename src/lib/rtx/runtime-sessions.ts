@@ -70,6 +70,15 @@ function buildAppHeaders(appId: string): HeadersInit {
 const RTX_RUNTIME_UNAVAILABLE_MESSAGE =
   "RealTimeX desktop runtime sessions are not available on this host. Ensure the RealTimeX app is running and has granted the desktop.runtime-sessions permission.";
 
+/**
+ * RealTimeX's own sentence for `TERMINAL_DISPATCH_REQUIRED` names the cause in its own terms and no
+ * remedy. RealTimeX also gives the code when its request to the desktop fails and the server knows no
+ * agent for the thread, and before 1.2.95 when a chosen agent didn't take the message, so this
+ * doesn't say that none is chosen.
+ */
+export const NO_TERMINAL_AGENT_MESSAGE =
+  "No terminal agent took this job. In RealTimeX, open the settings of the Signals workspace and check under Agent that a default agent is chosen.";
+
 export async function readRtxJsonBody(response: Response): Promise<Record<string, unknown>> {
   const text = await response.text();
   if (!text.trim()) return {};
@@ -145,9 +154,7 @@ function mapLaunchHttpError(
   if (code === "TERMINAL_DISPATCH_REQUIRED") {
     return {
       success: false,
-      error:
-        error ||
-        "No terminal agent is configured for this workspace. Set a workspace default terminal agent in RealTimeX.",
+      error: NO_TERMINAL_AGENT_MESSAGE,
       errorCode: "terminal_dispatch_required",
       httpStatus: status,
     };

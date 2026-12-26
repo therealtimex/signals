@@ -61,6 +61,8 @@ import { assertPublicSnowballSourceDestination } from "@/lib/workflows/snowball-
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { SNOWBALL_BROWSER_TARGET_CONFIG_KEY } from "@/lib/workflows/network-snowball-target";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
+import { NO_TERMINAL_AGENT_MESSAGE } from "@/lib/rtx/runtime-sessions";
+import terminalDispatchRequired from "@/lib/rtx/host-fixtures/send-message-terminal-dispatch-required.json";
 import { resetCoreTables } from "@/test/db";
 import { readableXPostTransport } from "@/test/x-post-pages";
 import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
@@ -973,12 +975,7 @@ describe("runTemplateViaRtx health preflight", () => {
         });
       }
       if (url.endsWith("/cli/send-message/signals/network-snowball")) {
-        return new Response(JSON.stringify({
-          success: false,
-          terminalDispatchAccepted: false,
-          code: "TERMINAL_DISPATCH_REQUIRED",
-          error: "dispatch rejected",
-        }), { status: 409 });
+        return Response.json(terminalDispatchRequired, { status: 409 });
       }
       return new Response(JSON.stringify({ error: `Unexpected request: ${url}` }), { status: 500 });
     }) as unknown as typeof fetch;
@@ -1002,6 +999,21 @@ describe("runTemplateViaRtx health preflight", () => {
     );
     expect(stopSpy).not.toHaveBeenCalled();
     const rejectedRun = getWorkflowRun(result.workflowRunId);
+    // The person reads this text in the dialog, on the run and in its last step.
+    expect(result).toMatchObject({
+      error: NO_TERMINAL_AGENT_MESSAGE,
+      errorCode: "terminal_dispatch_required",
+      httpStatus: 409,
+    });
+    expect(JSON.parse(rejectedRun?.errors ?? "[]")).toEqual([NO_TERMINAL_AGENT_MESSAGE]);
+    expect(JSON.parse(rejectedRun?.result ?? "{}")).toMatchObject({
+      message: NO_TERMINAL_AGENT_MESSAGE,
+      errorCode: "terminal_dispatch_required",
+    });
+    expect(listWorkflowSteps(result.workflowRunId).at(-1)).toMatchObject({
+      status: "failed",
+      error: NO_TERMINAL_AGENT_MESSAGE,
+    });
     expect(JSON.parse(rejectedRun?.config ?? "{}"))
       .not.toHaveProperty(SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY);
     expect(readWorkflowTerminalLifecycle(rejectedRun?.config)).toMatchObject({

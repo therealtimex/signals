@@ -152,14 +152,14 @@ describe("runbook research job", () => {
     });
 
     it.each([
-      ["refused", "terminal_dispatch_required"],
-      ["forbidden", "permission_required"],
-    ] as const)("fails the job when the hand-off is %s, and the next call starts a new one", async (send, reason) => {
+      ["refused", "terminal_dispatch_required", "No default terminal agent for the Signals workspace. Set one in RealTimeX → workspace settings."],
+      ["forbidden", "permission_required", "Grant 'Desktop Runtime Sessions' to Signals in RealTimeX → Settings → Local Apps."],
+    ] as const)("fails the job when the hand-off is %s, and the next call starts a new one", async (send, reason, message) => {
       const host = createFakeRtxHost({ send });
       const contact = createContact({ name: "No Agent" });
 
       const error = await start(host, contact.id).catch((e: unknown) => e);
-      expect(error).toMatchObject({ code: "WORKSPACE_UNAVAILABLE", details: { reason } });
+      expect(error).toMatchObject({ code: "WORKSPACE_UNAVAILABLE", message, details: { reason } });
       const failedId = (error as { details: { jobId: string } }).details.jobId;
       const failed = getRunbookJobById(failedId)!;
       expect(failed).toMatchObject({ status: "failed", dispatchState: "failed", errorCode: reason });

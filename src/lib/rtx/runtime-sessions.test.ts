@@ -13,6 +13,7 @@ import {
 } from "@/lib/rtx/runtime-sessions";
 import externalSourceForbidden from "./host-fixtures/send-message-external-source-forbidden.json";
 import liveTerminalSessionsPayload from "./host-fixtures/list-terminal-sessions.live.json";
+import terminalDispatchRequired from "./host-fixtures/send-message-terminal-dispatch-required.json";
 
 describe("readRtxJsonBody", () => {
   it("parses JSON responses", async () => {
@@ -445,18 +446,28 @@ describe("dispatchTerminalAgentViaSendMessage", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("maps TERMINAL_DISPATCH_REQUIRED to terminal_dispatch_required", async () => {
-    const fetchImpl = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          success: false,
-          terminalDispatchAccepted: false,
-          code: "TERMINAL_DISPATCH_REQUIRED",
-          error: "No terminal agent configured",
-        }),
-        { status: 409 }
-      )
+  it("names no agent, model or effort, so RealTimeX picks them", async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ success: true, terminalDispatchAccepted: true, descriptor: { id: "cli-agent:1" } });
+    });
+
+    await dispatchTerminalAgentViaSendMessage(
+      { workspaceSlug: "signals", threadSlug: "thread-1", message: "Run brief", reason: "Test", channelTurnId: "turn-1" },
+      {
+        RTX_APP_ID: "app-1",
+        RTX_API_BASE_URL: "http://127.0.0.1:3001",
+        SIGNALS_RTX_AGENT_NAME: "codex",
+      },
+      fetchImpl as unknown as typeof fetch,
     );
+
+    expect(bodies).toEqual([{ message: "Run brief", requireTerminalDispatch: true, channelTurnId: "turn-1" }]);
+  });
+
+  it("says where to choose an agent when none took the message", async () => {
+    const fetchImpl = vi.fn(async () => Response.json(terminalDispatchRequired, { status: 409 }));
 
     const result = await dispatchTerminalAgentViaSendMessage(
       {
@@ -473,10 +484,29 @@ describe("dispatchTerminalAgentViaSendMessage", () => {
 
     expect(result).toEqual({
       success: false,
-      error: "No terminal agent configured",
+      error:
+        "No terminal agent took this job. In RealTimeX, open the settings of the Signals workspace and check under Agent that a default agent is chosen.",
       errorCode: "terminal_dispatch_required",
       httpStatus: 409,
     });
+  });
+
+  it("keeps RealTimeX's words when an agent is chosen but could not take the message", async () => {
+    const error = "The thread's terminal agent could not handle this message.";
+    const fetchImpl = vi.fn(async () =>
+      Response.json(
+        { success: false, terminalDispatchAccepted: false, code: "THREAD_AGENT_UNAVAILABLE", error },
+        { status: 409 },
+      ),
+    );
+
+    await expect(
+      dispatchTerminalAgentViaSendMessage(
+        { workspaceSlug: "signals", threadSlug: "thread-1", message: "Run brief" },
+        { RTX_APP_ID: "app-1", RTX_API_BASE_URL: "http://127.0.0.1:3001" },
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).resolves.toEqual({ success: false, error, errorCode: "launch_failed", httpStatus: 409 });
   });
 
   it("treats an accepted dispatch without a descriptor as uncertain", async () => {
