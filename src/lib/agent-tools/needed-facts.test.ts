@@ -249,6 +249,23 @@ describe("needed facts and their reasons (#551)", () => {
     expect(storedSpine(id).message.selection).toEqual([]);
   });
 
+  it("keeps the reason for a hidden claim hidden in a launch of the older format when the claim is moved to another private source", async () => {
+    const page = (sourceId: string) => ({ ...HIDDEN, id: sourceId, url: `https://example.test/${sourceId}`, excerpt: `Page ${sourceId}` });
+    const spine = {
+      id: "spn_old00001", hash: "old", sources: [page("src_first001"), page("src_second01")],
+      claims: [{ id: "clm_moved001", kind: "fact", text: "Hidden", sourceId: "src_first001", sensitivity: "private", includeInOutput: false }],
+      message: { core: "Core", selection: [{ claimId: "clm_moved001", reason: "SECRETWORD" }] },
+    };
+    const { id } = await invokeAgentTool("upsert_launch", { name: "Old", metadata: { writing: { spine } } }) as { id: string };
+    const view = (await read(id)).launch.writing.spine;
+    await sendSpine(id, { ...view, claims: [{ ...view.claims[0], sourceId: "src_second01" }] });
+    await openContext(id, ["src_second01"]);
+    const after = await read(id);
+    // The approval opened the second source, so a reason that had moved with the claim would show.
+    expect(after.launch.writing.spine.sources.map((entry) => entry.redacted)).toEqual([true, undefined]);
+    expect(JSON.stringify(after)).not.toContain("SECRETWORD");
+  });
+
   it.each(["shared", "local_only"] as const)("keeps every hidden reason when the view of a %s launch of the older format is sent back", async (scope) => {
     const item = createContentItem({ body: "Sent mail", contentType: "email", status: "published", origin: "authored" } as Parameters<typeof createContentItem>[0]);
     const spine = {
