@@ -12,7 +12,7 @@ import { interactions } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import { isWatchdogReleased } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
-import { listNewerSharedEntries } from "@/lib/workflows/nurture-decision-news";
+import { listCurrentDecisions, listNewerSharedEntries } from "@/lib/workflows/nurture-decision-news";
 import { readNurtureDecisions, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
 import {
   NURTURE_NO_REMINDER,
@@ -123,7 +123,7 @@ function proposalLine(runId: string): string {
 
 /** `correction` when an earlier report of this run said that it had failed. */
 export function buildNurtureCompletionCard(run: WorkflowRun, kind: "report" | "correction" = "report"): string {
-  const decisions = readNurtureDecisions(run.result);
+  const decisions = [...listCurrentDecisions(readNurtureDecisions(run.result)).values()];
   const result = parseTemplateConfig(run.result);
   const outdated = listNewerSharedEntries(run.id, decisions).size;
   return [

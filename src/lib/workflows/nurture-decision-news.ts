@@ -84,14 +84,27 @@ function isNewToDecision(entry: NurtureEntry, { facts, recordedAt }: NurtureDeci
 }
 
 /**
- * The decision that holds for a contact. After a merge the entries are on the contact that was kept,
+ * One decision per person, by the id of the contact that was kept: contacts with a decision each may
+ * have been merged since, and then the newest one counts.
+ */
+export function listCurrentDecisions(decisions: readonly NurtureDecision[]): Map<string, NurtureDecision> {
+  const current = new Map<string, NurtureDecision>();
+  for (const decision of decisions) {
+    const kept = resolveSurvivingContactId(decision.contactId);
+    const other = current.get(kept);
+    if (!other || decision.recordedAt >= other.recordedAt) current.set(kept, decision);
+  }
+  return current;
+}
+
+/**
+ * The decision that a contact's draft stands on: its own, or the newest one for the same person. After a merge the entries are on the contact that was kept,
  * so another contact's decision counts, too, when both are the same person now.
  */
 export function findDecision(decisions: readonly NurtureDecision[], contactId: string): NurtureDecision | undefined {
   const own = decisions.find((decision) => decision.contactId === contactId);
   if (own) return own;
-  const kept = resolveSurvivingContactId(contactId);
-  return decisions.findLast((decision) => resolveSurvivingContactId(decision.contactId) === kept);
+  return listCurrentDecisions(decisions).get(resolveSurvivingContactId(contactId));
 }
 
 /**

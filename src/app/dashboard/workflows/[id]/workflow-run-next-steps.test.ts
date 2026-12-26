@@ -170,9 +170,21 @@ describe("the next steps on the run page", () => {
     logInteraction({ contactId: kept.id, interactionType: "email", direction: "inbound", scope: "shared", occurredAt: now() });
     logInteraction({ contactId: kept.id, interactionType: "email", direction: "inbound", scope: "local_only", occurredAt: now() });
     const view = buildNurtureNextStepsView(getWorkflowRun(run.id)!)!;
-    expect(view.rows).toMatchObject([{ contactId: merged.id, name: "Kim Probe", href: `/dashboard/contacts/${kept.id}` }]);
+    expect(view.rows).toMatchObject([{ contactId: kept.id, name: "Kim Probe", href: `/dashboard/contacts/${kept.id}` }]);
     expect(view.rows[0]!.sharedEntry).toMatch(/^Shared entries now show an email from this person on .* The decision was made without it\.$/);
     expect(view.rows[0]!.privateEntry).toMatch(/^Your private entries show an email with this person on /);
+  });
+
+  it("show one step for two contacts that were merged since: the newest", async () => {
+    const [first, second, kept] = [createContact({ name: "Lee Probe" }), createContact({ name: "Lee P." }), createContact({ name: "Kim Probe" })];
+    const run = nurtureRun();
+    await record(run.id, first.id, { step: "private_message" });
+    await record(run.id, second.id, { step: "public_comment" });
+    mergeContacts({ primaryContactId: second.id, secondaryContactIds: [first.id] });
+    mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [second.id] });
+    expect(buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.rows).toMatchObject([
+      { contactId: kept.id, name: "Kim Probe", decision: { contactId: second.id, step: "public_comment" } },
+    ]);
   });
 
   it("mark what the agent reported, and show what it wrote as plain text", async () => {

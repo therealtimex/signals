@@ -24,6 +24,7 @@ import {
 import { readNurtureDecisions, readWaitingTouch, type NurtureDecision } from "@/lib/workflows/nurture-decisions";
 import {
   findDecision,
+  listCurrentDecisions,
   listNurtureEntries,
   listNewerSharedEntries,
   listOwnEntries,
@@ -41,6 +42,7 @@ import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 const DAY_SECONDS = 86_400;
 
 export type NurtureNextStepRow = {
+  /** After a merge, the contact that was kept. */
   contactId: string;
   name: string;
   /** Null when the contact is no longer in Signals. */
@@ -101,54 +103,57 @@ export function buildNurtureNextStepsView(run: WorkflowRun): NurtureNextStepsVie
   if (!isContactNurtureTemplateConfig(config)) return null;
   const proposals = listWorkflowRunProposals(run.id).proposals;
   const recipients = proposals.flatMap((proposal) => (proposal.valid && proposal.recipient?.contactId) || []);
-  const decisions = new Map(readNurtureDecisions(run.result).map((decision) => [decision.contactId, decision]));
-  // A draft for a contact that was merged since belongs to the decision for the same person.
-  const rowOf = new Map([...decisions.keys(), ...recipients].map((id) => [
-    id, findDecision([...decisions.values()], id)?.contactId ?? id,
-  ]));
+  const recorded = readNurtureDecisions(run.result);
+  // By the contact that was kept: after a merge, the person and the entries are those of that contact,
+  // and of two decisions for the same person the newest one counts.
+  const decisions = listCurrentDecisions(recorded);
+  const keptIds = new Map(recipients.map((id) => [id, resolveSurvivingContactId(id)]));
   const drafts = new Map<string, number>();
   for (const recipient of recipients) {
-    const row = rowOf.get(recipient)!;
-    drafts.set(row, (drafts.get(row) ?? 0) + 1);
+    const kept = keptIds.get(recipient)!;
+    drafts.set(kept, (drafts.get(kept) ?? 0) + 1);
   }
-  const contactIds = [...new Set(rowOf.values())];
-  // After a merge, the person and the entries are those of the contact that was kept.
-  const keptIds = new Map(contactIds.map((id) => [id, resolveSurvivingContactId(id)]));
-  const contacts = new Map(getContactsByIds([...new Set(keptIds.values())]).map((contact) => [contact.id, contact]));
+  const contactIds = [...new Set([...decisions.keys(), ...keptIds.values()])];
+  const contacts = new Map(getContactsByIds(contactIds).map((contact) => [contact.id, contact]));
   const now = Math.floor(Date.now() / 1000);
   const waitDays = readContactNurtureConfig(config).waitDaysAfterTouch;
   const waitStart = now - waitDays * DAY_SECONDS;
   const privateEntries: Record<string, string> = {};
   for (const entry of listNurtureEntries([...contacts.keys()], "local_only", waitStart, now)) {
-    if (entry.occurredAt <= waitStart) continue;
-    for (const id of contactIds) {
-      if (keptIds.get(id) === entry.contactId) privateEntries[id] ??= privateEntryText(entry);
-    }
+    if (entry.occurredAt > waitStart) privateEntries[entry.contactId] ??= privateEntryText(entry);
   }
+  const newer = listNewerSharedEntries(run.id, recorded, now);
+  const newerText = (decision: NurtureDecision | undefined) => {
+    const entry = decision && newer.get(decision.contactId);
+    return entry ? `${sharedEntryText(entry)} The decision was made without it.` : null;
+  };
   const sharedEntries: Record<string, string> = {};
-  for (const [contactId, entry] of listNewerSharedEntries(run.id, [...decisions.values()], now)) {
-    sharedEntries[contactId] = `${sharedEntryText(entry)} The decision was made without it.`;
+  for (const [id, decision] of decisions) {
+    const text = newerText(decision);
+    if (text) sharedEntries[id] = text;
   }
   // A run from before this setting had no waiting time, so nothing is said about one.
   const own = listOwnEntries(run.id, [...contacts.keys()]);
   const undecided = typeof config.waitDaysAfterTouch === "number" ? contactIds.filter((id) => !decisions.has(id)) : [];
   for (const id of undecided) {
-    const contact = contacts.get(keptIds.get(id)!);
+    const contact = contacts.get(id);
     const touch = contact && readWaitingTouch(config, contact, now, own);
     if (touch) {
       sharedEntries[id] = `${sharedEntryText(touch)} That is less than ${formatWaitDays(waitDays)} ago, the waiting time of this run.`;
     }
   }
-  // The proposal cards look their notes up by the recipient.
-  for (const [id, row] of rowOf) {
-    if (privateEntries[row]) privateEntries[id] = privateEntries[row];
-    if (sharedEntries[row]) sharedEntries[id] = sharedEntries[row];
+  // The proposal cards look their notes up by the recipient. A draft stands on its own contact's decision.
+  for (const [recipient, kept] of keptIds) {
+    if (recipient === kept) continue;
+    const text = newerText(findDecision(recorded, recipient)) ?? sharedEntries[kept];
+    if (privateEntries[kept]) privateEntries[recipient] = privateEntries[kept];
+    if (text) sharedEntries[recipient] = text;
   }
   const finished = ["completed", "failed", "cancelled"].includes(run.status);
   return {
     finished,
     rows: decisions.size === 0 ? [] : contactIds.map((contactId) => {
-      const contact = contacts.get(keptIds.get(contactId)!);
+      const contact = contacts.get(contactId);
       return {
         contactId,
         name: contact ? contact.name || "Contact" : "A contact that is no longer in Signals",

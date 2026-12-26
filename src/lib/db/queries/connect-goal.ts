@@ -7,7 +7,7 @@
  * connection inside its own transaction (or its caller's), so the goal moves with the record.
  */
 
-import { and, eq, gte, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, between, eq, gte, isNull, lte, ne, or } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
 import { contacts, graphEdges, interactions } from "@/lib/db/schema";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
@@ -18,12 +18,14 @@ import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
  * Move a contact's `connect` goal to achieved. Any other goal, or one already achieved, is left alone.
  * When it does achieve it, an active goal linked to this contact alone is achieved in the same write
  * (#620, `achieveSinglePersonGoals`).
+ *
+ * `at` is the time stored with the record that proves it. The goal gets the same one, however long a
+ * write had to wait for the database: `isConnectGoalFromPrivateRecord` compares the two.
  */
-export function markConnectGoalAchieved(contactId: string, runner: DbRunner = db): boolean {
-  const now = Math.floor(Date.now() / 1000);
+export function markConnectGoalAchieved(contactId: string, at: number, runner: DbRunner = db): boolean {
   const result = runner
     .update(contacts)
-    .set({ relationshipGoalStatus: "achieved", relationshipGoalUpdatedAt: now, updatedAt: now })
+    .set({ relationshipGoalStatus: "achieved", relationshipGoalUpdatedAt: at, updatedAt: at })
     .where(
       and(
         eq(contacts.id, contactId),
@@ -67,8 +69,8 @@ export function findOwnerConnection(
   return edge ?? null;
 }
 
-/** An entry or a connection and the goal that it achieves are written together, at most a second apart. */
-const SAME_WRITE_SECONDS = 2;
+/** Up to 0.2.45 the goal took its own time right after the record, so it can be one second later. */
+const OLDER_WRITE_SECONDS = 1;
 
 /**
  * Whether a private record achieved the contact's `connect` goal, as far as the stored times tell.
@@ -76,8 +78,10 @@ const SAME_WRITE_SECONDS = 2;
  * the first and the last time that the private connection was seen. A goal that a person or an agent
  * marked at another time stands by itself, as does one without a date: no record wrote that.
  *
- * One case can't be told apart: a goal marked by hand after a private connection was first seen, when
- * an import or sync saw that connection again later. It counts as achieved by the private record.
+ * A mark by hand can't always be told apart, and then the goal counts as achieved by the private record:
+ * - `achieved` sent again after the private record: the status is the same, so its date stays.
+ * - marked in the same second in which a private entry is stored, or in the one after it.
+ * - marked after a private connection was first seen, when an import or sync saw it again later.
  */
 export function isConnectGoalFromPrivateRecord(
   contact: { id: string; relationshipGoalUpdatedAt: number | null },
@@ -93,7 +97,7 @@ export function isConnectGoalFromPrivateRecord(
       eq(interactions.scope, "local_only"),
       eq(interactions.interactionType, "connection_accepted"),
       isNotProposed(),
-      sql`abs(${interactions.createdAt} - ${at}) <= ${SAME_WRITE_SECONDS}`,
+      between(interactions.createdAt, at - OLDER_WRITE_SECONDS, at),
     ))
     .get();
   if (entry) return true;
@@ -105,8 +109,8 @@ export function isConnectGoalFromPrivateRecord(
     .where(and(
       isOwnerConnection(ownerId, contact.id),
       eq(graphEdges.scope, "local_only"),
-      lte(graphEdges.firstSeenAt, at + SAME_WRITE_SECONDS),
-      gte(graphEdges.lastSeenAt, at - SAME_WRITE_SECONDS),
+      lte(graphEdges.firstSeenAt, at),
+      gte(graphEdges.lastSeenAt, at - OLDER_WRITE_SECONDS),
     ))
     .get() !== undefined;
 }

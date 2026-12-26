@@ -124,15 +124,14 @@ export function logInteraction(input: LogInteractionInput): Interaction {
       ...(url === undefined ? {} : { url }),
       ...(input.proposal ? { [PROPOSAL_METADATA_KEY]: true } : {}),
     }),
-    // The clock of the goal that this entry may achieve (`isConnectGoalFromPrivateRecord`).
-    createdAt: now,
   };
 
   return db.transaction((tx) => {
-    tx.insert(interactions).values(values).run();
+    // The database sets the time when it stores the entry, after any wait for another writer.
+    const { createdAt } = tx.insert(interactions).values(values).returning({ createdAt: interactions.createdAt }).get();
     const proposed = isProposedInteraction(values.metadata ?? null);
-    // A logged accepted connection is what achieves a `connect` goal (#593): same transaction.
-    if (interactionType === "connection_accepted" && !proposed) markConnectGoalAchieved(input.contactId, tx);
+    // A logged accepted connection is what achieves a `connect` goal (#593): same transaction, same time.
+    if (interactionType === "connection_accepted" && !proposed) markConnectGoalAchieved(input.contactId, createdAt, tx);
     if (input.attachmentIds && input.attachmentIds.length > 0) {
       attachMediaToInteraction(
         tx,

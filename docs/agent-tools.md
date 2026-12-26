@@ -499,7 +499,7 @@ it writes.
   and uses the template's). An existing connection rules out the goals `connect` and
   `follow_back` on LinkedIn, and a contact who already follows rules out `follow_back`. A connection is
   known here from a shared entry, a shared `connected_to` edge, the agent's report, or a `connect` goal
-  that somebody marked as achieved. A goal that a private entry achieved doesn't count.
+  that somebody marked as achieved. If Signals can't tell who achieved the goal, it doesn't count.
 - **Record.** `record_next_step` checks the steps again with what the agent reports in `observed`. A
   reported touch can start the waiting time or make it longer, never shorter. `reply_yes` counts as an
   answer only with its date and only if it isn't older than the last touch; otherwise it shows that a
@@ -552,8 +552,11 @@ on the run page. The orchestrator brief and `workflow.completed` webhooks carry 
   back, and the agent does so later, one corrected report follows. Nothing follows when the agent
   itself reported a failure and then reports the run as completed: the run page says that the state
   has changed since the report.
-- **"Approved"** counts only while the approval stands and the saved content still has the approved
-  text. An approval that was withdrawn counts as withdrawn, also when the content is still there.
+- **"Approved and saved as content"** counts only while the approval stands and the saved content
+  still has the approved text. With another text, the report says that the saved text is a different
+  one. An approval that was withdrawn counts as withdrawn, also when the content is still there.
+- **Merged contacts.** When contacts with a step each are merged, the newest step counts, in the
+  report and on the run page.
 - **"Sent"** counts only content that Signals published and that the platform gave an id. "Saved as
   content, not sent by Signals" doesn't rule out that a person sent the text by hand.
 - **Optional.** A run without a record completes as before, and the run page says that no decision was

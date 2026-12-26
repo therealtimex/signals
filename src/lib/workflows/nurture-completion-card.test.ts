@@ -1,13 +1,15 @@
 /** The whole text of a nurture run's report (#553), one case each. */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
-import { createContact, updateContact } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createContentItem } from "@/lib/db/queries/content";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
@@ -160,10 +162,44 @@ describe("the report of a nurture run", () => {
       expect(await connectionOf((id) => { mark(id); accepted(id, "local_only"); markedAt(id, at); })).toBe("connected");
       expect(await connectionOf((id) => { projectOwnerConnectedTo(id, "sync:linkedin", "local_only"); markedAt(id, at); })).toBe("connected");
     }
+    // A private record of the same second, or of the one before it, may have achieved the goal. A later one or a proposal can't.
+    const recordedAt = (contactId: string, at: number, proposal = false) => {
+      mark(contactId);
+      const entry = email(contactId, 0, { interactionType: "connection_accepted", direction: "inbound", scope: "local_only", proposal });
+      db.update(interactions).set({ createdAt: at }).where(eq(interactions.id, entry.id)).run();
+      markedAt(contactId, 1_900_000_000);
+    };
+    for (const [offset, expected] of [[-2, "connected"], [-1, "unknown"], [0, "unknown"], [1, "connected"]] as const) {
+      expect(await connectionOf((id) => recordedAt(id, 1_900_000_000 + offset)), `entry at ${offset}`).toBe(expected);
+    }
+    expect(await connectionOf((id) => recordedAt(id, 1_900_000_000, true))).toBe("connected");
     const byHand = createContact({ name: "Kim Probe", relationshipGoal: "connect", relationshipGoalStatus: "achieved" });
     accepted(byHand.id, "local_only");
     const { nextStep } = await invokeAgentTool("get_contact", { contactId: byHand.id, runId: "run-proof" }) as { nextStep: { connection: string } };
     expect(nextStep.connection).toBe("connected");
+  });
+
+  it("doesn't count a private accepted connection that had to wait for another writer", async () => {
+    updateContact(createContact({ name: "Olga Owner" }).id, { isSelf: true });
+    const contact = createContact({ name: "Lee Probe", relationshipGoal: "connect", relationshipGoalStatus: "in_progress" });
+    const run = nurtureRun("run-lock");
+    const writer = spawn(process.execPath, ["-e", `
+      const other = new (require("better-sqlite3"))(process.argv[1]);
+      other.exec("BEGIN IMMEDIATE");
+      process.stdout.write("locked");
+      setTimeout(() => { other.exec("COMMIT"); other.close(); }, 2500);
+    `, sqlite.name], { stdio: ["ignore", "pipe", "inherit"] });
+    const closed = once(writer, "close");
+    await once(writer.stdout, "data");
+    const start = Date.now();
+    const entry = email(contact.id, 0, { interactionType: "connection_accepted", direction: "inbound", scope: "local_only" });
+    expect(Date.now() - start).toBeGreaterThan(2000);
+    expect((await closed)[0]).toBe(0);
+    // The entry has the time at which it was stored, not the one before the wait.
+    expect(entry.createdAt * 1000).toBeGreaterThan(start + 1000);
+    expect(getContactById(contact.id)).toMatchObject({ relationshipGoalStatus: "achieved", relationshipGoalUpdatedAt: entry.createdAt });
+    const { nextStep } = await invokeAgentTool("get_contact", { contactId: contact.id, runId: run.id }) as { nextStep: { connection: string } };
+    expect(nextStep.connection).toBe("unknown");
   });
 
   it("names no date that was counted from a day only the agent reported", async () => {
@@ -194,6 +230,27 @@ describe("the report of a nurture run", () => {
     expect(cardOf(run.id)).not.toContain("Out of date");
     email(kept.id, 0, { direction: "inbound" });
     expect(cardOf(run.id)).toContain("\nOut of date: 1. ");
+  });
+
+  it("counts the newest decision when two contacts with a decision each are merged since", async () => {
+    const [first, second, kept] = [contactNamed("Lee Probe"), contactNamed("Lee P."), contactNamed("Kim Probe")];
+    const run = nurtureRun("run-both");
+    await record(run.id, first.id, { step: "private_message" });
+    await record(run.id, second.id, { step: "public_comment" });
+    mergeContacts({ primaryContactId: second.id, secondaryContactIds: [first.id] });
+    mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [second.id] });
+    email(kept.id, 0, { direction: "inbound" });
+    const stepsOf = () => lineOf(cardOf(run.id), "Next steps").concat(lineOf(cardOf(run.id), "- "), lineOf(cardOf(run.id), "Out of date"));
+    expect(stepsOf()).toEqual([
+      "Next steps, one per contact: 1",
+      "- Public comment. Based on: see the run page.",
+      "Out of date: 1. A newer shared entry exists that the decision was made without.",
+    ]);
+    // By the time of the decision, not by its place in the list.
+    const stored = JSON.parse(getWorkflowRun(run.id)!.result!) as { nurtureDecisions: Array<{ recordedAt: number }> };
+    stored.nurtureDecisions[0]!.recordedAt += 60;
+    db.update(workflowRuns).set({ result: JSON.stringify(stored) }).where(eq(workflowRuns.id, run.id)).run();
+    expect(stepsOf()[1]).toBe("- Private message. Based on: see the run page.");
   });
 
   it("names no day of an entry that was made private after the decision", async () => {
@@ -387,8 +444,15 @@ describe("the proposals in the report", () => {
     const kept = createContact({ name: "Kim Probe" });
     mergeContacts({ primaryContactId: kept.id, secondaryContactIds: [contactIds[0]!] });
     expect(await noteOf()).toEqual(note);
-    // So does a decision that was recorded for the kept contact, and its row on the run page has the draft.
-    const result = getWorkflowRun(runId)!.result!.replaceAll(contactIds[0]!, kept.id);
+    // The draft stands on its own contact's decision, also when a newer one for the person knows the entry.
+    const before = getWorkflowRun(runId)!.result!;
+    await record(runId, kept.id, { step: "wait", lookAgainWhen: "x" });
+    expect(await noteOf()).toEqual(note);
+    const both = buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
+    expect(both.rows.find(({ contactId }) => contactId === kept.id)).toMatchObject({ sharedEntry: null, drafts: 1, decision: { step: "wait" } });
+    expect(both.sharedEntries[contactIds[0]!]).toContain("The decision was made without it.");
+    // A decision that was recorded for the kept contact gets the note, too, and its row on the run page has the draft.
+    const result = before.replaceAll(contactIds[0]!, kept.id);
     db.update(workflowRuns).set({ result }).where(eq(workflowRuns.id, runId)).run();
     expect(await noteOf()).toEqual(note);
     const view = buildNurtureNextStepsView(getWorkflowRun(runId)!)!;
