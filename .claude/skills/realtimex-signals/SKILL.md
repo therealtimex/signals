@@ -192,11 +192,18 @@ candidates for a later enrichment or re-attestation run. They remain excluded fr
 queries, graph traversal, scoring, and outbound actions until successful evidence-token
 Auto-commit or a human quarantine promote writes them.
 
+A row with `checkFinished: false` was never compared: LinkedIn, the sign-in or the browser failed.
+It needs another check in a new run, not a decision, so don't present it as a doubt about the
+person. When an attestation answers with reason `check_paused`, the run opens no more LinkedIn
+profiles. Pass each remaining candidate once so that it is saved, repeat none, and finish the run
+with `partial: true`.
+
 When the user asks you to clear candidates from the queue, list them, then call
 `update_snowball_candidates` with `action: "dismiss"` and at most 100 `candidateIds` per call.
 `action: "reopen"` brings dismissed ones back. Read each result: promoted rows are left alone.
 
-Operators can review the same queue under **Signals → Quarantine**. The page filters by review
+Operators can review the same queue under **Signals → Quarantine**, where **Not checked** holds the
+rows with `checkFinished: false`. The page filters by review
 status, reason, source run, person, and company, and can dismiss or reopen every matching row at
 once; its review modal links back to the source workflow and agent thread. Dismissing a candidate is
 reversible and does not create or remove a canonical CRM record. Promoting a candidate requires the
