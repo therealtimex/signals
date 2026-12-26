@@ -115,7 +115,7 @@ export function LaunchDialog({
         <DialogHeader>
           <DialogTitle>{editLaunch ? "Edit Launch" : "New Launch"}</DialogTitle>
           {audience && (
-            <DialogDescription className="break-words">
+            <DialogDescription className="wrap-anywhere">
               For the niche “{audience.name}”:{" "}
               {audience.peopleCount === 0
                 ? "it has no people now, so a simulation would have nobody to take."
