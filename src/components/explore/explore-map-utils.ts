@@ -1,3 +1,5 @@
+import type { ExploreMapEdge, ExploreMapNicheNode, ExploreMapNode } from "@/lib/db/queries/explore-map";
+
 const CHART_COLORS = [
   "var(--chart-1)",
   "var(--chart-2)",
@@ -47,4 +49,34 @@ export function formatExploreMapBadge(meta: {
     ? `Showing ${meta.shownContacts} of ${meta.totalContacts} people`
     : `${meta.totalContacts} people`;
   return `${peopleLabel} · ${nicheCount} niches`;
+}
+
+/** The radius the graph library draws a node with, in map units (its default nodeRelSize is 4). */
+export function exploreMapNodeRadius(val: number): number {
+  return Math.sqrt(val) * 4;
+}
+
+/** The largest niche first. */
+export function listExploreMapNiches(nodes: ExploreMapNode[]): ExploreMapNicheNode[] {
+  return nodes
+    .filter((node) => node.kind === "niche")
+    .sort((a, b) => b.memberCount - a.memberCount || a.label.localeCompare(b.label));
+}
+
+/** The nodes that stay bright while a niche is highlighted: the niche, its members and the owner. */
+export function highlightedNodeIds(
+  nodes: ExploreMapNode[],
+  nicheId: string | null,
+): ReadonlySet<string> | null {
+  if (nicheId === null) return null;
+  const highlighted = nodes.filter((node) =>
+    node.kind === "niche" ? node.entityId === nicheId : node.isOwner || node.nicheIds.includes(nicheId),
+  );
+  return new Set(highlighted.map((node) => node.id));
+}
+
+export type ExploreMapLayers = { follows: boolean; niches: boolean };
+
+export function isEdgeShown(kind: ExploreMapEdge["kind"], layers: ExploreMapLayers): boolean {
+  return kind === "belongs_to_niche" ? layers.niches : layers.follows;
 }

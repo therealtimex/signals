@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2, Telescope, Users } from "lucide-react";
 import type { ExploreMapResponse } from "@/lib/db/queries/explore-map";
-import { ExploreMapCanvas } from "@/components/explore/explore-map-force-graph";
+import { ExploreMapBoard } from "@/components/explore/explore-map-board";
 import { ExploreContactDrawer } from "@/components/explore/explore-contact-drawer";
 import { ExploreOwnerChip } from "@/components/explore/explore-owner-chip";
 import { ExploreSelfPicker } from "@/components/explore/explore-self-picker";
@@ -23,8 +23,6 @@ export function ExploreMapView() {
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
-  const containerRef = useRef<HTMLDivElement>(null);
 
   const fetchMap = useCallback(async () => {
     setLoadState({ status: "loading" });
@@ -66,26 +64,6 @@ export function ExploreMapView() {
   useEffect(() => {
     void fetchMap();
   }, [fetchMap]);
-
-  useEffect(() => {
-    const node = containerRef.current;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      setContainerSize({
-        width: Math.floor(entry.contentRect.width),
-        height: Math.floor(entry.contentRect.height),
-      });
-    });
-    observer.observe(node);
-    const width = Math.floor(node.clientWidth);
-    const height = Math.floor(node.clientHeight);
-    if (width > 0 && height > 0) {
-      setContainerSize({ width, height });
-    }
-    return () => observer.disconnect();
-  }, [loadState.status]);
 
   const handleContactClick = (contactId: string) => {
     setSelectedContactId(contactId);
@@ -192,41 +170,31 @@ export function ExploreMapView() {
   }
 
   return (
-    <div className="relative min-h-[calc(100vh-12rem)] rounded-xl border border-border bg-card/40">
-      <div className="absolute left-4 top-4 z-10">
-        <ExploreOwnerChip
-          name={ownerName}
-          onChange={() => setPickerOpen(true)}
-          className="rounded-md border border-border bg-background/80 px-2 py-1 backdrop-blur-sm"
-        />
-      </div>
-      <div className="absolute right-4 top-4 z-10">
-        <Badge variant="secondary">
-          {formatExploreMapBadge({
-            totalContacts: data.meta.totalContacts,
-            shownContacts: data.meta.shownContacts,
-            truncated: data.meta.truncated,
-            nodes: data.nodes,
-          })}
-        </Badge>
-      </div>
-      <div ref={containerRef} className="h-[calc(100vh-12rem)] w-full">
-        {containerSize.width > 0 && containerSize.height > 0 ? (
-          <ExploreMapCanvas
-            nodes={data.nodes}
-            edges={data.edges}
-            width={containerSize.width}
-            height={containerSize.height}
-            onContactClick={handleContactClick}
+    <>
+      <ExploreMapBoard nodes={data.nodes} edges={data.edges} onContactClick={handleContactClick}>
+        {/* One row where there is room, else two. The map underneath stays in reach. */}
+        <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex flex-wrap items-start justify-between gap-2">
+          <ExploreOwnerChip
+            name={ownerName}
+            onChange={() => setPickerOpen(true)}
+            className="pointer-events-auto max-w-full rounded-md border border-border bg-background/80 px-2 py-1 backdrop-blur-sm"
           />
-        ) : null}
-      </div>
+          <Badge variant="secondary">
+            {formatExploreMapBadge({
+              totalContacts: data.meta.totalContacts,
+              shownContacts: data.meta.shownContacts,
+              truncated: data.meta.truncated,
+              nodes: data.nodes,
+            })}
+          </Badge>
+        </div>
+      </ExploreMapBoard>
       <ExploreContactDrawer
         contactId={selectedContactId}
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
       />
       {picker}
-    </div>
+    </>
   );
 }

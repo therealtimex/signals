@@ -140,7 +140,7 @@ Add **`react-force-graph-2d`** (2D-only package — avoids the three.js/A-Frame 
 - Node color by kind: owner (accent/primary), audience contact (muted foreground), niche (per-`nicheType` categorical hue from the chart token palette — reuse `src/components/charts` token conventions; no hardcoded hex).
 - Node size (`val`): contacts scaled by `log10(followersCount + 1)`, clamped; owner gets a fixed larger size; niches sized by `log`-scaled `memberCount`.
 - Edge styling: `follows`/`connected_to` solid low-alpha; `mutual: true` slightly heavier; `belongs_to_niche` dashed/lighter so the niche layer reads as grouping, not connection.
-- Labels: render on hover always; render inline only above a zoom threshold (canvas `nodeCanvasObject` label at zoom > ~1.5) to keep large graphs legible.
+- Labels: see §10 (#291 replaced the first rule, all labels above a zoom of 1.5).
 
 ### 5.4 States
 
@@ -216,3 +216,12 @@ Add **`react-force-graph-2d`** (2D-only package — avoids the three.js/A-Frame 
 - [ ] States and count badge per §5.4
 - [ ] Privacy rules §6 enforced with sentinel tests
 - [ ] Test matrix §7 implemented; `npm run check` green
+
+## 10. Legibility (#291)
+
+1. **Labels.** Labels are drawn after all dots. The owner always has one, and so has a highlighted niche. Every other niche has one where it covers no other label, below the dot or else above it; the largest niches choose first, and zooming in makes room for more. Contacts are named on the map from a zoom of 2.5, except where a name would cover another label and, while a niche is highlighted, outside that niche. The first view never zooms in past 2.4, and no contact is named before the map has reached it. A name of more than 24 letters is cut on the map with an ellipsis. The hover tooltip shows the whole name at every zoom, as plain text.
+2. **Niche chips.** One button (`aria-pressed`) per niche with `memberCount`, the largest niche first. The pressed one keeps the niche, its members, the owner and the lines between them bright and dims the rest; a second press clears it. One niche at a time.
+3. **Layers.** Two switches: `follows` and `connected_to` lines, and `belongs_to_niche` lines. Nodes stay.
+4. **No request, no new layout.** Chips and switches change only the accessor functions of the graph, never `graphData`. Hovering changes neither, so it draws no frame.
+5. **Opening.** The first 100 steps of the layout run in one go before the first frame, so that the map doesn't outgrow the first view.
+6. **Owner and count.** The owner chip and the count badge share a row above the map and wrap into two where it is too narrow, as on a phone.

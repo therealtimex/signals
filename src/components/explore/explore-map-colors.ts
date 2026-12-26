@@ -13,6 +13,7 @@ export type ExploreMapThemeColors = {
   primary: string;
   mutedForeground: string;
   foreground: string;
+  background: string;
   chart: string[];
 };
 
@@ -20,6 +21,7 @@ const FALLBACK_THEME: ExploreMapThemeColors = {
   primary: "rgb(59, 130, 246)",
   mutedForeground: "rgb(113, 113, 122)",
   foreground: "rgb(24, 24, 27)",
+  background: "rgb(255, 255, 255)",
   chart: [
     "rgb(59, 130, 246)",
     "rgb(16, 185, 129)",
@@ -63,6 +65,7 @@ export function readExploreMapThemeColors(
     primary: resolveCssColor("var(--primary)", root),
     mutedForeground: resolveCssColor("var(--muted-foreground)", root),
     foreground: resolveCssColor("var(--foreground)", root),
+    background: resolveCssColor("var(--background)", root),
     chart: CHART_TOKEN_NAMES.map((token) => resolveCssColor(`var(${token})`, root)),
   };
 }

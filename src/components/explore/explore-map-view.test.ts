@@ -133,7 +133,16 @@ describe("AppSidebar explore entry", () => {
 });
 
 vi.mock("@/components/explore/explore-map-force-graph", () => ({
-  ExploreMapCanvas: () => createElement("div", { "data-testid": "explore-map-canvas" }),
+  ExploreMapCanvas: (props: {
+    highlightedNicheId: string | null;
+    layers: { follows: boolean; niches: boolean };
+    onContactClick: (contactId: string) => void;
+  }) =>
+    createElement("button", {
+      "data-testid": "explore-map-canvas",
+      "data-drawn": JSON.stringify([props.highlightedNicheId, props.layers.follows, props.layers.niches]),
+      onClick: () => props.onContactClick("peer"),
+    }),
 }));
 
 function mockFetchPair(
@@ -368,7 +377,65 @@ describe("ExploreMapView", () => {
     });
 
     expect(container.textContent).toContain("You: Owner");
-    expect(container.textContent).toContain("Change");
+    const change = [...container.querySelectorAll("button")].find((button) => button.textContent === "Change")!;
+    // The row lies over the map and lets clicks through; the chip with the button takes them.
+    expect(change.closest(".pointer-events-auto, .pointer-events-none")?.classList).toContain("pointer-events-auto");
+    // On a phone, chip and count need two rows, else the count covers the button.
+    expect(change.closest(".pointer-events-none")?.classList).toContain("flex-wrap");
+    expect(change.closest(".pointer-events-none")?.textContent).toContain("1 people");
+  });
+
+  it("highlights a niche and hides lines without a request, and opens the drawer on a contact", async () => {
+    const nicheNode = (id: string, label: string, memberCount: number) => ({
+      id: `niche:${id}`, kind: "niche", entityId: id, label, nicheType: "interest", memberCount,
+    });
+    const loadMap = mockFetchPair({
+      nodes: [nicheNode("n1", "Robotics", 1), nicheNode("n2", "AI agents", 12)],
+      edges: [],
+      meta: {
+        ownerContactId: "owner",
+        owner: { id: "owner", name: "Owner", avatarUrl: null },
+        totalContacts: 12,
+        shownContacts: 12,
+        truncated: false,
+        limit: 200,
+      },
+    });
+    const fetchMock = vi.fn((url: string) =>
+      url === "/api/contacts/peer/explore" ? Promise.resolve(Response.json(exploreFixture)) : loadMap(url),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(createElement(ExploreMapView));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const requests = fetchMock.mock.calls.length;
+    const canvas = () => container.querySelector<HTMLElement>('[data-testid="explore-map-canvas"]')!;
+    const drawn = () => JSON.parse(canvas().dataset.drawn!);
+    const press = async (element: HTMLElement) => act(async () => element.click());
+
+    const chips = [...container.querySelectorAll<HTMLElement>("button[aria-pressed]")];
+    expect(chips.map((chip) => chip.textContent)).toEqual(["AI agents12 members", "Robotics1 member"]);
+    expect(drawn()).toEqual([null, true, true]);
+    await press(chips[1]);
+    expect(drawn()[0]).toBe("n1");
+    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    await press(chips[0]);
+    expect(drawn()[0]).toBe("n2");
+    await press(chips[0]);
+    expect(drawn()[0]).toBeNull();
+
+    const [follows, niches] = container.querySelectorAll<HTMLElement>('[role="switch"]');
+    await press(follows);
+    expect(drawn()).toEqual([null, false, true]);
+    await press(niches);
+    expect(drawn()).toEqual([null, false, false]);
+    expect(fetchMock.mock.calls.length).toBe(requests);
+
+    await press(canvas());
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/contacts/peer/explore");
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Drawer summary");
   });
 });
 
