@@ -125,8 +125,9 @@ const launches = ((globalThis as { [LAUNCHES_KEY]?: Map<string, Promise<unknown>
 /**
  * Start a follow-on run at most once (#812), with the runner for its kind. A launch that fails is recorded in
  * the run, and nothing is thrown. Reports that arrive together share one launch. A run that is
- * still `pending` afterwards was never handed over: Signals stopped before its launch, or ran
- * without RealTimeX. The answer says whether it was this call that launched the run.
+ * still `pending` afterwards waits for its turn (#556) or was never handed over: Signals stopped before
+ * its launch, or ran without RealTimeX. The answer says whether it was this call that launched the run,
+ * also when the run then waits.
  */
 export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
   const atWork = launches.get(childRunId);

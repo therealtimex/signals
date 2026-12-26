@@ -559,10 +559,11 @@ run, for example when an answer got lost or when a run that failed is completed 
 - **After a stop of Signals.** The follow-on runs are normally stored together with the end of the run.
   If they can't be created there, Signals saves the end and tries again right after it; the next report of
   the end creates what is still missing. If Signals stops before it begins to start one, the run stays
-  `pending`. Signals starts it within a few
-  minutes after it runs again, for up to 24 hours after it was stored, and so does the next report of
-  the end. Don't start another one for the same contacts. A follow-on run that failed isn't started
-  again.
+  `pending`. Signals normally starts it once, or lets it wait
+  for its turn, within a few minutes after it runs again, if it was stored less than 24 hours ago. The next report of the end
+  starts it, too. While it is `pending`, don't start another one for the same contacts. If its start
+  fails, the run is `failed`. A follow-on run that failed isn't started again, and normally neither is one
+  whose start was cut off.
 - **Webhook and orchestrator.** Each normally gets one message for each end: one for `failed`, and one
   more if the run is completed after that. If `completed` is stored before Signals has recorded that it
   sends the message for `failed` to one of the two, that one gets only the message for `completed`. A

@@ -7,7 +7,7 @@
  *
  * A run can also be unfinished while its agent is idle: it may have asked a person something. A second
  * run in that thread would make the person's answer ambiguous, so it normally goes to the template's
- * second thread, and so on. A further thread is used again when a run needs one.
+ * second thread, and so on. A further thread is normally used again when a run needs one.
  *
  * RealTimeX doesn't always know whether an agent is idle: not after somebody typed at its terminal, not
  * for some agents after a message was written into a running turn, and not right after its own restart.
@@ -160,8 +160,9 @@ type OpenRun = {
 };
 
 /**
- * Whether an unfinished run still counts. Its time ends with the watchdog's limit after its start:
- * a run that nobody ends must not keep a thread taken for good.
+ * Whether an unfinished run still counts. It stops counting here once the
+ * watchdog's limit has passed since its hand-off: a run that nobody ends must not keep a thread taken for
+ * good. The watchdog, which counts from the start, normally ends it before.
  */
 function readOpenRun(run: WorkflowRun, nowMs: number, limitMs: number): OpenRun | null {
   const record = readRunThreadRecord(run.config);
