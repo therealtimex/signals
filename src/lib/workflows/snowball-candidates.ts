@@ -289,24 +289,33 @@ export function readUnavailableStreaks(
     .from(snowballCandidates)
     .where(eq(snowballCandidates.workflowRunId, workflowRunId))
     .all();
-  const events = rows.flatMap(({ history }, profile) =>
-    parseFailureHistory(history).map(({ reason, at }) => ({ profile, reason, at }))
-  );
-  const readAt = [
-    ...attestedAt,
-    ...events.filter(({ reason }) => PAGE_READ_REASONS.includes(reason)).map(({ at }) => at),
-  ];
-  const streaks = new Map<number, Set<number>>();
-  const lastStreak = Math.max(0, ...readAt);
-  for (const { profile, reason, at } of events) {
-    if (reason !== "profile_unavailable" || readAt.includes(at)) continue;
-    // A streak is named after the page read before it.
-    const streak = Math.max(0, ...readAt.filter((read) => read < at));
-    streaks.set(streak, (streaks.get(streak) ?? new Set()).add(profile));
+  const readAt = new Set(attestedAt);
+  const unavailable: Array<{ profile: number; at: number }> = [];
+  for (const [profile, { history }] of rows.entries()) {
+    for (const { reason, at } of parseFailureHistory(history)) {
+      if (PAGE_READ_REASONS.includes(reason)) readAt.add(at);
+      else if (reason === "profile_unavailable") unavailable.push({ profile, at });
+    }
+  }
+  const pagesRead = [...readAt].sort((a, b) => a - b);
+  unavailable.sort((a, b) => a.at - b.at);
+
+  let streak = new Set<number>();
+  let longest = 0;
+  let nextPage = 0;
+  for (const { profile, at } of unavailable) {
+    if (readAt.has(at)) continue;
+    while (pagesRead[nextPage] < at) {
+      nextPage += 1;
+      streak = new Set();
+    }
+    streak.add(profile);
+    longest = Math.max(longest, streak.size);
   }
   return {
-    current: streaks.get(lastStreak)?.size ?? 0,
-    longest: Math.max(0, ...[...streaks.values()].map(({ size }) => size)),
+    // A page read after the last unavailable profile ended the streak.
+    current: nextPage < pagesRead.length ? 0 : streak.size,
+    longest,
     heldBack: rows.some(({ reason }) => reason === "check_paused"),
   };
 }
