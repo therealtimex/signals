@@ -824,4 +824,31 @@ describe("getContactExploreCard", () => {
     expect(post?.url).toBe("https://example.com/old");
     expect(post?.publishedAt).toBe(older);
   });
+
+  it("links a recent post only to an http(s) address, from the newest row that has one", () => {
+    const contact = createContact({ name: "Links", platform: "x", platformUserId: "links-1" });
+    const accountId = seedPlatformAccount();
+    const seedPost = (body: string, rows: Array<{ platformUrl: string; publishedAt: number }>) => {
+      const itemId = nanoid();
+      db.insert(contentItems)
+        .values({ id: itemId, contactId: contact.id, contentType: "post", body, origin: "received", status: "imported" })
+        .run();
+      for (const row of rows) {
+        db.insert(contentPosts)
+          .values({ id: nanoid(), contentItemId: itemId, platformAccountId: accountId, status: "imported", ...row })
+          .run();
+      }
+    };
+    seedPost("Two rows", [
+      { platformUrl: "https://example.com/older", publishedAt: 1_700_000_000 },
+      { platformUrl: "ftp://example.com/newer", publishedAt: 1_700_000_100 },
+    ]);
+    seedPost("No web address", [{ platformUrl: "ftp://example.com/only", publishedAt: 1_700_000_200 }]);
+
+    const posts = getContactExploreCard(contact.id)!.recentPosts;
+    expect(posts.map(({ text, url, publishedAt }) => ({ text, url, publishedAt }))).toEqual([
+      { text: "No web address", url: null, publishedAt: 1_700_000_200 },
+      { text: "Two rows", url: "https://example.com/older", publishedAt: 1_700_000_000 },
+    ]);
+  });
 });

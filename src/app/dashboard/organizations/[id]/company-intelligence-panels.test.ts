@@ -100,6 +100,25 @@ describe("company intelligence panels", () => {
     expect(markup).toContain("last scan was partial");
     expect(markup).toContain("coverage is stale");
   });
+
+  it("links the source of an activity only to an http(s) address", () => {
+    const activity = (id: string, url: string) => ({
+      id, kind: "org_activity" as const, type: "funding" as const, category: "signal" as const,
+      title: `Activity ${id}`, summary: null, whyItMatters: null, recommendedAction: {}, contact: null,
+      occurredAt: 1, ingestedAt: 1, isNew: false, actor: "agent" as const, sourceLabel: "Agent",
+      sourceDetail: "agent:signal_scan", url, workflowRunId: null, attachments: [],
+    });
+    const markup = renderToStaticMarkup(createElement(CompanyFeed, {
+      orgId: "org-1", category: "signal", followedAt: null,
+      initial: {
+        data: [activity("web", "https://news.example/round"), activity("other", "ftp://news.example/round")],
+        total: 2,
+      },
+    }));
+    expect(markup).toContain("Activity web");
+    expect(markup).toContain("Activity other");
+    expect(markup.match(/href="[^"]*"/g)).toEqual(['href="https://news.example/round"']);
+  });
 });
 
 describe("company feed actions", () => {
