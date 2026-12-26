@@ -66,6 +66,7 @@ import {
   readNetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
 import { EventParticipantReport } from "@/components/event-participant-report";
+import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 import {
   AccountObjectiveFields,
   useSavedObjectiveBriefs,
@@ -133,6 +134,8 @@ interface DialogState {
   /** Heading for the red box, e.g. "Signals didn't start the run" for a refused objective. */
   errorTitle: string | null;
   threadPath: string | null;
+  /** The run waits until the agent of the template is done with another one (#556). */
+  isWaiting: boolean;
   workflowRunId: string | null;
   eventReportCapability: string | null;
   backlog: PipelineBacklogPreview | null;
@@ -166,6 +169,7 @@ type DialogAction =
       type: "RUN_SUCCESS";
       workflowRunId?: string;
       threadPath?: string;
+      isWaiting?: boolean;
       eventReportCapability?: string;
       launchedObjective?: string | null;
     }
@@ -208,6 +212,7 @@ function initDialogState(template: Template): DialogState {
     error: null,
     errorTitle: null,
     threadPath: null,
+    isWaiting: false,
     workflowRunId: null,
     eventReportCapability: null,
     backlog: null,
@@ -251,6 +256,7 @@ function dialogReducer(state: DialogState, action: DialogAction): DialogState {
         errorTitle: null,
         workflowRunId: action.workflowRunId ?? null,
         threadPath: action.threadPath ?? null,
+        isWaiting: action.isWaiting ?? false,
         eventReportCapability: action.eventReportCapability ?? null,
         launchedObjective: action.launchedObjective ?? null,
       };
@@ -407,6 +413,7 @@ export function ActivateDialogPipelineBacklog({
 
 function ActivateDialogRunStatus({
   isPipeline,
+  waitingMessage,
   workflowRunId,
   threadPath,
   eventReportCapability,
@@ -414,6 +421,7 @@ function ActivateDialogRunStatus({
   boxRef,
 }: {
   isPipeline: boolean;
+  waitingMessage: string | null;
   workflowRunId: string | null;
   threadPath: string | null;
   eventReportCapability: string | null;
@@ -430,7 +438,7 @@ function ActivateDialogRunStatus({
       {isPipeline ? (
         <p>Profile pipeline run started.</p>
       ) : (
-        <p>Agent launched in RealTimeX.</p>
+        <p>{waitingMessage ?? "Agent launched in RealTimeX."}</p>
       )}
       {objectiveLine ? <p className="break-words" data-testid="activate-objective-line">{objectiveLine}</p> : null}
       {workflowRunId && (
@@ -446,6 +454,7 @@ function ActivateDialogRunStatus({
         <EventParticipantReport
           workflowRunId={workflowRunId}
           capability={eventReportCapability}
+          isWaiting={waitingMessage !== null}
         />
       )}
     </div>
@@ -742,9 +751,9 @@ function ActivateDialogFormFields({
             Start a new conversation for this run
           </Label>
           <p className="text-xs text-muted-foreground">
-            Leave this off to keep the runs of this template together in RealTimeX. If the agent
-            still works on another one, it usually gets this run too. Turn it on to give this run a
-            thread of its own, where an agent can work at the same time.
+            Leave this off to keep the runs of this template together in RealTimeX, one after the
+            other. If an agent still works on another one, this run normally waits for it. Turn it on
+            to give this run a thread of its own, where an agent can work at the same time.
           </p>
         </div>
         <Switch
@@ -792,6 +801,7 @@ function ActivateDialogContent({
     running,
     error,
     threadPath,
+    isWaiting,
     workflowRunId,
     eventReportCapability,
     backlog,
@@ -1079,6 +1089,7 @@ function ActivateDialogContent({
         threadPath?: string;
         workflowRunId?: string;
         workflowRun?: unknown;
+        waiting?: unknown;
         eventReportCapability?: { token?: string };
       };
 
@@ -1086,6 +1097,7 @@ function ActivateDialogContent({
         type: "RUN_SUCCESS",
         workflowRunId: data.workflowRunId,
         threadPath: data.threadPath,
+        isWaiting: Boolean(data.waiting),
         eventReportCapability: data.eventReportCapability?.token,
         launchedObjective: launchedObjectiveFor(
           data.workflowRun,
@@ -1215,6 +1227,7 @@ function ActivateDialogContent({
         {runLaunched && (
           <ActivateDialogRunStatus
             isPipeline={isPipeline}
+            waitingMessage={isWaiting ? RUN_WAITS_TEXT : null}
             workflowRunId={workflowRunId}
             threadPath={threadPath}
             eventReportCapability={eventReportCapability}

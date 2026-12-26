@@ -3,6 +3,7 @@ import { getOrgByDomain } from "@/lib/db/queries/orgs";
 import { observeAuthorizedLumaParticipants, EventBrowserError } from "@/lib/rtx/event-browser";
 import type { EnvLike } from "@/lib/rtx/env";
 import {
+  eventAccessMaterialForGivenKey,
   mintEventAccessMaterial,
   persistAuthorizedEventObservations,
 } from "@/lib/workflows/event-sources/access";
@@ -223,6 +224,8 @@ export async function ingestNetworkSnowballEventSource(input: {
   env?: EnvLike;
   /** Allows the provider-aware source resolver to start from a calendar root. */
   rootKind?: "event" | "calendar";
+  /** The hash of the key that the person got when the run began to wait (#556). */
+  eventReportKeyHash?: string;
   /** Optional outer budget shared with a provider-agnostic redirect that entered Luma. */
   beforeProviderRequest?: (url: string) => boolean | Promise<boolean>;
 }): Promise<EventSourceIngestionResult | null> {
@@ -482,7 +485,8 @@ export async function ingestNetworkSnowballEventSource(input: {
   let eventReportCapability: EventSourceIngestionResult["eventReportCapability"];
 
   if (root && input.participantAccess.enabled && input.participantAccess.browserSessionName) {
-    const material = mintEventAccessMaterial();
+    const minted = input.eventReportKeyHash ? null : mintEventAccessMaterial();
+    const material = minted ?? eventAccessMaterialForGivenKey(input.eventReportKeyHash!);
     try {
       const authorized = await observeAuthorizedLumaParticipants({
         runId: input.runId,
@@ -508,11 +512,13 @@ export async function ingestNetworkSnowballEventSource(input: {
         participants: authorized.participants,
       });
       guestBoundary = { state: "authorized", reason: null };
-      eventReportCapability = {
-        token: material.capability,
-        expiresAt: Math.floor(Date.now() / 1000) + 60 * 60,
-        participantCount: authorized.participants.length,
-      };
+      if (minted) {
+        eventReportCapability = {
+          token: minted.capability,
+          expiresAt: Math.floor(Date.now() / 1000) + 60 * 60,
+          participantCount: authorized.participants.length,
+        };
+      }
     } catch (error) {
       const reason = error instanceof EventBrowserError ? error.reason : "parse_failed";
       const gatedReasons = new Set(["login_required", "registration_required", "waitlisted", "permission_missing"]);

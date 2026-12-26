@@ -98,11 +98,43 @@ function reachedDispatch(run: Pick<WorkflowRun, "config">): boolean {
   return Boolean(readWorkflowTerminalLifecycle(run.config)) || readRunSessionAliases(run).length > 0;
 }
 
+/** RealTimeX took the run and named a session for it. */
+function isAccepted(run: Pick<WorkflowRun, "config">): boolean {
+  const lifecycle = readWorkflowTerminalLifecycle(run.config);
+  return (!lifecycle || lifecycle.dispatch.state === "accepted") && readRunSessionAliases(run).length > 0;
+}
+
+/** Why the hand-off of this run says that its thread may be dead; null when it doesn't. */
+function readHandOffFailure(
+  run: Pick<WorkflowRun, "status" | "config" | "result">,
+): Exclude<TemplateThreadDeadReason, "dispatched_session_missing"> | null {
+  const errorCode = readResultErrorCode(run);
+  if (errorCode === "dispatch_lost" || parseWorkflowRunConfig(run.result).timedOut === true) {
+    return "previous_dispatch_lost";
+  }
+  const state = readWorkflowTerminalLifecycle(run.config)?.dispatch.state;
+  if (state === "uncertain" && !uncertainDispatchLiveOrReported(run)) {
+    return "previous_dispatch_unconfirmed";
+  }
+  if (state === "dispatching" && run.status !== "pending" && run.status !== "running") {
+    return "previous_dispatch_unconfirmed";
+  }
+  return state === "failed" && !CONFIGURATION_DISPATCH_ERROR_CODES.has(errorCode ?? "")
+    ? "previous_dispatch_failed"
+    : null;
+}
+
+/** An agent got this run, and nothing says that it was lost there. */
+export function reachedItsAgent(run: Pick<WorkflowRun, "status" | "config" | "result">): boolean {
+  return isAccepted(run) && readHandOffFailure(run) === null;
+}
+
 /**
  * Judge whether a template's dedicated thread is fit to receive a dispatch, before anything is sent.
  *
  * Signals' own run records decide first; that costs one local query. RTX is asked only when a run
- * in the thread is still `running` on an accepted session, and then only with the read-only
+ * in the thread is still `running` on an accepted session, also before a failed hand-off of another
+ * run gives the thread up, and then only with the read-only
  * `GET /cli/list-terminal-sessions` for that one thread. Nothing is ever sent to the terminal. An
  * unreadable session list keeps the thread, the same as a transient thread-lookup failure does.
  */
@@ -125,58 +157,47 @@ export async function assessTemplateThreadLiveness(
     (run) => run.id !== input.excludeRunId,
   );
 
+  const inspect = () =>
+    input.inspect
+      ? input.inspect(input.threadSlug)
+      : inspectTerminalRuntimeSessions(
+          { workspaceSlug: input.workspaceSlug, threadSlug: input.threadSlug, includeClosed: false },
+          env,
+          fetchImpl,
+        );
+
   const lastDispatched = runs.find(reachedDispatch);
-  if (lastDispatched) {
-    const lifecycle = readWorkflowTerminalLifecycle(lastDispatched.config);
-    const result = parseWorkflowRunConfig(lastDispatched.result);
-    const errorCode = readResultErrorCode(lastDispatched);
-    const dead = (reason: TemplateThreadDeadReason): TemplateThreadLiveness => ({
+  const lastFailure = lastDispatched ? readHandOffFailure(lastDispatched) : null;
+  if (lastDispatched && lastFailure) {
+    // The thread still belongs to an agent that works for another run there, and a new thread would put
+    // a second agent beside it (#556). No answer counts as work.
+    const isShared = runs.some(
+      (run) => run.id !== lastDispatched.id && run.status === "running" && isAccepted(run),
+    );
+    const inspection = isShared ? await inspect() : null;
+    if (inspection && (!inspection.available || inspection.sessions.some(hasTerminalSessionWork))) {
+      return { alive: true, inspectedSessions: true };
+    }
+    return {
       alive: false,
-      reason,
+      reason: lastFailure,
       previousRunId: lastDispatched.id,
-      previousErrorCode: errorCode,
-      inspectedSessions: false,
-    });
-    if (errorCode === "dispatch_lost" || result.timedOut === true) {
-      return dead("previous_dispatch_lost");
-    }
-    const dispatchState = lifecycle?.dispatch.state;
-    if (dispatchState === "uncertain" && !uncertainDispatchLiveOrReported(lastDispatched)) {
-      return dead("previous_dispatch_unconfirmed");
-    }
-    if (
-      dispatchState === "dispatching" &&
-      lastDispatched.status !== "pending" &&
-      lastDispatched.status !== "running"
-    ) {
-      return dead("previous_dispatch_unconfirmed");
-    }
-    if (
-      dispatchState === "failed" &&
-      !CONFIGURATION_DISPATCH_ERROR_CODES.has(errorCode ?? "")
-    ) {
-      return dead("previous_dispatch_failed");
-    }
+      previousErrorCode: readResultErrorCode(lastDispatched),
+      inspectedSessions: inspection !== null,
+    };
   }
 
   const runningOnSession = runs.filter((run) => {
     if (run.status !== "running") return false;
+    if (!isAccepted(run)) return false;
     const lifecycle = readWorkflowTerminalLifecycle(run.config);
-    if (lifecycle && lifecycle.dispatch.state !== "accepted") return false;
-    if (readRunSessionAliases(run).length === 0) return false;
     const acceptedAtMs =
       lifecycle?.dispatch.settledAt ?? lifecycle?.dispatch.startedAt ?? (run.startedAt ?? 0) * 1000;
     return nowMs - acceptedAtMs >= DISPATCHED_SESSION_LISTING_GRACE_MS;
   });
   if (runningOnSession.length === 0) return { alive: true, inspectedSessions: false };
 
-  const inspection = input.inspect
-    ? await input.inspect(input.threadSlug)
-    : await inspectTerminalRuntimeSessions(
-        { workspaceSlug: input.workspaceSlug, threadSlug: input.threadSlug, includeClosed: false },
-        env,
-        fetchImpl,
-      );
+  const inspection = await inspect();
   if (!inspection.available) return { alive: true, inspectedSessions: true };
 
   const listed = new Set(

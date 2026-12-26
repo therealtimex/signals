@@ -95,7 +95,8 @@ import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/g
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import { dispatchWorkflowCascade, type DispatchCascadeResult } from "@/lib/workflows/chaining";
 import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce } from "@/lib/webhooks/workflow-events";
-import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
+import { runTemplateViaRtx, WAITING_RUN_MESSAGE } from "@/lib/agents/run-template-via-rtx";
+import { readRunAhead } from "@/lib/rtx/waiting-run-record";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import { readRunSummary } from "@/lib/workflows/run-summary";
@@ -2156,6 +2157,16 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       // #611: return the refusal as the run route does, instead of recording a second run.
       throw startWorkflowRefusal(rtxResult);
     }
+    if (rtxResult.waiting) {
+      const { message, behindRunId } = rtxResult.waiting;
+      return {
+        runId: rtxResult.workflowRunId,
+        status: rtxResult.workflowRun.status,
+        workflowType: rtxResult.workflowRun.workflowType,
+        message,
+        waiting: { behindRunId },
+      };
+    }
     return {
       runId: rtxResult.workflowRunId,
       status: "running",
@@ -2197,6 +2208,7 @@ export async function handleDispatchFollowOnWorkflow(
     success: boolean;
     childRunId: string | undefined;
     childRunStatus?: string;
+    waiting?: { behindRunId: string | null };
     targetTemplateName: string | undefined;
     followOnAction: typeof result.followOnAction;
     reason: string | undefined;
@@ -2218,6 +2230,11 @@ export async function handleDispatchFollowOnWorkflow(
     await Promise.all(childRunIds.map(launchFollowOnOnce));
     const childRun = result.childRunId ? getWorkflowRun(result.childRunId) : undefined;
     response.childRunStatus = childRun?.status;
+    const waiting = readRunAhead(childRun);
+    if (waiting) {
+      response.waiting = waiting;
+      response.message = WAITING_RUN_MESSAGE;
+    }
     if (childRun?.status === "failed") {
       // The orchestrator isn't done, so this answer closes neither its terminal nor its browser.
       const errors = parseSerializedStrings(childRun.errors).join(" ");
@@ -2271,7 +2288,7 @@ export async function handleDispatchFollowOnWorkflow(
         response.completionThreadMessage = completionThreadMessage;
       }
       if (teardownNote) {
-        response.message = teardownNote.trim();
+        response.message = [response.message, teardownNote.trim()].filter(Boolean).join(" ");
       }
     } catch (err) {
       console.warn(
@@ -2611,7 +2628,8 @@ export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSch
 function describeFollowOns(cascade: DispatchCascadeResult | undefined): string {
   if (!cascade?.childRuns?.length) return "";
   const known = new Set(cascade.existingChildRunIds);
-  const runs = cascade.childRuns.map(({ runId, status, startedNow }) => {
+  const runs = cascade.childRuns.map(({ runId, status, startedNow, waiting }) => {
+    if (waiting) return `${runId} (${status}, waits for its turn, and Signals normally starts it by itself)`;
     if (startedNow) return `${runId} (${status}, started now)`;
     return known.has(runId)
       ? `${runId} (${status}, there already, not started again)`

@@ -288,8 +288,9 @@ describe("an uncertain handoff of a scoped run keeps its scope until the watchdo
 
   async function dispatch(templateId: string, mode: Mode) {
     rtx.state.mode = mode;
+    // These tests compare hand-offs, so none of them waits for the one before it.
     return runTemplateViaRtx(
-      { templateId, signalsBaseUrl: "http://127.0.0.1:3099" },
+      { templateId, signalsBaseUrl: "http://127.0.0.1:3099", cannotWait: true },
       env,
       rtx.impl,
     );

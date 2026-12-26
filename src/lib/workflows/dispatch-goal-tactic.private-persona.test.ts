@@ -19,6 +19,7 @@ import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { PRIVATE_CONTACT_DATA_NOTE } from "@/lib/personas/goal-tactics";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
 import { generatePersona } from "@/lib/workflows/generate-persona";
+import { sendWaitingRuns } from "@/lib/rtx/waiting-runs";
 import { resetWritingStore } from "@/lib/writing/voice-profile-store";
 import { resetCoreTables } from "@/test/db";
 import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
@@ -86,6 +87,7 @@ function hostFetch() {
         { status: 200 },
       );
     }
+    if (url.includes("/cli/list-terminal-sessions")) return new Response(JSON.stringify({ success: true, workspaces: [] }), { status: 200 });
     if (url.endsWith("/sdk/desktop/runtime-sessions/open-launcher")) return new Response(JSON.stringify({ success: true }), { status: 200 });
     return new Response(JSON.stringify({ error: `Unexpected request: ${url}` }), { status: 500 });
   }) as unknown as typeof fetch;
@@ -207,6 +209,9 @@ function expectNoPrivateTextStored(contactId: string, responseText: string) {
   expect(JSON.stringify(steps)).not.toContain(SENTINEL);
 }
 
+/** The next run of the workflow doesn't have to wait for the ones before it (#556). */
+const endRuns = () => void db.update(workflowRuns).set({ status: "completed" }).run();
+
 function dispatchRunId(responseText: string): string {
   const { workflowRunId, rtxDispatched } = JSON.parse(responseText) as { workflowRunId: string | null; rtxDispatched: boolean };
   expect(rtxDispatched).toBe(true);
@@ -266,6 +271,24 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
       expectPrivateTextInAgentPrompt(text);
     },
   );
+
+  it("a run that waits stores nothing private, and its agent gets the private persona when it is sent (#556)", async () => {
+    const ahead = createDispatchContact("Contact Ahead");
+    const contact = createDispatchContact("Lee Probe");
+    upsertPersona({ contactId: contact.id, ...privateSynthesis, scope: "local_only" });
+    await dispatch(ahead.id, "connect");
+    const { text } = await dispatch(contact.id, "connect");
+    expect(JSON.parse(text)).toMatchObject({ rtxDispatched: true, waiting: { behindRunId: expect.any(String) } });
+    expect(JSON.stringify(db.select().from(workflowRuns).where(eq(workflowRuns.id, dispatchRunId(text))).get())).not.toContain(SENTINEL);
+
+    db.update(workflowRuns).set({ status: "completed" }).where(eq(workflowRuns.status, "running")).run();
+    state.rtxCalls.length = 0;
+    const nobodyWorks = async () => new Response(JSON.stringify({ success: true, workspaces: [] }));
+    const env = { ...process.env, RTX_APP_ID: "test-app-id", RTX_API_BASE_URL: "http://127.0.0.1:3001", STORAGE_DIR: state.storageDir };
+    expect((await sendWaitingRuns({ env, fetchImpl: nobodyWorks })).sent).toEqual([dispatchRunId(text)]);
+    expectNoPrivateTextStored(contact.id, text);
+    expectPrivateTextInAgentPrompt(text);
+  });
 
   it("a persona scoped local_only by hand gets the same protection", async () => {
     const contact = createDispatchContact("Lee Probe");
@@ -339,6 +362,7 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
       await addPrivateEntries(contacts[1]!.id);
 
       const without = await outcome(contacts[0]!.id);
+      endRuns();
       const withPrivate = await outcome(contacts[1]!.id);
 
       expect(withPrivate.answer).toBe(without.answer);

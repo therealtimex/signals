@@ -35,6 +35,7 @@ import {
 import { requestWorkflowOrchestratorTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
 import { runTemplateViaRtx, getRtxRefsFromRunConfig } from "@/lib/agents/run-template-via-rtx";
 import { isRtxEmbedded } from "@/lib/rtx/env";
+import { isWaitingRun, readRunAhead } from "@/lib/rtx/waiting-run-record";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resolveOutboundWorkflowWebhookUrl } from "@/lib/webhooks/rtx-webhook-url";
 import { resolveRunCohort } from "@/lib/workflows/run-cohort";
@@ -131,7 +132,9 @@ export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
     await atWork;
     return false;
   }
-  if (getWorkflowRun(childRunId)?.status !== "pending") return false;
+  const child = getWorkflowRun(childRunId);
+  // One that waits for its turn is sent by `sendWaitingRuns`, and by nothing else.
+  if (child?.status !== "pending" || isWaitingRun(child)) return false;
   const launch = launchImmediateCascadeChild(childRunId).finally(() => launches.delete(childRunId));
   launches.set(childRunId, launch);
   await launch;
@@ -508,11 +511,16 @@ export async function emitWorkflowCompletedEvent(
       );
       cascadeResult = {
         ...cascadeResult,
-        childRuns: cascadeResult.childRunIds.map((id, index) => ({
-          runId: id,
-          status: getWorkflowRun(id)?.status ?? "unknown",
-          startedNow: started[index]!,
-        })),
+        childRuns: cascadeResult.childRunIds.map((id, index) => {
+          const child = getWorkflowRun(id);
+          const waiting = readRunAhead(child);
+          return {
+            runId: id,
+            status: child?.status ?? "unknown",
+            startedNow: started[index]! && !waiting,
+            ...(waiting ? { waiting } : {}),
+          };
+        }),
       };
     }
   }

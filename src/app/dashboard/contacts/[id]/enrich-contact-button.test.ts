@@ -97,4 +97,19 @@ describe("EnrichContactButton authenticated-target repair", () => {
     await clickButton();
     expect(container.querySelector("a")).toBeNull();
   });
+
+  it("says that the run waits, with a link to it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ ...idleState, status: "pending", waiting: true, workflowRunId: "run-waiting" }),
+    )));
+    await act(async () => {
+      root.render(createElement(EnrichContactButton, {
+        contactId: "contact-1", needsWebResearch: true, profilePipelineTemplateId: null,
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector("button")?.textContent).toBe("Waiting…");
+    expect(container.textContent).toContain("waits for its turn");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workflows/run-waiting");
+  });
 });

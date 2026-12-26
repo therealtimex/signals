@@ -99,6 +99,7 @@ export async function POST(
     {
       workflowRunId: result.workflowRunId,
       threadPath: result.threadPath,
+      ...(result.waiting ? { waiting: result.waiting } : {}),
       ...(result.dispatchState === "uncertain"
         ? {
             dispatchState: "uncertain",

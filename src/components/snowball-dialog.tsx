@@ -21,6 +21,7 @@ import {
 } from "@/lib/workflows/network-snowball";
 import { buildSnowballDialogRunConfig } from "./snowball-dialog-config";
 import { EventParticipantReport } from "@/components/event-participant-report";
+import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 
 interface SnowballDialogProps {
   open: boolean;
@@ -36,6 +37,7 @@ type SnowballLaunchState = {
   error: string | null;
   workflowRunId: string | null;
   threadPath: string | null;
+  isWaiting: boolean;
   eventReportCapability: string | null;
 };
 
@@ -45,6 +47,7 @@ type SnowballLaunchAction =
       type: "success";
       workflowRunId?: string;
       threadPath?: string;
+      isWaiting?: boolean;
       eventReportCapability?: string;
     }
   | {
@@ -59,6 +62,7 @@ const INITIAL_LAUNCH_STATE: SnowballLaunchState = {
   error: null,
   workflowRunId: null,
   threadPath: null,
+  isWaiting: false,
   eventReportCapability: null,
 };
 
@@ -73,6 +77,7 @@ function launchReducer(
       error: null,
       workflowRunId: action.workflowRunId ?? null,
       threadPath: action.threadPath ?? null,
+      isWaiting: action.isWaiting ?? false,
       eventReportCapability: action.eventReportCapability ?? null,
     };
   }
@@ -81,6 +86,7 @@ function launchReducer(
     error: action.error,
     workflowRunId: action.workflowRunId ?? null,
     threadPath: null,
+    isWaiting: false,
     eventReportCapability: action.eventReportCapability ?? null,
   };
 }
@@ -127,12 +133,14 @@ async function requestSnowballLaunch(
   const runData = (await runRes.json()) as {
     workflowRunId?: string;
     threadPath?: string;
+    waiting?: unknown;
     eventReportCapability?: { token?: string };
   };
   return {
     type: "success",
     workflowRunId: runData.workflowRunId,
     threadPath: runData.threadPath,
+    isWaiting: Boolean(runData.waiting),
     eventReportCapability: runData.eventReportCapability?.token,
   };
 }
@@ -181,7 +189,7 @@ function SnowballDialogContent({
       seedValue,
     }),
   );
-  const [{ running, error, workflowRunId, threadPath, eventReportCapability }, dispatchLaunch] =
+  const [{ running, error, workflowRunId, threadPath, isWaiting, eventReportCapability }, dispatchLaunch] =
     useReducer(launchReducer, INITIAL_LAUNCH_STATE);
 
   async function handleLaunch() {
@@ -230,6 +238,7 @@ function SnowballDialogContent({
         error={error}
         workflowRunId={workflowRunId}
         threadPath={threadPath}
+        isWaiting={isWaiting}
         eventReportCapability={eventReportCapability}
         runLaunched={runLaunched}
         onClose={onClose}
@@ -252,6 +261,7 @@ function SnowballDialogBody({
   error,
   workflowRunId,
   threadPath,
+  isWaiting,
   eventReportCapability,
   runLaunched,
   onClose,
@@ -262,6 +272,7 @@ function SnowballDialogBody({
   error: string | null;
   workflowRunId: string | null;
   threadPath: string | null;
+  isWaiting: boolean;
   eventReportCapability: string | null;
   runLaunched: boolean;
   onClose: () => void;
@@ -272,6 +283,7 @@ function SnowballDialogBody({
         <SnowballLaunchSuccess
           workflowRunId={workflowRunId}
           threadPath={threadPath}
+          isWaiting={isWaiting}
           eventReportCapability={eventReportCapability}
           onClose={onClose}
         />
@@ -290,19 +302,23 @@ function SnowballDialogBody({
 function SnowballLaunchSuccess({
   workflowRunId,
   threadPath,
+  isWaiting,
   eventReportCapability,
   onClose,
 }: {
   workflowRunId: string | null;
   threadPath: string | null;
+  isWaiting: boolean;
   eventReportCapability: string | null;
   onClose: () => void;
 }) {
   return (
     <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100 space-y-2">
-      <p className="font-medium">Snowball agent launched in RealTimeX!</p>
+      <p className="font-medium">
+        {isWaiting ? "The Snowball run waits for its turn" : "Snowball agent launched in RealTimeX!"}
+      </p>
       <p className="text-xs text-muted-foreground">
-        The agent is inspecting live feeds and traversing relationship edges.
+        {isWaiting ? RUN_WAITS_TEXT : "The agent is inspecting live feeds and traversing relationship edges."}
       </p>
       {workflowRunId && (
         <div className="pt-2">
@@ -320,6 +336,7 @@ function SnowballLaunchSuccess({
         <EventParticipantReport
           workflowRunId={workflowRunId}
           capability={eventReportCapability}
+          isWaiting={isWaiting}
         />
       )}
     </div>

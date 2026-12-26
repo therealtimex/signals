@@ -133,6 +133,12 @@ const callers = [
 const lastBriefPath = () => host.briefPath(host.state.messages.at(-1)!.message);
 const lastBrief = () => readFileSync(lastBriefPath(), "utf8");
 
+/** The next run of the workflow doesn't have to wait for the ones before it (#556). */
+const endRuns = () => {
+  db.update(workflowRuns).set({ status: "completed" }).run();
+  host.state.sessions = [];
+};
+
 /** The one runbook block of a brief, and everything around it. */
 function split(brief: string) {
   expect(brief.split(`<${TAG}>`)).toHaveLength(2);
@@ -295,6 +301,7 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
     const plain = createDispatchContact("Kim Plain");
     await dispatch(plain.id);
     const without = lastBrief();
+    endRuns();
     const contact = createDispatchContact("Lee Probe");
     research(contact.id, { private: true });
     await dispatch(contact.id);
@@ -505,6 +512,7 @@ describe("a runbook that changes while the dispatch is on its way (#733)", () =>
     // The first dispatch creates the nurture thread that later runs share.
     const first = await viaRoute(createDispatchContact("First Contact").id);
     const threadSlug = first.threadPath!.split("/").at(-1)!;
+    endRuns();
     const contact = createDispatchContact("Lee Probe");
     research(contact.id);
 
@@ -554,6 +562,7 @@ describe("the run path's own rules (#733)", () => {
     const runbook = research(contact.id);
     const first = await viaRoute(contact.id);
     const { templateId } = db.select().from(workflowRuns).where(eq(workflowRuns.id, first.workflowRunId!)).get()!;
+    endRuns();
 
     const result = await runTemplateViaRtx({
       templateId: templateId!,

@@ -47,13 +47,17 @@ export async function POST(
   logOrgActivity({
     orgId: id,
     activityType: "workflow_started",
-    title: "Company signal scan started",
+    title: result.waiting ? "Company signal scan requested" : "Company signal scan started",
     source: "system:start_signal_scan",
     workflowRunId: result.workflowRunId,
     dedupeKey: `workflow_started:${result.workflowRunId}`,
   });
   return NextResponse.json(
-    { workflowRunId: result.workflowRunId, threadPath: result.threadPath },
+    {
+      workflowRunId: result.workflowRunId,
+      threadPath: result.threadPath,
+      ...(result.waiting ? { waiting: result.waiting } : {}),
+    },
     { status: 202 },
   );
 }

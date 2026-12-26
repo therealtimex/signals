@@ -14,9 +14,12 @@ type Participant = {
 export function EventParticipantReport({
   workflowRunId,
   capability,
+  isWaiting = false,
 }: {
   workflowRunId: string;
   capability: string;
+  /** The run hasn't been sent yet, so there is nothing to open. */
+  isWaiting?: boolean;
 }) {
   const [participants, setParticipants] = useState<Participant[] | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
@@ -71,7 +74,9 @@ export function EventParticipantReport({
       <p className="text-xs font-medium">
         {revoked
           ? "Registered guest report access was revoked for this run."
-          : "Registered guest observations are available for this run."}
+          : isWaiting && participants === null
+            ? "If the event's guest list can be read, its report opens here for one hour once this run has started. Keep this window open: the report can't be opened anywhere else."
+            : "Registered guest observations are available for this run."}
       </p>
       {revoked ? (
         <p className="text-xs text-muted-foreground">Protected report access has been revoked.</p>

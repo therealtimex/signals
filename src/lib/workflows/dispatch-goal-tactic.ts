@@ -554,6 +554,7 @@ export async function dispatchGoalTactic(
         taskId: task.id,
       },
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
+      ...(input.customPrompt ? {} : { goalTacticPrompt: { includeLocalOnly } }),
       signalsBaseUrl: input.signalsBaseUrl,
       goalTacticDispatch,
       replyThread: input.replyThread,
@@ -591,7 +592,61 @@ export async function dispatchGoalTactic(
     workflowRunId: rtxResult?.workflowRunId ?? null,
     rtxDispatched: rtxResult?.success ?? false,
     threadPath: rtxResult && rtxResult.success ? rtxResult.threadPath : null,
+    // The run is stored and its goal is set, but its agent gets it later (#556).
+    ...(rtxResult?.success && rtxResult.waiting ? { waiting: rtxResult.waiting } : {}),
     // Absent when no run was started, so that no report is announced.
     ...(rtxResult?.success && rtxResult.replyThread ? { replyThread: rtxResult.replyThread } : {}),
   };
+}
+
+/**
+ * For a nurture run that waited (#556): the checks of its dispatch once more, and the prompt that
+ * Signals wrote, made from what is known now. Throws the refusal, which then stands on the run's page
+ * and in the task, so it never says where a private connection was seen.
+ */
+export async function renewGoalTacticStart(
+  input: {
+    contactId: string;
+    goal: RelationshipGoal;
+    platform: string;
+    signalsBaseUrl: string;
+    /** Null when the caller wrote the prompt. */
+    prompt: { includeLocalOnly: boolean } | null;
+  },
+  dependencies: DispatchGoalTacticDependencies = {},
+): Promise<string | null> {
+  const { goal, platform } = input;
+  const before = getContactById(input.contactId, { sharedOnly: true });
+  if (!before) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  const reasons = await preflightGoalTacticDispatch({ platform, goal, contact: before }, dependencies);
+  if (reasons.length > 0) refuseDispatch(reasons);
+  if (!input.prompt) return null;
+
+  // Read after the await, so that the prompt holds what is true now.
+  const contact = getContactById(input.contactId, { sharedOnly: true });
+  if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  const { identities, identity } = preferredDispatch(contact, goal);
+  const acting = [identity, ...fallbackGoalTacticIdentities(identities, goal)].find(
+    (candidate) => candidate?.platform === platform,
+  );
+  const persona = getActivePersona(contact.id, input.prompt);
+  const isPrivate = persona?.scope === "local_only";
+  const evidence = getGoalTacticEvidence(contact.id, { includeLocalOnly: isPrivate });
+  const tactic = generateGoalTactic(
+    {
+      ...contact,
+      platform,
+      platformHandle: acting?.platformHandle ?? null,
+      completenessScore: contact.enrichmentScore,
+      seenPosts: evidence.seenPosts,
+      interactions: evidence.interactions,
+    },
+    persona,
+    goal,
+    { signalsBaseUrl: input.signalsBaseUrl, dispatched: true, isPrivate },
+  );
+  if (!tactic) {
+    throw new AgentToolError("VALIDATION_ERROR", "Could not generate relationship goal tactic for contact");
+  }
+  return tactic.agentPrompt;
 }

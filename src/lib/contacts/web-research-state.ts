@@ -1,6 +1,7 @@
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME } from "@/lib/db/seed-templates";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 
 export type ContactWebResearchState = {
   status: "idle" | "pending" | "succeeded" | "partial" | "failed";
@@ -14,6 +15,8 @@ export type ContactWebResearchState = {
   ambiguous: boolean;
   serpCandidates: Array<{ url: string; totalScore: number; reason: string }>;
   message: string | null;
+  /** The run waits in Signals for its turn (#556). `status` is `pending` then, too. */
+  waiting?: boolean;
   /** Machine-readable failure cause when the run failed, e.g. `dispatch_lost` (#572). */
   errorCode?: string | null;
   // #571 completion fields, read from the run result (#583). Always present in the route's
@@ -130,6 +133,7 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
     ambiguous: result.ambiguous === true,
     serpCandidates: parseSerpCandidates(result.serpCandidates),
     message: typeof result.message === "string" ? result.message : null,
+    ...(isWaitingRun(run) ? { waiting: true } : {}),
     errorCode:
       status === "failed" && typeof result.errorCode === "string" ? result.errorCode : null,
     identityProvenanceUsed:

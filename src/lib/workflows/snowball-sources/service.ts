@@ -234,6 +234,7 @@ export async function prepareNetworkSnowballSource(input: {
   traversal: EventTraversalPolicy;
   participantAccess: EventParticipantAccessConfig;
   writeGraphEdges?: boolean;
+  eventReportKeyHash?: string;
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number) => Promise<void>;
   transport?: PublicSourceTransport;
@@ -258,6 +259,7 @@ export async function prepareNetworkSnowballSource(input: {
         ? input.participantAccess
         : { enabled: false, browserSessionName: input.participantAccess.browserSessionName },
       writeGraphEdges: input.writeGraphEdges,
+      eventReportKeyHash: input.eventReportKeyHash,
       fetchImpl: input.fetchImpl,
       sleepImpl: input.sleepImpl,
       env: input.env,

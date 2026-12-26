@@ -379,6 +379,25 @@ async function reconcileClaimedRun(
   );
 }
 
+/** Close the terminal of a run that has ended, and send the run of its template that waited for that. */
+export async function cleanUpAfterRun(input: {
+  runId: string;
+  templateId: string | null;
+  env: EnvLike;
+  fetchImpl: typeof fetch;
+}): Promise<void> {
+  const { runId, templateId, env, fetchImpl } = input;
+  await reconcileWorkflowTerminalCleanups({ runIds: [runId], env, fetchImpl }).catch(() => undefined);
+  if (!templateId) return;
+  try {
+    // Imported here, because sending a run needs this module.
+    const { sendWaitingRuns } = await import("@/lib/rtx/waiting-runs");
+    await sendWaitingRuns({ env, fetchImpl, templateId });
+  } catch (error) {
+    console.warn("[waiting-runs] Not sent after a run's end:", error);
+  }
+}
+
 function requestTerminalCleanup(
   runId: string,
   key: WorkflowTerminalLifecycleConfigKey,
@@ -439,7 +458,9 @@ function requestTerminalCleanup(
     process.env.VITEST_POOL_ID === undefined
   ) {
     setImmediate(() => {
-      void reconcileWorkflowTerminalCleanups({ runIds: [runId], env, fetchImpl });
+      // An orchestrator's terminal has no line of runs.
+      const templateId = key === RTX_TERMINAL_LIFECYCLE_CONFIG_KEY ? run.templateId : null;
+      void cleanUpAfterRun({ runId, templateId, env, fetchImpl });
     });
   }
   return {

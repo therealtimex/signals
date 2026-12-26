@@ -79,7 +79,13 @@ export interface DispatchCascadeResult {
   /** Those of `childRunIds` that were there already. */
   existingChildRunIds?: string[];
   /** The state of each of `childRunIds` once this report has started what was left to start. */
-  childRuns?: Array<{ runId: string; status: string; startedNow: boolean }>;
+  childRuns?: Array<{
+    runId: string;
+    status: string;
+    startedNow: boolean;
+    /** Signals normally starts this run by itself when the agent of its workflow is done (#556). */
+    waiting?: { behindRunId: string | null };
+  }>;
   contactsNotPassedOn?: ContactsNotPassedOn[];
   reason?: string;
 }
@@ -90,9 +96,10 @@ const STARTED_BY_KEY = "startedBy";
 /** In the same place: the run failed at its start, and certainly nobody works with its contacts. */
 const START_FAILED_KEY = "startFailed";
 
-/** The `config` of a follow-on run whose start failed. */
-export function withFailedStart(config: string | null): string {
+/** The `config` of a follow-on run whose start failed. Any other run keeps its own. */
+export function withFailedStart(config: string | null): string | null {
   const parsed = parseTemplateConfig(config);
+  if (!parsed[CASCADE_CONFIG_KEY]) return config;
   return JSON.stringify({
     ...parsed,
     [CASCADE_CONFIG_KEY]: { ...(parsed[CASCADE_CONFIG_KEY] as object | undefined), [START_FAILED_KEY]: true },

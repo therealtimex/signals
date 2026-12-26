@@ -10,6 +10,11 @@ import {
   type FollowOnActionType,
 } from "@/lib/workflows/cascade-types";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
+import { WAITING_RUN_CONFIG_KEY } from "@/lib/rtx/waiting-run-record";
+import {
+  RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+  RTX_TERMINAL_LIFECYCLE_CONFIG_KEY,
+} from "@/lib/rtx/workflow-terminal-lifecycle";
 import { verifyHmacSignature } from "@/lib/webhooks/workflow-events";
 
 /**
@@ -75,9 +80,16 @@ export async function POST(req: NextRequest) {
         cascadePolicy: customConfig.cascadePolicy === "supervised" ? "supervised" : "immediate",
       }),
     };
-    // Signals finds a template's further threads through this record, so only Signals writes it (#556).
-    // A thread that the caller names stays: the run's completion report goes there.
-    delete mergedConfig[RUN_THREAD_CONFIG_KEY];
+    // Signals decides from these records who has which run, so only Signals writes them (#556). A
+    // thread that the caller names stays: the run's completion report goes there.
+    for (const key of [
+      RUN_THREAD_CONFIG_KEY,
+      WAITING_RUN_CONFIG_KEY,
+      RTX_TERMINAL_LIFECYCLE_CONFIG_KEY,
+      RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
+    ]) {
+      delete mergedConfig[key];
+    }
 
     const run = createWorkflowRun({
       templateId: template.id,

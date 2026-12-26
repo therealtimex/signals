@@ -230,6 +230,8 @@ export async function dispatchSnowballCalendarTask(
         },
         signalsBaseUrl,
         existingRunId: reservation.run.id,
+        // The calendar task needs the answer now, so this run joins an agent that works (#556).
+        cannotWait: true,
       }, env as NodeJS.ProcessEnv, fetchImpl).finally(() => {
         launchesInProgress.delete(reservation.run.id);
       });

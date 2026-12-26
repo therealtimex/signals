@@ -124,6 +124,7 @@ describe("Snowball Calendar dispatch", () => {
       expect.objectContaining({
         templateId: template.id,
         existingRunId: runId,
+        cannotWait: true,
         signalsBaseUrl: "http://127.0.0.1:3010",
         config: expect.objectContaining({
           seedType: "source_url",

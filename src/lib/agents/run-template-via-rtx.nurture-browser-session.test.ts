@@ -186,6 +186,7 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
           _replyThread: { workspaceSlug: "other", threadSlug: "from-config" },
         },
         replyThread,
+        cannotWait: true,
         signalsBaseUrl: "http://127.0.0.1:3099",
       },
       env,

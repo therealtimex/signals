@@ -3,6 +3,8 @@ import {
   stopLateAgentBrowserSessions,
 } from "@/lib/rtx/run-browser-teardown";
 import type { BrowserSessionTeardownResult } from "@/lib/rtx/resource-teardown";
+import { returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
+import { sendWaitingRuns } from "@/lib/rtx/waiting-runs";
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   releaseLostWorkflowDispatches,
@@ -41,7 +43,9 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  *    stayed busy had no upper bound there;
  * 3. end overdue contact runbook jobs and close the sessions of ended ones (#733);
  * 4. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
- * 5. stop browser sessions a late agent left open after its run was settled (#645). Last, because
+ * 5. send the runs that wait until the agent of their template is done (#556), after step 4 has closed
+ *    the terminals of ended runs. It runs even if step 4 fails, and its own failure is logged;
+ * 6. stop browser sessions a late agent left open after its run was settled (#645). Last, because
  *    listing sessions can take RealTimeX many seconds. It runs even if step 4 fails; its own failure,
  *    or a session it could not stop, is logged and tried again later.
  *
@@ -57,6 +61,7 @@ export async function runWorkflowTerminalMaintenancePass(
     releaseStaleRuns?: () => Promise<unknown>;
     sweepRunbooks?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
+    sendWaiting?: () => Promise<unknown>;
     stopLateBrowsers?: () => Promise<BrowserSessionTeardownResult>;
     reportSweepFailure?: boolean;
   } = {},
@@ -78,6 +83,9 @@ export async function runWorkflowTerminalMaintenancePass(
   try {
     await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
   } finally {
+    await Promise.resolve()
+      .then(deps.sendWaiting ?? (() => sendWaitingRuns()))
+      .catch((error) => console.warn("[workflow-terminal-cleanup] Waiting runs were not sent:", error));
     await runLateBrowserCheck(deps.stopLateBrowsers ?? (() => stopLateAgentBrowserSessions()));
   }
   if (deps.reportSweepFailure && [lostDispatches, staleRuns, runbooks].some((sweep) => sweep.status === "rejected")) {
@@ -127,7 +135,10 @@ export function initWorkflowTerminalCleanupReconciler(
     intervalId.unref();
   }
 
-  startupPass = runCleanupPass(options.reconcile ?? (() => runWorkflowTerminalMaintenancePass({ reportSweepFailure: true })));
+  startupPass = runCleanupPass(options.reconcile ?? (() => {
+    returnInterruptedSends();
+    return runWorkflowTerminalMaintenancePass({ reportSweepFailure: true });
+  }));
   return startupPass;
 }
 
