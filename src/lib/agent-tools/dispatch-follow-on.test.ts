@@ -116,6 +116,23 @@ describe("dispatch_follow_on_workflow Agent Tool", () => {
       ]);
     });
 
+    it("names each contact once, also one that an earlier run has", async () => {
+      const { reached } = withProfilePipeline();
+      const ada = createContact({ name: "Ada Probe" }).id;
+      const parentWorkflowRunId = parentRun().id;
+      const dispatch = (contactIds: string[]) => handleDispatchFollowOnWorkflow({
+        parentWorkflowRunId, followOnAction: "profile_pipeline", contactIds,
+      });
+      await dispatch([ada]);
+      await vi.waitFor(() => expect(reached).toEqual([ada]));
+
+      const result = await dispatch(["deleted-contact", ada, ada]);
+      expect(result.success).toBe(false);
+      expect(result.contactsNotPassedOn).toEqual([
+        { followOnAction: "profile_pipeline", childRunId: result.childRunId, contactIds: ["deleted-contact", ada] },
+      ]);
+    });
+
     it("says so when the run fails, and leaves the orchestrator at work", async () => {
       vi.spyOn(rtxEnv, "isRtxEmbedded").mockReturnValue(true);
       const thread = vi.spyOn(orchestratorThread, "getOrCreateOrchestratorThread");
