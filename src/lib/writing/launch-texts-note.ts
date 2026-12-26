@@ -58,7 +58,7 @@ function canBePublic(source: Entry, scope: string): boolean {
 function sayWrittenWith(after: LaunchRow, starts: string[]): string[] {
   const all = launchEntries(asJudged(after));
   const ids = [...new Set(starts.flatMap((start) => textsWrittenWith(after, start, all).map(({ id }) => id)))];
-  return ids.length === 0 ? [] : [`These texts were written while that was private: ${ids.join(", ")}. The same call has to send each of them, or an empty text or list in its place. If you can't read them, write them anew when the person agrees, or ask the person for the approval, which normally opens them, too.`];
+  return ids.length === 0 ? [] : [`These texts were written while that was private: ${ids.join(", ")}. The same call has to send each of them, or, except for the core, an empty text or list in its place. If you can't read them, write them anew when the person agrees, or ask the person for the approval, which normally opens them, too.`];
 }
 
 function idsOf(sources: Entry[]): string {

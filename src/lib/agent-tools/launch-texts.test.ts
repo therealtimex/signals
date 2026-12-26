@@ -487,6 +487,24 @@ describe("texts of a launch that can quote something private (#8)", () => {
         expectShown(await viewed(other));
       });
 
+      it("doesn't advise to leave the core empty, and an empty one is refused with a schema version", async () => {
+        const id = await twoLists(PAGE);
+        const entry = { ...PAGE, sensitivity: PUBLIC };
+        const held = await sendEntry(id, entry, without("texts"));
+        expect(held.message).toContain("The same call has to send each of them, or, except for the core, an empty text or list in its place.");
+        // The first read of a launch stores a key.
+        await read(id);
+        const before = stored(id);
+        const sent = sendEntry(id, entry, WHOLE, {}, { ...TEXTS, message: { ...TEXTS.message, core: "" } });
+        if (legacy) {
+          expect((await sent).message).not.toContain("private:");
+          expect((await viewed(id)).message.core).toBe("");
+        } else {
+          await expect(sent).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+          expect(stored(id)).toEqual(before);
+        }
+      });
+
       it("opens the brief when a call follows it", async () => {
         const id = await twoLists(briefEntry("not-known-yet"), { brief: "SECRET brief" });
         const entry = briefEntry(id, PUBLIC);

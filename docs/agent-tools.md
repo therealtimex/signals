@@ -1274,8 +1274,9 @@ to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: tru
 - **Texts from before the record** are judged by what is private in the launch now.
 - **Sending back.** `null` with the mark stands for the stored text; so does a field that is
   still hidden when the call arrives and is `null` or left out. The marks are never stored. A field with a value replaces the stored text, also when
-  that was hidden from the caller: do that only when the person agrees. An empty text or list removes it.
-  No page of Signals shows these texts, and Signals keeps no earlier version of them.
+  that was hidden from the caller: do that only when the person agrees. An empty text or list removes it;
+  only the core of a launch with `schemaVersion` can't be empty. No page of Signals shows these texts, and
+  Signals keeps no earlier version of them.
 - **A draft needs none of them.** `upsert_variant` takes the spine's `id` and `hash`, which the view has.
 - **Hidden claims** come without `locator`, too (`locatorRedacted: true`). `facts.sellerProof` still names
   the claims that come from the offering. A hidden note comes without its text; sent back like that
@@ -1293,8 +1294,8 @@ to it: `coreRedacted: true`, `cta.textRedacted: true`, `cohortLabelRedacted: tru
   - `level: "public"` in each list that has the source;
   - for a page or note its text (`excerpt` or `text`);
   - `claims` in which each claim taken from the source has its text or is left out;
-  - each text of the launch that was written while the source was private, anew or as it is, or an empty text
-    or list in its place. Whoever can't read them writes them anew when the person agrees.
+  - each text of the launch that was written while the source was private, anew or as it is, or, except for
+    the core, an empty text or list in its place. Whoever can't read them writes them anew when the person agrees.
 
   A source that was taken off and comes back under its ID counts as private until then, too. The person's
   approval lets agents read the source, its claims and these texts in one step, except a text that was also
