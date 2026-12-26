@@ -1,7 +1,19 @@
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { z } from "zod";
-import { launchCompositionSchema, userApprovalSchema } from "@/lib/writing/contracts";
+import { launchCompositionSchema } from "@/lib/writing/contracts";
+import {
+  contextApprovalHolds,
+  ensureEvidenceKey,
+  evidenceRevision,
+  GIVEN_BY_ID,
+  isBoundApproval,
+} from "@/lib/writing/evidence-approval";
+import {
+  baseSensitivity,
+  effectiveSourceSensitivity,
+  type Sensitivity,
+} from "@/lib/writing/source-sensitivity";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
 import { readWritingIntentRecord } from "@/lib/writing/writing-intent";
 import { AgentToolError } from "@/lib/agent-tools/types";
@@ -111,23 +123,6 @@ export const getWritingContextSchema = z.object({
   includeSources: z.boolean().optional().default(true),
 });
 
-type SensitivityReason =
-  | "public_default"
-  | "private_content_type"
-  | "inbound"
-  | "user_marked"
-  | "launch_local_only";
-
-type Sensitivity = {
-  level: "public" | "private";
-  reason: SensitivityReason;
-  contextApproval?: true;
-};
-
-function hasDurableContextApproval(value: unknown): boolean {
-  return userApprovalSchema.safeParse(value).success;
-}
-
 function parseObject(value: unknown): Record<string, unknown> {
   if (typeof value === "string") {
     try {
@@ -150,17 +145,6 @@ function parseArray(value: unknown): Record<string, unknown>[] {
     : [];
 }
 
-function baseSensitivity(item: {
-  contentType: string;
-  direction: string | null;
-}): Sensitivity {
-  if (item.contentType === "email" || item.contentType === "dm") {
-    return { level: "private", reason: "private_content_type" };
-  }
-  if (item.direction === "inbound") return { level: "private", reason: "inbound" };
-  return { level: "public", reason: "public_default" };
-}
-
 function launchWriting(launch: { metadata: string | null }): Record<string, unknown> | null {
   const value = parseObject(launch.metadata).writing;
   return value && typeof value === "object" && !Array.isArray(value)
@@ -176,15 +160,12 @@ function hasStoredContentApproval(input: {
   const launch = getLaunchById(input.launchId);
   const writing = launch ? launchWriting(launch) : null;
   if (!writing) return false;
-  return parseArray(writing.sources).some((source) => {
-    const sensitivity = parseObject(source.sensitivity);
-    return (
-      source.id === input.sourceId &&
-      source.kind === "content_item" &&
-      source.contentItemId === input.contentItemId &&
-      hasDurableContextApproval(sensitivity.contextApproval)
-    );
-  });
+  return parseArray(writing.sources).some((source) =>
+    source.id === input.sourceId &&
+    source.kind === "content_item" &&
+    source.contentItemId === input.contentItemId &&
+    contextApprovalHolds(source),
+  );
 }
 
 function normalizedNonBlank(value: string, field: string): string {
@@ -453,41 +434,6 @@ export async function handleUpdateContentDraft(
   });
 }
 
-function effectiveSourceSensitivity(input: {
-  stored: Record<string, unknown>;
-  launchScope: string;
-  content?: { contentType: string; direction: string | null };
-}): Sensitivity {
-  const stored = parseObject(input.stored.sensitivity);
-  const contextApproval = hasDurableContextApproval(stored.contextApproval);
-  if (input.launchScope === "local_only") {
-    return {
-      level: "private",
-      reason: "launch_local_only",
-      ...(contextApproval ? { contextApproval: true as const } : {}),
-    };
-  }
-  if (input.content) {
-    const base = baseSensitivity(input.content);
-    if (base.level === "private") {
-      return { ...base, ...(contextApproval ? { contextApproval: true as const } : {}) };
-    }
-  }
-  if (stored.level === "private") {
-    return {
-      level: "private",
-      reason:
-        stored.reason === "private_content_type" ||
-        stored.reason === "inbound" ||
-        stored.reason === "launch_local_only"
-          ? stored.reason
-          : "user_marked",
-      ...(contextApproval ? { contextApproval: true as const } : {}),
-    };
-  }
-  return { level: "public", reason: "public_default" };
-}
-
 function sourceView(source: Record<string, unknown>, launchScope: string) {
   const content =
     source.kind === "content_item" && typeof source.contentItemId === "string"
@@ -622,6 +568,15 @@ function projectLaunchWriting(
   };
 }
 
+/** The mark stands for the binding, which is a hash of the claim's text. The person's words can quote it. */
+function boundApprovalView(value: unknown, hidden: boolean) {
+  const { boundTo: _boundTo, ...stored } = parseObject(value);
+  const approval: Record<string, unknown> = { ...stored, [GIVEN_BY_ID]: true };
+  if (!hidden) return approval;
+  const { note: _note, ...evidence } = parseObject(approval.evidence);
+  return { ...approval, evidence };
+}
+
 function projectSpine(
   value: unknown,
   includeSources: boolean,
@@ -636,12 +591,16 @@ function projectSpine(
       redacted.add(source.id);
     }
   }
-  const claims = parseArray(spine.claims).map((claim) => ({
-    ...claim,
-    ...(typeof claim.sourceId === "string" && redacted.has(claim.sourceId)
-      ? { text: null, redacted: true }
-      : {}),
-  }));
+  const claims = parseArray(spine.claims).map((claim) => {
+    const hidden = typeof claim.sourceId === "string" && redacted.has(claim.sourceId);
+    return {
+      ...claim,
+      ...(isBoundApproval(claim.outputApproval)
+        ? { outputApproval: boundApprovalView(claim.outputApproval, hidden) }
+        : {}),
+      ...(hidden ? { text: null, redacted: true } : {}),
+    };
+  });
   return {
     schemaVersion: spine.schemaVersion,
     id: spine.id,
@@ -711,6 +670,7 @@ export async function handleGetWritingContext(
   // Observe the objective's workspace sources first (#549, ADR-549-24), so the variants below
   // already reflect any revocation a changed source caused.
   const objectiveObservation = await observeObjectiveSources(input.launchId);
+  const evidenceKey = ensureEvidenceKey(input.launchId);
   const launch = getLaunchById(input.launchId)!;
   const writing = launchWriting(launch);
   const sources = parseArray(writing?.sources);
@@ -825,6 +785,10 @@ export async function handleGetWritingContext(
   const briefRedacted = briefSensitivity.level === "private" && !briefApproved;
   const sourceViews = sources.map((source) => sourceView(source, launch.scope));
   const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope);
+  if (writingView && writing && evidenceKey) {
+    // approve_launch_evidence asks for it, so that what was read is what gets approved (#562).
+    writingView.evidenceRevision = evidenceRevision(launch.id, writing, evidenceKey);
+  }
   const composition = launchCompositionSchema.safeParse(writing?.composition);
   if (writingView && composition.success) {
     // The stamped scope, projected so the agent reads the operator's objective from Signals rather

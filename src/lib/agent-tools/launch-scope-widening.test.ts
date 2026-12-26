@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { PUT as updateLaunchRoute } from "@/app/api/launches/[id]/route";
-import { db } from "@/lib/db/client";
+import Database from "better-sqlite3";
+import { db, dbPath } from "@/lib/db/client";
 import { browserConnections, contentItems, embeddings, graphEdges, launches, platformTargets, variants } from "@/lib/db/schema";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { createContentItem } from "@/lib/db/queries/content";
@@ -19,6 +20,12 @@ import { buildWritingTemplateConfig } from "@/lib/workflows/signals-writing";
 import { resetCoreTables } from "@/test/db";
 
 const BRIEF = "Private nurture brief for a single contact.";
+
+const launchRead = vi.hoisted(() => ({ after: null as null | (() => void) }));
+vi.mock("@/lib/db/queries/launches", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/db/queries/launches")>();
+  return { ...original, getLaunchById: (id: string) => { const launch = original.getLaunchById(id); launchRead.after?.(); return launch; } };
+});
 
 function target() {
   db.insert(browserConnections).values({ id: "connection-1", sessionName: "scope-test", kind: "dedicated", status: "active" }).run();
@@ -346,8 +353,8 @@ function acceptingRtxFetch(threadSlug: string) {
 
 /**
  * Runs the writing template for a launch through the real runTemplateViaRtx. On an accepted dispatch
- * it calls recordWritingLaunchRun, which re-sends the launch's stored metadata.writing through
- * upsertLaunch with no scope (run-template-via-rtx.ts).
+ * it calls recordWritingLaunchRun, which adds the run to the launch through upsertLaunch with no scope
+ * (run-template-via-rtx.ts).
  */
 async function runWritingTemplate(launchId: string, threadSlug: string) {
   const template = createTemplate({
@@ -384,6 +391,36 @@ const WIDENING_WITH_CONTENT = (id: string) => ({
 
 describe("#554 callback/retry: a writing run's launch record and a retried refused widening", () => {
   beforeEach(() => { resetCoreTables(); db.delete(embeddings).run(); target(); });
+
+  // #562: the record reads the launch's runs first, so nobody else may write until it is stored.
+  it("a writing template run's launch record holds the write lock from its read on", async () => {
+    const created = await localOnlyLaunch(sourceItem().id);
+    const revision = async () => (await invokeAgentTool("get_writing_context", { launchId: created.id }) as { launch: { writing: { evidenceRevision: string } } }).launch.writing.evidenceRevision;
+    const before = await revision();
+    const outcomes: string[] = [];
+    launchRead.after = () => {
+      if (!/recordRunOnLaunch|recordWritingLaunchRun/.test(new Error().stack ?? "")) return;
+      const other = new Database(dbPath, { timeout: 0 });
+      try {
+        other.prepare("UPDATE launches SET metadata = '{}' WHERE id = ?").run(created.id);
+        outcomes.push("written");
+      } catch (error) {
+        outcomes.push((error as Error).message);
+      } finally {
+        other.close();
+      }
+    };
+    try {
+      const run = await runWritingTemplate(created.id, "writing-thread-lock");
+      launchRead.after = null;
+      expect(storedRuns(created.id)).toEqual(["run-1", run]);
+    } finally {
+      launchRead.after = null;
+    }
+    expect(outcomes).toEqual(["database is locked"]);
+    // It sends no evidence, so what a person is being asked about right now can still be approved.
+    expect(await revision()).toBe(before);
+  });
 
   it("a writing template run's launch record keeps a local_only launch local_only with launch_local_only labels, run after run", async () => {
     const item = sourceItem();

@@ -67,6 +67,7 @@ export const TOOLS_BY_TYPE: Record<string, string[]> = {
     "get_content",
     "query_graph",
     "get_writing_context",
+    "approve_launch_evidence",
     "list_voice_profiles",
     "get_voice_profile",
     "upsert_voice_profile",
@@ -94,6 +95,7 @@ export const TOOLS_BY_TYPE: Record<string, string[]> = {
 export const WRITING_COMPOSITION_TOOLS = [
   "get_writing_context",
   "get_content",
+  "approve_launch_evidence",
   "list_voice_profiles",
   "get_voice_profile",
   "upsert_voice_profile",

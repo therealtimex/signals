@@ -54,8 +54,27 @@ export function computeAuditInputHash(
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A bound context approval lets an agent read a source; it changes no evidence and no permission to
+ * publish, so it stays out of the spine hash and existing audits and approvals keep standing (#562).
+ * Approvals without `boundTo` count as they always did, so no stored hash changes.
+ */
+function withoutBoundContextApproval(source: unknown): unknown {
+  if (!isRecord(source) || !isRecord(source.sensitivity)) return source;
+  const { contextApproval, ...sensitivity } = source.sensitivity;
+  return isRecord(contextApproval) && contextApproval.boundTo !== undefined ? { ...source, sensitivity } : source;
+}
+
 export function computeSpineHash(spine: Record<string, unknown>): string {
-  return sha256Canonical({ sources: spine.sources, claims: spine.claims, message: spine.message });
+  return sha256Canonical({
+    sources: Array.isArray(spine.sources) ? spine.sources.map(withoutBoundContextApproval) : spine.sources,
+    claims: spine.claims,
+    message: spine.message,
+  });
 }
 
 export function computeVoiceProfileHash(doc: Record<string, unknown>): string {

@@ -5,6 +5,7 @@ import {
   nextStepIndex,
   updateWorkflowRun,
 } from "@/lib/db/queries/workflows";
+import { db } from "@/lib/db/client";
 import { getTemplate, updateTemplate } from "@/lib/db/queries/workflow-templates";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
 import { getPlatformTargetById } from "@/lib/db/queries/platform-targets";
@@ -227,10 +228,22 @@ function recordWritingLaunchRun(input: {
   if (!isSignalsWritingTemplateConfig(input.config)) return;
   const writingConfig = readSignalsWritingTemplateConfig(input.config);
   if (!writingConfig?.launchId) return;
-  const launch = getLaunchById(writingConfig.launchId);
+  const { launchId, mode } = writingConfig;
+  // Read and write under one lock, and send only what the run changes (#562): the whole document would
+  // undo an approval or withdrawal that another process records in between.
+  db.transaction(() => recordRunOnLaunch({ ...input, launchId, mode }), { behavior: "immediate" });
+}
+
+function recordRunOnLaunch(input: {
+  launchId: string;
+  mode: string;
+  workflowRunId: string;
+  startedAt: number;
+  rtxThreadSlug: string;
+}): void {
+  const launch = getLaunchById(input.launchId);
   if (!launch) return;
-  const metadata = parseObject(launch.metadata);
-  const writing = parseObject(metadata.writing);
+  const writing = parseObject(parseObject(launch.metadata).writing);
   const priorRuns = Array.isArray(writing.runs)
     ? writing.runs.filter((run) => {
         const record = parseObject(run);
@@ -242,15 +255,13 @@ function recordWritingLaunchRun(input: {
     name: launch.name,
     status: launch.status === "draft" ? "generating" : launch.status,
     metadata: {
-      ...metadata,
       writing: {
-        ...writing,
         approvalPolicy: writing.approvalPolicy ?? getWritingApprovalPolicy(),
         runs: [
           ...priorRuns,
           {
             workflowRunId: input.workflowRunId,
-            mode: writingConfig.mode,
+            mode: input.mode,
             startedAt: input.startedAt,
             rtxThreadSlug: input.rtxThreadSlug,
           },

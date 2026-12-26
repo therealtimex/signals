@@ -59,7 +59,7 @@ come only from persisted server records. Load `core/personality.md` for the card
 | Mode | Load | Tools |
 |---|---|---|
 | `voice build` / `voice approve` | `core/voice.md` | `get_writing_context`, `query_content`, `get_content`, `list_voice_profiles`, `get_voice_profile`, `upsert_voice_profile`, `approve_voice_profile` |
-| `spine` | `core/claims.md`, `core/lineage.md` | `get_writing_context`, `get_content`, `upsert_launch` |
+| `spine` | `core/claims.md`, `core/lineage.md` | `get_writing_context`, `get_content`, `upsert_launch`, `approve_launch_evidence` |
 | `draft` | `core/personality.md`, `core/claims.md`, `core/voice.md`, one platform overlay; `core/audit.md` only in a full lane | `upsert_variant` |
 | `adapt` / `revise` / `humanize` | draft loads plus `core/adapt.md`; audit only in a full lane | `get_content`, `query_graph`, `upsert_variant` |
 | `audit` | `core/personality.md`, `core/audit.md`, one platform overlay; `bound`/`source_stale` only | `upsert_variant` |
@@ -197,6 +197,7 @@ publish.
 9. Never publish without a separate explicit instruction; hand off through `send-to-agent`.
 10. Never compute hashes or counts by hand; use `scripts/writing-cli.cjs` and server responses.
 11. Never send partial `metadata.writing` arrays to `upsert_launch`; arrays replace on merge.
+    Record approvals of sources and claims by ID with `approve_launch_evidence`.
 12. Never create, edit, patch, or delete `IDENTITY.md`, `SOUL.md`, `VOICE.md`, `BRAND.md`, or
     `AGENTS.md`; use `propose_personality_projection` and user approval for Personality changes.
 13. Never manufacture Personality snapshots, hashes, workspace, identity, or target fields;

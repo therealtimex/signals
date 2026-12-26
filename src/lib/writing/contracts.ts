@@ -25,6 +25,11 @@ export const approvalEvidenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("api"), caller: z.string().min(1) }).passthrough(),
 ]);
 export const userApprovalSchema = z.object({ by: z.literal("user"), at: unixSeconds, evidence: approvalEvidenceSchema }).passthrough();
+/**
+ * What an approval given by ID stands for (#562). Only `approve_launch_evidence` writes it, as
+ * `boundTo` inside the approval: the approval holds while the entry still has this hash.
+ */
+export const approvalBindingSchema = z.object({ sha256: z.string().min(1), recordedAt: unixSeconds }).strict();
 export const policyApprovalSchema = z.object({ by: z.literal("policy"), at: unixSeconds }).passthrough();
 
 export const sourceSensitivitySchema = z.object({

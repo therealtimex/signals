@@ -43,6 +43,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `create_content_draft` | Idempotently create a single-platform writing draft with ordered units |
 | `update_content_draft` | Revise an editable writing draft; use `expectedUpdatedAt` for concurrency |
 | `get_writing_context` | Privacy-filtered Launch sources, niches, targets, variants, capabilities, and approval policy |
+| `approve_launch_evidence` | Record by ID the approval that you report for a launch's private sources (`context`) or private claims (`output`), or withdraw it; never sends a text. Needs `evidenceRevision` from `get_writing_context` and the person's words. Posts in `writing.postsNotStopped` still go out: stop one that isn't out yet with `update_publish_job` and `status: "failed"`, which works until its publish script has checked the job. One without a `publishJobId` can't be stopped here |
 | `list_voice_profiles` / `get_voice_profile` | Read immutable voice-profile versions and authoritative lifecycle state |
 | `upsert_voice_profile` | Register new immutable voice content as a draft version |
 | `approve_voice_profile` | Approve the latest admissible draft with durable user evidence |
@@ -126,7 +127,8 @@ Scores and metrics are validated at the query layer. Grounding uses shared-scope
 1. Read the privacy-filtered spine, voice, Personality status, target representation/capability,
    and variant state with `get_writing_context`.
 2. Persist a complete hash-stamped spine with `upsert_launch`; partial updates deep-merge and
-   preserve durable approvals.
+   preserve durable approvals. To record a person's approval of private sources or claims, call
+   `approve_launch_evidence` with their IDs instead of sending the entries again.
 3. Persist each native draft and structured audit with `upsert_variant` and
    `generationMetadata.kind: "signals-writing"`. For skill 1.1.0+, pass only
    `metadata.writing.personality: { "bindingId": "pb_..." }`; never copy hashes, workspace,

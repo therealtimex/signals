@@ -7,6 +7,7 @@ import { launches, variants } from "@/lib/db/schema";
 import { getNeighbors } from "@/lib/db/queries/graph";
 import { listVariantsByLaunchId } from "@/lib/db/queries/variants";
 import type { Launch, PaginatedResult } from "@/lib/db/types";
+import { withoutEvidenceKey } from "@/lib/writing/evidence-approval";
 import { mergeLaunchMetadata } from "@/lib/writing/launch-writing";
 import { revokeVariantsForSpineChange } from "@/lib/writing/variant-writing";
 
@@ -145,7 +146,17 @@ export type UpsertLaunchResult = Launch & {
   writing?: { spineHash: string | null; revokedVariantIds: string[] };
 };
 
+/**
+ * The update reads, merges and writes the whole writing document, so it holds the write lock
+ * throughout: an approval that another process records or withdraws in between is never undone (#562).
+ */
 export function upsertLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
+  return input.id
+    ? db.transaction(() => writeLaunch(input), { behavior: "immediate" })
+    : writeLaunch(input);
+}
+
+function writeLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
   const now = Math.floor(Date.now() / 1000);
 
   if (input.id) {
@@ -174,6 +185,7 @@ export function upsertLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
       incomingMetadata: input.metadata,
       launchId: existing.id,
       scope,
+      storedScope: existing.scope,
       writingScopeToken: input.writingScopeToken,
     });
     const revokedVariantIds = db.transaction(() => {
@@ -194,7 +206,8 @@ export function upsertLaunch(input: UpsertLaunchInput): UpsertLaunchResult {
             ? input.workflowTemplateId
             : existing.workflowTemplateId,
         scope,
-        metadata: JSON.stringify(merged.metadata),
+        // A brief can be a hidden source too: an unchanged revision would confirm a guess of it.
+        metadata: JSON.stringify(input.brief !== undefined ? withoutEvidenceKey(merged.metadata) : merged.metadata),
         launchedAt: input.launchedAt !== undefined ? input.launchedAt : existing.launchedAt,
         completedAt:
           input.completedAt !== undefined ? input.completedAt : existing.completedAt,
