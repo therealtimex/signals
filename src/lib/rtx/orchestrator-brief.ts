@@ -4,6 +4,8 @@ import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url
 import { writeRtxWorkspaceBriefFile, orchestratorEventBriefRelativePath } from "@/lib/rtx/workspace-brief-files";
 import type { EnvLike } from "@/lib/rtx/env";
 import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
+import type { FollowOnActionType } from "@/lib/workflows/cascade-types";
+import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 
 export interface BuildOrchestratorBriefOptions {
   eventPayload: WorkflowCompletedEventPayload;
@@ -13,6 +15,13 @@ export interface BuildOrchestratorBriefOptions {
   };
   signalsBaseUrl?: string;
 }
+
+const FOLLOW_ON_ACTIONS = {
+  nurture: "contact_nurture",
+  patrol: "social_patrol",
+  profile_pipeline: "profile_pipeline",
+  review: "profile_pipeline",
+} as const satisfies Record<string, FollowOnActionType>;
 
 /**
  * Builds a structured Markdown brief for the Signals Orchestrator agent.
@@ -39,6 +48,18 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
   const targetThreadSlug = eventPayload.targetThread?.slug ?? "signals-orchestrator";
   const cascadePolicy = eventPayload.cascadeConfig?.cascadePolicy ?? "immediate";
   const cohortSize = eventPayload.createdContactIds ? eventPayload.createdContactIds.length : 0;
+
+  const followOnAction = FOLLOW_ON_ACTIONS[suggestedAction];
+  // Written to be copied, so it has the contacts, and no more of them than one run takes.
+  const exampleCall = JSON.stringify({
+    tool: "dispatch_follow_on_workflow",
+    input: {
+      parentWorkflowRunId: eventPayload.runId,
+      followOnAction,
+      contactIds: (eventPayload.createdContactIds ?? [])
+        .slice(0, followOnAction === "profile_pipeline" ? PROFILE_PIPELINE_MAX_BATCH : undefined),
+    },
+  });
 
   const lines = [
     `# Signals Orchestrator Handoff Brief`,
@@ -83,13 +104,13 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
     "",
     "## Execution Instructions",
     `1. Review the cohort analysis and recommendation above.`,
-    `2. If cascade policy is immediate (or operator approves): dispatch the recommended workflow:`,
-    `   - For Profile Pipeline: call agent tool \`start_workflow\` or \`dispatch_follow_on_workflow\` with template "Contact profile pipeline" and target contact IDs.`,
-    `   - For Contact Nurture: call agent tool \`dispatch_follow_on_workflow\` with action "contact_nurture".`,
-    `   - For Social Patrol: call agent tool \`start_workflow\` with template "Social Intent Patrol".`,
+    `2. If cascade policy is immediate (or operator approves): dispatch the recommended workflow with agent tool \`dispatch_follow_on_workflow\`:`,
+    `   - For Profile Pipeline: \`followOnAction\` "profile_pipeline". It needs contacts, and a run takes at most ${PROFILE_PIPELINE_MAX_BATCH}. For more, make one call for each ${PROFILE_PIPELINE_MAX_BATCH}.`,
+    `   - For Contact Nurture: \`followOnAction\` "contact_nurture".`,
+    `   - For Social Patrol: \`followOnAction\` "social_patrol".`,
     `3. To invoke tools via REST:`,
     `   POST ${baseUrl}/api/agent-tools/invoke with JSON:`,
-    `   \`{ "tool": "dispatch_follow_on_workflow", "input": { "parentRunId": "${eventPayload.runId}", "overrideAction": "${suggestedAction === "patrol" ? "social_patrol" : suggestedAction === "nurture" ? "contact_nurture" : "profile_pipeline"}" } }\``,
+    `   \`${exampleCall}\``,
     `4. Report a concise summary in this thread describing the follow-on workflows triggered.`,
     `5. TEARDOWN & RESOURCE RELEASE PROTOCOL: ${ORCHESTRATOR_TERMINAL_TEARDOWN_AFTER_DISPATCH}`,
   ];
