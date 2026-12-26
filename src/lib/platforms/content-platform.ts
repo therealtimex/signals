@@ -91,11 +91,14 @@ const PLATFORM_HOSTS: ReadonlyArray<readonly [Platform, readonly string[]]> = [
 /** Hosts that count only as they are. LinkedIn gives out `lnkd.in` addresses for its posts (#817). */
 const SHORT_LINK_HOSTS: Readonly<Record<string, Platform>> = { "lnkd.in": "linkedin" };
 
+/** `https:` or `mailto:`, but not the host and port of `x.com:443/acme`. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i;
+
 /** The host of an address, also of one stored without its scheme (`x.com/acme/status/1`). */
 function hostOf(address: string): string | null {
   const url = address.trim();
   try {
-    return new URL(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`).hostname.toLowerCase() || null;
+    return new URL(SCHEME.test(url) ? url : `https://${url}`).hostname.toLowerCase() || null;
   } catch {
     return null;
   }

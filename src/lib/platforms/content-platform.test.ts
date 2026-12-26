@@ -45,6 +45,8 @@ describe("platformFromPlatformUrl", () => {
   it("still reads an address that was stored without https://", () => {
     expect(platformFromPlatformUrl("www.linkedin.com/feed/update/urn:li:share:1")).toBe("linkedin");
     expect(platformFromPlatformUrl(" x.com/acme/status/1 ")).toBe("x");
+    expect(platformFromPlatformUrl("linkedin.com:443/posts/1")).toBe("linkedin");
+    expect(platformFromPlatformUrl("x.com:443")).toBe("x");
   });
 });
 
