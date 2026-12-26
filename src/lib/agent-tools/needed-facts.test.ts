@@ -4,12 +4,14 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { browserConnections, platformTargets } from "@/lib/db/schema";
+import { browserConnections, contentItems, platformTargets } from "@/lib/db/schema";
 import { createContentItem } from "@/lib/db/queries/content";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { holdsText } from "@/lib/writing/fact-use";
 import { WRITING_SURFACE_CAPABILITIES } from "@/lib/writing/capabilities";
 import type { SurfaceId } from "@/lib/writing/surfaces";
 import { resetCoreTables } from "@/test/db";
@@ -18,6 +20,7 @@ type Entry = Record<string, unknown>;
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.claude/skills/signals-writing");
 const helper = createRequire(import.meta.url)(path.join(SKILL_DIR, "scripts/writing-cli.cjs")) as {
   measure(surface: string, input: { texts: string[] }): { units: Entry; hard: Entry };
+  holdsText(within: string, text: string): boolean;
   deriveClaims(spine: Entry, claimMap: Entry[], judged?: Entry): Entry & { missing: string[] };
   deriveVerdict(audit: Entry, spine: Entry): string;
   precheck(variant: Entry, spine: Entry): { ok: boolean; problems: { reason: string }[] };
@@ -246,6 +249,49 @@ describe("needed facts and their reasons (#551)", () => {
     expect(storedSpine(id).message.selection).toEqual([]);
   });
 
+  it.each(["shared", "local_only"] as const)("keeps every hidden reason when the view of a %s launch of the older format is sent back", async (scope) => {
+    const item = createContentItem({ body: "Sent mail", contentType: "email", status: "published", origin: "authored" } as Parameters<typeof createContentItem>[0]);
+    const spine = {
+      id: "spn_old00001", hash: "old",
+      sources: [HIDDEN, source("src_note0001", "Hidden note", PRIVATE), { id: "src_item0001", kind: "content_item", contentItemId: item.id, sensitivity: PRIVATE }, ...SOURCES],
+      claims: [...CLAIMS, claim("clm_hidden01", "Hidden text", "src_hidden1"), { id: "clm_nosource", text: "No source" }],
+      message: { core: "Core", selection: ["src_hidden1", "src_note0001", "src_item0001", "src_news01"].map((sourceId) => ({ sourceId, reason: `About ${sourceId}` }))
+        .concat(["clm_hidden01", "clm_nosource", "clm_hiring01"].map((claimId) => ({ claimId, reason: `About ${claimId}` })) as never) },
+    };
+    const views = [{}, { includeLocalOnly: true }];
+    for (const flag of views) {
+      const { id } = await invokeAgentTool("upsert_launch", { name: "Old", scope, metadata: { writing: { spine } } }) as { id: string };
+      // Twice, because this format stores a hidden entry without its text.
+      for (let time = 0; time < 2; time += 1) {
+        const view = await invokeAgentTool("get_writing_context", { launchId: id, ...flag }) as Context;
+        expect(JSON.stringify(view)).not.toContain("About src_hidden1");
+        await sendSpine(id, view.launch.writing.spine);
+        expect(storedSpine(id).message.selection).toEqual(spine.message.selection);
+      }
+      // A text that comes later is another text.
+      const { spine: view } = (await read(id)).launch.writing;
+      await sendSpine(id, {
+        ...view,
+        sources: view.sources.map((entry) => entry.id === "src_hidden1" ? { ...entry, excerpt: "My own page" } : entry),
+      });
+      const kept = JSON.stringify(storedSpine(id).message.selection);
+      expect(kept).not.toMatch(/About (src_hidden1|clm_hidden01)/);
+      expect(kept).toContain("About src_note0001");
+    }
+  });
+
+  it("drops a reason when its source got another text and the call sends no spine", async () => {
+    const post = createContentItem({ body: "First text", contentType: "post", status: "published", origin: "authored" } as Parameters<typeof createContentItem>[0]);
+    const selection = [...NEEDED.selection, { sourceId: "src_item0001", reason: "About the first text" }];
+    const id = await launch({ ...NEEDED, selection }, [...SOURCES, { id: "src_item0001", kind: "content_item", contentItemId: post.id, sensitivity: PUBLIC }]);
+    const setPolicy = (approvalPolicy: string) => invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { approvalPolicy } } });
+    await setPolicy("auto_low_risk");
+    expect(storedSpine(id).message.selection).toEqual(selection);
+    db.update(contentItems).set({ body: "Second text" }).where(eq(contentItems.id, post.id)).run();
+    await setPolicy("explicit");
+    expect(storedSpine(id).message.selection).toEqual(NEEDED.selection);
+  });
+
   it("shows the reasons and facts of a private launch only with includeLocalOnly", async () => {
     const id = await launch({ ...NEEDED, selection: [{ claimId: "clm_hiring01", reason: "PRIVATEWORD one" }, { sourceId: "src_news01", reason: "PRIVATEWORD two" }, { sourceId: "src_hidden1", reason: "SECRETWORD" }] }, [...SOURCES, HIDDEN]);
     await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", scope: "local_only" });
@@ -299,6 +345,79 @@ describe("needed facts and their reasons (#551)", () => {
     expect(await factsOf(id, await save(post))).toMatchObject({ needed: [{ use: "used" }], alsoUsed: [] });
   });
 
+  describe("with an item of another, private launch as source", () => {
+    const privateItem = async (status = "draft") => {
+      const other = await invokeAgentTool("upsert_launch", { name: "Private", scope: "local_only" }) as { id: string };
+      return createContentItem({ body: "Item body", title: "ITEMTITLE", contentType: "post", status, origin: "authored", platformData: JSON.stringify({ writing: { launchId: other.id } }) } as Parameters<typeof createContentItem>[0]);
+    };
+    const itemSource = (contentItemId: string) => ({ id: "src_item0001", kind: "content_item", contentItemId, title: "ITEMTITLE", sensitivity: PUBLIC });
+
+    it.each(["draft", "published"])("keeps the hash and the approval when the view is sent back unchanged (%s)", async (status) => {
+      const item = await privateItem(status);
+      const id = await launch(NEEDED, [...SOURCES, itemSource(item.id)]);
+      const variantId = await save(draft(id, [SHORT], ["clm_hiring01"]));
+      await approve(variantId);
+      const before = JSON.parse(getLaunchById(id)!.metadata ?? "{}").writing;
+      for (const flag of [{}, { includeLocalOnly: true }]) {
+        const { launch: view } = await invokeAgentTool("get_writing_context", { launchId: id, ...flag }) as Context;
+        const shown = view.writing.spine.sources.find((entry) => entry.id === "src_item0001")!;
+        expect([shown.itemRedacted, shown.title]).toEqual("includeLocalOnly" in flag ? [undefined, "ITEMTITLE"] : [true, undefined]);
+        // The spine alone, and the whole writing part with its second list of sources.
+        for (const writing of [{ spine: view.writing.spine }, view.writing]) {
+          await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing } });
+          const after = JSON.parse(getLaunchById(id)!.metadata ?? "{}").writing;
+          expect(after.spine).toEqual(before.spine);
+          expect(after.sources).toEqual(before.sources);
+          expect(JSON.stringify(after)).not.toMatch(/edacted"/);
+          expect(approvalOf(variantId)).toBe("approved");
+        }
+      }
+    });
+
+    it("doesn't store the mark in a launch of the older format", async () => {
+      const item = await privateItem();
+      const spine = { id: "spn_old00001", hash: "old", sources: [itemSource(item.id)], claims: [], message: { core: "Core" } };
+      const { id } = await invokeAgentTool("upsert_launch", { name: "Old", metadata: { writing: { sources: spine.sources, spine } } }) as { id: string };
+      const before = JSON.parse(getLaunchById(id)!.metadata ?? "{}").writing;
+      const { writing } = (await read(id)).launch as unknown as { writing: Entry & { spine: Entry } };
+      expect(JSON.stringify(writing)).toContain("itemRedacted");
+      await invokeAgentTool("upsert_launch", { id, name: "Old", metadata: { writing: { sources: writing.sources, spine: writing.spine } } });
+      const after = JSON.parse(getLaunchById(id)!.metadata ?? "{}").writing;
+      expect(JSON.stringify(after)).not.toContain("itemRedacted");
+      for (const list of [after.sources, after.spine.sources]) expect(list[0].title).toBe("ITEMTITLE");
+      expect(after.sources).toEqual(before.sources);
+    });
+
+    it("doesn't keep the unread title for an entry that comes with an approval or for a source that was hidden", async () => {
+      const item = await privateItem("published");
+      const approval = { by: "user", at: 100, evidence: { kind: "thread_message", workspaceSlug: "w", threadSlug: "t", note: "yes" } };
+      for (const [stored, sent] of [[PUBLIC, { ...PUBLIC, contextApproval: approval }], [PRIVATE, PUBLIC]]) {
+        const id = await launch(NEEDED, [...SOURCES, { ...itemSource(item.id), sensitivity: stored }]);
+        const { spine } = (await read(id)).launch.writing;
+        await sendSpine(id, { ...spine, sources: spine.sources.map(({ redacted: _redacted, ...entry }) => entry.id === "src_item0001" ? { ...entry, itemRedacted: true, sensitivity: sent } : entry) });
+        const [entry] = (storedSpine(id).sources as Entry[]).filter((value) => value.id === "src_item0001");
+        expect([entry.title, entry.itemRedacted]).toEqual([undefined, undefined]);
+      }
+    });
+  });
+
+  // Signals and the skill's helper each have the function, so both get the same cases.
+  it.each([["Signals", holdsText], ["the helper", helper.holdsText]])("finds a text only as whole words and numbers: %s", (_name, holds) => {
+    const accents = "Khách hàng ở Hoà Bình";
+    for (const [within, text] of [
+      ["We have 340 customers.", "340 customers"], ["We have  340\ncustomers", "340 customers"], ["340 customers", "340 customers"],
+      ["Not 1,340 customers but 340 customers", "340 customers"], ["In 2024, 340 customers came", "340 customers"], ["In 2024 340 customers came", "340 customers"],
+      ["It grew to 340.", "grew to 340"], ["It took 1.6 minutes", "1.6 minutes"], ["Q4 340 people", "Q4"], ["raised $15M", "$15M"], ["(40%)", "40%"],
+      [accents.normalize("NFD"), "Khách hàng"], [accents, "Khách hàng".normalize("NFD")], ["Made it 😀!", "😀"],
+    ]) expect([within, text, holds(within, text)]).toEqual([within, text, true]);
+    for (const [within, text] of [
+      ["We have 1340 customers", "340 customers"], ["We have 1,340 customers", "340 customers"], ["We have 1.340 customers", "340 customers"],
+      ["We have 1 340 customers", "340 customers"], ["We have 1\u202f340 customers", "340 customers"], ["We have 1’340 customers", "340 customers"],
+      ["It took 1.6 minutes", "6 minutes"], ["Cuts time by 140%", "40%"], ["raised $15M", "5M"], ["raised $1,500", "raised $1"], ["raised $1.5", "raised $1"],
+      ["about 1 340 000", "about 1 340"], ["340 customersome", "340 customers"], ["Hoà Bình", "Hoa"], ["Hoà Bình".normalize("NFD"), "Hoa"], ["anything", " "],
+    ]) expect([within, text, holds(within, text)]).toEqual([within, text, false]);
+  });
+
   it("precheck notes a claim whose words are in the draft but not marked as used", async () => {
     const id = await launch(NEEDED);
     const notes = (text: string, used: string[] = []) => helper.precheck(draft(id, [text], ["clm_hiring01", ...used]), storedSpine(id));
@@ -306,6 +425,7 @@ describe("needed facts and their reasons (#551)", () => {
     expect(notes("They raised $12 million.", ["clm_funding1"])).toEqual({ ok: true, problems: [] });
     // Part of a longer number or word is another text.
     expect(notes("They have 1340 customers, not 340 customersome ones.")).toEqual({ ok: true, problems: [] });
+    expect(notes("They have 1,340 customers.")).toEqual({ ok: true, problems: [] });
   });
 
   it("precheck reports a claim block that doesn't fit the claim map", async () => {

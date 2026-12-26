@@ -1162,15 +1162,15 @@ another version of the spine:
 - `alsoUsed`: claims the draft uses beyond the needed ones.
 - `sellerProof`: used claims whose locator starts with `offering:`. `inOffering` is `true` when the
   locator is `offering:<slug>#proof[i]` with the slug and an existing position of the run's offering,
-  and the claim's text stands in the excerpt that the run carries (spaces and line breaks don't
-  matter). `false` is no proof of an invention: the excerpt ends after 8 KiB, and a claim can be
+  and the claim's text stands in the excerpt that the run carries, as whole words and numbers (spaces
+  and line breaks don't matter). `false` is no proof of an invention: the excerpt ends after 8 KiB, and a claim can be
   reworded. It is `null` while the text is hidden.
 - `noNote: true`: a LinkedIn connection request without a note; the lists are empty then.
 
 `text` and `reason` are `null` where the spine in the same answer hides them. In a private launch,
 `facts` is `null` and every entry of the selection `redacted` until you pass `includeLocalOnly: true`; a
 private source still needs its approval. In a shared launch the same goes for the reason for a source
-with `itemRedacted: true`; the reason for a claim taken from it comes like the claim's text.
+with `itemRedacted: true`.
 
 The packaged `signals-writing` skill declares version 1.3.0 (needed facts, #551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only

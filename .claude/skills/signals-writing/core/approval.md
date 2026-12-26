@@ -50,7 +50,8 @@ label/version from the resolved profile, risk/policy from `approval`, and publis
 
 A `text` of null is "a private fact"; Signals then doesn't compare it with the offering. When `F` is
 null or absent, write "not available: the spine changed after this draft, or this Signals version
-doesn't report it"; for a private launch, first read it with `includeLocalOnly: true`. Never show how many facts of the spine a draft uses or leaves out.
+doesn't report it"; for a private launch, first read it with `includeLocalOnly: true`. Never show how
+many facts of the spine a draft uses or leaves out.
 
 ### Objective lines (composed runs)
 

@@ -228,6 +228,19 @@ function withoutViewedBody(source: Record<string, unknown>, own: Record<string, 
 }
 
 /**
+ * `itemRedacted` says that the view left out the title of an item of another, private launch. The mark
+ * isn't stored, and the title stays, so that an entry sent back as read changes nothing. An approval
+ * would show that title, so an entry that comes with one keeps nothing the caller hasn't read.
+ */
+function withoutItemMark(source: Record<string, unknown>, stored: Record<string, unknown>, storedScope: string) {
+  const { itemRedacted, ...entry } = source;
+  if (itemRedacted === undefined) return source;
+  const keepsTitle = entry.title === undefined && typeof stored.title === "string" && samePlace(entry, stored)
+    && !isHiddenSource(stored, storedScope) && parseObject(entry.sensitivity).contextApproval === undefined;
+  return keepsTitle ? { ...entry, title: stored.title } : entry;
+}
+
+/**
  * What a sent source entry means when the caller read it in `get_writing_context` (#562). The view
  * leaves the excerpt and title out of a hidden source, so an entry without them can't mean to delete
  * them. A key that is there, also with an empty text, still replaces the stored text. The view's
@@ -241,8 +254,8 @@ function withoutViewedBody(source: Record<string, unknown>, own: Record<string, 
  */
 function readSentSource(sourceValue: unknown, stored: StoredSource, scopes: LaunchScopes): Record<string, unknown> {
   const { redacted: _redacted, ...entry } = parseObject(sourceValue);
-  const source = withoutViewedBody(entry, stored.own);
   const prior = stored.own ?? stored.copy ?? {};
+  const source = withoutItemMark(withoutViewedBody(entry, stored.own), prior, scopes.stored);
   const priorApproval = parseObject(prior.sensitivity).contextApproval;
   const known = stored.own || isBoundApproval(priorApproval) ? { contextApproval: priorApproval } : {};
   const sent = parseObject(source.sensitivity);
@@ -311,8 +324,8 @@ function readSentClaim(
 
 /**
  * A spine in a launch without a schema version is stored as it is sent. Only what belongs to an
- * approval given by ID, the view's body of a content item, and a private source without a level, is
- * settled here.
+ * approval given by ID, the view's body and mark of a content item, a private source without a level,
+ * and the reasons are settled here.
  */
 function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>, scopes: LaunchScopes): unknown {
   const spine = parseObject(spineValue);
@@ -327,7 +340,7 @@ function settleLegacySpine(spineValue: unknown, stored: Record<string, unknown>,
       sources: spine.sources.map((value) => {
         const { id } = parseObject(value);
         const prior = own.get(id) ?? copies.get(id);
-        const entry = withoutViewedBody(parseObject(value), own.get(id));
+        const entry = withoutItemMark(withoutViewedBody(parseObject(value), own.get(id)), prior ?? {}, scopes.stored);
         const source = prior && staysPrivate(entry, prior, scopes.stored)
           ? { ...entry, sensitivity: { reason: parseObject(prior.sensitivity).reason, ...privateSensitivity(entry, prior, scopes) } }
           : entry;

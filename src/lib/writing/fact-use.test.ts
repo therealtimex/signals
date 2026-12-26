@@ -50,6 +50,10 @@ describe("which facts a draft needs and uses (#551)", () => {
         .map(({ inOffering }) => inOffering);
     expect(proof("offering:engineering-workflow#proof[0]")).toEqual([true]);
     expect(proof("offering:engineering-workflow#proof[1]")).toEqual([true]);
+    expect(proof("offering:engineering-workflow#proof[0]", { text: "on the developer" })).toEqual([true]);
+    expect(proof("offering:engineering-workflow#proof[0]", { text: "machine. Real" })).toEqual([false]);
+    // Part of a longer word or number isn't in the offering.
+    expect(proof("offering:engineering-workflow#proof[0]", { text: "the develop" })).toEqual([false]);
     // Another product, a position that doesn't exist, another form, other words, no offering.
     expect(proof("offering:no-such-product#proof[0]")).toEqual([false]);
     expect(proof("offering:engineering-workflow#proof[2]")).toEqual([false]);

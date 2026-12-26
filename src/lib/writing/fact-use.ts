@@ -113,14 +113,21 @@ export function messageView(
 
 type SpineState = { spine: Entry; hiddenSources: ReadonlySet<unknown> };
 
-const SOURCE_PLACE_AND_TEXT = ["kind", "url", "contentItemId", "path", "launchId", "text", "excerpt"];
+const SOURCE_PLACE = ["kind", "url", "contentItemId", "path", "launchId"];
+
+/** The view leaves a hidden text out and marks the entry; the older launch format stores it like that. */
+function isSameText(key: string, before: Entry, after: Entry): boolean {
+  return before[key] === after[key] || (after.redacted === true && (after[key] ?? null) === null);
+}
 
 function byId(value: unknown, id: unknown): Entry | undefined {
   return entries(value).find((entry) => entry.id === id);
 }
 
 function isSameSource(before: Entry | undefined, after: Entry | undefined): boolean {
-  if (!before || !after || SOURCE_PLACE_AND_TEXT.some((key) => before[key] !== after[key])) return false;
+  if (!before || !after) return before === after;
+  if (SOURCE_PLACE.some((key) => before[key] !== after[key])) return false;
+  if (!isSameText("text", before, after) || !isSameText("excerpt", before, after)) return false;
   // The older launch format doesn't hash every source; its text is compared above.
   return before.sha256 === undefined || after.sha256 === undefined || before.sha256 === after.sha256;
 }
@@ -131,7 +138,7 @@ function isAboutTheSame({ claimId, sourceId, readable }: Selected, before: Entry
   if (claimId === undefined) return isSameSource(byId(before.sources, sourceId), byId(after.sources, sourceId));
   const claim = byId(before.claims, claimId)!;
   const next = byId(after.claims, claimId);
-  return next !== undefined && next.text === claim.text && next.sourceId === claim.sourceId
+  return next !== undefined && isSameText("text", claim, next) && next.sourceId === claim.sourceId
     && isSameSource(byId(before.sources, claim.sourceId), byId(after.sources, claim.sourceId));
 }
 
@@ -170,12 +177,36 @@ export function settleMessage(next: SpineState, stored: SpineState, sentSelectio
   // An entry that pointed to nothing must not start to point to something.
   return {
     ...message,
-    selection: kept.filter(({ wasHidden }, index) => !wasHidden || after[index].hidden).map(({ value }) => value),
+    selection: kept.flatMap(({ value, wasHidden }, index) => !wasHidden || after[index].hidden ? [value] : []),
   };
 }
 
-function withoutExtraSpace(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+function comparable(text: string): string {
+  return text.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Whether a text holds another one as whole words and whole numbers: "340 customers" isn't in
+ * "1340 customers", "1,340 customers" or "1 340 customers". The writing skill's helper has the same
+ * function, because it runs without this code.
+ */
+export function holdsText(within: string, text: string): boolean {
+  const all = comparable(within);
+  const part = comparable(text);
+  if (!part) return false;
+  const isGroup = /(?:^|[^\p{L}\p{N}])\p{N}{1,3}$/u;
+  for (let at = all.indexOf(part); at >= 0; at = all.indexOf(part, at + 1)) {
+    const before = all.slice(0, at);
+    const after = all.slice(at + part.length);
+    const startsInside = (/[\p{L}\p{M}\p{N}]$/u.test(before) && /^[\p{L}\p{M}\p{N}]/u.test(part))
+      || (/\p{N}[.,'’]$/u.test(before) && /^\p{N}/u.test(part))
+      || (before.endsWith(" ") && isGroup.test(before.slice(0, -1)) && /^\p{N}{3}(?!\p{N})/u.test(part));
+    const endsInside = (/[\p{L}\p{M}\p{N}]$/u.test(part) && /^[\p{L}\p{M}\p{N}]/u.test(after))
+      || (/\p{N}$/u.test(part) && /^[.,'’]\p{N}/u.test(after))
+      || (isGroup.test(part) && /^ \p{N}{3}(?!\p{N})/u.test(after));
+    if (!startsInside && !endsInside) return true;
+  }
+  return false;
 }
 
 /** Whether the run's offering has this proof point and shows the claim's words. */
@@ -184,8 +215,7 @@ function isInOffering(claim: Entry, objective: AccountObjective | null | undefin
   const [, slug, position] = /^offering:([^#]+)#proof\[(\d+)\]$/.exec(String(claim.locator)) ?? [];
   if (!offering || slug !== offering.slug || Number(position) >= offering.proofPointCount) return false;
   const excerpt = objective.mentions[offering.mentionIndex]?.resolved?.excerpt ?? "";
-  const text = withoutExtraSpace(String(claim.text ?? ""));
-  return text !== "" && withoutExtraSpace(excerpt).includes(text);
+  return holdsText(excerpt, String(claim.text ?? ""));
 }
 
 /**
@@ -199,7 +229,7 @@ export function describeFactUse(
 ): FactUse {
   const spine = object(spineValue);
   const claims = new Map(entries(spine.claims).map((claim) => [claim.id, claim]));
-  const used = new Set(entries(claimMap).filter((entry) => entry.present === true).map((entry) => entry.claimId));
+  const used = new Set(entries(claimMap).flatMap((entry) => entry.present === true ? [entry.claimId] : []));
   const reasons = new Map(readSelection(spine).flatMap(({ entry, claimId, readable }) =>
     readable && claimId !== undefined && reasonOf(entry) ? [[claimId, reasonOf(entry)] as const] : []));
   const { proofClaimIds } = object(spine.message);
@@ -220,9 +250,9 @@ export function describeFactUse(
           : claim.sensitivity === "private" && claim.includeInOutput !== true ? "not_approved" : "left_out",
       };
     }),
-    alsoUsed: usedClaims.filter((claim) => !needed.has(claim.id)).map(fact),
-    sellerProof: usedClaims
-      .filter((claim) => typeof claim.locator === "string" && claim.locator.startsWith("offering:"))
-      .map((claim) => ({ ...fact(claim), inOffering: typeof claim.text === "string" ? isInOffering(claim, objective) : null })),
+    alsoUsed: usedClaims.flatMap((claim) => needed.has(claim.id) ? [] : [fact(claim)]),
+    sellerProof: usedClaims.flatMap((claim) => typeof claim.locator === "string" && claim.locator.startsWith("offering:")
+      ? [{ ...fact(claim), inOffering: typeof claim.text === "string" ? isInOffering(claim, objective) : null }]
+      : []),
   };
 }

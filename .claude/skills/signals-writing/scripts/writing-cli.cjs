@@ -150,20 +150,34 @@ function unjudgedClaims(spine, claimMap, altered, reworded) {
   };
 }
 
+function comparable(text) { return String(text ?? "").normalize("NFC").replace(/\s+/g, " ").trim(); }
+
+// Whether a text holds another one as whole words and whole numbers: "340 customers" isn't in
+// "1340 customers", "1,340 customers" or "1 340 customers". Signals has the same function in
+// src/lib/writing/fact-use.ts; one test runs both.
+function holdsText(within, text) {
+  const all = comparable(within);
+  const part = comparable(text);
+  if (!part) return false;
+  const isGroup = /(?:^|[^\p{L}\p{N}])\p{N}{1,3}$/u;
+  for (let at = all.indexOf(part); at >= 0; at = all.indexOf(part, at + 1)) {
+    const before = all.slice(0, at);
+    const after = all.slice(at + part.length);
+    const startsInside = (/[\p{L}\p{M}\p{N}]$/u.test(before) && /^[\p{L}\p{M}\p{N}]/u.test(part))
+      || (/\p{N}[.,'’]$/u.test(before) && /^\p{N}/u.test(part))
+      || (before.endsWith(" ") && isGroup.test(before.slice(0, -1)) && /^\p{N}{3}(?!\p{N})/u.test(part));
+    const endsInside = (/[\p{L}\p{M}\p{N}]$/u.test(part) && /^[\p{L}\p{M}\p{N}]/u.test(after))
+      || (/\p{N}$/u.test(part) && /^[.,'’]\p{N}/u.test(after))
+      || (isGroup.test(part) && /^ \p{N}{3}(?!\p{N})/u.test(after));
+    if (!startsInside && !endsInside) return true;
+  }
+  return false;
+}
+
 // Claims whose exact words are in the draft, although the claim map doesn't mark them as used.
 function unmarkedClaims(spine, claimMap, texts) {
-  const plain = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
   const used = new Set((claimMap ?? []).filter((entry) => entry.present).map((entry) => entry.claimId));
-  const draft = plain(texts.join(" "));
-  const isWordPart = (character) => character !== undefined && /[\p{L}\p{N}]/u.test(character);
-  const holds = (text) => {
-    for (let at = draft.indexOf(text); at >= 0; at = draft.indexOf(text, at + 1)) {
-      const end = at + text.length;
-      if (!(isWordPart(draft[at - 1]) && isWordPart(text[0])) && !(isWordPart(draft[end]) && isWordPart(text.at(-1)))) return true;
-    }
-    return false;
-  };
-  return (spine?.claims ?? []).filter((claim) => !used.has(claim.id) && plain(claim.text) !== "" && holds(plain(claim.text)))
+  return (spine?.claims ?? []).filter((claim) => !used.has(claim.id) && texts.some((text) => holdsText(text, claim.text)))
     .map((claim) => claim.id);
 }
 
@@ -450,4 +464,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { newId, hardLimit, measure, deriveClaims, deriveVerdict, precheck };
+module.exports = { newId, hardLimit, measure, holdsText, deriveClaims, deriveVerdict, precheck };
