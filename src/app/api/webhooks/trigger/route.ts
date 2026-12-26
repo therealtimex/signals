@@ -9,6 +9,7 @@ import {
   CASCADE_CONFIG_KEY,
   type FollowOnActionType,
 } from "@/lib/workflows/cascade-types";
+import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import { verifyHmacSignature } from "@/lib/webhooks/workflow-events";
 
 /**
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
       ? [customConfig.followOnAction as FollowOnActionType]
       : [];
 
-    const mergedConfig = {
+    const mergedConfig: Record<string, unknown> = {
       ...baseTemplateConfig,
       ...customConfig,
       [CASCADE_CONFIG_KEY]: buildWorkflowCascadeConfig({
@@ -74,6 +75,9 @@ export async function POST(req: NextRequest) {
         cascadePolicy: customConfig.cascadePolicy === "supervised" ? "supervised" : "immediate",
       }),
     };
+    // Signals finds a template's further threads through this record, so only Signals writes it (#556).
+    // A thread that the caller names stays: the run's completion report goes there.
+    delete mergedConfig[RUN_THREAD_CONFIG_KEY];
 
     const run = createWorkflowRun({
       templateId: template.id,
