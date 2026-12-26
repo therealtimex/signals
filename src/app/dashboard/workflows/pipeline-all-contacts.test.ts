@@ -255,12 +255,12 @@ describe("the page of a run", () => {
       expect(text()).toContain(message);
     });
 
-    it("shows an unknown error in full, and keeps it short for runs of agents", async () => {
+    it("shows an unknown error in full, also for runs of agents (#816)", async () => {
       const error = "Personas can't be written, because no model is set for this workspace in RealTimeX. Choose one there.";
       await render(page([error]));
       expect(text()).toContain(error);
       await render(page([error], {}, {}));
-      expect(text()).not.toContain(error);
+      expect(text()).toContain(error);
     });
   });
 

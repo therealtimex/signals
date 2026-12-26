@@ -26,6 +26,12 @@ export type FormatErrorContext = {
   navigation?: { sessionName: string | null; managed: boolean };
 };
 
+/** What a message inside another one says, whole: its remedy often stands in the detail (#816). */
+function describeInner(raw: string, context?: FormatErrorContext): string {
+  const { title, detail } = formatWorkflowError(raw, context);
+  return detail ? `${title}. ${detail}` : title;
+}
+
 function formatRetryDuration(seconds: number): string {
   if (seconds >= 3600) {
     const hours = Math.floor(seconds / 3600);
@@ -109,72 +115,57 @@ const PATTERNS: PatternMatcher[] = [
 
   // 3. Per-item @handle — "Failed to process @user: ..." or "Failed to enrich @user: ..."
   {
-    pattern: /^Failed to (?:process|enrich) @(\S+): (.+)/,
+    pattern: /^Failed to (?:process|enrich) @(\S+): ([\s\S]+)/,
     category: "item_error",
-    format: (m) => {
-      const inner = formatWorkflowError(m[2]);
-      return {
-        title: `Failed to process @${m[1]}`,
-        detail: inner.title,
-        category: "item_error",
-      };
-    },
+    format: (m, _raw, context) => ({
+      title: `Failed to process @${m[1]}`,
+      detail: describeInner(m[2], context),
+      category: "item_error",
+    }),
   },
 
   // 4. Per-item with email context — "Failed to sync metadata for Name (email): ..."
   {
-    pattern: /^Failed to sync metadata for ([^(]+)\([^)]+\): (.+)/,
+    pattern: /^Failed to sync metadata for ([^(]+)\([^)]+\): ([\s\S]+)/,
     category: "item_error",
-    format: (m) => {
-      const inner = formatWorkflowError(m[2]);
-      return {
-        title: `Failed to sync metadata for ${m[1].trim()}`,
-        detail: inner.title,
-        category: "item_error",
-      };
-    },
+    format: (m, _raw, context) => ({
+      title: `Failed to sync metadata for ${m[1].trim()}`,
+      detail: describeInner(m[2], context),
+      category: "item_error",
+    }),
   },
 
   // 5. Per-item tweet/mention — "Failed to process tweet 123: ..." (before generic name)
   {
-    pattern: /^Failed to process (tweet|mention) (\S+): (.+)/,
+    pattern: /^Failed to process (tweet|mention) (\S+): ([\s\S]+)/,
     category: "item_error",
-    format: (m) => {
-      const inner = formatWorkflowError(m[3]);
-      return {
-        title: `Failed to process ${m[1]}`,
-        detail: inner.title,
-        category: "item_error",
-      };
-    },
+    format: (m, _raw, context) => ({
+      title: `Failed to process ${m[1]}`,
+      detail: describeInner(m[3], context),
+      category: "item_error",
+    }),
   },
 
   // 6. Per-item name — "Failed to process Name: ..." (catch-all for Failed to process)
   {
-    pattern: /^Failed to process ([^:]+): (.+)/,
+    pattern: /^Failed to process ([^:]+): ([\s\S]+)/,
     category: "item_error",
-    format: (m) => {
-      const inner = formatWorkflowError(m[2]);
-      return {
-        title: `Failed to process ${m[1].trim()}`,
-        detail: inner.title,
-        category: "item_error",
-      };
-    },
+    format: (m, _raw, context) => ({
+      title: `Failed to process ${m[1].trim()}`,
+      detail: describeInner(m[2], context),
+      category: "item_error",
+    }),
   },
 
   // 7. Sync wrapper — "Tweet sync failed: ..." / "Mention sync failed: ..." / etc.
   {
-    pattern: /^(Tweet sync|Mention sync|Sync|Metadata sync|Profile enrichment) failed: (.+)/,
+    pattern: /^(Tweet sync|Mention sync|Sync|Metadata sync|Profile enrichment) failed: ([\s\S]+)/,
     category: "sync_error",
-    format: (m) => {
-      const inner = formatWorkflowError(m[2]);
-      return {
-        title: `${m[1]} encountered an error`,
-        detail: inner.title,
-        category: "sync_error",
-      };
-    },
+    format: (m, _raw, context) => ({
+      title: `${m[1]} encountered an error`,
+      detail: describeInner(m[2], context),
+      category: "sync_error",
+    }),
   },
 
   // ── Unanchored content patterns (standalone or inner messages) ────
@@ -248,10 +239,10 @@ const PATTERNS: PatternMatcher[] = [
     }),
   },
 
-  // 14. No terminal agent took the job (NO_TERMINAL_AGENT_MESSAGE, #127): what to do stays readable
-  // instead of being cut off.
+  // 14. No terminal agent took the job (NO_TERMINAL_AGENT_MESSAGE, #127), or none is chosen for a
+  // persona or a runbook (#816): what to do goes below the short line.
   {
-    pattern: /^(No terminal agent took this job)\. ([\s\S]+)/,
+    pattern: /^(No terminal agent took this job|No default terminal agent for the Signals workspace)\. ([\s\S]+)/,
     category: "terminal_agent",
     format: (m) => ({ title: m[1], detail: m[2], category: "terminal_agent" }),
   },
@@ -269,7 +260,8 @@ const PATTERNS: PatternMatcher[] = [
 
 /**
  * Converts a raw error string into a user-friendly message.
- * First matching pattern wins. Unknown errors are truncated to 80 chars.
+ * First matching pattern wins. An unknown error stays whole (#816): what to do about it often
+ * stands at its end, and a phone shows no hover text.
  */
 export function formatWorkflowError(raw: string, context?: FormatErrorContext): FormattedError {
   for (const { pattern, format } of PATTERNS) {
@@ -277,9 +269,5 @@ export function formatWorkflowError(raw: string, context?: FormatErrorContext): 
     if (match) return format(match, raw, context);
   }
 
-  // Fallback: truncate to 80 chars
-  return {
-    title: raw.length > 80 ? raw.slice(0, 77) + "..." : raw,
-    category: "unknown",
-  };
+  return { title: raw, category: "unknown" };
 }

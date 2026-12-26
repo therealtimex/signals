@@ -236,12 +236,32 @@ describe("formatWorkflowError", () => {
     expect(formatWorkflowError("Connection timeout occurred").category).toBe("network");
   });
 
-  it("truncates unknown errors to 80 chars", () => {
-    const long = "A".repeat(100);
-    const result = formatWorkflowError(long);
-    expect(result.category).toBe("unknown");
-    expect(result.title).toBe("A".repeat(77) + "...");
-    expect(result.title.length).toBe(80);
+  it("keeps a long unknown error whole, with its line breaks (#816)", () => {
+    const long = `The export stopped at row 17 of 240. ${"Some context. ".repeat(20)}\nTo go on, free some space.`;
+    expect(formatWorkflowError(long)).toEqual({ title: long, category: "unknown" });
+  });
+
+  it.each([
+    ["a persona", "Set one in RealTimeX → workspace settings, or switch persona generation to Structured workflow."],
+    ["a runbook", "Set one in RealTimeX → workspace settings."],
+  ])("says where to set the missing default agent of %s (#816)", (_what, remedy) => {
+    expect(formatWorkflowError(`No default terminal agent for the Signals workspace. ${remedy}`)).toEqual({
+      title: "No default terminal agent for the Signals workspace", detail: remedy, category: "terminal_agent",
+    });
+  });
+
+  it.each([
+    "Failed to process @probe", "Failed to process tweet 123", "Failed to process Ada Probe",
+    "Failed to sync metadata for Ada Probe (ada@example.com)", "Tweet sync failed",
+  ])("keeps the remedy of a message inside %j (#816)", (outer) => {
+    const long = `${"Some context. ".repeat(10)}\nTo go on, free some space.`;
+    expect(formatWorkflowError(`${outer}: ${long}`).detail).toBe(long);
+    expect(formatWorkflowError(`${outer}: No default terminal agent for the Signals workspace. Set one there.`).detail)
+      .toBe("No default terminal agent for the Signals workspace. Set one there.");
+    expect(formatWorkflowError(
+      `${outer}: The RealTimeX Browser session does not allow https://lnkd.in.`,
+      { navigation: { sessionName: "signals-publish", managed: true } },
+    ).detail).toBe("Website not allowed. signals-publish can't open https://lnkd.in.");
   });
 
   it("passes through short unknown errors unchanged", () => {
@@ -257,7 +277,6 @@ describe("formatWorkflowError", () => {
     const result = formatWorkflowError(raw);
     expect(result.category).toBe("sync_error");
     expect(result.title).toBe("Sync encountered an error");
-    // detail is the formatted per-item error title
-    expect(result.detail).toBe("Failed to process @deep");
+    expect(result.detail).toBe("Failed to process @deep. Rate limited — try again in 1 minute");
   });
 });

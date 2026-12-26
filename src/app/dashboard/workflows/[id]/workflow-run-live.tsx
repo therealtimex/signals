@@ -67,13 +67,10 @@ function WorkflowIssueSection({
   title,
   issues,
   navigationDenials,
-  showsWholeText = false,
 }: {
   title: string;
   issues: string[];
   navigationDenials?: RunNavigationDenial[];
-  /** Unknown errors are cut to 80 characters otherwise, with the rest in a hover text that phones don't show. */
-  showsWholeText?: boolean;
 }) {
   if (issues.length === 0) return null;
 
@@ -86,7 +83,7 @@ function WorkflowIssueSection({
           return (
             <div key={issue} className="space-y-0.5" title={issue}>
               <p className="text-xs text-destructive font-medium break-words">
-                {showsWholeText && friendly.category === "unknown" ? issue : friendly.title}
+                {friendly.title}
               </p>
               {friendly.detail && (
                 <p className="text-xs text-muted-foreground break-words">{friendly.detail}</p>
@@ -382,7 +379,6 @@ export function WorkflowRunLive({
         title="Errors"
         issues={workflowErrors}
         navigationDenials={navigationDenials}
-        showsWholeText={pipelineCtx !== null}
       />
     </>
   );
