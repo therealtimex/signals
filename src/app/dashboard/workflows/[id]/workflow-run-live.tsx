@@ -26,6 +26,7 @@ import { BlockedWebsiteCallouts } from "@/components/blocked-website-callout";
 import { PipelineRunCard } from "./pipeline-run-card";
 import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
+import { WorkflowRunSummarySection } from "./workflow-run-summary";
 import { WorkflowRunSubjectsPanel } from "@/components/workflow-run-subjects-panel";
 import { useWorkflowPolling } from "@/hooks/use-workflow-polling";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
@@ -347,6 +348,8 @@ export function WorkflowRunLive({
       {run.workflowType === "prune" && !isPolling && run.result && (
         <PruneResults runId={run.id} resultJson={typeof run.result === "string" ? run.result : "{}"} />
       )}
+
+      <WorkflowRunSummarySection run={run} />
 
       <WorkflowRunSubjectsPanel subjects={subjects} />
 
