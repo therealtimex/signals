@@ -5,19 +5,29 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as composeLinkedIn } from "@/app/api/platforms/linkedin/compose/route";
+import ContentDetailPage from "@/app/dashboard/content/[id]/page";
+import VariantDetailPage from "@/app/dashboard/launches/[id]/variants/[variantId]/page";
 import { RepostSourceCard } from "@/components/repost-source-card";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
-import { getContentItem } from "@/lib/db/queries/content";
+import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/queries/content";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
-import { browserConnections, mediaAssets, platformTargets, variants } from "@/lib/db/schema";
+import { browserConnections, mediaAssets, platformAccounts, platformTargets, variants } from "@/lib/db/schema";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { buildWritingUnits, readContentWriting } from "@/lib/writing/content-writing";
 import { computeAuditInputHash } from "@/lib/writing/hash";
 import { evaluateWritingPublishGate } from "@/lib/writing/publish-gate";
 import { resetCoreTables } from "@/test/db";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+  notFound: () => { throw new Error("not found"); },
+}));
 
 type Entry = Record<string, unknown>;
 const SKILL_CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.claude/skills/signals-writing/scripts/writing-cli.cjs");
@@ -132,6 +142,7 @@ describe("draft of a LinkedIn repost with own words (#563)", () => {
     ["a feed address of a share", `https://www.linkedin.com/feed/update/urn:li:share:${POST_ID}?utm_source=x`, `https://www.linkedin.com/feed/update/urn:li:share:${POST_ID}/`],
     ["an encoded address", `https://linkedin.com/feed/update/urn%3Ali%3AugcPost%3A${POST_ID}`, `https://www.linkedin.com/feed/update/urn:li:ugcPost:${POST_ID}/`],
     ["a post address with words in it", `https://www.linkedin.com/posts/alex-example_topic-activity-${OTHER_ID}-more-activity-${POST_ID}-AbC_/?rcm=ACoAA`, ADDRESS],
+    ["a post address without words", `https://www.linkedin.com/posts/alex-example_activity-${POST_ID}-AbC_`, ADDRESS],
   ])("takes %s and keeps it without what follows the post", async (_name, url, kept) => {
     const variantId = await save(draft(await launch({ sources: [post({ url })] }), { repostOf: { ...REPOST, url } }));
     expect(stored(variantId).repostOf).toEqual({ ...STORED, url: kept });
@@ -141,6 +152,9 @@ describe("draft of a LinkedIn repost with own words (#563)", () => {
     ["a short link", "https://lnkd.in/p/dAbCdEf", /short link/i],
     ["a post in a group", "https://www.linkedin.com/feed/update/urn:li:groupPost:1-2/", /address of a LinkedIn post/i],
     ["a profile", "https://www.linkedin.com/in/alex-example/", /address of a LinkedIn post/i],
+    ["a post that isn't on the web", ADDRESS.replace("https:", "ftp:"), /address of a LinkedIn post/i],
+    ["a number without its kind", `https://www.linkedin.com/posts/alex-example_topicactivity-${POST_ID}-AbC_`, /address of a LinkedIn post/i],
+    ["a post address inside another path", `https://www.linkedin.com/redir/posts/alex-example_topic-activity-${POST_ID}-AbC_`, /address of a LinkedIn post/i],
     ["another site", `https://www.linkedin.com.example.test/feed/update/urn:li:activity:${POST_ID}/`, /address of a LinkedIn post/i],
     ["an address with a sign-in in it", `https://www.linkedin.com@example.test/feed/update/urn:li:activity:${POST_ID}/`, /address of a LinkedIn post/i],
   ])("refuses %s as the source", async (_name, url, reason) => {
@@ -160,6 +174,43 @@ describe("draft of a LinkedIn repost with own words (#563)", () => {
   ])("refuses a draft with %s", async (_name, over, reason) => {
     await expect(save(draft(await launch(), over))).rejects.toMatchObject({ details: { reason } });
     expect(db.select().from(variants).all()).toEqual([]);
+  });
+
+  it.each([
+    ["no author", { ...REPOST, author: undefined }, "repostOf.author must be a text that isn't empty"],
+    ["an author that is a number", { ...REPOST, author: 5 }, "repostOf.author must be a text that isn't empty"],
+    ["opening words that are missing", { ...REPOST, opening: undefined }, "repostOf.opening must be a text."],
+    ["an author that is too long", { ...REPOST, author: "a".repeat(201) }, "repostOf.author has more than 200 characters"],
+    ["opening words that are too long", { ...REPOST, opening: "a".repeat(201) }, "repostOf.opening has more than 200 characters"],
+    ["a field that doesn't belong there", { ...REPOST, wasPrivate: true }, "repostOf has fields that don't belong there: wasPrivate"],
+    ["nothing", undefined, "repostOf is missing or isn't an object"],
+    ["what an answer shows instead of a hidden post", null, "If the source is public by now, read the post again and send a new repostOf"],
+  ])("says what is wrong with %s", async (_name, repostOf, message) => {
+    await expect(save(draft(await launch(), { repostOf }))).rejects.toMatchObject({
+      message: expect.stringContaining(message), details: { reason: "repost_source_required" },
+    });
+  });
+
+  it("keeps its approved text when a LinkedIn draft is composed", async () => {
+    db.insert(platformAccounts).values({ id: "account-1", platform: "linkedin", displayName: "Sam Sample", authType: "session" }).run();
+    const compose = (draftId: string) => composeLinkedIn(new Request("http://127.0.0.1/", {
+      method: "POST", body: JSON.stringify({ tweets: ["Words nobody approved"], draftId }),
+    }) as Parameters<typeof composeLinkedIn>[0]);
+    const { contentItemId } = await materialize(await save(draft(await launch())));
+    const refused = await compose(contentItemId);
+    expect([refused.status, await refused.json()]).toEqual([409, expect.objectContaining({ code: "writing_content_locked" })]);
+    expect(getContentItem(contentItemId)).toMatchObject({ body: OWN_WORDS, status: "approved" });
+
+    // It goes on for every other item, with and without a writing record.
+    const { contentItemId: written } = await materialize(await save(draft(await launch(), {
+      surface: "linkedin/post", formulaId: "linkedin/post/anaphora@1", repostOf: undefined,
+    })));
+    expect(readContentWriting(getContentItem(written)!)).toMatchObject({ surface: "linkedin/post" });
+    const { id: plain } = createContentItem({ body: "Old", contentType: "post", status: "draft", origin: "authored", direction: "outbound", platformTarget: "linkedin" });
+    for (const id of [written, plain]) {
+      expect((await compose(id)).status).toBe(200);
+      expect(getContentItem(id)!.body).toBe("Words nobody approved");
+    }
   });
 
   it("refuses a repost without own words, and one with media", async () => {
@@ -237,10 +288,13 @@ describe("the skill's check before saving (#563)", () => {
     expect(reasons(launchId)).toEqual([]);
     expect(reasons(launchId, {}, " ")).toEqual(["unit_blank"]);
     expect(reasons(launchId, { targetId: undefined })).toEqual(["target_required_for_publish_surface"]);
-    for (const repostOf of [undefined, null, { ...REPOST, author: " " }, { ...REPOST, opening: undefined }, { ...REPOST, opening: "a".repeat(201) }]) {
+    for (const repostOf of [undefined, null, { ...REPOST, author: " " }, { ...REPOST, opening: undefined }, { ...REPOST, opening: "a".repeat(201) },
+      { ...REPOST, author: "a".repeat(201) }, { ...REPOST, url: "" }, { ...REPOST, wasPrivate: true }]) {
       expect(reasons(launchId, { repostOf })).toEqual(["repost_source_required"]);
     }
     expect(reasons(launchId, { repostOf: { ...REPOST, opening: "" } })).toEqual([]);
+    expect(reasons(launchId, { repostOf: { ...REPOST, url: ADDRESS, author: ` ${"a".repeat(200)} ` } })).toEqual([]);
+    expect(reasons(launchId, { media: { assetIds: ["asset-1"] } })).toContain("repost_media_unsupported");
     expect(reasons(launchId, { repostOf: { ...REPOST, sourceId: "src_unknown" } })).toEqual(["repost_source_unknown"]);
     expect(reasons(launchId, { lineage: { sourceIds: ["src_note001"] } })).toEqual(["repost_source_not_in_lineage"]);
   });
@@ -252,8 +306,21 @@ describe("what the person sees (#563)", () => {
   it("shows whose post it is, its link, the profile, and that the agent read it", async () => {
     const { contentItemId } = await materialize(await save(draft(await launch())));
     const html = render(readContentWriting(getContentItem(contentItemId)!));
-    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "doesn’t post reposts on LinkedIn yet"]) {
+    for (const text of [AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`, "Repost as Sam Sample", "as the agent read them", "doesn’t post reposts on LinkedIn yet", "Once this one is approved"]) {
       expect(html).toContain(text);
+    }
+  });
+
+  it("stands on the page of the draft and on the page of the approved item", async () => {
+    const launchId = await launch();
+    const variantId = await save(draft(launchId));
+    const { contentItemId } = await materialize(variantId);
+    for (const page of [
+      await VariantDetailPage({ params: Promise.resolve({ id: launchId, variantId }), searchParams: Promise.resolve({}) }),
+      await ContentDetailPage({ params: Promise.resolve({ id: contentItemId }) }),
+    ]) {
+      const html = renderToStaticMarkup(page);
+      for (const text of ["Repost of", AUTHOR, `“${OPENING}”`, `href="${ADDRESS}"`]) expect(html).toContain(text);
     }
   });
 
@@ -303,13 +370,17 @@ describe("a reposted post whose source is private (#563)", () => {
     expect(stored(variantId).repostOf).toEqual({ ...STORED, wasPrivate: true });
   });
 
+  const approveSource = async (launchId: string) => {
+    const { launch: read } = await invokeAgentTool("get_writing_context", { launchId }) as { launch: { writing: { evidenceRevision: string } } };
+    return invokeAgentTool("approve_launch_evidence", {
+      launchId, evidenceRevision: read.writing.evidenceRevision, context: { sourceIds: ["src_repost1"], approval: YES },
+    });
+  };
+
   it("is shown again with its source, once the person approves that", async () => {
     const launchId = await launch({ sources: [post({ sensitivity: PRIVATE }), note] });
     const { contentItemId } = await materialize(await save(draft(launchId)));
-    const { launch: read } = await invokeAgentTool("get_writing_context", { launchId }) as { launch: { writing: { evidenceRevision: string } } };
-    await invokeAgentTool("approve_launch_evidence", {
-      launchId, evidenceRevision: read.writing.evidenceRevision, context: { sourceIds: ["src_repost1"], approval: YES },
-    });
+    await approveSource(launchId);
     const { variant, content } = await answers(launchId, contentItemId);
     expect(variant.repostOf).toEqual(STORED);
     expect(variant).not.toHaveProperty("repostOfRedacted");
@@ -318,7 +389,7 @@ describe("a reposted post whose source is private (#563)", () => {
     }
   });
 
-  it("goes together with the hidden texts of the launch (#8)", async () => {
+  it("goes together with the texts of the launch", async () => {
     const launchId = await launch({ sources: [post({ sensitivity: PRIVATE }), note] });
     const { contentItemId } = await materialize(await save(draft(launchId)));
     const core = async () => (await invokeAgentTool("get_writing_context", { launchId }) as { launch: { writing: { spine: { message: Entry } } } }).launch.writing.spine.message;
@@ -327,13 +398,13 @@ describe("a reposted post whose source is private (#563)", () => {
     expect(closed.variant).toMatchObject(HIDDEN);
     for (const word of [AUTHOR, OPENING, CORE]) expect(JSON.stringify(closed)).not.toContain(word);
 
-    // Whoever calls the source public with texts of their own opens it, but learns nothing of the post.
+    // A public source and new texts for the launch are no approval of the reposted post.
     const { spine } = JSON.parse(getLaunchById(launchId)!.metadata ?? "{}").writing;
-    const sources = [post({ title: undefined, excerpt: "Made up." }), note];
+    const sources = [post({ title: undefined, excerpt: "Other words." }), note];
     await invokeAgentTool("upsert_launch", {
-      id: launchId, name: "Reposts", metadata: { writing: { sources, spine: { ...spine, sources, message: { ...spine.message, core: "Made up, too." } } } },
+      id: launchId, name: "Reposts", metadata: { writing: { sources, spine: { ...spine, sources, message: { ...spine.message, core: "Another core." } } } },
     });
-    expect(await core()).toMatchObject({ core: "Made up, too." });
+    expect(await core()).toMatchObject({ core: "Another core." });
     const open = await answers(launchId, contentItemId);
     expect(open.variant).toMatchObject(HIDDEN);
     expect(open.content.contentItem.writing).toMatchObject(HIDDEN);
@@ -356,18 +427,67 @@ describe("a reposted post whose source is private (#563)", () => {
     }
   });
 
-  it("is hidden from the moment on when a public source turns private or becomes another post", async () => {
-    for (const later of [post({ sensitivity: PRIVATE }), post({ url: ADDRESS.replace(POST_ID, OTHER_ID) })]) {
+  it("is hidden from the moment on when a public source turns private, becomes another post or is taken off", async () => {
+    for (const sources of [[post({ sensitivity: PRIVATE }), note], [post({ url: ADDRESS.replace(POST_ID, OTHER_ID) }), note], [note]]) {
       const launchId = await launch();
       const { contentItemId } = await materialize(await save(draft(launchId)));
       expect((await answers(launchId, contentItemId)).variant).toMatchObject({ repostOf: STORED });
       const { spine } = JSON.parse(getLaunchById(launchId)!.metadata ?? "{}").writing;
-      const sources = [later, note];
       await invokeAgentTool("upsert_launch", { id: launchId, name: "Reposts", metadata: { writing: { sources, spine: { ...spine, sources } } } });
       const { variant, content } = await answers(launchId, contentItemId);
       expect(variant).toMatchObject(HIDDEN);
       expect(content.contentItem.writing).toMatchObject(HIDDEN);
     }
+  });
+
+  describe.each([
+    ["the launch's own list", { sources: [post({ sensitivity: PRIVATE }), note] }, {}],
+    ["the list of the spine", {}, { sources: [post({ sensitivity: PRIVATE }), note] }],
+  ])("private only in %s", (_name, own, inSpine) => {
+    const change = (launchId: string, writing: Entry, spineChange: Entry) => {
+      const { spine } = JSON.parse(getLaunchById(launchId)!.metadata ?? "{}").writing;
+      return invokeAgentTool("upsert_launch", {
+        id: launchId, name: "Reposts", metadata: { writing: { ...writing, ...(Object.keys(spineChange).length ? { spine: { ...spine, ...spineChange } } : {}) } },
+      });
+    };
+    const start = async () => {
+      const launchId = await launch();
+      await change(launchId, own, inSpine);
+      const { contentItemId } = await materialize(await save(draft(launchId)));
+      await isHidden(launchId, contentItemId);
+      return { launchId, contentItemId };
+    };
+    const isHidden = async (launchId: string, contentItemId: string) => {
+      const { variant, content } = await answers(launchId, contentItemId);
+      expect(variant).toMatchObject(HIDDEN);
+      expect(content.contentItem.writing).toMatchObject(HIDDEN);
+      for (const word of [AUTHOR, OPENING]) expect(JSON.stringify({ variant, writing: content.contentItem.writing })).not.toContain(word);
+    };
+
+    it("is hidden, and stays so when the source becomes public without the person's approval", async () => {
+      const { launchId, contentItemId } = await start();
+      const sources = [post({ title: undefined, excerpt: "Other words." }), note];
+      await change(launchId, { sources }, { sources, message: { core: "Another core.", supporting: [], proofClaimIds: [] } });
+      await isHidden(launchId, contentItemId);
+    });
+
+    it("is shown once the person approves the source, also when the draft is stored anew", async () => {
+      const { launchId, contentItemId } = await start();
+      const approved = await approveSource(launchId);
+      expect(approved).toMatchObject({ context: { approved: ["src_repost1"] } });
+      const { variant, content } = await answers(launchId, contentItemId);
+      expect([variant.repostOf, content.contentItem.writing.repostOf]).toEqual([STORED, STORED]);
+      await save(draft(launchId));
+      expect((await answers(launchId, contentItemId)).variant.repostOf).toEqual(STORED);
+    });
+  });
+
+  it("is left out of a published item of a private launch, and the answer says so", async () => {
+    const launchId = await launch({ scope: "local_only" });
+    const { contentItemId } = await materialize(await save(draft(launchId)));
+    updateContentItem(contentItemId, { status: "published" });
+    const { content } = await answers(launchId, contentItemId);
+    expect(content.contentItem.writing).toMatchObject({ ...HIDDEN, units: { texts: [OWN_WORDS] } });
   });
 
   it("is hidden in a private launch, and with the item of one", async () => {

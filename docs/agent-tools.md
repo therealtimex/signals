@@ -1147,7 +1147,8 @@ for context, and when the launch no longer has it, `get_writing_context` and `ge
 was private while the draft was stored, only the person's approval of the source opens `repostOf`: calling
 the source public doesn't. Once the source isn't private any more, read the post again and store the draft
 with a new `repostOf`. The surface is
-`draft_only`. A Signals version from before it doesn't know the surface and refuses such an item.
+`draft_only`. A Signals version from before it can't read a launch that names this surface: there, no draft
+of that launch with `metadata.writing` can be stored or approved, also none for another surface.
 
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.
 For `generationMetadata.kind: "signals-writing"`, `upsert_variant` requires the complete writing

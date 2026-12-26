@@ -437,10 +437,12 @@ function precheck(payload, spinePayload, launchPayload) {
   });
   if (writing.surface === "linkedin/quote") {
     // Mirrors src/lib/writing/repost-source.ts; whether the address is a LinkedIn post stays with the server.
-    const { sourceId, author, opening } = writing.repostOf ?? {};
+    const { sourceId, url, author, opening, ...unknown } = writing.repostOf ?? {};
+    const length = (value) => value.replace(/\s+/g, " ").trim().length;
     const path = ["metadata", "writing", "repostOf"];
     if (![sourceId, author].every((value) => typeof value === "string" && value.trim()) ||
-        typeof opening !== "string" || opening.replace(/\s+/g, " ").trim().length > 200) {
+        length(author) > 200 || typeof opening !== "string" || length(opening) > 200 ||
+        (url !== undefined && (typeof url !== "string" || !url)) || Object.keys(unknown).length > 0) {
       problem("repost_source_required", path);
     } else if (!sourceIds.has(sourceId)) {
       problem("repost_source_unknown", [...path, "sourceId"]);

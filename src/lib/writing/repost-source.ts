@@ -73,11 +73,27 @@ function refuse(message: string, reason: string, path: string[] = PATH): never {
   throw new AgentToolError("VALIDATION_ERROR", message, { reason, path });
 }
 
+function whatIsWrong(issue: z.ZodIssue): string {
+  if (issue.code === "unrecognized_keys") return `repostOf has fields that don't belong there: ${issue.keys.join(", ")}`;
+  if (issue.path.length === 0) return "repostOf is missing or isn't an object";
+  const field = `repostOf.${issue.path.join(".")}`;
+  if (issue.code === "too_big") return `${field} has more than ${issue.maximum} characters`;
+  return `${field} must be a text${issue.path[0] === "opening" ? "" : " that isn't empty"}`;
+}
+
+/** A launch keeps its sources in two lists, and an agent can change one of them alone. */
+function copiesOf(sourceId: string, launchMetadata: unknown): Entry[] {
+  const writing = object(object(launchMetadata).writing);
+  return [object(writing.spine).sources, writing.sources]
+    .flatMap((list) => Array.isArray(list) ? list.map(object) : [])
+    .filter((source) => source.id === sourceId);
+}
+
 /** Checks the reposted post of a draft against the launch's sources, and returns what is stored. */
 export function resolveRepostOf(
   writing: { repostOf?: unknown; units: { texts: string[] }; media?: { assetIds: string[] }; lineage: { sourceIds: string[] } },
   sources: EvidenceSpine["sources"],
-  launchScope: string,
+  launch: { scope: string; metadata: unknown },
 ): RepostOf {
   if (!writing.units.texts[0]?.trim()) {
     refuse("A LinkedIn repost without your own words isn't supported: write the text that stands above the reposted post", "repost_text_required", ["metadata", "writing", "units", "texts"]);
@@ -89,8 +105,8 @@ export function resolveRepostOf(
   if (!parsed.success) {
     refuse(
       writing.repostOf === null
-        ? "repostOf is needed. When it was read as null, its source is usually private: the person has to approve that source before an agent can read it (approve_launch_evidence)"
-        : `A LinkedIn repost needs repostOf with sourceId, author and opening: the post's first words as the page shows them, at most ${REPOST_OPENING_LIMIT} characters, empty only when the post has no text`,
+        ? "repostOf is needed. When it was read as null, its source is usually private: the person has to approve that source before an agent can read it (approve_launch_evidence). If the source is public by now, read the post again and send a new repostOf"
+        : `${whatIsWrong(parsed.error.issues[0])}. A LinkedIn repost needs repostOf with sourceId, author and opening: the post's first words as the page shows them, at most ${REPOST_OPENING_LIMIT} characters, empty only when the post has no text`,
       "repost_source_required",
     );
   }
@@ -112,7 +128,7 @@ export function resolveRepostOf(
   if (sentUrl !== undefined && linkedInPostAddress(sentUrl) !== url) {
     refuse("repostOf.url is another post than its source", "repost_source_mismatch", [...PATH, "url"]);
   }
-  const isPrivate = storedSourceSensitivity(source, launchScope).level === "private";
+  const isPrivate = copiesOf(sourceId, launch.metadata).some((copy) => storedSourceSensitivity(copy, launch.scope).level === "private");
   return { sourceId, url, author, opening, ...(isPrivate ? { wasPrivate: true as const } : {}) };
 }
 
@@ -126,19 +142,16 @@ export function readRepostOf(writing: unknown): RepostOf | null {
 
 /**
  * Whether an agent may read it. It says who wrote what, so it follows its source, and goes with it. When
- * the source was private, only the person's approval opens it: whoever calls the source public later
- * needn't know what the post says (#8).
+ * the source was private as the draft was stored, agents read it once the person has approved that source.
+ * An approval stands only on the copies that are private.
  */
 function isHiddenRepost(repostOf: RepostOf, launch: { scope: string; metadata: unknown } | null | undefined): boolean {
   if (!launch) return true;
-  const writing = object(object(launch.metadata).writing);
-  const sources = [object(writing.spine).sources, writing.sources]
-    .flatMap((list) => Array.isArray(list) ? list.map(object) : [])
-    .filter((source) => source.id === repostOf.sourceId);
+  const sources = copiesOf(repostOf.sourceId, launch.metadata);
   return sources.length === 0
-    || sources.some((source) => linkedInPostAddress(source.url) !== repostOf.url || (repostOf.wasPrivate
-      ? storedSourceSensitivity(source, launch.scope).contextApproval !== true
-      : isHiddenSource(source, launch.scope)));
+    || sources.some((source) => linkedInPostAddress(source.url) !== repostOf.url || isHiddenSource(source, launch.scope))
+    || (repostOf.wasPrivate === true
+      && !sources.some((source) => storedSourceSensitivity(source, launch.scope).contextApproval === true));
 }
 
 /** What an agent reads of the reposted post; nothing for a draft of another surface. */

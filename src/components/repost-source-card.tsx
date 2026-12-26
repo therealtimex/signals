@@ -36,7 +36,7 @@ export function RepostSourceCard({ writing }: { writing: unknown }) {
         </a>
         {profile && <p className="break-words">Repost as {profile}</p>}
         <p className="text-muted-foreground">
-          Signals doesn’t post reposts on LinkedIn yet. To use this one, copy your text and repost it on LinkedIn yourself.
+          Signals doesn’t post reposts on LinkedIn yet. Once this one is approved, copy your text and repost it on LinkedIn yourself.
         </p>
       </CardContent>
     </Card>
