@@ -22,9 +22,10 @@ import {
   isLinkedInNavbarThumbnailUrl,
   linkedInProfilePhotoAssetId,
 } from "@/lib/platforms/linkedin/profile-photo-url";
-import { buildLinkedInUnavatarCandidates } from "@/lib/platforms/linkedin/unavatar-url";
+import { accountPictureUrls } from "@/lib/avatars/account-pictures";
 import { AVATAR_FETCH_TIMEOUT_MS, cacheAvatarFromUrl } from "@/lib/avatars/cache-avatar";
 import {
+  isOtherJson,
   readAvatarEnrich,
   readMetadataObject,
   type AvatarEnrichMetadata,
@@ -75,7 +76,7 @@ function patchAvatarEnrichMetadata(
   patch: Partial<AvatarEnrichMetadata>,
 ): void {
   const contact = db.select().from(contacts).where(eq(contacts.id, contactId)).get();
-  if (!contact) return;
+  if (!contact || isOtherJson(contact.metadata)) return;
 
   const root = readMetadataObject(contact.metadata);
   const existing = readAvatarEnrich(contact.metadata);
@@ -210,21 +211,6 @@ function recoverAvatarFromLegacyMetadata(
 
 type AvatarCandidate = { identity?: ContactIdentity; avatarUrl: string; source: string };
 
-function identityAvatarCandidates(identity: ContactIdentity): string[] {
-  if (identity.platform === "x" && identity.platformHandle?.trim()) {
-    const cleanHandle = identity.platformHandle.trim().replace(/^@/, "");
-    if (/^[a-zA-Z0-9_]{1,15}$/.test(cleanHandle)) {
-      return [`https://unavatar.io/x/${cleanHandle}`];
-    }
-    return [];
-  }
-  if (identity.platform === "linkedin") {
-    const slug = identity.platformHandle?.trim() || identity.platformUserId?.trim() || "";
-    return buildLinkedInUnavatarCandidates(slug);
-  }
-  return [];
-}
-
 /**
  * Ordered by durability, not convenience. A URL already scraped from the platform CDN
  * (`media.licdn.com`, `pbs.twimg.com`) has no request quota; the `unavatar.io` resolver is capped
@@ -259,7 +245,7 @@ function buildAvatarCandidates(
 
   for (const identity of orderIdentitiesForRecovery(identities)) {
     if (identity.avatarUrl?.trim()) continue;
-    for (const avatarUrl of identityAvatarCandidates(identity)) {
+    for (const avatarUrl of accountPictureUrls(identity)) {
       candidates.push({ identity, avatarUrl, source: "identity_platform" });
     }
   }
