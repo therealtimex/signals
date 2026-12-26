@@ -361,6 +361,11 @@ export type DispatchTerminalAgentInput = {
   reason?: string;
   /** Stable turn identity forwarded through the PromptInput delivery path. */
   channelTurnId?: string;
+  /**
+   * Runs when it is this message's turn in the thread, right before the send, which can be long after
+   * the call. If it throws, nothing is sent and the launch fails.
+   */
+  beforeSend?: () => Promise<void>;
 };
 
 export async function appendRtxThreadMessage(
@@ -440,6 +445,15 @@ export async function dispatchTerminalAgentViaSendMessage(
   const threadSlug = input.threadSlug.trim();
 
   return withTerminalThreadAdmission(workspaceSlug, threadSlug, async () => {
+    try {
+      await input.beforeSend?.();
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Could not prepare the message",
+        errorCode: "launch_failed",
+      };
+    }
     try {
       const response = await fetchImpl(
         `${apiBase}/cli/send-message/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(threadSlug)}`,
@@ -601,8 +615,16 @@ export type TerminalRuntimeSessionSnapshot = {
   threadSlug?: string;
   sourcePrompt?: string;
   chatLinkedTurnStateKnown?: boolean;
+  /** Its `id` is the `channelTurnId` the sender gave, or one RealTimeX made for a sender without. */
   chatLinkedPendingTurn?: { id?: string; state?: string } | null;
+  /** Turns waiting behind the pending one. */
+  chatLinkedQueuedTurns?: Array<{ id?: string; state?: string }>;
   chatLinkedBackgroundActivity?: { status?: string };
+  /**
+   * RealTimeX can't tell that the work on some input has ended: text typed at the terminal itself, or a
+   * message written while another turn was running. The session can look idle meanwhile.
+   */
+  untrackedInput?: boolean;
 };
 
 export type TerminalRuntimeSessionInspection = {
@@ -615,6 +637,8 @@ export type TerminalRuntimeSessionInspection = {
    */
   unavailableReason?: "not_configured" | "request_failed";
   error?: string;
+  /** RealTimeX's own code for the refusal, such as `THREAD_NOT_FOUND`. */
+  errorCode?: string;
 };
 
 function flattenTerminalRuntimeSessions(body: Record<string, unknown>): TerminalRuntimeSessionSnapshot[] {
@@ -668,7 +692,12 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
           ? session.chatLinkedTurnStateKnown
           : undefined,
       chatLinkedPendingTurn: pendingTurn,
+      chatLinkedQueuedTurns: Array.isArray(session.chatLinkedQueuedTurns)
+        ? (session.chatLinkedQueuedTurns as TerminalRuntimeSessionSnapshot["chatLinkedQueuedTurns"])
+        : undefined,
       chatLinkedBackgroundActivity: backgroundActivity,
+      untrackedInput:
+        (session.turnEvidence as { untrackedInput?: unknown } | null | undefined)?.untrackedInput === true,
     });
     sessionsById.set(id, sessions.at(-1)!);
   };
@@ -785,6 +814,7 @@ export async function inspectTerminalRuntimeSessions(
           typeof body.error === "string"
             ? body.error
             : `Failed to list terminal sessions (${response.status})`,
+        ...(typeof body.code === "string" ? { errorCode: body.code } : {}),
       };
     }
     const capabilities =

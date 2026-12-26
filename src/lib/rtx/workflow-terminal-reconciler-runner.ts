@@ -8,6 +8,7 @@ import {
   releaseLostWorkflowDispatches,
   releaseStaleWorkflowTerminalRuns,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
+import { sweepRunbookJobs } from "@/lib/runbook/research-release";
 
 export const WORKFLOW_TERMINAL_CLEANUP_INTERVAL_MS = 60_000;
 
@@ -38,29 +39,32 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  *    from `startedAt`), whatever their terminal reports. This used to run only from the scheduler,
  *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
  *    stayed busy had no upper bound there;
- * 3. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
- * 4. stop browser sessions a late agent left open after its run was settled (#645). Last, because
- *    listing sessions can take RealTimeX many seconds. It runs even if step 3 fails; its own failure,
+ * 3. end overdue contact runbook jobs and close the sessions of ended ones (#733);
+ * 4. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
+ * 5. stop browser sessions a late agent left open after its run was settled (#645). Last, because
+ *    listing sessions can take RealTimeX many seconds. It runs even if step 4 fails; its own failure,
  *    or a session it could not stop, is logged and tried again later.
  *
- * Steps 1 and 2 run side by side: with RealTimeX down, step 1 can spend 15 s on each thread it
+ * Steps 1 to 3 run side by side: with RealTimeX down, step 1 can spend 15 s on each thread it
  * inspects, and step 2 needs nothing from RealTimeX to fail a run, so it must not wait for that.
  * Both fail a run only if it is still as they read it, so a run both pick is failed once. A failed
- * sweep is logged and never blocks the other or step 3. This pass is the only driver of steps 1 and
- * 2, and `runCleanupPass` never overlaps two passes.
+ * sweep is logged and never blocks the others or step 4. This pass is the only driver of steps 1 to
+ * 3, and `runCleanupPass` never overlaps two passes.
  */
 export async function runWorkflowTerminalMaintenancePass(
   deps: {
     releaseLostDispatches?: () => Promise<unknown>;
     releaseStaleRuns?: () => Promise<unknown>;
+    sweepRunbooks?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
     stopLateBrowsers?: () => Promise<BrowserSessionTeardownResult>;
     reportSweepFailure?: boolean;
   } = {},
 ): Promise<void> {
-  const [lostDispatches, staleRuns] = await Promise.allSettled([
+  const [lostDispatches, staleRuns, runbooks] = await Promise.allSettled([
     Promise.resolve().then(deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches())),
     Promise.resolve().then(deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns())),
+    Promise.resolve().then(deps.sweepRunbooks ?? (() => sweepRunbookJobs())),
   ]);
   if (lostDispatches.status === "rejected") {
     console.warn("[workflow-terminal-cleanup] Dispatch-liveness sweep failed:", lostDispatches.reason);
@@ -68,12 +72,15 @@ export async function runWorkflowTerminalMaintenancePass(
   if (staleRuns.status === "rejected") {
     console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
   }
+  if (runbooks.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Runbook job sweep failed:", runbooks.reason);
+  }
   try {
     await (deps.reconcileCleanups ?? (() => reconcileWorkflowTerminalCleanups()))();
   } finally {
     await runLateBrowserCheck(deps.stopLateBrowsers ?? (() => stopLateAgentBrowserSessions()));
   }
-  if (deps.reportSweepFailure && (lostDispatches.status === "rejected" || staleRuns.status === "rejected")) {
+  if (deps.reportSweepFailure && [lostDispatches, staleRuns, runbooks].some((sweep) => sweep.status === "rejected")) {
     throw new Error("Startup workflow sweep failed");
   }
 }

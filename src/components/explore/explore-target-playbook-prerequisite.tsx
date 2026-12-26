@@ -40,7 +40,7 @@ export function PrerequisiteState({
       <p className="text-xs leading-relaxed text-muted-foreground">
         {readiness === "no_goal"
           ? "Signals will not invent a default follow-back plan. Choose a goal above when there is enough evidence to act on it."
-          : "Signals does not have enough grounded evidence to recommend steps or write copy for this goal. Enrich the profile, log seen posts, or record interactions first."}
+          : "Signals does not have enough grounded evidence to recommend steps or write copy for this goal. Enrich the profile, log seen posts, or record interactions first. A fresh runbook counts as evidence too."}
       </p>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span>{facts.seenPostCount} recent seen posts</span>

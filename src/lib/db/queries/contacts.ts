@@ -9,7 +9,9 @@ import {
   contentItems,
   graphEdges,
   orgs,
+  runbookJobs,
   tasks,
+  workflowRuns,
   workflowSteps,
 } from "@/lib/db/schema";
 import { deleteEdgesTouchingContact } from "@/lib/db/graph-integrity";
@@ -716,6 +718,21 @@ export function deleteContact(id: string): boolean {
     tx.update(workflowSteps)
       .set({ contactId: null })
       .where(eq(workflowSteps.contactId, id))
+      .run();
+    // The contact's runbooks and runbook jobs go with it (ON DELETE CASCADE). An open job's run
+    // would stay `running` for good, because nothing is left to end it.
+    const now = Math.floor(Date.now() / 1000);
+    tx.update(workflowRuns)
+      .set({ status: "failed", errors: JSON.stringify(["The contact was deleted."]), completedAt: now, updatedAt: now })
+      .where(
+        and(
+          inArray(
+            workflowRuns.id,
+            tx.select({ id: runbookJobs.workflowRunId }).from(runbookJobs).where(eq(runbookJobs.contactId, id)),
+          ),
+          inArray(workflowRuns.status, ["pending", "running", "paused"]),
+        ),
+      )
       .run();
     tx.delete(contacts).where(eq(contacts.id, id)).run();
   });

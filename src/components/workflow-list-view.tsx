@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import {
+  BookOpen,
   RefreshCw,
   Sparkles,
   Search,
@@ -39,6 +40,7 @@ const TYPE_ICONS: Record<string, typeof RefreshCw> = {
   prune: Trash2,
   sequence: Megaphone,
   agent: Bot,
+  runbook: BookOpen,
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -49,6 +51,7 @@ const TYPE_LABELS: Record<string, string> = {
   prune: "Prune",
   sequence: "Sequence",
   agent: "Agent",
+  runbook: "Runbook",
 };
 
 /** Human-friendly labels for template categories (from templateType). */

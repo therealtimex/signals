@@ -1622,7 +1622,8 @@
                               "agent",
                               "simulate",
                               "calibrate",
-                              "persona"
+                              "persona",
+                              "runbook"
                             ]
                           },
                           "status": {
@@ -1761,7 +1762,7 @@
                           },
                           "customPrompt": {
                             "type": "string",
-                            "description": "Replaces the generated tactic's agent prompt as the run's system prompt."
+                            "description": "Replaces the generated tactic's agent prompt as the run's system prompt. A fresh contact runbook still reaches the run in its own section."
                           }
                         },
                         "required": [
@@ -3253,6 +3254,112 @@
                           },
                           "synthesis": {
                             "description": "union"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "jobId",
+                          "success"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "generate_contact_runbook"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "contactId": {
+                            "type": "string"
+                          },
+                          "goal": {
+                            "type": "string",
+                            "enum": [
+                              "follow_back",
+                              "connect",
+                              "repost_amplification",
+                              "mutual_engagement",
+                              "warm_conversation",
+                              "partnership"
+                            ],
+                            "description": "Relationship goal the runbook is for."
+                          },
+                          "mode": {
+                            "const": "live_recon",
+                            "description": "Research on public sources, the only mode there is."
+                          }
+                        },
+                        "required": [
+                          "contactId",
+                          "goal"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "get_runbook_job"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "jobId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "jobId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "complete_runbook_job"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "jobId": {
+                            "type": "string"
+                          },
+                          "success": {
+                            "type": "boolean"
+                          },
+                          "synthesis": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object"
+                            },
+                            "description": "The runbook object described in the job's brief. Required when success is true."
                           },
                           "model": {
                             "type": "string"
@@ -6473,6 +6580,9 @@
                       "generate_persona",
                       "get_persona_job",
                       "complete_persona_job",
+                      "generate_contact_runbook",
+                      "get_runbook_job",
+                      "complete_runbook_job",
                       "query_orgs",
                       "get_org",
                       "get_org_aroo",
@@ -6676,6 +6786,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 111
+    "toolCount": 114
   }
 }

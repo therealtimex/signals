@@ -777,6 +777,9 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
       releaseStaleRuns: async () => {
         throw new Error("timeout broke");
       },
+      sweepRunbooks: async () => {
+        throw new Error("runbooks broke");
+      },
       reconcileCleanups: async () => {
         order.push("cleanup");
       },
@@ -789,6 +792,10 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
     expect(warn).toHaveBeenCalledWith(
       "[workflow-terminal-cleanup] Stale terminal-run sweep failed:",
       expect.objectContaining({ message: "timeout broke" }),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      "[workflow-terminal-cleanup] Runbook job sweep failed:",
+      expect.objectContaining({ message: "runbooks broke" }),
     );
   });
 

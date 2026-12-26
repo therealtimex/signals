@@ -55,6 +55,8 @@ export interface ContactGoalContext {
   identities?: GoalIdentityEvidence[];
   seenPosts?: GoalSeenPostEvidence[];
   interactions?: GoalInteractionEvidence[];
+  /** Of the contact's runbook for the goal (#733). A fresh one is evidence enough. */
+  runbookFreshness?: "fresh" | "stale" | "expired" | "missing" | null;
 }
 
 export interface PersonaGoalContext {
@@ -154,6 +156,7 @@ export function computeGoalTacticReadiness(
   goal: RelationshipGoal | string | null | undefined,
 ): GoalTacticReadiness {
   if (!goal || !Object.hasOwn(RELATIONSHIP_GOAL_LABELS, goal)) return "no_goal";
+  if (contact.runbookFreshness === "fresh") return "ready";
   const confidence = contact.personaConfidence ?? persona?.confidence;
   if (typeof confidence === "number" && confidence < THIN_PERSONA_CONFIDENCE) {
     return "thin_evidence";

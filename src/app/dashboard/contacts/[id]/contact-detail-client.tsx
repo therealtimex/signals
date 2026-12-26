@@ -54,6 +54,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { isContactArchived } from "@/lib/db/contact-archive";
 import type { ContactWithIdentities, Task } from "@/lib/db/types";
 import type { ContactExploreCard } from "@/lib/db/queries/contact-explore";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
@@ -632,6 +633,7 @@ export function ContactDetailClient({
             contactId={contact.id}
             explore={explore}
             showIdentityHeader={false}
+            archived={isContactArchived(contact.metadata)}
           />
         </TabsContent>
       </Tabs>

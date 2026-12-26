@@ -24,6 +24,7 @@ import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-proj
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
+import { supersedeRunbookJobsForMergedContact } from "@/lib/db/queries/runbook-jobs";
 import {
   fillContactProfileMetadata,
   parseContactMetadata,
@@ -36,6 +37,7 @@ import {
   contactEmployments,
   contactIdentities,
   contactPersonas,
+  contactRunbooks,
   contacts,
   contentItems,
   engagements,
@@ -598,6 +600,39 @@ function mergePersonas(primaryId: string, secondaryId: string, counters: Counter
 }
 
 /**
+ * Runbooks are versioned per goal. For a goal where both contacts have an active one, the survivor's
+ * stays and the secondary's becomes history; otherwise the secondary's stays active, and reads as
+ * stale because its evidence hash names the other contact. A row changes contact and status in one
+ * UPDATE: moved while still active, it would break the one-active-per-goal index.
+ */
+function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counters): void {
+  const survivorGoals = db
+    .select({ goal: contactRunbooks.goal })
+    .from(contactRunbooks)
+    .where(and(eq(contactRunbooks.contactId, primaryId), eq(contactRunbooks.status, "active")))
+    .all()
+    .map((row) => row.goal);
+  const now = nowUnix();
+  const superseded = db
+    .update(contactRunbooks)
+    .set({ contactId: primaryId, status: "superseded", supersededAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(contactRunbooks.contactId, secondaryId),
+        eq(contactRunbooks.status, "active"),
+        inArray(contactRunbooks.goal, survivorGoals),
+      ),
+    )
+    .run().changes;
+  const moved = db
+    .update(contactRunbooks)
+    .set({ contactId: primaryId, updatedAt: now })
+    .where(eq(contactRunbooks.contactId, secondaryId))
+    .run().changes;
+  bump(counters.moved, "contactRunbooks", superseded + moved);
+}
+
+/**
  * Graph edges are unique on (edgeType, srcType, srcId, dstType, dstId). Moving a
  * contact endpoint can therefore collide with an edge the primary already has,
  * and can also fold an edge between the two duplicates into a self-loop.
@@ -912,6 +947,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
+      mergeRunbooks(primaryId, secondary.id, counters);
       mergeGraphEdges(primaryId, secondary.id, counters);
       mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
       mergeNodeAttachments(
@@ -927,6 +963,8 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       // `mergePersonas` moves the personas. Those that could still finish end here, since a
       // completion would write its persona for an archived contact.
       supersedePersonaJobsForMergedContact(secondary.id);
+      // Runbook jobs too: the survivor's open job goes on, the secondary's always ends.
+      supersedeRunbookJobsForMergedContact(secondary.id);
       repointSimple(primaryId, secondary.id, counters);
       absorbContactFields(primary, secondary);
       tombstone(secondary, primaryId, options);

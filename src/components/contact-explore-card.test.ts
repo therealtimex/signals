@@ -416,6 +416,43 @@ describe("ContactExploreCardView", () => {
     expect(html).not.toContain("case studies");
   });
 
+  describe("the Target Playbook without a shared persona", () => {
+    const withGoal = (visibility: "absent" | "local_only", overrides: Partial<ContactExploreCard> = {}): ContactExploreCard => ({
+      ...absentExplore,
+      contact: { ...baseContact, relationshipGoal: "follow_back", relationshipGoalStatus: "not_started" },
+      persona: { ...absentExplore.persona, visibility },
+      identities: [account("x", "ada", true)],
+      ...overrides,
+    });
+    const playbookHtml = (explore: ContactExploreCard, archived?: boolean) => {
+      const page = document.createElement("div");
+      page.innerHTML = renderToStaticMarkup(
+        createElement(ContactExploreCardView, { contactId: "contact-1", explore, archived }),
+      );
+      const title = [...page.querySelectorAll('[data-slot="card-title"]')].find((node) => node.textContent === "Target Playbook");
+      return title?.closest('[data-slot="card"]')?.outerHTML ?? null;
+    };
+
+    it("shows thin evidence, and nothing that tells a private persona from none", () => {
+      const absent = playbookHtml(withGoal("absent"));
+      expect(absent).toContain("Thin evidence");
+      expect(absent).not.toContain("Dispatch to Nurture Agent");
+      expect(playbookHtml(withGoal("local_only"))).toBe(absent);
+    });
+
+    it("offers the tactic when a shared seen post is evidence enough, as the dispatch does", () => {
+      const html = playbookHtml(withGoal("absent", {
+        seenPosts: [{ excerpt: "Shipping a local-first CRM", seenAt: 1_800_000_000, scope: "shared" }],
+      }));
+      expect(html).toContain("Dispatch to Nurture Agent");
+    });
+
+    it("stays away for an archived contact, as before", () => {
+      expect(playbookHtml(withGoal("absent"), true)).toBeNull();
+      expect(playbookHtml(sharedExplore("Visible summary"), true)).toContain("Target Playbook");
+    });
+  });
+
   it("formatRelativeGeneratedAt stays relative beyond seven days", () => {
     const now = 2_000_000_000;
     expect(formatRelativeGeneratedAt(now - 30, now)).toBe("just now");
@@ -489,7 +526,9 @@ describe("ContactExploreCardView interactions", () => {
     const saveGoal = vi.fn(() =>
       save === "pending" ? new Promise<Response>(() => {}) : Promise.reject(new Error("offline")),
     );
-    vi.stubGlobal("fetch", saveGoal);
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? saveGoal() : Promise.resolve(Response.json({}, { status: 404 })),
+    ));
     const explore = {
       ...sharedExplore("Visible summary"),
       contact: { ...baseContact, relationshipGoal: "follow_back", relationshipGoalStatus: "not_started" },
@@ -511,6 +550,107 @@ describe("ContactExploreCardView interactions", () => {
 
       await chooseGoal("Connect", "Follow Back");
       expect(container.textContent).toContain("Follow @ada_x");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  function playbookOf(id: string, name: string, relationshipGoal: string): { contactId: string; explore: ContactExploreCard } {
+    return {
+      contactId: id,
+      explore: {
+        ...sharedExplore("Visible summary"),
+        contact: { ...baseContact, id, name, relationshipGoal, relationshipGoalStatus: "not_started" },
+        identities: [account("linkedin", `${id}-li`, true)],
+      },
+    };
+  }
+
+  /** Answers a POST or PATCH when the test says so, and everything else with nothing. */
+  function stubHeldFetch(method: "POST" | "PATCH") {
+    let answer: (body: unknown, status?: number) => void = () => {
+      throw new Error(`No ${method} was sent`);
+    };
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) =>
+      init?.method === method
+        ? new Promise<Response>((resolve) => {
+            answer = (body, status = 200) => resolve(Response.json(body, { status }));
+          })
+        : Promise.resolve(Response.json({}, { status: 404 })),
+    ));
+    return async (body: unknown, status?: number) => {
+      await act(async () => {
+        answer(body, status);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+  }
+
+  it("starts over with the next contact's own goal and status", async () => {
+    const answer = stubHeldFetch("POST");
+    try {
+      await renderCard(playbookOf("ann", "Ann", "follow_back"));
+      await chooseGoal("Follow Back", "Partnership");
+      await act(async () => buttonByText("Dispatch to Nurture Agent").click());
+      await answer({ success: true, rtxDispatched: true, runbook: null }, 201);
+      expect(container.textContent).toContain("In Progress");
+
+      await renderCard(playbookOf("ben", "Ben", "warm_conversation"));
+      expect(container.textContent).toContain("DM Outreach for Ben");
+      expect(container.textContent).not.toContain("In Progress");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["contact", "goal"])("does not mark another %s when a dispatch answers late", async (changed) => {
+    const answer = stubHeldFetch("POST");
+    try {
+      await renderCard(playbookOf("ann", "Ann", "follow_back"));
+      await act(async () => buttonByText("Dispatch to Nurture Agent").click());
+      if (changed === "contact") await renderCard(playbookOf("ben", "Ben", "follow_back"));
+      else await chooseGoal("Follow Back", "Partnership");
+      await answer({ success: true, rtxDispatched: true, runbook: null }, 201);
+
+      expect(container.textContent).toContain(changed === "contact" ? "Strategy for Ben" : "Partnership / Collab");
+      expect(container.textContent).not.toContain("In Progress");
+      expect(container.textContent).not.toContain("Active Agent Nurture Task Staged");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says that no agent got the run, and keeps saying it, instead of showing progress", async () => {
+    const answer = stubHeldFetch("POST");
+    try {
+      await renderCard(playbookOf("ann", "Ann", "follow_back"));
+      await act(async () => buttonByText("Dispatch to Nurture Agent").click());
+      vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+      await answer({ success: true, rtxDispatched: false, task: { status: "blocked" }, runbook: null }, 201);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        "No agent got this run, so nothing was started. Its task is marked blocked. Check RealTimeX and dispatch again.",
+      );
+      expect(container.textContent).not.toContain("In Progress");
+      expect(container.textContent).not.toContain("Active Agent Nurture Task Staged");
+      expect(buttonByText("Dispatch to Nurture Agent").disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not give the next contact a goal that was saved late for the last one", async () => {
+    const answer = stubHeldFetch("PATCH");
+    try {
+      await renderCard(playbookOf("ann", "Ann", "follow_back"));
+      await chooseGoal("Follow Back", "Partnership");
+      await renderCard(playbookOf("ben", "Ben", "warm_conversation"));
+      await answer({});
+      expect(container.textContent).toContain("DM Outreach for Ben");
     } finally {
       vi.unstubAllGlobals();
     }

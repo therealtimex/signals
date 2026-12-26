@@ -22,6 +22,8 @@ import {
   contactEmailCandidates,
   contactPersonas,
   personaJobs,
+  runbookJobs,
+  contactRunbooks,
   niches,
   events,
   launches,
@@ -88,6 +90,8 @@ export function resetCoreTables(): void {
   db.delete(interactions).run();
   db.delete(contentActivities).run();
   db.delete(engagements).run();
+  db.delete(runbookJobs).run();
+  db.delete(contactRunbooks).run();
   db.delete(personaJobs).run();
   db.delete(contactPersonas).run();
   db.delete(workflowRuns).run();
