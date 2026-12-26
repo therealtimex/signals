@@ -535,8 +535,8 @@ one thread. A run that fails before it is handed to an agent, or that has no thr
 run page then says so. The report has fixed wording: the state of the run, the step for each contact
 (at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
 many proposals wait, are blocked, approved, saved as content, scheduled or sent. A date that was
-counted from something other than a shared entry isn't in it. Names, reasons, drafts and the agent's `summary` are never in it; they are
-on the run page. The orchestrator brief and `workflow.completed` webhooks carry the same text in
+counted from something other than a shared entry isn't in it. Names, reasons and drafts are never in it; they are
+on the run page. The agent's `summary` isn't in it either; it is stored with the run. The orchestrator brief and `workflow.completed` webhooks carry the same text in
 `summary` for these runs, so receivers get less than before. Other workflows are unchanged.
 
 - **Where it goes.** To the run's own thread, or to `replyThread` of `dispatch_goal_tactic` (and its

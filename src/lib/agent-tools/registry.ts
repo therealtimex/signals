@@ -507,7 +507,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   complete_workflow_run: {
     name: "complete_workflow_run",
     description:
-      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed. A Contact Relationship Nurture run's thread, the orchestrator brief and the webhook get a report with fixed wording instead of your summary, which stays on the run page; the thread gets it once, also when you call this again.",
+      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed. A Contact Relationship Nurture run's thread, the orchestrator brief and the webhook get a report with fixed wording instead of your summary, which stays with the run; the thread gets it once, also when you call this again.",
     category: "workflows",
     schema: completeWorkflowRunSchema,
     parameters: zodToParameters(completeWorkflowRunSchema),
