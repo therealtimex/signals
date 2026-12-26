@@ -185,4 +185,21 @@ describe("SettingsPageClient", () => {
 
     expect(window.history.replaceState).toHaveBeenCalledWith({}, "", settingsTabHref("platforms"));
   });
+
+  it("explains a failed sign-in in a sentence of its own", async () => {
+    searchParams = new URLSearchParams("error=invalid_state");
+    await renderPage();
+
+    expect(container.textContent).toContain("This sign-in has expired or was already used.");
+    expect(container.textContent).not.toContain("invalid_state");
+    expect(window.history.replaceState).toHaveBeenCalledWith({}, "", settingsTabHref("platforms"));
+  });
+
+  it("answers any other text with the general sentence", async () => {
+    searchParams = new URLSearchParams({ error: "not a code" });
+    await renderPage();
+
+    expect(container.textContent).toContain("The sign-in didn't work.");
+    expect(container.textContent).not.toContain("not a code");
+  });
 });

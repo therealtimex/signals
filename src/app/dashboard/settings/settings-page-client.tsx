@@ -8,6 +8,7 @@ import type { ConnectionStatus } from "@/components/platform-connection-card";
 import { AiAgentsTab } from "@/app/dashboard/settings/ai-agents-tab";
 import { AllowedWebsitesCard } from "@/app/dashboard/settings/allowed-websites-card";
 import { PersonalityTab } from "@/app/dashboard/settings/personality-tab";
+import { signInErrorMessage } from "@/app/dashboard/settings/sign-in-error";
 import {
   PlatformsTab,
   type PlatformKey,
@@ -135,7 +136,7 @@ export function SettingsPageClient() {
       refreshLinkedIn();
       window.history.replaceState({}, "", settingsTabHref("platforms"));
     } else if (oauthError) {
-      setError(`OAuth error: ${oauthError}`);
+      setError(signInErrorMessage(oauthError));
       window.history.replaceState({}, "", settingsTabHref("platforms"));
     }
   }, [searchParams, refreshX, refreshLinkedIn]);
