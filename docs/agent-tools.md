@@ -488,7 +488,9 @@ it writes.
   made without, except for what the run itself sent.
 - **Rules.** `wait` is always open. For `waitDaysAfterTouch` days (0 to 30, 5 by default, 0 is off) after
   the last outbound touch that counts, on whichever channel it was, it is the only open step, unless the
-  contact answered it or accepted the connection request. A connection with a known date, from a shared
+  contact answered it or, for a connection request that is saved as shared, accepted it. A request that only
+  the agent reports, or one that it reports for a later moment than the entry, ends no wait by being
+  accepted. A connection with a known date, from a shared
   `connection_accepted` or else from the agent's report, counts as accepting only if it isn't older than
   the request; a day without a time counts from its start. A shared `intro` is a request only if it was
   synced from LinkedIn, and any other `intro` is a message like the rest. The days come from the run dialog or the Target

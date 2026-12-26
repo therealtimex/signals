@@ -72,7 +72,7 @@ export interface ContactNurtureConfig {
   maxTargets: number;
   maxActionsPerRun: number;
   delayBetweenActionsSeconds: number;
-  /** Days without a new proposal after the last outbound touch that counts, unless they answered it. */
+  /** Days without a new proposal after the last outbound touch that counts, unless they answered or accepted it. */
   waitDaysAfterTouch: number;
   requireApproval: boolean;
   autoAchieveOnMilestone: boolean;
@@ -428,7 +428,7 @@ export function buildContactNurtureBriefSection(input: {
 function buildNextStepLines(workflowRunId: string, waitDays: number, detectsPlatform: boolean): string[] {
   const waiting = waitDays === 0
     ? "The operator set no waiting time."
-    : `The operator wants no new proposal for ${formatWaitDays(waitDays)} after the last contact from their side, on any channel, unless the contact answered it.`;
+    : `The operator wants no new proposal for ${formatWaitDays(waitDays)} after the last contact from their side, on any channel, unless the contact answered it or, for a connection request that is saved as shared, accepted it.`;
   return [
     "N3a. Next step — for each contact that you go on with, decide one step and record it before any writing. This comes before the instructions above and before N4: where they name a comment or a message, that is what to propose if it is the recorded step.",
     `    \`nextStep\` in the get_contact answer has the facts that Signals knows and says which steps are open: wait, continue_conversation, public_comment, private_message. ${waiting} Signals counts only entries recorded as shared; private entries are always left out, whether there are any or not.`,

@@ -306,7 +306,7 @@ export const NURTURE_WAIT_LABEL = "Wait after your last message";
 export const NURTURE_WAIT_COUNTS =
   "Counts your messages, comments, calls, meetings and connection requests that are saved as shared or that the agent finds in the conversation. Entries are private unless they are saved as shared, also the ones that the agent records after you have sent a message.";
 export const NURTURE_WAIT_HINT =
-  `${NURTURE_WAIT_COUNTS} For this long after the last one that counts, the agent proposes nothing new to the contact, unless they answered it.`;
+  `${NURTURE_WAIT_COUNTS} For this long after the last one that counts, the agent proposes nothing new to the contact, unless they answered it or, for a connection request that is saved as shared, accepted it.`;
 
 export function formatWaitDays(days: number): string {
   if (days === 0) return "No waiting time";
