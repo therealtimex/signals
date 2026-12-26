@@ -601,8 +601,12 @@ describe("the webhook", () => {
   it("isn't sent for a report on a run that somebody cancelled", async () => {
     const run = parentRun([]);
     updateWorkflowRun(run.id, { status: "cancelled", completedAt: 1_800_000_050 });
-    expect((await report(run.id, "completed")).status).toBe("cancelled");
-    expect((await postRoute(run.id)).outboundDelivered).toBe(false);
+    const answer = await report(run.id, "completed");
+    expect(answer.status).toBe("cancelled");
+    expect(answer.message).toContain("The run was cancelled, so neither");
+    expect(await postRoute(run.id)).toMatchObject({
+      success: true, outboundDelivered: false, noMessageReason: expect.stringContaining("The run was cancelled"),
+    });
     expect(hooks).toHaveLength(0);
   });
 

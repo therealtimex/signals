@@ -92,6 +92,8 @@ export interface EmitWorkflowCompletedResult {
     rationale: string;
   };
   outboundDelivered?: boolean;
+  /** Why no message goes out about this run, whatever is reported. */
+  noMessageReason?: string;
 }
 
 export interface OutboundWebhookHeaders {
@@ -694,5 +696,8 @@ export async function emitWorkflowCompletedEvent(
     cascadeResult,
     routingRecommendation,
     outboundDelivered,
+    ...(run.status === "cancelled"
+      ? { noMessageReason: "The run was cancelled, so neither the webhook nor the orchestrator gets a message." }
+      : {}),
   };
 }

@@ -2843,7 +2843,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(updatedRun && isNurtureRun(updatedRun) ? { completionCard: buildNurtureCompletionCard(updatedRun) } : {}),
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
-    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeFollowOns(eventResult.cascadeResult)}Follow-on cascades and webhook dispatch completed.${teardownNote}`,
+    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeFollowOns(eventResult.cascadeResult)}${eventResult.noMessageReason ?? "Follow-on cascades and webhook dispatch completed."}${teardownNote}`,
   };
 }
 
