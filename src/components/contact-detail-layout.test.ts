@@ -629,6 +629,60 @@ describe("ContactRelationshipSection", () => {
     expect(document.querySelector("#relationship-notes")).toBeTruthy();
   });
 
+  it("saves the warmth only when the slider was moved", async () => {
+    let stored = { edgeId: "e1", ownerContactId: "owner", contactId: "c1", stage: "warm", warmth: 72, notes: null } as Record<string, unknown>;
+    const saves: unknown[] = [];
+    let isRefused = false;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        saves.push(JSON.parse(String(init.body)));
+        if (isRefused) return new Response(JSON.stringify({ error: "Not saved" }), { status: 500 });
+        stored = { ...stored, ...JSON.parse(String(init.body)) };
+      }
+      return new Response(JSON.stringify({ relationship: stored }), { status: 200 });
+    }));
+    await act(async () => {
+      root.render(createElement(ContactRelationshipSection, { contactId: "c1" }));
+    });
+    const slider = () => document.querySelector("#relationship-warmth") as HTMLInputElement;
+    const press = (key: string) => act(async () => {
+      slider().dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+    });
+    const move = (value: number) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider(), String(value));
+      slider().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await press("Tab");
+    await act(async () => {
+      slider().dispatchEvent(new Event("pointerup", { bubbles: true }));
+    });
+    expect(saves).toEqual([]);
+
+    await move(73);
+    await press("ArrowRight");
+    expect(saves).toEqual([{ warmth: 73 }]);
+    await press("Tab");
+    expect(saves).toHaveLength(1);
+
+    // An agent stores another warmth, and the person changes only the stage.
+    stored = { ...stored, warmth: 20 };
+    const cold = [...document.querySelectorAll("button")].find((button) => button.getAttribute("aria-pressed") === "false")!;
+    await act(async () => cold.click());
+    await press("Tab");
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).not.toHaveProperty("warmth");
+    expect(stored.warmth).toBe(20);
+
+    // What wasn't saved is saved with the next key.
+    isRefused = true;
+    await move(80);
+    await press("ArrowRight");
+    isRefused = false;
+    await press("Tab");
+    expect(saves.slice(2)).toEqual([{ warmth: 80 }, { warmth: 80 }]);
+  });
+
   it("does not fetch a self-relationship editor", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
