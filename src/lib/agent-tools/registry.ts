@@ -23,6 +23,7 @@ import {
   startWorkflowSchema,
   dispatchFollowOnWorkflowSchema,
   completeWorkflowRunSchema,
+  recordNextStepSchema,
   updateContactSchema,
   upsertContactIdentitySchema,
   removeContactIdentitySchema,
@@ -201,6 +202,7 @@ import {
   handleStartWorkflow,
   handleDispatchFollowOnWorkflow,
   handleCompleteWorkflowRun,
+  handleRecordNextStep,
   handleUpdateContact,
   handleUpsertContactIdentity,
   handleRemoveContactIdentity,
@@ -334,7 +336,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; local_only events and roles only with includeLocalOnly.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; local_only events and roles only with includeLocalOnly. With the runId of a Contact Relationship Nurture run it adds nextStep for record_next_step.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
@@ -510,6 +512,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: completeWorkflowRunSchema,
     parameters: zodToParameters(completeWorkflowRunSchema),
     execute: handleCompleteWorkflowRun,
+  },
+  record_next_step: {
+    name: "record_next_step",
+    description:
+      "In a Contact Relationship Nurture run, record what to do next with one contact, before any writing: wait, continue_conversation, public_comment or private_message, with the reason, the other steps considered, the evidence, and when to look again. Signals checks the step against what it knows and against what you report in observed; a step that is ruled out is a VALIDATION_ERROR whose details.nextStep lists the open ones. The operator reads the decision on the run page. A second call for the same contact replaces the first. It sends nothing and approves nothing, and sets no reminder.",
+    category: "workflows",
+    schema: recordNextStepSchema,
+    parameters: zodToParameters(recordNextStepSchema),
+    execute: handleRecordNextStep,
   },
   record_workflow_run_contacts: {
     name: "record_workflow_run_contacts",

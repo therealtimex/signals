@@ -126,8 +126,12 @@ export function getTemplateToolsHint(
         "create_publish_draft", "send_content_to_agent", "get_publish_job", "complete_workflow_run",
       ]
     : TOOLS_BY_TYPE[templateType] ?? ["query_contacts", "create_task"];
-  if (!config || !readWritingIntentComposition(config)) return base;
-  return [...new Set([...base, ...WRITING_COMPOSITION_TOOLS])];
+  if (!config) return base;
+  return [...new Set([
+    ...base,
+    ...(isContactNurtureTemplateConfig(config) ? ["record_next_step"] : []),
+    ...(readWritingIntentComposition(config) ? WRITING_COMPOSITION_TOOLS : []),
+  ])];
 }
 
 /**

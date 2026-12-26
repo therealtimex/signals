@@ -45,6 +45,7 @@ import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
   isContactNurtureTemplateConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
+import { readNurtureNextStep, recordNurtureDecision } from "@/lib/workflows/nurture-decisions";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { listContentItems } from "@/lib/db/queries/content";
 import {
@@ -144,6 +145,7 @@ import type {
   startWorkflowSchema,
   dispatchFollowOnWorkflowSchema,
   completeWorkflowRunSchema,
+  recordNextStepSchema,
   recordWorkflowRunContactsSchema,
   updateContactSchema,
   getPersonaSchema,
@@ -611,6 +613,33 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
     ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
+    ...nurtureNextStepFor(input.runId, contact),
+  };
+}
+
+/** The next step's facts for a nurture run (#550). No key at all for any other call. */
+function nurtureNextStepFor(runId: string | undefined, contact: ContactDTO) {
+  const nextStep = runId ? readNurtureNextStep(runId, contact) : null;
+  return nextStep ? { nextStep } : {};
+}
+
+/** Record what a nurture run does next with one contact (#550). */
+export async function handleRecordNextStep(input: z.infer<typeof recordNextStepSchema>) {
+  const { decision, nextStep } = recordNurtureDecision(input);
+  return {
+    recorded: true,
+    runId: input.runId,
+    contactId: decision.contactId,
+    step: decision.step,
+    surface: decision.surface,
+    lookAgainAt: decision.lookAgainAt === null ? null : new Date(decision.lookAgainAt * 1000).toISOString(),
+    lookAgainWhen: decision.lookAgainWhen,
+    nextStep,
+    message: decision.step === "wait"
+      ? "Recorded. Write no draft for this contact now. Waiting is a finished, successful result."
+      : decision.surface
+        ? `Recorded. Propose a draft for ${decision.surface}. It still needs its audit and the operator's approval.`
+        : "Recorded. Signals can't hold a draft for this step: name it in your report for the operator.",
   };
 }
 

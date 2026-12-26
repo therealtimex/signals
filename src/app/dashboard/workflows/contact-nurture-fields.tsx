@@ -22,6 +22,7 @@ import {
   type ContactNurtureConfig,
   type ContactNurtureSliderKey,
 } from "@/lib/workflows/contact-relationship-nurture";
+import { NURTURE_WAIT_HINT, NURTURE_WAIT_LABEL, formatWaitDays } from "@/lib/workflows/nurture-next-step";
 import { isPlatform } from "@/lib/db/platforms";
 import {
   applyNurtureApprovalGate,
@@ -198,6 +199,17 @@ export function ContactNurtureFields({
           disabled={disabled}
           format={(v) => `${v}s delay`}
           hint="Salted random variance is applied between consecutive platform actions."
+        />
+
+        <BoundedSlider
+          id="nurture-wait-days"
+          label={NURTURE_WAIT_LABEL}
+          bounds={CONTACT_NURTURE_SLIDERS.waitDaysAfterTouch}
+          value={value.waitDaysAfterTouch}
+          onChange={(next) => setSlider("waitDaysAfterTouch", next)}
+          disabled={disabled}
+          format={formatWaitDays}
+          hint={NURTURE_WAIT_HINT}
         />
       </div>
 

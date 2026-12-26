@@ -36,8 +36,14 @@ export function markConnectGoalAchieved(contactId: string, runner: DbRunner = db
   return true;
 }
 
-/** The source of the owner↔contact `connected_to` edge, or null when no signal shows a 1st-degree connection. */
-export function findOwnerConnection(contactId: string): { source: string | null } | null {
+/**
+ * The source of the owner↔contact `connected_to` edge, or null when no signal shows a 1st-degree
+ * connection. `sharedOnly` leaves out an edge that is private to this workspace.
+ */
+export function findOwnerConnection(
+  contactId: string,
+  options: { sharedOnly?: boolean } = {},
+): { source: string | null } | null {
   const ownerId = getOwnerContactId();
   if (!ownerId || ownerId === contactId) return null;
   const edge = db
@@ -48,6 +54,7 @@ export function findOwnerConnection(contactId: string): { source: string | null 
         eq(graphEdges.edgeType, "connected_to"),
         eq(graphEdges.srcType, "contact"),
         eq(graphEdges.dstType, "contact"),
+        options.sharedOnly ? eq(graphEdges.scope, "shared") : undefined,
         or(
           and(eq(graphEdges.srcId, ownerId), eq(graphEdges.dstId, contactId)),
           and(eq(graphEdges.srcId, contactId), eq(graphEdges.dstId, ownerId)),

@@ -16,6 +16,7 @@ import {
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
   UNCERTAIN_DISPATCH_CLEANUP_REASON,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
+import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision-result";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -34,6 +35,7 @@ export function createWorkflowRun(
  * it (`WORKFLOW_RUN_TRANSITIONS`); the check is part of the UPDATE, so a writer acting on a stale
  * read cannot undo a newer outcome. A refused write changes nothing, logs a warning, and returns the
  * run as it is, so the caller can see the status it kept. Writes without `status` always apply.
+ * A new `result` keeps the run's recorded next-step decisions (#550).
  */
 export function updateWorkflowRun(
   id: string,
@@ -70,7 +72,11 @@ export function updateWorkflowRun(
 
   const changed = runner
     .update(workflowRuns)
-    .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
+    .set({
+      ...data,
+      ...(data.result !== undefined ? { result: resultKeepingNurtureDecisions(data.result) } : {}),
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
     .where(
       data.status === undefined
         ? eq(workflowRuns.id, id)
@@ -397,7 +403,12 @@ export function failActiveWorkflowRunIfUnchanged(
 ): WorkflowRun | undefined {
   const changed = db
     .update(workflowRuns)
-    .set({ ...data, status: "failed", updatedAt: Math.floor(Date.now() / 1000) })
+    .set({
+      ...data,
+      result: resultKeepingNurtureDecisions(data.result),
+      status: "failed",
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
     .where(
       and(
         eq(workflowRuns.id, id),
