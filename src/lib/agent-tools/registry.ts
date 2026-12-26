@@ -516,7 +516,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   record_next_step: {
     name: "record_next_step",
     description:
-      "In a Contact Relationship Nurture run, record what to do next with one contact, before any writing: wait, continue_conversation, public_comment or private_message, with the reason, the other steps considered, the evidence, and when to look again. Signals checks the step against what it knows and against what you report in observed; a step that is ruled out is a VALIDATION_ERROR whose details.nextStep lists the open ones. The operator reads the decision on the run page. A second call for the same contact replaces the first. It sends nothing and approves nothing, and sets no reminder.",
+      "In a Contact Relationship Nurture run, record what to do next with one contact, before any writing: wait, continue_conversation, public_comment or private_message, with the reason, the other steps considered, the evidence, and when to look again. Signals checks the step against what it knows and against what you report in observed; a step that is ruled out is a VALIDATION_ERROR whose details.nextStep lists the open ones. The operator reads the decision on the run page; put no text or links from private entries, private messages, private CRM fields, a private runbook or a private persona into it. A second call for the same contact replaces the first. It sends nothing and approves nothing, and sets no reminder.",
     category: "workflows",
     schema: recordNextStepSchema,
     parameters: zodToParameters(recordNextStepSchema),

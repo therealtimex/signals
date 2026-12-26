@@ -277,6 +277,20 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
     expect(split(lastBrief()).instructions).toContain("This runbook is private");
   });
 
+  it("keeps a private runbook out of the next step's record, which the run's rules come before", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    research(contact.id, { private: true });
+    await dispatch(contact.id);
+    const { instructions } = split(lastBrief());
+
+    for (const rule of [
+      "where they differ, this brief's own rules on the next step, approval, writing, browser use and write-back win.",
+      "This runbook is private. Don't copy its text or links into a task, a contact field, an interaction summary, the record of the next step or the run's summary.",
+      "N3a. Next step — for each contact that you go on with, decide one step and record it before any writing.",
+      "never put text or links from a private entry, a private message, a private CRM field, a private runbook or a private persona into them.",
+    ]) expect(instructions).toContain(rule);
+  });
+
   it("leaves the run's own rules in place: it only proposes, and private sources need the operator's approval", async () => {
     const plain = createDispatchContact("Kim Plain");
     await dispatch(plain.id);
@@ -295,7 +309,7 @@ describe.each(callers)("dispatching a contact with a runbook, by $caller (#733)"
       expect(without).toContain(rule);
       expect(instructions).toContain(rule);
     }
-    expect(instructions).toContain("this brief's own rules on approval, writing, browser use and write-back win");
+    expect(instructions).toContain("this brief's own rules on the next step, approval, writing, browser use and write-back win");
     expect(instructions).toContain('pass `scope: "local_only"` in the upsert_launch call that creates it');
   });
 

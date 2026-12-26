@@ -506,7 +506,8 @@ it writes.
   replaces the first. A completed or cancelled run is a `CONFLICT`. Evidence that is missing, private or
   another contact's gets the same message. A contact that was merged into another is refused, and the
   answer names the one that was kept. A run for one contact may record steps for others, too: the page
-  shows each.
+  shows each. The agent is told to put no text or links from private entries, private messages, private
+  CRM fields, a private runbook or a private persona into the record; Signals can't check that.
 - **Kept with the run.** The record is in the run's `result.nurtureDecisions`, and only this tool writes
   it: `complete_workflow_run`, a timeout and a cancelled run leave it as it is, and a value for that key
   in `complete_workflow_run.result` is dropped without an error.

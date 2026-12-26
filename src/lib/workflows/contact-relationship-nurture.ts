@@ -438,7 +438,7 @@ function buildNextStepLines(workflowRunId: string, waitDays: number, detectsPlat
     ...(detectsPlatform
       ? ["    This run has no platform of its own: add \"platform\" with the one you work on for this contact."]
       : []),
-    "    The operator reads the reason, the notes and the basis on the run page. Write them for that reader, and never put text from a private entry, a private message or a private CRM field into them.",
+    "    The operator reads the reason, the notes and the basis on the run page. Write them for that reader, and never put text or links from a private entry, a private message, a private CRM field, a private runbook or a private persona into them.",
     "    If the step is wait, add \"lookAgainAt\" (a date) or \"lookAgainWhen\" (an event). Then write no draft for this contact, log no interaction and leave the goal's status as it is: N4, N5, N7b and N7d don't apply, and it doesn't count toward the proposal limit. Waiting is a finished, successful result: count the contact in successItems, and never report it as refused_no_draft.",
     "    If the answer has `surface: null` for another step, Signals can't hold that draft: write none, log no interaction, and name the step in your report for the operator.",
     "    A step is no permission: every draft still needs its audit and the approval of N5.",

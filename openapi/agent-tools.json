@@ -2017,7 +2017,7 @@
                           },
                           "reason": {
                             "type": "string",
-                            "description": "Why this step now, for the operator. No text from private entries, private messages or private CRM fields. At most 1000 characters."
+                            "description": "Why this step now, for the operator. No text or links from private entries, private messages, private CRM fields, a private runbook or a private persona. At most 1000 characters."
                           },
                           "alternatives": {
                             "type": "array",

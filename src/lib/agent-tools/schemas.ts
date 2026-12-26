@@ -744,7 +744,7 @@ export const recordNextStepSchema = z.object({
   step: z.enum(NURTURE_STEPS).describe(
     "wait: write nothing now and look again later. continue_conversation: answer in a conversation that exists. public_comment, private_message: propose one.",
   ),
-  reason: nextStepText(1_000).describe("Why this step now, for the operator. No text from private entries, private messages or private CRM fields. At most 1000 characters."),
+  reason: nextStepText(1_000).describe("Why this step now, for the operator. No text or links from private entries, private messages, private CRM fields, a private runbook or a private persona. At most 1000 characters."),
   alternatives: z.array(z.object({
     step: z.enum(NURTURE_STEPS),
     reason: nextStepText(500).describe("Why not now. At most 500 characters."),
