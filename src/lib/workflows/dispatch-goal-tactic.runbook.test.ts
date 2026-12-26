@@ -127,7 +127,7 @@ async function viaTool(contactId: string, body: Record<string, unknown> = {}) {
 
 const callers = [
   { caller: "route", dispatch: viaRoute },
-  { caller: "tool", dispatch: viaTool },
+  { caller: "tool, asked for private data", dispatch: (contactId: string, body: Record<string, unknown> = {}) => viaTool(contactId, { includeLocalOnly: true, ...body }) },
 ];
 
 const lastBriefPath = () => host.briefPath(host.state.messages.at(-1)!.message);
@@ -591,5 +591,27 @@ describe("a dispatch RealTimeX doesn't take (#733)", () => {
 
     expect(answer.rtxDispatched).toBe(true);
     expect(answer.runbook).toMatchObject({ id: runbook.id, used: true });
+  });
+});
+
+describe("dispatching by the tool without includeLocalOnly", () => {
+  it("answers and briefs as if a private runbook weren't there", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    research(contact.id, { private: true });
+
+    const answer = await viaTool(contact.id);
+
+    expect(answer).toMatchObject({ rtxDispatched: true, runbook: null, tactic: { readiness: "thin_evidence" } });
+    expect(lastBrief()).not.toContain(TAG);
+    expect(lastBrief()).not.toContain(SENTINEL);
+  });
+
+  it("uses a shared runbook, and private exchanges don't make it stale", async () => {
+    const contact = createDispatchContact("Lee Probe");
+    research(contact.id);
+    logInteraction({ contactId: contact.id, interactionType: "message", direction: "inbound", scope: "local_only" });
+
+    expect((await viaTool(contact.id)).runbook).toMatchObject({ used: true, reasons: [] });
+    expect((await viaTool(contact.id, { includeLocalOnly: true })).runbook).toMatchObject({ used: false, reasons: ["new_interaction"] });
   });
 });

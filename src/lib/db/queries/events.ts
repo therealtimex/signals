@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
+import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import {
   contactEmployments,
   contacts,
@@ -143,6 +144,13 @@ function sharedEdges(includeLocalOnly: boolean | undefined): SQL | undefined {
   return includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
 }
 
+/** A private company isn't a member that a shared read lists or counts, whatever scope its role has. */
+function withoutPrivateOrgs(includeLocalOnly: boolean | undefined): SQL | undefined {
+  if (includeLocalOnly) return undefined;
+  const privateOrgs = db.select({ id: orgs.id }).from(orgs).where(eq(orgs.scope, "local_only"));
+  return or(ne(graphEdges.srcType, "org"), notInArray(graphEdges.srcId, privateOrgs));
+}
+
 function emptyRoleCounts(): EventRoleCounts {
   return { registered_for: 0, attended: 0, spoke_at: 0, judged: 0, sponsored: 0, organized: 0 };
 }
@@ -169,6 +177,7 @@ function eventSummaries(
         inArray(graphEdges.dstId, eventIds),
         inArray(graphEdges.edgeType, [...EVENT_ROLES]),
         sharedEdges(includeLocalOnly),
+        withoutPrivateOrgs(includeLocalOnly),
       ),
     )
     .groupBy(graphEdges.dstId, graphEdges.edgeType)
@@ -189,6 +198,7 @@ function eventSummaries(
         eq(graphEdges.srcType, "org"),
         eq(graphEdges.edgeType, "organized"),
         sharedEdges(includeLocalOnly),
+        withoutPrivateOrgs(includeLocalOnly),
       ),
     )
     .orderBy(orgs.name)
@@ -296,8 +306,9 @@ export type UpsertEventInput = {
   metadata?: Record<string, unknown>;
 };
 
+/** For an error, which any caller can read: a private event goes by its id. */
 function describeEvent(event: EventRow): string {
-  return `${event.id} ("${event.name}")`;
+  return event.scope === "local_only" ? `${event.id} (private)` : `${event.id} ("${event.name}")`;
 }
 
 /**
@@ -309,11 +320,21 @@ function describeEvent(event: EventRow): string {
  * The sourceUrl lookup and the write run in one IMMEDIATE transaction, so a second writer (another
  * process) waits for this one and then finds the URL taken, instead of racing it to the insert.
  */
-export function upsertEvent(input: UpsertEventInput): { event: EventRow; created: boolean } {
-  return db.transaction(() => upsertEventLocked(input), { behavior: "immediate" });
+export function upsertEvent(input: UpsertEventInput, opts?: UpsertEventOptions): UpsertEventResult {
+  return db.transaction(() => upsertEventLocked(input, opts), { behavior: "immediate" });
 }
 
-function upsertEventLocked(input: UpsertEventInput): { event: EventRow; created: boolean } {
+export type UpsertEventOptions = {
+  /**
+   * For a caller who isn't shown private events: one met by its `sourceUrl` only gets empty fields
+   * filled, and a date sent alone is left out.
+   */
+  keepPrivate?: boolean;
+};
+/** `kept`: sent fields of a private event that have a value already. */
+export type UpsertEventResult = { event: EventRow; created: boolean; kept: string[] };
+
+function upsertEventLocked(input: UpsertEventInput, opts?: UpsertEventOptions): UpsertEventResult {
   const sourceUrl =
     input.sourceUrl === undefined || input.sourceUrl === null || input.sourceUrl.trim() === ""
       ? input.sourceUrl === undefined
@@ -337,17 +358,8 @@ function upsertEventLocked(input: UpsertEventInput): { event: EventRow; created:
     existing = byUrl;
   }
 
-  const startsAt = input.startsAt === undefined ? existing?.startsAt ?? null : input.startsAt;
-  const endsAt = input.endsAt === undefined ? existing?.endsAt ?? null : input.endsAt;
-  if (startsAt !== null && endsAt !== null && endsAt < startsAt) {
-    throw new EventValidationError(`endsAt (${endsAt}) is before startsAt (${startsAt}).`);
-  }
-  if (startsAt === null && endsAt !== null) {
-    throw new EventValidationError("endsAt needs a startsAt.");
-  }
-
   const now = Math.floor(Date.now() / 1000);
-  const fields = {
+  const sent = {
     ...(name !== undefined ? { name } : {}),
     ...(input.startsAt !== undefined ? { startsAt: input.startsAt } : {}),
     ...(input.endsAt !== undefined ? { endsAt: input.endsAt } : {}),
@@ -360,17 +372,33 @@ function upsertEventLocked(input: UpsertEventInput): { event: EventRow; created:
     ...(input.scope !== undefined ? { scope: input.scope } : {}),
     ...(input.metadata !== undefined ? { metadata: JSON.stringify(input.metadata) } : {}),
   };
+  const { fields, kept }: { fields: Partial<EventRow>; kept: string[] } = existing?.scope === "local_only" && opts?.keepPrivate
+    ? withoutLoneDate(existing, input.id ? { fields: sent, kept: [] } : fillPrivateEvent(existing, sent))
+    : { fields: sent, kept: [] };
+
+  const startsAt = fields.startsAt === undefined ? existing?.startsAt ?? null : fields.startsAt;
+  const endsAt = fields.endsAt === undefined ? existing?.endsAt ?? null : fields.endsAt;
+  if (startsAt !== null && endsAt !== null && endsAt < startsAt) {
+    // A stored date is named only for a shared event: any caller can read the error.
+    const isNamed = existing?.scope !== "local_only" || (fields.startsAt != null && fields.endsAt != null);
+    throw new EventValidationError(
+      isNamed ? `endsAt (${endsAt}) is before startsAt (${startsAt}).` : "endsAt is before startsAt.",
+    );
+  }
+  if (startsAt === null && endsAt !== null) {
+    throw new EventValidationError("endsAt needs a startsAt.");
+  }
 
   try {
     if (existing) {
       db.update(events).set({ ...fields, updatedAt: now }).where(eq(events.id, existing.id)).run();
-      return { event: getEventById(existing.id)!, created: false };
+      return { event: getEventById(existing.id)!, created: false, kept };
     }
 
     if (!name) throw new EventValidationError("name is required to create an event.");
     const id = nanoid();
     db.insert(events).values({ ...fields, id, name, createdAt: now, updatedAt: now }).run();
-    return { event: getEventById(id)!, created: true };
+    return { event: getEventById(id)!, created: true, kept: [] };
   } catch (error) {
     // The transaction keeps other writers out, so this is a backstop: if the same sourceUrl still
     // reached the UNIQUE index, report it like the lookup would have, not as a raw SQLite error.
@@ -384,6 +412,32 @@ function upsertEventLocked(input: UpsertEventInput): { event: EventRow; created:
     }
     throw error;
   }
+}
+
+/**
+ * One date alone would have to be compared with the other, stored one, and the answer would tell it.
+ * So it is left out whether it fits or not, and named in `kept`.
+ */
+function withoutLoneDate(existing: EventRow, { fields, kept }: { fields: Partial<EventRow>; kept: string[] }) {
+  const { startsAt, endsAt, ...rest } = fields;
+  if (startsAt === undefined && endsAt != null) return { fields: rest, kept: [...kept, "endsAt"] };
+  if (startsAt !== undefined && endsAt === undefined && existing.endsAt !== null) {
+    return { fields: rest, kept: [...kept, "startsAt"] };
+  }
+  return { fields, kept };
+}
+
+/**
+ * The two dates go together: once a start is stored, an end is kept out too, because accepting some
+ * ends and not others would tell the start.
+ */
+function fillPrivateEvent(existing: EventRow, sent: Partial<EventRow>) {
+  const { sourceUrl: _matched, endsAt, ...rest } = sent;
+  const { fields, kept } = fillPrivateEntry(existing, rest);
+  if (endsAt === undefined) return { fields, kept };
+  return existing.startsAt === null
+    ? { fields: { ...fields, endsAt }, kept }
+    : { fields, kept: [...kept, "endsAt"] };
 }
 
 function isSourceUrlConflict(error: unknown): boolean {
@@ -462,6 +516,9 @@ function employmentsAtOrg(
 ): Map<string, OrgEmployment> {
   const result = new Map<string, OrgEmployment>();
   if (contactIds.length === 0) return result;
+  // The people of a private company are private with it.
+  const org = db.select({ scope: orgs.scope }).from(orgs).where(eq(orgs.id, orgId)).get();
+  if (!includeLocalOnly && org?.scope === "local_only") return result;
   const rows = db
     .select()
     .from(contactEmployments)
@@ -530,6 +587,7 @@ export function listEventMembers(opts: ListEventMembersOptions): { total: number
         inArray(graphEdges.edgeType, roles),
         memberType ? eq(graphEdges.srcType, memberType) : inArray(graphEdges.srcType, ["contact", "org"]),
         sharedEdges(opts.includeLocalOnly),
+        withoutPrivateOrgs(opts.includeLocalOnly),
       ),
     )
     .all();

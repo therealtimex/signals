@@ -280,7 +280,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Pass name for contacts with the same name after normalization (the response's nameKey), " +
       "or contactId for that one contact, archived or not. Each row includes tags and archived, " +
       "and mergedIntoContactId when the contact was merged into another. " +
-      "Filter by tags (all must match), nicheId (belongs_to_niche membership), fitTier " +
+      "Filter by tags (all must match), nicheId (belongs_to_niche membership; private ones only with includeLocalOnly), fitTier " +
       "and minFitScore, and sort by fitScore (best first, unscored last); each contact " +
       "carries its ICP fit fields. " +
       "To find out whether a platform account is already claimed, use " +
@@ -336,7 +336,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; local_only events and roles only with includeLocalOnly. With the runId of a Contact Relationship Nurture run it adds nextStep for record_next_step.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; private channels, private employments and local_only events and roles only with includeLocalOnly. With the runId of a Contact Relationship Nurture run it adds nextStep for record_next_step.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
@@ -345,7 +345,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact_arpp: {
     name: "get_contact_arpp",
     description:
-      "Project one contact as an Agent-Readable Person Profile (ARPP), with internal or public visibility.",
+      "Project one contact as an Agent-Readable Person Profile (ARPP), with internal or public visibility. Private channels and employments only with includeLocalOnly.",
     category: "contacts",
     schema: getContactArppSchema,
     parameters: zodToParameters(getContactArppSchema),
@@ -489,7 +489,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_goal_tactic: {
     name: "dispatch_goal_tactic",
     description:
-      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix. A local_only persona shapes only the run's agent prompt; the recorded task and the returned tactic use the shared persona, or none. A fresh runbook for the contact and goal also goes to the run's agent; `runbook` in the result says whether it was used, and is null when there is none. A runbook that is stale or expired is left out, and the dispatch runs without it.",
+      "Create a contact's relationship-goal task and start its Contact Relationship Nurture run in RealTimeX. Refuses first, changing nothing, when the run's writing contract would refuse (the RealTimeX host doesn't grant the Personality capability, the Personality is unbound, drifted or unavailable, or the default acting target for the contact's platform isn't compatible with the bound Personality) or when no voice profile is approved, which the dispatch itself requires; the CONFLICT error's details.preflight names the fix. The run works with shared evidence, or says that it is missing; with includeLocalOnly: true its agent also gets the contact's private persona, seen posts, exchanges and runbook. The recorded task and the returned tactic use the shared persona, or none, either way. A fresh runbook for the contact and goal also goes to the run's agent; `runbook` in the result says whether it was used, and is null when there is none. A runbook that is stale or expired is left out, and the dispatch runs without it.",
     category: "workflows",
     schema: dispatchGoalTacticSchema,
     parameters: zodToParameters(dispatchGoalTacticSchema),
@@ -534,7 +534,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_content: {
     name: "query_content",
     description:
-      "List content items. Filter by contactId, content type (post, thread, article, newsletter, dm, reply) or status.",
+      "List content items. Filter by contactId, content type (post, thread, article, newsletter, dm, reply) or status. Email, DM and inbound items come without title and text (redacted: true), as in get_content; items of a private launch too, unless includeLocalOnly: true.",
     category: "content",
     schema: queryContentSchema,
     parameters: zodToParameters(queryContentSchema),
@@ -543,7 +543,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_content: {
     name: "get_content",
     description:
-      "Read one content item by ID with an untruncated body. Private email, DM, and inbound content is redacted unless a matching persisted launch source carries context approval.",
+      "Read one content item by ID with an untruncated body. Private email, DM, and inbound content is redacted unless a matching persisted launch source carries context approval. An item of a private launch comes without title, and without text until it is published, unless includeLocalOnly: true.",
     category: "content",
     schema: getContentSchema,
     parameters: zodToParameters(getContentSchema),
@@ -570,7 +570,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_writing_context: {
     name: "get_writing_context",
     description:
-      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy.",
+      "Read a launch's privacy-filtered writing sources, niches, targets, surface capabilities, variants, and approval policy. A private launch or niche comes without names and texts (redacted: true) unless includeLocalOnly is true; pass it when you work on that launch.",
     category: "content",
     schema: getWritingContextSchema,
     parameters: zodToParameters(getWritingContextSchema),
@@ -685,7 +685,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_goals: {
     name: "query_goals",
     description:
-      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds, eventIds and contactIds (targets) and launchIds (contributes_to). An active goal linked to exactly one person is marked achieved when that person's connect goal is achieved by an accepted connection or, with an owner configured, an imported one. Every other goal number moves only by the dashboard's Add Progress or upsert_goal.currentValue. Private (local_only) links excluded unless includeLocalOnly is true.",
+      "List and filter goals by status or type. Each goal carries progressPct (the dashboard's min(100, round(current/target·100))) and its links: nicheIds, eventIds and contactIds (targets) and launchIds (contributes_to). An active goal linked to exactly one person is marked achieved when that person's connect goal is achieved by an accepted connection or, with an owner configured, an imported one. Every other goal number moves only by the dashboard's Add Progress or upsert_goal.currentValue. Private (local_only) links, and private niches and launches, excluded unless includeLocalOnly is true.",
     category: "goals",
     schema: queryGoalsSchema,
     parameters: zodToParameters(queryGoalsSchema),
@@ -729,7 +729,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_persona: {
     name: "upsert_persona",
     description:
-      "Save a new active persona for a contact; supersedes any previous active persona (versioned history). Refuses scope \"shared\" while the persona keeps any text derived from a local_only seen post (sourceWindow.derivedFromPrivateEvidence), inherited or repeated exactly; generate_persona replaces such a persona unless it was scoped local_only by hand, and an upsert whose text repeats none of it drops the mark.",
+      "Save a new active persona for a contact; supersedes any previous active persona (versioned history). Refuses scope \"shared\" while the persona keeps any text derived from a local_only seen post (sourceWindow.derivedFromPrivateEvidence), inherited or repeated exactly; generate_persona replaces such a persona unless it was scoped local_only by hand, and an upsert whose text repeats none of it drops the mark. A private persona is replaced or shared only with includeLocalOnly: true; without it, the persona stays active and private, its empty fields are filled, and kept names the rest.",
     category: "contacts",
     schema: upsertPersonaSchema,
     parameters: zodToParameters(upsertPersonaSchema),
@@ -808,7 +808,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   get_org: {
     name: "get_org",
-    description: "Read one company by id or normalized domain, including profile provenance.",
+    description: "Read one company by id or normalized domain, including profile provenance. A private company answers with its id and redacted: true unless includeLocalOnly is true: it exists, so don't create it again.",
     category: "graph",
     schema: getOrgSchema,
     parameters: zodToParameters(getOrgSchema),
@@ -817,7 +817,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_org_aroo: {
     name: "get_org_aroo",
     description:
-      "Project one company as an Agent-Readable Organization Object (AROO), with internal or public visibility.",
+      "Project one company as an Agent-Readable Organization Object (AROO), with internal or public visibility. A private company answers as in get_org.",
     category: "graph",
     schema: getOrgArooSchema,
     parameters: zodToParameters(getOrgArooSchema),
@@ -841,7 +841,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   get_org_relationships: {
     name: "get_org_relationships",
-    description: "Get relationship coverage, strength bands, and direct or two-hop introduction paths for a company.",
+    description: "Get relationship coverage, strength bands, and direct or two-hop introduction paths for a company. Private rows count only with includeLocalOnly.",
     category: "graph",
     schema: getOrgRelationshipsSchema,
     parameters: zodToParameters(getOrgRelationshipsSchema),
@@ -953,7 +953,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_org_identities: {
     name: "query_org_identities",
-    description: "List org platform identities with profile and stat fields.",
+    description: "List org platform identities with profile and stat fields. Those of private companies only with includeLocalOnly.",
     category: "graph",
     schema: queryOrgIdentitiesSchema,
     parameters: zodToParameters(queryOrgIdentitiesSchema),
@@ -970,7 +970,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_graph: {
     name: "query_graph",
-    description: "Traverse 1-hop graph edges from a node. Private edges excluded unless includeLocalOnly is true.",
+    description: "Traverse 1-hop graph edges from a node. Private edges, and the edges of a private niche, company or launch, are left out unless includeLocalOnly is true. A note typed in the app is propertiesPrivate.private_notes.",
     category: "graph",
     schema: queryGraphSchema,
     parameters: zodToParameters(queryGraphSchema),
@@ -979,7 +979,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_edge: {
     name: "upsert_edge",
     description:
-      "Create or update a typed graph edge between two nodes. Contact connected_to is symmetric and stored min id → max id, including non-owner pairs; explicit local_only makes every stored orientation private in place, and omission preserves an existing private connection. Contact connected_to and follows store source agent:upsert_edge; follows stays directed. Only owner↔contact connected_to edges count for local already_connected preflight when an owner is configured, including local_only edges, but never achieve a goal; log connection_accepted for an observed acceptance. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
+      "Create or update a typed graph edge between two nodes. A private edge stays private and keeps its values unless includeLocalOnly: true (kept names what was left); a private relationship stays private either way. Contact connected_to is symmetric and stored min id → max id, including non-owner pairs; explicit local_only makes every stored orientation private in place, and omission preserves an existing private connection. Contact connected_to and follows store source agent:upsert_edge; follows stays directed. Only owner↔contact connected_to edges count for local already_connected preflight when an owner is configured, including local_only edges, but never achieve a goal; log connection_accepted for an observed acceptance. Into an event go only member roles (contact → event registered_for | attended | spoke_at | judged; org → event sponsored | organized) and goal → event targets; no edge starts at an event.",
     category: "graph",
     schema: upsertEdgeSchema,
     parameters: zodToParameters(upsertEdgeSchema),
@@ -1003,7 +1003,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   log_seen_post: {
     name: "log_seen_post",
-    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. One record per contact and URL; it is not an interaction with the contact. Seen posts are persona evidence: a private post (the default, local_only) makes the contact's next generated persona private (local_only), and scope: \"shared\" keeps it shared.",
+    description: "Record a post you saw on a contact's profile or feed: its URL, an excerpt (500 characters at most) and when you saw it. One record per contact and URL; a repeat changes nothing, and answers with the stored excerpt only when the post is shared or includeLocalOnly is true. It is not an interaction with the contact. Seen posts are persona evidence: a private post (the default, local_only) makes the contact's next generated persona private (local_only), and scope: \"shared\" keeps it shared.",
     category: "graph",
     schema: logSeenPostSchema,
     parameters: zodToParameters(logSeenPostSchema),
@@ -1106,7 +1106,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   semantic_search: {
     name: "semantic_search",
     description:
-      "Top-k semantic search over embedded graph nodes. Embeds the query via RealtimeX and searches local vectors.",
+      "Top-k semantic search over embedded graph nodes. Embeds the query via RealtimeX and searches local vectors. An item of a private launch comes without label (redacted: true), unless includeLocalOnly: true.",
     category: "graph",
     schema: semanticSearchSchema,
     parameters: zodToParameters(semanticSearchSchema),
@@ -1184,7 +1184,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_publish_job: {
     name: "get_publish_job",
     description:
-      "Load a publish job snapshot (text, media paths, per-platform targets) for terminal-agent publishing.",
+      "Load a publish job snapshot (text, media paths, per-platform targets) for terminal-agent publishing. For an item of a private launch, contentItem has no title unless includeLocalOnly: true; the text to publish is always there.",
     category: "content",
     schema: getPublishJobSchema,
     parameters: zodToParameters(getPublishJobSchema),

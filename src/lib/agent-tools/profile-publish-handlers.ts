@@ -5,6 +5,7 @@ import { AgentToolError, type AgentToolContext } from "@/lib/agent-tools/types";
 import { createContentItem, getContentItem } from "@/lib/db/queries/content";
 import { getMediaAsset, MEDIA_DIR } from "@/lib/db/queries/media";
 import { resolveTargetById } from "@/lib/db/queries/platform-targets";
+import { listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { validateMediaFile, validateMediaSet } from "@/lib/media/constraints";
 import { storeMediaUpload } from "@/lib/media/store-upload";
@@ -159,5 +160,7 @@ export async function handleSendContentToAgent(
       : "EXECUTION_ERROR";
     throw new AgentToolError(code, result.error, { errorCode: result.errorCode });
   }
-  return result;
+  if (!listPrivateLaunchItemIds([item.id]).has(item.id)) return result;
+  const { title: _title, ...payload } = result.payload;
+  return { ...result, payload };
 }

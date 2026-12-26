@@ -16,7 +16,12 @@ import type { RelationshipGoal } from "@/lib/relationship-goals";
 export const CONTACT_RUNBOOK_CONFIG_KEY = "_contactRunbookId" as const;
 
 /** Whose runbook a run may use, and for which goal. The run path reads the runbook itself. */
-export type ContactRunbookRef = { contactId: string; goal: RelationshipGoal };
+export type ContactRunbookRef = {
+  contactId: string;
+  goal: RelationshipGoal;
+  /** Without it, the run knows nothing private: a private runbook counts as none. */
+  includeLocalOnly: boolean;
+};
 
 export type ContactRunbookUse = {
   /** Null for a private runbook, and when it is gone. */
@@ -40,12 +45,17 @@ export function describeContactRunbookUse(state: ContactRunbookState, used: bool
   };
 }
 
-/** The runbook as it is now, for the prompt of the run's own agent: with its content even when private, and only while fresh. */
+export function getContactRunbookStateForRun(ref: ContactRunbookRef): ContactRunbookState {
+  const { contactId, goal, includeLocalOnly } = ref;
+  return getContactRunbookState(contactId, goal, { includeLocalOnly, sharedOnly: !includeLocalOnly });
+}
+
+/** The runbook as it is now, for the prompt of the run's own agent: with its content, and only while fresh. */
 export function readContactRunbookForRun(ref: ContactRunbookRef): {
   use: ContactRunbookUse;
   runbook: ContactRunbookView | null;
 } {
-  const state = getContactRunbookState(ref.contactId, ref.goal, { includeLocalOnly: true });
+  const state = getContactRunbookStateForRun(ref);
   return {
     use: describeContactRunbookUse(state, true),
     runbook: state.freshness === "fresh" ? state.runbook : null,

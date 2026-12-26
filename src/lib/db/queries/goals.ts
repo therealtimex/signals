@@ -10,6 +10,7 @@ import {
   workflowSteps,
 } from "@/lib/db/schema";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import type {
   Goal,
   NewGoal,
@@ -175,11 +176,12 @@ export type GoalLinks = { nicheIds: string[]; eventIds: string[]; launchIds: str
 
 /**
  * The goals' niche, event, contact and launch links. Like the other graph and launch reads, `local_only` edges are
- * left out unless `includeLocalOnly` is set.
+ * left out unless `includeLocalOnly` is set, and so are private niches and launches whatever scope
+ * their link has. `named`: IDs the caller sent itself.
  */
 export function listGoalLinks(
   goalIds: string[],
-  opts?: { includeLocalOnly?: boolean },
+  opts?: { includeLocalOnly?: boolean; named?: (string | null | undefined)[] },
 ): Map<string, GoalLinks> {
   const shared = opts?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared");
   const links = new Map<string, GoalLinks>(
@@ -201,9 +203,15 @@ export function listGoalLinks(
     // createdAt is whole seconds; rowid keeps links made in the same second in write order.
     .orderBy(graphEdges.createdAt, sql`rowid`)
     .all();
+  const hiddenIds = (kind: "niche" | "launch", ids: string[]) => {
+    const hidden = opts?.includeLocalOnly ? new Set<string>() : listPrivateIds(kind, ids);
+    for (const id of opts?.named ?? []) if (id) hidden.delete(id);
+    return hidden;
+  };
+  const hiddenNiches = hiddenIds("niche", targets.flatMap((row) => (row.dstType === "niche" ? [row.dstId] : [])));
   for (const row of targets) {
     const goalLinks = links.get(row.goalId);
-    if (!goalLinks) continue;
+    if (!goalLinks || (row.dstType === "niche" && hiddenNiches.has(row.dstId))) continue;
     const list = row.dstType === "event" ? goalLinks.eventIds
       : row.dstType === "contact" ? goalLinks.contactIds
         : goalLinks.nicheIds;
@@ -224,7 +232,10 @@ export function listGoalLinks(
     // createdAt is whole seconds; rowid keeps links made in the same second in write order.
     .orderBy(graphEdges.createdAt, sql`rowid`)
     .all();
-  for (const row of launches) links.get(row.goalId)?.launchIds.push(row.launchId);
+  const hiddenLaunches = hiddenIds("launch", launches.map((row) => row.launchId));
+  for (const row of launches) {
+    if (!hiddenLaunches.has(row.launchId)) links.get(row.goalId)?.launchIds.push(row.launchId);
+  }
   return links;
 }
 

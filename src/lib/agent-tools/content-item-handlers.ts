@@ -16,6 +16,7 @@ import {
 } from "@/lib/writing/source-sensitivity";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
 import { readWritingIntentRecord } from "@/lib/writing/writing-intent";
+import { PRIVATE_LAUNCH_ITEM, privateFlag } from "@/lib/agent-tools/private-data";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { db } from "@/lib/db/client";
 import { PLATFORMS, type Platform } from "@/lib/db/platforms";
@@ -30,6 +31,7 @@ import {
 } from "@/lib/db/queries/content";
 import { getContentGtmContext } from "@/lib/db/queries/content-gtm-context";
 import { getLaunchById } from "@/lib/db/queries/launches";
+import { listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { getMediaAsset, linkMediaToContent } from "@/lib/db/queries/media";
 import { getNicheById } from "@/lib/db/queries/niches";
 import {
@@ -76,6 +78,9 @@ export const getContentSchema = z.object({
   writingSource: z
     .object({ launchId: z.string().min(1), sourceId: z.string().min(1) })
     .optional(),
+  includeLocalOnly: privateFlag(
+    "Return an item of a private launch in full. Default false: it comes with ID, platform, status, scope and redacted: true, without title and intent, and its text only once it is published. Doesn't open the texts of emails, messages and inbound content.",
+  ),
 });
 
 export const createContentDraftSchema = z.object({
@@ -121,6 +126,9 @@ export const getWritingContextSchema = z.object({
   launchId: z.string().min(1),
   surfaces: z.array(z.enum(SURFACE_IDS)).optional(),
   includeSources: z.boolean().optional().default(true),
+  includeLocalOnly: privateFlag(
+    "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources or the brief.",
+  ),
 });
 
 function parseObject(value: unknown): Record<string, unknown> {
@@ -196,11 +204,17 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
   const redacted = sensitivity.level === "private" && !approved;
   const writing = readContentWriting(item);
   const platformData = parseObject(item.platformData);
+  // An item of a private launch follows its launch. Once it is published, its text is public.
+  const followsLaunch = !input.includeLocalOnly && listPrivateLaunchItemIds([item.id]).has(item.id);
+  const isTextHidden = redacted || (followsLaunch && item.status !== "published");
+  const publishedWriting = followsLaunch && writing
+    ? { platform: writing.platform, surface: writing.surface, units: writing.units }
+    : writing;
 
   return {
     contentItem: {
       id: item.id,
-      title: redacted ? null : item.title,
+      title: redacted || followsLaunch ? null : item.title,
       contentType: item.contentType,
       platformTarget: item.platformTarget,
       status: item.status,
@@ -215,7 +229,15 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
       sensitivity,
-      body: redacted ? null : item.body,
+      body: isTextHidden ? null : item.body,
+      ...(followsLaunch
+        ? {
+            ...PRIVATE_LAUNCH_ITEM,
+            message: `This item belongs to a private launch: its title and intent are left out${
+              isTextHidden ? ", and so is its text until it is published" : ""
+            }. includeLocalOnly: true returns them, for work on this launch.`,
+          }
+        : {}),
       ...(redacted
         ? {
             redacted: true as const,
@@ -223,13 +245,37 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
           }
         : {}),
       // Writing units contain the canonical body, so retaining them would bypass body redaction.
-      platformData: redacted ? {} : platformData,
-      writing: redacted ? null : writing,
+      platformData: redacted || followsLaunch ? {} : platformData,
+      writing: isTextHidden ? null : publishedWriting,
     },
-    media: redacted ? [] : detail.media,
+    media: redacted
+      ? []
+      : followsLaunch
+        ? detail.media.map((media) => ({ ...media, caption: null, filename: null }))
+        : detail.media,
     post: detail.post,
     ...(input.includeMetrics ? { latestMetrics: detail.latestMetrics } : {}),
-    gtm: redacted ? null : getContentGtmContext(item.id),
+    gtm: redacted ? null : readGtmContext(item.id, input.includeLocalOnly ?? false),
+  };
+}
+
+function readGtmContext(contentItemId: string, includeLocalOnly: boolean) {
+  const gtm = getContentGtmContext(contentItemId);
+  if (!gtm?.launch || includeLocalOnly || gtm.launch.scope !== "local_only") return gtm;
+  const { variant, launch } = gtm;
+  return {
+    contentItemId,
+    variant: variant && {
+      id: variant.id,
+      launchId: variant.launchId,
+      label: null,
+      contentItemId: variant.contentItemId,
+      status: variant.status,
+      redacted: true as const,
+    },
+    launch: { ...launch, name: null, redacted: true as const },
+    latestRun: null,
+    latestCalibration: null,
   };
 }
 
@@ -434,7 +480,7 @@ export async function handleUpdateContentDraft(
   });
 }
 
-function sourceView(source: Record<string, unknown>, launchScope: string) {
+function sourceView(source: Record<string, unknown>, launchScope: string, includeLocalOnly: boolean) {
   const content =
     source.kind === "content_item" && typeof source.contentItemId === "string"
       ? getContentItem(source.contentItemId)
@@ -448,6 +494,9 @@ function sourceView(source: Record<string, unknown>, launchScope: string) {
   });
   const approved = sensitivity.contextApproval === true;
   const redacted = sensitivity.level === "private" && !approved;
+  // An item of another, private launch: as in get_content. The claims taken from it belong to this launch.
+  const followsLaunch = Boolean(content) && launchScope !== "local_only" && !approved && !includeLocalOnly &&
+    listPrivateLaunchItemIds([content!.id]).has(content!.id);
   const base = {
     ...(typeof source.id === "string" ? { id: source.id } : {}),
     ...(typeof source.kind === "string" ? { kind: source.kind } : {}),
@@ -468,8 +517,9 @@ function sourceView(source: Record<string, unknown>, launchScope: string) {
       ...(redacted
         ? { redacted: true as const }
         : {
-            ...(typeof source.title === "string" ? { title: source.title } : {}),
-            body: content?.body ?? null,
+            ...(typeof source.title === "string" && !followsLaunch ? { title: source.title } : {}),
+            body: followsLaunch && content?.status !== "published" ? null : content?.body ?? null,
+            ...(followsLaunch ? { itemRedacted: true as const } : {}),
           }),
     };
   }
@@ -521,6 +571,7 @@ function projectLaunchWriting(
   sourceViews: ReturnType<typeof sourceView>[],
   includeSources: boolean,
   launchScope: string,
+  includeLocalOnly: boolean,
 ): Record<string, unknown> | null {
   if (!writing) return null;
   const surfaces = parseArray(writing.surfaces).flatMap((entry) => {
@@ -562,8 +613,8 @@ function projectLaunchWriting(
       : {}),
     runs,
     ...(includeSources ? { sources: sourceViews } : {}),
-    ...(projectSpine(writing.spine, includeSources, launchScope)
-      ? { spine: projectSpine(writing.spine, includeSources, launchScope) }
+    ...(projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly)
+      ? { spine: projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly) }
       : {}),
   };
 }
@@ -581,10 +632,11 @@ function projectSpine(
   value: unknown,
   includeSources: boolean,
   launchScope: string,
+  includeLocalOnly: boolean,
 ) {
   const spine = parseObject(value);
   if (!spine.id || !spine.hash) return null;
-  const sourceViews = parseArray(spine.sources).map((source) => sourceView(source, launchScope));
+  const sourceViews = parseArray(spine.sources).map((source) => sourceView(source, launchScope, includeLocalOnly));
   const redacted = new Set<string>();
   for (const source of sourceViews) {
     if ("redacted" in source && source.redacted && typeof source.id === "string") {
@@ -672,6 +724,8 @@ export async function handleGetWritingContext(
   const objectiveObservation = await observeObjectiveSources(input.launchId);
   const evidenceKey = ensureEvidenceKey(input.launchId);
   const launch = getLaunchById(input.launchId)!;
+  // The sources and the brief have a rule of their own: an approval, not the flag.
+  const isHidden = launch.scope === "local_only" && !input.includeLocalOnly;
   const writing = launchWriting(launch);
   const sources = parseArray(writing?.sources);
   const surfaces = requestedWritingSurfaces(input.surfaces, writing);
@@ -679,11 +733,17 @@ export async function handleGetWritingContext(
   const nicheIds = Array.isArray(audienceSpec.nicheIds)
     ? audienceSpec.nicheIds.filter((id): id is string => typeof id === "string")
     : [];
-  const niches = nicheIds.flatMap((id) => {
+  const niches = isHidden ? [] : nicheIds.flatMap((id) => {
     const niche = getNicheById(id);
-    return niche
-      ? [{ id: niche.id, name: niche.name, description: niche.description, scope: niche.scope }]
-      : [];
+    if (!niche) return [];
+    const redacted = niche.scope === "local_only" && !input.includeLocalOnly;
+    return [{
+      id: niche.id,
+      name: redacted ? null : niche.name,
+      description: redacted ? null : niche.description,
+      scope: niche.scope,
+      ...(redacted ? { redacted: true } : {}),
+    }];
   });
   const platforms = new Set(surfaces.map((surface) => surface.split("/")[0]));
   const personality = await getPersonalityBindingView();
@@ -744,7 +804,7 @@ export async function handleGetWritingContext(
     );
     return {
       id: variant.id,
-      label: variant.label,
+      label: isHidden ? null : variant.label,
       status: variant.status,
       ...(projection?.platform ? { platform: projection.platform } : {}),
       ...(projection?.surface ? { surface: projection.surface } : {}),
@@ -759,10 +819,10 @@ export async function handleGetWritingContext(
           projection.audit.inputHash !== computeAuditInputHash(variant.body, projection),
       ),
       materializedContentItemId: projection?.materializedContentItemId ?? variant.contentItemId,
-      revisionRequest: projection?.revisionRequest ?? null,
+      revisionRequest: isHidden ? null : projection?.revisionRequest ?? null,
       contentItemStatus: variant.contentItemId ? getContentItem(variant.contentItemId)?.status ?? null : null,
       lineage: projection?.lineage ?? null,
-      intent: projectVariantIntent(variant),
+      intent: isHidden ? null : projectVariantIntent(variant),
       personality: variantPersonality ?? null,
       personalityState: !variantPersonality
         ? "legacy_unbound"
@@ -783,8 +843,9 @@ export async function handleGetWritingContext(
       : ({ level: "public", reason: "public_default" } as const);
   const briefApproved = briefSensitivity.contextApproval === true;
   const briefRedacted = briefSensitivity.level === "private" && !briefApproved;
-  const sourceViews = sources.map((source) => sourceView(source, launch.scope));
-  const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope);
+  const includeLocalOnly = input.includeLocalOnly ?? false;
+  const sourceViews = sources.map((source) => sourceView(source, launch.scope, includeLocalOnly));
+  const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope, includeLocalOnly);
   if (writingView && writing && evidenceKey) {
     // approve_launch_evidence asks for it, so that what was read is what gets approved (#562).
     writingView.evidenceRevision = evidenceRevision(launch.id, writing, evidenceKey);
@@ -798,9 +859,9 @@ export async function handleGetWritingContext(
       mandate: composition.data.mandate,
       workflowRunId: composition.data.workflowRunId,
       surfaces: composition.data.surfaces,
-      objective: composition.data.objective ?? null,
+      objective: isHidden ? null : composition.data.objective ?? null,
     };
-    writingView.objectiveSource = composition.data.objective
+    writingView.objectiveSource = composition.data.objective && !isHidden
       ? objectiveObservation?.objectiveSource ?? null
       : null;
   }
@@ -809,11 +870,17 @@ export async function handleGetWritingContext(
   return {
     launch: {
       id: launch.id,
-      name: launch.name,
+      name: isHidden ? null : launch.name,
       status: launch.status,
       scope: launch.scope,
       primaryPlatform: launch.primaryPlatform,
-      audienceSpec,
+      audienceSpec: isHidden ? null : audienceSpec,
+      ...(isHidden
+        ? {
+            redacted: true as const,
+            message: "This launch is private: its name, audience, variant labels, intents and revision requests are left out. includeLocalOnly: true returns them, for work on this launch.",
+          }
+        : {}),
       brief: briefRedacted ? null : launch.brief,
       ...(briefRedacted ? { briefRedacted: true as const } : {}),
       writing: writingView,

@@ -178,7 +178,7 @@ export function auditGraphIntegrity(): GraphIntegrityReport {
   };
 }
 
-/** Delete edges touching a contact node (used when archiving). */
+/** Delete edges touching a contact node (used when archiving and deleting). */
 export function deleteEdgesTouchingContact(contactId: string): number {
   const edges = db
     .select({ id: graphEdges.id })

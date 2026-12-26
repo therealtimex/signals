@@ -126,6 +126,13 @@ describe("composed writing brief", () => {
     }
   });
 
+  it("tells the run to read its own private launch with the flag", () => {
+    const step = "When the answer has `launch.redacted: true`";
+    expect(composed).toContain(step);
+    expect(composed).toContain("pass that on each later get_writing_context and get_content call");
+    expect(platformNative).toContain(step);
+  });
+
   it("does not turn the workflow into the Platform-native writing template", () => {
     expect(composed).toContain("Shared writing-intent contract");
     expect(composed).not.toContain("Signals Writing execution contract");

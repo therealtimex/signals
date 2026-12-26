@@ -256,7 +256,11 @@
                           },
                           "nicheId": {
                             "type": "string",
-                            "description": "Contacts linked to this niche by a belongs_to_niche edge."
+                            "description": "Contacts linked to this niche by a belongs_to_niche edge. Without includeLocalOnly, a private niche matches nobody and private memberships don't count; the answer's note says so every time."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include the people of a private niche, private memberships, and each contact's private channels and employments. Default false."
                           },
                           "fitTier": {
                             "type": "string",
@@ -452,7 +456,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include local_only events and event roles in events and eventsTotal. Default false, as in query_events."
+                            "description": "Include the contact's private channels and employments, and local_only events and event roles in events and eventsTotal. Default false, as in query_events."
                           },
                           "runId": {
                             "type": "string",
@@ -481,6 +485,10 @@
                         "properties": {
                           "contactId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include the contact's private channels and employments in the internal document. Default false."
                           },
                           "visibility": {
                             "type": "string",
@@ -912,6 +920,10 @@
                           },
                           "is_self": {
                             "type": "boolean"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: private channels and employments that are missing from channels[] and employments[] are kept. true: both lists replace everything, private rows included, and the answer shows private values."
                           }
                         },
                         "required": [
@@ -1186,6 +1198,10 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return private values that the contact has already. Default false: such a field answers kept_existing without the value."
                           }
                         },
                         "required": [
@@ -1442,6 +1458,10 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Count private interactions, addresses and jobs as evidence too. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -1476,6 +1496,10 @@
                           },
                           "limit": {
                             "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Look at private companies too. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -1521,6 +1545,10 @@
                           },
                           "workflowRunId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Name private companies in the answer. Default false: with one among them, the answer has only IDs and what happened to each."
                           }
                         },
                         "required": [
@@ -1767,6 +1795,10 @@
                           "customPrompt": {
                             "type": "string",
                             "description": "Replaces the generated tactic's agent prompt as the run's system prompt. A fresh contact runbook still reaches the run in its own section."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence."
                           }
                         },
                         "required": [
@@ -2220,6 +2252,10 @@
                           },
                           "pageSize": {
                             "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: an item of a private launch comes with ID, platform, status, scope and redacted: true, without title and text. Doesn't open the texts of emails, messages and inbound content."
                           }
                         },
                         "additionalProperties": false
@@ -2260,6 +2296,10 @@
                               "sourceId"
                             ],
                             "additionalProperties": false
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return an item of a private launch in full. Default false: it comes with ID, platform, status, scope and redacted: true, without title and intent, and its text only once it is published. Doesn't open the texts of emails, messages and inbound content."
                           }
                         },
                         "required": [
@@ -2450,6 +2490,10 @@
                           },
                           "includeSources": {
                             "type": "boolean"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources or the brief."
                           }
                         },
                         "required": [
@@ -3309,6 +3353,10 @@
                           },
                           "workflowRunId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false. A private persona stays the active one and stays private: only its empty fields are filled, and `kept` names the rest, scope included. true: the call writes a new version, and scope \"shared\" shares it. Share a private persona only if the person wants that."
                           }
                         },
                         "required": [
@@ -3604,6 +3652,10 @@
                           },
                           "domain": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return a private company in full. Without it, such a company answers with its id and redacted: true. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -3632,6 +3684,10 @@
                               "internal",
                               "public"
                             ]
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return a private company in full. Without it, such a company answers with its id and redacted: true. Default false."
                           }
                         },
                         "required": [
@@ -3755,6 +3811,10 @@
                           },
                           "observedRole": {
                             "const": "organized_by"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. true: the entry is written and returned like any other."
                           }
                         },
                         "required": [
@@ -4085,6 +4145,10 @@
                         "properties": {
                           "orgId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Answer for a private company, too, and show and count private addresses. Without it, such a company answers as in get_org. Default false."
                           }
                         },
                         "required": [
@@ -4214,6 +4278,10 @@
                           },
                           "includePredicted": {
                             "type": "boolean"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include candidates at private companies. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -4388,6 +4456,10 @@
                             "additionalProperties": {
                               "type": "object"
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: when the same entry is there already and is private, the answer has only its id. true returns it."
                           }
                         },
                         "required": [
@@ -4492,6 +4564,10 @@
                         "properties": {
                           "orgId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include the identities of private companies. Default false."
                           },
                           "platform": {
                             "type": "string"
@@ -4732,11 +4808,15 @@
                               "shared",
                               "local_only"
                             ],
-                            "description": "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. Other scopes are kept as given; new edges use the current type default."
+                            "description": "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. A private edge stays private without includeLocalOnly, a private relationship always. New edges use the current type default."
                           },
                           "source": {
                             "type": "string",
                             "description": "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: a private edge stays private, only its empty values are filled, and `kept` names the sent values that were left as they were. true: values and scope are stored as sent. A private relationship stays private either way."
                           }
                         },
                         "required": [
@@ -4964,6 +5044,10 @@
                               "local_only"
                             ],
                             "description": "Defaults to local_only (private to this workspace)."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: a repeat that meets a private post answers with its id, not with what is stored. true: the stored post is returned."
                           }
                         },
                         "required": [
@@ -5071,6 +5155,10 @@
                             "additionalProperties": {
                               "type": "object"
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. true: the entry is written and returned like any other."
                           }
                         },
                         "required": [
@@ -5175,6 +5263,10 @@
                             "additionalProperties": {
                               "type": "object"
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. With id, the values you send are written, but an end without a start, or a start that a stored end may contradict, is left out and named in `kept`: send both dates. true: the entry is written and returned like any other."
                           }
                         },
                         "additionalProperties": false
@@ -5608,6 +5700,10 @@
                           },
                           "writingScopeToken": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Return a private launch's stored status too. Default false: only what this call sent."
                           }
                         },
                         "required": [
@@ -6291,6 +6387,10 @@
                         "properties": {
                           "jobId": {
                             "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false: contentItem of a private launch comes without its title. The job's own text is always there."
                           }
                         },
                         "required": [

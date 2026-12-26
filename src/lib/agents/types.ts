@@ -45,7 +45,7 @@ export type EnrichDependency = "company" | "platform_identity" | "organization" 
 
 /** A job of the contact, as `get_contact` shows it. */
 export interface EnrichedJob {
-  /** Left out for an organization that a dry run would create, and for a private one the contact has no job at. */
+  /** Left out for an organization that a dry run would create. */
   orgId?: string;
   orgName?: string;
   title: string | null;

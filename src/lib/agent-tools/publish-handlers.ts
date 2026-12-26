@@ -42,10 +42,15 @@ import {
 import { postPublishCompletionThreadMessage } from "@/lib/rtx/publish-completion-thread";
 import { checkPublishedPost, PostCheckError } from "@/lib/publish/check-published-post";
 import { whyNotPublishedByJob, whyPublishedEarlier } from "@/lib/publish/imported-copy";
+import { PRIVATE_LAUNCH_ITEM, privateFlag } from "@/lib/agent-tools/private-data";
 import { AgentToolError } from "@/lib/agent-tools/types";
+import { listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 
 export const getPublishJobSchema = z.object({
   jobId: z.string().min(1),
+  includeLocalOnly: privateFlag(
+    "Default false: contentItem of a private launch comes without its title. The job's own text is always there.",
+  ),
 });
 
 export const updatePublishJobSchema = z.object({
@@ -154,6 +159,7 @@ export async function handleGetPublishJob(input: z.infer<typeof getPublishJobSch
   }
 
   const item = getContentItem(job.contentItemId);
+  const followsLaunch = !input.includeLocalOnly && listPrivateLaunchItemIds([job.contentItemId]).has(job.contentItemId);
   const media = (job.payloadParsed.mediaAssetIds ?? []).map((assetId) => {
     const asset = getMediaAsset(assetId);
     if (!asset) return { assetId, path: null, mimeType: null };
@@ -171,8 +177,9 @@ export async function handleGetPublishJob(input: z.infer<typeof getPublishJobSch
     stale: job.stale ?? false,
     contentItem: {
       id: job.contentItemId,
-      title: item?.title ?? null,
+      title: followsLaunch ? null : item?.title ?? null,
       status: item?.status ?? null,
+      ...(followsLaunch ? PRIVATE_LAUNCH_ITEM : {}),
     },
     payload: {
       kind: normalizePublishJobKind(job.payloadParsed.kind),

@@ -43,11 +43,11 @@ export function markConnectGoalAchieved(contactId: string, runner: DbRunner = db
 export function findOwnerConnection(
   contactId: string,
   options: { sharedOnly?: boolean } = {},
-): { source: string | null } | null {
+): { source: string | null; scope: string } | null {
   const ownerId = getOwnerContactId();
   if (!ownerId || ownerId === contactId) return null;
   const edge = db
-    .select({ source: graphEdges.source })
+    .select({ source: graphEdges.source, scope: graphEdges.scope })
     .from(graphEdges)
     .where(
       and(
@@ -62,5 +62,5 @@ export function findOwnerConnection(
       ),
     )
     .get();
-  return edge ? { source: edge.source } : null;
+  return edge ?? null;
 }

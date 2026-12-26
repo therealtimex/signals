@@ -30,7 +30,7 @@ describe("connection writes (#617)", () => {
     expect(db.select().from(graphEdges).get()).toMatchObject({ srcId: min, dstId: max });
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] }))
       .toEqual([expect.objectContaining({ source: "agent:upsert_edge" })]);
-    expect(findOwnerConnection(contact.id)).toEqual({ source: "agent:upsert_edge" });
+    expect(findOwnerConnection(contact.id)).toMatchObject({ source: "agent:upsert_edge" });
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
   });
 
@@ -45,6 +45,8 @@ describe("connection writes (#617)", () => {
     expect(findOwnerConnection(contact.id)).not.toBeNull();
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
     await invokeAgentTool("upsert_edge", { ...input, scope: "shared" });
+    expect(queryGraphEdges({ srcId: min, dstId: max })).toHaveLength(0);
+    await invokeAgentTool("upsert_edge", { ...input, scope: "shared", includeLocalOnly: true });
     expect(queryGraphEdges({ srcId: min, dstId: max })).toHaveLength(1);
   });
 
@@ -86,11 +88,23 @@ describe("connection writes (#617)", () => {
     },
   );
 
+  it.each([["min", "max"], ["max", "min"]] as const)("stores the values of the call that makes a shared connection private (%s to %s)", async (from, to) => {
+    const ids = pair();
+    const edge = { srcType: "contact", srcId: ids[from], dstType: "contact", dstId: ids[to], edgeType: "connected_to" } as const;
+    await invokeAgentTool("upsert_edge", { ...edge, weight: 1 });
+    const narrowed = await invokeAgentTool("upsert_edge", { ...edge, weight: 5, properties: { a: 1 }, scope: "local_only" });
+    expect(narrowed).toMatchObject({ scope: "local_only" });
+    expect(narrowed).not.toHaveProperty("kept");
+    expect(db.select().from(graphEdges).all()).toMatchObject([{ weight: 5, properties: '{"a":1}', scope: "local_only" }]);
+    expect(await invokeAgentTool("upsert_edge", { ...edge, weight: 9, scope: "local_only" })).toMatchObject({ kept: ["weight"] });
+    expect(db.select().from(graphEdges).all()).toMatchObject([{ weight: 5 }]);
+  });
+
   it("already reads a legacy reverse private connection without rewriting it", () => {
     const { contact, min, max } = pair();
     upsertGraphEdge({ srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", scope: "local_only", source: "agent" });
-    expect(findOwnerConnection(contact.id)).toEqual({ source: "agent" });
+    expect(findOwnerConnection(contact.id)).toMatchObject({ source: "agent" });
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"] })).toHaveLength(0);
     expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"], includeLocalOnly: true }))
       .toEqual([expect.objectContaining({ srcId: max, dstId: min, scope: "local_only" })]);
@@ -141,8 +155,8 @@ describe("connection writes (#617)", () => {
       edgeType: "connected_to", scope: "local_only" });
     await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: min, dstType: "contact", dstId: max, edgeType: "connected_to" });
     expect(queryGraphEdges({ edgeTypes: ["connected_to"] })).toHaveLength(0);
-    expect(queryGraphEdges({ srcId: min, dstId: max, includeLocalOnly: true })).toEqual([
-      expect.objectContaining({ scope: "local_only" }),
+    expect(queryGraphEdges({ srcId: min, dstId: max, edgeTypes: ["connected_to"], includeLocalOnly: true })).toEqual([
+      expect.objectContaining({ srcId: max, dstId: min, scope: "local_only" }),
     ]);
   });
 
@@ -166,7 +180,7 @@ describe("connection writes (#617)", () => {
     await invokeAgentTool("upsert_edge", { srcType: "contact", srcId: max, dstType: "contact", dstId: min,
       edgeType: "connected_to", source: "import:linkedin_csv", runId: run.id });
     expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("not_started");
-    expect(findOwnerConnection(contact.id)).toEqual({ source: "agent:upsert_edge" });
+    expect(findOwnerConnection(contact.id)).toMatchObject({ source: "agent:upsert_edge" });
   });
 
   it("refuses an import goal write from a settled run before enrichment or edge writes", async () => {

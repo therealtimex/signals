@@ -159,11 +159,15 @@ export function applyChannelInputs(
   }
 }
 
-/** Replace the contact's channel set with the provided inputs (full sync). */
+/**
+ * Replace the contact's channel set with the provided inputs (full sync). With `keepPrivate`, private
+ * channels that the inputs don't name by id stay as they are, also when an input has the same value.
+ */
 export function syncChannelInputs(
   contactId: string,
   channels: ChannelInput[],
   source: string,
+  keepPrivate = false,
 ): void {
   validateChannelSync(contactId, channels);
 
@@ -172,15 +176,21 @@ export function syncChannelInputs(
     active.map((channel) => channel.id).filter((id): id is string => Boolean(id)),
   );
   const existing = listContactChannels(contactId);
+  const isKept = (row: ContactChannel) => keepPrivate && row.scope === "local_only" && !incomingIds.has(row.id);
+  const kept = existing.filter(isKept);
+  const isNew = (channel: ChannelInput) =>
+    Boolean(channel.id) || !kept.some((row) =>
+      row.channelType === channel.channelType &&
+      row.valueNormalized === normalizeChannelValue(assertChannelType(channel.channelType), channel.value));
 
   db.transaction(() => {
     for (const row of existing) {
-      if (!incomingIds.has(row.id)) {
+      if (!incomingIds.has(row.id) && !isKept(row)) {
         deleteContactChannel(row.id);
       }
     }
 
-    applyChannelInputs(contactId, active, source);
+    applyChannelInputs(contactId, active.filter(isNew), source);
   });
 }
 

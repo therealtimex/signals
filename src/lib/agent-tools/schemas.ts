@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { privateFlag } from "@/lib/agent-tools/private-data";
 import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
@@ -131,7 +132,12 @@ export const queryContactsSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("Contacts linked to this niche by a belongs_to_niche edge."),
+    .describe(
+      "Contacts linked to this niche by a belongs_to_niche edge. Without includeLocalOnly, a private niche matches nobody and private memberships don't count; the answer's note says so every time.",
+    ),
+  includeLocalOnly: privateFlag(
+    "Include the people of a private niche, private memberships, and each contact's private channels and employments. Default false.",
+  ),
   fitTier: contactFitTier.optional(),
   minFitScore: z
     .number()
@@ -228,7 +234,7 @@ export const resolvePlatformClaimSchema = z.object({
 export const getContactSchema = z.object({
   contactId: z.string().min(1),
   includeLocalOnly: z.boolean().optional().describe(
-    "Include local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
+    "Include the contact's private channels and employments, and local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
   ),
   // Ignored before #550, so a value that names no nurture run still changes nothing.
   runId: z.string().optional().catch(undefined).describe(
@@ -237,6 +243,9 @@ export const getContactSchema = z.object({
 });
 
 export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, runId: true }).extend({
+  includeLocalOnly: privateFlag(
+    "Include the contact's private channels and employments in the internal document. Default false.",
+  ),
   visibility: z.enum(["internal", "public"]).optional(),
 });
 
@@ -311,6 +320,9 @@ export const updateContactSchema = z.object({
       'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or a string. A JSON-encoded array string ("[\\"gtm\\"]") is stored as the array (entries trimmed; empty and non-string ones dropped; "[]" clears), "" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first ("\\"gtm\\"" → gtm; "gtm, ops" → gtm and ops), with a warning. Send an array for a tag that contains a comma.',
     ),
   is_self: z.boolean().optional(),
+  includeLocalOnly: privateFlag(
+    "Default false: private channels and employments that are missing from channels[] and employments[] are kept. true: both lists replace everything, private rows included, and the answer shows private values.",
+  ),
 });
 
 export const enrichContactSchema = z.object({
@@ -384,6 +396,9 @@ export const enrichContactSchema = z.object({
     )
     .max(50)
     .optional(),
+  includeLocalOnly: privateFlag(
+    "Return private values that the contact has already. Default false: such a field answers kept_existing without the value.",
+  ),
 });
 
 export const archiveContactSchema = z.object({
@@ -396,6 +411,9 @@ export const findDuplicateContactsSchema = z.object({
   minConfidence: z.number().min(0).max(1).optional(),
   limit: z.number().int().positive().max(200).optional(),
   contactIds: z.array(z.string().min(1)).optional(),
+  includeLocalOnly: privateFlag(
+    "Count private interactions, addresses and jobs as evidence too. Default false.",
+  ),
 });
 
 export const findDuplicateOrgsSchema = z.object({
@@ -404,6 +422,9 @@ export const findDuplicateOrgsSchema = z.object({
   tiers: z.array(z.union([z.literal(1), z.literal(2)])).optional(),
   minConfidence: z.number().min(0).max(1).optional(),
   limit: z.number().int().positive().max(200).optional(),
+  includeLocalOnly: privateFlag(
+    "Look at private companies too. Default false.",
+  ),
 });
 
 export const mergeOrgsSchema = z.object({
@@ -420,6 +441,9 @@ export const mergeOrgsSchema = z.object({
   ),
   reason: z.string().optional(),
   workflowRunId: z.string().min(1).optional(),
+  includeLocalOnly: privateFlag(
+    "Name private companies in the answer. Default false: with one among them, the answer has only IDs and what happened to each.",
+  ),
 });
 
 export const mergeContactsSchema = z.object({
@@ -609,6 +633,9 @@ export const queryContentSchema = z.object({
     .optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: privateFlag(
+    "Default false: an item of a private launch comes with ID, platform, status, scope and redacted: true, without title and text. Doesn't open the texts of emails, messages and inbound content.",
+  ),
 });
 
 export const createTaskSchema = z.object({
@@ -718,6 +745,9 @@ export const upsertPersonaSchema = z
     model: z.string().optional(),
     sourceWindow: z.record(z.unknown()).optional(),
     workflowRunId: z.string().optional(),
+    includeLocalOnly: privateFlag(
+      "Default false. A private persona stays the active one and stays private: only its empty fields are filled, and `kept` names the rest, scope included. true: the call writes a new version, and scope \"shared\" shares it. Share a private persona only if the person wants that.",
+    ),
   })
   .refine(
     (data) =>

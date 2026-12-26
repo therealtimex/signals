@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { privateFlag } from "@/lib/agent-tools/private-data";
 import { PLATFORMS } from "@/lib/db/platforms";
 import { INTERACTION_TYPE_GROUPS, INTERACTION_TYPES } from "@/lib/db/interaction-types";
 import { launchWritingPatchSchema } from "@/lib/writing/contracts";
@@ -47,6 +48,9 @@ export const getOrgSchema = z
   .object({
     orgId: z.string().min(1).optional(),
     domain: z.string().min(1).optional(),
+    includeLocalOnly: privateFlag(
+      "Return a private company in full. Without it, such a company answers with its id and redacted: true. Default false.",
+    ),
   })
   .refine((input) => Boolean(input.orgId || input.domain), {
     message: "orgId or domain is required",
@@ -55,6 +59,9 @@ export const getOrgSchema = z
 export const getOrgArooSchema = z.object({
   orgId: z.string().min(1),
   visibility: z.enum(["internal", "public"]).optional(),
+  includeLocalOnly: privateFlag(
+    "Return a private company in full. Without it, such a company answers with its id and redacted: true. Default false.",
+  ),
 });
 
 export const createOrgSchema = z.object({
@@ -74,6 +81,9 @@ export const createOrgSchema = z.object({
   templateId: z.string().min(1).optional(),
   /** Explicit public event evidence required to bind a Luma organizer as Snowball Hop 0. */
   observedRole: z.literal("organized_by").optional(),
+  includeLocalOnly: privateFlag(
+    "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. true: the entry is written and returned like any other.",
+  ),
 });
 
 export const updateOrgSchema = orgUpdateFieldsSchema.extend({
@@ -115,7 +125,12 @@ export const unlinkContactFromOrgSchema = z.object({
   mode: z.enum(["remove", "mark_former"]).optional(),
 });
 
-export const getOrgEmailIntelligenceSchema = z.object({ orgId: z.string().min(1) });
+export const getOrgEmailIntelligenceSchema = z.object({
+  orgId: z.string().min(1),
+  includeLocalOnly: privateFlag(
+    "Answer for a private company, too, and show and count private addresses. Without it, such a company answers as in get_org. Default false.",
+  ),
+});
 export const inferOrgEmailPatternSchema = z.object({
   orgId: z.string().min(1),
   checkMail: z.boolean().optional(),
@@ -139,6 +154,7 @@ export const listEmailCandidatesSchema = z.object({
   contactId: z.string().min(1).optional(),
   status: emailCandidateStatusSchema.optional(),
   includePredicted: z.boolean().optional(),
+  includeLocalOnly: privateFlag("Include candidates at private companies. Default false."),
 }).refine((input) => Boolean(input.orgId || input.contactId), {
   message: "orgId or contactId is required",
 });
@@ -173,6 +189,9 @@ export const logOrgActivitySchema = z.object({
   dedupeKey: z.string().min(1).optional(),
   scope: z.enum(["shared", "local_only"]).optional(),
   metadata: z.record(z.unknown()).optional(),
+  includeLocalOnly: privateFlag(
+    "Default false: when the same entry is there already and is private, the answer has only its id. true returns it.",
+  ),
 });
 export const listOrgActivitySchema = z.object({
   orgId: z.string().min(1),
@@ -203,10 +222,13 @@ export const upsertEdgeSchema = z.object({
   properties: z.record(z.unknown()).optional(),
   propertiesPrivate: z.record(z.unknown()).optional(),
   scope: z.enum(["shared", "local_only"]).optional().describe(
-    "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. Other scopes are kept as given; new edges use the current type default.",
+    "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. A private edge stays private without includeLocalOnly, a private relationship always. New edges use the current type default.",
   ),
   source: z.string().optional().describe(
     "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types.",
+  ),
+  includeLocalOnly: privateFlag(
+    "Default false: a private edge stays private, only its empty values are filled, and `kept` names the sent values that were left as they were. true: values and scope are stored as sent. A private relationship stays private either way.",
   ),
 });
 
@@ -259,6 +281,9 @@ export const logSeenPostSchema = z.object({
     .describe("What the post says, as seen. At most 500 characters are kept: longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged excerptTruncated."),
   seenAt: z.number().int().optional().describe("Unix seconds when the post was seen. Defaults to now."),
   scope: z.enum(["shared", "local_only"]).optional().describe("Defaults to local_only (private to this workspace)."),
+  includeLocalOnly: privateFlag(
+    "Default false: a repeat that meets a private post answers with its id, not with what is stored. true: the stored post is returned.",
+  ),
 });
 
 // Strict (#583): an unknown filter is rejected rather than ignored, which used to return every niche.
@@ -286,6 +311,9 @@ export const upsertNicheSchema = z.object({
   status: z.enum(["candidate", "active", "merged", "archived"]).optional(),
   scope: z.enum(["shared", "local_only"]).optional(),
   metadata: z.record(z.unknown()).optional(),
+  includeLocalOnly: privateFlag(
+    "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. true: the entry is written and returned like any other.",
+  ),
 });
 
 // --- Events (#564) ---
@@ -319,6 +347,9 @@ export const upsertEventSchema = z.object({
   description: z.string().nullable().optional(),
   scope: z.enum(["shared", "local_only"]).optional(),
   metadata: z.record(z.unknown()).optional(),
+  includeLocalOnly: privateFlag(
+    "Default false. A call without id that meets a private entry fills only its empty fields, keeps it private, and answers with its id, what the call sent and `kept`. With id, the values you send are written, but an end without a start, or a start that a stored end may contradict, is left out and named in `kept`: send both dates. true: the entry is written and returned like any other.",
+  ),
 }).strict();
 
 export const queryEventsSchema = z.object({
@@ -381,6 +412,9 @@ export const upsertLaunchSchema = z.object({
   completedAt: z.number().int().optional(),
   /** Dispatch-issued capability from a composed workflow brief; binds this launch to that run. */
   writingScopeToken: z.string().min(1).optional(),
+  includeLocalOnly: privateFlag(
+    "Return a private launch's stored status too. Default false: only what this call sent.",
+  ),
 });
 
 export const upsertVariantSchema = z.object({
@@ -483,6 +517,7 @@ export const calibrateSimulationRunSchema = z.object({
 
 export const queryOrgIdentitiesSchema = z.object({
   orgId: z.string().optional(),
+  includeLocalOnly: privateFlag("Include the identities of private companies. Default false."),
   platform: z.string().optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),

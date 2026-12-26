@@ -34,6 +34,7 @@ import {
   channelOutcome,
   createOrgLog,
   employmentOutcome,
+  hidePrivateChannel,
   isBlank,
   metadataOutcome,
   observedEmailOutcome,
@@ -88,6 +89,8 @@ export type EnrichOptions = {
   createEmployerOrgs?: boolean;
   /** Refuse a title that would go to another job than the company sent with it. */
   strict?: boolean;
+  /** False: private values are left out of the answer. */
+  showPrivate?: boolean;
 };
 
 function parseMetadata(value: string | null): Record<string, unknown> {
@@ -302,7 +305,10 @@ function writeEnrichment(
   // the reason for a skip is noted where the field is skipped, below.
   const fields: FieldOnJob[] = [];
   const missing = new Map<string, EnrichFieldResult["missing"]>();
-  const orgLog = createOrgLog(contact);
+  const showPrivate = options.showPrivate !== false;
+  const orgLog = createOrgLog({ showPrivate });
+  const shownChannel = (result: EnrichFieldResult) =>
+    showPrivate ? result : hidePrivateChannel(result, getContactById(contactId)!);
   const mayCreateOrgs = options.createEmployerOrgs !== false;
 
   // Fill gaps — only set if the contact field is currently empty
@@ -445,8 +451,8 @@ function writeEnrichment(
       jobId: missing.has("title") ? undefined : jobId,
     });
   }
-  if (data.email !== undefined) fields.push(channelOutcome("email", data.email, contact, after));
-  if (data.phone !== undefined) fields.push(channelOutcome("phone", data.phone, contact, after));
+  if (data.email !== undefined) fields.push(shownChannel(channelOutcome("email", data.email, contact, after)));
+  if (data.phone !== undefined) fields.push(shownChannel(channelOutcome("phone", data.phone, contact, after)));
   for (const [field, , current, incoming] of profileFields) {
     if (incoming === undefined) continue;
     fields.push(textOutcome(field, incoming, current, after.profile[field], { missing: missing.get(field) }));
@@ -463,7 +469,7 @@ function writeEnrichment(
     const before = findEmailChannel(contactId, observation.address);
     emailsObserved += 1;
     if (recordObservedEmail(contactId, observation)) emailEvidenceUpdated = true;
-    fields.push(observedEmailOutcome(index, before, findEmailChannel(contactId, observation.address)));
+    fields.push(shownChannel(observedEmailOutcome(index, before, findEmailChannel(contactId, observation.address))));
   }
   for (const [index, observation] of (data.employmentObservations ?? []).entries()) {
     const known = findOrgByName(observation.orgName);

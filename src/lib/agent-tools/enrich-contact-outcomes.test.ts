@@ -340,7 +340,7 @@ describe("enrich_contact and organizations (#749)", () => {
     expect(databaseRows()).toEqual(before);
   });
 
-  it("says of a private organization only that it is there, until the contact has a job at it", async () => {
+  it("says of a private organization only that it is there, and all of it with the flag", async () => {
     const org = createOrg({ name: "Secret Lab" });
     sqlite.prepare("update orgs set scope = 'local_only' where id = ?").run(org.id);
     const contactId = await person();
@@ -352,7 +352,8 @@ describe("enrich_contact and organizations (#749)", () => {
       expect(text).not.toContain(org.id);
       expect(text).not.toContain("Secret Lab");
     }
-    expect((await enrich(send)).fields[0]).toMatchObject({ outcome: "already_present", stored: "Secret Lab", job: { orgId: org.id } });
+    expect((await enrich(send)).fields[0]).toEqual({ field: "company", outcome: "kept_existing" });
+    expect((await enrich({ ...send, includeLocalOnly: true })).fields[0]).toMatchObject({ outcome: "already_present", stored: "Secret Lab", job: { orgId: org.id } });
   });
 
   it("doesn't say that an existing connection is private", async () => {

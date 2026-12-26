@@ -16,6 +16,7 @@ import {
   variants,
   workflowRuns,
 } from "@/lib/db/schema";
+import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import type { GraphEdge, GraphNodeType } from "@/lib/db/types";
 
 const LOCAL_ONLY_EDGE_TYPES = new Set(["relationship"]);
@@ -30,10 +31,16 @@ export type UpsertGraphEdgeInput = {
   dstType: GraphNodeType;
   dstId: string;
   edgeType: string;
+  /** On an existing edge, these three keep their value when left out, and `null` empties them. */
   weight?: number | null;
   properties?: string | null;
   propertiesPrivate?: string | null;
   scope?: "shared" | "local_only";
+  /**
+   * For a caller who isn't shown private edges: a private edge stays private and only gets empty
+   * values filled. The names of the sent values that were left as they were are added to the list.
+   */
+  keepPrivate?: string[];
   source?: string | null;
   /** Backfills preserve the writer of an existing edge and leave identical rows untouched. */
   backfill?: boolean;
@@ -52,6 +59,47 @@ function nowUnix(): number {
 /** Conservative default scope by edge type (ADR-022-2). */
 export function defaultScopeForEdgeType(edgeType: string): "shared" | "local_only" {
   return LOCAL_ONLY_EDGE_TYPES.has(edgeType) ? "local_only" : "shared";
+}
+
+/**
+ * An edge that describes a personal relationship: once private, no write makes it shared. For other
+ * edge types the scope is the writer's, except with `keepPrivate`.
+ */
+function nextEdgeScope(stored: GraphEdge["scope"], input: UpsertGraphEdgeInput) {
+  const staysPrivate = LOCAL_ONLY_EDGE_TYPES.has(input.edgeType) || input.keepPrivate !== undefined;
+  return stored === "local_only" && staysPrivate ? stored : (input.scope ?? stored);
+}
+
+/** The values to write on a stored edge: all that were sent, or with `keepPrivate` those that fill a gap. */
+function keepPrivateValues(
+  stored: GraphEdge,
+  { weight, properties, propertiesPrivate, source, keepPrivate }: UpsertGraphEdgeInput,
+): Partial<Pick<UpsertGraphEdgeInput, "weight" | "properties" | "propertiesPrivate" | "source">> {
+  const sent = { weight, properties, propertiesPrivate, source };
+  if (!keepPrivate || stored.scope !== "local_only") return sent;
+  const { fields, kept } = fillPrivateEntry<GraphEdge>(stored, sent);
+  keepPrivate.push(...kept);
+  return fields;
+}
+
+function hasPrivateReverse(input: UpsertGraphEdgeInput): boolean {
+  if (!LOCAL_ONLY_EDGE_TYPES.has(input.edgeType)) return false;
+  return Boolean(
+    db
+      .select({ id: graphEdges.id })
+      .from(graphEdges)
+      .where(
+        and(
+          eq(graphEdges.edgeType, input.edgeType),
+          eq(graphEdges.srcType, input.dstType),
+          eq(graphEdges.srcId, input.dstId),
+          eq(graphEdges.dstType, input.srcType),
+          eq(graphEdges.dstId, input.srcId),
+          eq(graphEdges.scope, "local_only"),
+        ),
+      )
+      .get(),
+  );
 }
 
 /** Strip private fields unless explicitly requested. */
@@ -133,7 +181,6 @@ export function validateEdgeEndpoints(
 export function upsertGraphEdge(input: UpsertGraphEdgeInput): GraphEdge {
   validateEdgeEndpoints(input.srcType, input.srcId, input.dstType, input.dstId);
 
-  const scope = input.scope ?? defaultScopeForEdgeType(input.edgeType);
   const now = nowUnix();
 
   const existing = db
@@ -151,11 +198,13 @@ export function upsertGraphEdge(input: UpsertGraphEdgeInput): GraphEdge {
     .get();
 
   if (existing) {
-    const weight = input.weight ?? existing.weight;
-    const properties = input.properties ?? existing.properties;
-    const propertiesPrivate = input.propertiesPrivate ?? existing.propertiesPrivate;
-    const nextScope = input.scope ?? existing.scope;
-    const source = input.backfill ? existing.source : (input.source ?? existing.source);
+    const nextValues = keepPrivateValues(existing, input);
+    const weight = nextValues.weight === undefined ? existing.weight : nextValues.weight;
+    const properties = nextValues.properties === undefined ? existing.properties : nextValues.properties;
+    const propertiesPrivate =
+      nextValues.propertiesPrivate === undefined ? existing.propertiesPrivate : nextValues.propertiesPrivate;
+    const nextScope = nextEdgeScope(existing.scope, input);
+    const source = input.backfill ? existing.source : (nextValues.source ?? existing.source);
     if (input.backfill && weight === existing.weight && properties === existing.properties &&
         propertiesPrivate === existing.propertiesPrivate && nextScope === existing.scope) return existing;
     db.update(graphEdges)
@@ -173,6 +222,8 @@ export function upsertGraphEdge(input: UpsertGraphEdgeInput): GraphEdge {
     return db.select().from(graphEdges).where(eq(graphEdges.id, existing.id)).get()!;
   }
 
+  // A relationship is one, whichever of its two ends the edge starts at.
+  const scope = hasPrivateReverse(input) ? "local_only" : (input.scope ?? defaultScopeForEdgeType(input.edgeType));
   const id = nanoid();
   db.insert(graphEdges)
     .values({

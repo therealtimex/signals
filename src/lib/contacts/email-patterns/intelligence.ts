@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -49,6 +49,41 @@ function refreshProtectedEvidence(
     // Replace malformed legacy evidence with the current valid sample list.
   }
   return JSON.stringify(samples);
+}
+
+type EvidenceSample = { contactId: string; address: string };
+
+/** The evidence of a pattern without the addresses that are private channels of their contact. */
+function withoutPrivateSamples<T extends { evidence: string | null }>(patterns: T[]): T[] {
+  const read = patterns.map((pattern) => {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(pattern.evidence ?? "[]");
+    } catch {
+      // Not readable, so it can't be shown either.
+    }
+    const samples: EvidenceSample[] = Array.isArray(parsed)
+      ? parsed
+      : (parsed as { samples?: EvidenceSample[] } | null)?.samples ?? [];
+    return { pattern, parsed, samples };
+  });
+  const contactIds = [...new Set(read.flatMap(({ samples }) => samples.map((sample) => sample.contactId)))];
+  const hidden = new Set(
+    db.select({ contactId: contactChannels.contactId, address: contactChannels.valueNormalized })
+      .from(contactChannels)
+      .where(and(
+        sql`${contactChannels.contactId} IN (SELECT value FROM json_each(${JSON.stringify(contactIds)}))`,
+        eq(contactChannels.channelType, "email"),
+        eq(contactChannels.scope, "local_only"),
+      ))
+      .all()
+      .map((row) => `${row.contactId} ${row.address}`),
+  );
+  return read.map(({ pattern, parsed, samples }) => {
+    const shown = samples.filter((sample) => !hidden.has(`${sample.contactId} ${sample.address}`));
+    const evidence = parsed && !Array.isArray(parsed) ? { ...parsed, samples: shown } : shown;
+    return shown.length === samples.length && parsed ? pattern : { ...pattern, evidence: JSON.stringify(evidence) };
+  });
 }
 
 function orgDomainRows(orgId: string) {
@@ -340,11 +375,13 @@ export function generateOrgEmailCandidates(orgId: string, options?: { contactIds
   return { created, updated, skipped };
 }
 
-export function getOrgEmailIntelligence(orgId: string) {
+/** `sharedOnly`: for agents, private addresses are neither shown nor counted. The company page shows the person their own data. */
+export function getOrgEmailIntelligence(orgId: string, opts?: { sharedOnly?: boolean }) {
   const org = getOrgById(orgId);
   const domains = orgDomainRows(orgId);
   const knownDomains = new Set(domains.map((row) => row.domain));
-  const patterns = db.select().from(orgEmailPatterns).where(eq(orgEmailPatterns.orgId, orgId)).all();
+  const stored = db.select().from(orgEmailPatterns).where(eq(orgEmailPatterns.orgId, orgId)).all();
+  const patterns = opts?.sharedOnly ? withoutPrivateSamples(stored) : stored;
   const selected = patterns.find((pattern) => pattern.isSelected) ?? null;
   const candidates = listOrgEmailCandidates(orgId);
   const candidateCounts = { predicted: 0, uncertain: 0, verified: 0, invalid: 0 };
@@ -383,6 +420,7 @@ export function getOrgEmailIntelligence(orgId: string) {
       inArray(contactChannels.contactId, linkedContactIds),
       eq(contactChannels.channelType, "email"),
       eq(contactChannels.isVerified, true),
+      opts?.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
     )).all();
     for (const channel of verifiedChannels) {
       if (knownDomains.has(emailDomain(channel.valueNormalized))) {

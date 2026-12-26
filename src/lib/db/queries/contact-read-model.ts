@@ -6,7 +6,12 @@ import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "
 import { readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import type { Contact } from "@/lib/db/types";
 
-export function attachContactDtos(rows: Contact[]): ContactDTO[] {
+export type ContactDtoOptions = {
+  /** Leave out private channels and employments, and employments at a private company. */
+  sharedOnly?: boolean;
+};
+
+export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): ContactDTO[] {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
 
@@ -24,10 +29,15 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
   const allChannels = db
     .select()
     .from(contactChannels)
-    .where(inArray(contactChannels.contactId, ids))
+    .where(
+      and(
+        inArray(contactChannels.contactId, ids),
+        opts?.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
+      ),
+    )
     .all();
 
-  const allEmployments = readEmploymentsAsStored(ids);
+  const storedEmployments = readEmploymentsAsStored(ids);
 
   const avatarAttachments = db
     .select()
@@ -41,12 +51,16 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
     )
     .all();
 
-  const orgIds = [...new Set(allEmployments.map((employment) => employment.orgId))];
+  const orgIds = [...new Set(storedEmployments.map((employment) => employment.orgId))];
   const orgRows =
     orgIds.length > 0
       ? db.select().from(orgs).where(inArray(orgs.id, orgIds)).all()
       : [];
   const orgNameById = new Map(orgRows.map((org) => [org.id, org.name]));
+  const privateOrgIds = new Set(orgRows.flatMap((org) => (org.scope === "local_only" ? [org.id] : [])));
+  const allEmployments = opts?.sharedOnly
+    ? storedEmployments.filter((employment) => employment.scope === "shared" && !privateOrgIds.has(employment.orgId))
+    : storedEmployments;
 
   const identityMap = new Map<string, typeof allIdentities>();
   for (const identity of allIdentities) {
@@ -88,8 +102,8 @@ export function attachContactDtos(rows: Contact[]): ContactDTO[] {
   );
 }
 
-export function getContactDtoById(id: string): ContactDTO | undefined {
+export function getContactDtoById(id: string, opts?: ContactDtoOptions): ContactDTO | undefined {
   const row = db.select().from(contacts).where(eq(contacts.id, id)).get();
   if (!row) return undefined;
-  return attachContactDtos([row])[0];
+  return attachContactDtos([row], opts)[0];
 }

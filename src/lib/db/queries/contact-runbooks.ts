@@ -63,12 +63,13 @@ export function getContactRunbookById(id: string): { private: boolean; runbook: 
 /**
  * The active runbook for a contact and goal, and whether it still holds. A private (`local_only`)
  * runbook keeps its freshness and id here but not its content, unless `includeLocalOnly` is set: a
- * caller must be able to say "private", and must not mistake it for `missing`.
+ * caller must be able to say "private", and must not mistake it for `missing`. With `sharedOnly`, for a
+ * run that may know nothing private, a private runbook is `missing` and private exchanges don't count.
  */
 export function getContactRunbookState(
   contactId: string,
   goal: RelationshipGoal,
-  options: { includeLocalOnly?: boolean; now?: number } = {},
+  options: { includeLocalOnly?: boolean; sharedOnly?: boolean; now?: number } = {},
 ): ContactRunbookState {
   const row = db
     .select()
@@ -81,14 +82,14 @@ export function getContactRunbookState(
       ),
     )
     .get();
-  if (!row) {
+  if (!row || (options.sharedOnly && row.scope !== "shared")) {
     return { freshness: "missing", reasons: [], newSeenPosts: 0, runbookId: null, scope: null, runbook: null };
   }
 
   const reasons: RunbookStaleReason[] = [];
   if ((options.now ?? nowSec()) >= row.expiresAt) reasons.push("expired");
   if (assembleRunbookEvidence(contactId, goal)?.evidenceHash !== row.evidenceHash) reasons.push("evidence_changed");
-  if (hasNewInboundInteraction(contactId, researchStart(row))) reasons.push("new_interaction");
+  if (hasNewInboundInteraction(contactId, researchStart(row), options.sharedOnly)) reasons.push("new_interaction");
 
   return {
     freshness: reasons.length === 0 ? "fresh" : reasons[0] === "expired" ? "expired" : "stale",
@@ -114,7 +115,7 @@ function researchStart(runbook: ContactRunbook): number {
  * Something the contact said or did, recorded at `since` or later. By `created_at`, so an older exchange
  * imported later counts. Our own outbound steps don't: following the runbook must not make it stale.
  */
-function hasNewInboundInteraction(contactId: string, since: number): boolean {
+function hasNewInboundInteraction(contactId: string, since: number, sharedOnly = false): boolean {
   return (
     db
       .select({ id: interactions.id })
@@ -125,6 +126,7 @@ function hasNewInboundInteraction(contactId: string, since: number): boolean {
           gte(interactions.createdAt, since),
           inArray(interactions.direction, ["inbound", "mutual"]),
           ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+          sharedOnly ? eq(interactions.scope, "shared") : undefined,
         ),
       )
       .limit(1)

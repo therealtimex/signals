@@ -1,7 +1,7 @@
 import { desc, eq, count } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { contacts, tasks, workflowRuns, contentItems } from "@/lib/db/schema";
-import { attachContactDtos } from "@/lib/db/queries/contact-read-model";
+import { attachContactDtos, type ContactDtoOptions } from "@/lib/db/queries/contact-read-model";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import type { Task } from "@/lib/db/types";
 import {
@@ -43,7 +43,7 @@ export interface DashboardMetrics {
   pendingTasksList: Task[];
 }
 
-export function getDashboardMetrics(): DashboardMetrics {
+export function getDashboardMetrics(opts?: ContactDtoOptions): DashboardMetrics {
   const totalContacts = countDefaultContactListPopulation();
 
   const activeWorkflows = db
@@ -67,7 +67,7 @@ export function getDashboardMetrics(): DashboardMetrics {
     .orderBy(desc(contacts.createdAt))
     .limit(5)
     .all();
-  const recentContacts = attachContactDtos(recentContactRows);
+  const recentContacts = attachContactDtos(recentContactRows, opts);
 
   const pendingTasksList = db
     .select()

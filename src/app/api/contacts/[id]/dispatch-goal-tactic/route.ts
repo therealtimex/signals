@@ -37,6 +37,7 @@ export async function POST(
       customPrompt: data.customPrompt,
       waitDaysAfterTouch: data.waitDaysAfterTouch,
       signalsBaseUrl: resolveSignalsBaseUrlFromRequest(req),
+      fromContactPage: true,
     });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { assertPlatformAccountUnclaimed, PlatformAccountConflictError } from "@/lib/db/identity-claims";
@@ -6,7 +6,7 @@ import {
   liftIdentityStatsFromPlatformData,
 } from "@/lib/db/identity-stats";
 import { assertPlatform } from "@/lib/db/platforms";
-import { orgIdentities, orgIdentityMetrics } from "@/lib/db/schema";
+import { orgIdentities, orgIdentityMetrics, orgs } from "@/lib/db/schema";
 import type { NewOrgIdentity, OrgIdentity, OrgIdentityMetric, PaginatedResult } from "@/lib/db/types";
 
 const STAT_COUNT_FIELDS = [
@@ -67,6 +67,8 @@ export function listOrgIdentities(opts?: {
   platform?: string;
   page?: number;
   pageSize?: number;
+  /** Leave out the identities of private companies. */
+  sharedOnly?: boolean;
 }): PaginatedResult<OrgIdentity> {
   const page = opts?.page ?? 1;
   const pageSize = opts?.pageSize ?? 20;
@@ -77,6 +79,11 @@ export function listOrgIdentities(opts?: {
   }
   if (opts?.platform) {
     conditions.push(eq(orgIdentities.platform, assertPlatform(opts.platform)));
+  }
+  if (opts?.sharedOnly) {
+    conditions.push(
+      inArray(orgIdentities.orgId, db.select({ id: orgs.id }).from(orgs).where(eq(orgs.scope, "shared"))),
+    );
   }
 
   const where = conditions.length ? and(...conditions) : undefined;

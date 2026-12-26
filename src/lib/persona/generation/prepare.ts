@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { assemblePersonaEvidence, type PersonaEvidenceBundle } from "@/lib/db/queries/persona-evidence";
-import { PersonaScopeError } from "@/lib/db/queries/persona-errors";
+import { PersonaScopeError, PRIVATE_PERSONA_MESSAGE } from "@/lib/db/queries/persona-errors";
 import { getActivePersona, type SerializedContactPersona } from "@/lib/db/queries/personas";
 import { contacts } from "@/lib/db/schema";
 
@@ -50,7 +50,7 @@ export function preparePersonaGeneration(
   const activePersona = getActivePersona(contactId, { includeLocalOnly: true }) ?? null;
   if (!generationMayReplace(activePersona)) {
     throw new PersonaScopeError(
-      "Cannot generate a persona while an active local_only persona set by hand exists — re-scope via upsert_persona first",
+      PRIVATE_PERSONA_MESSAGE,
     );
   }
 

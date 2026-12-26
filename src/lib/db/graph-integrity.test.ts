@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createContact, archiveContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, deleteContact } from "@/lib/db/queries/contacts";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
@@ -115,6 +115,20 @@ describe("graph integrity", () => {
     const removed = deleteEdgesTouchingContact(bob.id);
     expect(removed).toBe(1);
     expect(db.select().from(graphEdges).all()).toHaveLength(0);
+  });
+
+  it("deleting a contact removes its edges in both directions and no others", () => {
+    const alice = createContact({ name: "Alice" });
+    const bob = createContact({ name: "Bob" });
+    const carol = createContact({ name: "Carol" });
+    const edge = { srcType: "contact", dstType: "contact", edgeType: "follows" } as const;
+    upsertGraphEdge({ ...edge, srcId: alice.id, dstId: bob.id });
+    upsertGraphEdge({ ...edge, srcId: bob.id, dstId: alice.id });
+    const other = upsertGraphEdge({ ...edge, srcId: alice.id, dstId: carol.id });
+
+    expect(deleteContact(bob.id)).toBe(true);
+    expect(db.select().from(graphEdges).all().map((row) => row.id)).toEqual([other.id]);
+    expect(deleteContact("missing")).toBe(false);
   });
 
   it("repairGraphIntegrity is idempotent", () => {

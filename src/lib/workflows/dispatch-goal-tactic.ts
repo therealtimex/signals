@@ -18,7 +18,6 @@ import { latestMetricsForIdentities } from "@/lib/db/queries/contact-explore";
 import type { ContactIdentity } from "@/lib/db/types";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById } from "@/lib/db/queries/contacts";
-import { getContactRunbookState } from "@/lib/db/queries/contact-runbooks";
 import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import { getActivePersona } from "@/lib/db/queries/personas";
 import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
@@ -41,7 +40,7 @@ import {
 } from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
-import { describeContactRunbookUse } from "@/lib/runbook/hand-off";
+import { describeContactRunbookUse, getContactRunbookStateForRun } from "@/lib/runbook/hand-off";
 import { wrapUntrustedText } from "@/lib/untrusted-data";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import {
@@ -282,7 +281,9 @@ const CONNECTION_SOURCE_LABELS: Record<string, string> = {
  * connection, or whose connect goal is already achieved (a logged connection_accepted, #593).
  */
 function preflightConnect(contact: PreflightContact): DispatchPreflightReason | null {
-  const connection = findOwnerConnection(contact.id);
+  const found = findOwnerConnection(contact.id);
+  // Of a private connection an agent hears that the goal is met, not where it was seen.
+  const connection = found?.scope === "local_only" && !contact.showPrivateConnection ? { source: null } : found;
   if (!connection) {
     if (contact.relationshipGoal !== "connect" || contact.relationshipGoalStatus !== "achieved") return null;
     return {
@@ -292,7 +293,9 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
       message: `${contact.name}'s connect goal is already achieved, so there is nothing to dispatch: dispatch another goal.`,
     };
   }
-  const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
+  const seenBy = connection === found
+    ? ` (seen by ${(connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import"})`
+    : "";
   // update_contact { relationshipGoalStatus } writes the contact's own goal, so the achieved fix is
   // offered only when that goal is connect and not yet achieved; on another goal it would mark that
   // one achieved (#610 review).
@@ -303,7 +306,7 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
     code: "already_connected",
     contactId: contact.id,
     source: connection.source,
-    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: ${fix}`,
+    message: `${contact.name} is already a 1st-degree LinkedIn connection${seenBy}, so the connect goal is met: ${fix}`,
   };
 }
 
@@ -312,6 +315,7 @@ type PreflightContact = {
   name: string;
   relationshipGoal?: string | null;
   relationshipGoalStatus?: string | null;
+  showPrivateConnection?: boolean;
 };
 
 /**
@@ -380,13 +384,20 @@ export type DispatchGoalTacticInput = {
   /** The waiting time for this run (#550); without it, the template's. */
   waitDaysAfterTouch?: number;
   signalsBaseUrl?: string;
+  /** The run's agent may use what is private about the contact: persona, seen posts, exchanges and runbook. */
+  includeLocalOnly?: boolean;
+  /** The person starts the run on the contact's page. Of what is private, the page shows only the runbook. */
+  fromContactPage?: boolean;
 };
 
 export async function dispatchGoalTactic(
   input: DispatchGoalTacticInput,
   dependencies: DispatchGoalTacticDependencies = {},
 ) {
-  const contact = getContactById(input.contactId);
+  const includeLocalOnly = input.includeLocalOnly ?? false;
+  const showPrivateRunbook = includeLocalOnly || input.fromContactPage === true;
+  // The task and the prompt name the contact's job, so it is a shared one, as on the contact's card.
+  const contact = getContactById(input.contactId, { sharedOnly: true });
   if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
 
   const goal = input.goal ?? "follow_back";
@@ -413,6 +424,7 @@ export async function dispatchGoalTactic(
     name: contact.name,
     relationshipGoal: contact.relationshipGoal,
     relationshipGoalStatus: contact.relationshipGoalStatus,
+    showPrivateConnection: showPrivateRunbook,
   };
   const preflightPlatform = (platform: string) => preflightGoalTacticDispatch(
     { platform, goal, contact: preflightContact },
@@ -446,14 +458,15 @@ export async function dispatchGoalTactic(
     relationshipGoal: current.relationshipGoal ?? null,
     relationshipGoalStatus: current.relationshipGoalStatus ?? null,
   };
-  const goalReasons = preflightGoalState(goal, { id: current.id, name: current.name, ...goalNow });
+  const goalReasons = preflightGoalState(goal, { ...preflightContact, name: current.name, ...goalNow });
   if (goalReasons.length > 0) refuseDispatch(goalReasons);
 
   // A local_only persona (made private by its evidence or by hand) reaches only the run's agent
-  // prompt, which goes into the RealTimeX brief. The task, the response and the run rows use the
-  // shared persona, or none: tasks have no scope and show on the contact page and Tasks list (#593).
+  // prompt, which goes into the RealTimeX brief, and only with includeLocalOnly. The task, the
+  // response and the run rows use the shared persona, or none: tasks have no scope and show on the
+  // contact page and Tasks list (#593).
   const sharedPersona = getActivePersona(contact.id);
-  const promptPersona = getActivePersona(contact.id, { includeLocalOnly: true });
+  const promptPersona = getActivePersona(contact.id, { includeLocalOnly });
   let template = getSystemTemplateByName(CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME);
   if (!template) {
     seedTemplates();
@@ -487,7 +500,7 @@ export async function dispatchGoalTactic(
       ...tacticContact,
       seenPosts: promptGoalEvidence.seenPosts,
       interactions: promptGoalEvidence.interactions,
-    }, promptPersona, goal, tacticOptions) ?? tactic
+    }, promptPersona, goal, { ...tacticOptions, isPrivate: promptPersona.scope === "local_only" }) ?? tactic
     : tactic;
 
   const task = createTask({
@@ -519,7 +532,8 @@ export async function dispatchGoalTactic(
 
   // The run gets a runbook that holds (#733), and reads it again when its brief goes out, so what is
   // read here only says whether to ask for one. Its text goes nowhere else: not even to the tactic.
-  const runbookState = getContactRunbookState(contact.id, tactic.goal);
+  const runbookRef = { contactId: contact.id, goal: tactic.goal, includeLocalOnly: showPrivateRunbook };
+  const runbookState = getContactRunbookStateForRun(runbookRef);
   let rtxResult = null;
   let dispatchedTask = task;
   if (template) {
@@ -539,9 +553,7 @@ export async function dispatchGoalTactic(
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
       goalTacticDispatch,
-      ...(runbookState.freshness === "fresh"
-        ? { contactRunbook: { contactId: contact.id, goal: tactic.goal } }
-        : {}),
+      ...(runbookState.freshness === "fresh" ? { contactRunbook: runbookRef } : {}),
     });
     if (!rtxResult.success) {
       // The handoff failed, so no run will report back: undo now what the dispatch set (#623).

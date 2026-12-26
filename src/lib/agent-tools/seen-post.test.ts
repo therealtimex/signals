@@ -40,7 +40,7 @@ describe("log_seen_post: a post the agent saw on a contact (#593 part 2)", () =>
     const tool = listAgentToolsManifest().tools.find((candidate) => candidate.name === "log_seen_post");
     const properties = (tool?.parameters as { properties: Record<string, unknown> } | undefined)?.properties ?? {};
 
-    expect(Object.keys(properties).sort()).toEqual(["contactId", "excerpt", "scope", "seenAt", "url"]);
+    expect(Object.keys(properties).sort()).toEqual(["contactId", "excerpt", "includeLocalOnly", "scope", "seenAt", "url"]);
   });
 
   it("records it privately (local_only) on the contact, with the URL, the excerpt and the time seen", async () => {

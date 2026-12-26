@@ -149,17 +149,26 @@ export function employmentOutcome(
   };
 }
 
+/** The result for a value that the caller isn't shown: that there is one, not whether the sent one is the same. */
+function withoutStored({ stored: _stored, ...result }: EnrichFieldResult): EnrichFieldResult {
+  return result.outcome === "already_present" ? { ...result, outcome: "kept_existing" } : result;
+}
+
+/** Of `email`, `phone` and `observedEmails`, when the stored address is a private channel. */
+export function hidePrivateChannel(result: EnrichFieldResult, after: ContactDTO): EnrichFieldResult {
+  const isPrivate = after.channels.some((channel) => channel.scope === "local_only" && channel.value === result.stored);
+  return isPrivate ? withoutStored(result) : result;
+}
+
 /** Collects the organizations a call found or created, and describes the jobs at the end of it. */
-export function createOrgLog(contact: ContactDTO) {
+export function createOrgLog({ showPrivate }: { showPrivate: boolean }) {
   const organizations: EnrichOrgResult[] = [];
   const seen = new Set<string>();
-  const knownBefore = new Set(contact.employments.map((job) => job.orgId));
 
-  // `get_contact` shows the organizations of the contact's own jobs. One that a dry run or a refused
-  // call only found by its name must not say more about a private organization than that it is there.
+  // About a private organization the answer says that it is there, as `get_contact` does.
   function visibleOrg(orgId: string): Org | undefined {
     const org = getOrgById(orgId);
-    return org && (org.scope === "shared" || knownBefore.has(orgId)) ? org : undefined;
+    return org && (org.scope === "shared" || showPrivate) ? org : undefined;
   }
 
   return {
@@ -181,14 +190,15 @@ export function createOrgLog(contact: ContactDTO) {
         const row = after.employments.find((job) => job.id === jobId);
         if (!row || result.outcome === "refused" || result.outcome === "missing_dependency") return result;
         const org = visibleOrg(row.orgId);
+        if (!org || (row.scope === "local_only" && !showPrivate)) return withoutStored(result);
         const job: EnrichedJob = {
-          ...(org ? { orgId: org.id, orgName: org.name } : {}),
+          orgId: org.id,
+          orgName: org.name,
           title: row.title,
           startedAt: row.startedAt,
           endedAt: row.endedAt,
           isCurrent: row.isCurrent,
         };
-        if (result.field === "company" && !org) delete result.stored;
         return { ...result, job };
       });
       return { results, organizations };

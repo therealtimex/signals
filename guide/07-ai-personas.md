@@ -116,11 +116,11 @@ A post your agent logs is private unless the agent marks it as shared. A private
 A private persona stays out of sight:
 
 - The **Persona** card shows a **Private persona** badge and a short note, but none of the persona's text and no button.
-- There is no Target Playbook for the contact.
+- The Target Playbook, and a run you start from it, don't use the persona.
 - Wind Tunnel runs simulate the contact without a persona.
 - It isn't indexed for semantic search, and the niche links it adds are private.
 
-Your agent can still work with it. It can read a private persona when it asks for private data explicitly. If it starts a run for a relationship goal, the private persona is part of that run's instructions.
+Your agent can still work with it. It can read a private persona when it asks for private data explicitly. The same goes for a run it starts for a relationship goal: the private persona is part of that run's instructions only if your agent asks for private data.
 
 ### Getting a shared persona
 
