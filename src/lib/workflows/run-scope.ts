@@ -7,6 +7,7 @@ import {
   isNetworkSnowballTemplateConfig,
   readNetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
+import { readSignalsWritingTemplateConfig } from "@/lib/workflows/signals-writing";
 
 function count(ids: unknown): number {
   return Array.isArray(ids)
@@ -26,20 +27,28 @@ function describeLink(link: string): string {
 export function describeRunScope(config: Record<string, unknown>): string | null {
   if (isNetworkSnowballTemplateConfig(config)) {
     const { seedType, seedValue } = readNetworkSnowballConfig(config);
-    if (seedType === "topic_search") return "topic search";
-    if (seedType === "contact_id") return "1 contact";
-    if (seedType === "org_id") return "1 company";
-    return seedValue ? describeLink(seedValue) : null;
+    // A follow-on run has no seed; the contacts it is for are below.
+    if (seedValue) {
+      if (seedType === "topic_search") return "topic search";
+      if (seedType === "contact_id") return "1 contact";
+      if (seedType === "org_id") return "1 company";
+      return describeLink(seedValue);
+    }
   }
+  // `targetContactIds`: `start_workflow` and follow-on runs. `targetContactId`: the tactic of a goal.
+  // `contactId`: Contact Web Research. `contactIds`, `selectedContactIds`: pipelines and callers.
   const contacts =
+    count(config.targetContactIds) ||
     count(config.contactIds) ||
     count(config.selectedContactIds) ||
-    (typeof config.contactId === "string" && config.contactId.trim() ? 1 : 0);
+    count([config.targetContactId]) ||
+    count([config.contactId]);
   if (contacts > 0) return contacts === 1 ? "1 contact" : `${contacts} contacts`;
   const company = [config.orgId, config.organizationId].some(
     (id) => typeof id === "string" && id.trim(),
   );
-  return company ? "1 company" : null;
+  if (company) return "1 company";
+  return readSignalsWritingTemplateConfig(config)?.launchId ? "1 launch" : null;
 }
 
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });

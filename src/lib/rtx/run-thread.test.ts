@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { db } from "@/lib/db/client";
 import { workflowRuns } from "@/lib/db/schema";
+import { createContact } from "@/lib/db/queries/contacts";
 import { claimTemplateThreadSlug, createTemplate, getTemplate } from "@/lib/db/queries/workflow-templates";
 import {
   createWorkflowRun,
@@ -13,13 +15,39 @@ import {
   listFurtherTemplateThreads,
   updateWorkflowRun,
 } from "@/lib/db/queries/workflows";
-import { buildRunThreadName } from "@/lib/rtx/run-thread";
+import { buildRunThreadName, takeRunThread } from "@/lib/rtx/run-thread";
 import { readRunThreadRecord, RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import {
   readWorkflowTerminalLifecycle,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
+import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { resetCoreTables } from "@/test/db";
+import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
+
+const personality = vi.hoisted(() => ({ dependencies: {} as Record<string, unknown> }));
+
+// Both have their own tests; here a goal's tactic only has to start.
+vi.mock("@/lib/workflows/contact-nurture-browser-preflight", () => ({
+  verifyContactNurtureBrowserTarget: async () => ({
+    ok: true,
+    target: {
+      sessionName: "signals-publish",
+      platform: "linkedin",
+      targetId: "target-signed-in",
+      verifiedHandle: "/in/session-owner",
+      verifiedAt: 1_800_000_000,
+    },
+  }),
+}));
+vi.mock("@/lib/personality/status", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/personality/status")>();
+  return {
+    ...actual,
+    getPersonalityBindingView: (dependencies: PersonalityStatusDependencies = {}) =>
+      actual.getPersonalityBindingView({ ...dependencies, ...personality.dependencies }),
+  };
+});
 
 const MINUTE = 60_000;
 
@@ -504,7 +532,7 @@ describe("the thread a run gets (#556)", () => {
   it("gives a deliberate new conversation its own thread each time, named after what it is for", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 26, 14, 5) });
     const shared = await start();
-    const separate = await start({ freshThread: true, config: { contactIds: ["a", "b", "b"] } });
+    const separate = await start({ freshThread: true, config: { targetContactIds: ["a", "b", "b"] } });
     const another = await start({ freshThread: true });
     expect(separate.resolution).toBe("fresh");
     expect(new Set([shared.threadSlug, separate.threadSlug, another.threadSlug]).size).toBe(3);
@@ -520,6 +548,76 @@ describe("the thread a run gets (#556)", () => {
     expect(readRunThreadRecord(getWorkflowRun(separate.id)!.config)).toBeNull();
     const run = await start({ config: forged });
     expect(readRunThreadRecord(getWorkflowRun(run.id)!.config)?.number).toBe(1);
+  });
+
+  describe("the first message says what the run is about and links to its page", () => {
+    const scopeAndPage = () =>
+      String(host.state.sent.at(-1)!.body.message).split("\n").filter((line) => /^(Scope|Run page):/.test(line));
+    const pageOf = (runId: string) => `Run page: http://127.0.0.1:3099/dashboard/workflows/${runId}`;
+    /** The names and ids of contacts are for the run page only. */
+    const expectNoneOf = (words: string[]) => {
+      const shown = [...host.state.threads.values(), ...host.state.sent.map(({ body }) => String(body.message))];
+      for (const word of words) expect(shown.join("\n")).not.toContain(word);
+    };
+
+    beforeEach(() => {
+      vi.stubGlobal("fetch", host.fetchImpl);
+      const values = {
+        RTX_APP_ID: "test-app-id",
+        RTX_API_BASE_URL: "http://127.0.0.1:3001",
+        STORAGE_DIR: storageDir,
+        PORT: "3099",
+      };
+      for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    });
+
+    it("for start_workflow with targetContactIds", async () => {
+      const contacts = [createContact({ name: "Zyxwv One" }), createContact({ name: "Zyxwv Two" })];
+      const result = (await invokeAgentTool("start_workflow", {
+        templateId,
+        targetContactIds: contacts.map(({ id }) => id),
+        freshThread: true,
+      })) as { runId: string };
+      expect(scopeAndPage()).toEqual(["Scope: 2 contacts", pageOf(result.runId)]);
+      expect([...host.state.threads.values()]).toEqual([expect.stringMatching(/^Prospect Finder: 2 contacts, /)]);
+      expectNoneOf(["Zyxwv", ...contacts.map(({ id }) => id)]);
+    });
+
+    it("for the tactic of a goal", async () => {
+      personality.dependencies = (
+        await seedDispatchFixture(storageDir, { voice: "approved", defaultTarget: "verified" })
+      ).personality;
+      const contact = createDispatchContact("Zyxwv Lee");
+      const result = (await invokeAgentTool("dispatch_goal_tactic", {
+        contactId: contact.id,
+        goal: "follow_back",
+      })) as { workflowRunId: string; rtxDispatched: boolean };
+      expect(result.rtxDispatched).toBe(true);
+      expect(scopeAndPage()).toEqual(["Scope: 1 contact", pageOf(result.workflowRunId)]);
+      expectNoneOf(["Zyxwv", contact.id]);
+    });
+
+    it("without a scope when there is nothing to say", async () => {
+      const run = await start();
+      expect(scopeAndPage()).toEqual([pageOf(run.id)]);
+    });
+  });
+
+  it("stores the thread with the run before the next start may choose", async () => {
+    const run = createWorkflowRun({ workflowType: "search", templateId, status: "running", config: "{}" });
+    const thread = await takeRunThread(
+      { template: getTemplate(templateId)!, workspaceSlug: "signals", threadName: "Prospect Finder", runId: run.id },
+      env,
+      host.fetchImpl,
+    );
+    const { config } = getWorkflowRun(run.id)!;
+    expect(readRunThreadRecord(config)).toEqual(thread.record);
+    expect(JSON.parse(config!)).toMatchObject({ rtxWorkspaceSlug: "signals", rtxThreadSlug: thread.threadSlug });
   });
 
   it("tells the agent to name its run and to ask when an answer fits several", async () => {
