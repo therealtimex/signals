@@ -194,6 +194,22 @@ describe("callers of a run that waits", () => {
       ]);
     });
 
+    it("don't name their contacts when an agent may have them", async () => {
+      const { report, free } = endOfParent();
+      const [{ runId }] = (await report()).cascadeResult.childRuns;
+      free();
+      const answer = vi.mocked(host.fetchImpl).getMockImplementation()!;
+      vi.mocked(host.fetchImpl).mockImplementation(async (input, init) => {
+        const taken = await answer(input, init);
+        return String(input).includes("/cli/send-message/") ? new Response("{}", { status: 503 }) : taken;
+      });
+      await sendWaitingRuns();
+      expect(host.state.sent).toHaveLength(1);
+      expect(getWorkflowRun(runId)!.status).toBe("failed");
+      expect((await report()).cascadeResult.contactsNotPassedOn).toBeUndefined();
+      expect(host.state.sent).toHaveLength(1);
+    });
+
     it("one that a stop of Signals left behind goes out once, also when it has to wait first", async () => {
       const { parent, ada, free } = endOfParent();
       updateWorkflowRun(parent, { status: "completed" });
