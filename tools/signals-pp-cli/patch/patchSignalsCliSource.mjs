@@ -182,8 +182,36 @@ func isSignalsHealthy(client *http.Client, base string) bool {
   requireReplace(
     rootPath,
     /rootCmd\.AddCommand\(newImportCmd\(flags\)\)\n/,
-    `rootCmd.AddCommand(newSignalsImportCmd(flags))\n\trootCmd.AddCommand(newReconcileCmd(flags))\n\trootCmd.AddCommand(newTargetsCmd(flags))\n`,
+    `rootCmd.AddCommand(newSignalsImportCmd(flags))\n\trootCmd.AddCommand(newReconcileCmd(flags))\n\trootCmd.AddCommand(newTargetsCmd(flags))\n\trootCmd.AddCommand(newWorkflowsCmd(flags))\n`,
     "transcendence import/reconcile registration"
+  );
+
+  // "workflow" is one letter away from "workflows" (transcendence/workflows.go, #257): an unknown
+  // word after it fails, instead of printing the help and exiting 0.
+  const workflowPath = path.join(sourceDir, "internal", "cli", "channel_workflow.go");
+  requireReplace(
+    workflowPath,
+    /(\tUse:\s+"workflow",\n(?:\t\t.*\n)*?\t\tRunE:\s+)parentNoSubcommandRunE\(flags\),\n/,
+    `$1refuseUnknownSubcommand(flags),\n`,
+    "workflow unknown subcommand"
+  );
+  requireReplace(
+    workflowPath,
+    /(\tcmd\.AddCommand\(newWorkflowStatusCmd\(flags\)\)\n)/,
+    `$1\tcmd.AddCommand(newWorkflowCompleteHintCmd())\n`,
+    "workflow complete hint"
+  );
+
+  // The client masks credentials in the errors it makes itself; workflows complete makes its own.
+  appendToFile(
+    path.join(sourceDir, "internal", "client", "client.go"),
+    `
+// MaskCredentials hides the configured credentials in text, as the client does in its own errors.
+func (c *Client) MaskCredentials(text string) string {
+	return c.maskCredentialText(text)
+}
+`,
+    "MaskCredentials"
   );
 
   // doctor asks for a token only where Signals does (transcendence/doctor_auth.go, #734).

@@ -40,6 +40,7 @@ const SUBCOMMANDS: Record<string, readonly string[] | null> = {
   "agent-tools": ["list", "invoke"],
   import: ["contacts"],
   targets: ["list", "show", "prepare", "release"],
+  workflows: ["complete"],
 };
 
 /** The name on its own: not part of a path, a package name, a script or a file name. */

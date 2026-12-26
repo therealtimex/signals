@@ -50,7 +50,7 @@ Terminal agent / Agent Flow runCommand
         │
         └─ signals-pp-cli       → Signals CRM
                 │
-                ├─ compound: import | reconcile | targets
+                ├─ compound: import | reconcile | targets | workflows complete
                 ├─ generated: doctor | health
                 └─ manifest-backed: agent-tools list | agent-tools invoke
                         │
@@ -68,9 +68,9 @@ Terminal agent / Agent Flow runCommand
 
 This is the CLI's own order. The skill launcher picks the app itself and passes it as `SIGNALS_BASE_URL` (§6.4).
 
-Typed exit codes (Printing Press convention): `0` success · `2` usage · `3` not found · `4` auth · `5` API, including a Signals that can't be reached · `6` partial failure · `7` rate limited · `10` configuration. Two exceptions. In `import`, `reconcile` and `targets`, an error answer from Signals exits `2` if it is `VALIDATION_ERROR` and `5` otherwise, auth, rate limit and not-found answers included; a failed import row always exits `5`; `targets` exits `3` when the target doesn't exist or was forgotten. `doctor` exits `0` unless `--fail-on` is set.
+Typed exit codes (Printing Press convention): `0` success · `2` usage · `3` not found · `4` auth · `5` API, including a Signals that can't be reached · `6` partial failure · `7` rate limited · `10` configuration. Three exceptions. In `import`, `reconcile` and `targets`, an error answer from Signals exits `2` if it is `VALIDATION_ERROR` and `5` otherwise, auth, rate limit and not-found answers included; a failed import row always exits `5`; `targets` exits `3` when the target doesn't exist or was forgotten. `workflows complete` follows the same rule and exits `3` only when Signals has no such run; an HTTP 404 or a redirect from something else exits `5`. `doctor` exits `0` unless `--fail-on` is set.
 
-The CLI has no error codes of its own for a Signals that isn't running: it prints the connection error. When Signals answers with an error, `agent-tools invoke` prints the whole answer, including its `code`. `import`, `reconcile` and `targets` print the tool and the message, plus the `code` unless it is `VALIDATION_ERROR`.
+The CLI has no error codes of its own for a Signals that isn't running: it prints the connection error. When Signals answers with an error, `agent-tools invoke` prints the whole answer, including its `code`. `import`, `reconcile` and `targets` print the tool and the message, plus the `code` unless it is `VALIDATION_ERROR`. For a missing run, `workflows complete` prints only the message. For HTTP 429 and 5xx it shows the status and response text, masking credentials and shortening long errors. For other Signals errors it follows the same format as `import`.
 
 ---
 
@@ -90,7 +90,7 @@ There is no command per tool. `agent-tools list` prints the manifest, and `agent
 
 ### 4.2 Layer 2 — compound commands (Phase 3 transcendence — **v1 priority**)
 
-`import`, `reconcile` and `targets` are hand-written. `doctor` and `health` come from the generator.
+`import`, `reconcile`, `targets` and `workflows` are hand-written. `doctor` and `health` come from the generator.
 
 | Command | Purpose |
 |---------|---------|
@@ -98,6 +98,7 @@ There is no command per tool. `agent-tools list` prints the manifest, and `agent
 | `signals-pp-cli import contacts --file <path> [--dedupe] [--dry-run] [--niche <id>] [--event <id> [--event-role <role>]] [--workflow-run-id <id> [--template-id <id>]]` | Read staged CSV/JSON; dedupe; batch create/enrich; optionally attribute the cohort to a workflow run; emit summary JSON |
 | `signals-pp-cli reconcile --file <path>` | Preview dedupe / conflicts without mutating. With `--merge`, merge the duplicate groups staged in the file instead (`--dry-run` previews that) |
 | `signals-pp-cli targets list\|show\|prepare\|release` | List, inspect, prepare, and release platform acting targets. `prepare` leases, activates and verifies one; `release` ends the lease |
+| `signals-pp-cli workflows complete [--status completed\|failed] [--summary <text>] [--processed-items <n>] [--success-items <n>] [--dry-run] -- <runId>` | Finish a workflow run through `complete_workflow_run` and print the tool's result (#257). Sends the request at most once: no retry and no redirect |
 | `signals-pp-cli health` | Print Signals' `/api/health` |
 
 #### `import contacts` contract (v1)
@@ -301,7 +302,8 @@ Artifact shipping avoids version skew between the running Local App and a global
 ├─────────────────────────────────────────────────────────────────┤
 │ 3. Patch generated source (Signals-specific)                     │
 │    patchSignalsCliSource() — auth, base URL, version pin         │
-│    + hand-maintained transcendence: import, reconcile, targets   │
+│    + hand-maintained transcendence: import, reconcile, targets,  │
+│      workflows                                                   │
 ├─────────────────────────────────────────────────────────────────┤
 │ 4. Cross-compile binaries                                        │
 │    go build per target → tools/signals-pp-cli/bin/<os>-<arch>/   │
@@ -329,7 +331,7 @@ Artifact shipping avoids version skew between the running Local App and a global
 ```
 tools/signals-pp-cli/
   source/              # Printing Press output (regenerated; do not hand-edit)
-  transcendence/       # hand-maintained: import, reconcile, targets
+  transcendence/       # hand-maintained: import, reconcile, targets, workflows
   patch/               # patchSignalsCliSource.mjs
   bin/<os>-<arch>/     # cross-compiled binaries
   bin/signals-pp-cli.cjs
