@@ -13,6 +13,7 @@ import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import type { ContactIdentity } from "@/lib/db/types";
 import { PERSONA_STALE_AFTER_SECONDS } from "@/lib/persona/staleness";
 import { sampleIdList } from "@/lib/id-list-sample";
+import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 
 export const AVATAR_ENRICH_RETRY_SECONDS = 30 * 24 * 60 * 60;
 
@@ -22,7 +23,7 @@ export const AVATAR_ENRICH_RETRY_SECONDS = 30 * 24 * 60 * 60;
  * deterministic, so head-of-line blocking starves every contact behind it.
  */
 export const AVATAR_THROTTLE_COOLDOWN_SECONDS = 6 * 60 * 60;
-export const PROFILE_PIPELINE_MAX_BATCH = 50;
+export { PROFILE_PIPELINE_MAX_BATCH };
 
 const DEFAULT_BATCH_SIZE = 20;
 

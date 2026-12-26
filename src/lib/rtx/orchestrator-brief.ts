@@ -50,14 +50,13 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
   const cohortSize = eventPayload.createdContactIds ? eventPayload.createdContactIds.length : 0;
 
   const followOnAction = FOLLOW_ON_ACTIONS[suggestedAction];
-  // Written to be copied, so it has the contacts, and no more of them than one run takes.
+  // Written to be copied, so it has the contacts. The tool names those that one run can't take.
   const exampleCall = JSON.stringify({
     tool: "dispatch_follow_on_workflow",
     input: {
       parentWorkflowRunId: eventPayload.runId,
       followOnAction,
-      contactIds: (eventPayload.createdContactIds ?? [])
-        .slice(0, followOnAction === "profile_pipeline" ? PROFILE_PIPELINE_MAX_BATCH : undefined),
+      contactIds: eventPayload.createdContactIds ?? [],
     },
   });
 
@@ -105,7 +104,7 @@ export function buildOrchestratorBriefMarkdown(options: BuildOrchestratorBriefOp
     "## Execution Instructions",
     `1. Review the cohort analysis and recommendation above.`,
     `2. If cascade policy is immediate (or operator approves): dispatch the recommended workflow with agent tool \`dispatch_follow_on_workflow\`:`,
-    `   - For Profile Pipeline: \`followOnAction\` "profile_pipeline". It needs contacts, and a run takes at most ${PROFILE_PIPELINE_MAX_BATCH}. For more, make one call for each ${PROFILE_PIPELINE_MAX_BATCH}.`,
+    `   - For Profile Pipeline: \`followOnAction\` "profile_pipeline". It needs contacts, and a run takes at most ${PROFILE_PIPELINE_MAX_BATCH}. With more, the answer names the rest in \`contactsNotPassedOn\`; call the tool again for those.`,
     `   - For Contact Nurture: \`followOnAction\` "contact_nurture".`,
     `   - For Social Patrol: \`followOnAction\` "social_patrol".`,
     `3. To invoke tools via REST:`,

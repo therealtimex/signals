@@ -76,13 +76,13 @@ describe("orchestrator-brief", () => {
     });
   });
 
-  it("puts no more contacts into the call than a run of the profile pipeline takes", () => {
+  it("has every contact in the call, and says how many a run of the profile pipeline takes", () => {
     const createdContactIds = Array.from({ length: 60 }, (_, index) => `c${index}`);
     const brief = (suggestedAction: "profile_pipeline" | "nurture") => buildOrchestratorBriefMarkdown({
       eventPayload: { ...samplePayload, createdContactIds }, routingRecommendation: { suggestedAction, rationale: "Because." },
     });
-    expect(exampleIn(brief("profile_pipeline")).input.contactIds).toEqual(createdContactIds.slice(0, 50));
-    expect(brief("profile_pipeline")).toContain("a run takes at most 50");
+    expect(exampleIn(brief("profile_pipeline")).input.contactIds).toEqual(createdContactIds);
+    expect(brief("profile_pipeline")).toContain("a run takes at most 50. With more, the answer names the rest in `contactsNotPassedOn`");
     expect(exampleIn(brief("nurture")).input.contactIds).toEqual(createdContactIds);
   });
 

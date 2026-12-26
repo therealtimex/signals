@@ -2199,6 +2199,7 @@ export async function handleDispatchFollowOnWorkflow(
     targetTemplateName: string | undefined;
     followOnAction: typeof result.followOnAction;
     reason: string | undefined;
+    contactsNotPassedOn?: DispatchCascadeResult["contactsNotPassedOn"];
     terminalSessionTeardown?: { scheduled: true; sessionId: string } | { scheduled: false };
     browserSessionTeardown?: BrowserSessionTeardownResult;
     completionThreadMessage?: { posted: boolean; error?: string };
@@ -2211,8 +2212,9 @@ export async function handleDispatchFollowOnWorkflow(
     reason: result.reason,
   };
 
-  if (result.triggered && result.childRunIds && result.childRunIds.length > 0 && isRtxEmbedded()) {
-    await Promise.all(result.childRunIds.map(launchFollowOnOnce));
+  const childRunIds = isRtxEmbedded() ? result.childRunIds ?? [] : [];
+  if (childRunIds.length > 0) {
+    await Promise.all(childRunIds.map(launchFollowOnOnce));
     const childRun = result.childRunId ? getWorkflowRun(result.childRunId) : undefined;
     response.childRunStatus = childRun?.status;
     if (childRun?.status === "failed") {
@@ -2224,6 +2226,18 @@ export async function handleDispatchFollowOnWorkflow(
         reason: `The follow-on run ${childRun.id} was created, but it failed. ${errors}`.trim(),
       };
     }
+  }
+
+  if (result.contactsNotPassedOn) {
+    // The orchestrator isn't done here either.
+    return {
+      ...response,
+      contactsNotPassedOn: result.contactsNotPassedOn,
+      message: `A run of this workflow takes at most ${PROFILE_PIPELINE_MAX_BATCH} contacts, so it got the first ${PROFILE_PIPELINE_MAX_BATCH}. Call dispatch_follow_on_workflow again for those in contactsNotPassedOn.`,
+    };
+  }
+
+  if (childRunIds.length > 0) {
 
     try {
       const orchestratorThread = await getOrCreateOrchestratorThread();
@@ -2238,7 +2252,7 @@ export async function handleDispatchFollowOnWorkflow(
           parentRunId: input.parentWorkflowRunId,
           followOnAction: result.followOnAction,
           targetTemplateName: result.targetTemplateName,
-          childRunIds: result.childRunIds ?? [],
+          childRunIds,
         }),
       ]);
       const teardownNote = formatDeferredTerminalTeardownNote({

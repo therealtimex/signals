@@ -499,7 +499,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_follow_on_workflow: {
     name: "dispatch_follow_on_workflow",
     description:
-      "Cascade newly created contacts from a completed parent workflow run into a follow-on enrichment or outreach workflow. Each call that starts a run starts a new one. When that run fails at its start, the answer has success: false, childRunStatus: failed and the reason.",
+      "Cascade newly created contacts from a completed parent workflow run into a follow-on enrichment or outreach workflow. Each call that starts a run starts a new one. When that run fails at its start, the answer has success: false, childRunStatus: failed and the reason. A run of the profile pipeline takes at most 50 contacts: it starts with the first 50, and contactsNotPassedOn names the rest; call again for those.",
     category: "workflows",
     schema: dispatchFollowOnWorkflowSchema,
     parameters: zodToParameters(dispatchFollowOnWorkflowSchema),

@@ -254,6 +254,39 @@ describe("the profile pipeline as a follow-on, with its real runner", () => {
     expect(templateRunner.runTemplateViaRtx).not.toHaveBeenCalled();
   });
 
+  it.each([51, 60])("takes 50 of %i contacts, and the rest with the tool that the answer names", async (count) => {
+    const { reached } = withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const everybody = Array.from({ length: count }, (_, index) => contact(`Probe ${index}`));
+    const rest = everybody.slice(50);
+    const answer = await report(run.id, "completed", everybody);
+    const childRunId = answer.cascadeResult!.childRunId!;
+    await vi.waitFor(() => expect(getWorkflowRun(childRunId)!.status).toBe("completed"));
+    expect(reached).toEqual(everybody.slice(0, 50));
+    expect(contactsOf(childRunId)).toEqual(everybody.slice(0, 50));
+    const named = [{ followOnAction: "profile_pipeline", childRunId, contactIds: rest }];
+    expect(answer.cascadeResult!.contactsNotPassedOn).toEqual(named);
+    expect(answer.message).toContain("dispatch_follow_on_workflow");
+    expect((await report(run.id, "completed", everybody)).cascadeResult!.contactsNotPassedOn).toEqual(named);
+
+    await invokeAgentTool("dispatch_follow_on_workflow", {
+      parentWorkflowRunId: run.id, followOnAction: "profile_pipeline", contactIds: rest,
+    });
+    await vi.waitFor(() => expect(reached).toEqual(everybody));
+    expect((await report(run.id, "completed", everybody)).cascadeResult!.contactsNotPassedOn).toBeUndefined();
+  });
+
+  it("doesn't name those of the rest that an agent started a run for before the end", async () => {
+    withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const everybody = Array.from({ length: 52 }, (_, index) => contact(`Probe ${index}`));
+    await invokeAgentTool("dispatch_follow_on_workflow", {
+      parentWorkflowRunId: run.id, followOnAction: "profile_pipeline", contactIds: [everybody[50]],
+    });
+    const [missing] = (await report(run.id, "completed", everybody)).cascadeResult!.contactsNotPassedOn!;
+    expect(missing!.contactIds).toEqual([everybody[51]]);
+  });
+
   it("isn't used up by a report without contacts", async () => {
     const { reached } = withProfilePipeline();
     const run = parentRun(["profile_pipeline"]);

@@ -5,6 +5,7 @@ import { workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
+import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import type { WorkflowType } from "@/lib/workflows/types";
 import {
   CASCADE_CONFIG_KEY,
@@ -57,7 +58,10 @@ export interface DispatchCascadeInput {
   atRunEnd?: boolean;
 }
 
-/** Contacts of the parent run that a follow-on from an earlier report doesn't know. */
+/**
+ * Contacts that a follow-on didn't get: an earlier report started it without them, there are more than
+ * one run takes, or the run failed at its start.
+ */
 export interface ContactsNotPassedOn {
   followOnAction: FollowOnActionType;
   childRunId: string;
@@ -97,6 +101,10 @@ function readCascadeRecord(run: WorkflowRun): Record<string, unknown> {
 
 /** The profile pipeline works on the contacts it is given and can do nothing without them. */
 const needsContacts = (action: FollowOnActionType) => action === "profile_pipeline";
+
+/** A run of the pipeline drops what is over its limit, so it gets no more, and the rest is named. */
+const contactsForOneRun = (action: FollowOnActionType, contactIds: string[]) =>
+  needsContacts(action) ? contactIds.slice(0, PROFILE_PIPELINE_MAX_BATCH) : contactIds;
 
 function contactsPassedTo(run: WorkflowRun): string[] {
   const contactIds = readCascadeRecord(run).targetContactIds;
@@ -185,6 +193,7 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
   const contactsNotPassedOn: ContactsNotPassedOn[] = [];
   const targetTemplateNames: string[] = [];
   const leftOut: FollowOnActionType[] = [];
+  const createdContactIds = [...new Set(input.createdContactIds)];
 
   for (const action of input.atRunEnd ? new Set(actionsToExecute) : actionsToExecute) {
     const targetTemplate = resolveFollowOnTemplate(action);
@@ -195,29 +204,30 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
       childRunIds.push(existing.id);
       existingChildRunIds.push(existing.id);
       if (targetTemplate) targetTemplateNames.push(targetTemplate.name);
-      const contactIds = contactsUnknownTo(existing, input.createdContactIds);
+      const contactIds = contactsUnknownTo(existing, createdContactIds);
       if (contactIds.length > 0) {
         contactsNotPassedOn.push({ followOnAction: action, childRunId: existing.id, contactIds });
       }
       continue;
     }
     if (!targetTemplate) continue;
-    if (needsContacts(action) && input.createdContactIds.length === 0) {
+    if (needsContacts(action) && createdContactIds.length === 0) {
       leftOut.push(action);
       continue;
     }
 
+    const passedOn = contactsForOneRun(action, createdContactIds);
     const templateConfig = JSON.parse(targetTemplate.config ?? "{}") as Record<string, unknown>;
     const childConfig = {
       ...templateConfig,
       parentWorkflowId: parentRun.id,
-      targetContactIds: input.createdContactIds,
+      targetContactIds: passedOn,
       [CASCADE_CONFIG_KEY]: {
         ...buildWorkflowCascadeConfig({
           followOnActions: [], // Prevent uncontrolled recursive fan-out on child
           currentDepth: currentDepth + 1,
           maxCascadeDepth,
-          targetContactIds: input.createdContactIds,
+          targetContactIds: passedOn,
         }),
         [STARTED_BY_KEY]: input.atRunEnd ? "run_end" : "dispatch",
       },
@@ -235,6 +245,13 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
     childRunIds.push(childRun.id);
     targetTemplateNames.push(targetTemplate.name);
+    // At the end of a run, an agent may have started a run for some of the rest before.
+    const contactIds = input.atRunEnd
+      ? contactsUnknownTo(childRun, createdContactIds)
+      : createdContactIds.slice(passedOn.length);
+    if (contactIds.length > 0) {
+      contactsNotPassedOn.push({ followOnAction: action, childRunId: childRun.id, contactIds });
+    }
   }
 
   const reason = leftOut.length > 0
