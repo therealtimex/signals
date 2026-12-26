@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { failureReasonLabel } from "@/app/dashboard/quarantine/quarantine-utils";
 import type { SnowballCandidateView } from "@/lib/workflows/snowball-candidates";
 import { countOpenCandidates } from "@/lib/workflows/snowball-check-reasons";
 
@@ -10,10 +11,6 @@ function statusLabel({ status, checkFinished }: SnowballCandidateView): string {
   if (status === "promoted") return "Promoted";
   if (status === "dismissed") return "Dismissed";
   return checkFinished ? "Needs verification" : "Not checked";
-}
-
-function failureLabel(reason: string): string {
-  return reason.replaceAll("_", " ");
 }
 
 export function WorkflowRunCandidates({
@@ -82,7 +79,7 @@ export function WorkflowRunCandidates({
                   </p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  Gate: {failureLabel(candidate.failureReason)} · {candidate.attemptCount}{" "}
+                  Gate: {failureReasonLabel(candidate.failureReason)} · {candidate.attemptCount}{" "}
                   {candidate.attemptCount === 1 ? "attempt" : "attempts"}
                 </p>
                 {candidate.seedValue && (

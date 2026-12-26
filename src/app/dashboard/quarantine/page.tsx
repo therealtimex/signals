@@ -31,6 +31,11 @@ export default async function QuarantinePage({
     page = Math.ceil(result.total / pageSize);
     result = listSnowballCandidates({ ...filter, page, pageSize });
   }
+  const currentStatus = readCandidateStatusParam(params);
+  // An empty list for decisions says so when the same filters match candidates nobody could check.
+  const uncheckedMatches = currentStatus === "identity_unverified" && result.total === 0
+    ? listSnowballCandidates({ ...filter, checkFinished: false, page: 1, pageSize: 1 }).total
+    : 0;
   const promotions = previewSnowballCandidatePromotions(result.data);
   const candidates: QuarantineCandidateItem[] = result.data.map((candidate, index) => {
     const run = getWorkflowRun(candidate.workflowRunId);
@@ -54,7 +59,8 @@ export default async function QuarantinePage({
       stats={getSnowballCandidateStats()}
       selectableTotal={countSelectableSnowballCandidates(filter)}
       reasonCounts={countSnowballCandidateFailureReasons(filter)}
-      currentStatus={readCandidateStatusParam(params)}
+      uncheckedMatches={uncheckedMatches}
+      currentStatus={currentStatus}
       currentSearch={filter.search}
       currentFailureReason={filter.failureReason}
       currentWorkflowRunId={filter.workflowRunId}

@@ -43,7 +43,7 @@ describe("WorkflowRunCandidates", () => {
     expect(html).toContain("1 awaiting verification");
     expect(html).toContain("Jane Doe");
     expect(html).toContain("Founder · Acme");
-    expect(html).toContain("profile corroboration missing");
+    expect(html).toContain("Company or role not on the profile");
     expect(html).toContain("list_snowball_candidates");
     expect(html).toContain("https://www.linkedin.com/in/jane-doe/");
     expect(html).toContain("/dashboard/quarantine?workflowRunId=run-1");
@@ -86,6 +86,7 @@ describe("WorkflowRunCandidates", () => {
     expect(render(...burst)).not.toContain("paused");
     expect(render(...burst, "check_paused"))
       .toContain("Signals paused the LinkedIn checks of this run");
+    expect(render("check_paused")).toContain("Not opened, the checks were paused");
   });
 
   it("stays hidden for runs without candidates", () => {

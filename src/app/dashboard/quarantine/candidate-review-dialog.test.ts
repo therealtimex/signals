@@ -134,16 +134,23 @@ describe("CandidateReviewDialog", () => {
     const finished = await show({});
     expect(finished).toContain("Needs verification");
     expect(finished).toContain("Last attempted");
-    expect(finished).not.toContain("Check again");
+    expect(finished).not.toContain("How to check again");
 
     const signedOut = await show({ failureReason: "profile_not_authenticated", checkFinished: false });
-    expect(signedOut).toContain("Check again");
+    expect(signedOut).toContain("How to check again");
+    expect(signedOut).toContain("Start a new Network Snowball run from the same source.");
     expect(signedOut).toContain("Look at the sign-in first");
     expect(signedOut).toContain("Last attempted");
     // A person who knows better can still decide.
     expect(signedOut).toContain("Promote to contacts and companies");
 
-    const unopened = await show({ failureReason: "check_paused", checkFinished: false, attemptCount: 0 });
+    const unopened = await show({
+      failureReason: "check_paused",
+      checkFinished: false,
+      attemptCount: 0,
+      agentThread: { state: "available", threadPath: "/thread" },
+    });
+    expect(unopened).toContain("Ask the agent in the source thread");
     expect(unopened).toContain("Signals didn't open this profile.");
     expect(unopened).not.toContain("Last attempted");
   });

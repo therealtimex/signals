@@ -143,7 +143,7 @@ export function CandidateCard({
           LinkedIn <ExternalLink className="size-3" />
         </a>
         <Button size="sm" variant="outline" onClick={() => onReview(candidate)}>
-          {needsCheck ? "Check again" : "Review candidate"}
+          Review candidate
         </Button>
       </div>
     </Card>
@@ -303,14 +303,16 @@ function UnfinishedChecksNotice({ unopened }: { unopened: number }) {
 
 function QuarantineCandidateResults({
   candidates,
-  unfinished,
+  uncheckedMatches,
+  filterParams,
   filtersActive,
   isSelected,
   onSelect,
   onReview,
 }: {
   candidates: QuarantineCandidateItem[];
-  unfinished: number;
+  uncheckedMatches: number;
+  filterParams: URLSearchParams;
   filtersActive: boolean;
   isSelected: (id: string) => boolean;
   onSelect: (candidate: QuarantineCandidateItem) => void;
@@ -331,16 +333,18 @@ function QuarantineCandidateResults({
       </div>
     );
   }
-  if (!filtersActive && unfinished > 0) {
+  if (uncheckedMatches > 0) {
     return (
       <EmptyState
         icon={CheckCircle2}
         mood="curious"
         title="Nothing awaits your decision"
-        description={`${countCandidates(unfinished)} could not be checked and ${unfinished === 1 ? "needs" : "need"} another check.`}
+        description={`${countCandidates(uncheckedMatches)}${filtersActive ? " with these filters" : ""} could not be checked and ${uncheckedMatches === 1 ? "needs" : "need"} another check.`}
         action={
           <Button asChild>
-            <Link href="/dashboard/quarantine?status=unfinished">Show not checked</Link>
+            <Link href={updateQuarantineFilterUrl(filterParams, "status", "unfinished")}>
+              Show not checked
+            </Link>
           </Button>
         }
       />
@@ -368,7 +372,7 @@ function QuarantineQueue({
   page,
   pageSize,
   selectableTotal,
-  unfinished,
+  uncheckedMatches,
   filterParams,
   filtersActive,
 }: {
@@ -377,7 +381,7 @@ function QuarantineQueue({
   page: number;
   pageSize: number;
   selectableTotal: number;
-  unfinished: number;
+  uncheckedMatches: number;
   filterParams: URLSearchParams;
   filtersActive: boolean;
 }) {
@@ -389,7 +393,8 @@ function QuarantineQueue({
 
       <QuarantineCandidateResults
         candidates={candidates}
-        unfinished={unfinished}
+        uncheckedMatches={uncheckedMatches}
+        filterParams={filterParams}
         filtersActive={filtersActive}
         isSelected={(id) => bulk.state.rows.has(id)}
         onSelect={(candidate) => bulk.dispatch({ type: "toggle", candidate })}
@@ -423,6 +428,7 @@ export function QuarantinePageClient({
   stats,
   selectableTotal,
   reasonCounts,
+  uncheckedMatches,
   currentStatus,
   currentSearch,
   currentFailureReason,
@@ -435,6 +441,8 @@ export function QuarantinePageClient({
   stats: QuarantinePageStats;
   selectableTotal: number;
   reasonCounts: SnowballCandidateReasonCount[];
+  /** With an empty list for decisions: how many under "Not checked" match the same filters. */
+  uncheckedMatches: number;
   currentStatus: QuarantineStatusFilter;
   currentSearch?: string;
   currentFailureReason?: string;
@@ -486,7 +494,7 @@ export function QuarantinePageClient({
         page={page}
         pageSize={pageSize}
         selectableTotal={selectableTotal}
-        unfinished={stats.unfinished}
+        uncheckedMatches={uncheckedMatches}
         filterParams={filterParams}
         filtersActive={filtersActive}
       />

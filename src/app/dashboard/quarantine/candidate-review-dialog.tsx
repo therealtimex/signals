@@ -216,11 +216,14 @@ function CandidateRetryPanel({ candidate }: { candidate: QuarantineCandidateItem
         </>
       ) : (
         <>
-          <h3 className="text-sm font-medium">Check again</h3>
+          <h3 className="text-sm font-medium">How to check again</h3>
           <p className="mt-1 break-words text-xs text-muted-foreground">
-            {checkAgainHint(candidate.failureReason)} Ask the agent in the source thread for a new
-            Network Snowball run, and name this person. If you open the LinkedIn profile yourself
-            and it is the right person, you can promote the candidate below instead.
+            {checkAgainHint(candidate.failureReason)}{" "}
+            {candidate.agentThread.state === "none"
+              ? "Start a new Network Snowball run from the same source."
+              : "Ask the agent in the source thread for a new Network Snowball run, and name this person."}{" "}
+            If you open the LinkedIn profile yourself and it is the right person, you can promote
+            the candidate below instead.
           </p>
         </>
       )}
