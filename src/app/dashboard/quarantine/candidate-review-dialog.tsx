@@ -394,7 +394,8 @@ function CandidateReviewFooter({
   return (
     <DialogFooter className="sm:justify-between">
       <p className="self-center text-xs text-muted-foreground">
-        Last attempted {formatCandidateTimestamp(candidate.lastAttemptAt)}
+        {candidate.attemptCount === 0 ? "Saved" : "Last attempted"}{" "}
+        {formatCandidateTimestamp(candidate.lastAttemptAt)}
       </p>
       <div className="flex flex-col-reverse gap-2 sm:flex-row">
         {candidate.status === "identity_unverified" ? (

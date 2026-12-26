@@ -232,6 +232,15 @@ describe("selecting candidates", () => {
 
     await render({ stats, currentStatus: "unfinished" });
     expect(container.textContent).toContain("The check of these candidates could not finish");
+    expect(container.textContent).not.toContain("paused");
+
+    await render({
+      stats,
+      currentStatus: "unfinished",
+      reasonCounts: [{ reason: "check_paused", count: 4 }, { reason: "profile_unavailable", count: 3 }],
+    });
+    expect(container.textContent).toContain("4 candidates were not opened at all.");
+    expect(container.textContent).toContain("Signals paused the checks of their run");
   });
 
   it("doesn't call the quarantine clear while candidates still need a check", async () => {

@@ -227,6 +227,8 @@ describe("buildNetworkSnowballBriefSection", () => {
     expect(brief).toContain("Engage for visibility, skip for contacts");
     expect(brief).toContain("Anti-Hallucination Rule");
     expect(brief).toContain("Server-Enforced LinkedIn Gate");
+    expect(brief).toContain("reason `check_paused`");
+    expect(brief).toContain("Y awaiting verification · Z not checked");
     expect(brief).toContain("attest_snowball_linkedin_identity");
     expect(brief).toContain('snowballScopeToken: "run_snow_1.scope-secret"');
     expect(brief).toContain("identity_evidence_token");

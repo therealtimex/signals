@@ -70,6 +70,24 @@ describe("WorkflowRunCandidates", () => {
     expect(only).toContain("workflowRunId=run-1&amp;status=unfinished");
   });
 
+  it("says that Signals paused the checks only when it held somebody back", () => {
+    const render = (...reasons: string[]) => renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, {
+        candidates: reasons.map((failureReason, index) => ({
+          ...candidate,
+          id: `candidate-${index}`,
+          failureReason,
+          checkFinished: false,
+        })),
+      }),
+    );
+    // A run from before the pause existed can have any number of these.
+    const burst = Array<string>(5).fill("profile_unavailable");
+    expect(render(...burst)).not.toContain("paused");
+    expect(render(...burst, "check_paused"))
+      .toContain("Signals paused the LinkedIn checks of this run");
+  });
+
   it("stays hidden for runs without candidates", () => {
     expect(renderToStaticMarkup(
       createElement(WorkflowRunCandidates, { candidates: [] }),

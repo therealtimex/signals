@@ -282,7 +282,7 @@ function QuarantineFiltersCard({
   );
 }
 
-function UnfinishedChecksNotice() {
+function UnfinishedChecksNotice({ unopened }: { unopened: number }) {
   return (
     <Card role="note" className="gap-1 p-4 text-sm">
       <p className="font-medium">The check of these candidates could not finish</p>
@@ -290,6 +290,13 @@ function UnfinishedChecksNotice() {
         That says nothing about the person, so there is nothing to decide yet. A new Network
         Snowball run can check them again. Open a candidate to see what to do first.
       </p>
+      {unopened > 0 ? (
+        <p className="text-muted-foreground">
+          {countCandidates(unopened)} {unopened === 1 ? "was" : "were"} not opened at all. For
+          several other profiles in a row, LinkedIn had answered that there is no such page, so
+          Signals paused the checks of their run. A new run can check the rest.
+        </p>
+      ) : null}
     </Card>
   );
 }
@@ -466,7 +473,11 @@ export function QuarantinePageClient({
         onFilter={updateFilter}
       />
 
-      {currentStatus === "unfinished" && total > 0 ? <UnfinishedChecksNotice /> : null}
+      {currentStatus === "unfinished" && total > 0 ? (
+        <UnfinishedChecksNotice
+          unopened={reasonCounts.find(({ reason }) => reason === "check_paused")?.count ?? 0}
+        />
+      ) : null}
 
       <QuarantineQueue
         key={filterParams.toString()}

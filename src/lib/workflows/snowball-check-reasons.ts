@@ -18,6 +18,7 @@ export const CHECK_FAILURE_NEEDS: Record<CheckFailureReason, "person" | "check">
   profile_not_authenticated: "check",
   browser_target_unavailable: "check",
   attestation_execution_error: "check",
+  check_paused: "check",
   // The run ended, or was started again, while the check was under way.
   run_not_active: "check",
   run_not_found: "check",

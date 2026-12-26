@@ -150,6 +150,7 @@ export type SnowballIdentityEvidenceErrorReason =
   | "profile_url_invalid"
   | "profile_not_authenticated"
   | "profile_unavailable"
+  | "check_paused"
   | "profile_name_missing"
   | "profile_name_mismatch"
   | "profile_corroboration_missing"
@@ -992,6 +993,8 @@ const LINKEDIN_TOP_CARD_POLL_ATTEMPTS = 54;
  * only when it can end before that, counted from the start of the check.
  */
 const CHECK_TIME_LIMIT_MS = 55_000;
+/** After this many different unavailable profiles in a row, a run opens no more of them. */
+const UNAVAILABLE_PROFILES_LIMIT = 3;
 const UNAVAILABLE_RETRY_WAIT_MS = 5_000;
 const MIN_PROFILE_LOAD_MS = 5_000;
 
@@ -1269,6 +1272,13 @@ export async function attestSnowballLinkedInIdentity(
     run.id,
     Math.max(0, ...readEvidenceLedger(run).map(({ observedAt }) => observedAt)),
   );
+  if (unavailableInARow >= UNAVAILABLE_PROFILES_LIMIT) {
+    throw new SnowballIdentityEvidenceError(
+      "check_paused",
+      `LinkedIn answered for ${unavailableInARow} profiles in a row that there is no such page, so Signals opens no more LinkedIn profiles in this run. The candidate stays in quarantine. Don't ask for it again in this run; a new run can check it.`,
+      { unavailableInARow },
+    );
+  }
   let renewedTarget = renewLinkedInSnowballTargetForAttestation(browserTarget, run.id);
   const attestationHandle = () =>
     renewedTarget.verifiedHandle ?? renewedTarget.expectedHandle ?? expectedHandle;

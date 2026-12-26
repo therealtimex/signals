@@ -217,6 +217,7 @@ import {
   listSnowballCandidates,
   markMatchingSnowballCandidatesPromoted,
   recordSnowballCandidateFailure,
+  recordUnopenedSnowballCandidate,
   summarizeSnowballCandidates,
 } from "@/lib/workflows/snowball-candidates";
 import {
@@ -521,21 +522,27 @@ export async function handleAttestSnowballLinkedInIdentity(
     const message = error instanceof Error
       ? error.message
       : "LinkedIn identity attestation failed";
-    const candidate = recordSnowballCandidateFailure({
+    const proposed = {
       run,
       candidateName: input.candidateName,
       candidateCompany: input.candidateCompany,
       candidateTitle: input.candidateTitle,
       profileUrl: input.profileUrl,
       reason,
-      message,
       details: error instanceof SnowballIdentityEvidenceError ? error.details : undefined,
-      observedPicture:
-        error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
-    });
+    };
+    const candidate = reason === "check_paused"
+      ? recordUnopenedSnowballCandidate(proposed)
+      : recordSnowballCandidateFailure({
+          ...proposed,
+          message,
+          observedPicture:
+            error instanceof SnowballIdentityEvidenceError ? error.observedPicture : undefined,
+        });
     throw snowballEvidenceToolError(error, candidate ? {
       candidateId: candidate.id,
       candidateStatus: candidate.status,
+      checkFinished: candidate.checkFinished,
       quarantined: true,
     } : {});
   }

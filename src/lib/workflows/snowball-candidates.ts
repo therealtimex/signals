@@ -151,6 +151,21 @@ export function serializeSnowballCandidate(candidate: SnowballCandidate): Snowba
   };
 }
 
+/**
+ * Saves a candidate that a paused run didn't open. It has no attempt, and a row that is there
+ * already keeps what its last check found.
+ */
+export function recordUnopenedSnowballCandidate(
+  input: Omit<Parameters<typeof recordSnowballCandidateFailure>[0], "message" | "observedPicture">,
+): SnowballCandidateView | null {
+  return recordSnowballCandidateFailure({
+    ...input,
+    message:
+      "LinkedIn answered for several profiles in a row that there is no such page, so Signals paused the checks of this run and didn't open this one.",
+    opened: false,
+  });
+}
+
 export function recordSnowballCandidateFailure(input: {
   run: SnowballRunContext;
   candidateName: string;
@@ -162,6 +177,8 @@ export function recordSnowballCandidateFailure(input: {
   details?: Record<string, unknown>;
   /** Null: the profile page had no usable picture. Undefined: the page wasn't read this time. */
   observedPicture?: ObservedProfilePicture | null;
+  /** False when no check was made. */
+  opened?: boolean;
   now?: number;
 }): SnowballCandidateView | null {
   const profile = normalizeSnowballCandidateProfile(input.profileUrl);
@@ -182,6 +199,8 @@ export function recordSnowballCandidateFailure(input: {
     eq(snowballCandidates.platform, "linkedin"),
     eq(snowballCandidates.profileKey, profile.profileKey),
   )).get();
+  const opened = input.opened !== false;
+  if (existing && !opened) return serializeSnowballCandidate(existing);
 
   // A failure that never reached the profile page says nothing about the picture saved earlier.
   const picture = input.observedPicture === undefined && existing
@@ -231,8 +250,8 @@ export function recordSnowballCandidateFailure(input: {
     failureReason: input.reason,
     failureMessage: input.message,
     failureDetails,
-    failureHistory: JSON.stringify([failure]),
-    attemptCount: 1,
+    failureHistory: JSON.stringify(opened ? [failure] : []),
+    attemptCount: opened ? 1 : 0,
     lastAttemptAt: now,
     createdAt: now,
     updatedAt: now,

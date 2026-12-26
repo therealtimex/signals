@@ -23,6 +23,7 @@ export function WorkflowRunCandidates({
 }) {
   if (candidates.length === 0) return null;
   const { awaiting, unfinished } = countOpenCandidates(candidates);
+  const checksPaused = candidates.some(({ failureReason }) => failureReason === "check_paused");
   const queue = awaiting === 0 && unfinished > 0 ? "&status=unfinished" : "";
 
   return (
@@ -46,6 +47,13 @@ export function WorkflowRunCandidates({
           </Button>
         </div>
       </div>
+
+      {checksPaused ? (
+        <p role="note" className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm">
+          Signals paused the LinkedIn checks of this run, because LinkedIn answered for several
+          profiles in a row that there is no such page. A new run can check the rest.
+        </p>
+      ) : null}
 
       <Card className="divide-y">
         {candidates.map((candidate) => {

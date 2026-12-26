@@ -20,6 +20,7 @@ const REASON_GROUPS: Array<{ label: string; reasons: Record<string, string> }> =
       profile_not_authenticated: "Not signed in to LinkedIn",
       browser_target_unavailable: "Browser was unavailable",
       attestation_execution_error: "The check stopped with an error",
+      check_paused: "Not opened, the checks were paused",
       run_not_active: "The run ended during the check",
       run_not_found: "The run was gone during the check",
       scope_invalid: "The run was started again during the check",
@@ -41,6 +42,8 @@ const CHECK_AGAIN_HINTS: Record<string, string> = {
     "LinkedIn answered that there is no such page. The profile may be gone, or LinkedIn didn't show it at that moment. Open it yourself, or check again later.",
   profile_not_authenticated:
     "Signals couldn't confirm that the browser is signed in to LinkedIn with the account of the run. Look at the sign-in first, then check again.",
+  check_paused:
+    "Signals didn't open this profile. For several others in a row, LinkedIn had answered that there is no such page. A new run can check this one.",
   browser_target_unavailable:
     "Signals couldn't use the browser session of this run. Check again in a new run.",
 };
