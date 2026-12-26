@@ -192,11 +192,12 @@ candidates for a later enrichment or re-attestation run. They remain excluded fr
 queries, graph traversal, scoring, and outbound actions until successful evidence-token
 Auto-commit or a human quarantine promote writes them.
 
-A row with `checkFinished: false` was never compared: LinkedIn, the sign-in or the browser failed.
-It needs another check in a new run, not a decision, so don't present it as a doubt about the
-person. When an attestation answers with reason `check_paused`, Signals makes no more LinkedIn
-checks in this run. Don't open the remaining profiles yourself either. Pass each remaining candidate
-once so that it is saved, repeat none, and finish the run with `partial: true`.
+The last check of a row with `checkFinished: false` compared nothing: LinkedIn, the sign-in or the
+browser failed, or the checks were paused. It needs another check in a new run, not a decision, so
+don't present it as a doubt about the person. When an attestation answers with reason
+`check_paused`, Signals starts no more LinkedIn checks in this run. Don't open the remaining
+profiles yourself either. Pass each remaining candidate once so that it is saved, repeat none, and
+finish the run with `partial: true`.
 
 When the user asks you to clear candidates from the queue, list them, then call
 `update_snowball_candidates` with `action: "dismiss"` and at most 100 `candidateIds` per call.
