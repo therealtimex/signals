@@ -27,6 +27,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     capability: { publish: "draft_only" },
     mandate: "assist_only",
     materializedContentItemId: null,
+    delivery: "none",
     revisionRequest: null,
     variantStatus: "draft",
     href: "/dashboard/launches/launch_1/variants/var_connect",
@@ -40,7 +41,7 @@ function payload(proposals: ValidWorkflowRunProposal[]): WorkflowRunProposals {
     objective: null,
     objectiveSource: null,
     proposals,
-    summary: { total: proposals.length, pendingReview: proposals.length, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 0 },
+    summary: { total: proposals.length, pendingReview: proposals.length, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 0, scheduled: 0, sent: 0 },
   };
 }
 
@@ -95,5 +96,17 @@ describe("workflow run proposal card: LinkedIn connection request (#644)", () =>
     expect(cards[0].textContent).toContain("LinkedIn connection request");
     expect(cards[1].querySelector('[data-testid="proposal-body"]')?.textContent).toBe("Hi Alex");
     expect(cards[1].textContent).toContain("Linkedin DM");
+  });
+
+  it("tells saved, scheduled and sent content apart (#553)", async () => {
+    const saved = { materializedContentItemId: "content_1", approval: { schemaVersion: 1 as const, state: "approved" as const, riskTier: "low" as const, policy: "explicit" as const } };
+    const words = {
+      none: "Materialized · export only", scheduled: "Scheduled", sending: "Being sent · not confirmed",
+      unconfirmed: "Marked as sent · not confirmed", sent: "Sent", failed: "Sending failed",
+    } as const;
+    const deliveries = Object.keys(words) as Array<keyof typeof words>;
+    const cards = await render(deliveries.map((delivery) => proposal({ ...saved, delivery, variantId: `var_${delivery}` })));
+    deliveries.forEach((delivery, index) => expect(cards[index]!.textContent).toContain(words[delivery]));
+    expect(cards[0]!.textContent).not.toMatch(/sent/i);
   });
 });

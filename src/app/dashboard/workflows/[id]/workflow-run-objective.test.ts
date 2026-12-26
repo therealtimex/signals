@@ -248,6 +248,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     capability: { publish: "draft_only" },
     mandate: "assist_only",
     materializedContentItemId: null,
+    delivery: "none",
     revisionRequest: null,
     variantStatus: "draft",
     href: "/dashboard/launches/launch_1/variants/var_1",
@@ -261,7 +262,7 @@ function payload(overrides: Partial<WorkflowRunProposals> = {}): WorkflowRunProp
     objective: commercial(),
     objectiveSource: current,
     proposals: [proposal()],
-    summary: { total: 1, pendingReview: 1, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 0 },
+    summary: { total: 1, pendingReview: 1, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 0, scheduled: 0, sent: 0 },
     ...overrides,
   };
 }
@@ -321,7 +322,7 @@ describe("WorkflowRunProposalsPanel with a run objective", () => {
   it("loads collapsed when nothing awaits review, and never flips on its own", async () => {
     const reviewed = payload({
       proposals: [proposal({ materializedContentItemId: "ci_1", approval: { schemaVersion: 1, state: "approved", riskTier: "low", policy: "explicit" } })],
-      summary: { total: 1, pendingReview: 0, approved: 0, materialized: 1, rejected: 0, blocked: 0, revoked: 0 },
+      summary: { total: 1, pendingReview: 0, approved: 0, materialized: 1, rejected: 0, blocked: 0, revoked: 0, scheduled: 0, sent: 0 },
     });
     responses = [reviewed, payload()];
     await render();
@@ -339,11 +340,11 @@ describe("WorkflowRunProposalsPanel with a run objective", () => {
       approval: { schemaVersion: 1, state: "revoked", riskTier: "low", policy: "explicit", revokedReason: "objective_source_stale" },
     });
     responses = [
-      payload({ proposals: [approved], summary: { total: 1, pendingReview: 0, approved: 1, materialized: 0, rejected: 0, blocked: 0, revoked: 0 } }),
+      payload({ proposals: [approved], summary: { total: 1, pendingReview: 0, approved: 1, materialized: 0, rejected: 0, blocked: 0, revoked: 0, scheduled: 0, sent: 0 } }),
       payload({
         objectiveSource: { status: "stale", changedPaths: ["BRAND.md"], observedAt: 3 },
         proposals: [revoked],
-        summary: { total: 1, pendingReview: 1, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 1 },
+        summary: { total: 1, pendingReview: 1, approved: 0, materialized: 0, rejected: 0, blocked: 0, revoked: 1, scheduled: 0, sent: 0 },
       }),
     ];
     await render();

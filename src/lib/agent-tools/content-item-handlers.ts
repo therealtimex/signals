@@ -59,6 +59,7 @@ import { readVariantWritingProjection, type VariantWritingProjection } from "@/l
 import { computeAuditInputHash } from "@/lib/writing/hash";
 import { getVoiceProfile, resolveActiveVoiceProfileContext } from "@/lib/writing/voice-profile-store";
 import { getNeighbors } from "@/lib/db/queries/graph";
+import { outdatedDecision } from "@/lib/workflows/nurture-decision-news";
 import { getPersonalityBindingView } from "@/lib/personality/status";
 import {
   auditPersonalityMatchesSnapshot,
@@ -859,6 +860,7 @@ export async function handleGetWritingContext(
         : currentPersonality
           ? personality.status.status
           : "stale",
+      ...outdatedDecision(launch, variant),
       updatedAt: variant.updatedAt,
     };
   });

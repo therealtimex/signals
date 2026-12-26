@@ -1,0 +1,56 @@
+/**
+ * Where a run's proposal stands (#553): waiting, approved, scheduled and really sent are different
+ * things. The run page and the run's report to its thread both read it here. No database: the page
+ * uses it in the browser.
+ */
+import type { WorkflowRunProposal } from "@/lib/writing/workflow-run-proposals";
+
+/**
+ * What Signals knows about sending the content item of an approved proposal. `sent` needs a post that
+ * the platform gave an id; an item that only says "published" is `unconfirmed`. `none` isn't "not
+ * sent": the operator may have sent the text by hand.
+ */
+export type ProposalDelivery = "none" | "scheduled" | "sending" | "unconfirmed" | "sent" | "failed";
+
+export type ProposalState =
+  | "invalid"
+  | "awaiting_review"
+  | "revision_requested"
+  | "blocked"
+  | "revoked"
+  | "rejected"
+  | "approved"
+  | "materialized"
+  | Exclude<ProposalDelivery, "none">;
+
+export function resolveProposalDelivery(
+  itemStatus: string | null | undefined,
+  hasConfirmedPost: boolean,
+): ProposalDelivery {
+  switch (itemStatus) {
+    case "scheduled":
+      return "scheduled";
+    case "queued":
+    case "publishing":
+      return "sending";
+    case "failed":
+      return "failed";
+    case "published":
+      return hasConfirmedPost ? "sent" : "unconfirmed";
+    default:
+      return "none";
+  }
+}
+
+export function resolveProposalState(proposal: WorkflowRunProposal): ProposalState {
+  if (!proposal.valid) return "invalid";
+  if (proposal.materializedContentItemId) {
+    // A page that was loaded before this field existed may still hold an answer without it.
+    return !proposal.delivery || proposal.delivery === "none" ? "materialized" : proposal.delivery;
+  }
+  if (proposal.variantStatus === "rejected" || proposal.approval.state === "rejected") return "rejected";
+  if (proposal.audit?.verdict === "block") return "blocked";
+  if (proposal.revisionRequest) return "revision_requested";
+  if (proposal.approval.state === "revoked") return "revoked";
+  return proposal.approval.state === "approved" ? "approved" : "awaiting_review";
+}

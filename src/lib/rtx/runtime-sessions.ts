@@ -375,6 +375,26 @@ export type DispatchTerminalAgentInput = {
   beforeSend?: () => Promise<void>;
 };
 
+/**
+ * Whether a note that failed can't have reached the thread. RealTimeX answers 409 also when it can't
+ * tell (`delivery_unknown`), so only these say no for certain. Everything else is unknown.
+ */
+const CERTAIN_REFUSALS = new Set([400, 401, 403, 404, 405, 410, 413, 415, 422, 429]);
+
+function isConnectionRefused(error: unknown): boolean {
+  const { code, cause } = (error ?? {}) as { code?: unknown; cause?: { code?: unknown } };
+  return code === "ECONNREFUSED" || cause?.code === "ECONNREFUSED";
+}
+
+export type AppendRtxThreadMessageResult =
+  | { success: true }
+  | {
+      success: false;
+      error: string;
+      /** `refused`: the note is certainly not in the thread. `unknown`: it may be. */
+      delivery: "refused" | "unknown";
+    };
+
 export async function appendRtxThreadMessage(
   input: {
     workspaceSlug: string;
@@ -384,11 +404,11 @@ export async function appendRtxThreadMessage(
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<AppendRtxThreadMessageResult> {
   const appId = getRtxAppId(env);
   const apiBase = resolveRtxApiBase(env);
   if (!appId || !apiBase) {
-    return { success: false, error: "RealTimeX API is not configured" };
+    return { success: false, error: "RealTimeX API is not configured", delivery: "refused" };
   }
 
   const workspaceSlug = input.workspaceSlug.trim();
@@ -421,6 +441,7 @@ export async function appendRtxThreadMessage(
           typeof body.error === "string"
             ? body.error
             : "Failed to append thread message",
+        delivery: CERTAIN_REFUSALS.has(response.status) ? "refused" : "unknown",
       };
     }
 
@@ -429,6 +450,7 @@ export async function appendRtxThreadMessage(
     return {
       success: false,
       error: error instanceof Error ? error.message : "Append message failed",
+      delivery: isConnectionRefused(error) ? "refused" : "unknown",
     };
   }
 }

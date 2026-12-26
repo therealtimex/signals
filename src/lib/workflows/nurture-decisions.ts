@@ -15,6 +15,7 @@ import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { resolveTargetById } from "@/lib/db/queries/platform-targets";
+import { isNotProposed, isProposedInteraction } from "@/lib/db/queries/interaction-proposals";
 import { interactions, workflowRuns } from "@/lib/db/schema";
 import { RELATIONSHIP_GOAL_ENUM, type RelationshipGoal } from "@/lib/relationship-goals";
 import { SURFACE_IDS } from "@/lib/writing/surfaces";
@@ -30,11 +31,14 @@ import {
 import {
   NURTURE_DECISIONS_RESULT_KEY,
   NURTURE_OBSERVED_FACTS,
+  NURTURE_REVIEW_RULES,
   NURTURE_RULED_OUT_CODES,
   NURTURE_STEPS,
   NURTURE_TOUCH_TYPES,
   describeRuledOut,
   evaluateNurtureNextStep,
+  isAnswer,
+  isOutbound,
   type NurtureNextStepRecord,
   type NurtureNextStepState,
   type NurtureObservation,
@@ -62,9 +66,34 @@ const evidenceSchema = z.discriminatedUnion("kind", [
     platform: platformSchema,
     occurredAt: z.number(),
     note: z.string().nullable(),
+    /** The entry is a logged proposal: nothing was sent. */
+    proposal: z.literal(true).optional().catch(undefined),
   }),
   z.object({ kind: z.literal("url"), url: z.string(), note: z.string().nullable() }),
 ]);
+
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What the decision and its next look stand on (#553). Decisions recorded before that have none. */
+const reviewSchema = z.object({
+  /** Of the computer that Signals ran on: days without a time were read in it. */
+  timeZone: z.string().min(1).refine(isTimeZone),
+  /** Where `lookAgainAt` comes from; `event` when only `lookAgainWhen` is set, null when neither is. */
+  rule: z.enum(NURTURE_REVIEW_RULES).nullable(),
+  /** The shared entry that `facts.lastTouch` is; null when the agent reported it, or there is none. */
+  lastTouchInteractionId: z.string().nullable(),
+  /** The shared entry that `facts.lastInbound` is. */
+  lastInboundInteractionId: z.string().nullable(),
+  /** Who looks again by itself: nobody. */
+  mechanism: z.literal("none"),
+});
 
 const nurtureDecisionSchema = z.object({
   contactId: z.string().min(1),
@@ -97,6 +126,8 @@ const nurtureDecisionSchema = z.object({
   surface: z.enum(SURFACE_IDS).nullable(),
   lookAgainAt: z.number().nullable(),
   lookAgainWhen: z.string().nullable(),
+  /** Absent in decisions from before #553. */
+  review: reviewSchema.optional().catch(undefined),
   recordedAt: z.number(),
 });
 export type NurtureDecision = z.infer<typeof nurtureDecisionSchema>;
@@ -131,6 +162,7 @@ function listSharedTouches(contactId: string, now: number, runner: DbRunner): Nu
       eq(interactions.scope, "shared"),
       inArray(interactions.interactionType, [...NURTURE_TOUCH_TYPES]),
       lte(interactions.occurredAt, now),
+      isNotProposed(),
     ))
     .orderBy(desc(interactions.occurredAt), desc(interactions.id))
     .all()
@@ -149,6 +181,7 @@ function readConnectedAt(contactId: string, now: number, runner: DbRunner): numb
       eq(interactions.scope, "shared"),
       eq(interactions.interactionType, "connection_accepted"),
       lte(interactions.occurredAt, now),
+      isNotProposed(),
     ))
     .orderBy(desc(interactions.occurredAt))
     .limit(1)
@@ -168,6 +201,7 @@ function hasSharedEntry(
       eq(interactions.contactId, contactId),
       eq(interactions.scope, "shared"),
       eq(interactions.interactionType, type),
+      isNotProposed(),
     ))
     .all()
     // Connections exist only on LinkedIn, so an entry may leave out the platform and the direction.
@@ -362,6 +396,7 @@ function readEvidence(input: RecordNextStepInput, runner: DbRunner): NurtureDeci
       platform: row.platform,
       occurredAt: row.occurredAt,
       note,
+      ...(isProposedInteraction(row.metadata) ? { proposal: true as const } : {}),
     };
   });
 }
@@ -426,6 +461,9 @@ export function recordNurtureDecision(input: RecordNextStepInput) {
       if (entry.step !== input.step) alternatives.set(entry.step, entry.reason);
     }
     const { options, ...facts } = state;
+    const rule = lookAgainAt === null
+      ? lookAgainWhen === null ? null : "event" as const
+      : given === null ? "waiting_time" as const : "agent_date" as const;
     const decision: NurtureDecision = {
       contactId: contact.id,
       step: input.step,
@@ -438,6 +476,15 @@ export function recordNurtureDecision(input: RecordNextStepInput) {
       surface: chosen.surface,
       lookAgainAt,
       lookAgainWhen,
+      review: {
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        rule,
+        lastTouchInteractionId: state.lastTouch?.source === "record"
+          ? record.touches.find(isOutbound)?.interactionId ?? null
+          : null,
+        lastInboundInteractionId: record.touches.find(isAnswer)?.interactionId ?? null,
+        mechanism: "none",
+      },
       recordedAt: now,
     };
 

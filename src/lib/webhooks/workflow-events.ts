@@ -38,6 +38,7 @@ import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resolveOutboundWorkflowWebhookUrl } from "@/lib/webhooks/rtx-webhook-url";
 import { resolveRunCohort } from "@/lib/workflows/run-cohort";
 import { resolveContactWebResearchCascadeTarget } from "@/lib/workflows/contact-web-research";
+import { buildNurtureCompletionCard, isNurtureRun } from "@/lib/workflows/nurture-completion-card";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 
@@ -354,7 +355,9 @@ export async function emitWorkflowCompletedEvent(
     status: run.status === "failed" ? "failed" : "completed",
     createdContactIds,
     totalProcessed: run.processedItems ?? createdContactIds.length,
-    summary: options?.summary ?? `Completed workflow run ${runId}`,
+    // A nurture run's own summary is free text about people. The brief and the webhook reach more
+    // readers than the run page, so they get the fixed report of the run (#553).
+    summary: isNurtureRun(run) ? buildNurtureCompletionCard(run) : options?.summary ?? `Completed workflow run ${runId}`,
     timestamp: Math.floor(Date.now() / 1000),
     cascadeConfig,
     targetThread: {

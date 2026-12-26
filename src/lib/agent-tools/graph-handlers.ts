@@ -64,6 +64,7 @@ import {
   upsertEvent,
   type EventSummary,
 } from "@/lib/db/queries/events";
+import { isProposedInteraction } from "@/lib/db/queries/interaction-proposals";
 import { logInteraction, listInteractions, interactionUrl, countInteractionAttachments } from "@/lib/db/queries/interactions";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
@@ -780,6 +781,7 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
     contentItemId: input.contentItemId,
     attachmentIds: input.attachmentIds,
     metadata: input.metadata,
+    proposal: input.proposal,
     source: "agent",
   }));
 
@@ -792,6 +794,7 @@ export async function handleLogInteraction(input: z.infer<typeof logInteractionS
     url: interactionUrl(interaction),
     occurredAt: interaction.occurredAt,
     scope: interaction.scope,
+    ...(isProposedInteraction(interaction.metadata) ? { proposal: true } : {}),
     attachmentCount: countInteractionAttachments(interaction.id),
     message: "Interaction logged.",
   };
@@ -814,6 +817,7 @@ export async function handleListInteractions(input: z.infer<typeof listInteracti
       url: interactionUrl(interaction),
       occurredAt: interaction.occurredAt,
       scope: interaction.scope,
+      ...(isProposedInteraction(interaction.metadata) ? { proposal: true } : {}),
     })),
   };
 }

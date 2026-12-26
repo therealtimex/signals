@@ -152,11 +152,12 @@ export type NurtureNextStepState = {
   options: NurtureStepOption[];
 };
 
-function isOutbound(touch: NurtureTouch): boolean {
+/** From the operator, alone or together with the contact. */
+export function isOutbound(touch: Pick<NurtureTouch, "direction">): boolean {
   return touch.direction === "outbound" || touch.direction === "mutual";
 }
 
-function isAnswer(touch: NurtureTouch): boolean {
+export function isAnswer(touch: NurtureTouch): boolean {
   return (touch.direction === "inbound" || touch.direction === "mutual")
     && (CONVERSATION_TYPES as readonly string[]).includes(touch.type);
 }
@@ -291,8 +292,25 @@ export function evaluateNurtureNextStep(
   };
 }
 
-export function formatNurtureDate(unix: number): string {
-  return new Date(unix * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+/** The day of a moment, in the given time zone or in that of the computer that Signals runs on. */
+export function formatNurtureDate(unix: number, timeZone?: string): string {
+  return new Date(unix * 1000).toLocaleDateString("en-GB", {
+    day: "numeric", month: "long", year: "numeric", ...(timeZone ? { timeZone } : {}),
+  });
+}
+
+/** Where the date or the event of the next look comes from (#553). */
+export const NURTURE_REVIEW_RULES = ["waiting_time", "agent_date", "event"] as const;
+export type NurtureReviewRule = (typeof NURTURE_REVIEW_RULES)[number];
+
+/** Said wherever a next look is shown. Signals has nothing that would do it. */
+export const NURTURE_NO_REMINDER = "Signals sets no reminder and starts no new run for this.";
+
+/** "8 January 2027, the end of the waiting time (Asia/Ho_Chi_Minh time)" */
+export function describeLookAgainDate(at: number, review: { timeZone: string; rule: NurtureReviewRule | null } | undefined): string {
+  if (!review) return `${formatNurtureDate(at)} (time zone not recorded)`;
+  const rule = review.rule === "waiting_time" ? ", the end of the waiting time" : "";
+  return `${formatNurtureDate(at, review.timeZone)}${rule} (${review.timeZone} time)`;
 }
 
 export function formatNurtureDateTime(unix: number): string {

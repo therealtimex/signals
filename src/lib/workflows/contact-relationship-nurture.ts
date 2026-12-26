@@ -362,7 +362,7 @@ export function buildContactNurtureBriefSection(input: {
       : { touchpoint: "a comment touchpoint", type: "comment" });
   }
   const writeBackCall = (type: string) =>
-    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${type}", "summary": "<proposed touchpoint, variant id, and approval state>" } }`;
+    `       { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "${type}", "proposal": true, "summary": "<proposed touchpoint, variant id, and approval state>" } }`;
   const writeBackLines = writeBackTypes.length === 0
     ? ["       (None: this run's goals have no touchpoint on this platform.)"]
     : writeBackTypes.length === 1
@@ -401,12 +401,12 @@ export function buildContactNurtureBriefSection(input: {
       ? ["    Account objective: every intent carries this run's `objective` reference and an `ask` (see \"Account objective\" in the shared writing-intent contract below). State the ask before drafting, then choose the touchpoint deliverable above to serve the ask, not the reverse."]
       : []),
     "    Personality is the speaker; the contact is the recipient. Never write contact facts, persona attributes, relationship notes, or private CRM fields into IDENTITY.md, SOUL.md, VOICE.md, or BRAND.md.",
-    `N5. Approval gate: present proposals in this thread in batches of 3–5 and wait for explicit operator approval before calling materialize_variant. Approvals, rejections, and revision requests may also be made by the operator on the Signals run page (\`/dashboard/workflows/${input.workflowRunId}\`). Before materialize_variant and before complete_workflow_run, re-read each variant through get_writing_context; variants[] carries approval, materialization, and revisionRequest. Skip materialized proposals, do not re-present rejected proposals, and produce a revision for any revisionRequest before asking again. Never manufacture approval evidence.`,
+    `N5. Approval gate: present proposals in this thread in batches of 3–5 and wait for explicit operator approval before calling materialize_variant. Approvals, rejections, and revision requests may also be made by the operator on the Signals run page (\`/dashboard/workflows/${input.workflowRunId}\`). Before materialize_variant and before complete_workflow_run, re-read each variant through get_writing_context; variants[] carries approval, materialization, and revisionRequest. Skip materialized proposals, do not re-present rejected proposals, and produce a revision for any revisionRequest before asking again. If one of the variants, or the answer of materialize_variant, has \`outdated\`, a newer shared entry came after the recorded step: tell the operator what it says before you go on with that draft. Never manufacture approval evidence.`,
     "N6. A refused intent is a result, not a failure: report the persisted Personality status, capability, or target reason and move on. Never repair drift by editing Personality files.",
     "    If EVERY writing intent was explicitly refused by the writing contract or Personality and NO proposal or draft was produced, call complete_workflow_run with result.writingOutcome: \"refused_no_draft\" and the refusal reason in errors or summary, even when status is \"completed\". Skip N7c/d in that case: Signals settles the dispatch's open task and goal. Omit writingOutcome if any proposal or draft was produced, or if there was no explicit refusal; zero drafts alone is not a refusal.",
     "N7. WRITE-BACK TO SIGNALS (record every proposal):",
     `    a. The approved, materialized proposal is the content record — materialize_variant owns that boundary. Do not POST ${input.signalsBaseUrl}/api/content for a proposal, and never mark one published.`,
-    `    b. Log the proposed touchpoint in Signals via:`,
+    `    b. Log the proposed touchpoint in Signals. Keep "proposal": true: it marks the entry as proposed, so that it doesn't count as contact with the person:`,
     `       POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON:`,
     ...writeBackLines,
     `    c. If the runtime config has a taskId (a goal-tactic dispatch), complete that task once its proposal is logged, or once a step without a draft is recorded:`,

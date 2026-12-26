@@ -45,6 +45,8 @@ import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
   isContactNurtureTemplateConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
+import { buildNurtureCompletionCard, isNurtureRun } from "@/lib/workflows/nurture-completion-card";
+import { NURTURE_NO_REMINDER } from "@/lib/workflows/nurture-next-step";
 import { readNurtureNextStep, recordNurtureDecision } from "@/lib/workflows/nurture-decisions";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { listContentItems } from "@/lib/db/queries/content";
@@ -655,7 +657,7 @@ export async function handleRecordNextStep(input: z.infer<typeof recordNextStepS
     lookAgainWhen: decision.lookAgainWhen,
     nextStep,
     message: decision.step === "wait"
-      ? "Recorded. Write no draft for this contact now. Waiting is a finished, successful result."
+      ? `Recorded. Write no draft for this contact now. Waiting is a finished, successful result. ${NURTURE_NO_REMINDER}`
       : decision.surface
         ? `Recorded. Propose a draft for ${decision.surface}. It still needs its audit and the operator's approval.`
         : "Recorded. Signals can't hold a draft for this step: name it in your report for the operator.",
@@ -2792,6 +2794,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       ? { scheduled: true, sessionId: terminalSessionTeardown.sessionId }
       : { scheduled: false },
     completionThreadMessage: completionMessage,
+    ...(updatedRun && isNurtureRun(updatedRun) ? { completionCard: buildNurtureCompletionCard(updatedRun) } : {}),
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
     message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. Follow-on cascades and webhook dispatch completed.${teardownNote}`,

@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 45;
+export const SEED_VERSION = 46;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -683,7 +683,7 @@ After each proposal:
 1. materialize_variant owns the content record. Do not POST /api/content for a proposal and never mark one published.
 2. Log the proposed touchpoint:
    POST $SIGNALS_BASE_URL/api/agent-tools/invoke with JSON:
-   { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "reply", "summary": "<proposed touchpoint, variant id, approval state>" } }
+   { "tool": "log_interaction", "input": { "contactId": "<contactId>", "interactionType": "reply", "proposal": true, "summary": "<proposed touchpoint, variant id, approval state>" } }
 3. Update contact milestone status:
    POST $SIGNALS_BASE_URL/api/agent-tools/invoke with JSON:
    { "tool": "update_contact", "input": { "contactId": "<contactId>", "relationshipGoalStatus": "in_progress" (or "achieved") } }`,

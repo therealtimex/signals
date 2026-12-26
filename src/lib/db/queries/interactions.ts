@@ -6,6 +6,7 @@ import { assertInteractionType } from "@/lib/db/interaction-types";
 import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { touchContactLastInteraction } from "@/lib/db/queries/contact-interaction-projection";
 import { touchRelationshipLastMeaningfulInteraction } from "@/lib/db/queries/contact-relationship";
+import { PROPOSAL_METADATA_KEY, isProposedInteraction } from "@/lib/db/queries/interaction-proposals";
 import { interactions, mediaAssets, mediaAttachments } from "@/lib/db/schema";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 import type { Interaction, NewInteraction } from "@/lib/db/types";
@@ -32,6 +33,8 @@ export type LogInteractionInput = {
   contentItemId?: string | null;
   attachmentIds?: string[];
   metadata?: Record<string, unknown>;
+  /** Only proposed, nothing happened with the person (#553). */
+  proposal?: boolean;
 };
 
 function attachMediaToInteraction(
@@ -116,13 +119,18 @@ export function logInteraction(input: LogInteractionInput): Interaction {
     engagementId: null,
     contentItemId: input.contentItemId ?? null,
     platform,
-    metadata: JSON.stringify({ ...input.metadata, ...(url === undefined ? {} : { url }) }),
+    metadata: JSON.stringify({
+      ...input.metadata,
+      ...(url === undefined ? {} : { url }),
+      ...(input.proposal ? { [PROPOSAL_METADATA_KEY]: true } : {}),
+    }),
   };
 
   return db.transaction((tx) => {
     tx.insert(interactions).values(values).run();
+    const proposed = isProposedInteraction(values.metadata ?? null);
     // A logged accepted connection is what achieves a `connect` goal (#593): same transaction.
-    if (interactionType === "connection_accepted") markConnectGoalAchieved(input.contactId, tx);
+    if (interactionType === "connection_accepted" && !proposed) markConnectGoalAchieved(input.contactId, tx);
     if (input.attachmentIds && input.attachmentIds.length > 0) {
       attachMediaToInteraction(
         tx,
@@ -132,6 +140,7 @@ export function logInteraction(input: LogInteractionInput): Interaction {
       );
     }
     const interaction = tx.select().from(interactions).where(eq(interactions.id, id)).get()!;
+    if (proposed) return interaction;
     touchContactLastInteraction(input.contactId, interaction.occurredAt, tx);
     if (interaction.isMeaningful) {
       touchRelationshipLastMeaningfulInteraction(input.contactId, interaction.occurredAt, tx);

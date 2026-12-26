@@ -135,6 +135,12 @@ import {
   type NetworkSnowballPreparedTarget,
 } from "@/lib/workflows/network-snowball-target";
 import {
+  REPLY_THREAD_CONFIG_KEY,
+  resolveReplyThread,
+  type ReplyThreadChoice,
+  type ReplyThreadInput,
+} from "@/lib/rtx/reply-thread";
+import {
   SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY,
   mintSnowballIdentityScopeToken,
 } from "@/lib/workflows/snowball-identity-evidence";
@@ -166,6 +172,8 @@ export type RunTemplateViaRtxInput = {
    * runbook (#733). It is read when the brief goes out, so one that no longer holds is left out.
    */
   contactRunbook?: ContactRunbookRef;
+  /** Set by `dispatchGoalTactic` only: the thread the report of a nurture run goes to (#553). */
+  replyThread?: ReplyThreadInput;
 };
 
 /** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
@@ -193,6 +201,8 @@ export type RunTemplateViaRtxResult =
       dispatchMessage?: string;
       /** With the `contactRunbook` input: what became of the runbook at the hand-off. */
       contactRunbook?: ContactRunbookUse;
+      /** For a nurture run: which thread its report goes to, and why `replyThread` wasn't used. */
+      replyThread?: ReplyThreadChoice;
       eventReportCapability?: NonNullable<SnowballSourcePreparation["eventReportCapability"]>;
     }
   | {
@@ -363,6 +373,8 @@ export async function runTemplateViaRtx(
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
   // So is the id of the shared runbook in the run's brief (#733): written below, when the brief is.
   delete mergedConfig[CONTACT_RUNBOOK_CONFIG_KEY];
+  // And the thread its report goes to (#553), which is checked below.
+  delete mergedConfig[REPLY_THREAD_CONFIG_KEY];
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -643,6 +655,10 @@ export async function runTemplateViaRtx(
     }
     const { threadSlug, resolution: threadResolution } = thread;
 
+    const reply = isContactNurture
+      ? await resolveReplyThread(input.replyThread, workspaceSlug, env, fetchImpl)
+      : null;
+    if (reply?.thread) mergedConfig[REPLY_THREAD_CONFIG_KEY] = reply.thread;
     let runtimeConfig = { ...mergedConfig };
     // Persist the server-resolved owner before event ingestion. RealTimeX may reuse an
     // existing workspace under a slug other than the configured preference, and the
@@ -1196,6 +1212,7 @@ export async function runTemplateViaRtx(
         dispatchState: "uncertain",
         dispatchMessage: UNCERTAIN_DISPATCH_MESSAGE,
         ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
+        ...(reply ? { replyThread: reply.choice } : {}),
         ...(sourcePreparation?.eventReportCapability
           ? { eventReportCapability: sourcePreparation.eventReportCapability }
           : {}),
@@ -1367,6 +1384,7 @@ export async function runTemplateViaRtx(
       threadResolution,
       workflowRun: updatedRun ?? run,
       ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
+      ...(reply ? { replyThread: reply.choice } : {}),
       ...(sourcePreparation?.eventReportCapability
         ? { eventReportCapability: sourcePreparation.eventReportCapability }
         : {}),

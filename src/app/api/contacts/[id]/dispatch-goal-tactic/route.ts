@@ -4,6 +4,7 @@ import { agentToolErrorStatus } from "@/lib/agent-tools/http-status";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { RELATIONSHIP_GOAL_ENUM } from "@/lib/relationship-goals";
+import { INVALID_REPLY_THREAD, replyThreadSchema } from "@/lib/rtx/reply-thread";
 import { resolveSignalsBaseUrlFromRequest } from "@/lib/rtx/resolve-signals-base-url";
 import { dispatchGoalTactic, DISPATCH_PREFLIGHT_FAILED } from "@/lib/workflows/dispatch-goal-tactic";
 
@@ -12,6 +13,7 @@ const dispatchSchema = z.object({
   customPrompt: z.string().optional(),
   // Ignored before #550, so a value that is no number still changes nothing.
   waitDaysAfterTouch: z.number().optional().catch(undefined),
+  replyThread: replyThreadSchema.optional().catch(INVALID_REPLY_THREAD),
 });
 
 export async function POST(
@@ -36,6 +38,7 @@ export async function POST(
       goal: data.goal,
       customPrompt: data.customPrompt,
       waitDaysAfterTouch: data.waitDaysAfterTouch,
+      replyThread: data.replyThread,
       signalsBaseUrl: resolveSignalsBaseUrlFromRequest(req),
       fromContactPage: true,
     });

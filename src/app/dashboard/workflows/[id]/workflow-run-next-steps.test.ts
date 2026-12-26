@@ -19,7 +19,7 @@ import { createEngagement } from "@/lib/db/queries/engagements";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { createWorkflowRun, createWorkflowStep, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { interactions, workflowRuns } from "@/lib/db/schema";
 import { seedNurtureProposalFixture } from "@/lib/db/seed-fixtures/nurture-proposals";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
@@ -87,7 +87,7 @@ describe("the next steps on the run page", () => {
     const shown = text(run.id);
     expect(shown).toContain("Lee ProbeWait and look again");
     expect(shown).toContain("ReasonThey were just written to.");
-    expect(shown).toMatch(/Look againFrom \d+ \w+ \d{4}, or when this happens: They answer\. Signals sets no reminder and starts no new run for this\./);
+    expect(shown).toMatch(/Look againFrom \d+ \w+ \d{4}, the end of the waiting time \([\w/+-]+ time\), or when this happens: They answer\. Signals sets no reminder and starts no new run for this\./);
     expect(shown).toMatch(/Last contact from youAn email on Gmail, \d+ \w+ \d{4}/);
     expect(shown).toContain("Answered sinceUnknown. No later answer was recorded as shared or reported by the agent.");
     expect(shown).toContain("ConnectedUnknown");
@@ -99,6 +99,32 @@ describe("the next steps on the run page", () => {
     expect(shown).toContain("Entries are private unless they are saved as shared, also the ones that the agent records after you have sent a message.");
     expect(shown).toContain("Based onhttps://www.linkedin.com/in/lee — No new post.");
     expect(shown).not.toMatch(/fail|error/i);
+  });
+
+  it("say when the time zone of a date isn't recorded", async () => {
+    const contact = createContact({ name: "Lee Probe", relationshipGoal: "connect" });
+    const run = nurtureRun();
+    await record(run.id, contact.id, { step: "wait", lookAgainAt: "2027-01-08" });
+    expect(text(run.id)).toMatch(/Look againFrom \d+ January 2027 \([\w/+-]+ time\)\. Signals sets no reminder/);
+    const older = JSON.parse(getWorkflowRun(run.id)!.result!) as { nurtureDecisions: Array<{ review?: unknown }> };
+    delete older.nurtureDecisions[0]!.review;
+    db.update(workflowRuns).set({ result: JSON.stringify(older) }).where(eq(workflowRuns.id, run.id)).run();
+    expect(text(run.id)).toMatch(/Look againFrom \d+ January 2027 \(time zone not recorded\)\. Signals sets no reminder/);
+  });
+
+  it.each([
+    ["reply_thread", "posted", "report", "Signals put a short report into the thread that this run was started from."],
+    ["run_thread", "posted", "correction", "Signals put a short corrected report into the thread of this run."],
+    ["reply_thread", "refused", "report", "Signals couldn't put its report into the thread that this run was started from. It is in no other thread."],
+    ["run_thread", "unknown", "report", "It isn't known whether the report from Signals reached the thread of this run. Signals doesn't send it again."],
+  ])("say what became of the report: %s, %s", (thread, state, kind, sentence) => {
+    const run = nurtureRun("completed");
+    expect(markup(run.id)).not.toContain("run-report-state");
+    createWorkflowStep({
+      workflowRunId: run.id, stepIndex: 1, stepType: "tool_call", status: "completed", tool: "completion_card",
+      input: JSON.stringify({ kind, thread, saidWatchdogFailed: false }), output: JSON.stringify({ state }), durationMs: 0,
+    });
+    expect(text(run.id)).toContain(sentence);
   });
 
   it("mark what the agent reported, and show what it wrote as plain text", async () => {
