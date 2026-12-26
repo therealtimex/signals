@@ -13,7 +13,7 @@ import {
   simulationAgents,
   simulationRuns,
 } from "@/lib/db/schema";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, deleteContact } from "@/lib/db/queries/contacts";
 import { calibrateSimulationRun } from "@/lib/db/queries/calibrations";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { logInteraction } from "@/lib/db/queries/interactions";
@@ -31,6 +31,7 @@ import {
   recordSimulationAgentResults,
   startSimulationRun,
   assembleAgentGrounding,
+  resolvePopulationContactIds,
 } from "@/lib/db/queries/simulations";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createIdentity } from "@/lib/db/queries/identities";
@@ -90,6 +91,57 @@ describe("simulation runs (slice 3.1)", () => {
     const agents = (result as { run: { agents: { contactPersonaId: string | null }[] } }).run
       .agents;
     expect(agents[0]?.contactPersonaId).toBeTruthy();
+  });
+
+  describe("the people of a population", () => {
+    // The links are stored in another order than the IDs of the contacts sort in.
+    const ORDER = [3, 1, 4, 2];
+    const link = (contactId: string, dstType: "niche" | "org", dstId: string) =>
+      upsertGraphEdge({
+        edgeType: dstType === "niche" ? "belongs_to_niche" : "works_at",
+        srcType: "contact",
+        srcId: contactId,
+        dstType,
+        dstId,
+        source: "test",
+      });
+    function seedSources() {
+      const niche = upsertNiche({ name: "Robotics" });
+      const org = createOrg({ name: "Acme" });
+      for (const source of ["single", "niche", "org"]) {
+        for (const i of [1, 2, 3, 4]) db.insert(contacts).values({ id: `${source}-${i}`, name: `${source} ${i}` }).run();
+      }
+      for (const i of ORDER) link(`niche-${i}`, "niche", niche.id);
+      for (const i of ORDER) link(`org-${i}`, "org", org.id);
+      return { contactIds: ORDER.map((i) => `single-${i}`), nicheIds: [niche.id], orgIds: [org.id] };
+    }
+
+    it("are the same ones for the same seed: single contacts first, then niches, then companies", () => {
+      const spec = seedSources();
+      expect(resolvePopulationContactIds(spec)).toEqual([
+        "single-3", "single-1", "single-4", "single-2",
+        "niche-3", "niche-1", "niche-4", "niche-2",
+        "org-3", "org-1", "org-4", "org-2",
+      ]);
+      expect(resolvePopulationContactIds({ ...spec, sampleSize: 5, seed: 7 })).toEqual([
+        "single-3", "single-1", "org-2", "niche-2", "org-4",
+      ]);
+      expect(resolvePopulationContactIds({ ...spec, sampleSize: 5, seed: 8 })).toEqual([
+        "org-1", "org-2", "single-3", "niche-2", "single-4",
+      ]);
+    });
+
+    it("leave out a contact of a niche or a company that was deleted, and the run is made", () => {
+      const { nicheIds, orgIds } = seedSources();
+      deleteContact("niche-1");
+      deleteContact("org-2");
+      const { variant } = seedSharedLaunchWithVariant();
+      const { run, agents } = createSimulationRun({ variantId: variant.id, populationSpec: { nicheIds, orgIds } });
+      expect(run.agentCount).toBe(6);
+      expect(agents.map((agent) => agent.contactId).sort()).toEqual([
+        "niche-2", "niche-3", "niche-4", "org-1", "org-3", "org-4",
+      ]);
+    });
   });
 
   it("rejects simulation for local_only launches", () => {

@@ -385,7 +385,7 @@ describe("ExploreMapView", () => {
     expect(change.closest(".pointer-events-none")?.textContent).toContain("1 people");
   });
 
-  it("highlights a niche and hides lines without a request, and opens the drawer on a contact", async () => {
+  it("highlights a niche with a link to a new launch and hides lines without a request, and opens the drawer on a contact", async () => {
     const nicheNode = (id: string, label: string, memberCount: number) => ({
       id: `niche:${id}`, kind: "niche", entityId: id, label, nicheType: "interest", memberCount,
     });
@@ -418,13 +418,21 @@ describe("ExploreMapView", () => {
     const chips = [...container.querySelectorAll<HTMLElement>("button[aria-pressed]")];
     expect(chips.map((chip) => chip.textContent)).toEqual(["AI agents12 members", "Robotics1 member"]);
     expect(drawn()).toEqual([null, true, true]);
+    const newLaunch = () => container.querySelector('a[href^="/dashboard/launches"]');
+    const announced = () => container.querySelector('[role="status"]')!.textContent;
+    expect(newLaunch()).toBeNull();
+    expect(announced()).toBe("");
     await press(chips[1]);
     expect(drawn()[0]).toBe("n1");
+    expect(newLaunch()?.textContent).toBe("New launch for Robotics");
+    expect(newLaunch()?.getAttribute("href")).toBe("/dashboard/launches?audienceNiche=n1");
+    expect(announced()).toContain("starts a launch for Robotics");
     expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
     await press(chips[0]);
     expect(drawn()[0]).toBe("n2");
     await press(chips[0]);
     expect(drawn()[0]).toBeNull();
+    expect(newLaunch()).toBeNull();
 
     const [follows, niches] = container.querySelectorAll<HTMLElement>('[role="switch"]');
     await press(follows);

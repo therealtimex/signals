@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -21,13 +22,35 @@ import {
 } from "@/components/ui/select";
 import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { PLATFORMS } from "@/lib/db/platforms";
+import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
+import { formatPeopleCount } from "@/lib/launches-display";
 
 interface LaunchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess: () => void;
+  onSuccess: (launchId: string) => void;
   editLaunch?: Launch;
+  /** Whom a new launch is for. */
+  audience?: NewLaunchAudience;
+}
+
+type LaunchForm = {
+  name: string;
+  brief: string;
+  status: string;
+  primaryPlatform: string;
+  scope: "shared" | "local_only";
+};
+
+function initialForm(launch?: Launch): LaunchForm {
+  return {
+    name: launch?.name ?? "",
+    brief: launch?.brief ?? "",
+    status: launch?.status ?? "draft",
+    primaryPlatform: launch?.primaryPlatform ?? "none",
+    scope: launch?.scope === "local_only" ? "local_only" : "shared",
+  };
 }
 
 export function LaunchDialog({
@@ -35,31 +58,19 @@ export function LaunchDialog({
   onOpenChange,
   onSuccess,
   editLaunch,
+  audience,
 }: LaunchDialogProps) {
-  const [name, setName] = useState("");
-  const [brief, setBrief] = useState("");
-  const [status, setStatus] = useState<string>("draft");
-  const [primaryPlatform, setPrimaryPlatform] = useState<string>("none");
-  const [scope, setScope] = useState<"shared" | "local_only">("shared");
+  const [form, setForm] = useState(() => initialForm(editLaunch));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (editLaunch) {
-      setName(editLaunch.name);
-      setBrief(editLaunch.brief ?? "");
-      setStatus(editLaunch.status);
-      setPrimaryPlatform(editLaunch.primaryPlatform ?? "none");
-      setScope(editLaunch.scope === "local_only" ? "local_only" : "shared");
-    } else {
-      setName("");
-      setBrief("");
-      setStatus("draft");
-      setPrimaryPlatform("none");
-      setScope("shared");
-    }
+    setForm(initialForm(editLaunch));
     setError(null);
   }, [editLaunch, open]);
+
+  const { name, brief, status, primaryPlatform, scope } = form;
+  const change = (fields: Partial<LaunchForm>) => setForm((current) => ({ ...current, ...fields }));
 
   async function handleSubmit() {
     if (!name.trim()) return;
@@ -73,6 +84,7 @@ export function LaunchDialog({
         status,
         primaryPlatform: primaryPlatform === "none" ? null : primaryPlatform,
         scope,
+        ...(audience ? { audienceSpec: { nicheIds: [audience.nicheId] } } : {}),
       };
 
       const url = editLaunch ? `/api/launches/${editLaunch.id}` : "/api/launches";
@@ -84,8 +96,9 @@ export function LaunchDialog({
       });
 
       if (res.ok) {
+        const saved = (await res.json()) as { id: string };
         onOpenChange(false);
-        onSuccess();
+        onSuccess(saved.id);
         return;
       }
 
@@ -101,6 +114,14 @@ export function LaunchDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{editLaunch ? "Edit Launch" : "New Launch"}</DialogTitle>
+          {audience && (
+            <DialogDescription className="wrap-anywhere">
+              For the niche “{audience.name}”:{" "}
+              {audience.peopleCount === 0
+                ? "it has no people now, so a simulation would have nobody to take."
+                : `${formatPeopleCount(audience.peopleCount)} now, including any the map doesn’t show.`}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="space-y-4">
@@ -109,7 +130,7 @@ export function LaunchDialog({
             <Input
               id="launch-name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => change({ name: e.target.value })}
               placeholder="Summer product launch"
             />
           </div>
@@ -119,7 +140,7 @@ export function LaunchDialog({
             <Textarea
               id="launch-brief"
               value={brief}
-              onChange={(e) => setBrief(e.target.value)}
+              onChange={(e) => change({ brief: e.target.value })}
               rows={4}
               placeholder="What are we launching and why?"
             />
@@ -128,7 +149,7 @@ export function LaunchDialog({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Status</Label>
-              <Select value={status} onValueChange={setStatus}>
+              <Select value={status} onValueChange={(value) => change({ status: value })}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -143,7 +164,7 @@ export function LaunchDialog({
             </div>
             <div className="space-y-2">
               <Label>Platform</Label>
-              <Select value={primaryPlatform} onValueChange={setPrimaryPlatform}>
+              <Select value={primaryPlatform} onValueChange={(value) => change({ primaryPlatform: value })}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -163,7 +184,7 @@ export function LaunchDialog({
             <Label>Scope</Label>
             <Select
               value={scope}
-              onValueChange={(value) => setScope(value as "shared" | "local_only")}
+              onValueChange={(value) => change({ scope: value as LaunchForm["scope"] })}
             >
               <SelectTrigger>
                 <SelectValue />

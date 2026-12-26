@@ -1,6 +1,9 @@
+import Link from "next/link";
+import { getNewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import { listLaunches } from "@/lib/db/queries/launches";
 import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { LaunchesListClient } from "./launches-list-client";
+import { NicheLaunchDialog } from "./niche-launch-dialog";
 
 export default async function LaunchesPage({
   searchParams,
@@ -10,6 +13,7 @@ export default async function LaunchesPage({
     search?: string;
     page?: string;
     includeLocalOnly?: string;
+    audienceNiche?: string | string[];
   }>;
 }) {
   const params = await searchParams;
@@ -31,6 +35,9 @@ export default async function LaunchesPage({
     includeLocalOnly,
   });
 
+  const audience =
+    typeof params.audienceNiche === "string" ? getNewLaunchAudience(params.audienceNiche) : undefined;
+
   return (
     <div className="space-y-6">
       <div>
@@ -39,6 +46,15 @@ export default async function LaunchesPage({
           Plan GTM launches and compare variants in the Wind Tunnel.
         </p>
       </div>
+      {audience && <NicheLaunchDialog key={audience.nicheId} audience={audience} />}
+      {audience === null && (
+        <p className="text-sm">
+          A launch can’t be made for this niche any more.{" "}
+          <Link href="/dashboard/explore" className="underline underline-offset-4">
+            Choose another one on the map
+          </Link>
+        </p>
+      )}
       <LaunchesListClient
         launches={data}
         total={total}

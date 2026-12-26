@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { LaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { LaunchWithDetails } from "@/lib/db/queries/launches";
 import { LaunchDetailView, type LinkedGoalChip } from "./launch-detail-view";
 import { LaunchDialog } from "./launch-dialog";
@@ -10,9 +11,10 @@ import { VariantDialog } from "./variant-dialog";
 interface LaunchDetailClientProps {
   launch: LaunchWithDetails;
   linkedGoals: LinkedGoalChip[];
+  audience: LaunchAudience | null;
 }
 
-export function LaunchDetailClient({ launch, linkedGoals }: LaunchDetailClientProps) {
+export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDetailClientProps) {
   const router = useRouter();
   const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
   const [variantDialogOpen, setVariantDialogOpen] = useState(false);
@@ -23,6 +25,7 @@ export function LaunchDetailClient({ launch, linkedGoals }: LaunchDetailClientPr
       <LaunchDetailView
         launch={launch}
         linkedGoals={linkedGoals}
+        audience={audience}
         onEditLaunch={() => setLaunchDialogOpen(true)}
         onAddVariant={() => {
           setEditingVariantId(null);

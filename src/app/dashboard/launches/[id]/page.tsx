@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getGoal } from "@/lib/db/queries/goals";
+import { describeLaunchAudience } from "@/lib/db/queries/launch-audience";
 import { getLaunchWithDetails } from "@/lib/db/queries/launches";
 import { LaunchDetailClient } from "../launch-detail-client";
 
@@ -21,5 +22,11 @@ export default async function LaunchDetailPage({
     })
     .filter((goal): goal is { id: string; name: string } => goal !== null);
 
-  return <LaunchDetailClient launch={launch} linkedGoals={linkedGoals} />;
+  return (
+    <LaunchDetailClient
+      launch={launch}
+      linkedGoals={linkedGoals}
+      audience={describeLaunchAudience(launch.audienceSpec)}
+    />
+  );
 }

@@ -12,6 +12,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PaginationControls } from "@/components/pagination-controls";
 import type { LaunchWithDetails } from "@/lib/db/queries/launches";
 import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
+import { AUDIENCE_NICHE_PARAM } from "@/lib/launches-display";
 import { LaunchDialog } from "./launch-dialog";
 import { LaunchesListView } from "./launches-list-view";
 
@@ -50,6 +51,7 @@ function LaunchesListInner({
     (mutate: (params: URLSearchParams) => void) => {
       const params = new URLSearchParams(searchParams.toString());
       mutate(params);
+      params.delete(AUDIENCE_NICHE_PARAM);
       router.push(`/dashboard/launches?${params.toString()}`);
     },
     [router, searchParams],
@@ -92,6 +94,7 @@ function LaunchesListInner({
   const createPageUrl = useCallback(
     (nextPage: number) => {
       const params = new URLSearchParams(searchParams.toString());
+      params.delete(AUDIENCE_NICHE_PARAM);
       if (nextPage > 1) {
         params.set("page", String(nextPage));
       } else {
@@ -101,6 +104,11 @@ function LaunchesListInner({
     },
     [searchParams],
   );
+
+  function showNewLaunch() {
+    if (searchParams.has(AUDIENCE_NICHE_PARAM)) router.replace(createPageUrl(page));
+    else router.refresh();
+  }
 
   if (!hasAnyLaunches) {
     return (
@@ -120,7 +128,7 @@ function LaunchesListInner({
         <LaunchDialog
           open={dialogOpen}
           onOpenChange={setDialogOpen}
-          onSuccess={() => router.refresh()}
+          onSuccess={showNewLaunch}
         />
       </>
     );
@@ -197,7 +205,7 @@ function LaunchesListInner({
       <LaunchDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        onSuccess={() => router.refresh()}
+        onSuccess={showNewLaunch}
       />
     </>
   );

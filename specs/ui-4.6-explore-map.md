@@ -225,3 +225,11 @@ Add **`react-force-graph-2d`** (2D-only package — avoids the three.js/A-Frame 
 4. **No request, no new layout.** Chips and switches change only the accessor functions of the graph, never `graphData`. Hovering changes neither, so it draws no frame.
 5. **Opening.** The first 100 steps of the layout run in one go before the first frame, so that the map doesn't outgrow the first view.
 6. **Owner and count.** The owner chip and the count badge share a row above the map and wrap into two where it is too narrow, as on a phone.
+
+## 11. From a niche to a launch (#86)
+
+1. **The way.** While a niche is highlighted, a link over the lower edge of the map leads to `/dashboard/launches?audienceNiche=<id>`. That page opens the New Launch dialog with the niche's name and count. Nothing is saved before Create. The dialog replaces its own address when it closes, so going back leads to the map. For a niche the map wouldn't show (private, merged, archived, gone) the page says so and opens nothing; `audienceNiche` leaves the address with the next search, filter, page or new launch.
+2. **What is stored.** `launches.audience_spec = { "nicheIds": ["<id>"] }`, nothing else. The launch follows the niche: no contacts, no count and no name are stored. The launch's name isn't filled in from the niche, because agents read it, also after the niche became private.
+3. **The count** is the number of people a simulation would choose from at that moment, from the same function (`listPopulationContactIds`), before the sample is taken. A deleted contact whose link is still there doesn't count and isn't chosen. It includes members the map doesn't draw, so it can be higher than `memberCount` on the chip.
+4. **In words.** The launch page and the run page name the niches as they are today, with a badge for private, merged and archived. For an ID without a niche they say "Unknown niche" and show the ID. The run page gives the number of people chosen for the run, not the size of the niche then, which nobody recorded. An audience with any other field is shown as stored.
+5. **Privacy.** The names are looked up for these two pages only (`launch-audience.ts`). This change adds them to no API or agent answer. `get_writing_context` returns the names of a launch's niches, those of private ones only with `includeLocalOnly`.

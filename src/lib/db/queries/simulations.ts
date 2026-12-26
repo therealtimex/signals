@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, SQL } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
@@ -99,7 +99,8 @@ const TERMINAL_STATUSES = new Set<SimulationRun["status"]>([
   "cancelled",
 ]);
 
-const DEFAULT_SAMPLE_SIZE = 100;
+/** The most people a simulation takes when nothing sets a sample size. */
+export const DEFAULT_SAMPLE_SIZE = 100;
 
 function nowUnix(): number {
   return Math.floor(Date.now() / 1000);
@@ -150,6 +151,14 @@ function sampleContactIds(contactIds: string[], sampleSize: number, seed?: numbe
   return scored.slice(0, sampleSize).map((row) => row.id);
 }
 
+/**
+ * The links of a deleted contact stay until the next start. A condition and not a join, so that the
+ * order of the people, and with it the choice for a seed, stays the same.
+ */
+function linkedContactExists(): SQL {
+  return exists(db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, graphEdges.srcId)));
+}
+
 function contactsForNiches(nicheIds: string[]): string[] {
   if (nicheIds.length === 0) return [];
   return db
@@ -162,6 +171,7 @@ function contactsForNiches(nicheIds: string[]): string[] {
         eq(graphEdges.dstType, "niche"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, nicheIds),
+        linkedContactExists(),
       ),
     )
     .all()
@@ -180,6 +190,7 @@ function contactsForOrgs(orgIds: string[]): string[] {
         eq(graphEdges.dstType, "org"),
         eq(graphEdges.scope, "shared"),
         inArray(graphEdges.dstId, orgIds),
+        linkedContactExists(),
         worksAtLinkedSql,
       ),
     )
@@ -187,16 +198,21 @@ function contactsForOrgs(orgIds: string[]): string[] {
     .map((row) => row.contactId);
 }
 
+/** Everyone a population names, each person once, before the sample is taken. */
+export function listPopulationContactIds(spec: PopulationSpec): string[] {
+  const ids = new Set<string>(spec.contactIds ?? []);
+  for (const id of contactsForNiches(spec.nicheIds ?? [])) ids.add(id);
+  for (const id of contactsForOrgs(spec.orgIds ?? [])) ids.add(id);
+  return [...ids];
+}
+
 export function resolvePopulationContactIds(
   spec: PopulationSpec,
   launchAudienceSpec?: string | null,
 ): string[] {
   const merged = mergePopulationSpec(spec, launchAudienceSpec);
-  const ids = new Set<string>(merged.contactIds ?? []);
-  for (const id of contactsForNiches(merged.nicheIds ?? [])) ids.add(id);
-  for (const id of contactsForOrgs(merged.orgIds ?? [])) ids.add(id);
   const sampleSize = merged.sampleSize ?? DEFAULT_SAMPLE_SIZE;
-  return sampleContactIds([...ids], sampleSize, merged.seed);
+  return sampleContactIds(listPopulationContactIds(merged), sampleSize, merged.seed);
 }
 
 function primaryOrgIdForContact(contactId: string): string | undefined {
