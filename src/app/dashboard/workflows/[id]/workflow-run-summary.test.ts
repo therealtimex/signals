@@ -138,10 +138,46 @@ describe("the agent's summary on the page of a run", () => {
       .toBe("Counted by Signals: 1 discovered · 1 committed · 0 awaiting verification");
 
     // Without words of the agent, its name isn't there either.
-    await finish(runId, undefined, { createdContactIds: [contactId] });
-    await show(runId);
+    const wordless = newRun({ networkSnowball: { version: 1 } }, "search");
+    await finish(wordless, undefined, { createdContactIds: [contactId] });
+    await show(wordless);
     expect(words()).toBeUndefined();
     expect(part("run-summary")!.textContent).toMatch(/^SummaryCounted by Signals: 1 discovered/);
+  });
+
+  it.each([
+    ["summary", { summary: "Two people found." }],
+    ["result.summary", { result: { summary: "Two people found." } }],
+  ])("keeps the agent's words from %s when a second end of a Snowball run has none, and counts anew", async (_field, first) => {
+    const runId = newRun({ networkSnowball: { version: 1 } }, "search");
+    const [ada, bo] = ["Ada Probe", "Bo Probe"].map((name) => createContact({ name }).id);
+    await finish(runId, undefined, { createdContactIds: [ada], ...first });
+    await finish(runId, undefined, { createdContactIds: [ada, bo] });
+    await show(runId);
+    expect(words()).toBe("Two people found.");
+    expect(part("run-summary-counted")!.textContent)
+      .toBe("Counted by Signals: 2 discovered · 2 committed · 0 awaiting verification");
+    await finish(runId, "Two people, both checked.");
+    await show(runId);
+    expect(words()).toBe("Two people, both checked.");
+  });
+
+  it("knows the numbers of a Snowball run whose checks weren't finished", async () => {
+    const runId = newRun({ networkSnowball: { version: 1 } }, "search");
+    const line = "3 discovered · 1 committed · 1 awaiting verification · 1 not checked";
+    updateWorkflowRun(runId, { status: "completed", result: JSON.stringify({ summary: `One person found.\n${line}`, snowballCandidates: {} }) });
+    await show(runId);
+    expect(words()).toBe("One person found.");
+    expect(part("run-summary-counted")!.textContent).toBe(`Counted by Signals: ${line}`);
+  });
+
+  it("takes such numbers for the agent's words in a Snowball run that Signals didn't count", async () => {
+    const runId = newRun({ networkSnowball: { version: 1 } }, "search");
+    const line = "3 discovered · 1 committed · 1 awaiting verification";
+    updateWorkflowRun(runId, { status: "completed", result: JSON.stringify({ summary: line }) });
+    await show(runId);
+    expect(words()).toBe(line);
+    expect(part("run-summary-counted")).toBeNull();
   });
 
   it("takes such numbers for the agent's words in a run of another kind", async () => {

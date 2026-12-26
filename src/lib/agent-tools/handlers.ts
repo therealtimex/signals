@@ -98,6 +98,7 @@ import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce }
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
+import { readRunSummary } from "@/lib/workflows/run-summary";
 import { unionCohort } from "@/lib/workflows/run-cohort";
 import {
   DEPLOY_ONLY_TEMPLATE_ERROR,
@@ -2742,10 +2743,20 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const completionSummary = [input.summary, snowballOutcomeSummary]
     .filter((value): value is string => Boolean(value))
     .join("\n") || undefined;
+  // Our line would replace the agent's words, which a run of another kind keeps when a report has none.
+  const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+  const snowballWords = [
+    input.summary,
+    callbackResult.summary,
+    readRunSummary({ config: run.config, result: JSON.stringify(existingResult) })?.reported,
+  ].find(isText);
+  const storedSummary = snowballOutcomeSummary
+    ? [snowballWords, snowballOutcomeSummary].filter(isText).join("\n")
+    : completionSummary;
   const resultJson = JSON.stringify({
     ...existingResult,
     ...callbackResult,
-    ...(completionSummary ? { summary: completionSummary } : {}),
+    ...(storedSummary ? { summary: storedSummary } : {}),
     ...(cohort.contactIds.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
   });
 
