@@ -160,12 +160,46 @@ function contactsUnknownTo(child: WorkflowRun, contactIds: string[]): string[] {
         .where(and(eq(workflowRuns.parentWorkflowId, child.parentWorkflowId), eq(workflowRuns.templateId, child.templateId)))
         .all()
     : [];
+  return contactsMissingFrom([child, ...siblings], contactIds);
+}
+
+function contactsMissingFrom(runs: WorkflowRun[], contactIds: string[]): string[] {
   const known = new Set<string>();
-  for (const run of [child, ...siblings]) {
+  for (const run of runs) {
     if (run.status === "failed" && readCascadeRecord(run)[START_FAILED_KEY] === true) continue;
     for (const id of contactsPassedTo(run)) known.add(id);
   }
   return contactIds.filter((id) => !known.has(id));
+}
+
+/**
+ * Name the contacts that the follow-on runs of an answer don't have. Once more after their start,
+ * because a run that fails there has nobody.
+ */
+export function nameContactsNotPassedOn(
+  result: DispatchCascadeResult,
+  contactIds: string[],
+): DispatchCascadeResult {
+  const all = [...new Set(contactIds)];
+  const contactsNotPassedOn = (result.childRunIds ?? []).flatMap((childRunId): ContactsNotPassedOn[] => {
+    const child = db.select().from(workflowRuns).where(eq(workflowRuns.id, childRunId)).get();
+    const template = child?.templateId
+      ? db.select().from(workflowTemplates).where(eq(workflowTemplates.id, child.templateId)).get()
+      : undefined;
+    const action = FOLLOW_ON_ACTION_OPTIONS.find(({ value, targetTemplateName }) =>
+      // By its id too, because somebody can have renamed the workflow since.
+      (template && targetTemplateName === template.name) ||
+      (child?.parentWorkflowId && runEndFollowOnId(child.parentWorkflowId, value) === child.id))?.value;
+    if (!child || !action) return [];
+    // At the end of a run, an agent may have started a run for some of the rest before. An agent that
+    // dispatches a run itself hears only about that one.
+    const rest = readCascadeRecord(child)[STARTED_BY_KEY] === "dispatch"
+      ? contactsMissingFrom([child], all)
+      : contactsUnknownTo(child, all);
+    return rest.length > 0 ? [{ followOnAction: action, childRunId, contactIds: rest }] : [];
+  });
+  const { contactsNotPassedOn: _before, ...others } = result;
+  return contactsNotPassedOn.length > 0 ? { ...others, contactsNotPassedOn } : others;
 }
 
 /**
@@ -213,7 +247,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
   const childRunIds: string[] = [];
   const existingChildRunIds: string[] = [];
-  const contactsNotPassedOn: ContactsNotPassedOn[] = [];
   const targetTemplateNames: string[] = [];
   const leftOut: FollowOnActionType[] = [];
   const createdContactIds = [...new Set(input.createdContactIds)];
@@ -227,10 +260,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
       childRunIds.push(existing.id);
       existingChildRunIds.push(existing.id);
       if (targetTemplate) targetTemplateNames.push(targetTemplate.name);
-      const contactIds = contactsUnknownTo(existing, createdContactIds);
-      if (contactIds.length > 0) {
-        contactsNotPassedOn.push({ followOnAction: action, childRunId: existing.id, contactIds });
-      }
       continue;
     }
     if (!targetTemplate) continue;
@@ -268,13 +297,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
     childRunIds.push(childRun.id);
     targetTemplateNames.push(targetTemplate.name);
-    // At the end of a run, an agent may have started a run for some of the rest before.
-    const contactIds = input.atRunEnd
-      ? contactsUnknownTo(childRun, createdContactIds)
-      : createdContactIds.slice(passedOn.length);
-    if (contactIds.length > 0) {
-      contactsNotPassedOn.push({ followOnAction: action, childRunId: childRun.id, contactIds });
-    }
   }
 
   const reason = leftOut.length > 0
@@ -288,7 +310,7 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     };
   }
 
-  return {
+  return nameContactsNotPassedOn({
     triggered: true,
     childRunIds,
     childRunId: childRunIds[0],
@@ -297,7 +319,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     followOnActions: actionsToExecute,
     followOnAction: actionsToExecute[0],
     ...(existingChildRunIds.length > 0 ? { existingChildRunIds } : {}),
-    ...(contactsNotPassedOn.length > 0 ? { contactsNotPassedOn } : {}),
     ...(reason ? { reason } : {}),
-  };
+  }, createdContactIds);
 }

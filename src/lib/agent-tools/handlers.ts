@@ -93,7 +93,7 @@ import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writ
 import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
-import { dispatchWorkflowCascade, type DispatchCascadeResult } from "@/lib/workflows/chaining";
+import { dispatchWorkflowCascade, nameContactsNotPassedOn, type DispatchCascadeResult } from "@/lib/workflows/chaining";
 import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx, WAITING_RUN_MESSAGE } from "@/lib/agents/run-template-via-rtx";
 import { readRunAhead } from "@/lib/rtx/waiting-run-record";
@@ -2238,8 +2238,10 @@ export async function handleDispatchFollowOnWorkflow(
     if (childRun?.status === "failed") {
       // The orchestrator isn't done, so this answer closes neither its terminal nor its browser.
       const errors = parseSerializedStrings(childRun.errors).join(" ");
+      const { contactsNotPassedOn } = nameContactsNotPassedOn(result, input.contactIds ?? []);
       return {
         ...response,
+        ...(contactsNotPassedOn ? { contactsNotPassedOn } : {}),
         success: false,
         reason: `The follow-on run ${childRun.id} was created, but it failed. ${errors}`.trim(),
       };
@@ -2251,7 +2253,7 @@ export async function handleDispatchFollowOnWorkflow(
     return {
       ...response,
       contactsNotPassedOn: result.contactsNotPassedOn,
-      message: `A run of this workflow takes at most ${PROFILE_PIPELINE_MAX_BATCH} contacts, so it got the first ${PROFILE_PIPELINE_MAX_BATCH}. Call dispatch_follow_on_workflow again for those in contactsNotPassedOn.`,
+      message: `A run of this workflow takes at most ${PROFILE_PIPELINE_MAX_BATCH} contacts, so it got the first ${PROFILE_PIPELINE_MAX_BATCH}. Call dispatch_follow_on_workflow again for those in contactsNotPassedOn. This answer doesn't close your terminal and browser. If you don't start another run, close them yourself.`,
     };
   }
 

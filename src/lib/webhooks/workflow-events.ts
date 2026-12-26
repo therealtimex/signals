@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates, contacts, contactIdentities } from "@/lib/db/schema";
 import {
   dispatchWorkflowCascade,
+  nameContactsNotPassedOn,
   readWorkflowCascadeConfig,
   withFailedStart,
   type DispatchCascadeResult,
@@ -510,7 +511,7 @@ export async function emitWorkflowCompletedEvent(
         cascadeResult.childRunIds.map((id) => mayLaunch && launchFollowOnOnce(id)),
       );
       cascadeResult = {
-        ...cascadeResult,
+        ...nameContactsNotPassedOn(cascadeResult, cascadeContactIds),
         childRuns: cascadeResult.childRunIds.map((id, index) => {
           const child = getWorkflowRun(id);
           const waiting = readRunAhead(child);

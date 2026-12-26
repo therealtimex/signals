@@ -351,6 +351,17 @@ describe("the contacts of a follow-on that failed", () => {
     return refused;
   };
 
+  it("are all named by the same report, also those over the limit of one run", async () => {
+    withProfilePipeline();
+    const run = parentRun(["profile_pipeline"]);
+    const everybody = ["deleted-contact", ...Array.from({ length: 59 }, (_, index) => contact(`Probe ${index}`))];
+    const { cascadeResult } = await report(run.id, "completed", everybody);
+    expect(cascadeResult!.childRuns).toMatchObject([{ status: "failed" }]);
+    expect(cascadeResult!.contactsNotPassedOn).toEqual([
+      { followOnAction: "profile_pipeline", childRunId: cascadeResult!.childRunId, contactIds: everybody },
+    ]);
+  });
+
   it("are named by the next report when it failed at its start, until a run has them", async () => {
     const { run, ada, next, named } = await namedAfter(() => refused);
     expect(await next()).toEqual(named);

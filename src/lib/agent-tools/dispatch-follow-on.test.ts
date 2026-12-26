@@ -80,7 +80,7 @@ describe("dispatch_follow_on_workflow Agent Tool", () => {
       expect(first).toMatchObject({
         success: true,
         contactsNotPassedOn: [{ followOnAction: "profile_pipeline", childRunId: first.childRunId, contactIds }],
-        message: expect.stringContaining("Call dispatch_follow_on_workflow again"),
+        message: expect.stringMatching(/Call dispatch_follow_on_workflow again.*This answer doesn't close your terminal and browser\./),
       });
       await vi.waitFor(() => expect(reached).toEqual(everybody.slice(0, 50)));
       // The orchestrator still has a call to make, so its terminal and its browser stay.
@@ -101,6 +101,19 @@ describe("dispatch_follow_on_workflow Agent Tool", () => {
       });
       expect(result.contactsNotPassedOn).toBeUndefined();
       expect(JSON.parse(getWorkflowRun(result.childRunId!)!.config!).targetContactIds).toEqual(contactIds);
+    });
+
+    it("names everybody when the run fails at its start", async () => {
+      withProfilePipeline();
+      const contactIds = Array.from({ length: 59 }, (_, index) => createContact({ name: `Probe ${index}` }).id);
+      const withDeleted = ["deleted-contact", ...contactIds];
+      const result = await handleDispatchFollowOnWorkflow({
+        parentWorkflowRunId: parentRun().id, followOnAction: "profile_pipeline", contactIds: withDeleted,
+      });
+      expect(result).toMatchObject({ success: false, childRunStatus: "failed", reason: expect.stringContaining("deleted-contact") });
+      expect(result.contactsNotPassedOn).toEqual([
+        { followOnAction: "profile_pipeline", childRunId: result.childRunId, contactIds: withDeleted },
+      ]);
     });
 
     it("says so when the run fails, and leaves the orchestrator at work", async () => {
