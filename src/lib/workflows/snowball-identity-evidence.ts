@@ -23,6 +23,7 @@ import { PlatformTargetError } from "@/lib/platforms/target-errors";
 import { sha256 } from "@/lib/writing/hash";
 import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
 import { isNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
+import { countUnavailableProfilesInARow } from "@/lib/workflows/snowball-candidates";
 import {
   assertNetworkSnowballTargetLeaseCurrent,
   getNetworkSnowballTargetFromRunConfig,
@@ -986,6 +987,21 @@ export function extractLinkedInProfileDomObservation(): Pick<
 const LINKEDIN_TOP_CARD_POLL_INTERVAL_MS = 150;
 const LINKEDIN_TOP_CARD_POLL_ATTEMPTS = 54;
 
+/**
+ * The Signals CLI gives up after 60 seconds and then asks again. A second look at a profile starts
+ * only when it can end before that, counted from the start of the check.
+ */
+const CHECK_TIME_LIMIT_MS = 55_000;
+const UNAVAILABLE_RETRY_WAIT_MS = 5_000;
+const MIN_PROFILE_LOAD_MS = 5_000;
+
+/** How long the second load of a profile may take, or null when no time is left for one. */
+function profileReloadTimeout(startedAt: number): number | null {
+  const left = CHECK_TIME_LIMIT_MS - (Date.now() - startedAt) - UNAVAILABLE_RETRY_WAIT_MS -
+    LINKEDIN_TOP_CARD_POLL_ATTEMPTS * LINKEDIN_TOP_CARD_POLL_INTERVAL_MS;
+  return left < MIN_PROFILE_LOAD_MS ? null : Math.min(left, 30_000);
+}
+
 async function readLinkedInProfileDomWithBoundedPolling(
   page: Page,
 ): Promise<ReturnType<typeof extractLinkedInProfileDomObservation>> {
@@ -1002,7 +1018,7 @@ async function observeLinkedInProfileOnPage(
   page: Page,
   proposedProfileUrl: string,
   expectedHandle: string,
-  options: { navigateHome: boolean },
+  options: { navigateHome: boolean; reloadTimeout?: number },
   state: { identityConfirmed: boolean },
 ): Promise<LinkedInProfileObservation> {
   if (options.navigateHome) {
@@ -1056,11 +1072,12 @@ async function observeLinkedInProfileOnPage(
   // Once the owner is confirmed on this page it stays confirmed for the one
   // bounded retry: a retry reuses an in-place candidate visit instead of
   // probing again, so the candidate is never visited twice and the retry adds
-  // no destination at all when the page is already there.
-  if (!onProposedProfile()) {
+  // no destination at all when the page is already there. Only a profile that
+  // LinkedIn called unavailable is loaded again: the page itself is the answer.
+  if (options.reloadTimeout !== undefined || !onProposedProfile()) {
     await page.goto(proposedProfileUrl, {
       waitUntil: "domcontentloaded",
-      timeout: 30_000,
+      timeout: options.reloadTimeout ?? 30_000,
     });
   }
   const extracted = await readLinkedInProfileDomWithBoundedPolling(page);
@@ -1217,6 +1234,10 @@ function isLeaseBackedBrowserTargetError(error: unknown): boolean {
     error.reason === "browser_target_unavailable";
 }
 
+function isProfileUnavailable(error: unknown): boolean {
+  return error instanceof SnowballIdentityEvidenceError && error.reason === "profile_unavailable";
+}
+
 async function settleLinkedInPageForRetry(page: Page | null): Promise<void> {
   if (!page) return;
   await page.waitForLoadState("domcontentloaded", { timeout: 2_000 }).catch(() => undefined);
@@ -1226,6 +1247,7 @@ export async function attestSnowballLinkedInIdentity(
   input: SnowballLinkedInAttestationInput,
   options: SnowballLinkedInAttestationOptions = {},
 ): Promise<SnowballLinkedInAttestationResult> {
+  const startedAt = Date.now();
   if (!canonicalLinkedInProfile(input.profileUrl)) {
     throw new SnowballIdentityEvidenceError(
       "profile_url_invalid",
@@ -1243,6 +1265,10 @@ export async function attestSnowballLinkedInIdentity(
       "LinkedIn identity attestation requires the server-bound authenticated LinkedIn browser target for this run.",
     );
   }
+  const unavailableInARow = countUnavailableProfilesInARow(
+    run.id,
+    Math.max(0, ...readEvidenceLedger(run).map(({ observedAt }) => observedAt)),
+  );
   let renewedTarget = renewLinkedInSnowballTargetForAttestation(browserTarget, run.id);
   const attestationHandle = () =>
     renewedTarget.verifiedHandle ?? renewedTarget.expectedHandle ?? expectedHandle;
@@ -1251,7 +1277,7 @@ export async function attestSnowballLinkedInIdentity(
   let observedPicture: ObservedProfilePicture | null | undefined;
   const runAttempt = async (
     page: Page | null,
-    navigateHome: boolean,
+    navigation: { navigateHome: boolean; reloadTimeout?: number },
   ): Promise<SnowballLinkedInAttestationResult> => {
     const observation = options.observe
       ? await options.observe(
@@ -1263,7 +1289,7 @@ export async function attestSnowballLinkedInIdentity(
           page!,
           input.profileUrl,
           attestationHandle(),
-          { navigateHome },
+          navigation,
           observeState,
         );
     const picture = observedProfilePicture(observation);
@@ -1370,17 +1396,35 @@ export async function attestSnowballLinkedInIdentity(
     };
   };
 
+  /** One more look, because LinkedIn can call a profile unavailable that it shows a little later. */
+  const retryUnavailable = async (
+    page: Page | null,
+    firstError: unknown,
+  ): Promise<SnowballLinkedInAttestationResult> => {
+    // Right after another profile was unavailable, asking twice would only add requests.
+    const reloadTimeout = unavailableInARow === 0 ? profileReloadTimeout(startedAt) : null;
+    if (reloadTimeout === null) throw firstError;
+    try {
+      await page?.waitForTimeout(UNAVAILABLE_RETRY_WAIT_MS);
+      return await runAttempt(page, { navigateHome: false, reloadTimeout });
+    } catch (error) {
+      // When the second look fails on the way, LinkedIn's first answer is still what we know.
+      throw error instanceof SnowballIdentityEvidenceError ? error : firstError;
+    }
+  };
+
   const runAttempts = async (page: Page | null): Promise<SnowballLinkedInAttestationResult> => {
     try {
-      return await runAttempt(page, true);
+      return await runAttempt(page, { navigateHome: true });
     } catch (error) {
+      if (isProfileUnavailable(error)) return retryUnavailable(page, error);
       if (!isRetryableLinkedInAttestationError(error)) throw error;
       if (isLeaseBackedBrowserTargetError(error)) {
         renewedTarget = renewLinkedInSnowballTargetForAttestation(renewedTarget, run.id);
       } else {
         await settleLinkedInPageForRetry(page);
       }
-      return runAttempt(page, false);
+      return runAttempt(page, { navigateHome: false });
     }
   };
 

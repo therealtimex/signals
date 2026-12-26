@@ -242,6 +242,32 @@ export function recordSnowballCandidateFailure(input: {
   );
 }
 
+/** Only after these did a check read the profile page that it compares. */
+const PAGE_READ_REASONS = ["profile_name_mismatch", "profile_corroboration_missing"];
+
+/**
+ * How many different profiles LinkedIn has called unavailable in this run since a check last read a
+ * profile page. One profile asked again counts once. Failures that say nothing about LinkedIn's
+ * answer, such as a lost browser, neither count nor start the count again.
+ */
+export function countUnavailableProfilesInARow(
+  workflowRunId: string,
+  lastAttestedAt: number,
+): number {
+  const histories = db.select({ history: snowballCandidates.failureHistory })
+    .from(snowballCandidates)
+    .where(eq(snowballCandidates.workflowRunId, workflowRunId))
+    .all()
+    .map(({ history }) => parseFailureHistory(history));
+  const lastReadAt = histories.flat().reduce(
+    (latest, { reason, at }) => PAGE_READ_REASONS.includes(reason) ? Math.max(latest, at) : latest,
+    lastAttestedAt,
+  );
+  return histories.filter((history) =>
+    history.some(({ reason, at }) => reason === "profile_unavailable" && at > lastReadAt)
+  ).length;
+}
+
 function snowballCandidateConditions(filter: SnowballCandidateFilter) {
   const search = filter.search?.trim();
   return and(
