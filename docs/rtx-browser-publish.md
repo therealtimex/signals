@@ -115,7 +115,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 | `GET /api/content/publish-jobs` | Poll job status from Content list |
 | `GET`, `POST /api/content/publish-jobs/:id` | What the publish scripts ask: the job, and for a LinkedIn repost the one run that may post |
 | `POST /api/content/publish-jobs/:id/open-thread` | Focus RTX on job thread |
-| `POST /api/content/publish-jobs/:id/retry` | Send a failed job again as a new job. No body: text, kind, source post, further posts, media and targets come from the failed job |
+| `POST /api/content/publish-jobs/:id/retry` | Send a failed job again as a new job. No body: text, kind, source post, further posts, media and targets come from the failed job. Refused while a job of the post is running, and when an agent reported a target of that job as published |
 | `POST /api/content/publish` | **410 Gone** — use send-to-agent |
 
 ## Agent-tools (publish lane)

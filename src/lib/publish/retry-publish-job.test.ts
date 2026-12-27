@@ -1,15 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import { POST as retryRoute } from "@/app/api/content/publish-jobs/[id]/retry/route";
 import { db } from "@/lib/db/client";
 import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/queries/content";
+import { createMediaAsset, linkMediaToContent } from "@/lib/db/queries/media";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import {
   createPublishJob,
   getPublishJobById,
   listPublishJobsForContentItem,
   markPublishJobLaunchFailed,
+  markStalePublishJobFailed,
 } from "@/lib/db/queries/publish-jobs";
-import { platformTargets, publishJobs } from "@/lib/db/schema";
+import { contentItems, platformTargets, publishJobs } from "@/lib/db/schema";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
 import { retryErrorMessage } from "@/lib/publish/client-errors";
 import { retryPublishJob } from "@/lib/publish/retry-publish-job";
@@ -23,6 +29,11 @@ const env: NodeJS.ProcessEnv = {
   RTX_API_BASE_URL: "http://127.0.0.1:3001",
   SIGNALS_RTX_WORKSPACE_SLUG: "signals",
 };
+
+/** Stands for the folder where RealTimeX keeps its workspaces: the agent's brief is written there. */
+let storageDir = "";
+const briefOf = (jobId: string) =>
+  readFileSync(join(storageDir, "working-data", "signals", "publish-jobs", jobId, "brief.md"), "utf8");
 
 const rtx = vi.fn(async (input: RequestInfo | URL) => {
   const url = String(input);
@@ -57,10 +68,46 @@ function failedJob(input: { payload?: Partial<PublishJobPayload>; targets?: Publ
 
 const retry = (jobId: string) => retryPublishJob({ jobId }, env, rtx as unknown as typeof fetch);
 
+/** Asks the route, with the settings of the process. */
+function pressRoute(jobId: string): Promise<Response> {
+  for (const key of ["RTX_APP_ID", "RTX_API_BASE_URL", "SIGNALS_RTX_WORKSPACE_SLUG", "STORAGE_DIR"]) vi.stubEnv(key, env[key]);
+  vi.stubGlobal("fetch", rtx);
+  return retryRoute(
+    new Request(`http://127.0.0.1:4555/api/content/publish-jobs/${jobId}/retry`, { method: "POST" }),
+    { params: Promise.resolve({ id: jobId }) },
+  );
+}
+
 describe("retryPublishJob (#823)", () => {
   beforeEach(() => {
     resetCoreTables();
     rtx.mockClear();
+    storageDir = mkdtempSync(join(tmpdir(), "signals-retry-tests-"));
+    env.STORAGE_DIR = storageDir;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  it("sends the images of the failed job, in their order", async () => {
+    const { jobId } = failedJob({ payload: { mediaAssetIds: ["asset-2", "asset-1"] } });
+    const result = await retry(jobId);
+    expect(result.success && result.payload.mediaAssetIds).toEqual(["asset-2", "asset-1"]);
+  });
+
+  it("gives the agent the address of the Signals that was asked", async () => {
+    const first = await retryPublishJob(
+      { jobId: failedJob().jobId, signalsBaseUrl: "http://127.0.0.1:4321" }, env, rtx as unknown as typeof fetch,
+    );
+    expect(first.success && briefOf(first.jobId)).toContain("http://127.0.0.1:4321/api/agent-tools/invoke");
+
+    const { jobId } = failedJob();
+    const answer = await pressRoute(jobId);
+    expect(answer.status).toBe(202);
+    expect(briefOf((await answer.json()).jobId)).toContain("http://127.0.0.1:4555/api/agent-tools/invoke");
   });
 
   it("sends to the profiles of the failed job, and to no other", async () => {
@@ -126,6 +173,66 @@ describe("retryPublishJob (#823)", () => {
     expect(rtx).not.toHaveBeenCalled();
   });
 
+  it("refuses a job whose target an agent reported as published, and leaves the post alone", async () => {
+    for (const status of ["failed", "draft"] as const) {
+      const { itemId, jobId } = failedJob({
+        targets: [{ platform: "linkedin", status: "failed" }, { platform: "x", status: "published" }],
+      });
+      updateContentItem(itemId, { status });
+      expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_published", httpStatus: 409 });
+      expect(listPublishJobsForContentItem(itemId)).toHaveLength(1);
+      expect(getContentItem(itemId)?.status).toBe(status);
+    }
+    expect(rtx).not.toHaveBeenCalled();
+  });
+
+  it("names a job that hangs, and sends it again once it is marked failed", async () => {
+    const { jobId } = failedJob();
+    db.update(publishJobs).set({ status: "publishing", updatedAt: 100 }).where(eq(publishJobs.id, jobId)).run();
+    expect(await retry(jobId)).toMatchObject({ errorCode: "retry_stalled", httpStatus: 409 });
+    markStalePublishJobFailed(jobId);
+    expect(await retry(jobId)).toMatchObject({ success: true });
+  });
+
+  it.each(["failed", "superseded"] as const)("knows the last of two jobs of the same second when the first is %s", async (status) => {
+    const { itemId, jobId } = failedJob();
+    const later = createPublishJob({
+      contentItemId: itemId,
+      payload: { kind: "original", text: "Newer", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+      platforms: ["x"],
+    });
+    markPublishJobLaunchFailed(later.id, "No", "launch_failed");
+    db.update(publishJobs).set({ status }).where(eq(publishJobs.id, jobId)).run();
+    db.update(publishJobs).set({ createdAt: 100 }).where(eq(publishJobs.contentItemId, itemId)).run();
+    expect(listPublishJobsForContentItem(itemId).map(({ id }) => id)).toEqual([later.id, jobId]);
+    expect(await retry(jobId)).toMatchObject({ success: false });
+    expect(await retry(later.id)).toMatchObject({ success: true, payload: { text: "Newer" } });
+  });
+
+  describe("sets a post back to failed only when", () => {
+    const refuses = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/cli/send-message/")
+        ? Response.json({ success: false, error: "No" }, { status: 503 })
+        : rtx(input));
+    const refusedRetry = (jobId: string) => retryPublishJob({ jobId }, env, refuses as unknown as typeof fetch);
+
+    it("it was failed before", async () => {
+      const failed = failedJob();
+      const draft = failedJob();
+      updateContentItem(draft.itemId, { status: "draft" });
+      for (const { jobId } of [failed, draft]) expect(await refusedRetry(jobId)).toMatchObject({ errorCode: "rtx_unavailable" });
+      expect(getContentItem(failed.itemId)?.status).toBe("failed");
+      expect(getContentItem(draft.itemId)?.status).toBe("draft");
+    });
+
+    it("the attempt made it a draft", async () => {
+      const { itemId, jobId } = failedJob({ targets: [{ platform: "x", targetId: "gone", status: "failed" }] });
+      db.update(contentItems).set({ updatedAt: 100 }).where(eq(contentItems.id, itemId)).run();
+      expect(await refusedRetry(jobId)).toMatchObject({ errorCode: "invalid_target" });
+      expect(getContentItem(itemId)?.updatedAt).toBe(100);
+    });
+  });
+
   it("doesn't get around the approval of a writing draft", async () => {
     const target = profile("x", "@one");
     const writing = (text: string, assetIds: string[] = []) => mergeContentWriting({}, {
@@ -144,7 +251,30 @@ describe("retryPublishJob (#823)", () => {
     // The same text and media get as far as the approval, which this draft doesn't have.
     updateContentItem(itemId, { platformData: writing("Hello") });
     expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "writing_approval_required" });
+    // What was approved for another place isn't a fault of the profile, which the person could look for.
+    updateContentItem(itemId, { contentType: "thread" });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "writing_artifact_stale" });
     expect(listPublishJobsForContentItem(itemId)).toHaveLength(1);
+  });
+
+  it("compares the further posts of an approved writing draft", async () => {
+    const platformData = (texts: string[]) => mergeContentWriting({}, {
+      schemaVersion: 1, surface: "x/thread", capability: { publish: "direct" },
+      units: buildWritingUnits(texts), targetId: "target-1", variantId: "variant-1",
+    });
+    const { itemId, jobId } = failedJob({ payload: { threadTexts: ["Two"] } });
+    updateContentItem(itemId, { status: "approved", contentType: "thread", platformData: platformData(["Hello", "Other"]) });
+    expect(await retry(jobId)).toMatchObject({ errorCode: "retry_text_changed" });
+    updateContentItem(itemId, { platformData: platformData(["Hello", "Two"]) });
+    expect(await retry(jobId)).toMatchObject({ errorCode: "writing_approval_required" });
+  });
+
+  it.each([
+    ["draft", false], ["approved", false], ["failed", true],
+  ] as const)("compares the text of a post that is %s with the job's: sent %s", async (status, success) => {
+    const { itemId, jobId } = failedJob();
+    updateContentItem(itemId, { status, body: "Changed" });
+    expect(await retry(jobId)).toMatchObject(success ? { success, payload: { text: "Hello" } } : { success, errorCode: "retry_text_changed" });
   });
 
   describe("on a draft that no agent took", () => {
@@ -174,6 +304,19 @@ describe("retryPublishJob (#823)", () => {
       expect(rtx).not.toHaveBeenCalled();
     });
 
+    it("compares the images that the draft stores", async () => {
+      const [one, two] = ["one.png", "two.png"].map((name) =>
+        createMediaAsset({ filename: name, storagePath: name, mimeType: "image/png", fileSize: 10 }).id);
+      const { itemId, jobId } = draft({ ...quote, mediaAssetIds: [one] });
+      linkMediaToContent(two, itemId);
+      expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_text_changed" });
+      const same = draft({ ...quote, mediaAssetIds: [one, two] });
+      for (const id of [one, two]) linkMediaToContent(id, same.itemId);
+      expect(await retry(same.jobId)).toMatchObject({ success: true, payload: { mediaAssetIds: [one, two] } });
+      const unstored = draft({ ...quote, mediaAssetIds: [one] });
+      expect(await retry(unstored.jobId)).toMatchObject({ success: true, payload: { mediaAssetIds: [one] } });
+    });
+
     it.each([
       ["with the same further posts", JSON.stringify({ threadTexts: ["Two"] })],
       ["that never stored them", null],
@@ -181,6 +324,19 @@ describe("retryPublishJob (#823)", () => {
       const { jobId } = draft({ threadTexts: ["Two"] }, { contentType: "thread", ...(platformData ? { platformData } : {}) });
       expect(await retry(jobId)).toMatchObject({ success: true, payload: { text: "Hello", threadTexts: ["Two"] } });
     });
+  });
+
+  it("answers a refusal with its status and code", async () => {
+    const missing = await pressRoute("pj_missing");
+    expect([missing.status, (await missing.json()).errorCode]).toEqual([404, "not_found"]);
+    const { jobId } = failedJob();
+    db.update(publishJobs).set({ status: "completed" }).where(eq(publishJobs.id, jobId)).run();
+    const done = await pressRoute(jobId);
+    expect([done.status, (await done.json()).errorCode]).toEqual([409, "retry_not_failed"]);
+
+    vi.stubEnv("SIGNALS_INSTANCE", "dev");
+    const guarded = await pressRoute(jobId);
+    expect([guarded.status, (await guarded.json()).code]).toEqual([403, "DEV_INSTANCE_GUARD"]);
   });
 
   it("is refused on a Dev instance before anything else", async () => {
@@ -195,26 +351,30 @@ describe("retryPublishJob (#823)", () => {
 });
 
 describe("retryErrorMessage", () => {
+  const raw = "Publish target not found: tgt_12 <html>x</html> fetch failed";
+
   it.each([
-    "standalone", "permission_required", "rtx_unavailable", "launch_failed", "invalid_target", "connection_unavailable",
-    "writing_approval_required", "writing_artifact_stale", "retry_text_changed", "retry_in_progress", "retry_not_failed",
-    "retry_outdated", "invalid_status", "not_found", "capability_unsupported", "invalid_request", undefined,
-  ])("tells the person what to do for %s", (errorCode) => {
-    const message = retryErrorMessage({ errorCode, error: "The reason." });
-    expect(message).toMatch(/press Retry again|Reload the page|Ask your agent/);
-    expect(message).not.toMatch(/\.\.|undefined/);
+    "standalone", "permission_required", "terminal_dispatch_required", "rtx_unavailable", "launch_failed", "invalid_target",
+    "connection_unavailable", "writing_approval_required", "writing_artifact_stale", "retry_text_changed", "retry_published",
+    "retry_stalled", "retry_in_progress", "retry_not_failed", "retry_outdated", "invalid_status", "not_found",
+    "capability_unsupported", "invalid_request", "another_code", undefined,
+  ])("tells the person what to do for %s, and shows nothing of the raw reason", (errorCode) => {
+    const message = retryErrorMessage({ errorCode, error: raw });
+    expect(message).toMatch(/press Retry again|Reload the page|ask your agent|post it yourself|Look at the profile/i);
+    expect(message).not.toMatch(/undefined|\.\.|tgt_12|html|fetch failed/);
   });
 
   it("names the step before the next try", () => {
-    expect(retryErrorMessage({ errorCode: "standalone", error: "Publishing requires the RealTimeX Local App" }))
+    expect(retryErrorMessage({ errorCode: "standalone" }))
       .toBe("Publishing works only when Signals runs inside RealTimeX. Open Signals there, then press Retry again.");
     expect(retryErrorMessage({ errorCode: "permission_required" }))
       .toBe("Grant 'Desktop Runtime Sessions' to Signals in RealTimeX → Local Apps. Then press Retry again.");
+    expect(retryErrorMessage({ errorCode: "retry_stalled" })).toContain("choose Mark failed");
+    expect(retryErrorMessage({ errorCode: "launch_failed" })).toContain("Make sure that RealTimeX is running");
   });
 
-  it("keeps a text that already says what to do", () => {
+  it("keeps the text of a guard in front of the route", () => {
     const error = "Look at the profile first.";
-    expect(retryErrorMessage({ errorCode: "another_code", error })).toBe(error);
     expect(retryErrorMessage({ code: "DEV_INSTANCE_GUARD", error })).toBe(error);
   });
 });

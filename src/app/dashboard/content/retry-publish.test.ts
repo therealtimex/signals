@@ -1,18 +1,22 @@
 // @vitest-environment happy-dom
 // The list, its hook, the routes and the database are real; RealTimeX is a stand-in and nothing leaves the process.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as listJobs } from "@/app/api/content/publish-jobs/route";
+import { POST as markFailed } from "@/app/api/content/publish-jobs/[id]/fail/route";
 import { POST as retryJob } from "@/app/api/content/publish-jobs/[id]/retry/route";
 import { POST as sendToAgent } from "@/app/api/content/send-to-agent/route";
 import { ContentListClient } from "@/app/dashboard/content/content-list-client";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
 import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/queries/content";
-import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
+import { createPublishJob, listPublishJobsForContentItem, markPublishJobLaunchFailed } from "@/lib/db/queries/publish-jobs";
 import { publishJobs } from "@/lib/db/schema";
 import type { ContentItemWithPost } from "@/lib/db/types";
 import { resetCoreTables } from "@/test/db";
@@ -44,6 +48,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (url.startsWith("/api/content/publish-jobs?")) return readAnswer?.() ?? listJobs(new Request(APP + url));
   const retried = /^\/api\/content\/publish-jobs\/([^/]+)\/retry$/.exec(url);
   if (retryAnswer && (retried || url === "/api/content/send-to-agent")) return retryAnswer();
+  const failed = /^\/api\/content\/publish-jobs\/([^/]+)\/fail$/.exec(url);
+  if (failed) return markFailed(new Request(APP + url, init), { params: Promise.resolve({ id: failed[1] }) });
   if (retried) return retryJob(new Request(APP + url, init), { params: Promise.resolve({ id: retried[1] }) });
   if (url === "/api/content/send-to-agent") return sendToAgent(new Request(APP + url, init));
   if (url.endsWith("/cli/get-workspace/signals")) return Response.json({ workspace: { slug: "signals", id: "ws" } });
@@ -77,6 +83,7 @@ async function failedJob(contentType: "post" | "thread", payload: Record<string,
 
 describe("Retry in the content list (#823)", () => {
   let container: HTMLDivElement;
+  let storageDir: string;
   let root: Root;
 
   beforeEach(() => {
@@ -85,6 +92,8 @@ describe("Retry in the content list (#823)", () => {
     agentTakesJob = true;
     readAnswer = null;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    storageDir = mkdtempSync(join(tmpdir(), "signals-retry-list-tests-"));
+    vi.stubEnv("STORAGE_DIR", storageDir);
     vi.stubEnv("RTX_APP_ID", "app-test");
     vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
     vi.stubEnv("SIGNALS_RTX_WORKSPACE_SLUG", "signals");
@@ -99,14 +108,17 @@ describe("Retry in the content list (#823)", () => {
     container.remove();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    rmSync(storageDir, { recursive: true, force: true });
   });
 
-  async function show(itemId: string) {
-    const item = { ...getContentItem(itemId)!, post: null } as unknown as ContentItemWithPost;
+  async function show(...itemIds: string[]) {
+    const content = itemIds.map((id) => ({ ...getContentItem(id)!, post: null }) as unknown as ContentItemWithPost);
     await act(async () => {
-      root.render(createElement(ContentListClient, { content: [item], total: 1, page: 1, pageSize: 25 }));
+      root.render(createElement(ContentListClient, { content, total: content.length, page: 1, pageSize: 25 }));
     });
   }
+
+  const alertShown = () => container.querySelector('tbody [role="alert"]');
 
   async function pressRetry() {
     const button = await vi.waitFor(async () => {
@@ -121,7 +133,7 @@ describe("Retry in the content list (#823)", () => {
   async function problemShown(): Promise<string> {
     return vi.waitFor(async () => {
       await act(async () => {});
-      const found = container.querySelector('tbody [role="alert"]')?.textContent;
+      const found = alertShown()?.textContent;
       if (!found) throw new Error("no message in the list");
       return found;
     }, 5_000);
@@ -152,6 +164,10 @@ describe("Retry in the content list (#823)", () => {
   ] as const)("sends %s again as it was", async (_name, contentType, payload, kind) => {
     const { before, after } = await retry(contentType, payload);
     expect(after).toEqual(before);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect([...container.querySelectorAll("button")].map(({ textContent }) => textContent)).toContain("Open thread");
+    }, 5_000);
     expect(after).toMatchObject({ ...payload, kind });
   });
 
@@ -167,7 +183,8 @@ describe("Retry in the content list (#823)", () => {
     agentTakesJob = false;
     await pressRetry();
     const problem = await problemShown();
-    expect(problem).toContain("Agent service is down");
+    expect(problem).toContain("RealTimeX didn't confirm that an agent took this post");
+    expect(problem).not.toContain("Agent service is down");
     expect(problem).toContain("press Retry again");
     expect(getContentItem(itemId)?.status).toBe("failed");
 
@@ -178,7 +195,7 @@ describe("Retry in the content list (#823)", () => {
       await act(async () => {});
       expect(getContentItem(itemId)?.status).toBe("queued");
     }, 5_000);
-    expect(container.querySelector('tbody [role="alert"]')).toBeNull();
+    expect(alertShown()).toBeNull();
     const queued = listPublishJobsForContentItem(itemId).find(({ status }) => status === "queued")!;
     expect(queued.payloadParsed).toMatchObject(quote);
   });
@@ -197,7 +214,7 @@ describe("Retry in the content list (#823)", () => {
     await show(itemId);
     await pressRetry();
     expect(container.querySelector('[data-action="Edit"]')).toBeNull();
-    expect(await problemShown()).toContain("Agent service is down");
+    expect(await problemShown()).toContain("RealTimeX didn't confirm that an agent took this post");
     expect(getContentItem(itemId)?.status).toBe("draft");
 
     agentTakesJob = true;
@@ -270,9 +287,75 @@ describe("Retry in the content list (#823)", () => {
     expect(container.querySelector('[data-action="Retry"]')).toBeNull();
   });
 
+  it("shows a message only in its own row, and only for the attempt that it is about", async () => {
+    const [one, two] = [await failedJob("post", { text: "One" }), await failedJob("post", { text: "Two" })];
+    await show(one.itemId, two.itemId);
+    retryAnswer = () => Response.json({ success: false, errorCode: "launch_failed" }, { status: 502 });
+    await pressRetry();
+    await problemShown();
+    const rows = [...container.querySelectorAll("tbody tr")];
+    expect(rows.map((row) => row.querySelectorAll('[role="alert"]').length)).toEqual([1, 0]);
+
+    // The post was sent another way since, and failed again.
+    updateContentItem(one.itemId, { status: "published" });
+    await show(one.itemId, two.itemId);
+    expect(alertShown()).toBeNull();
+    const later = createPublishJob({
+      contentItemId: one.itemId, platforms: ["x"],
+      payload: { kind: "original", text: "One", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+    });
+    markPublishJobLaunchFailed(later.id, "No", "launch_failed");
+    updateContentItem(one.itemId, { status: "failed" });
+    await show(one.itemId, two.itemId);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelectorAll('[data-action="Retry"]')).toHaveLength(2);
+      expect(alertShown()).toBeNull();
+    }, 5_000);
+  });
+
+  it("names Mark failed on a job that hangs, and then sends the post again", async () => {
+    const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+    db.update(publishJobs).set({ status: "publishing", updatedAt: 100, targets: JSON.stringify([{ platform: "x", status: "publishing" }]) })
+      .where(eq(publishJobs.id, jobId)).run();
+    await show(itemId);
+    await pressRetry();
+    expect(await problemShown()).toContain("choose Mark failed");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-action="Mark failed"]')!.click());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(alertShown()).toBeNull();
+      expect(listPublishJobsForContentItem(itemId)[0].status).toBe("failed");
+    }, 5_000);
+    await pressRetry();
+    await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
+  });
+
   it.each([
-    ["refused with a reason", () => Response.json({ success: false, error: "Publish job not found", errorCode: "not_found" }, { status: 404 }), "Publish job not found. Reload the page"],
-    ["a server error", () => Response.json({ success: false, error: "disk is full" }, { status: 500 }), "disk is full. Reload the page"],
+    ["failed", "ask your agent to prepare it again"],
+    ["published", "An agent reported this post as published"],
+  ] as const)("says what to do on a failed post of the writing workflow instead of offering Retry: target %s", async (status, expected) => {
+    const { id: itemId } = createContentItem({
+      body: "Hello", contentType: "post", platformTarget: "linkedin", status: "failed", origin: "authored",
+      platformData: JSON.stringify({ writing: { schemaVersion: 1 } }),
+    });
+    const { id: jobId } = createPublishJob({
+      contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status }],
+      payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
+    });
+    markPublishJobLaunchFailed(jobId, "No", "launch_failed");
+    await show(itemId);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector("tbody")?.textContent).toContain(expected);
+    }, 5_000);
+    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
+    expect(alertShown()).toBeNull();
+  });
+
+  it.each([
+    ["refused with a reason", () => Response.json({ success: false, error: "Publish job not found", errorCode: "not_found" }, { status: 404 }), "Signals can't find this post or its last attempt any more. Reload the page"],
+    ["a server error", () => Response.json({ success: false, error: "disk is full" }, { status: 500 }), "Signals couldn't send this post again. Reload the page"],
     ["an answer that isn't from Signals", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Signals couldn't send this post again. Reload the page"],
     ["no connection", () => { throw new TypeError("Failed to fetch"); }, "Signals didn't answer"],
   ])("shows the reason and what to do: %s", async (_name, answer, expected) => {

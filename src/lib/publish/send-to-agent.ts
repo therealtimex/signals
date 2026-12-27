@@ -6,6 +6,7 @@ import { isPlatform } from "@/lib/db/platforms";
 import { getVariantById } from "@/lib/db/queries/variants";
 import {
   createPublishJob,
+  getPublishJobById,
   markPublishJobLaunchFailed,
   supersedeActiveJobsForContentItem,
   syncItemStatusFromJob,
@@ -616,6 +617,13 @@ export async function sendContentToAgent(
     );
 
     if (!launch.success) {
+      // An agent that has reported on the job has it, whatever RealTimeX says about the dispatch: the job and the
+      // post keep what it reported.
+      if (getPublishJobById(job.id)?.targetsParsed.some(({ status }) => status !== "pending")) {
+        const refs = { rtxWorkspaceSlug: workspaceSlug, rtxThreadSlug: threadSlug };
+        updatePublishJobRtxRefs(job.id, refs);
+        return { success: true, jobId: job.id, ...refs, status: "queued", payload };
+      }
       markPublishJobLaunchFailed(job.id, launch.error, launch.errorCode);
       if (writing) await restoreWritingAfterDispatchFailure({
         contentItemId: input.contentItemId,

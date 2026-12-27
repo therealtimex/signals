@@ -1,4 +1,5 @@
 import { getContentItem, updateContentItem } from "@/lib/db/queries/content";
+import { listAttachmentsForParent } from "@/lib/db/queries/media-attachments";
 import {
   getPublishJobById,
   listPublishJobsForContentItem,
@@ -15,16 +16,22 @@ function refused(error: string, errorCode: string, httpStatus = 409): SendToAgen
 
 /** Why this job isn't the one to send again, or null. */
 function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
-  const others = listPublishJobsForContentItem(job.contentItemId).filter(({ id }) => id !== job.id);
-  if ([job, ...others].some(({ status }) => status === "queued" || status === "publishing")) {
-    return refused("This post is already being sent.", "retry_in_progress");
+  const jobs = listPublishJobsForContentItem(job.contentItemId);
+  const running = jobs.find(({ status }) => status === "queued" || status === "publishing");
+  if (running) {
+    return running.stale
+      ? refused("The last attempt hasn't reported anything for a long time.", "retry_stalled")
+      : refused("This post is already being sent.", "retry_in_progress");
   }
   if (job.status !== "failed") {
     return refused("This publish job didn't fail, so there is nothing to send again.", "retry_not_failed");
   }
-  return others.some(({ createdAt }) => createdAt > job.createdAt)
-    ? refused("This post was sent again after this publish job failed.", "retry_outdated")
-    : null;
+  if (job.targetsParsed.some(({ status }) => status === "published")) {
+    return refused("An agent reported this post as published.", "retry_published");
+  }
+  return jobs[0].id === job.id
+    ? null
+    : refused("This post was sent again after this publish job failed.", "retry_outdated");
 }
 
 const sameParts = (one: unknown[], other: unknown[]) =>
@@ -44,9 +51,12 @@ function differsFromJob(job: PublishJobView): boolean {
     return !sameParts([now.text, ...(now.threadTexts ?? [])], [text, ...threadTexts])
       || !sameParts(state.writing.media?.assetIds ?? [], mediaAssetIds);
   }
-  // Other drafts don't store which media were sent, and not always their further posts. What isn't stored can't differ.
+  // Not every other draft stores its further posts and its images. What it doesn't store can't be compared.
   const stored = parseTemplateConfig(item.platformData).threadTexts;
-  return !sameParts([item.body ?? "", ...(Array.isArray(stored) ? stored : threadTexts)], [text, ...threadTexts]);
+  const images = listAttachmentsForParent("content_item", item.id)
+    .flatMap(({ role, mediaAssetId }) => (role === "attachment" ? [mediaAssetId] : []));
+  return !sameParts([item.body ?? "", ...(Array.isArray(stored) ? stored : threadTexts)], [text, ...threadTexts])
+    || (images.length > 0 && !sameParts(images, mediaAssetIds));
 }
 
 /**
@@ -64,7 +74,7 @@ export async function retryPublishJob(
   const refusal = whyNotThisJob(job);
   if (refusal) return refusal;
   if (differsFromJob(job)) {
-    return refused("The text or media of this draft isn't what this publish job had.", "retry_text_changed");
+    return refused("The text or images of this draft aren't what this publish job had.", "retry_text_changed");
   }
 
   const { contentItemId, payloadParsed: payload, targetsParsed: targets } = job;
@@ -90,10 +100,12 @@ export async function retryPublishJob(
   if (
     !result.success &&
     before?.status === "failed" &&
-    readContentWritingState(before).kind === "absent" &&
     getContentItem(contentItemId)?.status === "draft"
   ) {
     updateContentItem(contentItemId, { status: "failed" });
   }
-  return result;
+  // Nothing in the platform settings helps when the approval was for another profile than the failed job's.
+  return !result.success && result.errorCode === "invalid_target" && before && readContentWritingState(before).kind !== "absent"
+    ? { ...result, errorCode: "writing_artifact_stale" }
+    : result;
 }

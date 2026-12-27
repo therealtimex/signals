@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getContentRowActionKinds, getOpenPlatformLabel, isMoreThanText } from "./content-row-actions";
+import { buildWritingUnits, mergeContentWriting } from "@/lib/writing/content-writing";
+import { getContentRowActionKinds, getOpenPlatformLabel, isFromWritingWorkflow, isMoreThanText } from "./content-row-actions";
 
 const base = {
   hasRetryPayload: false,
@@ -47,6 +48,24 @@ describe("a draft whose last job failed (#823)", () => {
     [undefined, false],
   ])("knows what the editor has of %j", (payload, expected) => {
     expect(isMoreThanText(payload)).toBe(expected);
+  });
+});
+
+describe("a post of the writing workflow (#823)", () => {
+  it("has no Retry, which would always be refused, and a draft keeps Edit", () => {
+    const options = { ...base, hasRetryPayload: true, hasJob: true, fromWritingWorkflow: true };
+    expect(getContentRowActionKinds({ status: "failed", ...options })).toEqual(["mark-failed"]);
+    expect(getContentRowActionKinds({ status: "draft", ...options, editorLosesPart: true })).toEqual(["edit"]);
+  });
+
+  it("is known by its record", () => {
+    const record = mergeContentWriting({}, {
+      schemaVersion: 1, surface: "x/post", capability: { publish: "direct" }, units: buildWritingUnits(["Hello"]),
+    });
+    expect(isFromWritingWorkflow(record)).toBe(true);
+    for (const other of [null, undefined, "", "not JSON", "[]", "null", '{"threadTexts":["Two"]}']) {
+      expect(isFromWritingWorkflow(other)).toBe(false);
+    }
   });
 });
 

@@ -55,6 +55,7 @@ export function usePublishJobs(contentItemIds: string[]) {
       }
       return next;
     });
+    return new Map(results);
   }, [contentItemIds]);
 
   const prevTerminalRef = useRef<Set<string>>(new Set());
