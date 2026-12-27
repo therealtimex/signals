@@ -44,7 +44,7 @@ export function retryErrorMessage(answer: { errorCode?: string; code?: string; e
     case "writing_artifact_stale":
       return "Retry can't send a draft that was approved in the writing workflow. Ask your agent to prepare it for publishing again. It asks you when it needs a new approval.";
     case "retry_text_changed":
-      return "This draft was changed after the attempt failed, so Retry doesn't send it. Ask your agent to publish the draft.";
+      return "The text or media of this draft isn't what was sent, so Retry doesn't send it. Ask your agent to publish the draft.";
     case "retry_in_progress":
     case "retry_not_failed":
     case "retry_outdated":

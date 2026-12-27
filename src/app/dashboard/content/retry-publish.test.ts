@@ -33,10 +33,12 @@ const APP = "http://127.0.0.1:3000";
 /** What the next retry meets instead of the real route. */
 let retryAnswer: (() => Response) | null = null;
 let agentTakesJob = true;
+/** What reading the jobs meets instead of the real route. */
+let readAnswer: (() => Response) | null = null;
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
-  if (url.startsWith("/api/content/publish-jobs?")) return listJobs(new Request(APP + url));
+  if (url.startsWith("/api/content/publish-jobs?")) return readAnswer?.() ?? listJobs(new Request(APP + url));
   const retried = /^\/api\/content\/publish-jobs\/([^/]+)\/retry$/.exec(url);
   if (retryAnswer && (retried || url === "/api/content/send-to-agent")) return retryAnswer();
   if (retried) return retryJob(new Request(APP + url, init), { params: Promise.resolve({ id: retried[1] }) });
@@ -78,6 +80,7 @@ describe("Retry in the content list (#823)", () => {
     resetCoreTables();
     retryAnswer = null;
     agentTakesJob = true;
+    readAnswer = null;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubEnv("RTX_APP_ID", "app-test");
     vi.stubEnv("RTX_API_BASE_URL", "http://127.0.0.1:3001");
@@ -198,6 +201,42 @@ describe("Retry in the content list (#823)", () => {
     await pressRetry();
     await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
     expect(listPublishJobsForContentItem(itemId).find(({ status }) => status === "queued")?.payloadParsed).toMatchObject(quote);
+  });
+
+  it.each([
+    ["an error", () => new Response(null, { status: 500 })],
+    ["no connection", () => { throw new TypeError("Failed to fetch"); }],
+  ])("doesn't open the editor on a quote's draft when reading its job meets %s, and reads it again", async (_name, answer) => {
+    const { itemId } = await failedJob("post", { text: "Worth reading", kind: "quote", sourcePostUrl: SOURCE });
+    updateContentItem(itemId, { status: "draft" });
+    readAnswer = vi.fn(answer);
+    await show(itemId);
+    await vi.waitFor(() => expect(readAnswer).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container.querySelector<HTMLButtonElement>('[data-action="Edit"]')?.dataset.disabled).toBe("true");
+
+    readAnswer = null;
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector('[data-action="Retry"]')).not.toBeNull();
+    }, 10_000);
+    expect(container.querySelector('[data-action="Edit"]')).toBeNull();
+  });
+
+  it("keeps Retry on a failed post when a later read of its job fails", async () => {
+    const { itemId } = await failedJob("post", { text: "Hello" });
+    await show(itemId);
+    retryAnswer = () => Response.json({ success: false, error: "disk is full" }, { status: 500 });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector('[data-action="Retry"]')).not.toBeNull();
+    }, 10_000);
+    readAnswer = vi.fn(() => new Response(null, { status: 500 }));
+    await pressRetry();
+    await problemShown();
+    await vi.waitFor(() => expect(readAnswer).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container.querySelector('[data-action="Retry"]')).not.toBeNull();
   });
 
   it("keeps Edit on an ordinary draft that no agent took", async () => {

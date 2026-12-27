@@ -31,10 +31,10 @@ const sameParts = (one: unknown[], other: unknown[]) =>
   JSON.stringify(one.map((part) => String(part).trim())) === JSON.stringify(other.map((part) => String(part).trim()));
 
 /**
- * Whether the post is something else now than the job had. A failed post is sent as the job has it. A draft can be
+ * Whether the post is something else than the job had. A failed post is sent as the job has it. A draft can be
  * worked on, so it goes out only while it is the same.
  */
-function wasChanged(job: PublishJobView): boolean {
+function differsFromJob(job: PublishJobView): boolean {
   const item = getContentItem(job.contentItemId);
   const state = item ? readContentWritingState(item) : null;
   if (!item || item.status === "failed" || state?.kind === "invalid") return false;
@@ -63,8 +63,8 @@ export async function retryPublishJob(
   if (!job) return refused("Publish job not found", "not_found", 404);
   const refusal = whyNotThisJob(job);
   if (refusal) return refusal;
-  if (wasChanged(job)) {
-    return refused("This draft was changed after this publish job failed.", "retry_text_changed");
+  if (differsFromJob(job)) {
+    return refused("The text or media of this draft isn't what this publish job had.", "retry_text_changed");
   }
 
   const { contentItemId, payloadParsed: payload, targetsParsed: targets } = job;

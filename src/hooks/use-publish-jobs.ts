@@ -25,6 +25,10 @@ export type PublishJobSummary = {
 
 const POLL_MS = 5000;
 
+/**
+ * The last publish job of each item: null when it has none, undefined while that isn't known. A read that fails
+ * leaves what was known, and the jobs are read again until each item's are known.
+ */
 export function usePublishJobs(contentItemIds: string[]) {
   const [jobsByItemId, setJobsByItemId] = useState<Record<string, PublishJobSummary | null>>({});
   const fetchJobs = useCallback(async () => {
@@ -34,12 +38,12 @@ export function usePublishJobs(contentItemIds: string[]) {
       contentItemIds.map(async (id) => {
         try {
           const res = await fetch(`/api/content/publish-jobs?contentItemId=${encodeURIComponent(id)}`);
-          if (!res.ok) return [id, null] as const;
+          if (!res.ok) return [id, undefined] as const;
           const data = await res.json();
           const latest = (data.jobs?.[0] ?? null) as PublishJobSummary | null;
           return [id, latest] as const;
         } catch {
-          return [id, null] as const;
+          return [id, undefined] as const;
         }
       })
     );
@@ -47,7 +51,7 @@ export function usePublishJobs(contentItemIds: string[]) {
     setJobsByItemId((prev) => {
       const next = { ...prev };
       for (const [id, job] of results) {
-        next[id] = job;
+        if (job !== undefined) next[id] = job;
       }
       return next;
     });
@@ -57,7 +61,7 @@ export function usePublishJobs(contentItemIds: string[]) {
 
   const needsPolling = contentItemIds.some((id) => {
     const job = jobsByItemId[id];
-    return job?.status === "queued" || job?.status === "publishing";
+    return job === undefined || job?.status === "queued" || job?.status === "publishing";
   });
 
   useEffect(() => {
