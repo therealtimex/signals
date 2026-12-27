@@ -1,31 +1,8 @@
-import { request } from "node:http";
 import { describe, expect, it } from "vitest";
-import { smokeBaseUrl } from "./http-client";
+import { rawRequest, smokeBaseUrl } from "./http-client";
 
-type Reply = { status: number; text: string };
-
-/** `fetch` refuses to send Host, Origin and Sec-Fetch-Site as given, so use the raw client. */
-function send(
-  path: string,
-  { method = "GET", headers = {}, body }: { method?: string; headers?: Record<string, string>; body?: string | Buffer } = {},
-): Promise<Reply> {
-  const url = new URL(path, smokeBaseUrl());
-  return new Promise((resolve, reject) => {
-    const req = request(
-      url,
-      {
-        method,
-        headers: { ...(body ? { "content-length": String(Buffer.byteLength(body)) } : {}), ...headers },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString() }));
-      },
-    );
-    req.on("error", reject);
-    req.end(body);
-  });
+function send(path: string, init?: Parameters<typeof rawRequest>[1]) {
+  return rawRequest(new URL(path, smokeBaseUrl()), init);
 }
 
 const OTHER_SITE = { origin: "https://evil.example", "sec-fetch-site": "cross-site" };

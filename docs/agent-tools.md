@@ -1652,7 +1652,12 @@ For `runCommand` nodes or shell scripts, use [`scripts/invoke-agent-tool.sh`](..
 npm run test:integration
 ```
 
-Includes `e2e/smoke/03-agent-tools.spec.ts` for manifest + create/enrich invoke paths.
+Covers the tool list, calls that work and calls that are refused (`401`, `403`, `404` and `400`), and
+the fields that every successful answer of `query_contacts`, `create_contact`, `get_contact`,
+`update_contact`, `start_workflow`, `query_workflows` and `complete_workflow_run` has: when one of
+them disappears, the run fails. Fields that only some answers have, the entries of `emailCandidates`
+and the other tools have no such check. The run has no RealTimeX, so it doesn't notice a field that is
+missing only there, for example in the `start_workflow` answer for a run that waits for its turn.
 
 
 ## Scout Calendar scheduling

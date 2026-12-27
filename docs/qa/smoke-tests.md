@@ -44,6 +44,9 @@ Uses port **3456** by default with an isolated SQLite database under `.ci/signal
 1. `GET /api/agent-tools` manifest
 2. `invoke` create + enrich contact
 3. Unknown tool → 404 `TOOL_NOT_FOUND`
+4. A caller that isn't on localhost: `401` with a wrong or missing token, on a server of its own that
+   has one
+5. The fields in the answers of the most used tools (see [agent-tools.md](../agent-tools.md))
 
 ### RTX Local App (optional)
 
