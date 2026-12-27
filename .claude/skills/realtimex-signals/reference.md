@@ -129,6 +129,10 @@ Use `link_contact_to_org`, not `upsert_edge`, for employment. Predicted email ca
 never contact channels and must not be used for outreach until explicit verification promotes
 them. Catch-all and inconclusive probe results remain uncertain.
 
+A Contact Web Research run reports the pages it opened for a business email in
+`complete_workflow_run.result.emailPagesVisited`. Signals works out the outcome from its stored, shared
+data and answers with `emailDiscovery: {outcome, pages}`; an `emailDiscovery` you send is dropped.
+
 ## Wind Tunnel simulation flow
 
 1. `upsert_launch` + `upsert_variant` on a **shared** launch. To share a `local_only` launch, send

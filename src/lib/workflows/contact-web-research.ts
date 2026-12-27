@@ -22,6 +22,10 @@ export const CONTACT_WEB_RESEARCH_TOOLS = [
   "enrich_contact",
   "link_contact_to_org",
   "get_org_aroo",
+  "get_org_email_intelligence",
+  "generate_org_email_candidates",
+  "list_email_candidates",
+  "update_email_candidate",
   "log_interaction",
   "complete_workflow_run",
   "get_platform_target",
@@ -68,9 +72,20 @@ export type ContactWebResearchPrimaryIdentity = {
   provenanceUsed: ContactWebResearchIdentityProvenanceUsed;
 };
 
+/** The current employer, from shared entries only. */
+export type ContactWebResearchEmployer = {
+  orgId: string;
+  name: string;
+  /** Null when there is no domain of the company's own. */
+  domain: string | null;
+};
+
 export type ContactWebResearchBriefContext = {
   contact: ContactWebResearchBriefContact;
   arppMissing: string[];
+  employer?: ContactWebResearchEmployer | null;
+  /** The operator switched the mailbox check on in Settings. */
+  isMailboxCheckOn?: boolean;
   researchTarget: ContactWebResearchPreparedTarget;
 };
 
@@ -346,6 +361,34 @@ export function linkedInExperienceDetailsUrl(profileUrl: string): string | null 
   return slug ? `https://www.linkedin.com/in/${slug}/details/experience/` : null;
 }
 
+/** The step that looks for a business email (#385), with a budget of its own. */
+function buildBusinessEmailLines(context: ContactWebResearchBriefContext): string[] {
+  const { contact, employer } = context;
+  const contactIds = JSON.stringify([contact.id]);
+  return [
+    "### Business email (after the identity is confirmed)",
+    "- Do this step only once a profile was verified as this person, or for a primary identity that is confirmed above. Skip it when ambiguous=true, and when get_contact already shows an email address.",
+    "- Budget of this step: at most 3 page visits, 2 registrable domains and about 60 seconds, and no search. Stop at the first address that fits.",
+    "- Pages, in this order: the person's own website, if the verified profile links to it, with its contact or about page; then the contact or team page of the employer that the verified profile names.",
+    ...(employer
+      ? [`- Employer on record: ${JSON.stringify(employer.name)} (organization ID ${employer.orgId}${employer.domain ? `, domain ${employer.domain}` : ", no domain of its own on record"}). Use it only if the verified profile names it as the current employer.`]
+      : []),
+    "- Store an address only when you see it in full on the page and the page gives it as this person's own: call enrich_contact with observedEmails (address, evidenceUrl = that page, evidenceText = the visible sentence). Leave out a shared mailbox such as info@ or sales@, and every address of somebody else. Don't put an address together from parts or from a pattern.",
+    "- If a website doesn't open in this session, or asks for a login or a CAPTCHA, skip it: name it in message, not in visitedUrls, emailPagesVisited, blockedUrls or errors, and leave partial as it is.",
+    "- No published address, and the current employer has a domain of its own (not a free mail provider such as gmail.com):",
+    "  a. get_org_email_intelligence with the organization ID. Without a selected pattern, stop here.",
+    `  b. generate_org_email_candidates with orgId and contactIds ${contactIds}. Never leave contactIds out: it would predict addresses for everybody at the company.`,
+    `  c. list_email_candidates with contactId ${JSON.stringify(contact.id)}. A predicted address stays a candidate: don't pass it to enrich_contact, create_contact or update_contact, and don't use it for a message.`,
+    "  d. update_email_candidate with action verify only when a page you visited shows exactly that address as this person's, with evidenceUrl = that page.",
+    context.isMailboxCheckOn
+      ? "  e. Otherwise you may call update_email_candidate with action probe once in this run, for one candidate whose status is predicted. Leave its result as it is: after a catch-all or unclear answer the candidate is uncertain, and you don't verify it."
+      : "  e. Don't call update_email_candidate with action probe: the operator hasn't switched the mailbox check on.",
+    "- A run without an address is a success: leave email out of unresolvedFields, and don't set partial because of it.",
+    "- Report the pages you opened in this step in result.emailPagesVisited. Signals works out the outcome from what is stored.",
+    "",
+  ];
+}
+
 export function buildContactWebResearchBriefSection(input: {
   workflowRunId: string;
   config: Record<string, unknown>;
@@ -401,10 +444,10 @@ export function buildContactWebResearchBriefSection(input: {
     "",
     "### Auth-state failures (source failures, never evidence)",
     "- LinkedIn /authwall, /login, /checkpoint/*, /uas/login; Google /sorry/* or any reCAPTCHA interstitial; X /i/flow/login or /login; accounts.google.com.",
-    "- Do not extract, score, or write anything from such a page. Record the URL in result.blockedUrls.",
-    "- URL patterns are the server-verifiable floor. Also inspect the rendered page for a CAPTCHA/reCAPTCHA challenge or sign-in/auth-wall copy; if a challenge is rendered without a URL change, record the current URL in result.blockedUrls.",
+    "- Do not extract, score, or write anything from such a page. Record the URL in result.blockedUrls, except in the business email step, which has its own rule.",
+    "- URL patterns are the server-verifiable floor. Also inspect the rendered page for a CAPTCHA/reCAPTCHA challenge or sign-in/auth-wall copy; if a challenge is rendered without a URL change, record the current URL in result.blockedUrls, with the same exception.",
     `- On ${researchTarget.platform} itself an auth wall means the verified session was lost: call complete_workflow_run with status "failed" and errors ["auth_state_lost: <url>"].`,
-    "- On any other platform record the block, continue with remaining candidates, and set partial=true.",
+    "- On any other platform record the block, continue with remaining candidates, and set partial=true, except in the business email step.",
     "",
     ...buildIdentityProvenanceLines(contact, primaryIdentity),
     "",
@@ -458,15 +501,16 @@ export function buildContactWebResearchBriefSection(input: {
       ? `If ambiguity remains about another candidate, do not call upsert_contact_identity for it. The primary identity (${primaryIdentity.identity?.id}) stays confirmed: still mine it, and set ambiguous=true only if it could not be opened and no other candidate was verified.`
       : "If ambiguity remains, do not call upsert_contact_identity. Complete with ambiguous=true, partial=true, and unresolvedFields including sameAs.",
     "",
+    ...buildBusinessEmailLines(input.context),
     "### Hop policy and evidence",
-    "- Max 2 Google searches, 3 page visits after SERP, 2 registrable domains, and about 120 seconds wall clock. Expanding About, Contact info, or Experience on the same verified profile, including opening its /details/experience/ view, does not consume another page visit.",
-    "- Visit all listed known identity candidates first. After SERP triage, prefer one additional LinkedIn or X profile visit. Use a company /about or /team page only when employment remains empty.",
+    "- Max 2 Google searches, 3 page visits after SERP, 2 registrable domains, and about 120 seconds wall clock. Expanding About, Contact info, or Experience on the same verified profile, including opening its /details/experience/ view, does not consume another page visit. The business email step has its own budget.",
+    "- Visit all listed known identity candidates first. After SERP triage, prefer one additional LinkedIn or X profile visit. Use a company /about or /team page only when employment remains empty, or in the business email step.",
     "- Write only facts visible on pages you visited. Never overwrite existing non-empty contact fields.",
-    "- Linking an identity or filling bio/headline is not a stop condition while a verified LinkedIn profile still has uninspected required sections. Stop after known-identity and missing-LinkedIn discovery plus the verified-profile mining gate are attempted, ambiguity is declared, or the hop budget is exhausted.",
+    "- Linking an identity or filling bio/headline is not a stop condition while a verified LinkedIn profile still has uninspected required sections. Stop after known-identity and missing-LinkedIn discovery plus the verified-profile mining gate are attempted, ambiguity is declared, or the hop budget is exhausted. Then do the business email step, unless it is to be skipped, and stop.",
     "",
     "### Tool sequence",
-    "1. get_contact → 2. get_contact_arpp (visibility: internal) → 3. RTX Browser triage → 4. upsert_contact_identity → 5. enrich_contact with scalar gaps plus observedEmails/employmentObservations → 6. link_contact_to_org/get_org_aroo only if still needed → 7. log_interaction with visited URLs → 8. complete_workflow_run.",
-    "Pass complete_workflow_run.result with fieldsUpdated, unresolvedFields, identityLinked, verifiedProfileUrls, profileSectionsInspected, emailsObserved, experiencesUpserted, visitedUrls, blockedUrls, serpCandidates (top 5), ambiguous, partial, identityProvenanceUsed, aliasesAdded, and message.",
+    "1. get_contact → 2. get_contact_arpp (visibility: internal) → 3. RTX Browser triage → 4. upsert_contact_identity → 5. enrich_contact with scalar gaps plus observedEmails/employmentObservations → 6. link_contact_to_org/get_org_aroo only if still needed → 7. the business email step → 8. log_interaction with visited URLs → 9. complete_workflow_run.",
+    "Pass complete_workflow_run.result with fieldsUpdated, unresolvedFields, identityLinked, verifiedProfileUrls, profileSectionsInspected, emailsObserved, experiencesUpserted, visitedUrls, emailPagesVisited, blockedUrls, serpCandidates (top 5), ambiguous, partial, identityProvenanceUsed, aliasesAdded, and message.",
   ].join("\n");
 }
 

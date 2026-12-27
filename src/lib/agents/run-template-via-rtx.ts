@@ -110,6 +110,8 @@ import {
   isContactWebResearchTemplateConfig,
   type ContactWebResearchBriefContext,
 } from "@/lib/workflows/contact-web-research";
+import { readContactWebResearchEmployer } from "@/lib/workflows/contact-web-research-employer";
+import { resolveEmailVerificationSettings } from "@/lib/settings/email-verification-settings";
 import {
   CONTACT_WEB_RESEARCH_SETTINGS_PATH,
   prepareContactWebResearchTarget,
@@ -1189,6 +1191,8 @@ export async function runTemplateViaRtx(
         contactWebResearchContext = {
           contact,
           arppMissing: getContactWebResearchArppMissing(arpp),
+          employer: readContactWebResearchEmployer(contact.id),
+          isMailboxCheckOn: resolveEmailVerificationSettings().smtpProbeEnabled.effectiveValue,
           researchTarget,
         };
       }

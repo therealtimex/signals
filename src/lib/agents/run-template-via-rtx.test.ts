@@ -1599,6 +1599,30 @@ describe("runTemplateViaRtx health preflight", () => {
     expect(hidden).toMatch(/ARPP gaps to prioritize: .*experience/);
   });
 
+  it("tells the agent the employer, and allows the mailbox check only when it is switched on (#385)", async () => {
+    researchTargetMocks.prepareContactWebResearchTarget.mockResolvedValue({ ok: true, target: preparedResearchTarget });
+    const briefWith = async (smtpProbe: string) => {
+      resetCoreTables();
+      const { template } = createResearchTemplateAndContact();
+      const person = createContact({ name: "Jordan Lee" });
+      const job = createOrg({ name: "Acme", domain: "acme.example" });
+      createContactEmployment({ contactId: person.id, orgId: job.id, source: "test" });
+      vi.stubEnv("SIGNALS_EMAIL_SMTP_PROBE_ENABLED", smtpProbe);
+      const result = await runTemplateViaRtx(
+        { templateId: template.id, config: { contactId: person.id }, signalsBaseUrl: "http://127.0.0.1:3099" },
+        { ...process.env, RTX_APP_ID: "test-app-id", RTX_API_BASE_URL: "http://127.0.0.1:3001", STORAGE_DIR: storageDir },
+        researchFetch(),
+      );
+      vi.unstubAllEnvs();
+      if (!result.success) throw new Error(result.error);
+      const brief = readFileSync(join(storageDir, "working-data/signals/workflow-runs", result.workflowRunId, "brief.md"), "utf8");
+      expect(brief).toContain(`Employer on record: "Acme" (organization ID ${job.id}, domain acme.example)`);
+      return brief;
+    };
+    expect(await briefWith("true")).toContain("action probe once in this run");
+    expect(await briefWith("false")).toContain("Don't call update_email_candidate with action probe");
+  });
+
   it("fails preflight without writing a brief or dispatching", async () => {
     const { contact, template } = createResearchTemplateAndContact();
     researchTargetMocks.prepareContactWebResearchTarget.mockResolvedValue({

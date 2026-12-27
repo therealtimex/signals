@@ -837,13 +837,47 @@ already-running session; it must not create or substitute a profile. It then col
 scored candidates and composes existing tools:
 `get_contact`, `get_contact_arpp`, `upsert_contact_identity`, `enrich_contact`,
 `link_contact_to_org`, `log_interaction`, and `complete_workflow_run`. Its structured completion
-result may include `fieldsUpdated`, `unresolvedFields`, `identityLinked`, `visitedUrls`, `blockedUrls`,
+result may include `fieldsUpdated`, `unresolvedFields`, `identityLinked`, `visitedUrls`, `emailPagesVisited`, `blockedUrls`,
 `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`, `aliasesAdded`, and `message`.
 `identityProvenanceUsed` names the branch the brief ran for the primary identity's provenance
 (`self_declared`, `agent_verified`, `inferred`, or `unknown`). `identityLinked: true` conditionally
 cascades that contact into Contact profile pipeline. Login, auth-wall, and CAPTCHA URLs are never
 identity evidence. `complete_workflow_run` returns a `leaseRelease` outcome for this lane after
 browser teardown and before cascade dispatch.
+
+After the identity is confirmed, the brief tells the agent to look for a published business email:
+on the person's own website if the verified profile links to it, then on the contact or team page of
+the current employer. This step has its own budget: at most 3 pages, 2 registrable domains and about
+60 seconds, and no search. The agent stores an address with `enrich_contact.observedEmails` and the
+page as evidence. Without a published address, and when the employer has a domain of its own and a
+selected email pattern, the brief uses `get_org_email_intelligence`, `generate_org_email_candidates`
+(for this contact only), `list_email_candidates` and `update_email_candidate`. It allows `probe` only
+when the operator switched the mailbox check on in Settings.
+
+The agent reports the pages of that step in `result.emailPagesVisited`; an entry that is no web
+address is left out. Signals works out the outcome from the stored, shared data when the report
+arrives, and ignores an `emailDiscovery` that the agent sends. `complete_workflow_run` answers with
+`emailDiscovery: {outcome, pages}`. For `pages`, Signals
+combines the saved pages with the newly reported ones, without login data and without a fragment that
+is only a place on the page, keeps the first occurrence of each, and saves the last 20 of that list.
+A later report of the same run is judged again. The pages that count then are the
+`verifiedProfileUrls` and `visitedUrls` of the new report, the list of each that was stored before it,
+the new pages of this step, and the up to 20 saved ones. A report that leaves one of the two lists out
+keeps the stored one. If it gives `not_attempted`, a stored
+`verified_public` stays, and another stored outcome follows the candidates as they are then. `GET /api/contacts/:id/web-research` returns the stored `emailDiscovery` (null for a run
+without one), and the run page shows it in words.
+
+| `outcome` | Meaning, in the order in which Signals checks |
+|---|---|
+| `not_attempted` | The report says `ambiguous: true` and names no verified profile |
+| `verified_public` | A shared email channel has a page that this run reported as its stored evidence; results of a search and login pages don't count. This says where the agent found the address; it doesn't verify the channel |
+| `verified_candidate` | A candidate at a current, shared employer is `verified` |
+| `candidate_only` | Such a candidate is `predicted` or `uncertain` |
+| `not_found` | None of these, and the run reported a page of this step, or LinkedIn's About or contact info as inspected |
+| `not_attempted` | None of these |
+
+An older address or candidate counts, too. No outcome changes the run's status. `email` and similar
+spellings in `unresolvedFields` don't by themselves make the result partial.
 
 Predicted business emails live only in `contact_email_candidates`; they are not contact channels
 and are excluded from outreach by default. `generate_org_email_candidates` uses the selected
