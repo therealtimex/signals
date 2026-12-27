@@ -533,7 +533,7 @@ npm run typecheck && npm run lint
 npm run generate:agent-tools-openapi && npm run check:agent-tools-openapi   # any tool change
 rm -rf "$SIGNALS_DATA_DIR" && npm run db:migrate && npx vitest run src/lib/db/migrate-company-intelligence.test.ts   # PR-1 only
 npm run doctor -- --verbose --scope changed           # blocking in CI; record the score
-npm run check                                         # full gate = CI
+npm run check:all                                     # full gate = CI
 npm run verify:fresh-import
 SIGNALS_DATA_DIR=$PWD/.ci/signals-e2e E2E_FRESH_DB=1 npm run test:integration
 # RealTimeX Local App QA (AGENTS.md §10): yarn dev:all in realtimex-ai-app; add worktree as Local App with SIGNALS_DATA_DIR=/private/tmp/signals-qa-335-data;

@@ -190,7 +190,8 @@ src/
 
 ```bash
 npm run dev              # Next.js dev server (Turbopack)
-npm run check            # Quality gate: typecheck, lint, test, migrate, build
+npm run check:all        # Full gate: typecheck, lint, tests, migrate, build (set SIGNALS_DATA_DIR first)
+npm run check            # The same without the build (set SIGNALS_DATA_DIR too)
 npm run build            # Production build
 npm run build:cli        # Compile CLI entry point
 npm run db:generate      # Generate Drizzle migrations from schema

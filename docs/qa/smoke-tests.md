@@ -65,13 +65,14 @@ When `RTX_APP_ID` is set, health reports embedded mode.
 
 The **Quality gate** job in `.github/workflows/pr-ci.yml` runs:
 
-1. `npm run check` (including the production build)
-2. `npm run verify:fresh-import`
-3. `npm run test:integration`
+1. `npm run verify:node-runtime` and `npm run verify:marketplace-versions`
+2. `npm run check:all` (`npm run check`, then the production build)
+3. `npm run verify:fresh-import`
+4. `npm run test:integration`
 
 Keeping these steps in one job avoids a second dependency install and production
-build. `.github/workflows/release.yml` repeats the same gate before building
-release artifacts.
+build. For a new version, `.github/workflows/release.yml` repeats the same gate before
+building release artifacts.
 
 No Chromium or Playwright Test install step.
 

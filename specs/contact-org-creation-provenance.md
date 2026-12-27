@@ -24,7 +24,7 @@ Humans and RTX agents cannot answer "where did this contact come from?", filter 
 
 Constraints inherited from #92 / schema-v0.5 and this repo's mechanics:
 
-1. **Additive DDL only.** SQLite (`drizzle.config.ts`), migrations in `src/lib/db/migrations/` (next: `0026_*`), `npm run check` (typecheck + lint + tests + `db:migrate` + build) must stay green.
+1. **Additive DDL only.** SQLite (`drizzle.config.ts`), migrations in `src/lib/db/migrations/` (next: `0026_*`), `npm run check:all` (typecheck + lint + tests + `db:migrate` + build) must stay green.
 2. **`foreign_keys = ON`** (`client.ts:21`) — any declared FK is enforced at insert time. File imports record their `workflow_runs` row **after** contacts are created (`record-import-run.ts`), so a hard FK would force restructuring every import route.
 3. **Complement, not replace.** Child-level `source` on `contact_channels`, `contact_employments`, `graph_edges`, and identity `platformData` keep their exact semantics and vocabulary.
 4. **Agent-tools v1 stays callable** — additive params/response keys only.
