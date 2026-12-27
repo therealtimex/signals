@@ -20,9 +20,20 @@ export type AvatarEnrichMetadata = {
 
 export function readMetadataObject(metadata: string | null): Record<string, unknown> {
   try {
-    return JSON.parse(metadata ?? "{}") as Record<string, unknown>;
+    const root: unknown = JSON.parse(metadata ?? "{}");
+    return root && typeof root === "object" && !Array.isArray(root) ? root as Record<string, unknown> : {};
   } catch {
     return {};
+  }
+}
+
+/** Whether the metadata is a JSON list, text or number: that has no place for a note and isn't replaced by one. */
+export function isOtherJson(metadata: string | null): boolean {
+  try {
+    const root: unknown = JSON.parse(metadata ?? "{}");
+    return root !== null && (typeof root !== "object" || Array.isArray(root));
+  } catch {
+    return false;
   }
 }
 

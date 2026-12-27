@@ -87,7 +87,7 @@ import { enrichContactSync } from "@/lib/agents/tools/enrich-contact";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
-import { normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
+import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
 import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
@@ -870,6 +870,11 @@ function listSameNameAndCompany(input: { name?: string } & CompanyInput): Contac
   return listContacts({ ids: [...ids], pageSize: ids.size }).data.filter((cand) => !isContactArchived(cand));
 }
 
+/** Whether a title sent with this company is about the contact's current job (#811). */
+function isTitleForJobAt(current: string | null, sent: string | undefined): boolean {
+  return !current || !sent?.trim() || isSameCompanyName(current, sent);
+}
+
 /** Whether two names with the same `personNameKey` have their words in another order that no moved family name explains. */
 function hasMixedUpName({ name, firstName, lastName }: z.infer<typeof createContactSchema>, contact: ContactDTO): boolean {
   const [words, known] = [normalizePersonName(name), normalizePersonName(contact.name)];
@@ -1123,7 +1128,7 @@ function createContactWithResolvedEvidence(
 
     const enrichData: Record<string, unknown> = {};
     if (rest.company && !existing.company) enrichData.company = rest.company;
-    if (rest.title && !existing.title) enrichData.title = rest.title;
+    if (rest.title && !existing.title && isTitleForJobAt(existing.company, rest.company)) enrichData.title = rest.title;
     if (rest.headline && !existing.headline) enrichData.headline = rest.headline;
     if (rest.bio && !existing.bio) enrichData.bio = rest.bio;
     if (rest.location && !existing.location) enrichData.location = rest.location;

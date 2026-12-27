@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { unavatarCooldownPath } from "@/lib/avatars/unavatar-cooldown";
 import { AVATAR_CACHE_SWEEP_JOB_TYPE, planAvatarCacheSweep, runAvatarCacheSweep } from "@/lib/db/avatar-cache-sweep";
+import { sqlite } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
 import { listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { AVATAR_ENRICH_RETRY_SECONDS, AVATAR_THROTTLE_COOLDOWN_SECONDS } from "@/lib/db/queries/profile-pipeline-backlog";
@@ -344,4 +345,33 @@ it.each(["gets another account", "is merged"])("doesn't ask Bluesky again for th
   await runAvatarCacheSweep();
   expect(requests.length).toBeGreaterThan(2);
   expect(requests.filter((url) => url === profile)).toHaveLength(1);
+});
+
+it("doesn't ask Bluesky again for the kept contact when another one is merged into it during its lookup", async () => {
+  const requests: string[] = [];
+  let kept = "";
+  let merged = "";
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (String(url) === blueskyProfile("merged.test")) {
+      await invokeAgentTool("merge_contacts", { primaryContactId: kept, secondaryContactIds: [merged] });
+    }
+    return String(url).startsWith("https://public.api") ? Response.json({}) : new Response(null, { status: 503 });
+  });
+  kept = createContact({ name: "Kept" }).id;
+  merged = createContact({ name: "Merged" }).id;
+  await invokeAgentTool("upsert_contact_identity", { contactId: kept, platform: "x", platformUserId: "kept", platformHandle: "kept" });
+  await invokeAndFlush("upsert_contact_identity", { contactId: kept, platform: "bluesky", platformUserId: "kept.test", platformHandle: "kept.test", avatarUrl: "auto" });
+  await vi.waitFor(() => expect(requests).toEqual([blueskyProfile("kept.test"), "https://unavatar.io/x/kept"]));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await invokeAndFlush("upsert_contact_identity", { contactId: merged, platform: "bluesky", platformUserId: "merged.test", platformHandle: "merged.test", avatarUrl: "auto" });
+  await vi.waitFor(() => expect(requests).toContain(blueskyProfile("merged.test")));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  // The wait after the refusal is over.
+  sqlite.prepare("UPDATE contacts SET metadata = json_remove(metadata, '$.avatarEnrich.throttledAt') WHERE id = ?").run(kept);
+  requests.length = 0;
+  await runAvatarCacheSweep();
+
+  expect(requests).toEqual(["https://unavatar.io/x/kept"]);
 });

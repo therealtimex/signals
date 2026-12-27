@@ -680,7 +680,9 @@ function applyContactUpdate(
   const now = Math.floor(Date.now() / 1000);
 
   if (data.relationshipGoal !== undefined || data.relationshipGoalStatus !== undefined) {
-    if (updates.relationshipGoal && !updates.relationshipGoalStatus && !existing.relationshipGoalStatus) {
+    // The stored status is that of the stored goal, so another goal starts from the beginning (#810).
+    const isNewGoal = updates.relationshipGoal !== existing.relationshipGoal;
+    if (updates.relationshipGoal && !updates.relationshipGoalStatus && (isNewGoal || !existing.relationshipGoalStatus)) {
       updates.relationshipGoalStatus = "not_started";
     }
     // The stamp records when the goal or its status last changed, so a write that sends the

@@ -9,7 +9,7 @@ import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
 import { getIdentityById } from "@/lib/db/queries/identities";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { orgDedupeKey } from "@/lib/db/backfills/org-names";
+import { isSameCompanyName } from "@/lib/contacts/dedupe/normalize";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import {
   createContactChannel,
@@ -49,6 +49,9 @@ import type { ContactEmployment, Org } from "@/lib/db/types";
 export const TITLE_NOT_STORED_WARNING =
   "title not stored: contact has no current employment; pass company with title";
 
+export const TITLE_FOR_ANOTHER_JOB_WARNING =
+  "title not stored: the contact's current job is at another company than the one sent with it";
+
 type ResearchEvidence = {
   evidenceUrl: string;
   evidenceText?: string;
@@ -87,8 +90,6 @@ type EnrichmentData = {
 export type EnrichOptions = {
   /** False: a job at an organization that isn't there yet is left out instead of creating it. */
   createEmployerOrgs?: boolean;
-  /** Refuse a title that would go to another job than the company sent with it. */
-  strict?: boolean;
   /** False: private values are left out of the answer. */
   showPrivate?: boolean;
 };
@@ -326,12 +327,14 @@ function writeEnrichment(
   if (!contact.title && !isBlank(data.title)) {
     // get_contact reads title from the current employment, and an employment needs an org
     // (#573). A title lands there only alongside a company or on an existing current employment;
-    // otherwise updateContact would drop it or write it onto a past row.
+    // otherwise updateContact would drop it or write it onto a past row. A title that comes with a
+    // company is the title there, so it never goes to a job at another one (#811).
     const isForAnotherJob =
       updates.company === undefined && data.company !== undefined && isCompanySent &&
       contact.currentEmployment !== null && !isAtCompany(contact.currentEmployment, data.company, companyOrg);
-    if (options.strict && isForAnotherJob) {
+    if (isForAnotherJob) {
       missing.set("title", "company");
+      warnings.push(TITLE_FOR_ANOTHER_JOB_WARNING);
     } else if (updates.company !== undefined || contact.currentEmployment) {
       updates.title = data.title;
       fieldsUpdated.push("title");
@@ -536,7 +539,7 @@ function writeEnrichment(
 
 /** Two organizations can have one name, for example when an email scan adds the second; the caller sends only the name. */
 function isAtCompany(job: { orgId: string; orgName: string }, company: string, companyOrg: Org | undefined): boolean {
-  return job.orgId === companyOrg?.id || orgDedupeKey(job.orgName) === orgDedupeKey(company);
+  return job.orgId === companyOrg?.id || isSameCompanyName(job.orgName, company);
 }
 
 function orgNotCreatedWarning(field: string, name: string): string {

@@ -6,6 +6,8 @@
  * this module reuses it rather than inventing a second email key.
  */
 
+import { orgDedupeKey } from "@/lib/db/backfills/org-names";
+
 const HONORIFICS = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "rev"]);
 const SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "phd", "md", "mba", "esq"]);
 
@@ -151,6 +153,21 @@ export function orgNameKey(raw: string | null | undefined): string {
   });
 
   return tokens.join(" ");
+}
+
+/** A letter that `orgNameKey` drops, so that its key says less than the name. */
+const NON_LATIN_LETTER = /[^\P{L}\p{Script=Latin}]/u;
+
+/**
+ * Whether two names are the same company to the tools that put a title on a job (#811): "Acme" is
+ * "Acme Inc." and "ACME". Names with other letters than Latin ones must be equal but for spaces and
+ * capitals, because their key would be only what is left of them.
+ */
+export function isSameCompanyName(a: string, b: string): boolean {
+  if (orgDedupeKey(a) === orgDedupeKey(b)) return true;
+  if (NON_LATIN_LETTER.test(a) || NON_LATIN_LETTER.test(b)) return false;
+  const key = orgNameKey(a);
+  return key !== "" && key === orgNameKey(b);
 }
 
 /** Identity claim key — matches the `idx_identity_platform_user` unique index. */
