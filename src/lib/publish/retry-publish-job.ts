@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/queries/publish-jobs";
 import { assertExternalEffectAllowed } from "@/lib/instance/guard";
 import { isLinkedInRepost, whyNotSentAgain } from "@/lib/publish/linkedin-repost";
+import { isPublishedEverywhere, targetsNotPublished } from "@/lib/publish/reported-targets";
 import { sendContentToAgent, type SendToAgentResult } from "@/lib/publish/send-to-agent";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { deriveWritingPublishText, readContentWritingState } from "@/lib/writing/content-writing";
@@ -27,7 +28,7 @@ function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
   if (job.status !== "failed") {
     return refused("This publish job didn't fail, so there is nothing to send again.", "retry_not_failed");
   }
-  if (job.targetsParsed.some(({ status }) => status === "published")) {
+  if (isPublishedEverywhere(job, jobs)) {
     return refused("An agent reported this post as published.", "retry_published");
   }
   // Said before anybody asks for a new approval, which wouldn't let this repost out either (#563).
@@ -65,7 +66,9 @@ function differsFromJob(job: PublishJobView): boolean {
 
 /**
  * Sends a failed publish job again, as a new job (#823). Everything that is posted comes from the failed job
- * itself, so no page can leave out the quoted post, the further posts of a thread or the profile.
+ * itself, so no page can leave out the quoted post, the further posts of a thread or the profile. Nothing goes to
+ * a profile for which Signals had already recorded an agent's report that the post is published, also on an
+ * earlier attempt.
  */
 export async function retryPublishJob(
   input: { jobId: string; signalsBaseUrl?: string },
@@ -81,12 +84,17 @@ export async function retryPublishJob(
     return refused("The text or images of this draft aren't what this publish job had.", "retry_text_changed");
   }
 
-  const { contentItemId, payloadParsed: payload, targetsParsed: targets } = job;
+  const { contentItemId, payloadParsed: payload } = job;
+  const targets = targetsNotPublished(job, listPublishJobsForContentItem(contentItemId));
+  // A platform that is named without a target would go to its default profile.
+  const platforms = targets.length === job.targetsParsed.length
+    ? payload.platforms
+    : [...new Set(targets.map(({ platform }) => platform))];
   const before = getContentItem(contentItemId);
   const result = await sendContentToAgent(
     {
       contentItemId,
-      platforms: payload.platforms,
+      platforms,
       targets: targets.flatMap(({ targetId }) => (targetId ? [{ targetId }] : [])),
       text: payload.text,
       threadTexts: payload.threadTexts,

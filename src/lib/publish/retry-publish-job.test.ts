@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { POST as retryRoute } from "@/app/api/content/publish-jobs/[id]/retry/route";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
 import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/queries/content";
 import { createMediaAsset, linkMediaToContent } from "@/lib/db/queries/media";
@@ -176,7 +177,8 @@ describe("retryPublishJob (#823)", () => {
   it("refuses a job whose target an agent reported as published, and leaves the post alone", async () => {
     for (const status of ["failed", "draft"] as const) {
       const { itemId, jobId } = failedJob({
-        targets: [{ platform: "linkedin", status: "failed" }, { platform: "x", status: "published" }],
+        payload: { platforms: ["linkedin", "x"] },
+        targets: [{ platform: "linkedin", status: "published" }, { platform: "x", status: "published" }],
       });
       updateContentItem(itemId, { status });
       expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_published", httpStatus: 409 });
@@ -184,6 +186,106 @@ describe("retryPublishJob (#823)", () => {
       expect(getContentItem(itemId)?.status).toBe(status);
     }
     expect(rtx).not.toHaveBeenCalled();
+  });
+
+  describe("when an agent has reported the post as published on an earlier attempt", () => {
+    type Named = [platform: "x" | "linkedin", targetId?: string];
+    const newest = (itemId: string) => listPublishJobsForContentItem(itemId)[0];
+
+    /** An attempt with these published targets, and a later one that failed for the others. */
+    function twoAttempts(published: Named[], failed: Named[], firstStatus: "completed" | "superseded" = "completed") {
+      const targets = (named: Named[], status: PublishJobTarget["status"]) =>
+        named.map(([platform, targetId]): PublishJobTarget => ({ platform, ...(targetId ? { targetId } : {}), status }));
+      const first = failedJob({ targets: targets(published, "published") });
+      db.update(publishJobs).set({ status: firstStatus }).where(eq(publishJobs.id, first.jobId)).run();
+      const platforms = [...new Set(failed.map(([platform]) => platform))];
+      const last = createPublishJob({
+        contentItemId: first.itemId, platforms, targets: targets(failed, "failed"),
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms, composedAt: 20 },
+      });
+      markPublishJobLaunchFailed(last.id, "No", "launch_failed");
+      return { itemId: first.itemId, jobId: last.id };
+    }
+
+    it("sends nothing after a report that came while the next attempt was running", async () => {
+      const target = profile("x", "@one");
+      const { itemId, jobId } = failedJob({ targets: [{ platform: "x", targetId: target.id, status: "pending" }] });
+      const second = await retry(jobId);
+      if (!second.success) throw new Error(second.error);
+      await invokeAgentTool("complete_publish", {
+        jobId, platform: "x", success: true, handle: "@one", platformPostId: "1234567890",
+      });
+      expect(getContentItem(itemId)?.status).toBe("published");
+      await invokeAgentTool("complete_publish", {
+        jobId: second.jobId, platform: "x", success: false, error: "The page didn't load", errorCode: "timeout",
+      });
+      expect(getContentItem(itemId)?.status).toBe("failed");
+      rtx.mockClear();
+      expect(await retry(second.jobId)).toMatchObject({ success: false, errorCode: "retry_published", httpStatus: 409 });
+      expect(listPublishJobsForContentItem(itemId)).toHaveLength(2);
+      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(rtx).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing to the same profile, also when that attempt was replaced or the profile was merged since", async () => {
+      const [one, two] = [profile("x", "@one"), profile("x", "@two")];
+      for (const status of ["completed", "superseded"] as const) {
+        expect(await retry(twoAttempts([["x", one.id]], [["x", one.id]], status).jobId)).toMatchObject({ errorCode: "retry_published" });
+      }
+      const { jobId } = twoAttempts([["x", one.id]], [["x", two.id]]);
+      db.update(platformTargets).set({ status: "merged", mergedIntoTargetId: two.id }).where(eq(platformTargets.id, one.id)).run();
+      expect(await retry(jobId)).toMatchObject({ errorCode: "retry_published" });
+      expect(rtx).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["neither attempt names", false, false], ["only the failed one names", false, true], ["only the published one names", true, false],
+    ])("goes by the platform when %s a profile", async (_name, publishedNames, failedNames) => {
+      const x = profile("x", "@one").id;
+      profile("linkedin", "in/one");
+      const failed: Named = failedNames ? ["x", x] : ["x"];
+      expect(await retry(twoAttempts([publishedNames ? ["x", x] : ["x"]], [failed]).jobId)).toMatchObject({ errorCode: "retry_published" });
+      expect(await retry(twoAttempts([["linkedin"]], [failed]).jobId)).toMatchObject({ success: true, payload: { platforms: ["x"] } });
+    });
+
+    it("sends to another profile of the same platform, and to another platform", async () => {
+      const [one, two, linkedin] = [profile("x", "@one"), profile("x", "@two"), profile("linkedin", "in/one")];
+      for (const other of [["x", two.id], ["linkedin", linkedin.id]] satisfies Named[]) {
+        const { itemId, jobId } = twoAttempts([["x", one.id]], [other]);
+        expect(await retry(jobId)).toMatchObject({ success: true, payload: { platforms: [other[0]] } });
+        expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual([other[1]]);
+      }
+    });
+
+    it("sends a job with several targets only to those that nobody reported as published", async () => {
+      const [one, two, linkedin] = [profile("x", "@one"), profile("x", "@two"), profile("linkedin", "in/one")];
+      const all: Named[] = [["x", one.id], ["x", two.id], ["linkedin", linkedin.id]];
+      for (const [published, rest, platforms] of [
+        [[all[0]], [two.id, linkedin.id], ["x", "linkedin"]],
+        [[all[0], all[1]], [linkedin.id], ["linkedin"]],
+        [[all[2]], [one.id, two.id], ["x"]],
+      ] satisfies [Named[], string[], string[]][]) {
+        const { itemId, jobId } = twoAttempts(published, all);
+        expect(await retry(jobId)).toMatchObject({ success: true, payload: { platforms } });
+        expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual(rest);
+        // The next one goes to the same profiles.
+        markPublishJobLaunchFailed(newest(itemId).id, "No", "launch_failed");
+        updateContentItem(itemId, { status: "failed" });
+        expect(await retry(newest(itemId).id)).toMatchObject({ success: true, payload: { platforms } });
+        expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual(rest);
+      }
+      expect(await retry(twoAttempts(all, all).jobId)).toMatchObject({ errorCode: "retry_published" });
+    });
+
+    it("leaves out a published target of the failed attempt itself", async () => {
+      const [x, linkedin] = [profile("x", "@one"), profile("linkedin", "in/one")];
+      const { itemId, jobId } = failedJob({
+        payload: { platforms: ["x", "linkedin"] },
+        targets: [{ platform: "x", targetId: x.id, status: "published" }, { platform: "linkedin", targetId: linkedin.id, status: "failed" }],
+      });
+      expect(await retry(jobId)).toMatchObject({ success: true, payload: { platforms: ["linkedin"] } });
+      expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual([linkedin.id]);
+    });
   });
 
   it("names a job that hangs, and sends it again once it is marked failed", async () => {

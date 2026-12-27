@@ -18,6 +18,8 @@ export type PublishJobSummary = {
   rtxWorkspaceSlug: string | null;
   rtxThreadSlug: string | null;
   stale: boolean;
+  /** An agent reported the post as published for every profile of this job, on this attempt or on another one. */
+  publishedEverywhere: boolean;
   threadPath: string | null;
   error?: string | null;
   errorCode?: string | null;

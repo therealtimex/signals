@@ -346,7 +346,7 @@ function ContentListInner({
     const status = shownStatus(item.status, job.targets);
     if (status === "unconfirmed") return retryErrorMessage({ errorCode: "repost_may_be_out" });
     if (status !== "failed") return null;
-    if (job.targets?.some(({ status }) => status === "published")) return retryErrorMessage({ errorCode: "retry_published" });
+    if (job.publishedEverywhere) return retryErrorMessage({ errorCode: "retry_published" });
     const advice = retryErrorMessage({ errorCode: "writing_artifact_stale" });
     // Agents report a click without proof as "verify_uncertain" or "unknown", and a job that hung is a "timeout".
     // The one quote of this workflow is the LinkedIn repost: when that may be out after a real run, it is

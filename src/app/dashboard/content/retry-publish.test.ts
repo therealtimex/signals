@@ -332,6 +332,21 @@ describe("Retry in the content list (#823)", () => {
     await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
   });
 
+  it("says that the post was reported as published when an agent did so on an earlier attempt", async () => {
+    const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+    const later = createPublishJob({
+      contentItemId: itemId, platforms: ["x"],
+      payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+    });
+    markPublishJobLaunchFailed(later.id, "No", "launch_failed");
+    db.update(publishJobs).set({ status: "completed", targets: JSON.stringify([{ platform: "x", status: "published" }]) })
+      .where(eq(publishJobs.id, jobId)).run();
+    await show(itemId);
+    await pressRetry();
+    expect(await problemShown()).toContain("An agent reported this post as published, so Signals doesn't send it again.");
+    expect(listPublishJobsForContentItem(itemId)).toHaveLength(2);
+  });
+
   describe("on a failed post of the writing workflow", () => {
     const ADVICE = "This post comes from the writing workflow.";
     const MAY_BE_OUT = "Look at the profile first: the post may already be out.";
@@ -339,11 +354,18 @@ describe("Retry in the content list (#823)", () => {
     /** The text of its row, once its job is read. */
     async function rowText(
       target: Partial<PublishJobTarget>, status: "failed" | "draft" = "failed", kind: PublishJobKind = "original",
+      earlier?: PublishJobTarget,
     ): Promise<string> {
       const { id: itemId } = createContentItem({
         body: "Hello", contentType: "post", platformTarget: "linkedin", status, origin: "authored",
         platformData: JSON.stringify({ writing: { schemaVersion: 1 } }),
       });
+      if (earlier) {
+        createPublishJob({
+          contentItemId: itemId, platforms: [earlier.platform], targets: [earlier],
+          payload: { kind, text: "Hello", mediaAssetIds: [], platforms: [earlier.platform], composedAt: 5 },
+        });
+      }
       const { id: jobId } = createPublishJob({
         contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status: "failed", ...target }],
         payload: { kind, text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
@@ -388,6 +410,14 @@ describe("Retry in the content list (#823)", () => {
       const text = await rowText({ status: "published" });
       expect(text).toContain("An agent reported this post as published");
       expect(text).not.toContain(ADVICE);
+    });
+
+    it("says so, too, when that was on an earlier attempt for the same profile, and not for another one", async () => {
+      const earlier = { platform: "linkedin", targetId: "one", status: "published" } as const;
+      expect(await rowText({ targetId: "one" }, "failed", "original", earlier)).toContain("An agent reported this post as published");
+      const other = await rowText({ targetId: "two" }, "failed", "original", earlier);
+      expect(other).toContain(ADVICE);
+      expect(other).not.toContain("An agent reported this post as published");
     });
 
     it("says nothing on a draft", async () => {
