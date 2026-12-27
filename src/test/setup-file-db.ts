@@ -26,7 +26,7 @@ if (testPath && inject("dbFreeUnitFiles")?.includes(normalize(testPath))) {
   });
 } else {
   const { startedFromTemplate } = await import("./setup-template-db");
-  // A copy of the template has every migration already, and loading the code that migrates takes
-  // longer than most files' tests.
+  // A copy of the template has every migration already, so the code that migrates is only needed
+  // without a copy.
   if (!startedFromTemplate) await import("./setup");
 }

@@ -1,8 +1,15 @@
 const LOCAL = /^((get|set)(?!UTC|Time$)\w+|to(Date|Time)?String|toLocale\w+)$/;
-const TEXT_WITH_ZONE = /^\d{4}(-\d\d){0,2}$|(Z|GMT|UTC|[+-]\d\d:?\d\d)$/i;
+// A date alone is UTC. An offset counts only after a time, because "15-Jan-2026" ends like one.
+const TEXT_WITH_ZONE = /^\d{4}(-\d\d){0,2}$|(Z|GMT|UTC|:\d\d(\.\d+)? ?[+-]\d\d:?\d\d)( \(\w+\))?$/i;
+const { parse } = Date;
+const isLocalText = (text: unknown) => typeof text === "string" && !TEXT_WITH_ZONE.test(text.trim()) && !Number.isNaN(parse(text));
 const namesZone = (options: unknown) => Boolean((options as Intl.DateTimeFormatOptions | undefined)?.timeZone);
 
-/** From now on, whatever depends on the computer's time zone throws, and its name is in `used`. */
+/**
+ * From now on, local time throws, and the name of the call is in `used`. Not checked: a date that is
+ * made while a file loads, also at the top of a test file or in an `it.each` table, and local time
+ * inside SQLite.
+ */
 export function refuseLocalTime() {
   const used: string[] = [];
   const refuse = (what: string): never => {
@@ -22,12 +29,13 @@ export function refuseLocalTime() {
     return namesZone(args[1]) ? format : new Proxy(format, { get: (_, key) => refuse(`DateTimeFormat.${String(key)}`) });
   };
   Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, { construct: make, apply: (Format, _, args) => make(Format, args) });
-  /** For after the imports, because a library makes such dates while it loads. */
+  /** For after the test file has loaded, because a library makes such dates while it loads. */
   const refuseLocalDates = () => {
+    Date.parse = (text) => (isLocalText(text) ? refuse("Date.parse without a zone") : parse(text));
     globalThis.Date = new Proxy(Date, {
+      apply: () => refuse("Date()"),
       construct(target, args: unknown[], self) {
-        const isLocal = args.length > 1 || (typeof args[0] === "string" && !TEXT_WITH_ZONE.test(args[0].trim()));
-        return isLocal ? refuse("new Date without a zone") : (Reflect.construct(target, args, self) as Date);
+        return args.length > 1 || isLocalText(args[0]) ? refuse("new Date without a zone") : (Reflect.construct(target, args, self) as Date);
       },
     });
   };
