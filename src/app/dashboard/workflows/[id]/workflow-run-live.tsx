@@ -227,10 +227,10 @@ export function WorkflowRunLive({
       {/* Status badge with live indicator */}
       <div className="flex items-center gap-2 -mt-4 justify-end">
         {isPolling && (
-          <span className="flex items-center gap-1.5 text-xs text-green-500">
+          <span className="flex items-center gap-1.5 text-xs text-live">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-live opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-live" />
             </span>
             Live
           </span>
@@ -268,7 +268,7 @@ export function WorkflowRunLive({
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label="Processed" value={run.processedItems} total={run.totalItems} />
-        <StatCard label={outcome.successLabel} value={outcome.successValue} color="text-green-500" />
+        <StatCard label={outcome.successLabel} value={outcome.successValue} color="text-success" />
         <StatCard label="Skipped" value={run.skippedItems} color="text-muted-foreground" />
         <StatCard label={outcome.errorLabel} value={outcome.errorValue} color="text-destructive" />
       </div>

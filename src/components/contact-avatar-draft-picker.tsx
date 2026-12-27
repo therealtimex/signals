@@ -55,7 +55,7 @@ export function ContactAvatarDraftPicker({
           {previewUrl ? <AvatarImage src={previewUrl} alt="" /> : null}
           <AvatarFallback>{initials}</AvatarFallback>
         </Avatar>
-        <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
           <Camera className="size-5 text-white" />
         </span>
       </button>

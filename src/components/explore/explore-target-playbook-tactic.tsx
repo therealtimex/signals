@@ -56,7 +56,7 @@ export function ExploreTargetPlaybookTactic({
       {/* Strategy section */}
       <div className="rounded-lg bg-background p-3.5 border space-y-2">
         <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
+          <Lightbulb className="h-3.5 w-3.5 text-info" />
           <span>{tactic.headline}</span>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
@@ -102,7 +102,7 @@ export function ExploreTargetPlaybookTactic({
           >
             {copiedDraft ? (
               <>
-                <Check className="h-3 w-3 text-emerald-500" />
+                <Check className="h-3 w-3 text-success" />
                 <span>Copied</span>
               </>
             ) : (
@@ -160,9 +160,9 @@ export function ExploreTargetPlaybookTactic({
               runbook?.onRefresh
                 ? ""
                 : effectiveStatus === "achieved"
-                ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                ? "bg-success hover:bg-success/95 text-primary-foreground"
                 : effectiveStatus === "in_progress"
-                ? "bg-primary/90 hover:bg-primary text-primary-foreground"
+                ? "bg-primary hover:bg-primary/90 text-primary-foreground"
                 : ""
             }`}
           >
@@ -173,17 +173,17 @@ export function ExploreTargetPlaybookTactic({
               </>
             ) : effectiveStatus === "achieved" ? (
               <>
-                <Check className="h-3.5 w-3.5 text-white" />
+                <Check className="h-3.5 w-3.5" />
                 <span>Goal Achieved · Re-run Sequence</span>
               </>
             ) : effectiveStatus === "in_progress" ? (
               <>
-                <Zap className="h-3.5 w-3.5 text-amber-300" />
+                <Zap className="h-3.5 w-3.5" />
                 <span>In Progress · Re-dispatch Agent Task</span>
               </>
             ) : (
               <>
-                <Zap className="h-3.5 w-3.5 text-amber-300" />
+                <Zap className="h-3.5 w-3.5" />
                 <span>Dispatch to Nurture Agent</span>
               </>
             )}
@@ -198,7 +198,7 @@ export function ExploreTargetPlaybookTactic({
           >
             {copiedPrompt ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check className="h-3.5 w-3.5 text-success" />
                 <span className="hidden sm:inline">Copied</span>
               </>
             ) : (
@@ -229,7 +229,7 @@ export function ExploreTargetPlaybookTactic({
         {effectiveStatus === "in_progress" && (
           <div className="rounded-md border border-primary/20 bg-primary/[0.04] p-2.5 text-[11px] text-foreground space-y-1">
             <p className="font-medium flex items-center gap-1.5 text-primary">
-              <Zap className="h-3.5 w-3.5 text-amber-500" />
+              <Zap className="h-3.5 w-3.5 text-info" />
               Active Agent Nurture Task Staged
             </p>
             <p className="text-muted-foreground leading-relaxed">

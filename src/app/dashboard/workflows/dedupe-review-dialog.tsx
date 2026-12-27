@@ -340,7 +340,7 @@ export function DedupeReviewDialog({
                           </span>
                         </div>
                         {merged ? (
-                          <span className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                          <span className="flex items-center gap-1 text-xs text-success">
                             <Check className="h-3 w-3" />
                             {outcome.detail}
                           </span>

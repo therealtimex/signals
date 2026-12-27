@@ -221,13 +221,13 @@ export function ExploreTargetPlaybook({
             <div className="flex items-center gap-2">
               <CardTitle className="text-base font-semibold">Target Playbook</CardTitle>
               {effectiveStatus === "achieved" && (
-                <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 text-[10px] font-semibold gap-1 py-0 h-4">
+                <Badge className="bg-success/10 text-success border-success/25 text-[10px] font-semibold gap-1 py-0 h-4">
                   <Check className="h-2.5 w-2.5" /> Achieved
                 </Badge>
               )}
               {effectiveStatus === "in_progress" && (
-                <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-[10px] font-medium gap-1 py-0 h-4">
-                  <span className="h-1 w-1 rounded-full bg-amber-500 animate-pulse" /> In Progress
+                <Badge className="bg-info/10 text-info border-info/25 text-[10px] font-medium gap-1 py-0 h-4">
+                  <span className="h-1 w-1 rounded-full bg-info animate-pulse" /> In Progress
                 </Badge>
               )}
             </div>

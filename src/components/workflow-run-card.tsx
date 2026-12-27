@@ -46,8 +46,8 @@ const TYPE_LABELS: Record<string, string> = {
 const STATUS_COLORS: Record<string, string> = {
   pending: "bg-muted-foreground",
   running: "bg-blue-500",
-  paused: "bg-yellow-500",
-  completed: "bg-green-500",
+  paused: "border-2 border-warning",
+  completed: "bg-success",
   failed: "bg-destructive",
   cancelled: "bg-muted-foreground",
 };
@@ -196,7 +196,7 @@ export function WorkflowRunCard({
           <div className="flex items-center gap-2">
             {outcome.successValue > 0 && (
               <span className="flex items-center gap-0.5" title={outcome.successLabel}>
-                <CheckCircle className="h-2.5 w-2.5 text-green-500" />
+                <CheckCircle className="h-2.5 w-2.5 text-success" />
                 {outcome.successValue}{outcome.isSnowball ? " committed" : ""}
               </span>
             )}

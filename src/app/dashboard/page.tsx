@@ -17,10 +17,10 @@ const statGradients = [
 ];
 
 const statIconColors = [
-  "bg-chart-1/15 text-chart-1",
-  "bg-chart-3/15 text-chart-3",
-  "bg-chart-2/15 text-chart-2",
-  "bg-chart-4/15 text-chart-4",
+  "bg-chart-1/15 text-chart-ink-1",
+  "bg-chart-3/15 text-chart-ink-3",
+  "bg-chart-2/15 text-chart-ink-2",
+  "bg-chart-4/15 text-chart-ink-4",
 ];
 
 export default function DashboardPage() {
@@ -106,7 +106,7 @@ export default function DashboardPage() {
         >
           <CardHeader>
             <CardTitle className="text-heading-3 flex items-center gap-2">
-              <div className="rounded-full p-1.5 bg-chart-1/15 text-chart-1">
+              <div className="rounded-full p-1.5 bg-chart-1/15 text-chart-ink-1">
                 <Users className="h-3.5 w-3.5" />
               </div>
               Recent Contacts
@@ -149,7 +149,7 @@ export default function DashboardPage() {
         >
           <CardHeader>
             <CardTitle className="text-heading-3 flex items-center gap-2">
-              <div className="rounded-full p-1.5 bg-chart-2/15 text-chart-2">
+              <div className="rounded-full p-1.5 bg-chart-2/15 text-chart-ink-2">
                 <CheckSquare className="h-3.5 w-3.5" />
               </div>
               Pending Tasks

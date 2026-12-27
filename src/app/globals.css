@@ -26,6 +26,11 @@
   --color-chart-6: var(--chart-6);
   --color-chart-7: var(--chart-7);
   --color-chart-8: var(--chart-8);
+  --color-chart-ink-1: var(--chart-ink-1);
+  --color-chart-ink-2: var(--chart-ink-2);
+  --color-chart-ink-3: var(--chart-ink-3);
+  --color-chart-ink-4: var(--chart-ink-4);
+  --color-chart-ink-5: var(--chart-ink-5);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -73,7 +78,7 @@
   --popover: oklch(1 0.003 270);
   --popover-foreground: oklch(0.17 0.02 270);
   /* Primary: brand cyan */
-  --primary: oklch(0.50 0.18 195);
+  --primary: oklch(0.47 0.18 195);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.96 0.01 270);
   --secondary-foreground: oklch(0.22 0.02 270);
@@ -93,25 +98,31 @@
   --platform-facebook: oklch(0.47 0.18 260);
   --border: oklch(0.91 0.01 270);
   --input: oklch(0.91 0.01 270);
-  --ring: oklch(0.50 0.18 195);
+  --ring: oklch(0.47 0.18 195);
   /* Chart colors: brand gradient stops */
-  --chart-1: oklch(0.65 0.15 195);
+  --chart-1: oklch(0.62 0.15 195);
   --chart-2: oklch(0.65 0.12 280);
-  --chart-3: oklch(0.72 0.12 340);
-  --chart-4: oklch(0.72 0.13 45);
-  --chart-5: oklch(0.60 0.14 270);
+  --chart-3: oklch(0.55 0.12 340);
+  --chart-4: oklch(0.67 0.13 45);
+  --chart-5: oklch(0.54 0.14 270);
   --chart-6: oklch(0.58 0.16 150);
-  --chart-7: oklch(0.68 0.10 220);
-  --chart-8: oklch(0.75 0.08 100);
+  --chart-7: oklch(0.65 0.10 220);
+  --chart-8: oklch(0.59 0.08 100);
+  /* Text and icons on a wash of the chart color with the same number */
+  --chart-ink-1: oklch(0.46 0.15 195);
+  --chart-ink-2: oklch(0.51 0.12 280);
+  --chart-ink-3: oklch(0.50 0.12 340);
+  --chart-ink-4: oklch(0.51 0.13 45);
+  --chart-ink-5: oklch(0.50 0.14 270);
   /* Sidebar */
   --sidebar: oklch(0.985 0.008 270);
   --sidebar-foreground: oklch(0.17 0.02 270);
-  --sidebar-primary: oklch(0.50 0.18 195);
+  --sidebar-primary: oklch(0.47 0.18 195);
   --sidebar-primary-foreground: oklch(0.99 0 0);
   --sidebar-accent: oklch(0.95 0.02 270);
   --sidebar-accent-foreground: oklch(0.22 0.02 270);
   --sidebar-border: oklch(0.91 0.01 270);
-  --sidebar-ring: oklch(0.50 0.18 195);
+  --sidebar-ring: oklch(0.47 0.18 195);
 }
 
 /* ─── Dark mode: deep indigo-tinted darks ─── */
@@ -146,10 +157,15 @@
   --chart-2: oklch(0.65 0.12 280);
   --chart-3: oklch(0.72 0.12 340);
   --chart-4: oklch(0.72 0.13 45);
-  --chart-5: oklch(0.60 0.14 270);
+  --chart-5: oklch(0.55 0.14 270);
   --chart-6: oklch(0.58 0.16 150);
   --chart-7: oklch(0.68 0.10 220);
   --chart-8: oklch(0.75 0.08 100);
+  --chart-ink-1: oklch(0.66 0.15 195);
+  --chart-ink-2: oklch(0.70 0.12 280);
+  --chart-ink-3: oklch(0.72 0.12 340);
+  --chart-ink-4: oklch(0.72 0.13 45);
+  --chart-ink-5: oklch(0.69 0.14 270);
   --sidebar: oklch(0.17 0.025 270);
   --sidebar-foreground: oklch(0.96 0.01 270);
   --sidebar-primary: oklch(0.65 0.18 195);

@@ -587,7 +587,7 @@ export function ContactDetailClient({
                     <div className="flex items-center gap-3 min-w-0">
                       <button onClick={() => handleToggleTask(task)}>
                         {task.status === "done" ? (
-                          <CheckCircle2 className="h-5 w-5 text-green-500" />
+                          <CheckCircle2 className="h-5 w-5 text-success" />
                         ) : (
                           <Circle className="h-5 w-5 text-muted-foreground" />
                         )}

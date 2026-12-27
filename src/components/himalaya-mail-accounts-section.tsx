@@ -37,6 +37,31 @@ type SetupInfo = {
   docs: string;
 };
 
+function statusBadge(status: MailAccount["status"]) {
+  if (status === "ok") {
+    return (
+      <Badge variant="success">
+        <CheckCircle className="mr-1 h-3 w-3" />
+        OK
+      </Badge>
+    );
+  }
+  if (status === "error") {
+    return (
+      <Badge variant="destructive">
+        <XCircle className="mr-1 h-3 w-3" />
+        Error
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="secondary">
+      <AlertTriangle className="mr-1 h-3 w-3" />
+      Unknown
+    </Badge>
+  );
+}
+
 export function HimalayaMailAccountsSection() {
   const [loading, setLoading] = useState(true);
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
@@ -185,31 +210,6 @@ export function HimalayaMailAccountsSection() {
     } finally {
       setDisconnectingLegacy(false);
     }
-  }
-
-  function statusBadge(status: MailAccount["status"]) {
-    if (status === "ok") {
-      return (
-        <Badge variant="default" className="bg-green-600">
-          <CheckCircle className="mr-1 h-3 w-3" />
-          OK
-        </Badge>
-      );
-    }
-    if (status === "error") {
-      return (
-        <Badge variant="destructive">
-          <XCircle className="mr-1 h-3 w-3" />
-          Error
-        </Badge>
-      );
-    }
-    return (
-      <Badge variant="secondary">
-        <AlertTriangle className="mr-1 h-3 w-3" />
-        Unknown
-      </Badge>
-    );
   }
 
   return (

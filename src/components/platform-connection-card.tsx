@@ -142,7 +142,7 @@ export function PlatformConnectionCard({
           <div className="flex items-center gap-2">
             <p className="font-medium">{displayName}</p>
             {status === "connected" && (
-              <Badge variant="default" className="bg-green-600">
+              <Badge variant="success">
                 <CheckCircle className="mr-1 h-3 w-3" />
                 Connected
               </Badge>
