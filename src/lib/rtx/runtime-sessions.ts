@@ -381,7 +381,7 @@ export type DispatchTerminalAgentInput = {
  */
 const CERTAIN_REFUSALS = new Set([400, 401, 403, 404, 405, 410, 413, 415, 422, 429]);
 
-function isConnectionRefused(error: unknown): boolean {
+export function isConnectionRefused(error: unknown): boolean {
   const { code, cause } = (error ?? {}) as { code?: unknown; cause?: { code?: unknown } };
   return code === "ECONNREFUSED" || cause?.code === "ECONNREFUSED";
 }

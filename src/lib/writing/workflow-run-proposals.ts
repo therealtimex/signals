@@ -13,7 +13,7 @@ import {
   variantWritingSchema,
   type ApprovalState,
 } from "@/lib/writing/contracts";
-import { resolveProposalDelivery, type ProposalDelivery } from "@/lib/writing/proposal-state";
+import { isAwaitingReview, resolveProposalDelivery, type ProposalDelivery } from "@/lib/writing/proposal-state";
 import { readContentWritingState } from "@/lib/writing/content-writing";
 import { contentTypeForSurface, type SurfaceId } from "@/lib/writing/surfaces";
 import { isWritingComposedConfig, type WritingIntentAsk } from "@/lib/writing/writing-intent";
@@ -368,13 +368,7 @@ export function listWorkflowRunProposals(
     if (proposal.delivery === "sent") result.sent += 1;
     if (proposal.approval.state === "approved" && !materialized) result.approved += 1;
     if (proposal.approval.state === "revoked") result.revoked += 1;
-    if (
-      !rejected
-      && !blocked
-      && (proposal.approval.state === "pending" || proposal.approval.state === "revoked")
-    ) {
-      result.pendingReview += 1;
-    }
+    if (isAwaitingReview(proposal)) result.pendingReview += 1;
     return result;
   }, emptySummary());
 

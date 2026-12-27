@@ -13,7 +13,7 @@ import type {
   WorkflowRunProposalSummary,
   WorkflowRunProposals,
 } from "@/lib/writing/workflow-run-proposals";
-import { resolveProposalState, type ProposalDelivery } from "@/lib/writing/proposal-state";
+import { isAwaitingReview, resolveProposalState, type ProposalDelivery } from "@/lib/writing/proposal-state";
 import type { AccountObjective } from "@/lib/writing/account-objective";
 import { RELATIONSHIP_GOAL_LABELS } from "@/lib/relationship-goals";
 import { isConnectionNote } from "@/lib/writing/connection-note";
@@ -81,14 +81,6 @@ function proposalStatus(proposal: ValidWorkflowRunProposal): string {
     default:
       return DELIVERY_LABELS[state];
   }
-}
-
-function isPendingReview(proposal: ValidWorkflowRunProposal): boolean {
-  return !proposal.materializedContentItemId
-    && proposal.variantStatus !== "rejected"
-    && proposal.approval.state !== "rejected"
-    && proposal.audit?.verdict !== "block"
-    && (proposal.approval.state === "pending" || proposal.approval.state === "revoked");
 }
 
 async function responseError(response: Response): Promise<string> {
@@ -178,7 +170,7 @@ function ProposalCard({
   };
 
   const status = proposalStatus(proposal);
-  const eligible = isPendingReview(proposal);
+  const eligible = isAwaitingReview(proposal);
   // A connect goal's note on a LinkedIn DM is a connection request; its empty note means "no note" (#644).
   const connectionNote = isConnectionNote({ surface: proposal.surface, relationshipGoal: proposal.goal?.relationshipGoal });
   return (

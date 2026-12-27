@@ -13,7 +13,7 @@ import {
   simulationAgents,
   simulationRuns,
 } from "@/lib/db/schema";
-import { createContact, deleteContact } from "@/lib/db/queries/contacts";
+import { createContact } from "@/lib/db/queries/contacts";
 import { calibrateSimulationRun } from "@/lib/db/queries/calibrations";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { logInteraction } from "@/lib/db/queries/interactions";
@@ -44,6 +44,7 @@ import {
 import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { SimulationValidationError } from "@/lib/db/simulation-validation";
 import { pruneSimulationTranscripts } from "@/lib/db/simulation-transcript-retention";
+import { deleteContactLeavingLinks } from "@/test/links-of-deleted-contact";
 import { assertNoPrivacySentinels, PRIVACY_SENTINELS } from "@/test/privacy-sentinels";
 import { resetCoreTables } from "@/test/db";
 import { assertNoAddress, importTakeoutContact } from "@/test/takeout-contact";
@@ -133,8 +134,8 @@ describe("simulation runs (slice 3.1)", () => {
 
     it("leave out a contact of a niche or a company that was deleted, and the run is made", () => {
       const { nicheIds, orgIds } = seedSources();
-      deleteContact("niche-1");
-      deleteContact("org-2");
+      deleteContactLeavingLinks("niche-1");
+      deleteContactLeavingLinks("org-2");
       const { variant } = seedSharedLaunchWithVariant();
       const { run, agents } = createSimulationRun({ variantId: variant.id, populationSpec: { nicheIds, orgIds } });
       expect(run.agentCount).toBe(6);

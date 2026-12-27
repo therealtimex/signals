@@ -26,6 +26,28 @@ describe("platformFromPlatformUrl", () => {
     expect(platformFromPlatformUrl("https://example.com/post/1")).toBeNull();
     expect(platformFromPlatformUrl(null)).toBeNull();
   });
+
+  it.each(["https://lnkd.in/p/dProbe", "http://LNKD.in/eProbe?trk=1", "lnkd.in/p/dProbe"])(
+    "counts the LinkedIn short link %j as LinkedIn (#817)",
+    (url) => expect(platformFromPlatformUrl(url)).toBe("linkedin"),
+  );
+
+  it.each([
+    "https://notlnkd.in/p/1", "https://lnkd.info/p/1", "https://lnkd.in.example.com/p/1", "https://go.lnkd.in/p/1",
+    "https://example.com/?to=https://lnkd.in/p/1", "https://notlinkedin.com/posts/1", "example.com/linkedin.com/1",
+  ])("doesn't count %j as LinkedIn (#817)", (url) => expect(platformFromPlatformUrl(url)).toBeNull());
+
+  it.each(["", "   ", "https://", "https://lnkd in/p/1", "not an address about lnkd.in", "mailto:ada@linkedin.com"])(
+    "gives no platform for %j, which is no web address (#817)",
+    (url) => expect(platformFromPlatformUrl(url)).toBeNull(),
+  );
+
+  it("still reads an address that was stored without https://", () => {
+    expect(platformFromPlatformUrl("www.linkedin.com/feed/update/urn:li:share:1")).toBe("linkedin");
+    expect(platformFromPlatformUrl(" x.com/acme/status/1 ")).toBe("x");
+    expect(platformFromPlatformUrl("linkedin.com:443/posts/1")).toBe("linkedin");
+    expect(platformFromPlatformUrl("x.com:443")).toBe("x");
+  });
 });
 
 describe("extractLinkSourceFromPlatformData", () => {
@@ -125,6 +147,11 @@ describe("resolveContentPlatform", () => {
         }),
       })
     ).toBe("linkedin");
+  });
+
+  it("reads LinkedIn from the short link of a post (#817)", () => {
+    expect(resolveContentPlatform({ platformTarget: "x,linkedin", post: { platformUrl: "https://lnkd.in/p/dProbe" } }))
+      .toBe("linkedin");
   });
 
   it("falls back to the first draft target when there is no post", () => {

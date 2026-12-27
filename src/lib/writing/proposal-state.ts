@@ -44,6 +44,19 @@ export function resolveProposalDelivery(
   }
 }
 
+/**
+ * Does this proposal still wait for a decision? The numbers on the run page and the buttons below
+ * each proposal both ask here, so they can't differ (#816). Once the draft exists there is nothing
+ * left to decide, whatever happened to the approval afterwards.
+ */
+export function isAwaitingReview(proposal: WorkflowRunProposal): boolean {
+  return proposal.valid
+    && !proposal.materializedContentItemId
+    && proposal.variantStatus !== "rejected"
+    && proposal.audit?.verdict !== "block"
+    && (proposal.approval.state === "pending" || proposal.approval.state === "revoked");
+}
+
 export function resolveProposalState(proposal: WorkflowRunProposal): ProposalState {
   if (!proposal.valid) return "invalid";
   if (proposal.materializedContentItemId) {

@@ -93,11 +93,12 @@ import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writ
 import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
-import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
-import { emitWorkflowCompletedEvent } from "@/lib/webhooks/workflow-events";
+import { dispatchWorkflowCascade, type DispatchCascadeResult } from "@/lib/workflows/chaining";
+import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
+import { readRunSummary } from "@/lib/workflows/run-summary";
 import { unionCohort } from "@/lib/workflows/run-cohort";
 import {
   DEPLOY_ONLY_TEMPLATE_ERROR,
@@ -2195,9 +2196,11 @@ export async function handleDispatchFollowOnWorkflow(
   const response: {
     success: boolean;
     childRunId: string | undefined;
+    childRunStatus?: string;
     targetTemplateName: string | undefined;
     followOnAction: typeof result.followOnAction;
     reason: string | undefined;
+    contactsNotPassedOn?: DispatchCascadeResult["contactsNotPassedOn"];
     terminalSessionTeardown?: { scheduled: true; sessionId: string } | { scheduled: false };
     browserSessionTeardown?: BrowserSessionTeardownResult;
     completionThreadMessage?: { posted: boolean; error?: string };
@@ -2210,24 +2213,32 @@ export async function handleDispatchFollowOnWorkflow(
     reason: result.reason,
   };
 
-  if (result.triggered && result.childRunIds && result.childRunIds.length > 0 && isRtxEmbedded()) {
-    await Promise.all(
-      result.childRunIds.map(async (childRunId) => {
-        try {
-          const childRun = getWorkflowRun(childRunId);
-          if (childRun && childRun.templateId) {
-            const childConfig = JSON.parse(childRun.config ?? "{}") as Record<string, unknown>;
-            await runTemplateViaRtx({
-              templateId: childRun.templateId,
-              config: childConfig,
-              existingRunId: childRun.id,
-            });
-          }
-        } catch (err) {
-          console.warn(`[handleDispatchFollowOnWorkflow] Failed to launch RTX agent for child run ${childRunId}:`, err);
-        }
-      }),
-    );
+  const childRunIds = isRtxEmbedded() ? result.childRunIds ?? [] : [];
+  if (childRunIds.length > 0) {
+    await Promise.all(childRunIds.map(launchFollowOnOnce));
+    const childRun = result.childRunId ? getWorkflowRun(result.childRunId) : undefined;
+    response.childRunStatus = childRun?.status;
+    if (childRun?.status === "failed") {
+      // The orchestrator isn't done, so this answer closes neither its terminal nor its browser.
+      const errors = parseSerializedStrings(childRun.errors).join(" ");
+      return {
+        ...response,
+        success: false,
+        reason: `The follow-on run ${childRun.id} was created, but it failed. ${errors}`.trim(),
+      };
+    }
+  }
+
+  if (result.contactsNotPassedOn) {
+    // The orchestrator isn't done here either.
+    return {
+      ...response,
+      contactsNotPassedOn: result.contactsNotPassedOn,
+      message: `A run of this workflow takes at most ${PROFILE_PIPELINE_MAX_BATCH} contacts, so it got the first ${PROFILE_PIPELINE_MAX_BATCH}. Call dispatch_follow_on_workflow again for those in contactsNotPassedOn.`,
+    };
+  }
+
+  if (childRunIds.length > 0) {
 
     try {
       const orchestratorThread = await getOrCreateOrchestratorThread();
@@ -2242,7 +2253,7 @@ export async function handleDispatchFollowOnWorkflow(
           parentRunId: input.parentWorkflowRunId,
           followOnAction: result.followOnAction,
           targetTemplateName: result.targetTemplateName,
-          childRunIds: result.childRunIds ?? [],
+          childRunIds,
         }),
       ]);
       const teardownNote = formatDeferredTerminalTeardownNote({
@@ -2596,6 +2607,23 @@ export async function handleUpsertPersona(input: z.infer<typeof upsertPersonaSch
   };
 }
 
+/** Which follow-on runs this report started, which were there before it, and the state of each. */
+function describeFollowOns(cascade: DispatchCascadeResult | undefined): string {
+  if (!cascade?.childRuns?.length) return "";
+  const known = new Set(cascade.existingChildRunIds);
+  const runs = cascade.childRuns.map(({ runId, status, startedNow }) => {
+    if (startedNow) return `${runId} (${status}, started now)`;
+    return known.has(runId)
+      ? `${runId} (${status}, there already, not started again)`
+      : `${runId} (${status}, created now)`;
+  });
+  return `Follow-on runs: ${runs.join(", ")}. ${
+    cascade.contactsNotPassedOn
+      ? "cascadeResult.contactsNotPassedOn names contacts that a follow-on workflow didn't get; dispatch_follow_on_workflow starts a run for them. "
+      : ""
+  }`;
+}
+
 export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWorkflowRunSchema>) {
   const run = getWorkflowRun(input.runId);
   if (!run) {
@@ -2715,30 +2743,53 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const completionSummary = [input.summary, snowballOutcomeSummary]
     .filter((value): value is string => Boolean(value))
     .join("\n") || undefined;
+  // Our line would replace the agent's words, which a run of another kind keeps when a report has none.
+  const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+  const snowballWords = [
+    input.summary,
+    callbackResult.summary,
+    readRunSummary({ config: run.config, result: JSON.stringify(existingResult) })?.reported,
+  ].find(isText);
+  const storedSummary = snowballOutcomeSummary
+    ? [snowballWords, snowballOutcomeSummary].filter(isText).join("\n")
+    : completionSummary;
   const resultJson = JSON.stringify({
     ...existingResult,
     ...callbackResult,
-    ...(completionSummary ? { summary: completionSummary } : {}),
+    ...(storedSummary ? { summary: storedSummary } : {}),
     ...(cohort.contactIds.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
   });
 
-  const updatedRun = updateWorkflowRun(input.runId, {
-    status: effectiveStatus,
-    completedAt,
-    ...(input.processedItems !== undefined
-      ? { processedItems: input.processedItems }
-      : cohort.contactIds.length > run.processedItems
-        ? { processedItems: cohort.contactIds.length }
+  const reportedContactIds = cohort.contactIds.length > 0 ? cohort.contactIds : undefined;
+  // #812: the end and its follow-on runs are normally stored together, so that a stop of Signals can't
+  // come between them. They start further down, for contact research and Network Snowball after
+  // the step that stops the browser. A failure here doesn't cost the end: it is stored all the same, and
+  // emitWorkflowCompletedEvent then tries to create what is missing.
+  const { updatedRun, followOns } = db.transaction(() => {
+    const updatedRun = updateWorkflowRun(input.runId, {
+      status: effectiveStatus,
+      completedAt,
+      ...(input.processedItems !== undefined
+        ? { processedItems: input.processedItems }
+        : cohort.contactIds.length > run.processedItems
+          ? { processedItems: cohort.contactIds.length }
+          : {}),
+      ...(input.successItems !== undefined ? { successItems: input.successItems } : {}),
+      result: resultJson,
+      ...(isContactResearch || isSnowball || input.errors || overruledWatchdog
+        ? {
+            errors: JSON.stringify(normalizedErrors),
+            errorItems: normalizedErrors.length,
+          }
         : {}),
-    ...(input.successItems !== undefined ? { successItems: input.successItems } : {}),
-    result: resultJson,
-    ...(isContactResearch || isSnowball || input.errors || overruledWatchdog
-      ? {
-          errors: JSON.stringify(normalizedErrors),
-          errorItems: normalizedErrors.length,
-        }
-      : {}),
-  });
+    });
+    try {
+      return { updatedRun, followOns: createRunEndFollowOns(input.runId, reportedContactIds) };
+    } catch (error) {
+      console.warn(`[complete_workflow_run] Follow-on runs of ${input.runId} could not be created with its end:`, error);
+      return { updatedRun, followOns: undefined };
+    }
+  }, { behavior: "immediate" });
   // Settle a failed goal-tactic run or an explicitly reported refusal with no draft (#623).
   settleFailedGoalTacticDispatch(updatedRun);
 
@@ -2761,7 +2812,9 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   const [eventResult, completionMessage, parallelBrowserTeardown] = await Promise.all([
     emitWorkflowCompletedEvent(input.runId, {
       summary: completionSummary,
-      createdContactIds: cohort.contactIds.length > 0 ? cohort.contactIds : undefined,
+      createdContactIds: reportedContactIds,
+      followOns,
+      reportedStatus: effectiveStatus,
     }),
     postWorkflowCompletionThreadMessage(updatedRun ?? run, {
       status: updatedRun?.status ?? effectiveStatus,
@@ -2802,7 +2855,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(updatedRun && isNurtureRun(updatedRun) ? { completionCard: buildNurtureCompletionCard(updatedRun) } : {}),
     browserSessionTeardown,
     ...(isContactResearch || isSnowball ? { leaseRelease } : {}),
-    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. Follow-on cascades and webhook dispatch completed.${teardownNote}`,
+    message: `Workflow run ${input.runId} marked as ${updatedRun?.status ?? effectiveStatus}. ${describeFollowOns(eventResult.cascadeResult)}${eventResult.noMessageReason ?? "Follow-on cascades and webhook dispatch completed."}${teardownNote}`,
   };
 }
 

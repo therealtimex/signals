@@ -177,8 +177,8 @@ func TestWorkflowsCompleteExitCodes(t *testing.T) {
 	}
 }
 
-// Signals can start the follow-on workflows at each completion, and the generated client repeats a
-// request after each of these failures.
+// Whether to report the end again is the caller's decision, but the generated client repeats a request
+// after each of these failures.
 func TestWorkflowsCompleteIsSentOnce(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()

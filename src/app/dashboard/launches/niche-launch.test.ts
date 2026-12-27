@@ -10,7 +10,7 @@ import LaunchDetailPage from "@/app/dashboard/launches/[id]/page";
 import LaunchesPage from "@/app/dashboard/launches/page";
 import SimulationRunDetailPage from "@/app/dashboard/simulations/[id]/page";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createContact, deleteContact } from "@/lib/db/queries/contacts";
+import { createContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { listLaunches, upsertLaunch } from "@/lib/db/queries/launches";
 import { upsertNiche } from "@/lib/db/queries/niches";
@@ -18,6 +18,7 @@ import { createSimulationRun } from "@/lib/db/queries/simulations";
 import { upsertVariant } from "@/lib/db/queries/variants";
 import { getNewLaunchHref } from "@/lib/launches-display";
 import { resetCoreTables } from "@/test/db";
+import { deleteContactLeavingLinks } from "@/test/links-of-deleted-contact";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 const address = vi.hoisted(() => ({ params: new URLSearchParams() }));
@@ -244,7 +245,7 @@ describe("a launch for a niche of the Explore map", () => {
     upsertGraphEdge({
       edgeType: "belongs_to_niche", srcType: "contact", srcId: gone.id, dstType: "niche", dstId: niche.id, source: "test",
     });
-    deleteContact(gone.id);
+    deleteContactLeavingLinks(gone.id);
     await openFor(niche.id);
     expect(dialog()!.textContent).toContain("2 people now");
     await showLaunch(upsertLaunch({ name: "Launch", audienceSpec: { nicheIds: [niche.id] } }).id);

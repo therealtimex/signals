@@ -53,6 +53,8 @@ export interface OrchestratorBriefRoutingInput {
   eventType?: string | null;
   suggestedAction?: string | null;
   absolutePath?: string;
+  /** Set when the orchestrator may have been told before that this run had ended like that (#812). */
+  correctsStatus?: "failed";
 }
 
 export function buildWorkflowRunBriefRoutingMessage(
@@ -180,7 +182,7 @@ export function buildOrchestratorBriefRoutingMessage(
     ].join("\n");
   }
 
-  const { runId, templateName, eventType, suggestedAction, absolutePath } = runIdOrInput;
+  const { runId, templateName, eventType, suggestedAction, absolutePath, correctsStatus } = runIdOrInput;
   const targetPath = absolutePath ? `@${absolutePath}` : `@orchestrator-events/${runId}/brief.md`;
   const name = templateName?.trim() || "Workflow";
   const event = eventType?.trim() || "workflow.completed";
@@ -188,6 +190,7 @@ export function buildOrchestratorBriefRoutingMessage(
   const lines = [
     `Signals orchestrator handoff -> ${name} (${runId})`,
     `Event: ${event}`,
+    correctsStatus ? `Correction: this run was reported as ${correctsStatus} before` : null,
     suggestedAction ? `Recommendation: ${suggestedAction}` : null,
     "State: ready",
     "Type: orchestrator-brief",

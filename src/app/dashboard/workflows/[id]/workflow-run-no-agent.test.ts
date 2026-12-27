@@ -37,13 +37,35 @@ const step = {
   createdAt: 1_800_000_000,
 } satisfies WorkflowStep;
 
+const failedRun = (error: string) => ({
+  id: "run-1", workflowType: "agent", status: "failed", steps: [], totalItems: 0, processedItems: 0,
+  successItems: 0, skippedItems: 0, errorItems: 1, inputTokens: 0, outputTokens: 0, costUsd: 0,
+  config: "{}", errors: JSON.stringify([error]), result: "{}",
+}) as unknown as WorkflowRunWithSteps;
+
+const PERSONA = "Set one in RealTimeX → workspace settings, or switch persona generation to Structured workflow.";
+const RUNBOOK = "Set one in RealTimeX → workspace settings.";
+const UNKNOWN = `The export stopped at row 17 of 240. ${"Some context. ".repeat(12)}To go on, free some space.`;
+
+describe("a long message on the page of a run (#816)", () => {
+  it.each([
+    ["the missing default agent of a persona", `No default terminal agent for the Signals workspace. ${PERSONA}`, PERSONA],
+    ["the missing default agent of a runbook", `No default terminal agent for the Signals workspace. ${RUNBOOK}`, RUNBOOK],
+    ["a message that the page doesn't know", UNKNOWN, UNKNOWN],
+    ["such a message inside another one", `Failed to process Ada Probe: ${UNKNOWN}`, UNKNOWN],
+  ])("can be read to its end: %s", (_what, error, end) => {
+    const page = visibleText(createElement(WorkflowRunLive, {
+      initialRun: failedRun(error), initialAgentThread: { state: "none", threadPath: null },
+    }));
+    const list = visibleText(createElement(WorkflowStepTimeline, { steps: [{ ...step, error }] }));
+    const graph = visibleText(createElement(WorkflowGraphView, { steps: [{ ...step, error }] }));
+    for (const text of [page, list, graph]) expect(text.split(end)).toHaveLength(2);
+  });
+});
+
 describe("a run that no terminal agent took", () => {
   it("says on its page what to do, in full", () => {
-    const run = {
-      id: "run-1", workflowType: "agent", status: "failed", steps: [], totalItems: 0, processedItems: 0,
-      successItems: 0, skippedItems: 0, errorItems: 1, inputTokens: 0, outputTokens: 0, costUsd: 0,
-      config: "{}", errors: JSON.stringify([NO_TERMINAL_AGENT_MESSAGE]), result: "{}",
-    } as unknown as WorkflowRunWithSteps;
+    const run = failedRun(NO_TERMINAL_AGENT_MESSAGE);
     const text = visibleText(
       createElement(WorkflowRunLive, { initialRun: run, initialAgentThread: { state: "none", threadPath: null } }),
     );

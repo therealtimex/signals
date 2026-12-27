@@ -499,7 +499,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   dispatch_follow_on_workflow: {
     name: "dispatch_follow_on_workflow",
     description:
-      "Cascade newly created contacts from a completed parent workflow run into a follow-on enrichment or outreach workflow.",
+      "Cascade newly created contacts from a completed parent workflow run into a follow-on enrichment or outreach workflow. Each call that starts a run starts a new one. When that run fails at its start, the answer has success: false, childRunStatus: failed and the reason. A run of the profile pipeline takes at most 50 contacts: it starts with the first 50, and contactsNotPassedOn names the rest; call again for those.",
     category: "workflows",
     schema: dispatchFollowOnWorkflowSchema,
     parameters: zodToParameters(dispatchFollowOnWorkflowSchema),
@@ -508,7 +508,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   complete_workflow_run: {
     name: "complete_workflow_run",
     description:
-      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed. A Contact Relationship Nurture run's thread, the orchestrator brief and the webhook get a report with fixed wording instead of your summary, which stays with the run; the thread gets it once, also when you call this again.",
+      "Mark a workflow run as completed, persist structured results, release any prepared contact-research browser lease, and trigger automated follow-on cascading and webhook dispatch. For a goal-tactic dispatch, result.writingOutcome: refused_no_draft reports that every writing intent was explicitly refused and no proposal or draft was produced; this settles the dispatch's task and goal even with status completed. A Contact Relationship Nurture run's thread, the orchestrator brief and the webhook get a report with fixed wording instead of your summary, which stays on the run page; the thread gets it once, also when you call this again. A repeated call is accepted and starts no follow-on workflow twice: cascadeResult.existingChildRunIds names those that were there already, cascadeResult.childRuns the state of each, and cascadeResult.contactsNotPassedOn contacts that a follow-on workflow didn't get; dispatch_follow_on_workflow starts a run for those. A failed run without contacts starts none until it is reported as completed or with contacts, and the profile pipeline starts only with contacts.",
     category: "workflows",
     schema: completeWorkflowRunSchema,
     parameters: zodToParameters(completeWorkflowRunSchema),

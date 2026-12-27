@@ -50,14 +50,16 @@ export function capExcerpt(text: string, max = SEEN_POST_EXCERPT_MAX): { excerpt
 
 export function toSeenPost(row: Interaction): SeenPost {
   const metadata = JSON.parse(row.metadata || "{}") as { url?: unknown };
+  const url = typeof metadata.url === "string" ? metadata.url : "";
   return {
     id: row.id,
     contactId: row.contactId,
-    url: typeof metadata.url === "string" ? metadata.url : "",
+    url,
     excerpt: row.summary ?? "",
     seenAt: row.occurredAt,
     scope: row.scope === "shared" ? "shared" : "local_only",
-    platform: row.platform ?? null,
+    // Signals stored short links without a platform before #817; the address still tells it.
+    platform: row.platform ?? platformFromPlatformUrl(url),
   };
 }
 
