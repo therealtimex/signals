@@ -197,6 +197,8 @@ import {
   auditContactWebResearchCompletion,
   isContactWebResearchTemplateConfig,
 } from "@/lib/workflows/contact-web-research";
+import { CONTACT_EMAIL_DISCOVERY_RESULT_KEY } from "@/lib/workflows/contact-email-outcome";
+import { buildContactEmailDiscovery, EMAIL_PAGES_RESULT_KEY } from "@/lib/workflows/contact-email-outcome-record";
 import {
   getContactWebResearchTargetFromRunConfig,
   releaseContactWebResearchTargetFromRunConfig,
@@ -2666,6 +2668,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   removeServerOwnedEventResult(callbackResult);
   removeServerOwnedSnowballSourceResult(callbackResult);
   removeWatchdogMarkersFromCallbackResult(callbackResult);
+  delete callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY];
   let effectiveStatus = input.status;
   let normalizedErrors = uniqueStrings([
     ...(overruledWatchdog
@@ -2712,6 +2715,12 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       }
     }
   }
+
+  const emailDiscovery = isContactResearch && typeof runConfig.contactId === "string"
+    ? buildContactEmailDiscovery(runConfig.contactId, callbackResult, existingResult)
+    : null;
+  if (isContactResearch) delete callbackResult[EMAIL_PAGES_RESULT_KEY];
+  if (emailDiscovery) callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY] = emailDiscovery;
 
   const cohort = resolveRunCohort(run, input.createdContactIds);
   if (isSnowball && effectiveStatus === "completed") {
@@ -2866,6 +2875,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(snowballCandidateOutcome
       ? { snowballCandidates: snowballCandidateOutcome }
       : {}),
+    ...(emailDiscovery ? { emailDiscovery } : {}),
     cascadeResult: eventResult.cascadeResult,
     routingRecommendation: eventResult.routingRecommendation,
     terminalSessionTeardown: terminalSessionTeardown.sessionId

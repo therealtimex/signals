@@ -28,6 +28,7 @@ import { WaitingRunCard } from "./waiting-run-card";
 import { PipelineRunCard } from "./pipeline-run-card";
 import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
+import { WorkflowRunEmailSection } from "./workflow-run-email";
 import { WorkflowRunSummarySection } from "./workflow-run-summary";
 import { WorkflowRunSubjectsPanel } from "@/components/workflow-run-subjects-panel";
 import { useWorkflowPolling } from "@/hooks/use-workflow-polling";
@@ -355,6 +356,7 @@ export function WorkflowRunLive({
       )}
 
       <WorkflowRunSummarySection run={run} />
+      <WorkflowRunEmailSection run={run} />
 
       <WorkflowRunSubjectsPanel subjects={subjects} />
 

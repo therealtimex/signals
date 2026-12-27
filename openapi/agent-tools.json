@@ -1969,6 +1969,13 @@
                                   "type": "string"
                                 }
                               },
+                              "emailPagesVisited": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Contact Web Research: the pages opened to look for a business email. Signals works out the outcome itself and answers with emailDiscovery. An entry that is no web address is left out."
+                              },
                               "blockedUrls": {
                                 "type": "array",
                                 "items": {

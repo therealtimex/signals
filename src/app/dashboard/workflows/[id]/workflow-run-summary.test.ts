@@ -65,6 +65,13 @@ const part = (id: string) => container.querySelector(`[data-testid="${id}"]`);
 const words = () => part("run-summary-reported")?.textContent;
 const button = () => part("run-summary")?.querySelector("button");
 
+it("has the business email part below the summary (#385)", async () => {
+  const runId = newRun();
+  updateWorkflowRun(runId, { status: "completed", result: JSON.stringify({ emailDiscovery: { outcome: "not_attempted", pages: [] } }) });
+  await show(runId);
+  expect(part("run-email-outcome")?.textContent).toContain("names no page on which it looked for an email address");
+});
+
 describe("the agent's summary on the page of a run", () => {
   it.each(["agent", "search"] as const)("shows it as plain text in a run of the kind %s", async (kind) => {
     const text = "Two contacts checked.\n  - Ada: **no** reply\n<b>Bo</b> [link](https://example.com)";

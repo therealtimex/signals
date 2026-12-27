@@ -829,6 +829,9 @@ export const completeWorkflowRunSchema = z.object({
       emailsObserved: z.number().int().nonnegative().optional(),
       experiencesUpserted: z.number().int().nonnegative().optional(),
       visitedUrls: z.array(z.string().url()).optional(),
+      emailPagesVisited: z.array(z.string().catch("")).optional().catch(undefined).describe(
+        "Contact Web Research: the pages opened to look for a business email. Signals works out the outcome itself and answers with emailDiscovery. An entry that is no web address is left out.",
+      ),
       blockedUrls: z.array(z.string().url()).max(20).optional(),
       serpCandidates: z
         .array(

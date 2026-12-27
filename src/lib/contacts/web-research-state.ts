@@ -1,6 +1,7 @@
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME } from "@/lib/db/seed-templates";
+import { readContactEmailDiscovery, type ContactEmailDiscovery } from "@/lib/workflows/contact-email-outcome";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 
 export type ContactWebResearchState = {
@@ -29,6 +30,8 @@ export type ContactWebResearchState = {
   profileSectionsInspected?: string[];
   /** Experience rows the agent wrote or updated; null when the run did not report it. */
   experiencesUpserted?: number | null;
+  /** What came of the search for a business email (#385); null when the run recorded none. */
+  emailDiscovery?: ContactEmailDiscovery | null;
 };
 
 const IDLE_STATE: ContactWebResearchState = {
@@ -48,7 +51,18 @@ const IDLE_STATE: ContactWebResearchState = {
   aliasesAdded: [],
   profileSectionsInspected: [],
   experiencesUpserted: null,
+  emailDiscovery: null,
 };
+
+/**
+ * An email address in the list of missing fields doesn't by itself make the run partial (#385). These
+ * spellings count, also with `_` or `-` for a space and with a remark in brackets at the end.
+ */
+const EMAIL_FIELD = /^(?:(?:business|work|published|public|contact|primary) )?e ?mails?(?: address(?:es)?)?$/;
+
+function isEmailField(field: string): boolean {
+  return EMAIL_FIELD.test(field.replace(/\([^()]*\)\s*$/, "").replace(/[\s_-]+/g, " ").trim().toLowerCase());
+}
 
 function parseObject(value: string | null): Record<string, unknown> {
   try {
@@ -114,7 +128,7 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
     result.partial === true ||
     result.ambiguous === true ||
     errors ||
-    unresolvedFields.length > 0
+    unresolvedFields.some((field) => !isEmailField(field))
   ) {
     status = "partial";
   } else {
@@ -144,6 +158,7 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
       typeof result.experiencesUpserted === "number" && Number.isFinite(result.experiencesUpserted)
         ? result.experiencesUpserted
         : null,
+    emailDiscovery: readContactEmailDiscovery(result),
   };
 }
 

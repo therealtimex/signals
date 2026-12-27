@@ -332,6 +332,27 @@ describe("private fields and the agent tools", () => {
     expect(answered, `${tool} refused every call: add values or a call to \`more\``).toBeGreaterThan(0);
   }, 120_000);
 
+  it("no tool that reads returns the email outcome of a run or its pages (#385)", async () => {
+    sqlite.exec("BEGIN");
+    try {
+      const run = createWorkflowRun({
+        workflowType: "enrich", status: "completed", config: "{}",
+        result: JSON.stringify({ emailDiscovery: { outcome: "not_found", pages: [`https://${word("email-page")}.example`] } }),
+      });
+      const reads = READING_TOOLS.flatMap((tool) => callsOf(tool).map((input) => ({ tool, input })));
+      reads.push({ tool: "query_workflows", input: { runId: run.id } }, { tool: "query_workflows", input: {} });
+      let sawRun = false;
+      for (const { tool, input } of reads) {
+        const { text } = await call(tool, input);
+        if (text.includes(run.id)) sawRun = true;
+        expect(text, tool).not.toMatch(/emailDiscovery|sentinel-email-page/);
+      }
+      expect(sawRun).toBe(true);
+    } finally {
+      sqlite.exec("ROLLBACK");
+    }
+  }, 120_000);
+
   it("the words are really there: the same calls with includeLocalOnly show them", async () => {
     const shown = new Set<string>();
     for (const tool of READING_TOOLS) {
