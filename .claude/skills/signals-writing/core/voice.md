@@ -44,6 +44,10 @@ Under `rules_first`, platform heuristics apply ahead of voice and `voice.status`
 No finding may be skipped for voice in that mode. Estimate drift from 0 to 1 as the share of
 profile dimensions the draft misses; record `core/voice/drift` as a warning at 0.4 or above.
 
+Under `voice_first`, `voice.status` is `applied` when the variant names a voice profile and `none` when
+it names none. No value says that the text sounds like `VOICE.md`: that is the point `voice` of
+`core/judgement.md`.
+
 ## Core voice rules
 
 ```json signals-writing:rules

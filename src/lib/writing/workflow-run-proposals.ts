@@ -18,6 +18,7 @@ import { readContentWritingState } from "@/lib/writing/content-writing";
 import { contentTypeForSurface, type SurfaceId } from "@/lib/writing/surfaces";
 import { isWritingComposedConfig, type WritingIntentAsk } from "@/lib/writing/writing-intent";
 import type { AccountObjective } from "@/lib/writing/account-objective";
+import { describeTextJudgement, type TextJudgementView } from "@/lib/writing/text-judgement";
 import {
   readObjectiveSourceStatus,
   readRunAccountObjective,
@@ -86,6 +87,8 @@ export interface ValidWorkflowRunProposal {
     verdict: "pass" | "warn" | "block";
     findings: Array<{ code: string; severity: "blocker" | "warning" | "info"; message: string }>;
   } | null;
+  /** The agent's own view of the text (#552). It decides nothing about approval or sending. */
+  textJudgement: TextJudgementView;
   approval: ApprovalState & { evidenceKind?: "thread_message" | "ui" | "api" };
   capability: { publish: PublishCapability };
   mandate: "assist_only" | null;
@@ -322,6 +325,7 @@ export function listWorkflowRunProposals(
             })),
           }
         : null,
+      textJudgement: describeTextJudgement(writing, object(object(launch.metadata).writing).spine),
       approval: {
         ...writing.approval,
         ...(writing.approval.evidence

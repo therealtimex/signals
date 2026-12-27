@@ -244,6 +244,7 @@ function proposal(overrides: Partial<ValidWorkflowRunProposal> = {}): ValidWorkf
     },
     body: "Hi Alex",
     audit: { verdict: "pass", findings: [] },
+    textJudgement: { status: "not_judged", purpose: null, points: [], voiceFile: null, counted: { characters: 0, lengthGuide: null, repeated: null } },
     approval: { schemaVersion: 1, state: "pending", riskTier: "low", policy: "explicit" },
     capability: { publish: "draft_only" },
     mandate: "assist_only",

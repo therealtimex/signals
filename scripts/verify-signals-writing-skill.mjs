@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const skill = path.join(root, ".claude/skills/signals-writing");
 const expected = [
   "SKILL.md", "reference.md",
-  "core/claims.md", "core/voice.md", "core/audit.md", "core/adapt.md", "core/approval.md", "core/lineage.md", "core/personality.md",
+  "core/claims.md", "core/voice.md", "core/audit.md", "core/judgement.md", "core/adapt.md", "core/approval.md", "core/lineage.md", "core/personality.md",
   "overlays/README.md", "overlays/x.md", "overlays/linkedin.md", "overlays/facebook.md",
   "scripts/writing-cli.cjs",
 ];
@@ -208,7 +208,7 @@ if (actual.includes("scripts/writing-cli.cjs")) {
   const cli = path.join(skill, "scripts/writing-cli.cjs");
   try {
     const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
-    for (const command of ["id", "measure", "claims", "verdict", "precheck"]) if (!help.includes(command)) fail(`writing helper help missing ${command}`);
+    for (const command of ["id", "measure", "claims", "verdict", "count", "judgement", "precheck"]) if (!help.includes(command)) fail(`writing helper help missing ${command}`);
     const generated = JSON.parse(execFileSync(process.execPath, [cli, "id", "spn"], { encoding: "utf8" }));
     if (!/^spn_[A-Za-z0-9_-]{16}$/.test(generated)) fail("writing helper generated invalid ID");
     const measured = JSON.parse(execFileSync(process.execPath, [cli, "measure", "--surface", "x/post", "--text", `#Signal https://example.com ${"x".repeat(281)}`], { encoding: "utf8" }));

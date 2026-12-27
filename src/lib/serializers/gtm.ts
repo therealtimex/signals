@@ -3,6 +3,7 @@ import {
   type LaunchWithDetails,
 } from "@/lib/db/queries/launches";
 import { withoutEvidenceKey } from "@/lib/writing/evidence-approval";
+import { withoutPrivateRecord } from "@/lib/writing/text-judgement-record";
 import type { getSimulationRun } from "@/lib/db/queries/simulations";
 import type { Variant } from "@/lib/db/types";
 
@@ -55,7 +56,7 @@ export function serializeVariant(variant: Variant) {
     simulatedAt: variant.simulatedAt,
     generationModel: variant.generationModel,
     generationMetadata: parseJsonRecord(variant.generationMetadata),
-    metadata: parseJsonRecord(variant.metadata),
+    metadata: withoutPrivateRecord(parseJsonRecord(variant.metadata)),
     createdAt: variant.createdAt,
     updatedAt: variant.updatedAt,
   };

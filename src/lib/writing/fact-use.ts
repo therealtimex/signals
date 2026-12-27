@@ -90,13 +90,13 @@ function reasonOf(entry: Entry): string | null {
  * `message` as `get_writing_context` shows it. The reason for a hidden source or claim is left out
  * like its text; every other entry comes as it is stored, so that sending it back changes nothing.
  *
- * `privateParts` is what only `includeLocalOnly: true` shows: every reason of a private launch, and in
- * a shared one the reason for an item of another, private launch.
+ * `privateParts` is what only `includeLocalOnly: true` shows: every reason (`all`) of a private launch or
+ * of one with a private niche, and else the reason for an item of another, private launch.
  */
 export function messageView(
   spine: Entry,
   hiddenSources: ReadonlySet<unknown>,
-  privateParts: { isLaunchPrivate?: boolean; items?: ReadonlySet<unknown> } = {},
+  privateParts: { all?: boolean; items?: ReadonlySet<unknown> } = {},
 ): unknown {
   const { selection, ...message } = object(spine.message);
   if (selection === undefined) return spine.message;
@@ -104,7 +104,7 @@ export function messageView(
   return {
     ...message,
     selection: readSelection(spine, hiddenSources).map(({ stored, claimId, sourceId, readable, hidden }) => {
-      if (!hidden && !privateParts.isLaunchPrivate && !privateParts.items?.has(sourceId)) return stored;
+      if (!hidden && !privateParts.all && !privateParts.items?.has(sourceId)) return stored;
       if (!readable) return { redacted: true };
       return { ...(claimId !== undefined ? { claimId } : {}), ...(sourceId !== undefined ? { sourceId } : {}), redacted: true };
     }),

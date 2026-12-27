@@ -178,6 +178,12 @@ that serves the ask, and to say so in the thread when that proof is missing. Con
 different facts get a launch each, because the needed claims belong to the launch's spine; those that
 need none share one with an empty list. All of a run's launches show up on its page.
 
+**The check and the text are two statements (#552).** The audit checks facts, private facts, platform
+limits and writing rules. Next to it the agent says what it thinks of the text, against the ask among
+other things. That is its own view, no permission to send and no promise of an answer. Both cards show
+the two apart, and no approval rule reads the second. An ask that `defers` or is `relationship_only` is
+judged as such: a message needs no sales pitch.
+
 **Outcome is not the metric.** `goal.writingGoal` (replies, follows, …) stays the platform signal the
 spine is scored against; the business outcome lives only in the objective. Both cards show them
 side by side.

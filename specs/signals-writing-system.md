@@ -499,6 +499,34 @@ Verdict derivation (deterministic, tested):
   `personality` hashes byte-for-byte under the pre-ADR-373 field set; new variants carrying
   `personality: null` or a binding include that explicit value.
 
+#### Judgement of the text (#552)
+
+`metadata.writing.textJudgement` stands next to `audit`, never in it. It is the agent's own view of
+the text: eight named points (`reader`, `aim`, `facts`, `tone`, `length`, `repetition`, `ask`,
+`voice`), each `good`, `could_be_better` or `not_sure`, the last two with a reason. It has no score and
+no overall mark.
+
+- No code that derives a verdict, risk tier, approval, materialization or publish job reads it, and it
+  is in no hash: a new remark leaves the audit ID and the approval as they are.
+- Signals stores any shape of it and refuses none. A missing one reads `not_judged`, one that can't be
+  read `unreadable`. `of` is a fingerprint of the text, surface, target, spine hash, Personality binding,
+  recipient, goal and ask; when it doesn't fit the draft, the state is `other_version` and the remarks
+  aren't shown.
+- `counted` is what code knows: characters, a soft guide for the length per purpose (unmeasured, no
+  limit), and facts whose exact words stand in the text more than once.
+- `audit.voice.status` says how an approved voice *profile* applied. Whether the text sounds like the
+  workspace's `VOICE.md` is the point `voice`, for the file as it was when the text was judged; being bound to a Personality is a third statement.
+- A reason is free text, so nobody can tell what it quotes. `get_writing_context` decides from its finished
+  answer: while anything in it carries a mark that ends in `redacted` (a source, a niche, an existing
+  brief), it leaves out every reason. A field that gets hidden later needs such a mark. A niche that only the spine names
+  counts when it is private or unknown.
+- When a judgement is stored, the server records in it, with a hash of each text, what is private in the
+  launch: sources, niches, the brief, the items of private launches, and a private launch's name. The reasons
+  are left out unless each of these is still there unchanged. A new judgement makes a new record; the same
+  one sent again keeps the old one. The record is in no answer. No other answer to an agent has the judgement.
+- A hidden niche also hides every reason of `message.selection` (#551); there a reason else follows its own
+  source. The whole judgement of a private launch is left out while `includeLocalOnly` isn't set.
+
 ### 5.6 Approval and risk state
 
 ```ts
@@ -678,6 +706,7 @@ type LaunchWriting = {
     claims.md              # evidence spine extraction, PreservedClaim rules, claim map, private-source handling
     voice.md               # voice profile build/approve procedure, admissible samples, precedence (§4.3)
     audit.md               # audit rubric: claim checks, hard-limit checks, AI-tell heuristics (re-authored), verdict rules
+    judgement.md           # the agent's own view of the text, next to the audit (#552)
     adapt.md               # repurposing spine: extract → choose container → re-hook → refit → strip artifacts → humanize → audit
     approval.md            # approval card, risk tiers, policy resolution, materialization + hand-off to signals-publish
     lineage.md             # exact tool sequence to persist spine, variants, audits, lineage; idempotency keys
@@ -699,7 +728,7 @@ No `scripts/` in the MVP. `docs-dev/refs` is never copied into the skill or the 
 | `voice build` / `voice approve` | `core/voice.md` | `get_writing_context`, `get_content`, `upsert_voice_profile`, `approve_voice_profile` |
 | `spine` | `core/claims.md` | `get_writing_context`, `get_content`, `upsert_launch` (metadata.writing.spine) |
 | `draft` / `adapt` / `revise` / `humanize` | `core/claims.md`, `core/voice.md`, `core/adapt.md` (adapt only), `overlays/<platform>.md` | `upsert_variant` |
-| `audit` | `core/audit.md`, `overlays/<platform>.md` | `upsert_variant` (audit inside `metadata.writing`) |
+| `audit` | `core/audit.md`, `core/judgement.md`, `overlays/<platform>.md` | `upsert_variant` (audit inside `metadata.writing`) |
 | `approve` | `core/approval.md`, `core/lineage.md` | `materialize_variant`, then `signals-publish` via `send-to-agent`/publish job when the user asks to publish |
 
 A run that produces N surfaces performs the draft → humanize → audit cycle once per surface with the
@@ -736,14 +765,16 @@ Body     <full text, unit-numbered for threads>
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
-Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
+Voice    <profile label v<version>|no voice profile used>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
 Fit      <fit|not stated>  ·  unknowns: <1. … 2. …|none listed>
 Ask      <relation badge> — <statement>  ·  customer pain: <none assumed|asked, not assumed — "<text>"|from a source — "<first claim text>"[ and <n> more]|from a private source — "<first claim text>"[ and <n> more]|from <n> cited source(s)>
 Next     <next step|not stated>  ·  success: <success|not defined>
 Objective limits  <short limitation labels|none>
 Sources  changed since this run started: <changed paths> — drafts still use the snapshot[ · <n> approval(s) revoked] | couldn't be checked
-Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)
+Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)  ·  checked: facts against the sources, private facts, platform limits and writing rules; not checked: whether the text is worth sending
+Text     The agent's own view. It is no permission to send and no promise of an answer.  ·  <point>: <good|could be better|not sure>[ — <reason>][; …]|not judged|<why the remarks aren't shown>
+Length   <n> characters[  ·  guide for <a greeting|a question|information|a proposal|a connection note>: about <n>][  ·  more than once: "<text>"]
 Risk     <tier>  ·  policy <explicit|auto_low_risk>
 Publish  <direct|beta|draft_only|export_only>  — "draft_only: this platform has no publish adapter; export only"
 Next     approve <variantId> | revise <instruction> | reject
@@ -758,6 +789,10 @@ the facts used beyond them, and used facts said to be from the offering, checked
 stored offering. `claims.total` and
 `claims.preserved` stay in the stored audit and are not shown: a count that grows with every used
 fact would reward a recap.
+
+The Text and Length lines (#552) show `get_writing_context.variants[].textJudgement`. The Audit line
+says what was checked; the Text line says that it is the agent's own view, no permission to send and no
+promise of an answer. Neither stands for the other.
 
 The Objective through Sources lines (#549) appear only on workflow-composed runs. They map to
 `get_writing_context.launch.writing.composition.objective` (the server-stamped account objective),

@@ -4,7 +4,8 @@ This module applies only to `bound` and `source_stale` full-lane variants. Do no
 for an `unbound` workspace; follow `core/personality.md` and persist `audit: null` instead.
 
 Audit the exact ordered units that will be persisted. The model supplies observations; the helper
-supplies hard measurements and the deterministic verdict; Signals revalidates both.
+supplies hard measurements and the deterministic verdict; Signals revalidates both. The audit checks
+rules. Whether the text is worth reading is another question: `core/judgement.md`.
 
 ## Procedure
 
@@ -18,8 +19,9 @@ supplies hard measurements and the deterministic verdict; Signals revalidates bo
    the selected precedence.
 4. A finding code's penultimate path segment must equal its `class`. Only hard/claim findings may
    be blockers. Only voice/heuristic/aesthetic findings may be skipped for voice.
-5. Set voice status to `rules_first`, `applied`, or `none` from the variant inputs.
-6. Run `writing-cli.cjs verdict --audit ... --spine ...`, copy the verdict, then precheck.
+5. Set voice status to `rules_first`, `applied`, or `none` from the variant inputs. `none` means that
+   the variant names no voice profile, and says nothing about how the text sounds.
+6. Run `writing-cli.cjs verdict --audit ... --spine ...`, copy the verdict, judge the text, then precheck.
 
 For a bound variant, the audit input must omit `personality`. Signals stamps `audit.personality`
 from the persisted variant and current binding, including `currentSourceHash` and

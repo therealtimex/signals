@@ -18,7 +18,8 @@ audit input never includes Personality. `unbound` uses the separate terminal ske
   complete launch-writing file with the needed claims and their reasons → `upsert_launch` → read the
   server-derived spine hash.
 - **full-lane draft (`bound`/`source_stale`):** run `writing-cli.cjs id` as needed → draft from the
-  spine under one overlay → `measure` → `claims` → create audit → `verdict` → `precheck` → `upsert_variant`.
+  spine under one overlay → `measure` → `claims` → create audit → `verdict` →
+  `count` → judge the text → `judgement` → `precheck` → `upsert_variant`.
 - **legacy-unbound draft:** draft from the spine under one overlay → `measure` → omit `targetId` and
   `personality` → send `audit: null` → set top-level `label` suffix to
   `legacy_unbound sketch` → `upsert_variant` → re-read context and confirm
@@ -30,10 +31,10 @@ audit input never includes Personality. `unbound` uses the separate terminal ske
   `objective` reference and the `ask` → `precheck --launch <launch writing file>` (it reads
   `composition.objective`) → `upsert_variant`. A revision keeps the same `objective` reference.
 - **adapt/revise/humanize:** read the current variant plus spine → preserve or add lineage. In a
-  full lane, repeat measure/audit/precheck; for a legacy-unbound sketch, preserve the exact
+  full lane, repeat measure/audit/judgement/precheck; for a legacy-unbound sketch, preserve the exact
   targetless/unaudited shape above. Update the same variant unless a derived alternative is explicit.
 - **audit (full lane only):** read current units, spine, voice, and pinned rule versions → recompute
-  the complete audit → `verdict` → `precheck` → `upsert_variant` with unchanged units.
+  the complete audit → `verdict` → judge the text → `precheck` → `upsert_variant` with unchanged units.
 - **approve/export (full lane only):** render the persisted approval card → wait →
   `materialize_variant`; use `revoke_variant_approval` when approval is withdrawn. Export only from
   the returned content item.
@@ -63,7 +64,7 @@ request hash while correcting only the server-reported reason.
 ## Variant writing input
 
 ```json signals-writing:example:variant-input
-{"schemaVersion":1,"platform":"x","surface":"x/post","targetId":"target_x_demo","goal":"awareness","formulaId":"x/post/data-point@1","overlay":{"id":"overlay:x","version":1},"core":{"version":1},"voiceProfile":null,"voicePrecedence":"voice_first","spine":{"id":"spn_demo001","hash":"spine_hash_demo"},"units":{"texts":["Aster reduced review time from 10 minutes to 6 minutes."],"count":1,"chars":[55]},"claimMap":[{"claimId":"clm_demo001","present":true,"unit":0,"verbatim":true}],"lineage":{"sourceIds":["src_demo001"]},"media":{"assetIds":[]},"personality":{"bindingId":"pb_demo001"},"audit":{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.3.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}}
+{"schemaVersion":1,"platform":"x","surface":"x/post","targetId":"target_x_demo","goal":"awareness","formulaId":"x/post/data-point@1","overlay":{"id":"overlay:x","version":1},"core":{"version":1},"voiceProfile":null,"voicePrecedence":"voice_first","spine":{"id":"spn_demo001","hash":"spine_hash_demo"},"units":{"texts":["Aster reduced review time from 10 minutes to 6 minutes."],"count":1,"chars":[55]},"claimMap":[{"claimId":"clm_demo001","present":true,"unit":0,"verbatim":true}],"lineage":{"sourceIds":["src_demo001"]},"media":{"assetIds":[]},"personality":{"bindingId":"pb_demo001"},"audit":{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.4.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}}
 ```
 
 ## Writing intent with account objective and ask
@@ -78,13 +79,13 @@ Attach as `metadata.writing.intent` on a composed run. Copy `objective` exactly 
 ## Generation metadata
 
 ```json signals-writing:example:generation
-{"schemaVersion":1,"kind":"signals-writing","mode":"draft","model":null,"skill":{"name":"signals-writing","version":"1.3.0"},"agent":{"workflowRunId":"run_demo","rtxThreadSlug":"thread_demo","briefPath":"workflow-runs/run_demo/brief.md"},"requestHash":"wr1:run_demo:x/post:draft:1","generatedAt":1750000001}
+{"schemaVersion":1,"kind":"signals-writing","mode":"draft","model":null,"skill":{"name":"signals-writing","version":"1.4.0"},"agent":{"workflowRunId":"run_demo","rtxThreadSlug":"thread_demo","briefPath":"workflow-runs/run_demo/brief.md"},"requestHash":"wr1:run_demo:x/post:draft:1","generatedAt":1750000001}
 ```
 
 ## Audit input
 
 ```json signals-writing:example:audit-input
-{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.3.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}
+{"schemaVersion":1,"auditedAt":1750000001,"auditor":{"kind":"agent","skillVersion":"1.4.0","workflowRunId":"run_demo"},"overlay":{"id":"overlay:x","version":1},"core":{"version":1},"verdict":"pass","findings":[],"claims":{"total":1,"preserved":1,"altered":[],"missing":[],"invented":[],"privateIncluded":[]},"hard":{"units":1,"chars":[55],"limit":280,"hashtags":0,"links":0,"mediaCount":0},"voice":{"status":"none","skipped":[]},"heuristics":{"applied":[],"conflicts":[],"skippedForVoice":[]}}
 ```
 
 ## Voice profile input

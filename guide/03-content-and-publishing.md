@@ -66,6 +66,13 @@ source-backed evidence spine to create independent X,
 LinkedIn, and Facebook variants. Each variant is measured, audited, and shown as an approval card
 with the facts it needs and uses, voice drift, risk, and publishing capability.
 
+The card makes two separate statements. The **audit** checks facts against the sources, private facts,
+platform limits and writing rules. It doesn't say whether the text is worth sending. Under **Text** you
+read the agent's own view: whether the reader gets something from it, whether it fits the aim, its
+tone, length and voice, and where the agent isn't sure. That view is no permission to send and no
+promise of an answer. Older drafts show "not judged". After a change to the text, the earlier remarks
+are no longer shown.
+
 If no approved voice exists, the agent asks for at least three real, self-authored samples, shows
 the derived profile, and waits for your approval. It then extracts source claims once and drafts
 each platform directly from that shared spine—not by trimming one network's post into another.

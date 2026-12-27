@@ -81,7 +81,7 @@ describe("Signals Writing workflow contract", () => {
     );
     expect(section).toContain("For `bound`/`source_stale`");
     expect(section).toContain("run `measure`, create the structured audit");
-    expect(section).toContain("run `verdict` then `precheck`");
+    expect(section).toContain("run `verdict`, judge the text as the skill describes (your own view; it changes no verdict, risk or approval), run `precheck`");
     expect(section).toContain("only the current `bindingId`");
     expect(section).toContain("For `unbound`, create only a targetless, unaudited sketch");
     expect(section).toContain(

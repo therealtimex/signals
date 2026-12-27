@@ -8,7 +8,7 @@ description: >-
   humanize, audit, or approve platform-native posts.
 author: RealtimeX
 license: Apache-2.0
-version: "1.3.0"
+version: "1.4.0"
 coreVersion: 1
 allowed-tools: Read Bash
 ---
@@ -60,9 +60,9 @@ come only from persisted server records. Load `core/personality.md` for the card
 |---|---|---|
 | `voice build` / `voice approve` | `core/voice.md` | `get_writing_context`, `query_content`, `get_content`, `list_voice_profiles`, `get_voice_profile`, `upsert_voice_profile`, `approve_voice_profile` |
 | `spine` | `core/claims.md`, `core/lineage.md` | `get_writing_context`, `get_content`, `upsert_launch`, `approve_launch_evidence` |
-| `draft` | `core/personality.md`, `core/claims.md`, `core/voice.md`, one platform overlay; `core/audit.md` only in a full lane | `upsert_variant` |
-| `adapt` / `revise` / `humanize` | draft loads plus `core/adapt.md`; audit only in a full lane | `get_content`, `query_graph`, `upsert_variant` |
-| `audit` | `core/personality.md`, `core/audit.md`, one platform overlay; `bound`/`source_stale` only | `upsert_variant` |
+| `draft` | `core/personality.md`, `core/claims.md`, `core/voice.md`, one platform overlay; `core/audit.md` and `core/judgement.md` only in a full lane | `upsert_variant` |
+| `adapt` / `revise` / `humanize` | draft loads plus `core/adapt.md`; audit and judgement only in a full lane | `get_content`, `query_graph`, `upsert_variant` |
+| `audit` | `core/personality.md`, `core/audit.md`, `core/judgement.md`, one platform overlay; `bound`/`source_stale` only | `upsert_variant` |
 | `approve` / `export` / `publish` | `core/personality.md`, `core/approval.md`, `core/lineage.md`; full lane only | `get_content`, `query_graph`, `materialize_variant`, `revoke_variant_approval`, REST `send-to-agent` |
 | `personality` | `core/personality.md` | `get_personality_binding`, `propose_personality_projection`, `approve_personality_projection`, `reject_personality_projection`, `retry_personality_projection`, `rollback_personality_projection`, `unbind_personality_projection`, `set_target_representation` |
 
@@ -79,7 +79,7 @@ requested supported surface. Use `.claude/skills/signals-writing/reference.md` f
    `includeLocalOnly: true`, pass that on each later `get_writing_context` and `get_content` call
    for this launch, and keep what it shows inside this launch. For a niche of a shared launch with
    `redacted: true`, go on without its name or ask the person; pass `includeLocalOnly` only if they
-   want it used.
+   want it used. In `nicheIds` use only IDs from `query_niches` or the launch, never a name or a guess.
 3. **Personality** — read the four workspace files, apply the gate above, and record only the
    current `bindingId` for bound-lane submissions.
 4. **Voice** — with an active binding, `VOICE.md` is live voice and the approved profile is
@@ -93,7 +93,7 @@ requested supported surface. Use `.claude/skills/signals-writing/reference.md` f
    Select a versioned formula and preserve approved voice evidence under the chosen precedence.
    A draft is not better for using more of the spine.
 7. **Persist by lane** — for `bound`/`source_stale`, run `measure` and `claims`, create the structured
-   audit, run `verdict` then `precheck`, fix every problem, and call `upsert_variant` with the current
+   audit, run `verdict`, judge the text (`core/judgement.md`), run `precheck`, fix every problem, and call `upsert_variant` with the current
    `bindingId`. For `unbound`, run `measure`, omit `targetId` and `personality`, send `audit: null`,
    set the persisted variant `label` suffix to `legacy_unbound sketch`, call `upsert_variant`,
    then confirm its context `personalityState` is `legacy_unbound`. Do not audit or precheck that
@@ -125,6 +125,7 @@ draft, and offering text becomes a fact only through a spine `note` claim with l
 | Verbatim source text and claims | Spine hash |
 | Distinct units, formula, overlay/core versions | Audit ID and input hash |
 | Findings and claim observations | Hard-count and verdict validation |
+| Text judgement: marks and reasons | Character count, length guide, facts that stand twice, whether it belongs to the draft |
 | Voice content and real sample provenance | Voice version/hash/lifecycle |
 | `personality.bindingId` only | Personality hashes, workspace, identity, target snapshot, audit Personality, and source-stale warning |
 | Deterministic request hash and generation context | Variant lifecycle and capability snapshot |
@@ -144,7 +145,7 @@ Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connect
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
-Voice    <profile label v<version>>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
+Voice    <profile label v<version>|no voice profile used>  ·  precedence <voice_first|rules_first>  ·  drift <score>  ·  protected quirks kept: yes
 Personality  <variants[].personality.bindingId>  ·  <variants[].personalityState>  ·  self <variants[].personality.identity.selfContactId> (org <variants[].personality.identity.representedOrgId|none>)  ·  target represents <variants[].personality.target.represents.kind|none>
 Objective  <kind>  ·  <source>  ·  <saved brief <path>|brief written for this run>  ·  offering <name> (@PRODUCTS.md#<slug>)|none  ·  outcome: <outcome>  ·  platform metric: <writingGoal>
 Fit      <fit|not stated>  ·  unknowns: <1. … 2. …|none listed>
@@ -152,13 +153,17 @@ Ask      <relation badge> — <statement>  ·  customer pain: <none assumed|aske
 Next     <next step|not stated>  ·  success: <success|not defined>
 Objective limits  <short limitation labels|none>
 Sources  changed since this run started: <changed paths> — drafts still use the snapshot[ · <n> approval(s) revoked] | couldn't be checked
-Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)
+Audit    <verdict>  ·  blockers <n>  ·  warnings <n>  (list each finding code + one line)  ·  checked: facts against the sources, private facts, platform limits and writing rules; not checked: whether the text is worth sending
+Text     The agent's own view. It is no permission to send and no promise of an answer.  ·  <point>: <good|could be better|not sure>[ — <reason>][; …]|not judged|<why the remarks aren't shown>
+Length   <n> characters[  ·  guide for <a greeting|a question|information|a proposal|a connection note>: about <n>][  ·  more than once: "<text>"]
 Risk     <tier>  ·  policy <explicit|auto_low_risk>
 Publish  <direct|beta|draft_only|export_only>  — draft_only: this platform has no publish adapter; export only
 Next     approve <variantId> | revise <instruction> | reject
 ```
 
-The Facts line comes from `variants[].facts`; map it with the table in `core/approval.md`.
+The Facts line comes from `variants[].facts`, the Text and Length lines from `variants[].textJudgement`;
+map them with the tables in `core/approval.md`. The audit and the text judgement are two statements:
+neither one stands for the other, and only the audit counts for risk and approval.
 The Personality placeholders above are exact paths on the selected persisted
 `get_writing_context.variants[]` entry; do not substitute names inferred from workspace files.
 The Objective, Fit, Ask, Next, Objective limits, and Sources lines appear on composed runs; map

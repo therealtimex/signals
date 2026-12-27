@@ -25,6 +25,7 @@ import {
 import { canonicalJson, computeAuditInputHash } from "@/lib/writing/hash";
 import { newWritingId } from "@/lib/writing/ids";
 import { syncVariantLineageEdges, type LineageEdgeSummary } from "@/lib/writing/lineage";
+import { recordPrivateEntries } from "@/lib/writing/text-judgement-record";
 import { resolveVoiceProfile } from "@/lib/writing/voice-profile-store";
 import type { WritingAuditPersonality, VariantPersonalitySnapshot } from "@/lib/writing/personality-lineage";
 import {
@@ -382,6 +383,14 @@ export function persistWritingVariant(
     ...(previous?.materializedContentItemId ? { materializedContentItemId: previous.materializedContentItemId } : {}),
     ...(unchanged && previous?.revisionRequest ? { revisionRequest: previous.revisionRequest } : {}),
   });
+  if (writing.textJudgement !== undefined) {
+    const stored = runner.select({ metadata: variants.metadata }).from(variants).where(eq(variants.launchId, input.launchId)).all();
+    writing.textJudgement = recordPrivateEntries(
+      writing.textJudgement,
+      launchRow,
+      stored.map((row) => object(object(row.metadata).writing).textJudgement),
+    );
+  }
   const rootMetadata = { ...object(existing?.metadata), ...input.metadata, writing };
   const created = !existing;
   const variantType = writing.surface.endsWith("/thread") ? "thread" : "post";
