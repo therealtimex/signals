@@ -52,6 +52,8 @@ export function retryErrorMessage(answer: { errorCode?: string; code?: string; e
       return "The text or images of this draft aren't what was sent, so Retry doesn't send it. Ask your agent to write it as a new draft.";
     case "retry_published":
       return "An agent reported this post as published, so Signals doesn't send it again. Look at the profile before you publish it another way.";
+    case "repost_may_be_out":
+      return "This repost may be out, so Signals doesn't send it again. Look at the activity of your profile on LinkedIn: if the repost is there, give the agent its link; if not, ask for a new draft of it and approve that.";
     case "retry_stalled":
       return "The last attempt hasn't reported anything for a long time. Check in RealTimeX that no agent is working on this post. Then choose Mark failed here, and press Retry again.";
     case "retry_in_progress":

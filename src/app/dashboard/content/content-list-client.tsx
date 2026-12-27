@@ -342,11 +342,17 @@ function ContentListInner({
   /** Why Retry isn't offered on a failed post of the writing workflow, and what to do instead. */
   function writingNote(item: ContentItemWithPost): string | null {
     const job = jobsByItemId[item.id];
-    if (item.status !== "failed" || !job?.payload || !isFromWritingWorkflow(item.platformData)) return null;
+    if (!job?.payload || !isFromWritingWorkflow(item.platformData)) return null;
+    const status = shownStatus(item.status, job.targets);
+    if (status === "unconfirmed") return retryErrorMessage({ errorCode: "repost_may_be_out" });
+    if (status !== "failed") return null;
     if (job.targets?.some(({ status }) => status === "published")) return retryErrorMessage({ errorCode: "retry_published" });
     const advice = retryErrorMessage({ errorCode: "writing_artifact_stale" });
-    // Agents report a click without proof as "unknown", and a job that hung is a "timeout".
-    const unsure = job.targets?.some(({ errorCode }) => errorCode === "unknown" || errorCode === "timeout");
+    // Agents report a click without proof as "verify_uncertain" or "unknown", and a job that hung is a "timeout".
+    // The one quote of this workflow is the LinkedIn repost: when that may be out after a real run, it is
+    // "unconfirmed".
+    const unsure = job.payload.kind !== "quote"
+      && job.targets?.some(({ errorCode }) => ["verify_uncertain", "unknown", "timeout"].includes(errorCode ?? ""));
     return unsure ? `${MAY_BE_OUT} ${advice}` : advice;
   }
 

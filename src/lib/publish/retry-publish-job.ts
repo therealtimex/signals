@@ -6,6 +6,7 @@ import {
   type PublishJobView,
 } from "@/lib/db/queries/publish-jobs";
 import { assertExternalEffectAllowed } from "@/lib/instance/guard";
+import { isLinkedInRepost, whyNotSentAgain } from "@/lib/publish/linkedin-repost";
 import { sendContentToAgent, type SendToAgentResult } from "@/lib/publish/send-to-agent";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { deriveWritingPublishText, readContentWritingState } from "@/lib/writing/content-writing";
@@ -29,6 +30,9 @@ function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
   if (job.targetsParsed.some(({ status }) => status === "published")) {
     return refused("An agent reported this post as published.", "retry_published");
   }
+  // Said before anybody asks for a new approval, which wouldn't let this repost out either (#563).
+  const mayBeOut = isLinkedInRepost(job.payloadParsed) ? whyNotSentAgain(job.contentItemId) : null;
+  if (mayBeOut) return refused(mayBeOut, "repost_may_be_out");
   return jobs[0].id === job.id
     ? null
     : refused("This post was sent again after this publish job failed.", "retry_outdated");

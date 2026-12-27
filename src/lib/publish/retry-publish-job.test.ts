@@ -365,11 +365,11 @@ describe("retryErrorMessage", () => {
   it.each([
     "standalone", "permission_required", "terminal_dispatch_required", "rtx_unavailable", "launch_failed", "invalid_target",
     "connection_unavailable", "writing_approval_required", "writing_artifact_stale", "retry_text_changed", "retry_published",
-    "retry_stalled", "retry_in_progress", "retry_not_failed", "retry_outdated", "invalid_status", "not_found",
+    "retry_stalled", "retry_in_progress", "retry_not_failed", "retry_outdated", "repost_may_be_out", "invalid_status", "not_found",
     "capability_unsupported", "invalid_request", "another_code", undefined,
   ])("tells the person what to do for %s, and shows nothing of the raw reason", (errorCode) => {
     const message = retryErrorMessage({ errorCode, error: raw });
-    expect(message).toMatch(/press Retry again|Reload the page|ask your agent|post it yourself|Look at the profile/i);
+    expect(message).toMatch(/press Retry again|Reload the page|ask your agent|post it yourself|Look at the (profile|activity)/i);
     expect(message).not.toMatch(/undefined|\.\.|tgt_12|html|fetch failed/);
   });
 

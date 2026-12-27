@@ -19,7 +19,7 @@ import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/q
 import { createPublishJob, listPublishJobsForContentItem, markPublishJobLaunchFailed } from "@/lib/db/queries/publish-jobs";
 import { publishJobs } from "@/lib/db/schema";
 import type { ContentItemWithPost } from "@/lib/db/types";
-import type { PublishJobTarget } from "@/lib/publish/types";
+import type { PublishJobKind, PublishJobTarget } from "@/lib/publish/types";
 import { resetCoreTables } from "@/test/db";
 
 const router = { refresh: vi.fn(), push: vi.fn() };
@@ -337,14 +337,16 @@ describe("Retry in the content list (#823)", () => {
     const MAY_BE_OUT = "Look at the profile first: the post may already be out.";
 
     /** The text of its row, once its job is read. */
-    async function rowText(target: Partial<PublishJobTarget>, status: "failed" | "draft" = "failed"): Promise<string> {
+    async function rowText(
+      target: Partial<PublishJobTarget>, status: "failed" | "draft" = "failed", kind: PublishJobKind = "original",
+    ): Promise<string> {
       const { id: itemId } = createContentItem({
         body: "Hello", contentType: "post", platformTarget: "linkedin", status, origin: "authored",
         platformData: JSON.stringify({ writing: { schemaVersion: 1 } }),
       });
       const { id: jobId } = createPublishJob({
         contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status: "failed", ...target }],
-        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
+        payload: { kind, text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
       });
       markPublishJobLaunchFailed(jobId, "No", "launch_failed");
       db.update(publishJobs).set({ rtxWorkspaceSlug: "signals", rtxThreadSlug: "publish-thread" }).where(eq(publishJobs.id, jobId)).run();
@@ -364,8 +366,22 @@ describe("Retry in the content list (#823)", () => {
       expect(text).not.toContain(MAY_BE_OUT);
     });
 
-    it.each(["unknown", "timeout"])("says first that the post may be out when the outcome is %s", async (errorCode) => {
+    it.each(["unknown", "timeout", "verify_uncertain"])("says first that the post may be out when the outcome is %s", async (errorCode) => {
       expect(await rowText({ errorCode })).toContain(`${MAY_BE_OUT} ${ADVICE}`);
+    });
+
+    it("says of a LinkedIn repost that may be out what the publish thread says, and nothing else", async () => {
+      const text = await rowText({ errorCode: "unknown", repostRun: { id: "run", takenAt: 10 } }, "failed", "quote");
+      expect(text).toContain("Not confirmed");
+      expect(text).toContain("This repost may be out, so Signals doesn't send it again.");
+      expect(text).not.toContain(ADVICE);
+      expect(text).not.toContain(MAY_BE_OUT);
+    });
+
+    it.each(["unknown", "timeout", "verify_uncertain"])("names the agent alone on a LinkedIn repost that no run holds, also after %s", async (errorCode) => {
+      const text = await rowText({ errorCode }, "failed", "quote");
+      expect(text).toContain(ADVICE);
+      expect(text).not.toMatch(/may (already )?be out/);
     });
 
     it("says when an agent reported it as published", async () => {
@@ -375,7 +391,7 @@ describe("Retry in the content list (#823)", () => {
     });
 
     it("says nothing on a draft", async () => {
-      expect(await rowText({ errorCode: "unknown" }, "draft")).not.toMatch(/writing workflow|may already be out/);
+      expect(await rowText({ errorCode: "unknown" }, "draft")).not.toMatch(/writing workflow|may (already )?be out/);
     });
   });
 
