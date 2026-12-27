@@ -4,8 +4,8 @@
  * Vitest gives every test file its own `worker-<id>` dir, so that was one full migration per file.
  *
  * The template lives in the run's SIGNALS_DATA_DIR (on the test farm, under $TESTFARM_RUN_DIR),
- * or in a temp dir when none is set, and teardown removes it. Files still run `runMigrations` on
- * their copy, so anything newer than the template is applied as before.
+ * or in a temp dir when none is set, and teardown removes it. It has every
+ * migration of the checkout, so a file with a copy doesn't migrate again (setup-file-db.ts).
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
