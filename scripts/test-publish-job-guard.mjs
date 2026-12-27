@@ -33,11 +33,12 @@ const item = { id: payload.contentItemId, status: "publishing", platformTarget: 
 
 const defaultAssets = [{ id: "chart-1", filename: "chart.jpg", storagePath: "chart.jpg" }];
 
-function fakeFetch({ jobValue = job, itemValue = item, assets = defaultAssets } = {}) {
+function fakeFetch({ jobValue = job, jobError, itemValue = item, assets = defaultAssets } = {}) {
   return async (input) => {
     const url = new URL(input);
     const path = url.pathname;
     if (path === `/api/content/publish-jobs/${payload.jobId}`) {
+      if (jobError) return new Response(jobError, { status: 409 });
       return Response.json({ success: Boolean(jobValue), job: jobValue }, { status: jobValue ? 200 : 404 });
     }
     if (path === `/api/content/${payload.contentItemId}`) {
@@ -69,6 +70,13 @@ assert.deepEqual(
 await rejects("jobId and payload.contentItemId", { payload: { jobId: undefined } });
 await rejects("Signals returned HTTP 404", { jobValue: null });
 await rejects("Signals returned HTTP 404", { itemValue: null });
+await rejects("Signals returned HTTP 409: Update the skill.", { jobError: '{"success":false,"error":"Update the skill."}' });
+for (const jobError of ["not JSON", "null", '{"error":[{"message":"x"}]}', '{"error":""}']) {
+  await assert.rejects(
+    verifyPublishJob({ payload, platform: "x", baseUrl, fetchImpl: fakeFetch({ jobError }) }),
+    (error) => error?.message === "Signals publish preflight: Signals returned HTTP 409"
+  );
+}
 await rejects("browser payload differs from the queued post text", { payload: { text: "Changed text" } });
 await rejects("browser payload differs from the queued source post", { payload: { sourcePostUrl: "https://x.com/a/status/1" } });
 const sourcePost = { author: "Alex Example", opening: "Most teams" };
@@ -83,6 +91,7 @@ await rejects("browser payload media does not match the attached Content asset",
   payload: { mediaPaths: [["/tmp/untracked-other.jpg"]] },
 });
 await rejects("requested platform target is not actively publishing", { payload: { targetId: "another-target" } });
+for (const expectedHandle of [undefined, "@another"]) await rejects("queued account identity", { payload: { expectedHandle } });
 await rejects("job is not actively publishing", { jobValue: { ...job, status: "completed" } });
 await rejects("Content item is not publishing", { itemValue: { ...item, status: "draft" } });
 await assert.rejects(
@@ -139,6 +148,7 @@ async function checkQuote(jobValue) {
 const free = await checkQuote(quoteJob());
 assert.equal(free.jobId, "job-1");
 assert.equal(free.asked[0], `${baseUrl}/api/content/publish-jobs/job-1?adapter=linkedin-quote`);
+assert.match((await checkQuote(quoteJob({ expectedHandle: "/in/another" }))).error.message, /queued account identity/);
 const repostRun = { id: "hash", takenAt: 1 };
 for (const taken of [
   quoteJob({ repostRun }), quoteJob({ repostRun }, { stale: true }), quoteJob({ repostRun, status: "failed" }, { status: "failed" }),

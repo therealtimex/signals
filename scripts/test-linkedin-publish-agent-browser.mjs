@@ -326,7 +326,8 @@ Object.assign(cases, {
     assert.ok(state.html.includes("Second"));
   },
   "never clicks the entry that reposts at once, nor a button that may do so": async () => {
-    await stopsBeforePost({ plainButton: true }, "source_unavailable", /doesn't say that it opens a menu/);
+    for (const popup of [undefined, "false"]) await stopsBeforePost({ plainButton: true, popup }, "source_unavailable", /doesn't say that it opens a menu/);
+    assert.deepEqual((await repost({ site: { plainButton: true, popup: "true" } })).state.clicks, REPOST_CLICKS);
     await stopsBeforePost({ entries: 2 }, "unknown", /2 times/, ["repost"]);
   },
   "without a menu after the click on Repost the result is uncertain": async () => {
@@ -354,7 +355,7 @@ Object.assign(cases, {
     assert.deepEqual([state.clicks, asked], [[], ["take"]]);
   },
   "clicks nothing without a clear yes from Signals": async () => {
-    for (const [how, isTaken, note] of [["refused", false, false], ["error", false, false], ["no answer", false, false], ["lost", false, false]]) {
+    for (const [how, isTaken, note] of [["refused", false, false], ["error", false, true], ["no answer", false, true], ["lost", false, false]]) {
       const { out, state, ...after } = await repost({ trouble: { take: how } });
       assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks], [false, undefined, "unknown", []], how);
       assert.match(out.error, /didn't give the job to this run.*Nothing was posted\./, how);
@@ -368,6 +369,10 @@ Object.assign(cases, {
       assert.deepEqual([out.errorCode, asked, isTaken], ["post_button_disabled", ["take", "give_back"], true]);
       assert.match(out.error, /Signals didn't confirm that this run is over/);
     }
+    // After a clear yes, a refusal is an answer.
+    const { out, asked } = await repost({ site: { postDisabled: true }, trouble: { give_back: "refused" } });
+    assert.deepEqual(asked, ["take", "give_back"]);
+    assert.doesNotMatch(out.error, /didn't confirm/);
   },
   "a run that was cut off after a click that may post is never repeated": async () => {
     for (const [killAt, posts] of [["repost", undefined], ["with-thoughts", undefined], ["post", 1]]) await inOneWorld(async (keep) => {
@@ -411,6 +416,7 @@ Object.assign(cases, {
     await stopsBeforePost({ postUrl: "https://example.com/feed/update/urn:li:activity:7300000000000000001/" }, "source_unavailable", /didn't open on LinkedIn/);
     await stopsBeforePost({ text: "Something else entirely.", comment: "Most teams measure the wrong thing. Here is what we changed." }, "source_unavailable", /approved first words/);
     await stopsBeforePost({ author: "Kim Other", commenter: "Alex Example" }, "source_unavailable", /another author/);
+    await stopsBeforePost({ author: "Kim Other", reactedBy: "Alex Example" }, "source_unavailable", /another author/);
     await stopsBeforePost({ noAuthorLink: true, commenter: "Alex Example" }, "source_unavailable", /another author/);
     await stopsBeforePost({ noAuthorLink: true, noReactions: true, commenter: "Alex Example" }, "source_unavailable", /another author/);
     await stopsBeforePost({ menuInPage: true }, "source_unavailable", /already in the page/);

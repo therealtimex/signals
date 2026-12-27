@@ -18,6 +18,8 @@ import {
   ExternalEffectDeniedError,
   externalEffectDeniedResponse,
 } from "@/lib/instance/guard";
+import { readContentWriting } from "@/lib/writing/content-writing";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 
 const composeSchema = z.object({
   tweets: z.array(z.string().min(1).max(280)).min(1).max(25),
@@ -34,6 +36,12 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { tweets, saveAsDraft, draftId, mediaAssetIds } = composeSchema.parse(body);
+
+    const existing = draftId ? getContentItem(draftId) : undefined;
+    // The person approved a LinkedIn repost with exactly its text (#563).
+    if (existing && readContentWriting(existing)?.surface === REPOST_SURFACE) {
+      return NextResponse.json({ error: "Writing artifact body and lifecycle are tool-owned", code: "writing_content_locked" }, { status: 409 });
+    }
 
     const isThread = tweets.length > 1;
     const threadId = draftId

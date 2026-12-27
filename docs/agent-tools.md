@@ -1155,10 +1155,9 @@ for another surface.
 `sourcePostUrl` and `sourcePost: { author, opening }` from the item, and refuses another kind, another source
 or media with `invalid_request`. Any other quote or repost job for LinkedIn stays refused.
 
-- **The post in the answers.** `get_publish_job` has `payload.sourcePost`, because the agent that publishes needs
-  it; whoever has the job's ID can read it there. The answers of `send_content_to_agent` and
-  `POST /api/content/send-to-agent` leave out `sourcePost` and `sourcePostUrl` while the source is hidden from
-  agents, and say `sourcePostRedacted: true`.
+- **The post in the answers.** The agent that publishes gets the post with the job: `get_publish_job` has
+  `payload.sourcePost`. The answers of `send_content_to_agent` and `POST /api/content/send-to-agent` leave out
+  `sourcePost` and `sourcePostUrl` while the source is hidden from agents, and say `sourcePostRedacted: true`.
 - **The start.** `update_publish_job` with `status: "publishing"` needs `adapter: "linkedin-quote"`, which the
   publish skill sends when it can do this, and the current `leaseId` of the job's target, prepared with intent
   `publish`. Otherwise the answer has an `error` with `code` `PUBLISH_SKILL_OUTDATED`, `LEASE_REQUIRED`,
@@ -1166,21 +1165,25 @@ or media with `invalid_request`. Any other quote or repost job for LinkedIn stay
 - **One run.** Before its first click that may post, the publish script takes the job, except in a dry run,
   with
   `POST /api/content/publish-jobs/:id` and `{ action: "take", run, adapter, targetId }`; `run` is a random value of
-  its own. Only one run gets a job, and only while it is `publishing` and not stale. The target then has
-  `repostRun: { id, takenAt }`, where `id` is a hash of that value. `{ action: "give_back", run }` ends it, when the
-  run knows that nothing was posted. A refusal has status `409` and a `code`.
+  its own. Only one run at a time gets a job, only while it is `publishing` and not stale, and only when no other
+  job of the item has `repostRun` or was published. The target then has `repostRun: { id, takenAt }`, where `id` is a hash of
+  that value. `{ action: "give_back", run }` ends it, when the run knows that nothing was posted. A refusal has
+  status `409` and a `code`. An invalid request gets `400`.
   `GET /api/content/publish-jobs/:id` answers for a LinkedIn repost only with `?adapter=linkedin-quote`.
 - **The result.** While the target has `repostRun`, the repost may be out: a failure with any code then counts as not
-  confirmed. Without it, nothing was posted. `complete_publish` takes two more codes. `source_unavailable`: the post
-  couldn't be opened, isn't visible to the profile or isn't the approved one. `verify_uncertain`: no proof that the
-  repost is out. A success needs `repostRun`, `platformUrl` with the address of the new post and its number as
-  `platformPostId`; the reposted post itself is refused. A repost that wasn't confirmed and turns up later can be
-  reported once more with `success: true` and the `handle` of the job's profile; the target then has the first result
-  in `earlierResult`.
+  confirmed. Without it, nothing was posted by a real run. `complete_publish` takes two more codes.
+  `source_unavailable`: the post couldn't be opened, isn't visible to the profile or isn't the approved one.
+  `verify_uncertain`: no proof that the repost is out. A success needs `repostRun`, `platformUrl` with
+  the address of the new post and its number as `platformPostId`; the reposted post itself is refused. A repost that
+  wasn't confirmed and turns up later can be reported once more with `success: true` and the `handle` of the job's
+  profile; the target then has the first result in `earlierResult`.
 - **No second repost.** The same item isn't sent again while a job of it has `repostRun`, or after it was published.
   Without a new approval it is refused like every writing item that isn't approved. With one, the answer is a
   conflict with `repost_may_be_out`. Another try then needs a new variant, not a change of the same
   one, and a new approval.
+- **The approved item.** `PUT /api/content/:id` refuses `body`, `status`, `contentType` and `platformTarget`, and
+  `POST /api/platforms/linkedin/compose` and `POST /api/platforms/x/compose` refuse its ID as `draftId`, with status
+  `409` and `writing_content_locked`.
 
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.
 For `generationMetadata.kind: "signals-writing"`, `upsert_variant` requires the complete writing

@@ -69,7 +69,7 @@ const SKILL_OUTDATED: Refusal = {
   code: "PUBLISH_SKILL_OUTDATED",
 };
 const MAY_BE_OUT: Refusal = {
-  error: "A run of the publish script has already taken this job, so the repost may be out. Nothing was changed. Look at the profile's activity on LinkedIn, and don't run the script again.",
+  error: "A run of the publish script has already taken a job of this repost, so it may be out. Nothing was changed. Look at the profile's activity on LinkedIn, and don't run the script again.",
   code: "REPOST_MAY_BE_OUT",
 };
 
@@ -109,7 +109,8 @@ export function changeRepostRun(jobId: string, input: RepostRunInput): Refusal |
     }
     const outdated = whyNotForThisSkill(job.payloadParsed, input.adapter);
     if (outdated) return outdated;
-    if (target.repostRun) return MAY_BE_OUT;
+    // Looks at every job of the item: a run that has this one, or another one that may be out.
+    if (whyNotSentAgain(job.contentItemId)) return MAY_BE_OUT;
     if (job.status !== "publishing" || job.stale || target.status !== "publishing") {
       return { error: "This publish job isn't running, so no run can take it. Nothing was changed.", code: "PUBLISH_JOB_NOT_STARTED" };
     }
@@ -155,7 +156,7 @@ export function whyNotNewRepost(
     return "That is the reposted post, not the new one. Nothing was changed. Report the address of the repost on the profile's activity.";
   }
   if (!target.repostRun) {
-    return "No run of the publish script holds this job, so it hasn't posted anything. Nothing was changed.";
+    return "No run of the publish script holds this job, so Signals records no repost for it. Nothing was changed.";
   }
   return target.status === "failed" && target.expectedHandle && !isSameLinkedInMember(target.expectedHandle, post.handle)
     ? `This job reposts as ${target.expectedHandle}, not as ${post.handle?.trim()}. Nothing was changed. Report the repost of that profile.`

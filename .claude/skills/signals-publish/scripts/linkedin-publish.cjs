@@ -37,7 +37,7 @@ let resultEmitted = false;
 let submittedAs = null;
 /** What was clicked that may have posted. */
 let submittedWith = "Post";
-/** The repost job that this run holds in Signals: { payload, run }. */
+/** The repost job that this run holds in Signals, or may hold: { payload, run, isSure }. */
 let held = null;
 /** Another run for this repost may have posted it; this one clicked nothing. */
 let otherRunMayHavePosted = false;
@@ -55,10 +55,11 @@ function emit(result) {
 /** Gives the job back once, because this run posted nothing. Returns what to say when Signals can't be told. */
 async function giveBackJob() {
   if (!held) return "";
-  const { payload, run } = held;
+  const { payload, run, isSure } = held;
   held = null;
   const { answer } = await askForRepostJob("give_back", { payload, run, baseUrl: process.env.SIGNALS_BASE_URL });
-  return answer === null ? " Signals didn't confirm that this run is over, so it can still treat the repost as one that may be out." : "";
+  // A take without an answer may still arrive after this, so then only a "done" is one.
+  return answer === null || (answer === "refused" && !isSure) ? " Signals didn't confirm that this run is over, so it can still treat the repost as one that may be out." : "";
 }
 
 /** Every way to fail ends here. Once Post may have been clicked, no failure may invite another try. */
@@ -530,7 +531,8 @@ async function takeJob(payload, dryRun) {
   }
   held = { payload, run: randomUUID() };
   const { answer, code, error } = await askForRepostJob("take", { ...held, baseUrl: process.env.SIGNALS_BASE_URL });
-  if (answer === "done") return;
+  held.isSure = answer === "done";
+  if (held.isSure) return;
   if (answer === "refused") held = null;
   otherRunMayHavePosted ||= code === "REPOST_MAY_BE_OUT";
   throw { message: `Signals didn't give the job to this run${error ? ` (${error})` : ""}. Nothing was posted.` };

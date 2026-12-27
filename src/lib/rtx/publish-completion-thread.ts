@@ -29,14 +29,19 @@ export function formatPublishCompletionThreadMessage(
   job: PublishJobView,
   title?: string | null
 ): string {
+  const isRepost = isLinkedInRepost(job.payloadParsed);
+  const isUnconfirmed = isRepost && job.targetsParsed.some(isUnconfirmedRepost);
   const lines = [
-    "**Publish — Done**",
+    isUnconfirmed ? "**Publish — Not confirmed**" : "**Publish — Done**",
     "",
     `Job \`${job.id}\`${title?.trim() ? ` · "${title.trim()}"` : ""}`,
     `Status: **${job.status}**`,
     ...(job.payloadParsed.sourcePost ? [`Repost of: ${job.payloadParsed.sourcePost.author} · ${job.payloadParsed.sourcePostUrl}`] : []),
     "",
-    ...job.targetsParsed.map((target) => formatTargetLine(target, isLinkedInRepost(job.payloadParsed))),
+    ...job.targetsParsed.map((target) => formatTargetLine(target, isRepost)),
+    ...(isUnconfirmed
+      ? ["", "Look at the activity of your profile on LinkedIn: if the repost is there, give the agent its link; if not, ask for a new draft of it and approve that."]
+      : []),
   ];
   return lines.join("\n");
 }

@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as composeLinkedIn } from "@/app/api/platforms/linkedin/compose/route";
+import { PUT as changeItem } from "@/app/api/content/[id]/route";
+import { POST as composeX } from "@/app/api/platforms/x/compose/route";
 import ContentDetailPage from "@/app/dashboard/content/[id]/page";
 import VariantDetailPage from "@/app/dashboard/launches/[id]/variants/[variantId]/page";
 import { RepostSourceCard } from "@/components/repost-source-card";
@@ -200,6 +202,56 @@ describe("draft of a LinkedIn repost with own words (#563)", () => {
       expect((await compose(id)).status).toBe(200);
       expect(getContentItem(id)!.body).toBe("Words nobody approved");
     }
+  });
+
+  it.each([true, false])("keeps its approved text and its status when a post for X is composed (saved as a draft: %s)", async (saveAsDraft) => {
+    const compose = async (draftId: string) => {
+      const answer = await composeX(new Request("http://127.0.0.1/", {
+        method: "POST", body: JSON.stringify({ tweets: ["Words nobody approved"], draftId, saveAsDraft }),
+      }) as Parameters<typeof composeX>[0]);
+      return [answer.status, await answer.json()];
+    };
+    const { contentItemId } = await materialize(await save(draft(await launch())));
+    expect(await compose(contentItemId)).toEqual([409, expect.objectContaining({ code: "writing_content_locked" })]);
+    expect(getContentItem(contentItemId)).toMatchObject({ body: OWN_WORDS, contentType: "post", status: "approved" });
+
+    // It goes on for every other item, with and without a writing record. Without an X account nothing is posted.
+    const { contentItemId: written } = await materialize(await save(draft(await launch(), {
+      surface: "linkedin/post", formulaId: "linkedin/post/anaphora@1", repostOf: undefined,
+    })));
+    const { id: plain } = createContentItem({ body: "Old", contentType: "post", status: "draft", origin: "authored", direction: "outbound", platformTarget: "x" });
+    for (const id of [written, plain, "unknown"]) {
+      expect(await compose(id)).toEqual(saveAsDraft
+        ? [200, expect.objectContaining({ success: true, draft: true })]
+        : [400, { error: "No X account connected" }]);
+    }
+    if (saveAsDraft) expect([written, plain].map((id) => getContentItem(id)!.body)).toEqual(["Words nobody approved", "Words nobody approved"]);
+  });
+
+  it("keeps its type and its platform when the item is changed", async () => {
+    const change = async (id: string, body: Record<string, unknown>) => {
+      const answer = await changeItem(new Request("http://127.0.0.1/", { method: "PUT", body: JSON.stringify(body) }) as Parameters<typeof changeItem>[0], { params: Promise.resolve({ id }) });
+      return { status: answer.status, ...await answer.json() };
+    };
+    const { contentItemId } = await materialize(await save(draft(await launch())));
+    const before = getContentItem(contentItemId)!;
+    for (const body of [{ contentType: "article" }, { platformTarget: "x" }, { title: "Mine", platformTarget: "x" }, { body: "Other" }, { status: "draft" }]) {
+      expect(await change(contentItemId, body), JSON.stringify(body)).toMatchObject({ status: 409, code: "writing_content_locked" });
+      expect(getContentItem(contentItemId)).toEqual(before);
+    }
+    expect(await change(contentItemId, { title: "Mine" })).toMatchObject({ title: "Mine", platformTarget: "linkedin", contentType: "post" });
+
+    // Every other item takes both, with and without a writing record.
+    const { contentItemId: written } = await materialize(await save(draft(await launch(), {
+      surface: "linkedin/post", formulaId: "linkedin/post/anaphora@1", repostOf: undefined,
+    })));
+    const { id: plain } = createContentItem({ body: "Old", contentType: "post", status: "draft", origin: "authored", direction: "outbound", platformTarget: "linkedin" });
+    for (const id of [written, plain]) {
+      await change(id, { contentType: "article", platformTarget: "x" });
+      expect(getContentItem(id)).toMatchObject({ contentType: "article", platformTarget: "x" });
+    }
+    expect(await change(written, { body: "Other" })).toMatchObject({ status: 409, code: "writing_content_locked" });
+    expect(await change("unknown", { contentType: "article" })).toMatchObject({ status: 404 });
   });
 
   it("refuses a repost without own words, and one with media", async () => {

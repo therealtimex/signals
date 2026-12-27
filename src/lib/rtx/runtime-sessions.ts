@@ -1136,7 +1136,8 @@ ${repostOf
 6. After a successful X publish that isn't a repost, call \`check_published_post\` once in the same turn with the job's contentItemId and the platformPostId, and report what it found. Its result never changes the job: don't call it again, don't call \`complete_publish\` again and don't publish again because of it.
 7. When all targets are terminal, Signals leaves browser sessions running and schedules release of this publish terminal session after the chat-linked turn finishes — after that check, do not continue working in this thread.
 8. If the browser isn't logged in, say so in this thread and wait for the user to sign in in the RealTimeX Browser window, then retry.${repostOf ? `
-9. If the result is verify_uncertain, say that the repost isn't confirmed and may be out. Never run the script again: the person looks at the profile's activity, and if the repost is there, report its link with \`complete_publish\`.` : ""}
+9. If the result is verify_uncertain, say that the repost isn't confirmed and may be out. Never run the script again: the person looks at the profile's activity, and if the repost is there, report its link with \`complete_publish\`.
+10. If the script stops with "HTTP 409" and its payload has kind "quote", this workspace's \`signals-publish\` skill is outdated. Nothing was posted. Report it as in step 5, say in this thread that the skill needs an update, and stop.` : ""}
 
 IMPORTANT: Only publish this job's content. Do not post anything else. Report a one-line summary per platform when done.`;
 }

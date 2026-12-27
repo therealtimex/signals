@@ -22,11 +22,11 @@
  *
  * The page of a post, for reposts with own words. It is made up from what the script expects, not
  * recorded: author, text (of the post), postUrl (where its address ends), urn, gone (no post), related (another post
- * with a Repost button), buttonLabel (its aria-label), plainButton (the button says nothing of a menu), noMenu (the click opens none),
+ * with a Repost button), buttonLabel (its aria-label), plainButton (the button says nothing of a menu), popup (its aria-haspopup), noMenu (the click opens none),
  * entries (how many "Repost with your thoughts"), commentDraft (words in the page's comment field),
  * above (HTML above the text field of the window), cardAuthor and cardText (what the repost window shows), noCard, cardLink (its address), repostText and repostAuthor
  * (what the new post's page shows), repostGone (that page shows nothing), repostHeader (the name above the text there),
- * repostUrl (where its address ends), noUrlAfterPost (the tab's address can't be read), comment and commenter (below the button), noReactions (nobody named above it),
+ * repostUrl (where its address ends), noUrlAfterPost (the tab's address can't be read), comment and commenter (below the button), noReactions (nobody named above it), reactedBy (who is),
  * noAuthorLink (no name above the button), menuInPage (the menu is there from the start), fields (text fields in windows),
  * killAt (the click that ends the script at once, as a time limit does).
  */
@@ -82,11 +82,11 @@ function composer() {
 const post = { author: "Alex Example", text: "Most teams measure the wrong thing. Here is what we changed.", ...site };
 
 function sourcePage() {
-  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
+  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.popup ? `aria-haspopup="${site.popup}"` : ""} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
   if (site.gone) return "<main><p>This post cannot be displayed.</p></main>";
-  return `<main><div data-urn="${site.urn || ""}">${site.noAuthorLink ? "" : `<div><a href="/in/alex/"><span aria-hidden="true">${post.author}</span><span>${post.author}</span> • 2nd</a></div>`}
+  return `<main><div data-urn="${site.urn || ""}"><button aria-expanded="false" data-fake="post-menu">Open control menu</button>${site.noAuthorLink ? "" : `<div><a href="/in/alex/"><span aria-hidden="true">${post.author}</span><span>${post.author}</span> • 2nd</a></div>`}
     <div><span dir="ltr">${post.text}</span></div>
-    ${site.noReactions ? "" : '<div><a href="/in/somebody-else/">Kim Other</a> and 12 others <span>3 reposts</span></div>'}
+    ${site.noReactions ? "" : `<div><a href="/in/somebody-else/">${site.reactedBy || "Kim Other"}</a> and 12 others <span>3 reposts</span></div>`}
     <div><button>Like</button>${button}<button>Send</button></div>
     <div class="ql-editor" contenteditable="true" data-fake="comment">${site.commentDraft || ""}</div>
     <div><a href="/in/commenter/">${site.commenter || "Sam Commenter"}</a> <span>${site.comment || "I agree"}</span></div></div>
@@ -199,8 +199,10 @@ switch (cmd) {
     }
     state.html = document.body.innerHTML;
     if (site.killAt === action) {
+      // The test reads the state as soon as the script has ended, so nothing is written after that.
       fs.writeFileSync(stateFile, JSON.stringify(state));
       process.kill(process.ppid, "SIGKILL");
+      process.exit();
     }
     if (action === "post" && site.failAfterPost === "click") done("✗ Target closed", 1);
     done();

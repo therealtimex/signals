@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ContentItemLinkedError, getContentItem, updateContentItem, deleteContentItem } from "@/lib/db/queries/content";
 import { readContentWriting } from "@/lib/writing/content-writing";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 
 const updateContentSchema = z.object({
   title: z.string().optional(),
@@ -36,7 +37,10 @@ export async function PUT(
     const body = await req.json();
     const data = updateContentSchema.parse(body);
     const existing = getContentItem(id);
-    if (existing && readContentWriting(existing) && (data.body !== undefined || data.status !== undefined)) {
+    const writing = existing ? readContentWriting(existing) : null;
+    // The person approved a LinkedIn repost as a post for LinkedIn (#563).
+    const changesRepost = writing?.surface === REPOST_SURFACE && (data.contentType !== undefined || data.platformTarget !== undefined);
+    if (writing && (data.body !== undefined || data.status !== undefined || changesRepost)) {
       return NextResponse.json({ error: "Writing artifact body and lifecycle are tool-owned", code: "writing_content_locked" }, { status: 409 });
     }
 

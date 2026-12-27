@@ -17,8 +17,9 @@ capability label.
 isn't supported. Store the post as a `url` source with its own address (`/feed/update/…` or `/posts/…`, no
 `lnkd.in` link), name it in `lineage.sourceIds`, and add to the draft:
 `"repostOf":{"sourceId":"src_…","author":"<name as shown>","opening":"<first words as shown, at most 200 characters>"}`.
-Take both from the post itself, and stop `opening` before "…more" or a link; `""` only when the post has no text. If
-you couldn't read the post, ask the person; never guess. Only the person can approve a repost.
+Take both from the post itself, and stop `opening` before "…more" or a link; `""` only when the post has no text.
+Take at least 40 characters when the post is longer than that. If you couldn't read the post, ask the person; never
+guess. Only the person can approve a repost.
 
 `linkedin/comment` and `linkedin/direct_message` are assist-only: draft, audit, and propose them
 like a post, but neither has a submit or send adapter. Their limits are 1 250 and 8 000 code units.

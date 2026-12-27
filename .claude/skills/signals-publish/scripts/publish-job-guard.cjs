@@ -36,7 +36,10 @@ async function readJson(fetchImpl, url) {
   } catch {
     fail("Signals is unavailable; no public post was submitted");
   }
-  if (!response.ok) fail(`Signals returned HTTP ${response.status}`);
+  if (!response.ok) {
+    const { error } = (await response.json().catch(() => null)) ?? {};
+    fail(`Signals returned HTTP ${response.status}${typeof error === "string" && error ? `: ${error}` : ""}`);
+  }
   try {
     return await response.json();
   } catch {
