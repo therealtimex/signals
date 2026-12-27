@@ -1179,9 +1179,11 @@ export async function runTemplateViaRtx(
 
     let contactWebResearchContext: ContactWebResearchBriefContext | undefined;
     if (researchTarget && typeof runtimeConfig.contactId === "string") {
-      const contact = getContactById(runtimeConfig.contactId);
+      // Shared details only, also for the search query.
+      const contact = getContactById(runtimeConfig.contactId, { sharedOnly: true });
       const arpp = loadAndProjectContactToArpp(runtimeConfig.contactId, {
         visibility: "internal",
+        sharedOnly: true,
       });
       if (contact && arpp) {
         contactWebResearchContext = {

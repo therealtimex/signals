@@ -45,8 +45,11 @@ import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import * as workflowTemplates from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
+import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact } from "@/lib/db/queries/contacts";
 import { getLaunchById, upsertLaunch } from "@/lib/db/queries/launches";
+import { createOrg } from "@/lib/db/queries/orgs";
 import { buildWritingTemplateConfig } from "@/lib/workflows/signals-writing";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { db } from "@/lib/db/client";
@@ -1558,6 +1561,42 @@ describe("runTemplateViaRtx health preflight", () => {
     expect(brief).toContain("Lease ID: lease-research");
     expect(brief).toContain("Target ID: target-linkedin");
     expect(researchTargetMocks.releaseContactWebResearchTarget).not.toHaveBeenCalled();
+  });
+
+  it("names only shared details of the contact in the brief (#385)", async () => {
+    researchTargetMocks.prepareContactWebResearchTarget.mockResolvedValue({ ok: true, target: preparedResearchTarget });
+    const env = {
+      ...process.env,
+      RTX_APP_ID: "test-app-id",
+      RTX_API_BASE_URL: "http://127.0.0.1:3001",
+      STORAGE_DIR: storageDir,
+    };
+    const briefOf = async (scope: "shared" | "local_only") => {
+      resetCoreTables();
+      const { template } = createResearchTemplateAndContact();
+      const person = createContact({ name: "Jordan Lee" });
+      const job = createOrg({ name: `Hidden Job ${scope}` });
+      createContactEmployment({ contactId: person.id, orgId: job.id, title: "Secret Cook", scope, source: "test" });
+      createContactChannel({
+        contactId: person.id, channelType: "email", value: "jordan@hidden-mail.example", isPrimary: true, scope, source: "test",
+      });
+      const result = await runTemplateViaRtx(
+        { templateId: template.id, config: { contactId: person.id }, signalsBaseUrl: "http://127.0.0.1:3099" },
+        env,
+        researchFetch(),
+      );
+      if (!result.success) throw new Error(result.error);
+      return readFileSync(join(storageDir, "working-data/signals/workflow-runs", result.workflowRunId, "brief.md"), "utf8");
+    };
+
+    const shared = await briefOf("shared");
+    for (const text of ["hidden-mail.example", "Hidden Job", "Secret Cook"]) expect(shared).toContain(text);
+    const hidden = await briefOf("local_only");
+    expect(hidden).toContain("Jordan Lee");
+    for (const text of ["hidden-mail.example", "Hidden", "Secret"]) expect(hidden).not.toContain(text);
+    // The list of gaps is built from shared entries, too.
+    expect(shared).not.toMatch(/ARPP gaps to prioritize: .*experience/);
+    expect(hidden).toMatch(/ARPP gaps to prioritize: .*experience/);
   });
 
   it("fails preflight without writing a brief or dispatching", async () => {
