@@ -6,12 +6,17 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
   countOrgLinkedContacts,
   createOrg,
+  ensureOrgByName,
+  findOrgByName,
+  getOrgById,
   listOrgLinkedContacts,
   listOrgsWithContactCounts,
 } from "@/lib/db/queries/orgs";
 import { GET as listOrgs, POST as createOrgRoute } from "@/app/api/orgs/route";
 import { GET as getOrg } from "@/app/api/orgs/[id]/route";
 import { GET as listOrgContacts } from "@/app/api/orgs/[id]/contacts/route";
+import { db } from "@/lib/db/client";
+import { orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 describe("orgs queries and API", () => {
@@ -216,5 +221,44 @@ describe("orgs queries and API", () => {
     );
     const privateBody = await privateRes.json();
     expect(privateBody.total).toBe(2);
+  });
+});
+
+describe("finding a company by its name", () => {
+  const add = (id: string, name: string, metadata = "{}") =>
+    db.insert(orgs).values({ id, name, metadata, source: "test" }).run();
+  beforeEach(resetCoreTables);
+
+  it("takes the one stored first when two share a key, for a contact's company and for a new one", () => {
+    // Ids and names sort the other way round, so another order would choose the second.
+    add("z-first", "company 7");
+    add("a-second", "COMPANY 7");
+    expect(findOrgByName(" Company  7")?.id).toBe("z-first");
+    expect(ensureOrgByName("COMPANY 7").id).toBe("z-first");
+    expect(createOrg({ name: "COMPANY 7", source: "test" }).id).toBe("z-first");
+  });
+
+  it("gives the whole row, and finds accents and a company added later", () => {
+    add("cafe", "CAFÉ Đà Nẵng");
+    expect(findOrgByName("café đà nẵng")).toEqual(getOrgById("cafe"));
+    expect(findOrgByName("Later")).toBeUndefined();
+    add("later", "Later");
+    expect(findOrgByName("later")?.id).toBe("later");
+  });
+
+  it("isn't disturbed by a company whose name is only spaces", () => {
+    add("blank", "   ");
+    add("acme", "Acme");
+    expect(findOrgByName("acme")?.id).toBe("acme");
+    expect(findOrgByName("Nobody")).toBeUndefined();
+    expect(findOrgByName("")?.id).toBe("blank");
+  });
+
+  it("follows a merged company to the one that is left", () => {
+    add("old", "Old Name", JSON.stringify({ mergedIntoOrgId: "middle" }));
+    add("middle", "Middle Name", JSON.stringify({ mergedIntoOrgId: "left" }));
+    add("left", "New Name");
+    expect(findOrgByName("old name")?.id).toBe("left");
+    expect(ensureOrgByName("OLD NAME").id).toBe("left");
   });
 });

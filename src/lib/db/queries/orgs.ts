@@ -202,6 +202,16 @@ export function getOrgById(id: string): Org | undefined {
   return orgById().get({ id });
 }
 
+// Two companies can share a key. The one that was stored first is used, so the order is stated.
+const orgNames = prepareOnce(() => db.select({ id: orgs.id, name: orgs.name }).from(orgs).orderBy(sql`rowid`).prepare());
+
+function findByKey(key: string): Org | undefined {
+  const found = orgNames()
+    .all()
+    .find((org) => orgDedupeKey(org.name) === key);
+  return found && getOrgById(found.id);
+}
+
 export function getOrgByDomain(domain: string): Org | undefined {
   const normalized = normalizeDomainInput(domain);
   if (!normalized) return undefined;
@@ -581,11 +591,7 @@ export function createOrg(input: CreateOrgInput): Org {
   }
 
   const key = orgDedupeKey(displayName);
-  const existing = db
-    .select()
-    .from(orgs)
-    .all()
-    .find((org) => orgDedupeKey(org.name) === key);
+  const existing = findByKey(key);
   if (existing) {
     const fillGaps: OrgUpdateInput = {};
     if (!existing.domain && input.domain !== undefined) fillGaps.domain = input.domain;
@@ -671,11 +677,7 @@ export function createOrg(input: CreateOrgInput): Org {
 export function findOrgByName(name: string): Org | undefined {
   const key = orgDedupeKey(name);
 
-  const existing = db
-    .select()
-    .from(orgs)
-    .all()
-    .find((org) => orgDedupeKey(org.name) === key);
+  const existing = findByKey(key);
 
   if (existing) {
     // The tombstone keeps its name, which is what lets it act as the secondary's alias. Resolve
