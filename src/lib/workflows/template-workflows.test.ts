@@ -8,6 +8,8 @@ import { buildAgentWorkflowBrief, getTemplateToolsHint } from "@/lib/workflows/t
 import { buildSocialPatrolTemplateConfig } from "@/lib/workflows/social-patrol";
 import { buildProfilePublishTemplateConfig } from "@/lib/workflows/profile-publish";
 import { serializeTemplateForUi } from "@/lib/workflows/template-serializer";
+import { SEED_TEMPLATES } from "@/lib/db/seed-templates";
+import { NETWORK_SNOWBALL_TEMPLATE_NAME } from "@/lib/workflows/network-snowball";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
 
 describe("template-config", () => {
@@ -242,6 +244,56 @@ describe("template-brief", () => {
       expect(step).toContain("When RealTimeX runs on another computer than Signals, Signals stops no browser session.");
       expect(step).not.toContain("launcher-owned");
     }
+  });
+
+  it("tells an agent with several runs to go on after the first one (#556)", () => {
+    const lines = buildAgentWorkflowBrief({
+      template: {
+        id: "tpl",
+        name: "Template",
+        description: null,
+        templateType: "prospecting",
+        platform: null,
+        systemPrompt: null,
+        targetPersona: null,
+      },
+      workflowRunId: "run-7",
+      config: {},
+      signalsBaseUrl: "http://localhost:3000",
+    }).split("\n");
+    expect(lines.find((line) => line.startsWith("11. "))).toContain(
+      "do not continue working in this thread after completion",
+    );
+    expect(lines.find((line) => line.startsWith("12. "))).toBe(
+      "12. SEVERAL RUNS IN ONE THREAD: This thread can hold other runs of this template, and this brief can reach you while you still work on one of them. It doesn't replace that run: take one run to its end, or to the question it needs answered, before you go on with the other, and call complete_workflow_run for each with its own run ID. Complete each run as soon as it is finished. Where this brief tells you to stop working or writing in this thread after that, do so only once no other run you were given here is open. Name run run-7 in every question and approval request you write here. If an answer here names no run and more than one run is waiting for an answer, ask which run it is for before you act on it.",
+    );
+  });
+
+  it("covers every place where a Network Snowball brief says to stop (#556)", () => {
+    const seed = SEED_TEMPLATES.find((candidate) => candidate.name === NETWORK_SNOWBALL_TEMPLATE_NAME)!;
+    const brief = buildAgentWorkflowBrief({
+      template: {
+        id: "tpl",
+        name: seed.name,
+        description: null,
+        templateType: seed.templateType,
+        platform: null,
+        systemPrompt: seed.systemPrompt ?? null,
+        targetPersona: null,
+      },
+      workflowRunId: "run-8",
+      config: { networkSnowball: { version: 1 }, seedType: "event_url", seedValue: "https://x.com/a/status/1" },
+      signalsBaseUrl: "http://localhost:3000",
+    });
+    const stops = brief.match(/do not (?:continue|send further|write|work)[^.,;]* in this thread[^.,;]*/gi);
+    expect(stops?.toSorted()).toEqual([
+      "do not continue in this thread",
+      "do not continue working in this thread after completion",
+      "do not send further messages in this thread after completion",
+    ]);
+    expect(brief).toContain(
+      "Complete each run as soon as it is finished. Where this brief tells you to stop working or writing in this thread after that, do so only once no other run you were given here is open.",
+    );
   });
 
   it("appends the contact web research contract and focused tool hints", () => {

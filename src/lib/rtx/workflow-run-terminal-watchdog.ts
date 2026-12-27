@@ -36,15 +36,21 @@ import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snow
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
 import {
+  DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS,
   DISPATCH_LOST_ERROR_CODE,
   DISPATCH_LOST_SCOPED_SUMMARY,
   DISPATCH_LOST_SUMMARY,
   TERMINAL_RUN_TIMEOUT_SUMMARY,
   UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY,
+  WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV,
+  resolveWorkflowTerminalRunTimeoutMs,
 } from "@/lib/rtx/workflow-run-watchdog-markers";
 
-export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
-export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
+export {
+  DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS,
+  WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV,
+  resolveWorkflowTerminalRunTimeoutMs,
+};
 
 /**
  * Dispatch-liveness window for Contact Web Research (#572), and for scoped runs kept live after an
@@ -94,13 +100,6 @@ function isUncertainDispatchScopeHold(runConfig: string | null): boolean {
     parseWorkflowRunConfig(runConfig)[UNCERTAIN_DISPATCH_SCOPE_HOLD_CONFIG_KEY] === true &&
     readWorkflowTerminalLifecycle(runConfig)?.dispatch.state === "uncertain"
   );
-}
-
-export function resolveWorkflowTerminalRunTimeoutMs(env: EnvLike = process.env): number {
-  const parsed = Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS;
 }
 
 export function isWorkflowRunTerminalTimeout(
@@ -273,10 +272,9 @@ type RunTerminalRef = {
   workspaceSlug: string;
   threadSlug: string;
   aliases: string[];
-  dispatchedAtMs: number;
 };
 
-function readRunTerminalRef(run: Pick<WorkflowRun, "config" | "startedAt">): RunTerminalRef | null {
+function readRunTerminalRef(run: Pick<WorkflowRun, "config">): RunTerminalRef | null {
   const lifecycle = readWorkflowTerminalLifecycle(run.config);
   const config = parseWorkflowRunConfig(run.config);
   const legacySessionId =
@@ -302,8 +300,6 @@ function readRunTerminalRef(run: Pick<WorkflowRun, "config" | "startedAt">): Run
     workspaceSlug: workspaceSlug.trim(),
     threadSlug: threadSlug.trim(),
     aliases: [...new Set(aliases)],
-    dispatchedAtMs: lifecycle?.dispatch.settledAt ?? lifecycle?.dispatch.startedAt ??
-      (run.startedAt ?? 0) * 1000,
   };
 }
 
@@ -366,19 +362,20 @@ function inspectThreadSessionsWithDeadline(
  * What the run's own terminal session is doing — the one RTX-side heartbeat.
  *
  * One read-only `GET /cli/list-terminal-sessions` per thread; nothing is sent to the terminal. A
- * busy session counts for this run only if no newer active run was dispatched into the same
- * session, because a shared thread's session may be busy on someone else's turn.
+ * busy session counts for every run in it. RealTimeX hands a new run to an agent that works already
+ * and then names only the newest turn, so its answer is the same whether the older run is over or
+ * the agent has both in hand (#556). An older run that is really over ends once the session is idle,
+ * or at the terminal-run timeout.
  *
  * `unknown` when RTX was asked and did not answer (an error, a relay failure, the deadline): a
  * transient outage is not evidence that the terminal is idle. `idle` when Signals has no RTX API
  * at all, since nothing there can be holding the turn.
  *
  * An uncertain dispatch recorded no session (#581), so its run is placed by its thread: `busy`
- * when any session in that thread is busy and no newer active run was dispatched into the thread.
+ * when any session in that thread is busy.
  */
 async function inspectRunTerminalActivity(
   run: WorkflowRun,
-  activeRuns: WorkflowRun[],
   cache: ThreadInspectionCache,
   env: EnvLike,
   fetchImpl: typeof fetch,
@@ -389,18 +386,6 @@ async function inspectRunTerminalActivity(
   const ownAliases = new Set(ref.aliases);
   // A run with no known session (an uncertain dispatch) can only be placed by its thread.
   const threadOnly = ownAliases.size === 0;
-  const newerOwner = activeRuns.some((other) => {
-    if (other.id === run.id) return false;
-    const otherRef = readRunTerminalRef(other);
-    return Boolean(
-      otherRef &&
-        otherRef.dispatchedAtMs > ref.dispatchedAtMs &&
-        (threadOnly
-          ? otherRef.workspaceSlug === ref.workspaceSlug && otherRef.threadSlug === ref.threadSlug
-          : otherRef.aliases.some((alias) => ownAliases.has(alias))),
-    );
-  });
-  if (newerOwner) return "idle";
 
   const key = `${ref.workspaceSlug}\u0000${ref.threadSlug}`;
   let inspection = cache.get(key);
@@ -461,7 +446,6 @@ function ownedBrowserTeardownForLostNurtureRun(
 
 async function releaseLostWorkflowDispatchFromSnapshot(
   run: WorkflowRun,
-  activeRuns: WorkflowRun[],
   cache: ThreadInspectionCache,
   timeoutMs: number,
   env: EnvLike,
@@ -471,7 +455,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   if (!isWorkflowRunDispatchLivenessExpired(run, latestStepAt, Date.now(), timeoutMs)) {
     return { released: false, runId: run.id, reason: "heartbeat_recent" };
   }
-  const activity = await inspectRunTerminalActivity(run, activeRuns, cache, env, fetchImpl);
+  const activity = await inspectRunTerminalActivity(run, cache, env, fetchImpl);
   if (activity === "busy") {
     return { released: false, runId: run.id, reason: "terminal_busy" };
   }
@@ -599,13 +583,11 @@ export async function releaseLostWorkflowDispatch(
   if (run.status !== "pending" && run.status !== "running") {
     return { released: false, runId, reason: "not_active" };
   }
-  const activeRuns = listActiveContactWebResearchRuns();
-  if (!activeRuns.some((candidate) => candidate.id === runId)) {
+  if (!listActiveContactWebResearchRuns().some((candidate) => candidate.id === runId)) {
     return { released: false, runId, reason: "not_contact_research" };
   }
   return releaseLostWorkflowDispatchFromSnapshot(
     run,
-    activeRuns,
     new Map(),
     resolveWorkflowDispatchLivenessTimeoutMs(env),
     env,
@@ -635,9 +617,9 @@ export async function releaseLostWorkflowDispatches(
   const released: string[] = [];
   const skipped: Array<{ runId: string; reason: string }> = [];
   for (const run of activeRuns) {
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one run at a time: ending one stops its browser sessions and writes several rows
     const outcome = await releaseLostWorkflowDispatchFromSnapshot(
       run,
-      activeRuns,
       cache,
       timeoutMs,
       env,

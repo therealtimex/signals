@@ -5,6 +5,19 @@
  * in the dispatch path.
  */
 
+/** How long a run may take after its start before the watchdog ends it. */
+export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
+
+export function resolveWorkflowTerminalRunTimeoutMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const parsed = Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS;
+}
+
 export const DISPATCH_LOST_ERROR_CODE = "dispatch_lost";
 
 export const DISPATCH_LOST_SUMMARY =

@@ -704,6 +704,8 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
         ? (session.chatLinkedBackgroundActivity as TerminalRuntimeSessionSnapshot["chatLinkedBackgroundActivity"])
         : undefined;
 
+    const { untrackedInput } = (session.turnEvidence ?? {}) as { untrackedInput?: unknown };
+
     sessions.push({
       id,
       aliases,
@@ -725,8 +727,7 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
         ? (session.chatLinkedQueuedTurns as TerminalRuntimeSessionSnapshot["chatLinkedQueuedTurns"])
         : undefined,
       chatLinkedBackgroundActivity: backgroundActivity,
-      untrackedInput:
-        (session.turnEvidence as { untrackedInput?: unknown } | null | undefined)?.untrackedInput === true,
+      untrackedInput: typeof untrackedInput === "boolean" ? untrackedInput : undefined,
     });
     sessionsById.set(id, sessions.at(-1)!);
   };

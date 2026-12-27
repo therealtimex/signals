@@ -16,6 +16,7 @@ import {
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
   UNCERTAIN_DISPATCH_CLEANUP_REASON,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
+import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision-result";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
@@ -294,6 +295,57 @@ export function listRecentDispatchedTemplateRunsOnThread(
     .orderBy(desc(dispatchStartedAtMs), desc(workflowRuns.createdAt), desc(sql`rowid`))
     .limit(limit)
     .all();
+}
+
+/**
+ * The unfinished runs of a template that took a thread for an agent, newest first (#556): with the
+ * record of the choice, or handed over without one.
+ */
+export function listUnfinishedTemplateAgentRuns(templateId: string): WorkflowRun[] {
+  return db
+    .select()
+    .from(workflowRuns)
+    .where(
+      and(
+        eq(workflowRuns.templateId, templateId),
+        inArray(workflowRuns.status, ["pending", "running", "paused"]),
+        sql`json_valid(${workflowRuns.config})`,
+        sql`(json_type(${workflowRuns.config}, ${`$.${RUN_THREAD_CONFIG_KEY}`}) = 'object'
+          OR json_type(${workflowRuns.config}, '$.rtxTerminalLifecycle') = 'object'
+          OR trim(coalesce(json_extract(${workflowRuns.config}, '$.rtxRuntimeSessionId'), '')) <> '')`,
+      ),
+    )
+    .orderBy(desc(workflowRuns.createdAt), desc(sql`rowid`))
+    .all();
+}
+
+/**
+ * The threads a template has besides its own (#556), by number. No table holds them: the run that
+ * took a number last says which thread it is.
+ */
+export function listFurtherTemplateThreads(
+  templateId: string,
+  workspaceSlug: string,
+): Map<number, string> {
+  const number = sql<number>`json_extract(${workflowRuns.config}, ${`$.${RUN_THREAD_CONFIG_KEY}.number`})`;
+  const claimedAt = sql`json_extract(${workflowRuns.config}, ${`$.${RUN_THREAD_CONFIG_KEY}.claimedAt`})`;
+  const rows = db
+    .select({
+      number,
+      threadSlug: sql<string | null>`json_extract(${workflowRuns.config}, '$.rtxThreadSlug')`,
+    })
+    .from(workflowRuns)
+    .where(
+      and(
+        eq(workflowRuns.templateId, templateId),
+        sql`json_valid(${workflowRuns.config})`,
+        sql`${number} >= 2`,
+        sql`json_extract(${workflowRuns.config}, '$.rtxWorkspaceSlug') = ${workspaceSlug}`,
+      ),
+    )
+    .orderBy(asc(claimedAt), asc(sql`rowid`))
+    .all();
+  return new Map(rows.flatMap((row) => (row.threadSlug ? [[row.number, row.threadSlug]] : [])));
 }
 
 /** Keep thread-owned browsers while any other nonterminal run uses the same routing. */

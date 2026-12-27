@@ -662,7 +662,9 @@ export const startWorkflowSchema = z.object({
   workflowType: z.enum(["search", "enrich", "prune", "agent", "nurture", "content", "sync"]).optional(),
   config: z.record(z.unknown()).optional(),
   systemPrompt: z.string().optional(),
-  freshThread: z.boolean().optional(),
+  freshThread: z.boolean().optional().describe(
+    "Leave it out: runs of a template normally share its thread, and an agent that still works there usually gets the new run too. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation.",
+  ),
   parentWorkflowId: z.string().optional(),
   targetContactIds: z.array(z.string().min(1)).optional(),
 });

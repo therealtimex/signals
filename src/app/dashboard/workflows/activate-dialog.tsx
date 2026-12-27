@@ -739,11 +739,12 @@ function ActivateDialogFormFields({
       <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
         <div className="space-y-0.5">
           <Label htmlFor="fresh-thread" className="text-sm font-medium">
-            Start fresh thread for this run
+            Start a new conversation for this run
           </Label>
           <p className="text-xs text-muted-foreground">
-            Runs land in this template&apos;s dedicated RealTimeX thread so the agent
-            keeps prior context. Turn this on for an isolated one-off session.
+            Leave this off to keep the runs of this template together in RealTimeX. If the agent
+            still works on another one, it usually gets this run too. Turn it on to give this run a
+            thread of its own, where an agent can work at the same time.
           </p>
         </div>
         <Switch
