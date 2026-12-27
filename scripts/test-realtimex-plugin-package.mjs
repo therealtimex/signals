@@ -42,6 +42,7 @@ const required = [
   "skills/realtimex-signals/SKILL.md",
   "skills/realtimex-signals/scripts/resolve-base-url.sh",
   "skills/realtimex-signals/scripts/run-signals-pp-cli.sh",
+  "skills/realtimex-signals/scripts/linkedin-post-address.cjs",
   "skills/signals-publish/SKILL.md",
   "skills/signals-publish/scripts/x-publish.cjs",
   "skills/signals-publish/scripts/x-compose-text.cjs",
