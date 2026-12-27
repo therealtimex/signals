@@ -3,14 +3,17 @@
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as listJobs } from "@/app/api/content/publish-jobs/route";
 import { POST as retryJob } from "@/app/api/content/publish-jobs/[id]/retry/route";
 import { POST as sendToAgent } from "@/app/api/content/send-to-agent/route";
 import { ContentListClient } from "@/app/dashboard/content/content-list-client";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { db } from "@/lib/db/client";
 import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/queries/content";
 import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
+import { publishJobs } from "@/lib/db/schema";
 import type { ContentItemWithPost } from "@/lib/db/types";
 import { resetCoreTables } from "@/test/db";
 
@@ -237,6 +240,18 @@ describe("Retry in the content list (#823)", () => {
     await vi.waitFor(() => expect(readAnswer).toHaveBeenCalled());
     await act(async () => {});
     expect(container.querySelector('[data-action="Retry"]')).not.toBeNull();
+  });
+
+  it("keeps Edit on a quote's draft whose last job didn't fail", async () => {
+    const { itemId, jobId } = await failedJob("post", { text: "Worth reading", kind: "quote", sourcePostUrl: SOURCE });
+    updateContentItem(itemId, { status: "draft" });
+    db.update(publishJobs).set({ status: "superseded" }).where(eq(publishJobs.id, jobId)).run();
+    await show(itemId);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector<HTMLButtonElement>('[data-action="Edit"]')?.dataset.disabled).toBe("false");
+    }, 5_000);
+    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
   });
 
   it("keeps Edit on an ordinary draft that no agent took", async () => {
