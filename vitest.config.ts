@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
+import { COMBINATION_FILES } from "./src/test/combination-files";
 
 const COVERAGE_INCLUDE = [
   "src/lib/auth/crypto.ts",
@@ -21,6 +22,16 @@ const COVERAGE_INCLUDE = [
 // Migrates one template database per run; each test file's data dir starts as a copy of it
 // (src/test/setup-template-db.ts). For the projects that use the root setupFiles.
 const TEMPLATE_DB_GLOBAL_SETUP = "./src/test/template-db-global-setup.ts";
+
+const TIMEOUTS = {
+  // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
+  // several times that under coverage, which trips Vitest's 5s default on slower runners.
+  // GitHub's machines differ by up to two times from run to run, and one test was stopped at 20s
+  // that takes 10s here. The limit is only there to end a test that hangs.
+  testTimeout: 120_000,
+  // Allow slower fixture setup on CI. Vitest defaults to three workers on four CPUs.
+  ...(process.env.CI === "true" ? { hookTimeout: 60_000 } : {}),
+};
 
 export default defineConfig({
   resolve: {
@@ -54,13 +65,7 @@ export default defineConfig({
         test: {
           name: "unit",
           globalSetup: [TEMPLATE_DB_GLOBAL_SETUP, "./src/test/unit-db-global-setup.ts"],
-          // Fixture-heavy suites (300-contact profile-pipeline builds) run 1-2s uninstrumented and
-          // several times that under coverage, which trips Vitest's 5s default on slower runners.
-          // GitHub's machines differ by up to two times from run to run, and one test was stopped at 20s
-          // that takes 10s here. The limit is only there to end a test that hangs.
-          testTimeout: 120_000,
-          // Allow slower fixture setup on CI. Vitest defaults to three workers on four CPUs.
-          ...(process.env.CI === "true" ? { hookTimeout: 60_000 } : {}),
+          ...TIMEOUTS,
           include: ["src/**/*.test.ts"],
           exclude: [
             "**/node_modules/**",
@@ -71,7 +76,20 @@ export default defineConfig({
             "src/**/*.embedded.test.ts",
             "src/**/*.integration.test.ts",
             "src/**/*.isolation.test.ts",
+            ...COMBINATION_FILES,
           ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Very many combinations against a real database: without coverage, and in one time zone.
+          name: "combinations",
+          globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
+          setupFiles: ["./src/test/setup-no-local-time.ts"],
+          ...TIMEOUTS,
+          include: COMBINATION_FILES,
+          exclude: ["**/node_modules/**"],
         },
       },
       {
