@@ -14,7 +14,7 @@ import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import { deriveNameParts } from "./name-parts";
 import { EMAIL_PATTERNS, isValidEmailPattern, matchPattern, renderPattern } from "./patterns";
-import { listOrgEmailCandidates } from "@/lib/contacts/email-verification/candidates";
+import { listOrgEmailCandidates, withoutPrivateCandidates } from "@/lib/contacts/email-verification/candidates";
 import { isFreemailDomain } from "@/lib/platforms/gmail/email-domain";
 import { resolveEmailVerificationSettings } from "@/lib/settings/email-verification-settings";
 
@@ -283,20 +283,26 @@ function downgrade(value: "high" | "medium" | "low") {
   return value === "high" ? "medium" : "low";
 }
 
-export function generateOrgEmailCandidates(orgId: string, options?: { contactIds?: string[] }) {
+/** `sharedOnly`: for agents, only the person's shared jobs and shared addresses count. The company page works from every entry. */
+export function generateOrgEmailCandidates(orgId: string, options?: { contactIds?: string[]; sharedOnly?: boolean }) {
   const org = getOrgById(orgId);
   if (!org?.domain) return { created: 0, updated: 0, skipped: [{ contactId: "", reason: "missing_domain" }] };
   const selected = db.select().from(orgEmailPatterns).where(
     and(eq(orgEmailPatterns.orgId, orgId), eq(orgEmailPatterns.isSelected, true)),
   ).get();
-  const employmentRows = db.select().from(contactEmployments).where(
-    and(eq(contactEmployments.orgId, orgId), eq(contactEmployments.isCurrent, true)),
-  ).all();
+  const employmentRows = db.select().from(contactEmployments).where(and(
+    eq(contactEmployments.orgId, orgId),
+    eq(contactEmployments.isCurrent, true),
+    options?.sharedOnly ? eq(contactEmployments.scope, "shared") : undefined,
+  )).all();
   const contactFilter = options?.contactIds ? new Set(options.contactIds) : null;
   const employments = contactFilter
     ? employmentRows.filter((row) => contactFilter.has(row.contactId))
     : employmentRows;
-  const contacts = getContactsByIds([...new Set(employments.map((row) => row.contactId))]);
+  const contacts = getContactsByIds(
+    [...new Set(employments.map((row) => row.contactId))],
+    { sharedOnly: options?.sharedOnly },
+  );
   const domains = new Set(orgDomainRows(orgId).map((row) => row.domain));
   let created = 0;
   let updated = 0;
@@ -375,7 +381,7 @@ export function generateOrgEmailCandidates(orgId: string, options?: { contactIds
   return { created, updated, skipped };
 }
 
-/** `sharedOnly`: for agents, private addresses are neither shown nor counted. The company page shows the person their own data. */
+/** `sharedOnly`: for agents, private addresses, and candidates of a person whose job there is private, are left out. The company page shows the person their own data. */
 export function getOrgEmailIntelligence(orgId: string, opts?: { sharedOnly?: boolean }) {
   const org = getOrgById(orgId);
   const domains = orgDomainRows(orgId);
@@ -383,7 +389,8 @@ export function getOrgEmailIntelligence(orgId: string, opts?: { sharedOnly?: boo
   const stored = db.select().from(orgEmailPatterns).where(eq(orgEmailPatterns.orgId, orgId)).all();
   const patterns = opts?.sharedOnly ? withoutPrivateSamples(stored) : stored;
   const selected = patterns.find((pattern) => pattern.isSelected) ?? null;
-  const candidates = listOrgEmailCandidates(orgId);
+  const allCandidates = listOrgEmailCandidates(orgId);
+  const candidates = opts?.sharedOnly ? withoutPrivateCandidates(allCandidates) : allCandidates;
   const candidateCounts = { predicted: 0, uncertain: 0, verified: 0, invalid: 0 };
   for (const candidate of candidates) candidateCounts[candidate.status]++;
   const mismatchDomains = new Set<string>();

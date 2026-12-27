@@ -136,7 +136,7 @@ export const queryContactsSchema = z.object({
       "Contacts linked to this niche by a belongs_to_niche edge. Without includeLocalOnly, a private niche matches nobody and private memberships don't count; the answer's note says so every time.",
     ),
   includeLocalOnly: privateFlag(
-    "Include the people of a private niche, private memberships, and each contact's private channels and employments. Default false.",
+    "Include the people of a private niche, private memberships, each contact's private channels and employments, and predicted addresses of a person whose job at that company is private. Default false.",
   ),
   fitTier: contactFitTier.optional(),
   minFitScore: z
@@ -234,7 +234,7 @@ export const resolvePlatformClaimSchema = z.object({
 export const getContactSchema = z.object({
   contactId: z.string().min(1),
   includeLocalOnly: z.boolean().optional().describe(
-    "Include the contact's private channels and employments, and local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
+    "Include the contact's private channels and employments, predicted addresses of a person whose job at that company is private, and local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
   ),
   // Ignored before #550, so a value that names no nurture run still changes nothing.
   runId: z.string().optional().catch(undefined).describe(

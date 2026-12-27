@@ -1,12 +1,13 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { contactChannels, contactEmailCandidates, orgDomains } from "@/lib/db/schema";
+import { contactChannels, contactEmailCandidates, contactEmployments, orgDomains } from "@/lib/db/schema";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import { ensureContactChannel } from "@/lib/db/queries/contact-channel-writes";
 import { updateContactChannel } from "@/lib/db/queries/contact-channels";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
 import { transitionCandidate, type CandidateEvent } from "./transitions";
 import { resolveEmailVerificationSettings } from "@/lib/settings/email-verification-settings";
 import { resolveCandidateEmailEligibility } from "@/lib/contacts/email-eligibility";
@@ -49,6 +50,29 @@ export function listOrgEmailCandidates(
       allowPredicted,
     }),
   }));
+}
+
+/**
+ * What the agent tools that list candidates leave out: those at a private company, and those of a
+ * person whose job there is private, unless they have a shared current one there, too. A candidate
+ * doesn't record its job, so a person without any job at the company passes.
+ */
+export function withoutPrivateCandidates<T extends { contactId: string; orgId: string }>(candidates: T[]): T[] {
+  const rows = withoutPrivateOrgRows(candidates);
+  if (rows.length === 0) return rows;
+  const idsOf = (ids: string[]) => sql`(SELECT value FROM json_each(${JSON.stringify([...new Set(ids)])}))`;
+  const jobs = db.select({
+    contactId: contactEmployments.contactId, orgId: contactEmployments.orgId,
+    scope: contactEmployments.scope, isCurrent: contactEmployments.isCurrent,
+  }).from(contactEmployments).where(and(
+    sql`${contactEmployments.contactId} IN ${idsOf(rows.map((row) => row.contactId))}`,
+    sql`${contactEmployments.orgId} IN ${idsOf(rows.map((row) => row.orgId))}`,
+  )).all();
+  const keyOf = (row: { contactId: string; orgId: string }) => `${row.contactId} ${row.orgId}`;
+  const hidden = new Set<string>();
+  for (const job of jobs) if (job.scope === "local_only") hidden.add(keyOf(job));
+  for (const job of jobs) if (job.scope === "shared" && job.isCurrent) hidden.delete(keyOf(job));
+  return rows.filter((row) => !hidden.has(keyOf(row)));
 }
 
 export type EmailCandidateDependencies = {

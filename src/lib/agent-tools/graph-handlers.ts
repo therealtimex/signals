@@ -9,7 +9,6 @@ import {
   listOrgs,
   recalcOrgEnrichment,
   updateOrg,
-  withoutPrivateOrgRows,
 } from "@/lib/db/queries/orgs";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { getOrgRelationshipSummary } from "@/lib/db/queries/org-relationships";
@@ -30,6 +29,7 @@ import {
   listContactEmailCandidates,
   listOrgEmailCandidates,
   updateEmailCandidate,
+  withoutPrivateCandidates,
 } from "@/lib/contacts/email-verification/candidates";
 import { checkOrgMailDomains } from "@/lib/contacts/email-verification/mail-domains";
 import { db } from "@/lib/db/client";
@@ -307,7 +307,7 @@ export async function handleGenerateOrgEmailCandidates(
   input: z.infer<typeof generateOrgEmailCandidatesSchema>,
 ) {
   requireOrg(input.orgId);
-  return generateOrgEmailCandidates(input.orgId, { contactIds: input.contactIds });
+  return generateOrgEmailCandidates(input.orgId, { contactIds: input.contactIds, sharedOnly: true });
 }
 
 export async function handleListEmailCandidates(input: z.infer<typeof listEmailCandidatesSchema>) {
@@ -318,7 +318,7 @@ export async function handleListEmailCandidates(input: z.infer<typeof listEmailC
         && (!input.status || candidate.status === input.status)
       ))
     : listOrgEmailCandidates(input.orgId!, { status: input.status, includePredicted: input.includePredicted });
-  const data = input.includeLocalOnly ? rows : withoutPrivateOrgRows(rows);
+  const data = input.includeLocalOnly ? rows : withoutPrivateCandidates(rows);
   return { data, total: data.length };
 }
 

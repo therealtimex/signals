@@ -16,7 +16,7 @@ import {
   profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
-import { getOrgById, withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
+import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -183,7 +183,7 @@ import {
 } from "@/lib/identity-provenance";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { listContactEmailCandidates } from "@/lib/contacts/email-verification/candidates";
+import { listContactEmailCandidates, withoutPrivateCandidates } from "@/lib/contacts/email-verification/candidates";
 import {
   recordRunCohort,
   resolveRunCohort,
@@ -489,7 +489,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
         resolvedAvatarUrl: c.resolvedAvatarUrl,
         emailCandidates: input.includeLocalOnly
           ? listContactEmailCandidates(c.id)
-          : withoutPrivateOrgRows(listContactEmailCandidates(c.id)),
+          : withoutPrivateCandidates(listContactEmailCandidates(c.id)),
         ...serializeContactBirthFields(c),
         ...serializeContactFitFields(c),
       })),
@@ -632,7 +632,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     identities: contact.identities.map(serializeContactIdentity),
     emailCandidates: input.includeLocalOnly
       ? listContactEmailCandidates(contact.id)
-      : withoutPrivateOrgRows(listContactEmailCandidates(contact.id)),
+      : withoutPrivateCandidates(listContactEmailCandidates(contact.id)),
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
     ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
