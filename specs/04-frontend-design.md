@@ -40,9 +40,9 @@ Core surface tokens remain lavender-tinted neutrals:
 | `muted-foreground` | `oklch(0.52 0.02 270)` | `oklch(0.65 0.02 270)` |
 | `border` | `oklch(0.91 0.01 270)` | `oklch(0.28 0.02 270)` |
 
-The light primary is `oklch(0.50 0.18 195)`, tuned to maintain at least 4.5:1 against `primary-foreground`; dark primary remains `oklch(0.65 0.18 195)`.
+The light primary is `oklch(0.47 0.18 195)`: it reaches 4.5:1 against `primary-foreground` and as text on its own `/10` wash. Dark primary is `oklch(0.65 0.18 195)`.
 
-Chart colors are for categorical data series only. They must not encode success, warning, or failure.
+Chart colors are for categorical data series only. They must not encode success, warning, or failure. Each mode sets `chart-1` to `chart-8`; 2 and 6 have the same value in both. They are fills and lines, not text colors: text or an icon on a `bg-chart-N/15` wash uses `text-chart-ink-N`, which exists for 1 to 5. Add the ink before you use another number as a wash. The measured pairs are under Accessibility below.
 
 ### Platform color exception
 
@@ -87,6 +87,44 @@ Use Lucide only. Controls use the icon sizes already encoded by `Button` (`icon-
 All new primitives must be valid in light and dark themes without component-level palette overrides. Prefer semantic tokens and alpha washes so surfaces inherit the current background. Never use a light-only color with a separate raw `dark:` palette patch.
 
 Which mode Signals shows, also inside RealTimeX, and why it keeps its own tokens instead of RealTimeX's theme contract (#14): [How Signals looks inside RealTimeX](../docs/realtimex-local-app.md#how-signals-looks-inside-realtimex).
+
+### Accessibility: contrast and color vision
+
+Text of normal size needs 4.5:1 with its background (WCAG 2, 1.4.3), chart colors and icons that carry meaning need 3:1 (1.4.11). Result of the audit for #13; each number is the lower one of `card` and `background`:
+
+| Pair | Needed | Light before | Light | Dark before | Dark |
+| --- | --- | --- | --- | --- | --- |
+| Badge text 1 on `chart-1/15` | 4.5 | 2.42 | 5.00 | 5.37 | 5.56 |
+| Badge text 2 on `chart-2/15` | 4.5 | 2.81 | 5.03 | 4.68 | 5.67 |
+| Badge text 3 on `chart-3/15` | 4.5 | 2.27 | 5.17 | 5.75 | 5.75 |
+| Badge text 4 on `chart-4/15` | 4.5 | 2.24 | 5.13 | 5.84 | 5.84 |
+| Badge text 5 on `chart-5/15` | 4.5 | 3.35 | 5.00 | 3.95 | 5.79 |
+| Advocate: `primary` on `primary/10` | 4.5 | 4.18 | 4.69 | 6.07 | 6.07 |
+| Urgent: `destructive` on its wash, before `/15`, now `/10` | 4.5 | 4.48 | 4.93 | 5.38 | 5.80 |
+| Platform card, Connected: before `primary-foreground` on `green-600`, now the `success` badge | 4.5 | 3.13 | 4.71 | 6.12 | 6.92 |
+| Platform card, Needs Re-auth: white on `destructive` | 4.5 | 6.02 | 6.02 | 6.24 | 6.24 |
+| Platform card, Not connected: `secondary-foreground` on `secondary` | 4.5 | 15.42 | 15.42 | 14.26 | 14.26 |
+| `chart-1` | 3 | 2.82 | 3.15 | 6.56 | 6.56 |
+| `chart-2` | 3 | 3.27 | 3.27 | 5.66 | 5.66 |
+| `chart-3` | 3 | 2.58 | 5.10 | 7.17 | 7.17 |
+| `chart-4` | 3 | 2.55 | 3.09 | 7.26 | 7.26 |
+| `chart-5` | 3 | 3.98 | 5.12 | 4.65 | 3.77 |
+| `chart-6` | 3 | 3.93 | 3.93 | 4.72 | 4.72 |
+| `chart-7` | 3 | 2.75 | 3.09 | 6.74 | 6.74 |
+| `chart-8` | 3 | 2.18 | 4.02 | 8.52 | 8.52 |
+
+The five badge inks also reach 4.5:1 on their wash over `muted`, the background for a selected table row; Advocate (4.26), Urgent (4.47) and `success` (4.28) don't in light mode.
+
+Step types and relationship goals are categories without tokens: they keep raw palette colors, with a shade for each mode where one shade doesn't pass in both.
+
+Neighbouring chart colors were compared by their distance in OKLab, times 100, with full color vision and with simulated protanopia and deuteranopia (Machado 2009, severity 1.0):
+
+- **Light:** two chart colors that follow each other, 8 and 1 included, are at least 15 apart with full vision and at least 8 with either weakness. Before, the lowest were 13.5 and 6.4. In the pipeline bar on the dashboard, where the stages use the order 1, 2, 5, 3, 4, `primary`, the lowest with contacts in every stage are 11.4 and 8.2; before, 5.8 and 4.5. The bar leaves out an empty stage: without customers, Opportunity and Advocate touch, at 19.9 with full vision and 4.5 with deuteranopia. A ring chart with seven parts puts 7 next to 1, at 4.5. Hue and chroma are those of the first palette: only the lightness of six colors changed.
+- **Dark:** only the lightness of `chart-5` changed. The lowest between two that follow each other are 13.5 and 6.4, as on the first palette. In the pipeline bar, the lowest with contacts in every stage are 10.4 and 8.4; before, 5.8 and 4.5. Without customers, Opportunity and Advocate touch, at 22.7 with full vision and 4.7 with deuteranopia. Prospect and Advocate are 1.3 apart. The bar charts for input and output tokens and for inbound and outbound use 1 and 3, which are 22.8 apart with full vision and 5.1 with protanopia. A ring chart with seven parts puts 7 next to 1, at 4.8.
+
+Where two colors are closer than 15, or 8 with a weakness, the color alone may not tell them apart. The pipeline bar and the ring charts have a legend with the names. The bar and area charts have none: they show the names only in the tooltip.
+
+How it is measured: `src/app/globals-contrast.test.ts` reads the values from `globals.css` and the classes from the rendered badges, and checks each class list in the `.ts` and `.tsx` files, except tests and logos, that sets a text color from the chart or raw palette, or a text color with a background. It calculates in sRGB. A color outside sRGB counts as an sRGB screen shows it. The test reads each class list by itself. A list with the size of an icon and no size, weight or side padding for text counts as an icon and needs only 3; so does a list with only a text color that isn't written on an HTML element. The test doesn't see dots, bars and borders that have no text color, a text color and a background that two elements set, hover styles, `opacity`, or colors in charts drawn by a library.
 
 ## Shared component contracts
 
