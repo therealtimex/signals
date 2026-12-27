@@ -14,7 +14,7 @@ npm run build
 npm run test:integration
 ```
 
-Uses port **3456** by default with an isolated SQLite database under `.ci/signals-e2e/`.
+Uses a free port and a database of its own under `.ci/signals-e2e/`, unless you set the variables below.
 
 ## Scripts
 
@@ -56,9 +56,9 @@ When `RTX_APP_ID` is set, health reports embedded mode.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `E2E_PORT` | `3456` | Server port |
+| `E2E_PORT` | a free port | Server port. The run stops when something already listens on it |
 | `SIGNALS_DATA_DIR` | `.ci/signals-e2e` | Hermetic SQLite data |
-| `E2E_FRESH_DB` | `1` in CI | Wipe data dir before each run |
+| `E2E_FRESH_DB` | — (`1` in CI) | Set `1` to empty the data dir before the run |
 | `INTEGRATION_SERVER_LOG` | — | Set `1` to print server stdout/stderr |
 
 ## CI

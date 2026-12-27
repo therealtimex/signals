@@ -202,7 +202,7 @@ npm run test:run         # Run Vitest once (CI)
 npm run lint             # ESLint
 ```
 
-See [docs/qa/README.md](./docs/qa/README.md) for CI and quality gate details.
+See [docs/qa/README.md](./docs/qa/README.md) for the quality gate and CI, the checklist before a release, regression areas and quality numbers.
 
 ## Design
 
