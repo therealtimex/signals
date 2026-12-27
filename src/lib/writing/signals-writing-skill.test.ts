@@ -395,7 +395,14 @@ describe("signals-writing skill package", () => {
     expect(judgement).toContain("aren't in `niches[]`, and look each one up with `query_niches` and its `id`.");
     expect(judgement).toContain("When `reasonsHidden` is true, look for IDs in");
     expect(judgement).toContain("Correct or remove the ID only when the person says so. A change of only these IDs, in the spine or in `audienceSpec`, ends no audit and no approval.");
-    expect(judgement).toContain("While the text of a private note in the spine is hidden, Signals refuses a spine that is sent back. Ask the person to approve the note as a source first. Never fill in its text, and never leave the note out:");
+    expect(judgement).toContain("A private note comes without its text while it is hidden. Send it back like that: Signals keeps the stored text. Never fill it in, and never leave the note out:");
+    // #8: a stored text that the agent can't see is neither guessed nor overwritten, and holds no draft up.
+    const lineage = fs.readFileSync(path.join(skillDir, "core/lineage.md"), "utf8").replace(/\s+/g, " ");
+    expect(lineage).toContain("**You don't need it for a draft.**");
+    expect(lineage).toContain("If the user says no or doesn't answer, go on without the text and don't ask again in this run.");
+    expect(lineage).toContain("**Leave the stored text alone.**");
+    expect(lineage).toContain("**Replace one only when the user asks for it or agrees to it.** Say before that the stored text will be gone");
+    expect(skill.replace(/\s+/g, " ")).toContain("Never guess a text of the launch that is hidden from you, and never replace it unless the user agreed after you said that the stored text will be gone.");
     expect(judgement).toContain("If every ID is known and nothing in the answer is `redacted`,");
     for (const sentence of [
       "**Not every message sells.** A greeting, a congratulation on an occasion, a thank-you or a plain question is a complete message, under `reader` as under every other point.",
@@ -478,6 +485,7 @@ describe("signals-writing skill package", () => {
       "unit_blank", "left_out", "not_approved", "claim_text_not_marked_as_used",
       "could_be_better", "not_sure", "not_judged", "other_version", "no_text",
       "text_not_judged", "text_judgement_unreadable", "text_judgement_of_another_draft",
+      "launch_text_hidden", "selection_entry_unknown",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];

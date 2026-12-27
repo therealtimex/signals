@@ -521,11 +521,38 @@ no overall mark.
   brief), it leaves out every reason. A field that gets hidden later needs such a mark. A niche that only the spine names
   counts when it is private or unknown.
 - When a judgement is stored, the server records in it, with a hash of each text, what is private in the
-  launch: sources, niches, the brief, the items of private launches, and a private launch's name. The reasons
-  are left out unless each of these is still there unchanged. A new judgement makes a new record; the same
-  one sent again keeps the old one. The record is in no answer. No other answer to an agent has the judgement.
+  launch: sources, niches, the brief, the items of private launches, and a private launch's name and
+  audience. The reasons are left out unless each of these is still there unchanged. A new judgement makes a
+  new record; the same one sent again keeps the old one. A draft that was stored without its judgement has
+  no record left: a judgement sent after that counts as a new one. The record is in no answer. No other
+  answer to an agent has the judgement.
 - A hidden niche also hides every reason of `message.selection` (#551); there a reason else follows its own
   source. The whole judgement of a private launch is left out while `includeLocalOnly` isn't set.
+
+#### Texts of the launch (#8)
+
+The message core, the audience and the other free texts of a spine follow the same rule, for the same
+reason. `launch-texts.ts` decides for each field of `message`, `audience` and `extractedBy` whether it is a
+text; a field that nobody decided about counts as one.
+
+- `metadata.writing.textRecord` holds, per text, its hash and the entries that were private when it was
+  stored, normally except a source or brief that agents couldn't read before and of which the call
+  brings nothing. The list of entries is the one of the judgement. The record belongs to the server, is in no
+  answer and in no hash. Every `upsertLaunch` renews it; a text that stays keeps its record.
+- A text is shown while each entry of its record is there and open to the caller. Without a record that
+  fits the text, everything that is private now has to be open. For a caller with `includeLocalOnly: true`,
+  another wording of the launch's name or audience, or of a niche that the launch still names, is no other
+  entry. The judgement's record follows the same rule.
+- A view's `null` with its mark stands for the stored text. An agent leaves a hidden text alone; a text
+  that comes with a value replaces it, and the answer says so. An agent that can't read the core can store
+  one of its own when the person agrees.
+- `sent-sources.ts` decides what a sent list of sources means: a private brief stays private when a
+  list leaves its entry out, and in a launch without `schemaVersion` a private source of a claim
+  whose text the call doesn't bring stays in one of the lists. A hidden source turns public only when the text of a page or note comes with the call, and with it each text of the
+  launch that was written while the source was private, and each claim that is taken from the source, or the
+  claim is left out. The record says which texts these are. An approval by the person opens all of it,
+  except a text that was also written with something that agents can't read.
+- A draft needs none of these texts, so a run goes on while they are hidden.
 
 ### 5.6 Approval and risk state
 

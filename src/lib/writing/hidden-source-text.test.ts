@@ -67,6 +67,20 @@ describe("text of a hidden URL source (#562)", () => {
     expect(stored(id)).toEqual(before);
   });
 
+  it("survives next to the claims of a launch without a schema version only when the entry comes back as it was read", async () => {
+    const { schemaVersion: _version, ...legacy } = spine([urlSource()]);
+    for (const [change, isKept] of [[(entry: Entry) => entry, true], [({ redacted: _redacted, ...entry }: Entry) => entry, false]] as const) {
+      const { id } = await invokeAgentTool("upsert_launch", { name: "L", metadata: { writing: { sources: [urlSource()], spine: legacy } } }) as { id: string };
+      const shown = await view(id);
+      const read = shown.launch.writing.spine;
+      await send(id, { sources: shown.sources.map(change), spine: { ...read, sources: read.sources.map(change) } });
+      expect(stored(id).sources[0]).toMatchObject({ title: "Hidden title", excerpt: EXCERPT });
+      expect(stored(id).spine.sources[0].title).toBe(isKept ? "Hidden title" : undefined);
+      expect(stored(id).spine.sources[0].excerpt).toBe(isKept ? EXCERPT : undefined);
+      expect(JSON.stringify(await view(id))).not.toContain(EXCERPT);
+    }
+  });
+
   it("keeps only the text that is missing", async () => {
     const id = await launch();
     await send(id, { sources: [partial({ excerpt: "New excerpt" })] });
@@ -260,17 +274,25 @@ describe("a hidden source that comes back without a level (#562)", () => {
       await expectHidden(id);
     });
 
-    it("becomes public when the entry says so, as before", async () => {
+    it("becomes public when the entry says so, once no claim is taken from it and the core comes with it", async () => {
       const place = { id: "src_url001", ...make() };
       const id = await launch({ ...place, sensitivity: HIDDEN });
-      await send(id, { spine: { sources: [{ ...place, sensitivity: { level: "public", reason: "public_default" } }] } });
+      const sources = [{ ...place, sensitivity: { level: "public", reason: "public_default" } }];
+      await send(id, { spine: { sources } });
+      await expectHidden(id);
+      await send(id, { spine: { sources, claims: [] } });
+      await expect(view(id)).resolves.toMatchObject({ launch: { writing: { spine: { message: { core: null } } } } });
+      await send(id, { spine: { sources, message: { core: "Core" } } });
       expect(stored(id).spine.sources[0].sensitivity).toEqual({ level: "public", reason: "public_default" });
     });
   });
 
-  it("becomes public as before when a page comes with a text of its own, and keeps no hidden title then", async () => {
+  it("becomes public when a page comes with its text, and with its claims or without them", async () => {
+    const whole = await launch();
+    await send(whole, { spine: { sources: [urlSource({ sensitivity: { level: "public" } })], claims: spine([]).claims, message: { core: "Core" } } });
+    expect(stored(whole).spine.sources[0]).toMatchObject({ excerpt: EXCERPT, sensitivity: { level: "public" } });
     const id = await launch();
-    await send(id, { spine: { sources: [partial({ excerpt: "Own text", sensitivity: undefined })] } });
+    await send(id, { spine: { sources: [partial({ excerpt: "Own text", sensitivity: undefined })], claims: [], message: { core: "Core" } } });
     expect(stored(id).spine.sources[0]).toMatchObject({ excerpt: "Own text", sensitivity: { level: "public" } });
     expect(stored(id).spine.sources[0]).not.toHaveProperty("title");
   });

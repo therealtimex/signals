@@ -38,7 +38,10 @@ export function ContactRelationshipSection({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const notesBaseline = useRef("");
+  // The warmth that was loaded or saved last. The slider saves only when it was moved away from it.
+  const warmthBaseline = useRef(50);
 
+  // react-doctor-disable-next-line react-doctor/no-effect-event-handler, react-doctor/no-fetch-in-effect, react-doctor/no-set-state-after-await-in-effect -- loads the relationship when the page shows a contact
   useEffect(() => {
     if (isSelf) return;
     void (async () => {
@@ -51,6 +54,7 @@ export function ContactRelationshipSection({
         if (body.relationship) {
           setStage(body.relationship.stage ?? "");
           setWarmth(body.relationship.warmth ?? 50);
+          warmthBaseline.current = body.relationship.warmth ?? 50;
           setNotes(body.relationship.notes ?? "");
           notesBaseline.current = body.relationship.notes ?? "";
         }
@@ -78,6 +82,7 @@ export function ContactRelationshipSection({
       const body = (await res.json()) as { relationship: ContactRelationshipDTO };
       setRelationship(body.relationship);
       if ("notes" in change) notesBaseline.current = change.notes;
+      if ("warmth" in change) warmthBaseline.current = change.warmth;
       setSaved(true);
       router.refresh();
     } catch (saveError) {
@@ -85,6 +90,10 @@ export function ContactRelationshipSection({
     } finally {
       setSaving(false);
     }
+  }
+
+  function saveWarmth() {
+    if (warmth !== warmthBaseline.current) void persist({ warmth });
   }
 
   if (isSelf) {
@@ -169,8 +178,8 @@ export function ContactRelationshipSection({
               value={warmth}
               disabled={saving}
               onChange={(event) => setWarmth(Number(event.target.value))}
-              onPointerUp={() => void persist({ warmth })}
-              onKeyUp={() => void persist({ warmth })}
+              onPointerUp={saveWarmth}
+              onKeyUp={saveWarmth}
               className="h-2 w-full cursor-pointer accent-primary"
             />
             <span className="text-right text-xs font-medium tabular-nums">{warmth}</span>

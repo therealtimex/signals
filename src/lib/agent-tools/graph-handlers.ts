@@ -36,7 +36,7 @@ import { db } from "@/lib/db/client";
 import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
-import { listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
+import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
@@ -114,6 +114,8 @@ import type {
 } from "@/lib/agent-tools/graph-schemas";
 import { calibrateSimulationRun, serializeCalibration } from "@/lib/db/queries/calibrations";
 import { serializeSimulationRun } from "@/lib/serializers/gtm";
+import { describeLaunchTexts, readLaunchBefore } from "@/lib/writing/launch-texts-note";
+import { assertNoteTexts } from "@/lib/writing/sent-sources";
 import {
   describePrivateEntry,
   readEdgeProperties,
@@ -897,7 +899,7 @@ export async function handleQueryLaunches(input: z.infer<typeof queryLaunchesSch
 }
 
 export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchema>) {
-  const launch = upsertLaunch({
+  const write = () => upsertLaunch({
     id: input.id,
     name: input.name,
     brief: input.brief,
@@ -911,7 +913,15 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
     completedAt: input.completedAt,
     writingScopeToken: input.writingScopeToken,
   });
+  if (input.id === undefined) assertNoteTexts(input, null);
+  // What the answer says about the launch before this call is read under the lock of the write.
+  const { before, launch } = input.id === undefined ? { before: null, launch: write() } : db.transaction(() => {
+    const stored = getLaunchById(input.id!);
+    assertNoteTexts(input, stored ?? null);
+    return { before: stored ? readLaunchBefore(stored, input, input.includeLocalOnly ?? false) : null, launch: write() };
+  }, { behavior: "immediate" });
 
+  const { texts, sentences } = describeLaunchTexts({ before, after: launch, sent: input, includeLocalOnly: input.includeLocalOnly ?? false });
   return {
     id: launch.id,
     name: launch.name,
@@ -921,7 +931,8 @@ export async function handleUpsertLaunch(input: z.infer<typeof upsertLaunchSchem
       : { status: launch.status }),
     scope: launch.scope,
     ...(launch.writing ? { writing: launch.writing } : {}),
-    message: "Launch upserted.",
+    ...(texts ? { texts } : {}),
+    message: ["Launch upserted.", ...sentences].join(" "),
   };
 }
 

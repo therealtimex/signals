@@ -12,8 +12,10 @@ import {
 import {
   baseSensitivity,
   effectiveSourceSensitivity,
+  hiddenClaimSourceIds,
   type Sensitivity,
 } from "@/lib/writing/source-sensitivity";
+import { hiddenClaimView, hiddenLaunchTexts, SELECTION, SPINE_TEXTS, withoutHiddenTexts } from "@/lib/writing/launch-texts";
 import { describeFactUse, messageView, type FactUse } from "@/lib/writing/fact-use";
 import { describeTextJudgement, hidesText, withoutReasons } from "@/lib/writing/text-judgement";
 import {
@@ -138,7 +140,7 @@ export const getWritingContextSchema = z.object({
   surfaces: z.array(z.enum(SURFACE_IDS)).optional(),
   includeSources: z.boolean().optional().default(true),
   includeLocalOnly: privateFlag(
-    "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources or the brief.",
+    "Return a private launch and private niches of the audience in full. Default false: they come with id, scope and redacted: true, without names and texts. Doesn't open private sources, the brief, or texts that can quote them.",
   ),
 });
 
@@ -584,10 +586,8 @@ function sourceView(source: Record<string, unknown>, launchScope: string, includ
 function projectLaunchWriting(
   writing: Record<string, unknown> | null,
   sourceViews: ReturnType<typeof sourceView>[],
+  spineView: ReturnType<typeof projectSpine>,
   includeSources: boolean,
-  launchScope: string,
-  includeLocalOnly: boolean,
-  isNicheHidden: boolean,
 ): Record<string, unknown> | null {
   if (!writing) return null;
   const surfaces = parseArray(writing.surfaces).flatMap((entry) => {
@@ -629,9 +629,7 @@ function projectLaunchWriting(
       : {}),
     runs,
     ...(includeSources ? { sources: sourceViews } : {}),
-    ...(projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly, isNicheHidden)
-      ? { spine: projectSpine(writing.spine, includeSources, launchScope, includeLocalOnly, isNicheHidden) }
-      : {}),
+    ...(spineView ? { spine: includeSources ? spineView : withoutSources(spineView) } : {}),
   };
 }
 
@@ -645,33 +643,30 @@ function boundApprovalView(value: unknown, hidden: boolean) {
 }
 
 function projectSpine(
-  value: unknown,
-  includeSources: boolean,
+  writing: Record<string, unknown> | null,
   launchScope: string,
   includeLocalOnly: boolean,
   isNicheHidden: boolean,
+  hiddenTexts: ReadonlySet<string>,
 ) {
-  const spine = parseObject(value);
-  if (!spine.id || !spine.hash) return null;
+  const stored = parseObject(writing?.spine);
+  if (!stored.id || !stored.hash) return null;
+  const spine = withoutHiddenTexts(stored, hiddenTexts);
   const sourceViews = parseArray(spine.sources).map((source) => sourceView(source, launchScope, includeLocalOnly));
-  const redacted = new Set<string>();
+  const redacted = hiddenClaimSourceIds(writing ?? {}, launchScope);
   const privateItems = new Set<string>();
   for (const source of sourceViews) {
     if ("itemRedacted" in source && source.itemRedacted && typeof source.id === "string") {
       privateItems.add(source.id);
     }
-    if ("redacted" in source && source.redacted && typeof source.id === "string") {
-      redacted.add(source.id);
-    }
   }
   const claims = parseArray(spine.claims).map((claim) => {
     const hidden = typeof claim.sourceId === "string" && redacted.has(claim.sourceId);
     return {
-      ...claim,
+      ...(hidden ? hiddenClaimView(claim) : claim),
       ...(isBoundApproval(claim.outputApproval)
         ? { outputApproval: boundApprovalView(claim.outputApproval, hidden) }
         : {}),
-      ...(hidden ? { text: null, redacted: true } : {}),
     };
   });
   return {
@@ -680,20 +675,27 @@ function projectSpine(
     launchId: spine.launchId,
     goal: spine.goal,
     audience: spine.audience,
-    ...(includeSources ? { sources: sourceViews } : {}),
+    // Only a part that is stored as a plain text is hidden as a whole.
+    ...Object.fromEntries(Object.keys(SPINE_TEXTS).flatMap((part) => spine[`${part}Redacted`] === true ? [[`${part}Redacted`, true]] : [])),
+    sources: sourceViews,
     claims,
     message: messageView(spine, redacted, {
       // Any reason can name the audience, so a niche that this answer hides hides them all.
-      all: (launchScope === "local_only" && !includeLocalOnly) || isNicheHidden,
+      all: hiddenTexts.has(SELECTION) || isNicheHidden,
       items: privateItems,
     }),
     extractedBy: spine.extractedBy,
-    hash: spine.hash,
+    hash: stored.hash,
   };
+}
+
+function withoutSources({ sources: _sources, ...spineView }: NonNullable<ReturnType<typeof projectSpine>>) {
+  return spineView;
 }
 
 function describeVariantFacts(
   spineView: NonNullable<ReturnType<typeof projectSpine>>,
+  locators: ReadonlyMap<unknown, unknown>,
   draft: VariantWritingProjection,
   objective: AccountObjective | null | undefined,
 ): FactUse {
@@ -701,7 +703,7 @@ function describeVariantFacts(
   const hasNoNote = isConnectionNote({ surface: draft.surface ?? "", relationshipGoal: typeof goal === "string" ? goal : null })
     && draft.units?.texts.length === 1 && draft.units.texts[0] === "";
   if (hasNoNote) return { needed: [], alsoUsed: [], sellerProof: [], noNote: true };
-  return describeFactUse(spineView, draft.claimMap, objective);
+  return describeFactUse(spineView, draft.claimMap, objective, locators);
 }
 
 function resolveContextVoice(writing: Record<string, unknown> | null) {
@@ -814,10 +816,12 @@ export async function handleGetWritingContext(
   const capabilities = Object.fromEntries(
     surfaces.map((surface) => [surface, getSurfaceCapabilities(surface)]),
   );
-  const spineView = projectSpine(writing?.spine, true, launch.scope, input.includeLocalOnly ?? false, isNicheHidden);
+  const hiddenTexts = hiddenLaunchTexts(launch, input.includeLocalOnly ?? false);
+  const spineView = projectSpine(writing, launch.scope, input.includeLocalOnly ?? false, isNicheHidden, hiddenTexts);
+  const locators = new Map(parseArray(parseObject(writing?.spine).claims).map((claim) => [claim.id, claim.locator]));
   const composition = launchCompositionSchema.safeParse(writing?.composition);
   const objective = composition.success ? composition.data.objective : null;
-  const arePrivateEntriesThere = readPrivateEntriesCheck(launch);
+  const arePrivateEntriesThere = readPrivateEntriesCheck(launch, input.includeLocalOnly ?? false);
   const variants = listVariantsByLaunchId(launch.id).map((variant) => {
     const projection = readVariantWritingProjection(variant);
     const textJudgement = !isHidden && projection ? describeTextJudgement(projection, spineView) : null;
@@ -873,7 +877,7 @@ export async function handleGetWritingContext(
       // Computed on read, so it also holds for older drafts. A draft of an earlier spine has none,
       // and a private launch shows them like its intents.
       facts: !isHidden && spineView && projection?.spine?.hash === spineView.hash
-        ? describeVariantFacts(spineView, projection, objective)
+        ? describeVariantFacts(spineView, locators, projection, objective)
         : null,
       // The agent's own view of the text (#552). Nothing that decides about approval or sending reads it.
       textJudgement: textJudgement && !arePrivateEntriesThere(projection?.textJudgement)
@@ -894,7 +898,7 @@ export async function handleGetWritingContext(
   const briefRedacted = briefLevel === "private" && isBriefApproved !== true;
   const includeLocalOnly = input.includeLocalOnly ?? false;
   const sourceViews = sources.map((source) => sourceView(source, launch.scope, includeLocalOnly));
-  const writingView = projectLaunchWriting(writing, sourceViews, input.includeSources, launch.scope, includeLocalOnly, isNicheHidden);
+  const writingView = projectLaunchWriting(writing, sourceViews, spineView, input.includeSources);
   if (writingView && writing && evidenceKey) {
     // approve_launch_evidence asks for it, so that what was read is what gets approved (#562).
     writingView.evidenceRevision = evidenceRevision(launch.id, writing, evidenceKey);
@@ -926,7 +930,7 @@ export async function handleGetWritingContext(
       ...(isHidden
         ? {
             redacted: true as const,
-            message: "This launch is private: its name, audience, variant labels, intents, facts, text judgements, revision requests and reasons for sources and claims are left out. includeLocalOnly: true returns them, for work on this launch.",
+            message: "This launch is private: its name, audience, message texts, variant labels, intents, facts, text judgements, revision requests and reasons for sources and claims are left out. includeLocalOnly: true returns them, for work on this launch.",
           }
         : {}),
       brief: briefRedacted ? null : launch.brief,

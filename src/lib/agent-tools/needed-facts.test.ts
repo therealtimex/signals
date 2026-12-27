@@ -212,7 +212,14 @@ describe("needed facts and their reasons (#551)", () => {
       const { spine } = (await read(id)).launch.writing;
       const sources = spine.sources.map((entry) => entry.id === "src_hidden1" ? { ...HIDDEN, excerpt, sensitivity: PUBLIC } : entry);
       const { selection, ...message } = spine.message;
-      await sendSpine(id, { ...spine, sources, message: omit ? message : { ...message, selection } });
+      const send = (next: Entry) => invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { sources, spine: { ...spine, sources, message: next } } } });
+      // Without the texts that were written with it, the source stays private.
+      await send(omit ? message : { ...message, selection });
+      expect(JSON.stringify(await read(id))).not.toMatch(new RegExp(`${excerpt}|SECRETWORD`));
+      // As for any private source, its reason goes when it gets another text.
+      expect(JSON.stringify(storedSpine(id).message).includes("SECRETWORD")).toBe(excerpt === HIDDEN.excerpt);
+      // With them it opens, and the reasons that came with the call are the only ones.
+      await send(structuredClone(NEEDED));
       const after = await read(id);
       expect(JSON.stringify(after)).toContain(excerpt);
       expect(JSON.stringify(after)).not.toContain("SECRETWORD");
@@ -426,10 +433,28 @@ describe("needed facts and their reasons (#551)", () => {
       for (const [stored, sent] of [[PUBLIC, { ...PUBLIC, contextApproval: approval }], [PRIVATE, PUBLIC]]) {
         const id = await launch(NEEDED, [...SOURCES, { ...itemSource(item.id), sensitivity: stored }]);
         const { spine } = (await read(id)).launch.writing;
-        await sendSpine(id, { ...spine, sources: spine.sources.map(({ redacted: _redacted, ...entry }) => entry.id === "src_item0001" ? { ...entry, itemRedacted: true, sensitivity: sent } : entry) });
+        const message = structuredClone(NEEDED);
+        await sendSpine(id, { ...spine, message, sources: spine.sources.map(({ redacted: _redacted, ...entry }) => entry.id === "src_item0001" ? { ...entry, itemRedacted: true, sensitivity: sent } : entry) });
         const [entry] = (storedSpine(id).sources as Entry[]).filter((value) => value.id === "src_item0001");
         expect([entry.title, entry.itemRedacted]).toEqual([undefined, undefined]);
       }
+    });
+
+    it("shows the title of a source that stays private although a call names it public only after the approval", async () => {
+      const item = await privateItem("published");
+      const entry = { ...itemSource(item.id), sensitivity: PRIVATE };
+      const id = await launch(NEEDED, [...SOURCES, entry]);
+      const { spine } = (await read(id)).launch.writing;
+      const sources = [...SOURCES, { id: entry.id, kind: entry.kind, contentItemId: item.id, itemRedacted: true, sensitivity: PUBLIC }];
+      const answer = await invokeAgentTool("upsert_launch", { id, name: "Example Robotics", metadata: { writing: { sources, spine: { ...spine, sources } } } });
+      expect((answer as { message: string }).message).toContain("These sources stay private: src_item0001.");
+      expect(JSON.stringify([answer, await read(id)])).not.toContain("ITEMTITLE");
+      const { evidenceRevision } = (await read(id)).launch.writing as unknown as { evidenceRevision: string };
+      await invokeAgentTool("approve_launch_evidence", {
+        launchId: id, evidenceRevision,
+        context: { sourceIds: [entry.id], approval: { by: "user", at: 100, evidence: { kind: "thread_message", workspaceSlug: "w", threadSlug: "t", note: "yes" } } },
+      });
+      expect(JSON.stringify(await read(id))).toContain("ITEMTITLE");
     });
   });
 

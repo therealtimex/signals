@@ -239,6 +239,20 @@ describe("approve_launch_evidence (#562)", () => {
     expect(await approveOutput(id)).toMatchObject({ output: { approved: ["clm_private1"] } });
   });
 
+  it("refuses it too when the claim's source stands only in the launch's own list", async () => {
+    const claim = { id: "clm_private1", kind: "fact", text: SECRET.claim, sourceId: "src_note0001", verbatimRequired: false, sensitivity: "private", includeInOutput: false };
+    const { id } = await invokeAgentTool("upsert_launch", { name: "Old", metadata: { writing: {
+      sources: [{ id: "src_note0001", kind: "note", text: SECRET.note, enteredAt: 1, sensitivity: PRIVATE }], spine: { sources: [], claims: [claim] },
+    } } }) as { id: Id };
+    const evidenceRevision = await revision(id);
+    const output = { claimIds: [claim.id], approval: approval() };
+    const expected = { code: "VALIDATION_ERROR", details: { reason: "claim_text_hidden", claimIds: [claim.id], sourceIds: ["src_note0001"] } };
+    await refusedUnchanged(id, { evidenceRevision, output }, expected);
+    await refusedUnchanged(id, { evidenceRevision, output, context: { sourceIds: ["src_note0001"], approval: approval() } }, expected);
+    await approveContext(id, ["src_note0001"]);
+    expect(await call({ launchId: id, evidenceRevision: await revision(id), output })).toMatchObject({ output: { approved: [claim.id] } });
+  });
+
   it("takes only a thread message with the person's words as evidence", async () => {
     const id = await launch();
     const evidenceRevision = await revision(id);
@@ -693,13 +707,15 @@ describe("approve_launch_evidence (#562)", () => {
       expect(stored(id).spine.claims[0]).toMatchObject({ text: SECRET.claim, includeInOutput: false });
     });
 
-    it("refuses a hidden claim without its text in the call that makes its source public", async () => {
+    it("keeps the source private when a hidden claim comes without its text in the call that names it public", async () => {
       const id = await launch("shared", (doc) => {
         (doc.spine as { claims: Entry[] }).claims[0].sourceId = "src_url00001";
       });
       const { spine } = (await read(id)).launch.writing as unknown as { spine: { sources: Entry[]; claims: Entry[] } };
       const sources = spine.sources.map((source) => (source.id === "src_url00001" ? { ...source, sensitivity: { level: "public", reason: "public_default" } } : source));
-      await expect(send(id, { spine: { sources: sources.filter((source) => source.id !== "src_note0001"), claims: spine.claims } })).rejects.toMatchObject(refused);
+      const answer = await send(id, { spine: { sources: sources.filter((source) => source.id !== "src_note0001"), claims: spine.claims } }) as { message: string };
+      expect(answer.message).toContain("These sources stay private: src_url00001.");
+      expect(JSON.stringify(await read(id))).not.toContain(SECRET.claim);
     });
   });
 
@@ -735,9 +751,7 @@ describe("approve_launch_evidence (#562)", () => {
       const id = await launch("shared", titled);
       const before = stored(id);
       const hidden = asRead((await read(id)).sources);
-      // A note can't be sent without its text: such a call is refused, as before, and nothing is lost.
-      await expect(send(id, { sources: hidden })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-      await send(id, { sources: hidden.map((source) => (source.id === "src_note0001" ? before.sources[2] : source)) });
+      await send(id, { sources: hidden });
       expect(stored(id).sources).toEqual(before.sources);
       expect(await approveContext(id)).toMatchObject({ context: { approved: SOURCES } });
 

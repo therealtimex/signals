@@ -2,7 +2,7 @@ import {
   toLaunchVariantSummary,
   type LaunchWithDetails,
 } from "@/lib/db/queries/launches";
-import { withoutEvidenceKey } from "@/lib/writing/evidence-approval";
+import { withoutServerKeys } from "@/lib/writing/launch-texts";
 import { withoutPrivateRecord } from "@/lib/writing/text-judgement-record";
 import type { getSimulationRun } from "@/lib/db/queries/simulations";
 import type { Variant } from "@/lib/db/types";
@@ -30,7 +30,7 @@ export function serializeLaunch(launch: LaunchWithDetails) {
     workflowTemplateId: launch.workflowTemplateId,
     scope: launch.scope,
     source: launch.source,
-    metadata: withoutEvidenceKey(parseJsonRecord(launch.metadata)),
+    metadata: withoutServerKeys(parseJsonRecord(launch.metadata)),
     launchedAt: launch.launchedAt,
     completedAt: launch.completedAt,
     createdAt: launch.createdAt,

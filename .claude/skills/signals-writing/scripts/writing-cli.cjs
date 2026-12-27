@@ -181,6 +181,31 @@ function unmarkedClaims(spine, claimMap, texts) {
     .map((claim) => claim.id);
 }
 
+// An entry of `message.selection` that names no claim or source of the spine. Signals then hides every
+// reason of a judgement, because nobody can tell whose text the entry repeats. A view shows it without an ID.
+function unknownSelection(spine) {
+  const claims = new Map((spine?.claims ?? []).map((claim) => [claim.id, claim.sourceId]));
+  const sources = new Set((spine?.sources ?? []).map((source) => source.id));
+  const selection = spine?.message?.selection;
+  return (Array.isArray(selection) ? selection : []).flatMap((entry, index) => {
+    const claimId = entry?.claimId ?? undefined;
+    const sourceId = entry?.sourceId ?? undefined;
+    const known = claimId !== undefined
+      ? claims.has(claimId) && (sourceId === undefined || sourceId === claims.get(claimId))
+      : sources.has(sourceId);
+    return known ? [] : [{ reason: "selection_entry_unknown", path: ["message", "selection", index] }];
+  });
+}
+
+// Texts of the launch that `get_writing_context` left out: `<field>: null` with `<field>Redacted: true`.
+function hiddenTexts(value, at = []) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value).flatMap(([field, inner]) => {
+    const text = field.endsWith("Redacted") ? field.slice(0, -"Redacted".length) : "";
+    return text && inner === true && value[text] === null ? [[...at, text].join(".")] : hiddenTexts(inner, [...at, field]);
+  });
+}
+
 function isFromSkill(audit, minMinor) {
   const [major, minor] = String(audit.auditor?.skillVersion ?? "").split(".").map(Number);
   return major > 1 || (major === 1 && minor >= minMinor);
@@ -475,6 +500,8 @@ function precheck(payload, spinePayload, launchPayload) {
     ...unmarkedClaims(spine, writing.claimMap, writing.units?.texts ?? [])
       .map((claimId) => ({ reason: "claim_text_not_marked_as_used", claimId })),
     ...judgementNote(writing),
+    ...unknownSelection(spine),
+    ...hiddenTexts({ message: spine.message, audience: spine.audience }).map((text) => ({ reason: "launch_text_hidden", text })),
   ];
   return { ok: problems.length === 0, problems, ...(notes.length ? { notes } : {}) };
 }

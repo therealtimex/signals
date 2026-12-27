@@ -51,6 +51,7 @@ describe("Signals Writing workflow contract", () => {
     expect(section).toContain("Do not edit workspace Personality files");
     expect(section).toContain("query_graph");
     expect(section).toContain("new derived alternatives omit id");
+    expect(section).toContain("a mark such as `coreRedacted: true` is hidden, not empty: draft without it");
     expect(section).toContain(".claude/skills/signals-writing/SKILL.md");
     expect(section).toContain("scripts/writing-cli.cjs");
     expect(section).toContain("upsert_variant");

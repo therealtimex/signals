@@ -27,7 +27,7 @@ export const WRITING_PRIVATE_LAUNCH_STEP =
 export const WRITING_SOURCE_STEPS = [
   "3. Call get_content only for explicit content-item sources; a private body is usable only when the persisted launch source grants context approval. An item with `itemRedacted: true` belongs to another, private launch: read it with `includeLocalOnly: true` only when the operator named it as a source, else go on without it.",
   "4. Use list_voice_profiles/get_voice_profile for existing voice. Register new immutable content with upsert_voice_profile; only approve_voice_profile may activate it, and only with real user evidence.",
-  "5. Persist the validated launch spine with upsert_launch, preserving every source hash, claim reference, and approval. Never put redacted source text back into the spine. When the user approves private sources or claims, record it by ID with approve_launch_evidence.",
+  "5. Persist the validated launch spine with upsert_launch, preserving every source hash, claim reference, and approval. Never put redacted source text back into the spine. A message or audience text that comes as `null` with a mark such as `coreRedacted: true` is hidden, not empty: draft without it, send it back as you read it, and replace it only when the operator agrees that the stored text will be gone. When the user approves private sources or claims, record it by ID with approve_launch_evidence.",
 ] as const;
 
 export const WRITING_LANE_GATE_STEP =

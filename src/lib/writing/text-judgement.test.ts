@@ -28,6 +28,24 @@ const points = Object.fromEntries(JUDGED_POINTS.map((point) => [point, { mark: "
 const judged = (writing: Entry, over: Entry = {}) => ({ ...writing, textJudgement: { ...helper.buildJudgement(writing, points, { purpose: "greeting", voiceText: "Warm.", at: 1 }), ...over } });
 
 describe("text judgement (#552)", () => {
+  it("tells the agent what a remark never holds and never promises", () => {
+    const oneLine = (text: string) => text.replace(/\s+/g, " ");
+    const text = oneLine(page);
+    expect(text).toContain("Never put text or links from a private source, a private claim, a private entry, a private message, a private CRM field, a private runbook or a private persona into a reason.");
+    expect(text).toContain("Never say that a draft is likely to get an answer, that the reader is ready to buy, or that a passed audit shows that the text is good.");
+    expect(text).toContain("- **Under the guide** is never a fault.");
+    expect(oneLine(readFileSync(path.join(SKILL_DIR, "core/approval.md"), "utf8"))).toContain("Simulation scores and text judgements never approve anything.");
+  });
+
+  it("shows a reason of up to 600 characters whole, and cuts a longer one between two characters", () => {
+    const shown = (reason: string) => describeTextJudgement(judged(WRITING, { points: { ...points, reader: { mark: "not_sure", reason } } }), SPINE)
+      ?.points.find(({ point }) => point === "reader")?.reason;
+    expect(shown("a".repeat(600))).toBe("a".repeat(600));
+    expect(shown("a".repeat(601))).toBe(`${"a".repeat(599)}…`);
+    expect(shown(`${"a".repeat(598)}😀 and more`)).toBe(`${"a".repeat(598)}…`);
+    expect(shown(`${"a".repeat(597)}😀 and more`)).toBe(`${"a".repeat(597)}😀…`);
+  });
+
   it("has one set of length guides in Signals, the helper and the skill page", () => {
     for (const surface of SURFACE_IDS) for (const purpose of [...TEXT_PURPOSES, null]) for (const relationshipGoal of ["connect", "warm_conversation", null]) {
       const input = { surface, purpose, relationshipGoal };

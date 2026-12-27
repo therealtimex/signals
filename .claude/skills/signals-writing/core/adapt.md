@@ -30,6 +30,8 @@ or the original is locked by the publish lane.
    overlay. Stop if the source is outside the requested launch or the spine cannot resolve.
 3. Extract the message role of each source unit: hook, setup, proof, interpretation, CTA.
 4. Choose a destination formula whose required slots are available from claims, opinion, or CTA.
+   When the core, the opinion or the CTA is hidden from you, fill their slots as `core/lineage.md` says
+   ("Texts that are hidden from you").
 5. Re-hook from the spine for the destination surface. Do not crop the prior platform body into a
    new platform shape.
 6. Refit ordered units to the destination container. Keep claim wording when verbatim is required.

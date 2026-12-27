@@ -24,7 +24,7 @@ import {
   sourceBindingHash,
 } from "@/lib/writing/evidence-approval";
 import { computeSpineHash } from "@/lib/writing/hash";
-import { hiddenSourceIds, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
+import { hiddenClaimSourceIds, storedSourceSensitivity } from "@/lib/writing/source-sensitivity";
 import { revokeVariantsForSpineChange } from "@/lib/writing/variant-writing";
 
 type Entry = Record<string, unknown>;
@@ -81,7 +81,7 @@ function refuse(message: string, reason: string, details: Entry = {}): never {
 type Evidence = {
   /** Every stored copy of a source: `writing.sources` and `writing.spine.sources` can both hold one. */
   sources: Entry[];
-  spineSources: Entry[];
+  hiddenClaimSources: Set<unknown>;
   claims: Entry[];
   launchScope: string;
 };
@@ -101,7 +101,7 @@ function assertKnown(evidence: Evidence, sourceIds: string[], claimIds: string[]
 
 /** A claim nobody could read can't have been shown to the person who approves it. */
 function assertClaimsReadable(evidence: Evidence, claimIds: string[]): void {
-  const hiddenSources = hiddenSourceIds(evidence.spineSources, evidence.launchScope);
+  const hiddenSources = evidence.hiddenClaimSources;
   const wanted = new Set(claimIds);
   const hidden = evidence.claims.filter((claim) => wanted.has(String(claim.id)) && hiddenSources.has(claim.sourceId));
   if (hidden.length) {
@@ -251,10 +251,9 @@ export function approveLaunchEvidence(input: ApproveLaunchEvidenceInput) {
     const metadata = object(launch.metadata);
     const writing = object(metadata.writing);
     const spine = object(writing.spine);
-    const spineSources = entries(spine.sources);
     const evidence: Evidence = {
-      sources: [...entries(writing.sources), ...spineSources],
-      spineSources,
+      sources: [...entries(writing.sources), ...entries(spine.sources)],
+      hiddenClaimSources: hiddenClaimSourceIds(writing, launch.scope),
       claims: entries(spine.claims),
       launchScope: launch.scope,
     };
