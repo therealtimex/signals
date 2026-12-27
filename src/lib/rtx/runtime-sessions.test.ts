@@ -630,6 +630,7 @@ describe("appendRtxThreadMessage", () => {
     expect(result).toEqual({
       success: false,
       error: "externalSource is adapter-owned provenance and cannot be supplied by CLI callers.",
+      delivery: "refused",
     });
   });
 
@@ -644,7 +645,7 @@ describe("appendRtxThreadMessage", () => {
         appendEnv,
         fetchImpl as typeof fetch,
       ),
-    ).resolves.toEqual({ success: false, error: "connect ECONNREFUSED 127.0.0.1:3001" });
+    ).resolves.toEqual({ success: false, error: "connect ECONNREFUSED 127.0.0.1:3001", delivery: "unknown" });
   });
 });
 

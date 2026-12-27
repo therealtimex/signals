@@ -15,8 +15,15 @@ export interface ContentPostLinkSource {
   platformData?: string | null;
 }
 
+/** The address as stored when it is a full http(s) one, else null. */
+export function webAddress(value: string | null | undefined): string | null {
+  const address = value?.trim();
+  return address && /^https?:\/\//i.test(address) && URL.canParse(address) ? address : null;
+}
+
 /**
- * Extract platformUrl and/or platformPostId from platformData JSON if present.
+ * Extract platformUrl and/or platformPostId from platformData JSON if present. Of several
+ * addresses, the first http(s) one counts.
  */
 export function extractLinkSourceFromPlatformData(
   platformData: string | Record<string, unknown> | null | undefined
@@ -29,14 +36,10 @@ export function extractLinkSourceFromPlatformData(
         : platformData;
     if (!parsed || typeof parsed !== "object") return null;
 
-    const platformUrl =
-      typeof parsed.platformUrl === "string" && parsed.platformUrl.trim()
-        ? parsed.platformUrl.trim()
-        : typeof parsed.url === "string" && parsed.url.trim()
-          ? parsed.url.trim()
-          : typeof parsed.tweetUrl === "string" && parsed.tweetUrl.trim()
-            ? parsed.tweetUrl.trim()
-            : null;
+    const addresses = [parsed.platformUrl, parsed.url, parsed.tweetUrl].flatMap((value) =>
+      typeof value === "string" && value.trim() ? [value.trim()] : []
+    );
+    const platformUrl = addresses.find((value) => webAddress(value)) ?? addresses[0] ?? null;
 
     const platformPostId =
       typeof parsed.platformPostId === "string" && parsed.platformPostId.trim()
@@ -159,6 +162,7 @@ export function buildPlatformPostUrl(
 /**
  * Resolve the outbound permalink for a content post.
  * Prefers the stored URL; falls back to a canonical URL derived from platformPostId or platformData.
+ * A stored address that isn't http(s) counts as missing.
  */
 export function resolveContentPostUrl(
   platform: string | null | undefined,
@@ -166,22 +170,13 @@ export function resolveContentPostUrl(
 ): string | null {
   if (!source) return null;
 
-  const stored = source.platformUrl?.trim();
-  if (stored) return stored;
-
-  const derived = buildPlatformPostUrl(platform, source.platformPostId);
-  if (derived) return derived;
-
-  if (source.platformData) {
-    const fromData = extractLinkSourceFromPlatformData(source.platformData);
-    if (fromData) {
-      if (fromData.platformUrl) return fromData.platformUrl;
-      const derivedFromData = buildPlatformPostUrl(platform, fromData.platformPostId);
-      if (derivedFromData) return derivedFromData;
-    }
-  }
-
-  return null;
+  const fromData = extractLinkSourceFromPlatformData(source.platformData);
+  return (
+    webAddress(source.platformUrl) ??
+    webAddress(buildPlatformPostUrl(platform, source.platformPostId)) ??
+    webAddress(fromData?.platformUrl) ??
+    webAddress(buildPlatformPostUrl(platform, fromData?.platformPostId))
+  );
 }
 
 export type EngagementMetricKey =

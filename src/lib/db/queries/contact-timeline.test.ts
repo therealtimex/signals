@@ -14,6 +14,15 @@ describe("contact timeline", () => {
     resetCoreTables();
   });
 
+  it("tells a logged proposal from something that happened (#553)", () => {
+    const contact = createContact({ name: "Lee Probe" });
+    for (const proposal of [true, undefined]) {
+      logInteraction({ contactId: contact.id, interactionType: "dm", summary: proposal ? "Proposed" : "Sent", proposal });
+    }
+    expect(Object.fromEntries(listContactTimeline(contact.id).data.map((item) => [item.summary, item.isProposal])))
+      .toEqual({ Proposed: true, Sent: false });
+  });
+
   it("unions interactions and contact-owned content activities with attachments", () => {
     const contact = createContact({ name: "Timeline", platform: "x", platformUserId: "tl-1" });
     const contentItemId = nanoid();

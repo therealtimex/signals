@@ -19,6 +19,7 @@ const SEED_HISTORY: readonly { version: number; sha256: string }[] = [
   { version: 43, sha256: "a86b5adf936b600669cb7ac1df4bd705f9ecb36c35e35fdcb05934ee052dc9b1" },
   { version: 44, sha256: "c8cb5585cef0b114a6bfb5b2c6a2cb4f35386a247a4c188817b803f95fbd0fae" },
   { version: 45, sha256: "5ce80acfa29545d84867674a1b2fc5869fc71a586028917bbe1f4442223cfe8e" },
+  { version: 46, sha256: "c2bc5f5ee9463c556c8550ed240aacd49a25c10e581cf1f4e1092b827156125d" },
 ];
 
 function hashSeeds(seeds: readonly unknown[]): string {

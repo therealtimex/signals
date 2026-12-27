@@ -3,6 +3,8 @@ import type { WorkflowRun } from "@/lib/db/types";
 import { getRtxRefsFromRunConfig } from "@/lib/agents/run-template-via-rtx";
 import { appendRtxThreadMessage } from "@/lib/rtx/runtime-sessions";
 import type { EnvLike } from "@/lib/rtx/env";
+import { postNurtureCompletionCard, type NurtureCardResult } from "@/lib/rtx/nurture-completion-card";
+import { isNurtureRun } from "@/lib/workflows/nurture-completion-card";
 import { formatRunLabelPrefix } from "@/lib/workflows/template-brief";
 
 export function formatWorkflowCompletionThreadMessage(
@@ -52,7 +54,9 @@ export async function postWorkflowCompletionThreadMessage(
   },
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch
-): Promise<{ posted: boolean; error?: string }> {
+): Promise<NurtureCardResult> {
+  // A nurture run reports with fixed text, once, to the thread that started it (#553).
+  if (isNurtureRun(run)) return postNurtureCompletionCard(run.id, env, fetchImpl);
   const { workspaceSlug, threadSlug } = getRtxRefsFromRunConfig(run.config);
   if (!workspaceSlug || !threadSlug) {
     return { posted: false };

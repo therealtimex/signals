@@ -5,6 +5,7 @@
  */
 
 import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
+import { notProposedSql } from "@/lib/db/queries/interaction-proposals";
 import { db } from "@/lib/db/client";
 import { PLATFORMS } from "@/lib/db/platforms";
 import {
@@ -213,6 +214,8 @@ export function getAvgDurationByType(since: number): { workflowType: string; avg
 
 /** Signals looking at its own post is not engagement. */
 const NOT_A_CHECK = `activity_type <> '${POST_CHECK_ACTIVITY}'`;
+/** A logged proposal didn't happen (#553). */
+const NOT_PROPOSED = notProposedSql("metadata");
 
 /** Engagement volume over time, grouped by day + type (interactions ∪ content_activities). */
 export function getEngagementVolume(since: number): { date: string; type: string; count: number }[] {
@@ -225,7 +228,7 @@ export function getEngagementVolume(since: number): { date: string; type: string
        FROM (
          SELECT occurred_at, interaction_type AS event_type
          FROM interactions
-         WHERE occurred_at >= ?
+         WHERE occurred_at >= ? AND ${NOT_PROPOSED}
          UNION ALL
          SELECT occurred_at, activity_type AS event_type
          FROM content_activities
@@ -246,7 +249,7 @@ export function getEngagementDirectionSummary(since: number): { period: string; 
          SUM(CASE WHEN direction = 'inbound' THEN 1 ELSE 0 END) AS inbound,
          SUM(CASE WHEN direction = 'outbound' THEN 1 ELSE 0 END) AS outbound
        FROM (
-         SELECT occurred_at, direction FROM interactions WHERE occurred_at >= ?
+         SELECT occurred_at, direction FROM interactions WHERE occurred_at >= ? AND ${NOT_PROPOSED}
          UNION ALL
          SELECT occurred_at, direction FROM content_activities WHERE occurred_at >= ? AND ${NOT_A_CHECK}
        )
@@ -262,7 +265,7 @@ export function getEngagementTypeBreakdown(since: number): { type: string; count
     .prepare(
       `SELECT event_type AS type, COUNT(*) AS count
        FROM (
-         SELECT interaction_type AS event_type FROM interactions WHERE occurred_at >= ?
+         SELECT interaction_type AS event_type FROM interactions WHERE occurred_at >= ? AND ${NOT_PROPOSED}
          UNION ALL
          SELECT activity_type AS event_type FROM content_activities WHERE occurred_at >= ? AND ${NOT_A_CHECK}
        )
@@ -286,7 +289,7 @@ export function getTopEngagedContacts(since: number, limit = 10): {
          COUNT(*) AS count
        FROM interactions i
        JOIN contacts c ON c.id = i.contact_id
-       WHERE i.occurred_at >= ?
+       WHERE i.occurred_at >= ? AND ${notProposedSql("i.metadata")}
        GROUP BY i.contact_id
        ORDER BY count DESC
        LIMIT ?`

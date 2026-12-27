@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import { contactEmployments, contacts, interactions, orgActivities, orgs } from "@/lib/db/schema";
 import { assertOrgActivityType, orgActivityCategory, type OrgActivityCategory } from "@/lib/db/org-activity-types";
 import type { OrgActivity } from "@/lib/db/types";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
 export type LogOrgActivityInput = {
@@ -143,6 +144,7 @@ export function listOrgTimeline(
     and(
       // A seen post isn't an exchange with the contact (#593).
       ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+      isNotProposed(),
       options.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
     ),
   ).all();

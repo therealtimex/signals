@@ -115,9 +115,8 @@ describe("the facts", () => {
     const contact = person(goal);
     const run = nurtureRun({ targetPlatform: platform });
     logInteraction({ contactId: contact.id, interactionType: type, direction: "inbound", platform, source: "agent" });
-    // The private entry itself says nothing. An accepted connection achieves the goal, as before.
-    const hidden = await nextStep(contact.id, run.id);
-    expect(hidden.steps[2]!.ruledOut).toBe(type === "follow" ? undefined : code);
+    // A private entry says nothing, also when it achieved the goal (#553).
+    expect((await nextStep(contact.id, run.id)).steps.slice(2).map((step) => step.ruledOut)).toEqual([undefined, undefined]);
     logInteraction({ contactId: contact.id, interactionType: type, direction: "inbound", platform, source: "agent", scope: "shared" });
     expect((await nextStep(contact.id, run.id)).steps.slice(2).map((step) => step.ruledOut)).toEqual([code, code]);
   });

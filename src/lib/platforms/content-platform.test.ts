@@ -186,6 +186,45 @@ describe("resolveContentPostUrl", () => {
     ).toBe("https://x.com/i/status/2090604150715506906");
   });
 
+  // Anything but a full http(s) address.
+  const notWeb = [
+    "ftp://example.com/post",
+    " FTP://example.com/post",
+    "tel:+15550100",
+    "data:text/plain,hello",
+    "file:///tmp/post.txt",
+    "mailto:someone@example.com",
+    "x.com/acme/status/1",
+    "/dashboard/settings",
+    "https:settings",
+    "https://",
+  ];
+
+  it.each(notWeb)("offers no link for %j", (address) => {
+    expect(resolveContentPostUrl("x", { platformUrl: address })).toBeNull();
+    expect(resolveContentPostUrl("x", { platformData: JSON.stringify({ platformUrl: address }) })).toBeNull();
+    expect(resolveContentPostUrl("facebook", { platformPostId: `http-app:${address}` })).toBeNull();
+  });
+
+  it.each(notWeb)("goes on without %j to the next source", (platformUrl) => {
+    expect(resolveContentPostUrl("x", { platformUrl, platformPostId: "123" })).toBe("https://x.com/i/status/123");
+    expect(
+      resolveContentPostUrl("x", {
+        platformUrl,
+        platformData: JSON.stringify({ platformUrl, tweetUrl: "https://x.com/acme/status/5" }),
+      })
+    ).toBe("https://x.com/acme/status/5");
+    expect(
+      resolveContentPostUrl("x", { platformData: JSON.stringify({ platformUrl, tweetId: "123" }) })
+    ).toBe("https://x.com/i/status/123");
+  });
+
+  it("keeps http and https addresses as they are stored", () => {
+    for (const address of ["http://localhost:8080/post?id=1#top", "HTTPS://X.com/acme/status/1"]) {
+      expect(resolveContentPostUrl("x", { platformUrl: ` ${address} ` })).toBe(address);
+    }
+  });
+
   it("returns null when nothing can be resolved", () => {
     expect(resolveContentPostUrl("x", null)).toBeNull();
     expect(resolveContentPostUrl("x", {})).toBeNull();

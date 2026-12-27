@@ -3,11 +3,14 @@ import Link from "next/link";
 import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import type { CompletionCardStep } from "@/lib/workflows/completion-card-step";
 import type { NurtureDecision } from "@/lib/workflows/nurture-decisions";
 import {
+  NURTURE_NO_REMINDER,
   NURTURE_STEP_LABELS,
   NURTURE_WAIT_COUNTS,
   NURTURE_WAIT_LABEL,
+  describeLookAgainDate,
   describeRuledOut,
   describeUnclearAnswer,
   formatNurtureDate,
@@ -17,7 +20,7 @@ import {
   type NurtureObservedFact,
   type NurtureRuledOutCode,
 } from "@/lib/workflows/nurture-next-step";
-import type { NurtureNextStepRow, NurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
+import type { NurtureNextStepRow, NurtureNextStepsView, NurtureReport } from "@/lib/workflows/nurture-next-steps-view";
 
 export const PRIVATE_ENTRY_FOLLOW_UP = "The agent may not know about it: Signals leaves private entries out of what it tells the agent about the next step.";
 
@@ -68,7 +71,9 @@ function answerText(facts: NurtureDecision["facts"]): string {
 }
 
 function lookAgainText(decision: NurtureDecision): string | null {
-  const from = decision.lookAgainAt === null ? null : `From ${formatNurtureDate(decision.lookAgainAt)}`;
+  const from = decision.lookAgainAt === null
+    ? null
+    : `From ${describeLookAgainDate(decision.lookAgainAt, decision.review)}`;
   if (!decision.lookAgainWhen) return from && `${from}.`;
   return from
     ? `${from}, or when this happens: ${decision.lookAgainWhen}`
@@ -129,7 +134,7 @@ function Decision({ decision, drafts }: { decision: NurtureDecision; drafts: num
           <Row label="Look again">
             {lookAgain}{" "}
             <span className="text-muted-foreground">
-              Signals sets no reminder and starts no new run for this.
+              {NURTURE_NO_REMINDER}
             </span>
           </Row>
         ) : null}
@@ -163,7 +168,7 @@ function Decision({ decision, drafts }: { decision: NurtureDecision; drafts: num
             <ul className="space-y-1">
               {decision.evidence.map((entry) => (
                 <li key={entry.kind === "url" ? `${entry.url}:${entry.note}` : entry.interactionId} className="break-words">
-                  {entry.kind === "url" ? entry.url : touchText({ ...entry, at: entry.occurredAt })}
+                  {entry.kind === "url" ? entry.url : `${entry.proposal ? "Proposed: " : ""}${touchText({ ...entry, at: entry.occurredAt })}`}
                   {entry.note ? ` — ${entry.note}` : ""}
                 </li>
               ))}
@@ -218,6 +223,32 @@ function NextStepCard({ row }: { row: NurtureNextStepRow }) {
   );
 }
 
+/** Whether the report of the run reached a thread (#553). */
+function reportText(report: NurtureReport): string {
+  if (report.sent) {
+    // A report that didn't arrive says nothing that could be out of date.
+    const isOutOfDate = report.isRunChangedSince && report.step.state !== "refused";
+    return `${sentReportText(report.step)}${isOutOfDate ? " The state of the run has changed since then, and no other report follows." : ""}`;
+  }
+  switch (report.why) {
+    case "not_handed_over":
+      return "Signals sent no report: the run failed before it was handed to an agent.";
+    case "no_thread":
+      return "Signals sent no report: no thread is recorded for this run.";
+    case "unknown":
+      return "No report is recorded for this run.";
+  }
+}
+
+function sentReportText({ kind, thread, state }: CompletionCardStep): string {
+  const report = kind === "correction" ? "corrected report" : "report";
+  const where = thread === "reply_thread" ? "the thread that this run was started from" : "the thread of this run";
+  if (state === "posted") return `Signals put a short ${report} into ${where}.`;
+  return state === "refused"
+    ? `Signals couldn't put its ${report} into ${where}. It is in no other thread.`
+    : `It isn't known whether the ${report} from Signals reached ${where}. Signals doesn't send it again.`;
+}
+
 /** What the run decided to do next with each contact, and why (#550). Rendered on the server. */
 export function WorkflowRunNextSteps({ view }: { view: NurtureNextStepsView }) {
   return (
@@ -233,6 +264,9 @@ export function WorkflowRunNextSteps({ view }: { view: NurtureNextStepsView }) {
           {view.rows.map((row) => <NextStepCard key={row.contactId} row={row} />)}
         </>
       )}
+      {view.report ? (
+        <p className="text-xs text-muted-foreground" data-testid="run-report-state">{reportText(view.report)}</p>
+      ) : null}
     </section>
   );
 }

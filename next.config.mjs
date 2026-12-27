@@ -42,6 +42,19 @@ const turbopackRoot = resolveTurbopackRoot();
 const nextConfig = {
   output: "standalone",
   images: { unoptimized: true },
+  // Only Signals itself may show Signals in a frame: the PDF preview on a contact's timeline does.
+  // X-Frame-Options says the same to browsers that don't know frame-ancestors.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
+    ];
+  },
   outputFileTracingExcludes: {
     "/*": ["node_modules/sharp/**/*", "node_modules/@img/**/*"],
   },

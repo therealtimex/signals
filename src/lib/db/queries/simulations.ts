@@ -18,6 +18,7 @@ import { getActivePersona } from "@/lib/db/queries/personas";
 import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
 import {
@@ -276,7 +277,7 @@ function sharedInteractionCount(contactId: string): number {
     db
       .select({ value: count() })
       .from(interactions)
-      .where(and(eq(interactions.contactId, contactId), eq(interactions.scope, "shared")))
+      .where(and(eq(interactions.contactId, contactId), eq(interactions.scope, "shared"), isNotProposed()))
       .get()?.value ?? 0
   );
 }

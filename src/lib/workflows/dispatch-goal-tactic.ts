@@ -40,6 +40,7 @@ import {
 } from "@/lib/personas/goal-tactics";
 import { isPlatformTargetPlatform, type PlatformTargetPlatform } from "@/lib/platforms/target-identity";
 import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
+import type { ReplyThreadInput } from "@/lib/rtx/reply-thread";
 import { describeContactRunbookUse, getContactRunbookStateForRun } from "@/lib/runbook/hand-off";
 import { wrapUntrustedText } from "@/lib/untrusted-data";
 import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
@@ -383,6 +384,8 @@ export type DispatchGoalTacticInput = {
   customPrompt?: string;
   /** The waiting time for this run (#550); without it, the template's. */
   waitDaysAfterTouch?: number;
+  /** The caller's thread, for the report of the run (#553); without it, the run's own thread. */
+  replyThread?: ReplyThreadInput;
   signalsBaseUrl?: string;
   /** The run's agent may use what is private about the contact: persona, seen posts, exchanges and runbook. */
   includeLocalOnly?: boolean;
@@ -553,6 +556,7 @@ export async function dispatchGoalTactic(
       systemPrompt: input.customPrompt || promptTactic.agentPrompt,
       signalsBaseUrl: input.signalsBaseUrl,
       goalTacticDispatch,
+      replyThread: input.replyThread,
       ...(runbookState.freshness === "fresh" ? { contactRunbook: runbookRef } : {}),
     });
     if (!rtxResult.success) {
@@ -587,5 +591,7 @@ export async function dispatchGoalTactic(
     workflowRunId: rtxResult?.workflowRunId ?? null,
     rtxDispatched: rtxResult?.success ?? false,
     threadPath: rtxResult && rtxResult.success ? rtxResult.threadPath : null,
+    // Absent when no run was started, so that no report is announced.
+    ...(rtxResult?.success && rtxResult.replyThread ? { replyThread: rtxResult.replyThread } : {}),
   };
 }

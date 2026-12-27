@@ -17,6 +17,7 @@ import type { IdentityMetric } from "@/lib/db/types";
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { PersonaEvidenceError } from "@/lib/db/queries/persona-errors";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
 import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 
@@ -266,6 +267,7 @@ function sharedInteractionCount(contactId: string): number {
         eq(interactions.contactId, contactId),
         eq(interactions.scope, "shared"),
         ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+        isNotProposed(),
       ))
       .get()?.value ?? 0
   );
@@ -373,6 +375,7 @@ export function assemblePersonaEvidence(contactId: string): PersonaEvidenceBundl
       eq(interactions.contactId, contactId),
       eq(interactions.scope, "shared"),
       ne(interactions.interactionType, SEEN_POST_INTERACTION_TYPE),
+      isNotProposed(),
     ))
     .orderBy(desc(interactions.occurredAt))
     .limit(MAX_PERSONA_INTERACTIONS)

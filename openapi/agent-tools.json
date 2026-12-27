@@ -1799,6 +1799,24 @@
                           "includeLocalOnly": {
                             "type": "boolean",
                             "description": "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence."
+                          },
+                          "replyThread": {
+                            "type": "object",
+                            "properties": {
+                              "workspaceSlug": {
+                                "type": "string",
+                                "description": "Defaults to the workspace that Signals is linked with, the only one a report goes to."
+                              },
+                              "threadSlug": {
+                                "type": "string",
+                                "description": "The slug of the thread you work in."
+                              }
+                            },
+                            "required": [
+                              "threadSlug"
+                            ],
+                            "additionalProperties": false,
+                            "description": "The thread you work in, if the run's report should come there. When the run ends, Signals puts one short report into it instead of the run's own thread; it starts no turn of yours. A thread that isn't in the workspace Signals is linked with, or can't be found, is ignored, and the run starts anyway: `replyThread` in the answer says where the report goes."
                           }
                         },
                         "required": [
@@ -4939,6 +4957,10 @@
                             "additionalProperties": {
                               "type": "object"
                             }
+                          },
+                          "proposal": {
+                            "type": "boolean",
+                            "description": "true for a message or comment that is only proposed and hasn't been sent. The entry shows as a proposal on the timeline. It doesn't count as contact with the person."
                           }
                         },
                         "required": [

@@ -261,6 +261,8 @@ export const logInteractionSchema = z.object({
   contentItemId: z.string().optional(),
   attachmentIds: z.array(z.string().min(1)).optional(),
   metadata: z.record(z.unknown()).optional(),
+  // A value of another type counts as not set (rule: no input accepted before is refused now).
+  proposal: z.boolean().optional().catch(undefined).describe("true for a message or comment that is only proposed and hasn't been sent. The entry shows as a proposal on the timeline. It doesn't count as contact with the person."),
 });
 
 export const listInteractionsSchema = z.object({

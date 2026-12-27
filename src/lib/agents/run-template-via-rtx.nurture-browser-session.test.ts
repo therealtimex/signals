@@ -177,6 +177,37 @@ describe("a nurture run uses the signed-in signals-publish session or stops befo
     );
   }
 
+  it("keeps the thread that the caller named, out of the brief, and never the one in a config (#553)", async () => {
+    const start = (replyThread: { workspaceSlug?: string; threadSlug: string } | undefined) => runTemplateViaRtx(
+      {
+        templateId: nurtureTemplateId,
+        config: {
+          targetPlatform: "linkedin", targetContactName: "Contact",
+          _replyThread: { workspaceSlug: "other", threadSlug: "from-config" },
+        },
+        replyThread,
+        signalsBaseUrl: "http://127.0.0.1:3099",
+      },
+      env,
+      rtx.impl,
+    );
+    const stored = (runId: string) => (JSON.parse(getWorkflowRun(runId)!.config!) as Record<string, unknown>)._replyThread;
+
+    const used = await start({ threadSlug: "starting-thread" });
+    expect(used).toMatchObject({ success: true, replyThread: { reportGoesTo: "reply_thread" } });
+    expect(stored(used.workflowRunId!)).toEqual({ workspaceSlug: "signals", threadSlug: "starting-thread" });
+    expect(briefOf(used.workflowRunId!)).not.toContain("starting-thread");
+
+    const ignored = await start({ workspaceSlug: "other", threadSlug: "starting-thread" });
+    expect(ignored).toMatchObject({ success: true, replyThread: { reportGoesTo: "run_thread", ignored: "other_workspace" } });
+    expect(stored(ignored.workflowRunId!)).toBeUndefined();
+
+    rtx.state.mode = "unknown409";
+    const uncertain = await start(undefined);
+    expect(uncertain).toMatchObject({ success: true, dispatchState: "uncertain", replyThread: { reportGoesTo: "run_thread" } });
+    expect(stored(uncertain.workflowRunId!)).toBeUndefined();
+  });
+
   function briefOf(runId: string): string {
     return readFileSync(join(storageDir, "working-data/signals/workflow-runs", runId, "brief.md"), "utf8");
   }

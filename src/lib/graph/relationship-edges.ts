@@ -110,7 +110,7 @@ export function projectOwnerConnectedTo(
   // (better-sqlite3 can't nest BEGIN) gets both writes in its own.
   const write = () => {
     const edge = upsertContactConnection(ownerId, contactId, { scope, source, preservePrivate: true });
-    markConnectGoalAchieved(contactId);
+    markConnectGoalAchieved(contactId, edge.lastSeenAt);
     return edge;
   };
   return sqlite.inTransaction ? write() : db.transaction(() => write());

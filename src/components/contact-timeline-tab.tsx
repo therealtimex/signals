@@ -314,7 +314,7 @@ export function ContactTimelineTab({ contactId }: ContactTimelineTabProps) {
       ) : (
         <ul data-timeline="" className="px-4 py-1">
           {items.map((item, index) => {
-            const typeLabel = formatInteractionType(item.eventType);
+            const typeLabel = `${item.isProposal ? "Proposal: " : ""}${formatInteractionType(item.eventType)}`;
             const Icon = iconForEventType(item.eventType);
             const last = index === items.length - 1;
             return (

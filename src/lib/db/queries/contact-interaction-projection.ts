@@ -1,5 +1,6 @@
-import { eq, max } from "drizzle-orm";
+import { and, eq, max } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { contacts, interactions } from "@/lib/db/schema";
 
 /** Bump `contacts.lastInteractionAt` when a newer interaction timestamp is known. */
@@ -32,7 +33,7 @@ export function recomputeContactLastInteraction(contactId: string): number | nul
   const row = db
     .select({ latest: max(interactions.occurredAt) })
     .from(interactions)
-    .where(eq(interactions.contactId, contactId))
+    .where(and(eq(interactions.contactId, contactId), isNotProposed()))
     .get();
 
   const latest = row?.latest ?? null;

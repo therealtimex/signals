@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import type { OrgSignalScanState } from "@/lib/orgs/signal-scan-state";
 import { companyActionError, type CompanyActionFeedback } from "@/lib/orgs/company-action-errors";
 import { emailCandidateActionSuccessMessage } from "@/lib/orgs/email-candidate-feedback";
+import { webAddress } from "@/lib/platforms/content-platform";
 import {
   Table,
   TableBody,
@@ -368,6 +369,11 @@ export function EmailIntelligenceCard({ orgId, initial }: { orgId: string; initi
   );
 }
 
+function SourceLink({ url }: { url: string | null }) {
+  const href = webAddress(url);
+  return href ? <a href={href} target="_blank" rel="noreferrer" className="text-primary hover:underline">Source</a> : null;
+}
+
 export function CompanyFeed({ orgId, initial, category, followedAt, signalScanState, onLaunchWorkflow }: { orgId: string; initial: TimelineResult; category: "signal" | "workspace" | "note"; followedAt: number | null; signalScanState?: OrgSignalScanState; onLaunchWorkflow?: () => void }) {
   const [items, setItems] = useState(initial.data);
   const [followed, setFollowed] = useState(Boolean(followedAt));
@@ -477,7 +483,7 @@ export function CompanyFeed({ orgId, initial, category, followedAt, signalScanSt
           <div className="rounded-lg border border-dashed p-10 text-center"><p className="font-medium">No {category === "note" ? "notes" : `${category} items`} yet</p><p className="mt-1 text-sm text-muted-foreground">{category === "signal" ? "Follow this company or scan for funding, hiring, leadership, product, and news signals." : "Company and relationship history will appear here."}</p></div>
         ) : (
           <div className="divide-y rounded-lg border">
-            {visible.map((item) => <article key={`${item.kind}:${item.id}`} className="p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><div className="flex items-center gap-2"><Badge variant="secondary" className="capitalize">{item.type.replaceAll("_", " ")}</Badge>{item.isNew ? <Badge>New</Badge> : null}</div><h3 className="mt-2 font-medium">{item.title}</h3>{item.summary ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{item.summary}</p> : null}{item.whyItMatters ? <p className="mt-2 text-sm"><span className="font-medium">Why it matters:</span> {item.whyItMatters}</p> : null}</div><time className="text-xs text-muted-foreground">{relativeTime(item.occurredAt)}</time></div><div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{item.sourceLabel}</span>{item.contact ? <Link href={`/dashboard/contacts/${item.contact.id}`} className="text-primary hover:underline">{item.contact.name}</Link> : null}{item.url ? <a href={item.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">Source</a> : null}</div></article>)}
+            {visible.map((item) => <article key={`${item.kind}:${item.id}`} className="p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><div className="flex items-center gap-2"><Badge variant="secondary" className="capitalize">{item.type.replaceAll("_", " ")}</Badge>{item.isNew ? <Badge>New</Badge> : null}</div><h3 className="mt-2 font-medium">{item.title}</h3>{item.summary ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{item.summary}</p> : null}{item.whyItMatters ? <p className="mt-2 text-sm"><span className="font-medium">Why it matters:</span> {item.whyItMatters}</p> : null}</div><time className="text-xs text-muted-foreground">{relativeTime(item.occurredAt)}</time></div><div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{item.sourceLabel}</span>{item.contact ? <Link href={`/dashboard/contacts/${item.contact.id}`} className="text-primary hover:underline">{item.contact.name}</Link> : null}<SourceLink url={item.url} /></div></article>)}
           </div>
         )}
       </CardContent>

@@ -37,7 +37,7 @@ const WATCHDOG_SUMMARIES = new Set([
   TERMINAL_RUN_TIMEOUT_SUMMARY,
 ]);
 
-function isWatchdogReleased(result: Record<string, unknown>): boolean {
+export function isWatchdogReleased(result: Record<string, unknown>): boolean {
   return (
     result.errorCode === DISPATCH_LOST_ERROR_CODE ||
     result.dispatchLost === true ||

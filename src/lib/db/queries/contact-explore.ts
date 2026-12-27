@@ -21,6 +21,7 @@ import {
 } from "@/lib/db/queries/resolve-contact-avatar";
 import { readContactProfile, resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isPersonaAgeStale } from "@/lib/persona/staleness";
+import { webAddress } from "@/lib/platforms/content-platform";
 import type { ContactIdentity, IdentityMetric } from "@/lib/db/types";
 import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import type {
@@ -417,14 +418,15 @@ function selectPreferredContentPost(
     return { url: null, publishedAt: itemCreatedAt };
   }
 
-  const withUrl = posts.filter((post) => post.platformUrl);
-  const pool = withUrl.length > 0 ? withUrl : posts;
+  const links = posts.map((post) => ({ url: webAddress(post.platformUrl), publishedAt: post.publishedAt }));
+  const withUrl = links.filter((link) => link.url);
+  const pool = withUrl.length > 0 ? withUrl : links;
   const preferred = [...pool].sort(
     (a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0),
   )[0];
 
   return {
-    url: preferred?.platformUrl ?? null,
+    url: preferred?.url ?? null,
     publishedAt: preferred?.publishedAt ?? itemCreatedAt,
   };
 }

@@ -1,6 +1,7 @@
 import { and, desc, eq, ne, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { interactions } from "@/lib/db/schema";
+import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE, toSeenPost } from "@/lib/db/queries/seen-posts";
 import type {
   GoalInteractionEvidence,
@@ -29,6 +30,7 @@ export function getGoalTacticEvidence(
     .where(and(
       eq(interactions.contactId, contactId),
       type,
+      isNotProposed(),
       options.includeLocalOnly ? undefined : eq(interactions.scope, "shared"),
     ))
     .orderBy(desc(interactions.occurredAt), desc(interactions.id))
