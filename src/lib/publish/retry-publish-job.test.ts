@@ -257,6 +257,12 @@ describe("retryPublishJob (#823)", () => {
     expect(listPublishJobsForContentItem(itemId)).toHaveLength(1);
   });
 
+  it("sends the person of a draft with broken writing data to the agent, whatever its text", async () => {
+    const { itemId, jobId } = failedJob();
+    updateContentItem(itemId, { status: "draft", body: "Changed", platformData: '{"writing":{}}' });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "writing_artifact_stale" });
+  });
+
   it("compares the further posts of an approved writing draft", async () => {
     const platformData = (texts: string[]) => mergeContentWriting({}, {
       schemaVersion: 1, surface: "x/thread", capability: { publish: "direct" },
@@ -313,6 +319,9 @@ describe("retryPublishJob (#823)", () => {
       const same = draft({ ...quote, mediaAssetIds: [one, two] });
       for (const id of [one, two]) linkMediaToContent(id, same.itemId);
       expect(await retry(same.jobId)).toMatchObject({ success: true, payload: { mediaAssetIds: [one, two] } });
+      const turned = draft({ ...quote, mediaAssetIds: [two, one] });
+      for (const id of [one, two]) linkMediaToContent(id, turned.itemId);
+      expect(await retry(turned.jobId)).toMatchObject({ success: false, errorCode: "retry_text_changed" });
       const unstored = draft({ ...quote, mediaAssetIds: [one] });
       expect(await retry(unstored.jobId)).toMatchObject({ success: true, payload: { mediaAssetIds: [one] } });
     });
@@ -369,6 +378,10 @@ describe("retryErrorMessage", () => {
       .toBe("Publishing works only when Signals runs inside RealTimeX. Open Signals there, then press Retry again.");
     expect(retryErrorMessage({ errorCode: "permission_required" }))
       .toBe("Grant 'Desktop Runtime Sessions' to Signals in RealTimeX → Local Apps. Then press Retry again.");
+    for (const errorCode of ["retry_text_changed", "invalid_request"]) {
+      expect(retryErrorMessage({ errorCode })).toContain("Ask your agent to write it as a new draft.");
+    }
+    expect(retryErrorMessage({ errorCode: "invalid_target" })).toContain("ask your agent to write a new draft for another one");
     expect(retryErrorMessage({ errorCode: "retry_stalled" })).toContain("choose Mark failed");
     expect(retryErrorMessage({ errorCode: "launch_failed" })).toContain("Make sure that RealTimeX is running");
   });

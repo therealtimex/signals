@@ -19,6 +19,9 @@ export function sendToAgentErrorMessage(
 
 const LOOK_FIRST = "Reload the page and look at the status of this post before you press Retry again.";
 
+/** In front of any advice on a post whose last attempt ended without anybody knowing how. */
+export const MAY_BE_OUT = "Look at the profile first: the post may already be out.";
+
 /** Retry got no answer, so nobody knows whether it was sent. */
 export const RETRY_UNANSWERED = `Signals didn't answer. Check that it is running. ${LOOK_FIRST}`;
 
@@ -41,12 +44,12 @@ export function retryErrorMessage(answer: { errorCode?: string; code?: string; e
       return "RealTimeX didn't confirm that an agent took this post. Make sure that RealTimeX is running and that no agent there is working on this post, then press Retry again.";
     case "invalid_target":
     case "connection_unavailable":
-      return "Signals can't use the profile that this post was for. Check the profile under Settings → Platform connections, then press Retry again.";
+      return "Signals can't use the profile that this post was for. Check the profile under Settings → Platform connections, then press Retry again. If that profile is gone, ask your agent to write a new draft for another one.";
     case "writing_approval_required":
     case "writing_artifact_stale":
       return "This post comes from the writing workflow. To publish it, ask your agent to prepare it again. It asks you when it needs a new approval.";
     case "retry_text_changed":
-      return "The text or images of this draft aren't what was sent, so Retry doesn't send it. Ask your agent to publish the draft.";
+      return "The text or images of this draft aren't what was sent, so Retry doesn't send it. Ask your agent to write it as a new draft.";
     case "retry_published":
       return "An agent reported this post as published, so Signals doesn't send it again. Look at the profile before you publish it another way.";
     case "retry_stalled":
@@ -64,7 +67,7 @@ export function retryErrorMessage(answer: { errorCode?: string; code?: string; e
     case "capability_unsupported":
       return "Signals can't publish this kind of post. You can post it yourself on the platform.";
     case "invalid_request":
-      return "The failed attempt doesn't fit this post any more, so Retry can't send it. Ask your agent to publish the post.";
+      return "The failed attempt doesn't fit this post any more, so Retry can't send it. Ask your agent to write it as a new draft.";
     default:
       return `Signals couldn't send this post again. ${LOOK_FIRST}`;
   }

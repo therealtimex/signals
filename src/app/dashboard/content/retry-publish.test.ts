@@ -19,6 +19,7 @@ import { createContentItem, getContentItem, updateContentItem } from "@/lib/db/q
 import { createPublishJob, listPublishJobsForContentItem, markPublishJobLaunchFailed } from "@/lib/db/queries/publish-jobs";
 import { publishJobs } from "@/lib/db/schema";
 import type { ContentItemWithPost } from "@/lib/db/types";
+import type { PublishJobTarget } from "@/lib/publish/types";
 import { resetCoreTables } from "@/test/db";
 
 const router = { refresh: vi.fn(), push: vi.fn() };
@@ -331,26 +332,51 @@ describe("Retry in the content list (#823)", () => {
     await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
   });
 
-  it.each([
-    ["failed", "ask your agent to prepare it again"],
-    ["published", "An agent reported this post as published"],
-  ] as const)("says what to do on a failed post of the writing workflow instead of offering Retry: target %s", async (status, expected) => {
-    const { id: itemId } = createContentItem({
-      body: "Hello", contentType: "post", platformTarget: "linkedin", status: "failed", origin: "authored",
-      platformData: JSON.stringify({ writing: { schemaVersion: 1 } }),
+  describe("on a failed post of the writing workflow", () => {
+    const ADVICE = "This post comes from the writing workflow.";
+    const MAY_BE_OUT = "Look at the profile first: the post may already be out.";
+
+    /** The text of its row, once its job is read. */
+    async function rowText(target: Partial<PublishJobTarget>, status: "failed" | "draft" = "failed"): Promise<string> {
+      const { id: itemId } = createContentItem({
+        body: "Hello", contentType: "post", platformTarget: "linkedin", status, origin: "authored",
+        platformData: JSON.stringify({ writing: { schemaVersion: 1 } }),
+      });
+      const { id: jobId } = createPublishJob({
+        contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status: "failed", ...target }],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
+      });
+      markPublishJobLaunchFailed(jobId, "No", "launch_failed");
+      db.update(publishJobs).set({ rtxWorkspaceSlug: "signals", rtxThreadSlug: "publish-thread" }).where(eq(publishJobs.id, jobId)).run();
+      await show(itemId);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(container.querySelector('[data-action="Open thread"]')).not.toBeNull();
+      }, 5_000);
+      expect(container.querySelector('[data-action="Retry"]')).toBeNull();
+      expect(alertShown()).toBeNull();
+      return container.querySelector("tbody")!.textContent!;
+    }
+
+    it("names the agent instead of offering Retry", async () => {
+      const text = await rowText({ errorCode: "session_expired" });
+      expect(text).toContain(ADVICE);
+      expect(text).not.toContain(MAY_BE_OUT);
     });
-    const { id: jobId } = createPublishJob({
-      contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status }],
-      payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 10 },
+
+    it.each(["unknown", "timeout"])("says first that the post may be out when the outcome is %s", async (errorCode) => {
+      expect(await rowText({ errorCode })).toContain(`${MAY_BE_OUT} ${ADVICE}`);
     });
-    markPublishJobLaunchFailed(jobId, "No", "launch_failed");
-    await show(itemId);
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(container.querySelector("tbody")?.textContent).toContain(expected);
-    }, 5_000);
-    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
-    expect(alertShown()).toBeNull();
+
+    it("says when an agent reported it as published", async () => {
+      const text = await rowText({ status: "published" });
+      expect(text).toContain("An agent reported this post as published");
+      expect(text).not.toContain(ADVICE);
+    });
+
+    it("says nothing on a draft", async () => {
+      expect(await rowText({ errorCode: "unknown" }, "draft")).not.toMatch(/writing workflow|may already be out/);
+    });
   });
 
   it.each([

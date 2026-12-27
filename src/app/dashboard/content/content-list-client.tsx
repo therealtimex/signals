@@ -47,7 +47,7 @@ import {
 } from "@/components/ui/table";
 import { usePublishJobs } from "@/hooks/use-publish-jobs";
 import type { ContentItemWithPost } from "@/lib/db/types";
-import { RETRY_UNANSWERED, retryErrorMessage } from "@/lib/publish/client-errors";
+import { MAY_BE_OUT, RETRY_UNANSWERED, retryErrorMessage } from "@/lib/publish/client-errors";
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
@@ -343,8 +343,11 @@ function ContentListInner({
   function writingNote(item: ContentItemWithPost): string | null {
     const job = jobsByItemId[item.id];
     if (item.status !== "failed" || !job?.payload || !isFromWritingWorkflow(item.platformData)) return null;
-    const published = job.targets?.some(({ status }) => status === "published");
-    return retryErrorMessage({ errorCode: published ? "retry_published" : "writing_artifact_stale" });
+    if (job.targets?.some(({ status }) => status === "published")) return retryErrorMessage({ errorCode: "retry_published" });
+    const advice = retryErrorMessage({ errorCode: "writing_artifact_stale" });
+    // Agents report a click without proof as "unknown", and a job that hung is a "timeout".
+    const unsure = job.targets?.some(({ errorCode }) => errorCode === "unknown" || errorCode === "timeout");
+    return unsure ? `${MAY_BE_OUT} ${advice}` : advice;
   }
 
   function navigateToItem(itemId: string) {

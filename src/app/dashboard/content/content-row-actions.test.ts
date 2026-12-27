@@ -63,6 +63,7 @@ describe("a post of the writing workflow (#823)", () => {
       schemaVersion: 1, surface: "x/post", capability: { publish: "direct" }, units: buildWritingUnits(["Hello"]),
     });
     expect(isFromWritingWorkflow(record)).toBe(true);
+    expect(isFromWritingWorkflow('{"writing":null}')).toBe(true);
     for (const other of [null, undefined, "", "not JSON", "[]", "null", '{"threadTexts":["Two"]}']) {
       expect(isFromWritingWorkflow(other)).toBe(false);
     }

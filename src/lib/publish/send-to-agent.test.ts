@@ -469,10 +469,10 @@ describe("send-to-agent writing gates", () => {
     const jobOf = (contentItemId: string) =>
       db.select().from(publishJobs).where(eq(publishJobs.contentItemId, contentItemId)).get()!;
 
-    async function sendWithReport(report?: (jobId: string) => Promise<unknown>) {
+    async function sendWithReport(report?: (jobId: string) => Promise<unknown>, platforms: ("x" | "linkedin")[] = ["x"]) {
       const item = createContentItem({ body: "Hello", contentType: "post", platformTarget: "x", status: "approved" });
       const result = await sendContentToAgent(
-        { contentItemId: item.id, platforms: ["x"], text: "Hello" },
+        { contentItemId: item.id, platforms, text: "Hello" },
         env,
         fakeRtxFetch("unknown", async () => { await report?.(jobOf(item.id).id); }),
       );
@@ -501,6 +501,22 @@ describe("send-to-agent writing gates", () => {
       expect((await press()).status).toBe(200);
       expect(getPublishJobById(job.id)?.status).toBe("failed");
       expect(getContentItem(itemId)?.status).toBe("failed");
+    });
+
+    it("keeps the reason of an agent that has failed already", async () => {
+      const { result, itemId, job } = await sendWithReport((jobId) =>
+        handleCompletePublish({ jobId, platform: "x", success: false, error: "Signed out", errorCode: "session_expired" }));
+      expect(result).toMatchObject({ success: true, jobId: job.id });
+      expect(job).toMatchObject({ status: "failed", errorCode: null, targetsParsed: [{ status: "failed", errorCode: "session_expired" }] });
+      expect(getContentItem(itemId)?.status).toBe("failed");
+    });
+
+    it("keeps a report on one of two platforms", async () => {
+      const { result, itemId, job } = await sendWithReport(
+        (jobId) => handleUpdatePublishJob({ jobId, platform: "x", status: "publishing" }), ["x", "linkedin"]);
+      expect(result).toMatchObject({ success: true, jobId: job.id });
+      expect(job).toMatchObject({ status: "publishing", targetsParsed: [{ status: "publishing" }, { status: "pending" }] });
+      expect(getContentItem(itemId)?.status).toBe("publishing");
     });
 
     it("counts the job as failed when no agent has reported", async () => {
