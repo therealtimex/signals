@@ -6,6 +6,7 @@ import {
 } from "@/lib/db/queries/publish-jobs";
 import { assertExternalEffectAllowed } from "@/lib/instance/guard";
 import { sendContentToAgent, type SendToAgentResult } from "@/lib/publish/send-to-agent";
+import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { deriveWritingPublishText, readContentWritingState } from "@/lib/writing/content-writing";
 
 function refused(error: string, errorCode: string, httpStatus = 409): SendToAgentResult {
@@ -26,14 +27,26 @@ function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
     : null;
 }
 
-/** Whether the approved draft now says something else than the job did. Other drafts are sent as the job has them. */
-function wasRewritten(job: PublishJobView): boolean {
+const sameParts = (one: unknown[], other: unknown[]) =>
+  JSON.stringify(one.map((part) => String(part).trim())) === JSON.stringify(other.map((part) => String(part).trim()));
+
+/**
+ * Whether the post is something else now than the job had. A failed post is sent as the job has it. A draft can be
+ * worked on, so it goes out only while it is the same.
+ */
+function wasChanged(job: PublishJobView): boolean {
   const item = getContentItem(job.contentItemId);
   const state = item ? readContentWritingState(item) : null;
-  if (item?.status !== "approved" || state?.kind !== "valid") return false;
-  const { text, threadTexts = [] } = deriveWritingPublishText(state.writing, item);
-  const sent = [job.payloadParsed.text, ...(job.payloadParsed.threadTexts ?? [])];
-  return JSON.stringify([text, ...threadTexts].map((part) => part.trim())) !== JSON.stringify(sent.map((part) => part.trim()));
+  if (!item || item.status === "failed" || state?.kind === "invalid") return false;
+  const { text, threadTexts = [], mediaAssetIds = [] } = job.payloadParsed;
+  if (state?.kind === "valid") {
+    const now = deriveWritingPublishText(state.writing, item);
+    return !sameParts([now.text, ...(now.threadTexts ?? [])], [text, ...threadTexts])
+      || !sameParts(state.writing.media?.assetIds ?? [], mediaAssetIds);
+  }
+  // Other drafts don't store which media were sent, and not always their further posts. What isn't stored can't differ.
+  const stored = parseTemplateConfig(item.platformData).threadTexts;
+  return !sameParts([item.body ?? "", ...(Array.isArray(stored) ? stored : threadTexts)], [text, ...threadTexts]);
 }
 
 /**
@@ -50,8 +63,8 @@ export async function retryPublishJob(
   if (!job) return refused("Publish job not found", "not_found", 404);
   const refusal = whyNotThisJob(job);
   if (refusal) return refusal;
-  if (wasRewritten(job)) {
-    return refused("The approved text was changed after this publish job failed.", "retry_text_changed");
+  if (wasChanged(job)) {
+    return refused("This draft was changed after this publish job failed.", "retry_text_changed");
   }
 
   const { contentItemId, payloadParsed: payload, targetsParsed: targets } = job;

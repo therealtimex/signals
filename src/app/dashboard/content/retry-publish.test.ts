@@ -23,9 +23,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/components/compose-dialog", () => ({ ComposeDialog: () => null }));
 // The menu's own open and close need a layout; its entries and what they do come from the list.
 vi.mock("@/components/row-actions-menu", () => ({
-  RowActionsMenu: ({ actions }: { actions: { label: string; onSelect: () => void }[] }) =>
+  RowActionsMenu: ({ actions }: { actions: { label: string; disabled?: boolean; onSelect: () => void }[] }) =>
     createElement("div", null, actions.map((action) =>
-      createElement("button", { key: action.label, "data-action": action.label, onClick: action.onSelect }))),
+      createElement("button", { key: action.label, "data-action": action.label, "data-disabled": String(Boolean(action.disabled)), onClick: action.onSelect }))),
 }));
 
 const SOURCE = "https://x.com/example/status/1234567890";
@@ -175,6 +175,45 @@ describe("Retry in the content list (#823)", () => {
     expect(container.querySelector('tbody [role="alert"]')).toBeNull();
     const queued = listPublishJobsForContentItem(itemId).find(({ status }) => status === "queued")!;
     expect(queued.payloadParsed).toMatchObject(quote);
+  });
+
+  it("offers Retry instead of Edit on a quote that no agent took, and sends the whole job", async () => {
+    const quote = { text: "Worth reading", kind: "quote", sourcePostUrl: SOURCE };
+    const { id: itemId } = createContentItem({
+      body: quote.text, contentType: "post", platformTarget: "x", status: "approved", origin: "authored",
+    });
+    const send = (payload: object) => sendToAgent(new Request(`${APP}/api/content/send-to-agent`, {
+      method: "POST", body: JSON.stringify({ contentItemId: itemId, platforms: ["x"], ...payload }),
+    }));
+    agentTakesJob = false;
+    expect((await send(quote)).status).toBe(503);
+    expect(getContentItem(itemId)?.status).toBe("draft");
+    await show(itemId);
+    await pressRetry();
+    expect(container.querySelector('[data-action="Edit"]')).toBeNull();
+    expect(await problemShown()).toContain("Agent service is down");
+    expect(getContentItem(itemId)?.status).toBe("draft");
+
+    agentTakesJob = true;
+    await pressRetry();
+    await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
+    expect(listPublishJobsForContentItem(itemId).find(({ status }) => status === "queued")?.payloadParsed).toMatchObject(quote);
+  });
+
+  it("keeps Edit on an ordinary draft that no agent took", async () => {
+    const { id: itemId } = createContentItem({
+      body: "Hello", contentType: "post", platformTarget: "x", status: "approved", origin: "authored",
+    });
+    agentTakesJob = false;
+    await sendToAgent(new Request(`${APP}/api/content/send-to-agent`, {
+      method: "POST", body: JSON.stringify({ contentItemId: itemId, platforms: ["x"], text: "Hello" }),
+    }));
+    await show(itemId);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector<HTMLButtonElement>('[data-action="Edit"]')?.dataset.disabled).toBe("false");
+    }, 5_000);
+    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
   });
 
   it.each([

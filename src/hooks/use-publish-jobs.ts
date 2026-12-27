@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PublishJobTarget, PublishPlatformTarget } from "@/lib/publish/types";
+import type { PublishJobKind, PublishJobTarget, PublishPlatformTarget } from "@/lib/publish/types";
 
 export type PublishJobSummary = {
   id: string;
@@ -12,6 +12,8 @@ export type PublishJobSummary = {
     text: string;
     platforms: PublishPlatformTarget[];
     mediaAssetIds: string[];
+    kind?: PublishJobKind;
+    threadTexts?: string[];
   };
   rtxWorkspaceSlug: string | null;
   rtxThreadSlug: string | null;

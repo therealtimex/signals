@@ -5,6 +5,11 @@ export type ContentRowActionKind =
   | "open-platform"
   | "mark-failed";
 
+/** Whether a job posts more than the editor knows, which is the text and the media. */
+export function isMoreThanText(payload: { kind?: string; threadTexts?: string[] } | undefined): boolean {
+  return (payload?.kind ?? "original") !== "original" || Boolean(payload?.threadTexts?.length);
+}
+
 interface ContentRowActionOptions {
   status: string;
   hasRetryPayload: boolean;
@@ -12,6 +17,8 @@ interface ContentRowActionOptions {
   hasPlatformUrl: boolean;
   stale: boolean;
   hasJob: boolean;
+  /** The last job failed, and the editor would send only a part of it. */
+  editorLosesPart?: boolean;
 }
 
 export function getContentRowActionKinds({
@@ -21,10 +28,11 @@ export function getContentRowActionKinds({
   hasPlatformUrl,
   stale,
   hasJob,
+  editorLosesPart = false,
 }: ContentRowActionOptions): ContentRowActionKind[] {
   const actions: ContentRowActionKind[] = [];
 
-  if (status === "draft") actions.push("edit");
+  if (status === "draft") actions.push(editorLosesPart ? "retry" : "edit");
   if (status === "failed" && hasRetryPayload) actions.push("retry");
   if (hasThread) actions.push("open-thread");
   if (hasPlatformUrl) actions.push("open-platform");

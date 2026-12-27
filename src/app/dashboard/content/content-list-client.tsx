@@ -68,6 +68,7 @@ import {
 import {
   getContentRowActionKinds,
   getOpenPlatformLabel,
+  isMoreThanText,
   type ContentRowActionKind,
 } from "./content-row-actions";
 
@@ -282,7 +283,8 @@ function ContentListInner({
       edit: {
         label: "Edit",
         icon: Pencil,
-        disabled: loading,
+        // Until the jobs are read, nobody knows whether the editor has all of this draft.
+        disabled: loading || job === undefined,
         onSelect: () => {
           setComposeDraftId(item.id);
           setComposeOpen(true);
@@ -329,6 +331,7 @@ function ContentListInner({
       hasPlatformUrl: Boolean(platformUrl),
       stale: Boolean(job?.stale),
       hasJob: Boolean(job?.id),
+      editorLosesPart: job?.status === "failed" && isMoreThanText(job.payload),
     }).map((kind) => actionDefinitions[kind]);
   }
 

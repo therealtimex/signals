@@ -128,9 +128,9 @@ describe("retryPublishJob (#823)", () => {
 
   it("doesn't get around the approval of a writing draft", async () => {
     const target = profile("x", "@one");
-    const writing = (text: string) => mergeContentWriting({}, {
+    const writing = (text: string, assetIds: string[] = []) => mergeContentWriting({}, {
       schemaVersion: 1, surface: "x/post", capability: { publish: "direct" },
-      units: buildWritingUnits([text]), targetId: target.id, variantId: "variant-1",
+      units: buildWritingUnits([text]), targetId: target.id, variantId: "variant-1", media: { assetIds },
     });
     const { itemId, jobId } = failedJob({
       platformData: writing("Hello"), targets: [{ platform: "x", targetId: target.id, status: "failed" }],
@@ -139,12 +139,55 @@ describe("retryPublishJob (#823)", () => {
 
     updateContentItem(itemId, { status: "approved", body: "Rewritten", platformData: writing("Rewritten") });
     expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_text_changed" });
+    updateContentItem(itemId, { body: "Hello", platformData: writing("Hello", ["asset-2"]) });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_text_changed" });
+    // The same text and media get as far as the approval, which this draft doesn't have.
+    updateContentItem(itemId, { platformData: writing("Hello") });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "writing_approval_required" });
     expect(listPublishJobsForContentItem(itemId)).toHaveLength(1);
+  });
+
+  describe("on a draft that no agent took", () => {
+    const quote = { kind: "quote", sourcePostUrl: "https://x.com/example/status/1" } as const;
+
+    function draft(payload: Partial<PublishJobPayload>, item: { body?: string; contentType?: "post" | "thread"; platformData?: string } = {}) {
+      const { itemId, jobId } = failedJob({ payload });
+      updateContentItem(itemId, { status: "draft", ...item });
+      return { itemId, jobId };
+    }
+
+    it("sends the whole job while the draft says the same", async () => {
+      const { itemId, jobId } = draft(quote, { body: " Hello\n" });
+      expect(await retry(jobId)).toMatchObject({ success: true, payload: { ...quote, text: "Hello" } });
+      expect(getContentItem(itemId)?.status).toBe("queued");
+    });
+
+    it.each([
+      ["its text was changed", quote, { body: "Changed" }],
+      ["its further posts were changed", { threadTexts: ["Two"] }, { contentType: "thread" as const, platformData: JSON.stringify({ threadTexts: ["Other"] }) }],
+      ["a further post was taken off", { threadTexts: ["Two", "Three"] }, { contentType: "thread" as const, platformData: JSON.stringify({ threadTexts: ["Two"] }) }],
+    ])("sends nothing when %s", async (_name, payload, item) => {
+      const { itemId, jobId } = draft(payload, item);
+      expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "retry_text_changed", httpStatus: 409 });
+      expect(listPublishJobsForContentItem(itemId)).toHaveLength(1);
+      expect(getContentItem(itemId)?.status).toBe("draft");
+      expect(rtx).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["with the same further posts", JSON.stringify({ threadTexts: ["Two"] })],
+      ["that never stored them", null],
+    ])("sends a thread %s", async (_name, platformData) => {
+      const { jobId } = draft({ threadTexts: ["Two"] }, { contentType: "thread", ...(platformData ? { platformData } : {}) });
+      expect(await retry(jobId)).toMatchObject({ success: true, payload: { text: "Hello", threadTexts: ["Two"] } });
+    });
   });
 
   it("is refused on a Dev instance before anything else", async () => {
     const { jobId } = failedJob();
     await expect(retryPublishJob({ jobId }, { ...env, SIGNALS_INSTANCE: "dev" }, rtx as unknown as typeof fetch))
+      .rejects.toBeInstanceOf(ExternalEffectDeniedError);
+    await expect(retryPublishJob({ jobId: "pj_missing" }, { ...env, SIGNALS_INSTANCE: "dev" }))
       .rejects.toBeInstanceOf(ExternalEffectDeniedError);
     expect(getPublishJobById(jobId)?.status).toBe("failed");
     expect(rtx).not.toHaveBeenCalled();
@@ -160,6 +203,13 @@ describe("retryErrorMessage", () => {
     const message = retryErrorMessage({ errorCode, error: "The reason." });
     expect(message).toMatch(/press Retry again|Reload the page|Ask your agent/);
     expect(message).not.toMatch(/\.\.|undefined/);
+  });
+
+  it("names the step before the next try", () => {
+    expect(retryErrorMessage({ errorCode: "standalone", error: "Publishing requires the RealTimeX Local App" }))
+      .toBe("Publishing works only when Signals runs inside RealTimeX. Open Signals there, then press Retry again.");
+    expect(retryErrorMessage({ errorCode: "permission_required" }))
+      .toBe("Grant 'Desktop Runtime Sessions' to Signals in RealTimeX → Local Apps. Then press Retry again.");
   });
 
   it("keeps a text that already says what to do", () => {

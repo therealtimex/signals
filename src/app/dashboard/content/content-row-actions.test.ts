@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getContentRowActionKinds, getOpenPlatformLabel } from "./content-row-actions";
+import { getContentRowActionKinds, getOpenPlatformLabel, isMoreThanText } from "./content-row-actions";
 
 const base = {
   hasRetryPayload: false,
@@ -27,6 +27,26 @@ describe("getContentRowActionKinds", () => {
     expect(
       getContentRowActionKinds({ status: "draft", ...base, hasPlatformUrl: true })
     ).toEqual(["edit", "open-platform"]);
+  });
+});
+
+describe("a draft whose last job failed (#823)", () => {
+  it("has Retry instead of Edit when the editor would send only a part of it", () => {
+    const draft = { status: "draft", ...base, hasRetryPayload: true, hasJob: true };
+    expect(getContentRowActionKinds({ ...draft, editorLosesPart: true })).toEqual(["retry"]);
+    expect(getContentRowActionKinds(draft)).toEqual(["edit"]);
+  });
+
+  it.each([
+    [{ kind: "quote" }, true],
+    [{ kind: "repost" }, true],
+    [{ kind: "original", threadTexts: ["Two"] }, true],
+    [{ kind: "original", threadTexts: [] }, false],
+    [{ kind: "original" }, false],
+    [{}, false],
+    [undefined, false],
+  ])("knows what the editor has of %j", (payload, expected) => {
+    expect(isMoreThanText(payload)).toBe(expected);
   });
 });
 
