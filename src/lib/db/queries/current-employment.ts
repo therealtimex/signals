@@ -1,7 +1,16 @@
-import { asc, inArray, sql } from "drizzle-orm";
+import { asc, inArray, sql, type Placeholder } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { prepareOnce } from "@/lib/db/prepare-once";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
+
+const employmentsOf = (contactIds: (string | Placeholder)[]) =>
+  db
+    .select()
+    .from(contactEmployments)
+    .where(inArray(contactEmployments.contactId, contactIds))
+    .orderBy(asc(contactEmployments.isCurrent), sql`rowid`);
+const employmentsOfOne = prepareOnce(() => employmentsOf([sql.placeholder("id")]).prepare());
 
 /**
  * The employments of these contacts, in the order in which `pickCurrentEmployment` needs them: the
@@ -9,12 +18,7 @@ import type { ContactEmployment } from "@/lib/db/types";
  * in either direction.
  */
 export function readEmploymentsAsStored(contactIds: string[]): ContactEmployment[] {
-  return db
-    .select()
-    .from(contactEmployments)
-    .where(inArray(contactEmployments.contactId, contactIds))
-    .orderBy(asc(contactEmployments.isCurrent), sql`rowid`)
-    .all();
+  return contactIds.length === 1 ? employmentsOfOne().all({ id: contactIds[0] }) : employmentsOf(contactIds).all();
 }
 
 /**

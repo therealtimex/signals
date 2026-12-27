@@ -2,6 +2,7 @@ import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
+import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
@@ -195,8 +196,10 @@ export function listOrgs(opts?: {
   return { data, total };
 }
 
+const orgById = prepareOnce(() => db.select().from(orgs).where(eq(orgs.id, sql.placeholder("id"))).prepare());
+
 export function getOrgById(id: string): Org | undefined {
-  return db.select().from(orgs).where(eq(orgs.id, id)).get();
+  return orgById().get({ id });
 }
 
 export function getOrgByDomain(domain: string): Org | undefined {
