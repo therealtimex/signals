@@ -458,6 +458,10 @@
                             "type": "boolean",
                             "description": "Include the contact's private channels and employments, predicted addresses of a person whose job at that company is private, and local_only events and event roles in events and eventsTotal. Default false, as in query_events."
                           },
+                          "includeEvidence": {
+                            "type": "boolean",
+                            "description": "Add evidence[]: the pages stored for the headline and bio the contact has now, for the company and title of each job, past ones too, and for observed jobs (field, evidenceUrl, observedAt in unix seconds; for a job also orgId and isCurrent, and for the title also title). That of a private job only with includeLocalOnly."
+                          },
                           "runId": {
                             "type": "string",
                             "description": "The Contact Relationship Nurture run you work in. Adds nextStep: the facts for the contact's next step and which steps are open. Any other value is ignored."
@@ -1135,6 +1139,95 @@
                           "createEmployerOrgs": {
                             "type": "boolean",
                             "description": "Default true. False: company and employmentObservations use only organizations that exist. A job at another one isn't stored, its evidence neither, and fields says missing: organization."
+                          },
+                          "requireEvidence": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "company",
+                                "title",
+                                "headline",
+                                "bio",
+                                "employmentObservations"
+                              ]
+                            },
+                            "description": "Write these fields only with evidence. A named field that has no value yet and comes without evidence in fieldSources isn't written: fields says missing: evidence, also when something else is missing too, and strict fails the call. A named headline or bio is taken only from its own field, not from metadata. When employmentObservations, company or title is named, each item of employmentObservations needs an evidenceUrl that fieldSources would take, because an observed job can also set the company and title. A version of Signals whose enrich_contact has no requireEvidence parameter ignores it and writes, so check the parameters first."
+                          },
+                          "fieldSources": {
+                            "type": "object",
+                            "properties": {
+                              "company": {
+                                "type": "object",
+                                "properties": {
+                                  "evidenceUrl": {
+                                    "type": "string",
+                                    "description": "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it."
+                                  },
+                                  "observedAt": {
+                                    "type": "number",
+                                    "description": "Unix seconds when you saw it there. Default: the time of the write."
+                                  }
+                                },
+                                "required": [
+                                  "evidenceUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "title": {
+                                "type": "object",
+                                "properties": {
+                                  "evidenceUrl": {
+                                    "type": "string",
+                                    "description": "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it."
+                                  },
+                                  "observedAt": {
+                                    "type": "number",
+                                    "description": "Unix seconds when you saw it there. Default: the time of the write."
+                                  }
+                                },
+                                "required": [
+                                  "evidenceUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "headline": {
+                                "type": "object",
+                                "properties": {
+                                  "evidenceUrl": {
+                                    "type": "string",
+                                    "description": "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it."
+                                  },
+                                  "observedAt": {
+                                    "type": "number",
+                                    "description": "Unix seconds when you saw it there. Default: the time of the write."
+                                  }
+                                },
+                                "required": [
+                                  "evidenceUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "bio": {
+                                "type": "object",
+                                "properties": {
+                                  "evidenceUrl": {
+                                    "type": "string",
+                                    "description": "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it."
+                                  },
+                                  "observedAt": {
+                                    "type": "number",
+                                    "description": "Unix seconds when you saw it there. Default: the time of the write."
+                                  }
+                                },
+                                "required": [
+                                  "evidenceUrl"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "additionalProperties": false,
+                            "description": "The evidence for a field, stored with the value when this call writes it. The field's result says evidence: stored or not_stored. Read it with get_contact includeEvidence."
                           },
                           "employmentObservations": {
                             "type": "array",
