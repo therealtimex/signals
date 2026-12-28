@@ -654,6 +654,10 @@ export type TerminalRuntimeSessionSnapshot = {
    * message written while another turn was running. The session can look idle meanwhile.
    */
   untrackedInput?: boolean;
+  /** RealTimeX's id for this start of the terminal. */
+  startupAttemptId?: string;
+  /** The end of the last turn that RealTimeX saw end, in epoch milliseconds. */
+  lastTurnCompleteAtMs?: number;
 };
 
 export type TerminalRuntimeSessionInspection = {
@@ -704,7 +708,8 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
         ? (session.chatLinkedBackgroundActivity as TerminalRuntimeSessionSnapshot["chatLinkedBackgroundActivity"])
         : undefined;
 
-    const { untrackedInput } = (session.turnEvidence ?? {}) as { untrackedInput?: unknown };
+    const { untrackedInput, lastTurnCompleteAtMs } = (session.turnEvidence ?? {}) as Record<string, unknown>;
+    const { attemptId } = (session.startup ?? {}) as Record<string, unknown>;
 
     sessions.push({
       id,
@@ -728,6 +733,9 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
         : undefined,
       chatLinkedBackgroundActivity: backgroundActivity,
       untrackedInput: typeof untrackedInput === "boolean" ? untrackedInput : undefined,
+      startupAttemptId: typeof attemptId === "string" ? attemptId : undefined,
+      lastTurnCompleteAtMs:
+        typeof lastTurnCompleteAtMs === "number" ? lastTurnCompleteAtMs : undefined,
     });
     sessionsById.set(id, sessions.at(-1)!);
   };

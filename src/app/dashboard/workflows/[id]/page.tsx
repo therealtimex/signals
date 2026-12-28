@@ -23,6 +23,7 @@ import { listSnowballCandidates } from "@/lib/workflows/snowball-candidates";
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
 import { buildNurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
+import { withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
 import { WorkflowRunCandidates } from "./workflow-run-candidates";
 import { WorkflowRunNextSteps } from "./workflow-run-next-steps";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
@@ -134,7 +135,7 @@ export default async function WorkflowDetailPage({
 
       {/* All dynamic content handled by client component */}
       <WorkflowRunLive
-        initialRun={withoutStoredStop(run)}
+        initialRun={withoutWaitingStart(withoutStoredStop(run))}
         initialAgentThread={resolveWorkflowRunAgentThread(run)}
         subjects={subjects}
         contactsCreated={countContactsByCreatedWorkflowRun(id)}

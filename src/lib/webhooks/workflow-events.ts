@@ -4,6 +4,8 @@ import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates, contacts, contactIdentities } from "@/lib/db/schema";
 import {
   dispatchWorkflowCascade,
+  listStoredRunEndFollowOns,
+  nameContactsNotPassedOn,
   readWorkflowCascadeConfig,
   withFailedStart,
   type DispatchCascadeResult,
@@ -35,6 +37,7 @@ import {
 import { requestWorkflowOrchestratorTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
 import { runTemplateViaRtx, getRtxRefsFromRunConfig } from "@/lib/agents/run-template-via-rtx";
 import { isRtxEmbedded } from "@/lib/rtx/env";
+import { isWaitingRun, readRunAhead } from "@/lib/rtx/waiting-run-record";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resolveOutboundWorkflowWebhookUrl } from "@/lib/webhooks/rtx-webhook-url";
 import { resolveRunCohort } from "@/lib/workflows/run-cohort";
@@ -122,8 +125,9 @@ const launches = ((globalThis as { [LAUNCHES_KEY]?: Map<string, Promise<unknown>
 /**
  * Start a follow-on run at most once (#812), with the runner for its kind. A launch that fails is recorded in
  * the run, and nothing is thrown. Reports that arrive together share one launch. A run that is
- * still `pending` afterwards was never handed over: Signals stopped before its launch, or ran
- * without RealTimeX. The answer says whether it was this call that launched the run.
+ * still `pending` afterwards waits for its turn (#556) or was never handed over: Signals stopped before
+ * its launch, or ran without RealTimeX. The answer says whether it was this call that launched the run,
+ * also when the run then waits.
  */
 export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
   const atWork = launches.get(childRunId);
@@ -131,11 +135,24 @@ export async function launchFollowOnOnce(childRunId: string): Promise<boolean> {
     await atWork;
     return false;
   }
-  if (getWorkflowRun(childRunId)?.status !== "pending") return false;
+  const child = getWorkflowRun(childRunId);
+  // One that waits for its turn is sent by `sendWaitingRuns`, and by nothing else.
+  if (child?.status !== "pending" || isWaitingRun(child)) return false;
   const launch = launchImmediateCascadeChild(childRunId).finally(() => launches.delete(childRunId));
   launches.set(childRunId, launch);
   await launch;
   return true;
+}
+
+/** Start the follow-on runs that a stop of Signals left behind. The maintenance pass doesn't wait for them. */
+export function startStoredFollowOns(): string[] {
+  if (!isRtxEmbedded()) return [];
+  const stored = listStoredRunEndFollowOns();
+  for (const childRunId of stored) {
+    launchFollowOnOnce(childRunId).catch((error) =>
+      console.warn(`[workflow-events] could not start the stored follow-on run ${childRunId}:`, error));
+  }
+  return stored;
 }
 
 async function launchImmediateCascadeChild(childRunId: string): Promise<void> {
@@ -507,12 +524,17 @@ export async function emitWorkflowCompletedEvent(
         cascadeResult.childRunIds.map((id) => mayLaunch && launchFollowOnOnce(id)),
       );
       cascadeResult = {
-        ...cascadeResult,
-        childRuns: cascadeResult.childRunIds.map((id, index) => ({
-          runId: id,
-          status: getWorkflowRun(id)?.status ?? "unknown",
-          startedNow: started[index]!,
-        })),
+        ...nameContactsNotPassedOn(cascadeResult, cascadeContactIds),
+        childRuns: cascadeResult.childRunIds.map((id, index) => {
+          const child = getWorkflowRun(id);
+          const waiting = readRunAhead(child);
+          return {
+            runId: id,
+            status: child?.status ?? "unknown",
+            startedNow: started[index]! && !waiting,
+            ...(waiting ? { waiting } : {}),
+          };
+        }),
       };
     }
   }

@@ -9,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { Badge } from "@/components/ui/badge";
 import {
   BookOpen,
@@ -285,7 +286,9 @@ export function WorkflowListView({
             // Use templateCategory for the type badge (e.g. "Content" instead of "Agent")
             const typeLabel = (templateCategory ? CATEGORY_LABELS[templateCategory] : null)
               ?? TYPE_LABELS[run.workflowType] ?? run.workflowType;
-            const statusConfig = STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
+            const statusConfig = isWaitingRun(run)
+              ? { ...STATUS_CONFIG.pending, label: "Waiting" }
+              : STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
             const StatusIcon = statusConfig.icon;
             const subjects = subjectsByRunId[run.id] ?? [];
             const workflowRunHref = `/dashboard/workflows/${run.id}`;

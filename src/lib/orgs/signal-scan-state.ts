@@ -1,6 +1,7 @@
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { COMPANY_SIGNAL_SCAN_TEMPLATE_NAME } from "@/lib/db/seed-templates";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 
 export type OrgSignalScanState = {
   status: "idle" | "pending" | "succeeded" | "partial" | "failed";
@@ -8,6 +9,8 @@ export type OrgSignalScanState = {
   permissionDenied: boolean;
   lastRunAt: number | null;
   message: string | null;
+  /** The run, while it waits for its turn. */
+  waitingRunId?: string;
 };
 
 const STALE_AFTER_SECONDS = 7 * 86_400;
@@ -59,5 +62,8 @@ export function getOrgSignalScanState(
   const status = ["pending", "running", "paused"].includes(run.status) ? "pending"
     : run.status === "failed" || run.status === "cancelled" ? "failed"
       : result.partial === true || errors.length > 0 ? "partial" : "succeeded";
-  return { status, stale, permissionDenied, lastRunAt, message };
+  return {
+    status, stale, permissionDenied, lastRunAt, message,
+    ...(isWaitingRun(run) ? { waitingRunId: run.id } : {}),
+  };
 }

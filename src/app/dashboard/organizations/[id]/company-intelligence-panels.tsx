@@ -12,6 +12,7 @@ import type { OrgSignalScanState } from "@/lib/orgs/signal-scan-state";
 import { companyActionError, type CompanyActionFeedback } from "@/lib/orgs/company-action-errors";
 import { emailCandidateActionSuccessMessage } from "@/lib/orgs/email-candidate-feedback";
 import { webAddress } from "@/lib/platforms/content-platform";
+import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 import {
   Table,
   TableBody,
@@ -425,8 +426,10 @@ export function CompanyFeed({ orgId, initial, category, followedAt, signalScanSt
     try {
       const response = await fetch(`/api/orgs/${orgId}/signal-scan`, { method: "POST" });
       if (response.ok) {
-        setFeedback({ kind: "success", message: "Signal scan started." });
-        setLocalScanState({ status: "pending", stale: scanState?.stale ?? true, permissionDenied: false, lastRunAt: scanState?.lastRunAt ?? null, message: null });
+        const answer = (await response.json().catch(() => ({}))) as { workflowRunId?: string; waiting?: unknown };
+        const waitingRunId = answer.waiting ? answer.workflowRunId : undefined;
+        setFeedback({ kind: "success", message: waitingRunId ? "Signal scan requested." : "Signal scan started." });
+        setLocalScanState({ status: "pending", stale: scanState?.stale ?? true, permissionDenied: false, lastRunAt: scanState?.lastRunAt ?? null, message: null, waitingRunId });
       } else {
         const error = await companyActionError(response, "Signal scan could not start.");
         setFeedback(error);
@@ -477,7 +480,7 @@ export function CompanyFeed({ orgId, initial, category, followedAt, signalScanSt
       <CardHeader className="flex-row items-center justify-between gap-3"><CardTitle className="capitalize">{category === "note" ? "Notes" : category}</CardTitle><div className="flex flex-wrap gap-2">{category === "signal" ? <><Button variant="outline" size="sm" disabled={pending} onClick={toggleFollow}>{followed ? "Unfollow" : "Follow"}</Button><Button variant="outline" size="sm" disabled={pending} onClick={createFollowUpTask}><ClipboardPlus className="size-3.5" />Create task</Button>{onLaunchWorkflow ? <Button variant="outline" size="sm" onClick={onLaunchWorkflow}><Play className="size-3.5" />Snowball workflow</Button> : null}<Button size="sm" disabled={pending} onClick={scan}>{pending ? <Loader2 className="size-3.5 animate-spin" /> : <Radio className="size-3.5" />}Scan now</Button></> : null}</div></CardHeader>
       <CardContent className="space-y-4">
         {category === "note" ? <div className="space-y-2"><Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add company context for people and agents…" /><Button size="sm" disabled={pending || !note.trim()} onClick={addNote}>Add note</Button></div> : null}
-        {category === "signal" && scanState ? <div className="space-y-2 text-sm" aria-live="polite">{scanState.permissionDenied ? <p className="rounded border border-destructive/40 bg-destructive/5 p-3">Signal scan permission was denied. Check the RealTimeX workspace connection.</p> : null}{scanState.status === "pending" ? <p className="rounded border p-3">Signal scan is in progress. Existing results remain visible.</p> : null}{scanState.status === "partial" ? <p className="rounded border border-amber-500/40 bg-amber-500/5 p-3">The last scan was partial. {scanState.message}</p> : null}{scanState.status === "failed" && !scanState.permissionDenied ? <p className="rounded border border-destructive/40 bg-destructive/5 p-3">The last scan failed. {scanState.message}</p> : null}{scanState.stale && scanState.status !== "pending" ? <p className="rounded border border-amber-500/40 bg-amber-500/5 p-3">Signal coverage is stale or has not been scanned yet.</p> : null}</div> : null}
+        {category === "signal" && scanState ? <div className="space-y-2 text-sm" aria-live="polite">{scanState.permissionDenied ? <p className="rounded border border-destructive/40 bg-destructive/5 p-3">Signal scan permission was denied. Check the RealTimeX workspace connection.</p> : null}{scanState.status === "pending" ? <p className="rounded border p-3">{scanState.waitingRunId ? <>{RUN_WAITS_TEXT}{" "}<Link href={`/dashboard/workflows/${scanState.waitingRunId}`} className="font-medium underline underline-offset-2">Open the run</Link></> : "Signal scan is in progress. Existing results remain visible."}</p> : null}{scanState.status === "partial" ? <p className="rounded border border-amber-500/40 bg-amber-500/5 p-3">The last scan was partial. {scanState.message}</p> : null}{scanState.status === "failed" && !scanState.permissionDenied ? <p className="rounded border border-destructive/40 bg-destructive/5 p-3">The last scan failed. {scanState.message}</p> : null}{scanState.stale && scanState.status !== "pending" ? <p className="rounded border border-amber-500/40 bg-amber-500/5 p-3">Signal coverage is stale or has not been scanned yet.</p> : null}</div> : null}
         {feedback ? <p className={feedback.kind === "success" ? "text-sm" : feedback.kind === "permission" ? "rounded border border-destructive/40 bg-destructive/5 p-3 text-sm" : feedback.kind === "not_embedded" ? "rounded border border-amber-500/40 bg-amber-500/5 p-3 text-sm" : "text-sm text-destructive"} role="status">{feedback.message}</p> : null}
         {visible.length === 0 ? (
           <div className="rounded-lg border border-dashed p-10 text-center"><p className="font-medium">No {category === "note" ? "notes" : `${category} items`} yet</p><p className="mt-1 text-sm text-muted-foreground">{category === "signal" ? "Follow this company or scan for funding, hiring, leadership, product, and news signals." : "Company and relationship history will appear here."}</p></div>

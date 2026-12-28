@@ -17,6 +17,7 @@ import {
   UNCERTAIN_DISPATCH_CLEANUP_REASON,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
+import { WAITING_RUN_CONFIG_KEY } from "@/lib/rtx/waiting-run-record";
 import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision-result";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
@@ -230,6 +231,9 @@ export function listActiveContactWebResearchRuns(): WorkflowRun[] {
         sql`${workflowRuns.status} IN ('pending', 'running')`,
         sql`json_valid(${workflowRuns.config})`,
         sql`json_type(${workflowRuns.config}, '$.contactWebResearch') = 'object'`,
+        // A run that waits in Signals has no agent that could be lost (#556).
+        sql`NOT (${workflowRuns.status} = 'pending'
+          AND json_type(${workflowRuns.config}, ${`$.${WAITING_RUN_CONFIG_KEY}`}) IS NOT NULL)`,
       ),
     )
     .all();

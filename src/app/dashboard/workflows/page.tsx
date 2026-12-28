@@ -1,5 +1,6 @@
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
+import { withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import { resolveWorkflowRunSubjects } from "@/lib/workflows/workflow-run-subjects";
 import { getPlatformImportStats } from "@/lib/workflows/import-stats";
@@ -46,7 +47,7 @@ function enrichRunsWithTemplateData(runs: WorkflowRun[]): WorkflowRun[] {
 
 export default function WorkflowsPage() {
   const result = listWorkflowRuns({ pageSize: 100, topLevelOnly: true });
-  const enrichedRuns = enrichRunsWithTemplateData(result.data.map(withoutStoredStop));
+  const enrichedRuns = enrichRunsWithTemplateData(result.data.map((run) => withoutWaitingStart(withoutStoredStop(run))));
   const subjectsByRunId = resolveWorkflowRunSubjects(enrichedRuns);
 
   return (

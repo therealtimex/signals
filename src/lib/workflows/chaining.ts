@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import type { WorkflowType } from "@/lib/workflows/types";
@@ -79,7 +80,13 @@ export interface DispatchCascadeResult {
   /** Those of `childRunIds` that were there already. */
   existingChildRunIds?: string[];
   /** The state of each of `childRunIds` once this report has started what was left to start. */
-  childRuns?: Array<{ runId: string; status: string; startedNow: boolean }>;
+  childRuns?: Array<{
+    runId: string;
+    status: string;
+    startedNow: boolean;
+    /** Signals normally starts this run by itself when the agent of its workflow is done (#556). */
+    waiting?: { behindRunId: string | null };
+  }>;
   contactsNotPassedOn?: ContactsNotPassedOn[];
   reason?: string;
 }
@@ -90,9 +97,10 @@ const STARTED_BY_KEY = "startedBy";
 /** In the same place: the run failed at its start, and certainly nobody works with its contacts. */
 const START_FAILED_KEY = "startFailed";
 
-/** The `config` of a follow-on run whose start failed. */
-export function withFailedStart(config: string | null): string {
+/** The `config` of a follow-on run whose start failed. Any other run keeps its own. */
+export function withFailedStart(config: string | null): string | null {
   const parsed = parseTemplateConfig(config);
+  if (!parsed[CASCADE_CONFIG_KEY]) return config;
   return JSON.stringify({
     ...parsed,
     [CASCADE_CONFIG_KEY]: { ...(parsed[CASCADE_CONFIG_KEY] as object | undefined), [START_FAILED_KEY]: true },
@@ -109,6 +117,30 @@ function runEndFollowOnId(parentRunId: string, action: FollowOnActionType): stri
 
 function readCascadeRecord(run: WorkflowRun): Record<string, unknown> {
   return parseTemplateConfig(JSON.stringify(parseTemplateConfig(run.config)[CASCADE_CONFIG_KEY] ?? {}));
+}
+
+/** Its own report normally starts a run within this time, so a younger one isn't left behind. */
+const STORED_START_AFTER_S = 2 * 60;
+/** An older one stays: nobody expects it any more, and it can come from a time without RealTimeX. */
+const STORED_START_BEFORE_S = 24 * 60 * 60;
+
+/**
+ * Follow-on runs that the end of a run stored and that nothing started, for example because Signals
+ * stopped in between. Whoever starts one goes through `launchFollowOnOnce`.
+ */
+export function listStoredRunEndFollowOns(nowMs = Date.now()): string[] {
+  const nowS = Math.floor(nowMs / 1000);
+  return db.select().from(workflowRuns)
+    .where(and(
+      eq(workflowRuns.status, "pending"),
+      gte(workflowRuns.createdAt, nowS - STORED_START_BEFORE_S),
+      lte(workflowRuns.createdAt, nowS - STORED_START_AFTER_S),
+      sql`json_valid(${workflowRuns.config})`,
+      sql`json_extract(${workflowRuns.config}, ${`$.${CASCADE_CONFIG_KEY}.${STARTED_BY_KEY}`}) = 'run_end'`,
+    ))
+    .orderBy(asc(workflowRuns.createdAt))
+    .all()
+    .flatMap((run) => (isWaitingRun(run) ? [] : [run.id]));
 }
 
 /** The profile pipeline works on the contacts it is given and can do nothing without them. */
@@ -153,12 +185,46 @@ function contactsUnknownTo(child: WorkflowRun, contactIds: string[]): string[] {
         .where(and(eq(workflowRuns.parentWorkflowId, child.parentWorkflowId), eq(workflowRuns.templateId, child.templateId)))
         .all()
     : [];
+  return contactsMissingFrom([child, ...siblings], contactIds);
+}
+
+function contactsMissingFrom(runs: WorkflowRun[], contactIds: string[]): string[] {
   const known = new Set<string>();
-  for (const run of [child, ...siblings]) {
+  for (const run of runs) {
     if (run.status === "failed" && readCascadeRecord(run)[START_FAILED_KEY] === true) continue;
     for (const id of contactsPassedTo(run)) known.add(id);
   }
   return contactIds.filter((id) => !known.has(id));
+}
+
+/**
+ * Name the contacts that the follow-on runs of an answer don't have. Once more after their start,
+ * because a run that fails there has nobody.
+ */
+export function nameContactsNotPassedOn(
+  result: DispatchCascadeResult,
+  contactIds: string[],
+): DispatchCascadeResult {
+  const all = [...new Set(contactIds)];
+  const contactsNotPassedOn = (result.childRunIds ?? []).flatMap((childRunId): ContactsNotPassedOn[] => {
+    const child = db.select().from(workflowRuns).where(eq(workflowRuns.id, childRunId)).get();
+    const template = child?.templateId
+      ? db.select().from(workflowTemplates).where(eq(workflowTemplates.id, child.templateId)).get()
+      : undefined;
+    const action = FOLLOW_ON_ACTION_OPTIONS.find(({ value, targetTemplateName }) =>
+      // By its id too, because somebody can have renamed the workflow since.
+      (template && targetTemplateName === template.name) ||
+      (child?.parentWorkflowId && runEndFollowOnId(child.parentWorkflowId, value) === child.id))?.value;
+    if (!child || !action) return [];
+    // At the end of a run, an agent may have started a run for some of the rest before. An agent that
+    // dispatches a run itself hears only about that one.
+    const rest = readCascadeRecord(child)[STARTED_BY_KEY] === "dispatch"
+      ? contactsMissingFrom([child], all)
+      : contactsUnknownTo(child, all);
+    return rest.length > 0 ? [{ followOnAction: action, childRunId, contactIds: rest }] : [];
+  });
+  const { contactsNotPassedOn: _before, ...others } = result;
+  return contactsNotPassedOn.length > 0 ? { ...others, contactsNotPassedOn } : others;
 }
 
 /**
@@ -206,7 +272,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
   const childRunIds: string[] = [];
   const existingChildRunIds: string[] = [];
-  const contactsNotPassedOn: ContactsNotPassedOn[] = [];
   const targetTemplateNames: string[] = [];
   const leftOut: FollowOnActionType[] = [];
   const createdContactIds = [...new Set(input.createdContactIds)];
@@ -220,10 +285,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
       childRunIds.push(existing.id);
       existingChildRunIds.push(existing.id);
       if (targetTemplate) targetTemplateNames.push(targetTemplate.name);
-      const contactIds = contactsUnknownTo(existing, createdContactIds);
-      if (contactIds.length > 0) {
-        contactsNotPassedOn.push({ followOnAction: action, childRunId: existing.id, contactIds });
-      }
       continue;
     }
     if (!targetTemplate) continue;
@@ -261,13 +322,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
     childRunIds.push(childRun.id);
     targetTemplateNames.push(targetTemplate.name);
-    // At the end of a run, an agent may have started a run for some of the rest before.
-    const contactIds = input.atRunEnd
-      ? contactsUnknownTo(childRun, createdContactIds)
-      : createdContactIds.slice(passedOn.length);
-    if (contactIds.length > 0) {
-      contactsNotPassedOn.push({ followOnAction: action, childRunId: childRun.id, contactIds });
-    }
   }
 
   const reason = leftOut.length > 0
@@ -281,7 +335,7 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     };
   }
 
-  return {
+  return nameContactsNotPassedOn({
     triggered: true,
     childRunIds,
     childRunId: childRunIds[0],
@@ -290,7 +344,6 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     followOnActions: actionsToExecute,
     followOnAction: actionsToExecute[0],
     ...(existingChildRunIds.length > 0 ? { existingChildRunIds } : {}),
-    ...(contactsNotPassedOn.length > 0 ? { contactsNotPassedOn } : {}),
     ...(reason ? { reason } : {}),
-  };
+  }, createdContactIds);
 }

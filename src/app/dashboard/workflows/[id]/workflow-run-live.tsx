@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { Badge } from "@/components/ui/badge";
 import {
   CheckCircle,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/browser/navigation-blocked";
 import { WorkflowDetailSteps } from "./workflow-detail-steps";
 import { BlockedWebsiteCallouts } from "@/components/blocked-website-callout";
+import { WaitingRunCard } from "./waiting-run-card";
 import { PipelineRunCard } from "./pipeline-run-card";
 import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
@@ -181,7 +183,9 @@ export function WorkflowRunLive({
   const navigationDenials = data?.navigationDenials ?? initialNavigationDenials;
   const subjectById = workflowSubjectLookup(subjects);
 
-  const statusConfig = STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
+  const statusConfig = isWaitingRun(run)
+    ? { ...STATUS_CONFIG.pending, label: "Waiting" }
+    : STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
   const StatusIcon = statusConfig.icon;
   const isAgent = run.workflowType === "agent";
   const totalTokens = run.inputTokens + run.outputTokens;
@@ -254,6 +258,7 @@ export function WorkflowRunLive({
         </Badge>
       </div>
 
+      <WaitingRunCard run={run} />
       <BlockedWebsiteCallouts denials={navigationDenials} />
 
       {pipelineCtx && (

@@ -37,7 +37,22 @@ import {
   getSignalsRtxWorkspaceSlug,
 } from "@/lib/rtx/cli-provisioning";
 import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
-import { takeRunThread, type RunThread } from "@/lib/rtx/run-thread";
+import { putWaitingRunBack } from "@/lib/db/queries/waiting-runs";
+import { mintEventReportKey } from "@/lib/workflows/event-sources/access";
+import {
+  takeRunThread,
+  type Inspect,
+  type RunHasToWait,
+  type RunThread,
+  withCallTimeout,
+} from "@/lib/rtx/run-thread";
+import {
+  WAITING_RUN_CONFIG_KEY,
+  isWaitingRun,
+  readWaitingRunRecord,
+  withoutWaitingStart,
+  type WaitingRunStart,
+} from "@/lib/rtx/waiting-run-record";
 import { RUN_THREAD_CONFIG_KEY, type RunThreadRecord } from "@/lib/rtx/run-thread-record";
 import { buildSeparateThreadName, describeRunScope } from "@/lib/workflows/run-scope";
 import type { TemplateThreadLiveness } from "@/lib/rtx/template-thread-liveness";
@@ -46,6 +61,7 @@ import { isRtxEmbedded } from "@/lib/rtx/env";
 import { resolveSignalsBaseUrlFromEnv } from "@/lib/rtx/resolve-signals-base-url";
 import {
   dispatchTerminalAgentViaSendMessage,
+  isConnectionRefused,
   openRtxRuntimeLauncher,
 } from "@/lib/rtx/runtime-sessions";
 import {
@@ -174,6 +190,15 @@ export type RunTemplateViaRtxInput = {
   contactRunbook?: ContactRunbookRef;
   /** Set by `dispatchGoalTactic` only: the thread the report of a nurture run goes to (#553). */
   replyThread?: ReplyThreadInput;
+  /**
+   * Set by `dispatchGoalTactic` only: Signals made `systemPrompt` itself, and makes it again if the run
+   * has to wait. A waiting run doesn't store it, because it can hold what is private.
+   */
+  goalTacticPrompt?: { includeLocalOnly: boolean };
+  /** For a caller that needs to know at once whether an agent has the run (#556). */
+  cannotWait?: boolean;
+  /** Set by the pass that sends waiting runs only (#556). */
+  waited?: { since: number; inspect: Inspect };
 };
 
 /** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
@@ -184,7 +209,25 @@ export const UNCERTAIN_DISPATCH_MESSAGE =
 
 export type RunTemplateViaRtxResult =
   | {
+      /** The run waits in Signals until the agent of its template is done (#556). Nothing was sent. */
       success: true;
+      waiting: RunHasToWait & { message: string };
+      workflowRunId: string;
+      workflowRun: WorkflowRun;
+      workspaceSlug: null;
+      threadSlug: null;
+      threadPath: null;
+      threadResolution: null;
+      dispatchState?: undefined;
+      dispatchMessage?: undefined;
+      contactRunbook?: undefined;
+      replyThread?: undefined;
+      /** For an event whose guests are read with a sign-in. The report opens after the run was sent. */
+      eventReportCapability?: { token: string };
+    }
+  | {
+      success: true;
+      waiting?: undefined;
       workflowRunId: string;
       workspaceSlug: string;
       threadSlug: string;
@@ -214,6 +257,76 @@ export type RunTemplateViaRtxResult =
       details?: Record<string, unknown>;
       eventReportCapability?: NonNullable<SnowballSourcePreparation["eventReportCapability"]>;
     };
+
+/** Whether a run can store a protected guest report, by what is known before its source is read. */
+function mayStoreGuestReport(config: Record<string, unknown>): boolean {
+  if (!isNetworkSnowballTemplateConfig(config)) return false;
+  const { seedType, seedValue, participantAccess } = readNetworkSnowballConfig(config);
+  return (
+    seedType === "source_url" &&
+    participantAccess.enabled &&
+    Boolean(participantAccess.browserSessionName) &&
+    resolveSnowballSourceUrl(seedValue ?? "")?.capabilities.signedInRead === true
+  );
+}
+
+/** What the start needs again when the run is sent. */
+function readWaitingRunStart(input: RunTemplateViaRtxInput, eventReportKeyHash?: string): WaitingRunStart {
+  return {
+    ...(eventReportKeyHash ? { eventReportKeyHash } : {}),
+    config: input.config,
+    ...(input.goalTacticPrompt
+      ? { goalTacticPrompt: input.goalTacticPrompt }
+      : { systemPrompt: input.systemPrompt }),
+    goalTacticDispatch: input.goalTacticDispatch,
+    contactRunbook: input.contactRunbook,
+    replyThread: input.replyThread,
+  };
+}
+
+/** What a caller is told about a run that waits. Agents read it, too. */
+export const WAITING_RUN_MESSAGE =
+  "The run waits in Signals for its turn, because runs of one workflow go one after the other. Signals normally " +
+  "starts it when the agent is done with the run ahead. Don't start it again, and don't wait for its " +
+  "result in this turn.";
+
+function describeWaitingRun(
+  run: WorkflowRun,
+  behindRunId: string | null,
+): Extract<RunTemplateViaRtxResult, { waiting: object }> {
+  return {
+    success: true,
+    waiting: { behindRunId, message: WAITING_RUN_MESSAGE },
+    workflowRunId: run.id,
+    workflowRun: withoutWaitingStart(run),
+    workspaceSlug: null,
+    threadSlug: null,
+    threadPath: null,
+    threadResolution: null,
+  };
+}
+
+/** RealTimeX didn't confirm a new conversation. It may be there, and another try would make another one. */
+function mayHaveLeftThread(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "whileCreatingThread" in error &&
+    isNoAnswerAtAll(error) &&
+    !isConnectionRefused(error)
+  );
+}
+
+/** RealTimeX didn't answer, or only that it can't, and has made nothing: worth another try later. */
+function isNoAnswer(error: unknown): boolean {
+  return isNoAnswerAtAll(error) && !mayHaveLeftThread(error);
+}
+
+function isNoAnswerAtAll(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { status } = error as Error & { status?: unknown };
+  if (typeof status === "number") return status >= 500;
+  return error.name === "TimeoutError" || error.name === "AbortError" || error.message === "fetch failed";
+}
 
 function buildStoredRunConfig(
   template: WorkflowTemplate,
@@ -346,6 +459,12 @@ export async function runTemplateViaRtx(
     };
   }
 
+  // A run that waits is sent by `sendWaitingRuns` alone, however often its start is repeated.
+  const known = input.existingRunId && !input.waited ? getWorkflowRun(input.existingRunId) : undefined;
+  if (known && isWaitingRun(known)) {
+    return describeWaitingRun(known, readWaitingRunRecord(known.config)!.behindRunId);
+  }
+
   const template = getTemplate(input.templateId);
   if (!template) {
     return {
@@ -377,6 +496,13 @@ export async function runTemplateViaRtx(
   delete mergedConfig[REPLY_THREAD_CONFIG_KEY];
   // Signals chooses the thread, and a run doesn't inherit another one's (#556).
   delete mergedConfig[RUN_THREAD_CONFIG_KEY];
+  // A record of waiting comes from Signals, too. A run that is sent now keeps its own, so that it can
+  // wait again if Signals stops before the hand-off.
+  delete mergedConfig[WAITING_RUN_CONFIG_KEY];
+  const waitedRecord = input.waited && input.existingRunId
+    ? readWaitingRunRecord(getWorkflowRun(input.existingRunId)?.config)
+    : null;
+  if (waitedRecord) mergedConfig[WAITING_RUN_CONFIG_KEY] = waitedRecord;
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -557,6 +683,7 @@ export async function runTemplateViaRtx(
   let snowballIdentityScopeMinted = false;
   let sourcePreparation: SnowballSourcePreparation | null = null;
   let threadLivenessFailure: Extract<TemplateThreadLiveness, { alive: false }> | null = null;
+  let hasThread = false;
 
   /**
    * Drop the composed dispatch's capability when the dispatch never happened.
@@ -607,10 +734,12 @@ export async function runTemplateViaRtx(
       getSignalsRtxWorkspaceSlug(env),
       "Signals",
       env,
-      fetchImpl
+      withCallTimeout(fetchImpl)
     );
+    const eventReportKey =
+      !input.cannotWait && !waitedRecord && mayStoreGuestReport(mergedConfig) ? mintEventReportKey() : null;
     const threadName = resolveTemplateThreadName(template);
-    const thread: Omit<RunThread, "record"> & { record?: RunThreadRecord } = input.freshThread
+    const thread: (Omit<RunThread, "record"> & { record?: RunThreadRecord }) | RunHasToWait = input.freshThread
       ? await getOrCreateTemplateThread(
           {
             template,
@@ -622,7 +751,34 @@ export async function runTemplateViaRtx(
           env,
           fetchImpl,
         )
-      : await takeRunThread({ template, workspaceSlug, threadName, runId: run.id }, env, fetchImpl);
+      : await takeRunThread(
+          {
+            template,
+            workspaceSlug,
+            threadName,
+            runId: run.id,
+            waiting: input.cannotWait
+              ? null
+              : {
+                  since: input.waited?.since ?? Date.now(),
+                  start: waitedRecord?.start ?? readWaitingRunStart(input, eventReportKey?.capabilityHash),
+                },
+            inspect: input.waited?.inspect,
+          },
+          env,
+          fetchImpl,
+        );
+    // Before any lease, token or brief: they are made when the run is sent.
+    if ("behindRunId" in thread) {
+      return {
+        ...describeWaitingRun(getWorkflowRun(run.id) ?? run, thread.behindRunId),
+        ...(eventReportKey ? { eventReportCapability: { token: eventReportKey.capability } } : {}),
+      };
+    }
+    hasThread = true;
+    if (thread.unsure && waitedRecord) {
+      mergedConfig[WAITING_RUN_CONFIG_KEY] = { ...waitedRecord, sentUnsure: true };
+    }
     if (thread.record) mergedConfig[RUN_THREAD_CONFIG_KEY] = thread.record;
     if (thread.replaced) {
       const { liveness, staleThreadSlug } = thread.replaced;
@@ -678,6 +834,7 @@ export async function runTemplateViaRtx(
             traversal: snowball.eventTraversal,
             participantAccess: snowball.participantAccess,
             writeGraphEdges: snowball.autoLinkGraphEdges && !snowball.requireApproval,
+            eventReportKeyHash: waitedRecord?.start.eventReportKeyHash,
             fetchImpl,
             transport: sourceTransport,
             env,
@@ -1386,7 +1543,15 @@ export async function runTemplateViaRtx(
         : {}),
     };
   } catch (error) {
+    // A run that has waited can go on waiting, as long as nothing was taken for it.
+    if (waitedRecord && !hasThread && isNoAnswer(error)) {
+      const held = putWaitingRunBack(run.id);
+      if (held) return describeWaitingRun(held, waitedRecord.behindRunId);
+    }
     let message = error instanceof Error ? error.message : "Launch failed";
+    if (waitedRecord && mayHaveLeftThread(error)) {
+      message = `RealTimeX didn't confirm the new conversation for this run, so Signals sent nothing. You can start the run again. (${message})`;
+    }
     if (!dispatchAccepted) {
       try {
         releaseLauncherOwnedResources();

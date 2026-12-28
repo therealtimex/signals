@@ -338,9 +338,9 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
     expect(getTemplate(template.id)?.rtxThreadSlug).toBe(SHARED_THREAD);
   });
 
-  it("reuses the shared thread when a running run's session is still listed", async () => {
+  it("waits for the shared thread when a running run's session is still listed", async () => {
     const template = researchTemplateOnSharedThread();
-    previousRunOnSharedThread(template.id, {
+    const previous = previousRunOnSharedThread(template.id, {
       status: "running",
       dispatch: { state: "accepted", sessionId: "cli-agent:working" },
       dispatchedAgoMs: 5 * 60 * 1000,
@@ -358,13 +358,14 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
 
     const result = await dispatchResearch(template.id, fetchImpl);
 
-    expect(result).toMatchObject({ success: true, threadSlug: SHARED_THREAD });
-    expect(sendTargets(fetchImpl)).toEqual([SHARED_THREAD]);
+    expect(result).toMatchObject({ success: true, waiting: { behindRunId: previous.id } });
+    expect(sendTargets(fetchImpl)).toEqual([]);
+    expect(getTemplate(template.id)?.rtxThreadSlug).toBe(SHARED_THREAD);
   });
 
-  it("keeps the shared thread when RTX cannot list its sessions (unknown is not dead)", async () => {
+  it("waits for the shared thread when RTX cannot list its sessions (unknown is not dead)", async () => {
     const template = researchTemplateOnSharedThread();
-    previousRunOnSharedThread(template.id, {
+    const previous = previousRunOnSharedThread(template.id, {
       status: "running",
       dispatch: { state: "accepted", sessionId: "cli-agent:unknown" },
       dispatchedAgoMs: 5 * 60 * 1000,
@@ -378,8 +379,9 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
 
     const result = await dispatchResearch(template.id, fetchImpl);
 
-    expect(result).toMatchObject({ success: true, threadSlug: SHARED_THREAD });
-    expect(sendTargets(fetchImpl)).toEqual([SHARED_THREAD]);
+    expect(result).toMatchObject({ success: true, waiting: { behindRunId: previous.id } });
+    expect(sendTargets(fetchImpl)).toEqual([]);
+    expect(getTemplate(template.id)?.rtxThreadSlug).toBe(SHARED_THREAD);
   });
 
   it("keeps the shared thread when a previous dispatch failed for a configuration reason", async () => {
@@ -396,7 +398,7 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
     expect(result).toMatchObject({ success: true, threadSlug: SHARED_THREAD });
   });
 
-  it("keeps an unconfirmed send live, and the next run keeps the thread while it is (#581)", async () => {
+  it("keeps an unconfirmed send live, and the next run waits for it (#581)", async () => {
     const template = researchTemplateOnSharedThread();
     const unconfirmed = rtxFetch({
       send: () =>
@@ -429,8 +431,9 @@ describe("runTemplateViaRtx shared-thread liveness and error codes (#572)", () =
     const healthy = rtxFetch();
     const second = await dispatchResearch(template.id, healthy);
 
-    expect(second).toMatchObject({ success: true, threadSlug: SHARED_THREAD, threadResolution: "reused" });
-    expect(sendTargets(healthy)).toEqual([SHARED_THREAD]);
+    expect(second).toMatchObject({ success: true, waiting: { behindRunId: first.workflowRunId } });
+    expect(sendTargets(healthy)).toEqual([]);
+    expect(getTemplate(template.id)?.rtxThreadSlug).toBe(SHARED_THREAD);
   });
 
   it("keeps a research run live through a relay 5xx too, since the send may have landed", async () => {

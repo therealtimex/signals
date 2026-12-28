@@ -17,12 +17,14 @@ import {
 } from "@/lib/db/queries/workflows";
 import { buildRunThreadName, takeRunThread } from "@/lib/rtx/run-thread";
 import { readRunThreadRecord, RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
+import { isWaitingRun, readWaitingRunRecord } from "@/lib/rtx/waiting-run-record";
 import {
   readWorkflowTerminalLifecycle,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { resetCoreTables } from "@/test/db";
+import { createRunThreadHost, type RunThreadHost } from "@/test/run-thread-host";
 import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
 
 const personality = vi.hoisted(() => ({ dependencies: {} as Record<string, unknown> }));
@@ -51,108 +53,10 @@ vi.mock("@/lib/personality/status", async (importOriginal) => {
 
 const MINUTE = 60_000;
 
-type Session = {
-  id?: string;
-  pending?: string | null;
-  queued?: string[];
-  background?: boolean;
-  typed?: boolean;
-  stateUnknown?: boolean;
-  /** RealTimeX doesn't say whether somebody typed at the terminal. */
-  noEvidence?: boolean;
-};
-
-/** Threads and their one session each, behind the calls a start makes. */
-function createHost() {
-  const state = {
-    threads: new Map<string, string>(),
-    sessions: new Map<string, Session>(),
-    sent: [] as Array<{ threadSlug: string; body: Record<string, unknown> }>,
-    asked: [] as string[],
-    renamed: [] as string[],
-    /** `hang` never answers, whatever the signal says. */
-    listing: "ok" as "ok" | "fails" | "hang",
-  };
-  let created = 0;
-  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input));
-    const slug = decodeURIComponent(url.pathname.split("/").at(-1)!);
-    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    if (url.pathname === "/api/health") return json({ app: "signals", status: "ok" });
-    if (url.pathname === "/cli/get-workspace/signals") return json({ workspace: { slug: "signals" } });
-    if (url.pathname === "/cli/create-thread/signals") {
-      const thread = { slug: `thread-${++created}`, name: String(body.name) };
-      // A real host takes a moment, so a second start can get in between.
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      state.threads.set(thread.slug, thread.name);
-      return json({ thread });
-    }
-    if (url.pathname.startsWith("/cli/get-thread/")) {
-      return state.threads.has(slug) ? json({ thread: { slug, name: state.threads.get(slug) } }) : json({}, 404);
-    }
-    if (url.pathname.startsWith("/cli/rename-thread/")) {
-      state.renamed.push(slug);
-      state.threads.set(slug, String(body.name));
-      return json({ success: true });
-    }
-    if (url.pathname === "/cli/list-terminal-sessions") {
-      const threadSlug = url.searchParams.get("threadSlug")!;
-      state.asked.push(threadSlug);
-      if (state.listing === "hang") return new Promise<Response>(() => {});
-      if (state.listing === "fails") return json({ success: false, error: "relay" }, 503);
-      const session = state.sessions.get(threadSlug);
-      const sessions = session
-          ? [{
-              id: session.id ?? `cli-agent:${threadSlug}`,
-              status: "running",
-              workspaceSlug: "signals",
-              threadSlug,
-              ...(session.stateUnknown
-                ? {}
-                : {
-                    chatLinkedTurnStateKnown: true,
-                    chatLinkedPendingTurn: session.pending ? { id: session.pending, state: "capturing" } : null,
-                    chatLinkedQueuedTurns: (session.queued ?? []).map((id) => ({ id, state: "queued" })),
-                  }),
-              chatLinkedBackgroundActivity: session.background ? { status: "running" } : null,
-              ...(session.noEvidence ? {} : { turnEvidence: { untrackedInput: session.typed === true } }),
-            }]
-          : [];
-      // Grouped as the host does it.
-      return json({
-        success: true,
-        workspaces: sessions.length
-          ? [{ workspaceSlug: "signals", totalCount: 1, threads: [{ threadSlug, totalCount: 1, sessions }] }]
-          : [],
-      });
-    }
-    if (url.pathname.startsWith("/cli/send-message/signals/")) {
-      state.sent.push({ threadSlug: slug, body });
-      // RealTimeX writes an app's message into the terminal at once, also while a turn runs. It then
-      // names only the newest turn, and marks the terminal as held (source `overlap-turn`).
-      const session = state.sessions.get(slug) ?? {};
-      state.sessions.set(slug, {
-        ...session,
-        pending: `turn-${state.sent.length}`,
-        typed: session.typed || Boolean(session.pending),
-      });
-      return json({
-        success: true,
-        terminalDispatchAccepted: true,
-        descriptor: { id: session.id ?? `cli-agent:${slug}` },
-      });
-    }
-    if (url.pathname.endsWith("/open-launcher")) return json({ success: true });
-    return json({ error: `Unexpected request: ${url}` }, 500);
-  }) as unknown as typeof fetch;
-  return { state, fetchImpl };
-}
-
 describe("the thread a run gets (#556)", () => {
   let storageDir = "";
   let env: NodeJS.ProcessEnv;
-  let host: ReturnType<typeof createHost>;
+  let host: RunThreadHost;
   let templateId = "";
 
   beforeEach(() => {
@@ -164,7 +68,7 @@ describe("the thread a run gets (#556)", () => {
       RTX_API_BASE_URL: "http://127.0.0.1:3001",
       STORAGE_DIR: storageDir,
     };
-    host = createHost();
+    host = createRunThreadHost();
     templateId = newTemplate("Prospect Finder");
   });
 
@@ -176,20 +80,48 @@ describe("the thread a run gets (#556)", () => {
   const newTemplate = (name: string) =>
     createTemplate({ name, templateType: "prospecting", status: "active", config: "{}", isSystem: 0 }).id;
 
-  async function start(options: { freshThread?: boolean; template?: string; config?: Record<string, unknown> } = {}) {
+  async function start(options: { freshThread?: boolean; cannotWait?: boolean; template?: string; config?: Record<string, unknown> } = {}) {
     const result = await runTemplateViaRtx(
       {
         templateId: options.template ?? templateId,
         signalsBaseUrl: "http://127.0.0.1:3099",
         freshThread: options.freshThread,
+        cannotWait: options.cannotWait,
         config: options.config,
       },
       env,
       host.fetchImpl,
     );
     if (!result.success) throw new Error(result.error);
-    return { id: result.workflowRunId, threadSlug: result.threadSlug, resolution: result.threadResolution };
+    return {
+      id: result.workflowRunId,
+      // Empty while the run waits.
+      threadSlug: result.threadSlug ?? "",
+      resolution: result.threadResolution,
+      behind: result.waiting?.behindRunId,
+    };
   }
+
+  /** The run waits: nothing was sent for it, and it holds no thread. */
+  function expectToWait(run: { id: string; threadSlug: string; behind?: string | null }, behind: string | null) {
+    const stored = getWorkflowRun(run.id)!;
+    expect(run).toMatchObject({ threadSlug: "", behind });
+    expect(stored).toMatchObject({ status: "pending", startedAt: null });
+    expect(isWaitingRun(stored)).toBe(true);
+    expect(readWaitingRunRecord(stored.config)?.behindRunId).toBe(behind);
+    const config = JSON.parse(stored.config!);
+    for (const key of ["rtxThreadSlug", "rtxTerminalLifecycle", RUN_THREAD_CONFIG_KEY]) {
+      expect(config).not.toHaveProperty(key);
+    }
+    for (const { body } of host.state.sent) expect(String(body.message)).not.toContain(run.id);
+  }
+
+  /** From now on the clock is ahead, so everything until here is as old as that. */
+  const later = (ms: number) => {
+    const now = Date.now() + ms;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+  };
 
   /** Moves the hand-off of a run back, as if it had been sent earlier. */
   function age(runId: string, ms: number) {
@@ -210,15 +142,32 @@ describe("the thread a run gets (#556)", () => {
 
   const finish = (runId: string) => updateWorkflowRun(runId, { status: "completed" });
 
-  it("reuses the template's thread after a finished run, without asking RealTimeX who works there", async () => {
+  it("reuses the template's thread after a finished run, and asks no longer once that is a while ago", async () => {
     const first = await start();
     finish(first.id);
     host.state.sessions.set(first.threadSlug, { pending: null });
     const second = await start();
-
     expect(second).toMatchObject({ threadSlug: first.threadSlug, resolution: "reused" });
-    expect(host.state.asked).toEqual([]);
+    expect(host.state.asked).toEqual([first.threadSlug]);
+
+    finish(second.id);
+    later(16 * MINUTE);
+    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expect(host.state.asked).toEqual([first.threadSlug]);
     expect([...host.state.threads.values()]).toEqual(["Prospect Finder"]);
+  });
+
+  it("waits while the agent of a finished run is still in its last turn", async () => {
+    const first = await start();
+    finish(first.id);
+    expectToWait(await start(), first.id);
+  });
+
+  it("waits right after a finished run when RealTimeX doesn't answer", async () => {
+    const first = await start();
+    finish(first.id);
+    host.state.listing = "fails";
+    expectToWait(await start(), first.id);
   });
 
   it("keeps templates apart", async () => {
@@ -228,38 +177,67 @@ describe("the thread a run gets (#556)", () => {
     expect(second.threadSlug).not.toBe(first.threadSlug);
   });
 
-  it("gives a run to the agent that still works on another one", async () => {
+  it("waits for the agent that still works on another run", async () => {
     const first = await start();
     age(first.id, 10 * MINUTE);
-    const second = await start();
-
-    expect(second).toMatchObject({ threadSlug: first.threadSlug, resolution: "reused" });
+    expectToWait(await start(), first.id);
     expect(host.state.asked).toEqual([first.threadSlug]);
     expect(host.state.threads.size).toBe(1);
-    expect(readRunThreadRecord(getWorkflowRun(second.id)!.config)?.number).toBe(1);
-    expect(host.state.sent.map(({ body }) => body.admission)).toEqual([undefined, undefined]);
   });
 
-  it("joins the thread after two runs shared a turn, because idle can't be known then", async () => {
+  it("goes to the end of the line, also when the thread has become free", async () => {
     const first = await start();
-    age(first.id, 10 * MINUTE);
     const second = await start();
-    age(second.id, 10 * MINUTE);
-    // The turn ends with a question; the mark on the terminal stays.
-    const session = host.state.sessions.get(first.threadSlug)!;
-    expect(session.typed).toBe(true);
-    host.state.sessions.set(first.threadSlug, { ...session, pending: null });
+    finish(first.id);
+    host.state.sessions.set(first.threadSlug, { pending: null });
+    const third = await start();
+    expectToWait(third, second.id);
+    expectToWait(await start(), third.id);
+  });
 
-    expect(await start()).toMatchObject({ threadSlug: first.threadSlug, resolution: "reused" });
-    expect(host.state.threads.size).toBe(1);
+  it("starts beside the line in a new conversation, and isn't part of it", async () => {
+    const first = await start();
+    expectToWait(await start(), first.id);
+    const separate = await start({ freshThread: true });
+    expect(separate.resolution).toBe("fresh");
+    expect(host.state.sent.at(-1)?.threadSlug).toBe(separate.threadSlug);
   });
 
   it("counts a run that was just sent as at work, even if its session looks idle", async () => {
     const first = await start();
     host.state.sessions.set(first.threadSlug, { pending: null });
-    const second = await start();
-    expect(second.threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
     expect(host.state.asked).toEqual([]);
+  });
+
+  it("ignores a waiting record that a caller sends", async () => {
+    const forged = { _waiting: { since: 1, behindRunId: null, claimedAt: 1, start: {} } };
+    const run = await start({ config: forged });
+    expect(JSON.parse(getWorkflowRun(run.id)!.config!)).not.toHaveProperty("_waiting");
+  });
+
+  describe("a caller that can't wait", () => {
+    it("joins the agent that works, wherever that is, and not one whose state is unclear", async () => {
+      const one = await startAndLeaveOpen();
+      const two = await start();
+      age(two.id, 10 * MINUTE);
+      host.state.sessions.set(one.threadSlug, { stateUnknown: true });
+      expect((await start({ cannotWait: true })).threadSlug).toBe(two.threadSlug);
+      expect(host.state.sent.map(({ body }) => body.admission)).toEqual([undefined, undefined, undefined]);
+    });
+
+    it("joins a run whose state is unclear, also past others that wait", async () => {
+      const one = await startAndLeaveOpen();
+      host.state.sessions.set(one.threadSlug, { stateUnknown: true });
+      expectToWait(await start(), one.id);
+      expect((await start({ cannotWait: true })).threadSlug).toBe(one.threadSlug);
+    });
+
+    it("isn't kept back by the last turn of a finished run", async () => {
+      const first = await start();
+      finish(first.id);
+      expect((await start({ cannotWait: true })).threadSlug).toBe(first.threadSlug);
+    });
   });
 
   it("gives a run the second thread while the first one waits for a person, and uses it again", async () => {
@@ -287,31 +265,32 @@ describe("the thread a run gets (#556)", () => {
 
     finish(three.id);
     finish(one.id);
+    host.state.sessions.set(three.threadSlug, { pending: null });
     expect((await start()).threadSlug).toBe(one.threadSlug);
   });
 
-  it("joins the agent that works in the second thread, although the first is free", async () => {
+  it("waits for the agent that works in the second thread, although the first is free", async () => {
     const one = await startAndLeaveOpen();
     const two = await start();
     age(two.id, 10 * MINUTE);
     finish(one.id);
-    expect((await start()).threadSlug).toBe(two.threadSlug);
+    expectToWait(await start(), two.id);
   });
 
-  it("stays with the run in the second thread while its state is unclear, although the first is free", async () => {
+  it("waits for the run in the second thread while its state is unclear, although the first is free", async () => {
     const one = await startAndLeaveOpen();
     const two = await startAndLeaveOpen();
     finish(one.id);
     host.state.sessions.set(two.threadSlug, { stateUnknown: true });
-    expect((await start()).threadSlug).toBe(two.threadSlug);
+    expectToWait(await start(), two.id);
   });
 
-  it("prefers a working agent to a thread whose state is unclear", async () => {
+  it("waits for a working agent rather than for one whose state is unclear", async () => {
     const one = await startAndLeaveOpen();
     const two = await start();
     age(two.id, 10 * MINUTE);
     host.state.sessions.set(one.threadSlug, { stateUnknown: true });
-    expect((await start()).threadSlug).toBe(two.threadSlug);
+    expectToWait(await start(), two.id);
   });
 
   it.each([
@@ -319,22 +298,37 @@ describe("the thread a run gets (#556)", () => {
     ["the session's turns aren't known", (slug: string) => void host.state.sessions.set(slug, { stateUnknown: true })],
     ["somebody typed at the terminal", (slug: string) => void host.state.sessions.set(slug, { typed: true })],
     ["RealTimeX doesn't say whether somebody typed", (slug: string) => void host.state.sessions.set(slug, { noEvidence: true })],
-  ])("stays in the thread when %s: idle has to be known", async (_name, arrange) => {
+    [
+      "RealTimeX has carried the terminal over its restart, and saw no turn end since",
+      (slug: string) => void host.state.sessions.set(slug, { attemptId: "a#adopted:12" }),
+    ],
+  ])("waits when %s: idle has to be known", async (_name, arrange) => {
     const first = await startAndLeaveOpen();
     arrange(first.threadSlug);
-    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
+  });
+
+  it.each([
+    ["has seen a turn end since its restart", { attemptId: "a#adopted:12", lastTurnCompleteAtMs: 5 }],
+    ["doesn't mark a terminal as carried over", { attemptId: "a" }],
+    ["gives no id for the start of the terminal", {}],
+  ])("believes that an agent is idle when RealTimeX %s", async (_name, session) => {
+    const first = await startAndLeaveOpen();
+    host.state.sessions.set(first.threadSlug, session);
+    const second = await start();
+    expect(host.state.threads.get(second.threadSlug)).toBe("Prospect Finder — second conversation");
   });
 
   it("takes work in the background for work", async () => {
     const first = await startAndLeaveOpen();
     host.state.sessions.set(first.threadSlug, { background: true });
-    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
   });
 
   it("takes a message that isn't delivered yet for work", async () => {
     const first = await startAndLeaveOpen();
     host.state.sessions.set(first.threadSlug, { queued: ["turn-of-a-person"] });
-    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
   });
 
   it("doesn't take a run whose hand-off was never confirmed for one that waits for a person", async () => {
@@ -344,7 +338,7 @@ describe("the thread a run gets (#556)", () => {
     updateWorkflowRun(first.id, {
       config: writeWorkflowTerminalLifecycle(getWorkflowRun(first.id)!.config, lifecycle),
     });
-    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
   });
 
   it.each([
@@ -383,7 +377,7 @@ describe("the thread a run gets (#556)", () => {
     timeout.mockRestore();
   });
 
-  it("asks once and gives up after five seconds, in the template's thread", async () => {
+  it("asks once, gives up after five seconds and waits", async () => {
     const first = await startAndLeaveOpen();
     host.state.listing = "hang";
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
@@ -391,7 +385,7 @@ describe("the thread a run gets (#556)", () => {
       if (ms === 5_000) setTimeout(() => controller.abort(), 20);
       return controller.signal;
     });
-    expect((await start()).threadSlug).toBe(first.threadSlug);
+    expectToWait(await start(), first.id);
     expect(host.state.asked).toEqual([first.threadSlug]);
     timeout.mockRestore();
   });
@@ -406,10 +400,10 @@ describe("the thread a run gets (#556)", () => {
     expect(host.state.asked).toEqual([first.threadSlug]);
   });
 
-  it("stays in a thread where RealTimeX started the agent again and it works", async () => {
+  it("waits when RealTimeX started the agent again and it works", async () => {
     const first = await startAndLeaveOpen();
     host.state.sessions.set(first.threadSlug, { id: "cli-agent:new", pending: "turn-of-a-person" });
-    expect(await start()).toMatchObject({ threadSlug: first.threadSlug, resolution: "reused" });
+    expectToWait(await start(), first.id);
     expect(host.state.threads.size).toBe(1);
   });
 
@@ -423,6 +417,7 @@ describe("the thread a run gets (#556)", () => {
       expect(host.state.threads.get(next.threadSlug)).toBe("Prospect Finder — second conversation");
 
       finish(next.id);
+      host.state.sessions.set(next.threadSlug, { pending: null });
       expect((await start()).threadSlug).toBe(next.threadSlug);
     });
 
@@ -431,6 +426,7 @@ describe("the thread a run gets (#556)", () => {
       const two = await start();
       finish(two.id);
       host.state.threads.delete(two.threadSlug);
+      host.state.sessions.delete(two.threadSlug);
       const next = await start();
       expect(next.resolution).toBe("recreated");
       expect(host.state.threads.get(next.threadSlug)).toBe("Prospect Finder — second conversation");
@@ -441,6 +437,7 @@ describe("the thread a run gets (#556)", () => {
       const two = await start();
       finish(two.id);
       host.state.threads.set(two.threadSlug, "Prospect Finder, before — second conversation");
+      host.state.sessions.set(two.threadSlug, { pending: null });
       expect((await start()).threadSlug).toBe(two.threadSlug);
       expect(host.state.threads.get(two.threadSlug)).toBe("Prospect Finder — second conversation");
     });
@@ -473,15 +470,16 @@ describe("the thread a run gets (#556)", () => {
       db.delete(workflowRuns).where(eq(workflowRuns.id, stopped.id)).run();
       db.update(workflowRuns).set({ status: "completed" }).run();
 
-      prepared(Date.now() - MINUTE);
-      expect((await start()).threadSlug).toBe("thread-second");
+      const inPreparation = prepared(Date.now() - MINUTE);
+      expectToWait(await start(), inPreparation.id);
     });
   });
 
   describe("two starts at the same moment", () => {
-    it("make one thread", async () => {
+    it("send one run, and the other waits for it", async () => {
       const [one, two] = await Promise.all([start(), start()]);
-      expect(one.threadSlug).toBe(two.threadSlug);
+      expectToWait(two, one.id);
+      expect(host.state.sent).toHaveLength(1);
       expect(host.state.threads.size).toBe(1);
     });
 
@@ -489,7 +487,7 @@ describe("the thread a run gets (#556)", () => {
       const waiting = await startAndLeaveOpen();
       const [one, two] = await Promise.all([start(), start()]);
       expect(one.threadSlug).not.toBe(waiting.threadSlug);
-      expect(two.threadSlug).toBe(one.threadSlug);
+      expectToWait(two, one.id);
       expect(host.state.threads.size).toBe(2);
     });
 
@@ -611,10 +609,17 @@ describe("the thread a run gets (#556)", () => {
   it("stores the thread with the run before the next start may choose", async () => {
     const run = createWorkflowRun({ workflowType: "search", templateId, status: "running", config: "{}" });
     const thread = await takeRunThread(
-      { template: getTemplate(templateId)!, workspaceSlug: "signals", threadName: "Prospect Finder", runId: run.id },
+      {
+        template: getTemplate(templateId)!,
+        workspaceSlug: "signals",
+        threadName: "Prospect Finder",
+        runId: run.id,
+        waiting: { since: Date.now(), start: {} },
+      },
       env,
       host.fetchImpl,
     );
+    if ("behindRunId" in thread) throw new Error("The run has to wait");
     const { config } = getWorkflowRun(run.id)!;
     expect(readRunThreadRecord(config)).toEqual(thread.record);
     expect(JSON.parse(config!)).toMatchObject({ rtxWorkspaceSlug: "signals", rtxThreadSlug: thread.threadSlug });
@@ -630,7 +635,7 @@ describe("the thread a run gets (#556)", () => {
   });
 
   it("counts each of two runs at the same moment", async () => {
-    await Promise.all([start(), start()]);
+    await Promise.all([start(), start({ freshThread: true })]);
     expect(getTemplate(templateId)?.totalRuns).toBe(2);
   });
 });

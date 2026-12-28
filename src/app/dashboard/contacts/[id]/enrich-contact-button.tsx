@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ContactWebResearchState } from "@/lib/contacts/web-research-state";
+import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 
 const idle: ContactWebResearchState = {
   status: "idle",
@@ -121,7 +122,10 @@ export function EnrichContactButton({
   }
 
   const pending = needsWebResearch ? state.status === "pending" : pipelineRunning;
-  const label = pending
+  const isWaiting = pending && needsWebResearch && state.waiting === true;
+  const label = isWaiting
+    ? "Waiting…"
+    : pending
     ? "Enriching…"
     : needsWebResearch && state.status === "partial"
       ? "Continue enrichment"
@@ -146,6 +150,14 @@ export function EnrichContactButton({
         )}
         {label}
       </Button>
+      {isWaiting && state.workflowRunId ? (
+        <p className="max-w-56 text-xs text-muted-foreground">
+          {RUN_WAITS_TEXT}{" "}
+          <Link className="font-medium underline underline-offset-2" href={`/dashboard/workflows/${state.workflowRunId}`}>
+            Open the run
+          </Link>
+        </p>
+      ) : null}
       {needsWebResearch && state.status === "partial" && state.unresolvedFields.length > 0 ? (
         <p className="max-w-56 text-xs text-amber-700">
           Still missing: {state.unresolvedFields.join(", ")}

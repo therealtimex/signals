@@ -1,4 +1,5 @@
 import { Card } from "@/components/ui/card";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -90,7 +91,9 @@ const SYNC_SUBTYPE_LABELS: Record<string, string> = {
 export function WorkflowProgressCard({ run }: { run: WorkflowRun }) {
   const Icon = TYPE_ICONS[run.workflowType] ?? RefreshCw;
   const typeLabel = TYPE_LABELS[run.workflowType] ?? run.workflowType;
-  const statusConfig = STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
+  const statusConfig = isWaitingRun(run)
+    ? { ...STATUS_CONFIG.pending, label: "Waiting" }
+    : STATUS_CONFIG[run.status] ?? STATUS_CONFIG.pending;
   const StatusIcon = statusConfig.icon;
   const subType = parseSyncSubType(run);
   const subLabel = subType ? SYNC_SUBTYPE_LABELS[subType] : null;

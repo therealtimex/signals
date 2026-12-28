@@ -110,7 +110,8 @@ if (!hasExplicitHost) {
   });
 }
 
-describe.skipIf(!host)("list-terminal-sessions live contract", () => {
+// A host with many sessions takes seconds for its whole list, and each test asks more than once.
+describe.skipIf(!host)("list-terminal-sessions live contract", { timeout: 60_000 }, () => {
   const env = { RTX_APP_ID: host?.appId, RTX_API_BASE_URL: host?.apiBase };
 
   it("parses every session the host actually reports", async () => {
@@ -152,5 +153,44 @@ describe.skipIf(!host)("list-terminal-sessions live contract", () => {
     await expect(
       resolveActiveTerminalSessionIdForThread(first.workspaceSlug, first.threadSlug, env)
     ).resolves.toBe(first.id);
+  });
+
+  // Two more fields decide whether an agent counts as idle after a restart of RealTimeX (#556).
+  it("reads the start and the last turn's end of every session as the host reports them", async () => {
+    const response = await fetch(
+      `${host!.apiBase}/cli/list-terminal-sessions?includeClosed=false`,
+      { headers: { "x-app-id": host!.appId } }
+    );
+    const answer = await response.text();
+    const { workspaces } = JSON.parse(answer) as {
+      workspaces: Array<{ threads: Array<{ sessions: Array<Record<string, Record<string, unknown> | null>> }> }>;
+    };
+    const reported = workspaces.flatMap(({ threads }) =>
+      threads.flatMap(({ sessions }) =>
+        sessions.map((session) => ({
+          id: session.id,
+          startupAttemptId: session.startup?.attemptId ?? undefined,
+          lastTurnCompleteAtMs: session.turnEvidence?.lastTurnCompleteAtMs ?? undefined,
+        }))
+      )
+    );
+    // The same answer for the parser: a turn can end between two requests.
+    const parsed = await listTerminalRuntimeSessions(
+      { includeClosed: false }, env, async () => new Response(answer, { status: response.status }),
+    );
+    expect(
+      parsed.map(({ id, startupAttemptId, lastTurnCompleteAtMs }) => ({ id, startupAttemptId, lastTurnCompleteAtMs }))
+    ).toEqual(reported);
+
+    for (const [field, name] of [
+      ["startupAttemptId", "startup.attemptId"],
+      ["lastTurnCompleteAtMs", "turnEvidence.lastTurnCompleteAtMs"],
+    ] as const) {
+      expect(
+        reported.filter((session) => session[field] !== undefined).length,
+        `None of the ${reported.length} open sessions has \`${name}\`. Either RealTimeX doesn't send it any more, ` +
+          "or no open terminal has it yet: open an agent's terminal, let it end one turn, and run this again."
+      ).toBeGreaterThan(0);
+    }
   });
 });

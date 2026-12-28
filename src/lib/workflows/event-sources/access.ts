@@ -22,17 +22,24 @@ function hashesEqual(left: string, right: string): boolean {
 
 export type EventAccessMaterial = {
   grantId: string;
-  capability: string;
   capabilityHash: string;
 };
 
-export function mintEventAccessMaterial(): EventAccessMaterial {
+/** The key for a run's guest report, and the hash of it that Signals keeps. */
+export function mintEventReportKey(): { capability: string; capabilityHash: string } {
   const capability = randomBytes(32).toString("base64url");
-  return {
-    grantId: `event_grant_${nanoid()}`,
-    capability,
-    capabilityHash: sha256(capability),
-  };
+  return { capability, capabilityHash: sha256(capability) };
+}
+
+const mintGrantId = () => `event_grant_${nanoid()}`;
+
+export function mintEventAccessMaterial(): EventAccessMaterial & { capability: string } {
+  return { grantId: mintGrantId(), ...mintEventReportKey() };
+}
+
+/** For a run that waited: the person got the key with the answer to its start, and Signals has its hash. */
+export function eventAccessMaterialForGivenKey(capabilityHash: string): EventAccessMaterial {
+  return { grantId: mintGrantId(), capabilityHash };
 }
 
 export function persistAuthorizedEventObservations(input: {
@@ -48,6 +55,15 @@ export function persistAuthorizedEventObservations(input: {
 }): void {
   const now = input.now ?? Math.floor(Date.now() / 1000);
   db.transaction((tx) => {
+    // A send that Signals broke off can have stored a report under a key that was given out at the start.
+    tx.delete(snowballEventAccessGrants)
+      .where(
+        and(
+          eq(snowballEventAccessGrants.runId, input.runId),
+          eq(snowballEventAccessGrants.capabilityHash, input.material.capabilityHash),
+        ),
+      )
+      .run();
     tx.insert(snowballEventAccessGrants)
       .values({
         id: input.material.grantId,

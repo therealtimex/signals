@@ -23,6 +23,7 @@ import { ExploreRunbookSection } from "@/components/explore/explore-runbook-sect
 import { dispatchForecast, dispatchReport, isResearchOpen } from "@/components/explore/explore-runbook-format";
 import { useContactRunbook } from "@/components/explore/use-contact-runbook";
 import type { ContactRunbookUse } from "@/lib/runbook/hand-off";
+import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 import { ExploreTargetPlaybookTactic } from "@/components/explore/explore-target-playbook-tactic";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,8 @@ type DispatchOutcome = { goal: RelationshipGoal; error: string | null; report?: 
 /** What the card reads from the answer of `POST /api/contacts/[id]/dispatch-goal-tactic`. */
 type DispatchAnswer = {
   rtxDispatched?: boolean;
+  /** The run waits until the agent of the workflow is done with another one (#556). */
+  waiting?: unknown;
   task?: { status?: string };
   runbook?: ContactRunbookUse | null;
 };
@@ -185,7 +188,9 @@ export function ExploreTargetPlaybook({
       setDispatchOutcome({
         goal,
         error: null,
-        report: answer?.runbook === undefined ? undefined : dispatchReport(answer.runbook),
+        report: answer?.waiting
+          ? RUN_WAITS_TEXT
+          : answer?.runbook === undefined ? undefined : dispatchReport(answer.runbook),
       });
       void runbook.reload();
       if (onDispatched && shownGoal.current === goal) {

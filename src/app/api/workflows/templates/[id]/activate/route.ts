@@ -72,6 +72,7 @@ export async function POST(
         threadSlug: result.threadSlug,
         threadPath: result.threadPath,
         threadResolution: result.threadResolution,
+        ...(result.waiting ? { waiting: result.waiting } : {}),
       },
       { status: 201 }
     );

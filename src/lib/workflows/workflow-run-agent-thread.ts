@@ -1,4 +1,5 @@
 import type { WorkflowRun } from "@/lib/db/types";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { getRtxRefsFromRunConfig } from "@/lib/rtx/workflow-run-refs";
 
 const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
@@ -49,7 +50,8 @@ export function resolveWorkflowRunAgentThread(
     return { state: "available", threadPath: target.threadPath };
   }
 
-  if (run.templateId && !TERMINAL_RUN_STATUSES.has(run.status)) {
+  // A run that waits has no thread yet, and nothing connects (#556).
+  if (run.templateId && !isWaitingRun(run) && !TERMINAL_RUN_STATUSES.has(run.status)) {
     return { state: "connecting", threadPath: null };
   }
 

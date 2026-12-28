@@ -193,10 +193,10 @@ describe("Contact Web Research dispatch timeline (#572)", () => {
     const template = getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!;
     claimTemplateThreadSlug(template.id, null, SHARED);
     const rtx = statefulRtx();
-    const dispatch = async () => {
+    const dispatch = async (options: { cannotWait?: boolean } = {}) => {
       const contact = createContact({ name: `Tier A ${Math.random()}` });
       const result = await runTemplateViaRtx(
-        { templateId: template.id, config: { contactId: contact.id }, signalsBaseUrl: "http://127.0.0.1:3099" },
+        { templateId: template.id, config: { contactId: contact.id }, signalsBaseUrl: "http://127.0.0.1:3099", ...options },
         env,
         rtx.impl,
       );
@@ -237,10 +237,10 @@ describe("Contact Web Research dispatch timeline (#572)", () => {
     expect.soft((await repost.json()).details?.workflowRunId).toBe(r2.result.workflowRunId);
     expect.soft(rtx.state.sends.length).toBe(sendsBeforeRepost);
 
-    // r3: 23:58 — next send hits a relay 5xx while RTX answers workspace/thread calls. r2 is still
-    // live, so the thread is not replaced under it; r3 is unconfirmed too and also stays live.
+    // r3: 23:58 — a start that can't wait hits a relay 5xx while RTX answers workspace/thread calls.
+    // r2 is still live, so the thread is not replaced under it; r3 is unconfirmed too and stays live.
     rtx.state.mode = "relay502";
-    const r3 = await dispatch();
+    const r3 = await dispatch({ cannotWait: true });
     expect.soft(r3.result.success).toBe(true);
     if (r3.result.success) expect.soft(r3.result.dispatchState).toBe("uncertain");
     expect.soft(rtx.state.sends.at(-1)).toBe(SHARED);

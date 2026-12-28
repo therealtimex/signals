@@ -1,6 +1,7 @@
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { COMPANY_PROFILE_ENRICHMENT_TEMPLATE_NAME } from "@/lib/db/seed-templates";
+import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 
 export type OrgEnrichmentState = {
   status: "idle" | "pending" | "succeeded" | "partial" | "failed";
@@ -9,6 +10,8 @@ export type OrgEnrichmentState = {
   fieldsUpdated: string[];
   unresolvedFields: string[];
   message: string | null;
+  /** The run waits in Signals for its turn (#556). `status` is `pending` then, too. */
+  waiting?: boolean;
 };
 
 function parseObject(value: string | null): Record<string, unknown> {
@@ -60,5 +63,6 @@ export function getOrgEnrichmentState(orgId: string): OrgEnrichmentState {
     fieldsUpdated,
     unresolvedFields,
     message: typeof result.message === "string" ? result.message : null,
+    ...(isWaitingRun(run) ? { waiting: true } : {}),
   };
 }

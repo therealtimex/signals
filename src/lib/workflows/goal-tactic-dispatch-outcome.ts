@@ -263,7 +263,7 @@ export function settleFailedGoalTacticDispatch(
  */
 export function settleGoalTacticDispatchFailure(
   record: GoalTacticDispatchRecord,
-  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
+  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" | "cancelled" },
 ): GoalTacticDispatchSettlement {
   return db.transaction(() => {
     if (failure.runId && getWorkflowRun(failure.runId)) {
@@ -283,7 +283,7 @@ export function settleGoalTacticDispatchFailure(
 
 function settleTaskAndGoal(
   record: GoalTacticDispatchRecord,
-  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" },
+  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" | "cancelled" },
 ): GoalTacticDispatchSettlement {
   // One conditional statement (#623 v3): the task changes only while it is still open and the
   // contact's, and the note is appended in the same write, so a task completed after any earlier

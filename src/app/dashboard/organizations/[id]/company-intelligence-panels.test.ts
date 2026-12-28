@@ -167,6 +167,21 @@ describe("company feed actions", () => {
     );
   });
 
+  it.each([
+    ["waits", { behindRunId: null, message: "waits" }, "Signal scan requested.", "/dashboard/workflows/run-1"],
+    ["starts", undefined, "Signal scan started.", undefined],
+  ])("says after a click whether the scan %s", async (_case, waiting, message, href) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ workflowRunId: "run-1", waiting }), { status: 202 },
+    )));
+    await renderFeed("signal");
+    await act(async () => { button("Scan now").click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(message);
+    const state = container.querySelector('[aria-live="polite"] p')!;
+    expect(state.querySelector("a")?.getAttribute("href")).toBe(href);
+    expect(state.textContent!.includes("waits for its turn")).toBe(waiting !== undefined);
+  });
+
   it("preserves the not-embedded task message", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(
       JSON.stringify({ error: "Company tasks are available inside RealTimeX", code: "RTX_UNAVAILABLE" }),

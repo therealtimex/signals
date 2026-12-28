@@ -296,8 +296,8 @@ describe("an unconfirmed Contact Web Research handoff stays live (#581)", () => 
     const first = await dispatch("unknown409");
     const second = await dispatch("accept");
 
-    expect(second.result).toMatchObject({ success: true, threadSlug: SHARED, threadResolution: "reused" });
-    expect(rtx.state.sends).toEqual([SHARED, SHARED]);
+    expect(second.result).toMatchObject({ success: true, waiting: { behindRunId: first.result.workflowRunId } });
+    expect(rtx.state.sends).toEqual([SHARED]);
     expect(getTemplate(templateId)?.rtxThreadSlug).toBe(SHARED);
     expect(getWorkflowRun(first.result.workflowRunId!)?.status).toBe("running");
   });

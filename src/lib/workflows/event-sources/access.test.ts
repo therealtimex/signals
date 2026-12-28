@@ -11,7 +11,9 @@ import { ensureBrowserConnection } from "@/lib/db/queries/platform-targets";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import { resetCoreTables } from "@/test/db";
 import {
+  eventAccessMaterialForGivenKey,
   mintEventAccessMaterial,
+  mintEventReportKey,
   persistAuthorizedEventObservations,
   readAuthorizedEventReport,
   revokeEventAccessGrant,
@@ -101,5 +103,28 @@ describe("owner-bound event reports", () => {
       capability: material.capability,
     })).toBeNull();
     expect(db.select().from(snowballEventAccessGrants).all()[0]?.status).toBe("expired");
+  });
+
+  it("opens a report with the key that was given out earlier, and keeps the latest one under it", () => {
+    const run = createWorkflowRun({ workflowType: "search", status: "running", trigger: "template" });
+    const connection = ensureBrowserConnection({ sessionName: "registered-luma" });
+    const { capability, capabilityHash } = mintEventReportKey();
+    const now = Math.floor(Date.now() / 1000);
+    const store = (viewerIdentity: string) => persistAuthorizedEventObservations({
+      material: eventAccessMaterialForGivenKey(capabilityHash),
+      runId: run.id,
+      ownerWorkspace: "signals",
+      connectionId: connection.id,
+      sessionName: connection.sessionName,
+      viewerIdentity,
+      eventKey: "https://luma.com/demo",
+      now,
+      participants: [],
+    });
+    store("first@example.com");
+    store("second@example.com");
+    const grants = db.select().from(snowballEventAccessGrants).all();
+    expect(grants).toMatchObject([{ expiresAt: now + 60 * 60 }]);
+    expect(readAuthorizedEventReport({ runId: run.id, ownerWorkspace: "signals", capability })?.participants).toEqual([]);
   });
 });

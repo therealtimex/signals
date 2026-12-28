@@ -49,7 +49,11 @@ export async function POST(
   }
 
   return NextResponse.json(
-    { workflowRunId: result.workflowRunId, threadPath: result.threadPath },
+    {
+      workflowRunId: result.workflowRunId,
+      threadPath: result.threadPath,
+      ...(result.waiting ? { waiting: result.waiting } : {}),
+    },
     { status: 202 },
   );
 }
