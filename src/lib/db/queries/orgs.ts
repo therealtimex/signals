@@ -2,6 +2,7 @@ import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
+import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
@@ -195,8 +196,20 @@ export function listOrgs(opts?: {
   return { data, total };
 }
 
+const orgById = prepareOnce(() => db.select().from(orgs).where(eq(orgs.id, sql.placeholder("id"))).prepare());
+
 export function getOrgById(id: string): Org | undefined {
-  return db.select().from(orgs).where(eq(orgs.id, id)).get();
+  return orgById().get({ id });
+}
+
+// Two companies can share a key. The one that was stored first is used, so the order is stated.
+const orgNames = prepareOnce(() => db.select({ id: orgs.id, name: orgs.name }).from(orgs).orderBy(sql`rowid`).prepare());
+
+function findByKey(key: string): Org | undefined {
+  const found = orgNames()
+    .all()
+    .find((org) => orgDedupeKey(org.name) === key);
+  return found && getOrgById(found.id);
 }
 
 export function getOrgByDomain(domain: string): Org | undefined {
@@ -578,11 +591,7 @@ export function createOrg(input: CreateOrgInput): Org {
   }
 
   const key = orgDedupeKey(displayName);
-  const existing = db
-    .select()
-    .from(orgs)
-    .all()
-    .find((org) => orgDedupeKey(org.name) === key);
+  const existing = findByKey(key);
   if (existing) {
     const fillGaps: OrgUpdateInput = {};
     if (!existing.domain && input.domain !== undefined) fillGaps.domain = input.domain;
@@ -668,11 +677,7 @@ export function createOrg(input: CreateOrgInput): Org {
 export function findOrgByName(name: string): Org | undefined {
   const key = orgDedupeKey(name);
 
-  const existing = db
-    .select()
-    .from(orgs)
-    .all()
-    .find((org) => orgDedupeKey(org.name) === key);
+  const existing = findByKey(key);
 
   if (existing) {
     // The tombstone keeps its name, which is what lets it act as the secondary's alias. Resolve

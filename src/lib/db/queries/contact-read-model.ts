@@ -1,5 +1,6 @@
-import { eq, inArray, and, sql } from "drizzle-orm";
+import { eq, inArray, and, sql, type Placeholder } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { prepareOnce } from "@/lib/db/prepare-once";
 import { publicIdentity } from "@/lib/db/identity-profile-values";
 import { contactChannels, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
 import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
@@ -11,35 +12,22 @@ export type ContactDtoOptions = {
   sharedOnly?: boolean;
 };
 
-export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): ContactDTO[] {
-  if (rows.length === 0) return [];
-  const ids = rows.map((row) => row.id);
+type Ids = (string | Placeholder)[];
 
-  // Insertion order (rowid), made explicit: dispatch tie-breaks goal-tactic identity selection on
-  // this order for batch imports whose rows share one createdAt second, and the explore card
-  // carries the same order as importOrder, so preview and dispatch agree.
-  const allIdentities = db
-    .select()
-    .from(contactIdentities)
-    .where(inArray(contactIdentities.contactId, ids))
-    .orderBy(sql`rowid`)
-    .all()
-    .map(publicIdentity);
+// Insertion order (rowid), made explicit: dispatch tie-breaks goal-tactic identity selection on
+// this order for batch imports whose rows share one createdAt second, and the explore card
+// carries the same order as importOrder, so preview and dispatch agree.
+const identitiesOf = (ids: Ids) =>
+  db.select().from(contactIdentities).where(inArray(contactIdentities.contactId, ids)).orderBy(sql`rowid`);
 
-  const allChannels = db
+const channelsOf = (ids: Ids, sharedOnly?: boolean) =>
+  db
     .select()
     .from(contactChannels)
-    .where(
-      and(
-        inArray(contactChannels.contactId, ids),
-        opts?.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
-      ),
-    )
-    .all();
+    .where(and(inArray(contactChannels.contactId, ids), sharedOnly ? eq(contactChannels.scope, "shared") : undefined));
 
-  const storedEmployments = readEmploymentsAsStored(ids);
-
-  const avatarAttachments = db
+const avatarsOf = (ids: Ids) =>
+  db
     .select()
     .from(mediaAttachments)
     .where(
@@ -48,14 +36,32 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
         inArray(mediaAttachments.parentId, ids),
         eq(mediaAttachments.role, "avatar"),
       ),
-    )
-    .all();
+    );
+
+const orgsOf = (ids: Ids) => db.select().from(orgs).where(inArray(orgs.id, ids));
+
+const id = sql.placeholder("id");
+const contactById = prepareOnce(() => db.select().from(contacts).where(eq(contacts.id, id)).prepare());
+const identitiesOfOne = prepareOnce(() => identitiesOf([id]).prepare());
+const channelsOfOne = prepareOnce(() => channelsOf([id]).prepare());
+const avatarsOfOne = prepareOnce(() => avatarsOf([id]).prepare());
+const oneOrg = prepareOnce(() => orgsOf([id]).prepare());
+
+export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): ContactDTO[] {
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const one = ids.length === 1 ? { id: ids[0] } : undefined;
+
+  const allIdentities = (one ? identitiesOfOne().all(one) : identitiesOf(ids).all()).map(publicIdentity);
+  const allChannels = one && !opts?.sharedOnly ? channelsOfOne().all(one) : channelsOf(ids, opts?.sharedOnly).all();
+
+  const storedEmployments = readEmploymentsAsStored(ids);
+
+  const avatarAttachments = one ? avatarsOfOne().all(one) : avatarsOf(ids).all();
 
   const orgIds = [...new Set(storedEmployments.map((employment) => employment.orgId))];
   const orgRows =
-    orgIds.length > 0
-      ? db.select().from(orgs).where(inArray(orgs.id, orgIds)).all()
-      : [];
+    orgIds.length === 0 ? [] : orgIds.length === 1 ? oneOrg().all({ id: orgIds[0] }) : orgsOf(orgIds).all();
   const orgNameById = new Map(orgRows.map((org) => [org.id, org.name]));
   const privateOrgIds = new Set(orgRows.flatMap((org) => (org.scope === "local_only" ? [org.id] : [])));
   const allEmployments = opts?.sharedOnly
@@ -102,8 +108,8 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
   );
 }
 
-export function getContactDtoById(id: string, opts?: ContactDtoOptions): ContactDTO | undefined {
-  const row = db.select().from(contacts).where(eq(contacts.id, id)).get();
+export function getContactDtoById(contactId: string, opts?: ContactDtoOptions): ContactDTO | undefined {
+  const row = contactById().get({ id: contactId });
   if (!row) return undefined;
   return attachContactDtos([row], opts)[0];
 }

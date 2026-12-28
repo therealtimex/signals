@@ -1,5 +1,6 @@
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { prepareOnce } from "@/lib/db/prepare-once";
 import { contactChannels, mediaAttachments } from "@/lib/db/schema";
 import type { Contact, ContactChannel, ContactEmployment, ContactIdentity } from "@/lib/db/types";
 import type { CreatedSource } from "@/lib/db/creation-sources";
@@ -190,20 +191,23 @@ export function resolveContactPrimaryEmailVerified(contactId: string): boolean {
   return channel?.isVerified ?? false;
 }
 
-export function loadContactAvatarUploadAssetId(contactId: string): string | null {
-  const row = db
+const latestAvatarOf = prepareOnce(() =>
+  db
     .select({ mediaAssetId: mediaAttachments.mediaAssetId })
     .from(mediaAttachments)
     .where(
       and(
         eq(mediaAttachments.parentType, "contact"),
-        eq(mediaAttachments.parentId, contactId),
+        eq(mediaAttachments.parentId, sql.placeholder("id")),
         eq(mediaAttachments.role, "avatar"),
       ),
     )
     .orderBy(desc(mediaAttachments.updatedAt))
-    .get();
-  return row?.mediaAssetId ?? null;
+    .prepare(),
+);
+
+export function loadContactAvatarUploadAssetId(contactId: string): string | null {
+  return latestAvatarOf().get({ id: contactId })?.mediaAssetId ?? null;
 }
 
 function loadPrimaryChannel(contactId: string, channelType: string) {
