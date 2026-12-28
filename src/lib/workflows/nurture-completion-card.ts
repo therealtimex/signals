@@ -1,5 +1,6 @@
 /**
- * The report of a finished Contact Relationship Nurture run (#553), for the thread that started it.
+ * The report of a finished Contact Relationship Nurture run (#553), for its thread and the one that
+ * started it.
  *
  * Fixed words, numbers and dates only. A thread, the orchestrator brief and a webhook reach more
  * readers than the run page, so nothing that an agent or a person wrote goes in: no name, no reason,
@@ -8,7 +9,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { interactions } from "@/lib/db/schema";
+import { interactions, launches } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import { isWatchdogReleased } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
@@ -24,6 +25,13 @@ import {
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { resolveProposalState, type ProposalState } from "@/lib/writing/proposal-state";
 import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
+
+/** The lines that every report of a run has (`run-report.ts`). */
+export const REPORT_NOTE = "This is a report from Signals. It asks for nothing.";
+export const CORRECTION_NOTE =
+  "An earlier message about this run said that it had failed because its agent didn't report back. The agent has reported since, and this report replaces that message.";
+export const runPageNote = (runId: string) =>
+  `Details are in Signals under \`/dashboard/workflows/${runId}\`. This report never says anything about private entries, whether there are any or not.`;
 
 const MAX_LISTED_STEPS = 10;
 const SEE_RUN_PAGE = "see the run page";
@@ -108,17 +116,29 @@ function stepLines(decisions: readonly NurtureDecision[]): string[] {
   ];
 }
 
-function proposalLine(runId: string): string {
+/** Without the drafts of a private launch: their number alone would tell of it. */
+export function countSharedProposals(runId: string): Map<ProposalState, number> {
   const counts = new Map<ProposalState, number>();
   const { proposals } = listWorkflowRunProposals(runId);
+  if (proposals.length === 0) return counts;
+  const launchIds = [...new Set(proposals.map(({ launchId }) => launchId))];
+  const shared = new Set(db.select({ id: launches.id }).from(launches)
+    .where(and(inArray(launches.id, launchIds), eq(launches.scope, "shared"))).all().map(({ id }) => id));
   for (const proposal of proposals) {
+    if (!shared.has(proposal.launchId)) continue;
     const state = resolveProposalState(proposal);
     counts.set(state, (counts.get(state) ?? 0) + 1);
   }
+  return counts;
+}
+
+function proposalLine(runId: string): string {
+  const counts = countSharedProposals(runId);
   if (counts.size === 0) return "Proposals: none.";
   const states = (Object.keys(STATE_WORDS) as ProposalState[])
     .flatMap((state) => counts.has(state) ? `${counts.get(state)} ${STATE_WORDS[state]}` : []);
-  return `Proposals: ${proposals.length} (${states.join("; ")}).`;
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  return `Proposals: ${total} (${states.join("; ")}).`;
 }
 
 /** `correction` when an earlier report of this run said that it had failed. */
@@ -128,9 +148,9 @@ export function buildNurtureCompletionCard(run: WorkflowRun, kind: "report" | "c
   const outdated = listNewerSharedEntries(run.id, decisions).size;
   return [
     `**Contact Relationship Nurture: ${kind === "correction" ? "corrected report" : "report"}**`,
-    "This is a report from Signals. It asks for nothing.",
+    REPORT_NOTE,
     ...(kind === "correction"
-      ? ["An earlier message about this run said that it had failed because its agent didn't report back. The agent has reported since, and this report replaces that message."]
+      ? [CORRECTION_NOTE]
       : []),
     "",
     `Run \`${run.id}\`: **${RUN_STATUS_WORDS[run.status] ?? "unknown"}**. That is the state of the run. It doesn't mean that a message was sent.`,
@@ -145,6 +165,6 @@ export function buildNurtureCompletionCard(run: WorkflowRun, kind: "report" | "c
     "",
     proposalLine(run.id),
     "",
-    `Details are in Signals under \`/dashboard/workflows/${run.id}\`. This report never says anything about private entries, whether there are any or not.`,
+    runPageNote(run.id),
   ].join("\n");
 }

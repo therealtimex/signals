@@ -1841,6 +1841,24 @@
                             "type": "boolean",
                             "description": "Leave it out: agent runs of a template normally share its thread and go one after the other, so this run normally waits while an agent still works on another one. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation."
                           },
+                          "replyThread": {
+                            "type": "object",
+                            "properties": {
+                              "workspaceSlug": {
+                                "type": "string",
+                                "description": "Defaults to the workspace that Signals is linked with, the only one a report goes to."
+                              },
+                              "threadSlug": {
+                                "type": "string",
+                                "description": "The slug of the thread you work in."
+                              }
+                            },
+                            "required": [
+                              "threadSlug"
+                            ],
+                            "additionalProperties": false,
+                            "description": "The thread you work in, if the run's report should come there, too. When the run ends, Signals puts one short report into it and one into the run's own thread; it starts no turn of yours. A thread that isn't in the workspace Signals is linked with, or can't be found, is ignored, and the run starts anyway: `replyThread` in the answer says where the report goes."
+                          },
                           "parentWorkflowId": {
                             "type": "string"
                           },
@@ -1910,7 +1928,7 @@
                               "threadSlug"
                             ],
                             "additionalProperties": false,
-                            "description": "The thread you work in, if the run's report should come there. When the run ends, Signals puts one short report into it instead of the run's own thread; it starts no turn of yours. A thread that isn't in the workspace Signals is linked with, or can't be found, is ignored, and the run starts anyway: `replyThread` in the answer says where the report goes."
+                            "description": "The thread you work in, if the run's report should come there, too. When the run ends, Signals puts one short report into it and one into the run's own thread; it starts no turn of yours. A thread that isn't in the workspace Signals is linked with, or can't be found, is ignored, and the run starts anyway: `replyThread` in the answer says where the report goes."
                           }
                         },
                         "required": [

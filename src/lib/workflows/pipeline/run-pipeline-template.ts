@@ -31,7 +31,14 @@ import {
 } from "@/lib/rtx/cli-provisioning";
 import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
 import { isRtxEmbedded, type EnvLike } from "@/lib/rtx/env";
+import {
+  REPLY_THREAD_CONFIG_KEY,
+  resolveReplyThread,
+  type ReplyThreadChoice,
+  type ReplyThreadInput,
+} from "@/lib/rtx/reply-thread";
 import { appendRtxThreadMessage } from "@/lib/rtx/runtime-sessions";
+import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { ensureProfilePipelineDrainJob } from "@/lib/db/profile-pipeline-drain";
 import {
   formatRunLabelPrefix,
@@ -107,6 +114,8 @@ export type RunPipelineTemplateInput = {
   waitForCompletion?: boolean;
   /** Run in a throwaway thread instead of the template's dedicated one. */
   freshThread?: boolean;
+  /** The caller's thread, which gets the report of the run (#556) as well as the pipeline's own. */
+  replyThread?: ReplyThreadInput;
   /** Set by a run that goes on with its next batch (#183). */
   next?: NextPipelineBatch;
 };
@@ -124,6 +133,8 @@ export type RunPipelineTemplateResult =
       workflowRunId: string;
       plan: ProfilePipelineRunPlan;
       threadPath?: string;
+      /** With the `replyThread` input: where the report goes, and why not to that thread. */
+      replyThread?: ReplyThreadChoice;
       workflowRun: WorkflowRun;
     }
   | {
@@ -190,10 +201,11 @@ function parseRunConfig(raw: string | null | undefined): Record<string, unknown>
   }
 }
 
-function formatKickoffMessage(plan: ProfilePipelineRunPlan, chain?: PipelineChain): string {
+/** With the id of the run, which its report at the end names, too. */
+function formatKickoffMessage(runId: string, plan: ProfilePipelineRunPlan, chain?: PipelineChain): string {
   const processing = plan.selectedContactIds.length;
   const batch = chain ? `batch **${chain.batch}** of **${chain.batches}**, ` : "";
-  return `**Contact profile pipeline** — ${batch}backlog **${plan.backlogTotal}**, processing **${processing}** this run (weakest scores first).`;
+  return `**Contact profile pipeline** — ${batch}backlog **${plan.backlogTotal}**, processing **${processing}** this run (weakest scores first). Run \`${runId}\`.`;
 }
 
 /** What a person can do about contacts this step could not finish, or null when there is nothing. */
@@ -286,14 +298,6 @@ function formatStepSummaryMessage(
   }
 
   return `**${label}** — updated **${updated}**, gravatar verified **${verified}**, skipped **${skipped}**${skipDetail}, failed **${failed}**.${hint}`;
-}
-
-function formatFinalMessage(workflowRunId: string, result: PipelineRunResult): string {
-  const { continuation } = result;
-  const ending = continuation
-    ? `Run ${workflowRunId} ended. ${continuation.message}`
-    : `Run ${workflowRunId} completed.`;
-  return `Processed **${result.processed}** · hydrated **${result.profilesHydrated}** · avatars **${result.avatarsUpdated}** · personas **${result.personasGenerated}** · **${result.remainingBacklog}** remaining. ${ending}`;
 }
 
 function aggregateRunResult(input: {
@@ -647,6 +651,7 @@ export async function runPipelineTemplate(
   let threadPath: string | undefined;
   let workspaceSlug: string | null = null;
   let threadSlug: string | null = null;
+  let replyThread: ReplyThreadChoice | undefined;
   let runErrors = parseRunErrors(run.errors);
 
   if (isRtxEmbedded(env)) {
@@ -672,6 +677,10 @@ export async function runPipelineTemplate(
         )
       ).threadSlug;
       threadPath = `/workspace/${workspaceSlug}/t/${threadSlug}`;
+      const reply = input.replyThread
+        ? await resolveReplyThread(input.replyThread, workspaceSlug, env, fetchImpl)
+        : null;
+      replyThread = reply?.choice;
 
       updateWorkflowRun(run.id, {
         config: JSON.stringify({
@@ -680,6 +689,7 @@ export async function runPipelineTemplate(
           rtxWorkspaceSlug: workspaceSlug,
           rtxThreadSlug: threadSlug,
           rtxRuntimeSessionId: null,
+          ...(reply?.thread ? { [REPLY_THREAD_CONFIG_KEY]: reply.thread } : {}),
         }),
       });
     } catch (error) {
@@ -719,7 +729,7 @@ export async function runPipelineTemplate(
     runNumber,
     fetchImpl,
     env,
-  }).catch((error) => {
+  }).catch(async (error) => {
     const message = error instanceof Error ? error.message : "Pipeline execution failed";
     const contacts = countContactsOfPress(plan.selectedContactIds, chain, plan.filters);
     // Named contacts were not taken from the backlog, so "run this workflow again" is no advice for them.
@@ -737,6 +747,7 @@ export async function runPipelineTemplate(
       ),
       errorItems: 1,
     });
+    await postWorkflowCompletionThreadMessage(run, env, fetchImpl);
   });
 
   if (input.waitForCompletion) await execution;
@@ -746,6 +757,7 @@ export async function runPipelineTemplate(
     workflowRunId: run.id,
     plan,
     threadPath,
+    ...(replyThread ? { replyThread } : {}),
     workflowRun: updatedRun,
   };
 }
@@ -808,7 +820,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     }
   };
 
-  await appendThreadMessage(formatKickoffMessage(input.plan, input.chain));
+  await appendThreadMessage(formatKickoffMessage(input.workflowRunId, input.plan, input.chain));
 
   const cleanupTasks: Array<() => void | Promise<void>> = [];
   const runScope: PipelineRunScope = {
@@ -1003,7 +1015,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     completedStepStates.find((state) => state.stepDecl.handler === handler)?.report;
   const hydration = reportOf("hydrate_x_profiles");
   const personas = reportOf("generate_persona");
-  const conclude = () => concludePipelineRun({
+  const continuation = concludePipelineRun({
     chain: input.chain,
     filters: input.plan.filters,
     selected: input.plan.selectedContactIds.length,
@@ -1017,8 +1029,10 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     needsXLookup,
     hydrationAdvice: hydration ? stepAdvice("hydrate_x_profiles", hydration) : null,
   });
-  const ending = conclude();
-  if (ending && ending.outcome !== "continued") result.continuation = ending;
+  const nextChain = continuation?.outcome === "continued" ? input.chain : undefined;
+  // "Goes on with…" is written only once the next run is there, so that no page ever promises a
+  // batch that does not follow.
+  result.continuation = nextChain ? undefined : continuation;
 
   const summaryCompletedAtMs = Date.now();
   createWorkflowStep({
@@ -1032,19 +1046,11 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     createdAt: Math.floor(summaryCompletedAtMs / 1000),
   });
 
-  await appendThreadMessage(formatFinalMessage(input.workflowRunId, result));
-
   const finalCounts = computeRunItemCounts(
     input.plan.selectedContactIds,
     stepReports,
   );
 
-  // Asked again: a person may have pressed Stop while the message above was sent.
-  const continuation = conclude();
-  const nextChain = continuation?.outcome === "continued" ? input.chain : undefined;
-  // "Goes on with…" is written only once the next run is there, so that no page ever promises a
-  // batch that does not follow.
-  result.continuation = nextChain ? undefined : continuation;
   const isStopped = continuation?.outcome === "stopped" && isPipelineRunStopRequested(input.workflowRunId);
   const finalStatus = isStopped ? "cancelled" : computeRunStatus(result, runErrors);
 
@@ -1058,6 +1064,8 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
     errors: runErrors.length > 0 ? JSON.stringify(runErrors) : "[]",
     completedAt: Math.floor(Date.now() / 1000),
   });
+  // Under way before the next batch says that it starts, and awaited only after that batch is there.
+  const reported = postWorkflowCompletionThreadMessage(run, input.env, input.fetchImpl);
 
   // A contact that only waited for X is done for now as soon as X was asked, so it says nothing
   // about the others: a next run could be stuck on them for good.
@@ -1082,6 +1090,7 @@ export async function executePipelineRun(input: ExecutePipelineRunInput): Promis
   ) {
     ensureProfilePipelineDrainJob(input.templateId);
   }
+  await reported;
 }
 
 async function startNextBatch(

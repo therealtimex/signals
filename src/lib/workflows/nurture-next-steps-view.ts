@@ -64,19 +64,28 @@ export type NurtureNextStepsView = {
    * without a decision. After a merge it can differ from the row, which shows the person's newest decision.
    */
   sharedEntries: Record<string, string>;
-  /** What became of the last report to a thread (#553); null while the run goes on. */
+  /** What became of the last report to each thread (#553); null while the run goes on. */
   report: NurtureReport | null;
   stamp: string;
 };
 
-/** The last report, or why there is none, as far as Signals knows. */
+/** The last report to the run's own thread and to the one that started it, or why there is none, as far as Signals knows. */
 export type NurtureReport =
-  | { sent: true; step: CompletionCardStep; isRunChangedSince: boolean }
+  | { sent: true; steps: CompletionCardStep[]; isRunChangedSince: boolean }
   | { sent: false; why: "not_handed_over" | "no_thread" | "unknown" };
 
 function readReport(run: WorkflowRun, finished: boolean): NurtureReport | null {
-  const step = listWorkflowSteps(run.id).flatMap((entry) => readCompletionCardStep(entry) ?? []).at(-1);
-  if (step) return { sent: true, step, isRunChangedSince: step.runStatus !== undefined && step.runStatus !== run.status };
+  const last = new Map(listWorkflowSteps(run.id).flatMap((entry) => {
+    const step = readCompletionCardStep(entry);
+    return step ? [[step.thread, step] as const] : [];
+  }));
+  if (last.size > 0) {
+    const steps = [...last.values()];
+    // A report that didn't arrive says nothing that could be out of date.
+    const isRunChangedSince = steps.some(({ state, runStatus }) =>
+      state !== "refused" && runStatus !== undefined && runStatus !== run.status);
+    return { sent: true, steps, isRunChangedSince };
+  }
   if (!finished) return null;
   const lifecycle = readWorkflowTerminalLifecycle(run.config);
   const isHandedOver = lifecycle

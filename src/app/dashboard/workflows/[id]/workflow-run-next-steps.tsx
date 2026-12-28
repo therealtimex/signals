@@ -226,9 +226,10 @@ function NextStepCard({ row }: { row: NurtureNextStepRow }) {
 /** Whether the report of the run reached a thread (#553). */
 function reportText(report: NurtureReport): string {
   if (report.sent) {
-    // A report that didn't arrive says nothing that could be out of date.
-    const isOutOfDate = report.isRunChangedSince && report.step.state !== "refused";
-    return `${sentReportText(report.step)}${isOutOfDate ? " The state of the run has changed since then, and no other report follows." : ""}`;
+    return [
+      ...report.steps.map(sentReportText),
+      ...(report.isRunChangedSince ? ["The state of the run has changed since then, and no other report follows."] : []),
+    ].join(" ");
   }
   switch (report.why) {
     case "not_handed_over":
@@ -245,7 +246,7 @@ function sentReportText({ kind, thread, state }: CompletionCardStep): string {
   const where = thread === "reply_thread" ? "the thread that this run was started from" : "the thread of this run";
   if (state === "posted") return `Signals put a short ${report} into ${where}.`;
   return state === "refused"
-    ? `Signals couldn't put its ${report} into ${where}. It is in no other thread.`
+    ? `Signals couldn't put its ${report} into ${where}.`
     : `It isn't known whether the ${report} from Signals reached ${where}. Signals doesn't send it again.`;
 }
 

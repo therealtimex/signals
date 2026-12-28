@@ -196,12 +196,7 @@ async function endTerminalRun(
     ),
     withRtxDeadline(
       (boundedFetch) =>
-        postWorkflowCompletionThreadMessage(
-          updated,
-          { status: "failed", summary },
-          env,
-          boundedFetch,
-        ),
+        postWorkflowCompletionThreadMessage(updated, env, boundedFetch),
       () => ({ posted: false }),
       env,
       fetchImpl,
@@ -579,12 +574,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   // web-research route from answering. The run is already failed and the contact free by now.
   const completionThreadMessage = await withRtxDeadline(
     (boundedFetch) =>
-      postWorkflowCompletionThreadMessage(
-        updated,
-        { status: "failed", summary },
-        env,
-        boundedFetch,
-      ),
+      postWorkflowCompletionThreadMessage(updated, env, boundedFetch),
     () => ({ posted: false }),
     env,
     fetchImpl,

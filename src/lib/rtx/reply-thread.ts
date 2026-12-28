@@ -1,8 +1,8 @@
 /**
- * The thread that a run was started from (#553), where its report goes instead of the run's own.
+ * The thread that a run was started from (#553, #556), where its report goes as well as to the run's own.
  *
- * The caller names it, so it is checked before the run starts: only a thread that RealTimeX finds in
- * the workspace Signals is linked with. A wrong one never stops the start; the report then goes to
+ * The caller names it, so it is checked when the run is started: only a thread that RealTimeX finds in
+ * the workspace Signals is linked with. A wrong one never stops the start; the report then goes only to
  * the run's own thread, and the answer of the start says why. A follow-on run doesn't inherit it.
  *
  * The report starts no agent there: it is sent as a passive note (`skipTerminalDispatch`), which
@@ -24,11 +24,14 @@ export const replyThreadSchema = z.object({
 });
 export type ReplyThreadInput = z.infer<typeof replyThreadSchema>;
 
+export const REPLY_THREAD_DESCRIPTION =
+  "The thread you work in, if the run's report should come there, too. When the run ends, Signals puts one short report into it and one into the run's own thread; it starts no turn of yours. A thread that isn't in the workspace Signals is linked with, or can't be found, is ignored, and the run starts anyway: `replyThread` in the answer says where the report goes.";
+
 /** What a value of the wrong form is read as, so that the start can say that it was ignored. */
 export const INVALID_REPLY_THREAD: ReplyThreadInput = { threadSlug: "" };
 
 export type ReplyThreadChoice = {
-  /** Where the report of the run goes. */
+  /** `reply_thread`: to the thread that was named, and to the run's own. `run_thread`: only to its own. */
   reportGoesTo: "reply_thread" | "run_thread";
   /** Why `replyThread` wasn't used. */
   ignored?: "invalid" | "other_workspace" | "not_found" | "not_confirmed";

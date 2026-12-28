@@ -154,6 +154,7 @@ import {
 } from "@/lib/workflows/network-snowball-target";
 import {
   REPLY_THREAD_CONFIG_KEY,
+  readReplyThread,
   resolveReplyThread,
   type ReplyThreadChoice,
   type ReplyThreadInput,
@@ -190,7 +191,7 @@ export type RunTemplateViaRtxInput = {
    * runbook (#733). It is read when the brief goes out, so one that no longer holds is left out.
    */
   contactRunbook?: ContactRunbookRef;
-  /** Set by `dispatchGoalTactic` only: the thread the report of a nurture run goes to (#553). */
+  /** The caller's thread, which gets the report of the run (#553, #556) as well as the run's own. */
   replyThread?: ReplyThreadInput;
   /**
    * Set by `dispatchGoalTactic` only: Signals made `systemPrompt` itself, and makes it again if the run
@@ -223,7 +224,7 @@ export type RunTemplateViaRtxResult =
       dispatchState?: undefined;
       dispatchMessage?: undefined;
       contactRunbook?: undefined;
-      replyThread?: undefined;
+      replyThread?: ReplyThreadChoice;
       /** For an event whose guests are read with a sign-in. The report opens after the run was sent. */
       eventReportCapability?: { token: string };
     }
@@ -246,7 +247,7 @@ export type RunTemplateViaRtxResult =
       dispatchMessage?: string;
       /** With the `contactRunbook` input: what became of the runbook at the hand-off. */
       contactRunbook?: ContactRunbookUse;
-      /** For a nurture run: which thread its report goes to, and why `replyThread` wasn't used. */
+      /** For a nurture run or with the `replyThread` input: where the report goes, and why not to that thread. */
       replyThread?: ReplyThreadChoice;
       eventReportCapability?: NonNullable<SnowballSourcePreparation["eventReportCapability"]>;
     }
@@ -494,7 +495,7 @@ export async function runTemplateViaRtx(
   delete mergedConfig[GOAL_TACTIC_DISPATCH_CONFIG_KEY];
   // So is the id of the shared runbook in the run's brief (#733): written below, when the brief is.
   delete mergedConfig[CONTACT_RUNBOOK_CONFIG_KEY];
-  // And the thread its report goes to (#553), which is checked below.
+  // And the thread its report goes to (#553), which is checked below, or was when the run began to wait.
   delete mergedConfig[REPLY_THREAD_CONFIG_KEY];
   // Signals chooses the thread, and a run doesn't inherit another one's (#556).
   delete mergedConfig[RUN_THREAD_CONFIG_KEY];
@@ -505,6 +506,8 @@ export async function runTemplateViaRtx(
     ? readWaitingRunRecord(getWorkflowRun(input.existingRunId)?.config)
     : null;
   if (waitedRecord) mergedConfig[WAITING_RUN_CONFIG_KEY] = waitedRecord;
+  const checkedReplyThread = waitedRecord ? readReplyThread(getWorkflowRun(input.existingRunId!)?.config) : null;
+  if (checkedReplyThread) mergedConfig[REPLY_THREAD_CONFIG_KEY] = checkedReplyThread;
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -741,6 +744,18 @@ export async function runTemplateViaRtx(
     const eventReportKey =
       !input.cannotWait && !waitedRecord && mayStoreGuestReport(mergedConfig) ? mintEventReportKey() : null;
     const threadName = resolveTemplateThreadName(template);
+    // Before the run may have to wait: one that ends while it waits reports there, too.
+    const reply = checkedReplyThread
+      ? { thread: checkedReplyThread, choice: { reportGoesTo: "reply_thread" as const } }
+      : isContactNurture || input.replyThread
+        ? await resolveReplyThread(input.replyThread, workspaceSlug, env, fetchImpl)
+        : null;
+    if (reply?.thread && !checkedReplyThread) {
+      mergedConfig[REPLY_THREAD_CONFIG_KEY] = reply.thread;
+      updateWorkflowRun(run.id, {
+        config: JSON.stringify({ ...parseObject(getWorkflowRun(run.id)?.config), [REPLY_THREAD_CONFIG_KEY]: reply.thread }),
+      });
+    }
     const thread: (Omit<RunThread, "record"> & { record?: RunThreadRecord }) | RunHasToWait = input.freshThread
       ? await getOrCreateTemplateThread(
           {
@@ -763,7 +778,9 @@ export async function runTemplateViaRtx(
               ? null
               : {
                   since: input.waited?.since ?? Date.now(),
-                  start: waitedRecord?.start ?? readWaitingRunStart(input, eventReportKey?.capabilityHash),
+                  // A thread that wasn't used isn't looked up again: the caller is told now.
+                  start: waitedRecord?.start ??
+                    readWaitingRunStart({ ...input, replyThread: reply?.thread ?? undefined }, eventReportKey?.capabilityHash),
                 },
             inspect: input.waited?.inspect,
           },
@@ -774,6 +791,7 @@ export async function runTemplateViaRtx(
     if ("behindRunId" in thread) {
       return {
         ...describeWaitingRun(getWorkflowRun(run.id) ?? run, thread.behindRunId),
+        ...(reply ? { replyThread: reply.choice } : {}),
         ...(eventReportKey ? { eventReportCapability: { token: eventReportKey.capability } } : {}),
       };
     }
@@ -805,10 +823,6 @@ export async function runTemplateViaRtx(
     }
     const { threadSlug, resolution: threadResolution } = thread;
 
-    const reply = isContactNurture
-      ? await resolveReplyThread(input.replyThread, workspaceSlug, env, fetchImpl)
-      : null;
-    if (reply?.thread) mergedConfig[REPLY_THREAD_CONFIG_KEY] = reply.thread;
     let runtimeConfig = { ...mergedConfig };
     // Persist the server-resolved owner before event ingestion. RealTimeX may reuse an
     // existing workspace under a slug other than the configured preference, and the
