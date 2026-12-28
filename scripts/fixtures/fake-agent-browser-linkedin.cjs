@@ -22,7 +22,8 @@
  *
  * The page of a post, for reposts with own words. It is made up from what the script expects, not
  * recorded: author, text (of the post), postUrl (where its address ends), urn, gone (no post), related (another post
- * with a Repost button), buttonLabel (its aria-label), plainButton (the button says nothing of a menu), popup (its aria-haspopup), noMenu (the click opens none),
+ * with a Repost button), buttonLabel (its aria-label), plainButton (the button has no aria-expanded), popup (its aria-haspopup), aroundButton (attributes of the element around it),
+ * menuGoneAfter (after so many readings of the page the button says that it opens no menu), noMenu (the click opens none),
  * entries (how many "Repost with your thoughts"), commentDraft (words in the page's comment field),
  * above (HTML above the text field of the window), cardAuthor and cardText (what the repost window shows), noCard, cardLink (its address), repostText and repostAuthor
  * (what the new post's page shows), repostGone (that page shows nothing), repostHeader (the name above the text there),
@@ -82,12 +83,12 @@ function composer() {
 const post = { author: "Alex Example", text: "Most teams measure the wrong thing. Here is what we changed.", ...site };
 
 function sourcePage() {
-  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.popup ? `aria-haspopup="${site.popup}"` : ""} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
+  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.popup === undefined ? "" : `aria-haspopup="${site.popup}"`} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
   if (site.gone) return "<main><p>This post cannot be displayed.</p></main>";
   return `<main><div data-urn="${site.urn || ""}"><button aria-expanded="false" data-fake="post-menu">Open control menu</button>${site.noAuthorLink ? "" : `<div><a href="/in/alex/"><span aria-hidden="true">${post.author}</span><span>${post.author}</span> • 2nd</a></div>`}
     <div><span dir="ltr">${post.text}</span></div>
     ${site.noReactions ? "" : `<div><a href="/in/somebody-else/">${site.reactedBy || "Kim Other"}</a> and 12 others <span>3 reposts</span></div>`}
-    <div><button>Like</button>${button}<button>Send</button></div>
+    <div ${site.aroundButton || ""}><button>Like</button>${button}<button>Send</button></div>
     <div class="ql-editor" contenteditable="true" data-fake="comment">${site.commentDraft || ""}</div>
     <div><a href="/in/commenter/">${site.commenter || "Sam Commenter"}</a> <span>${site.comment || "I agree"}</span></div></div>
     ${site.menuInPage ? repostMenu() : ""}
@@ -253,6 +254,10 @@ switch (cmd) {
     if (preview && !state.dropped && site.dropAt === "messages" && sub.includes("artdeco-toast-item")) {
       preview.remove();
       state.dropped = true;
+    }
+    if (sub.includes("return readSource(")) {
+      state.sourceReads = (state.sourceReads || 0) + 1;
+      if (state.sourceReads === site.menuGoneAfter) document.querySelector('[data-fake="repost"]').setAttribute("aria-haspopup", "false");
     }
     state.html = document.body.innerHTML;
     done(JSON.stringify(value ?? null));

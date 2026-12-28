@@ -17,7 +17,7 @@ const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { askForRepostJob, verifyPublishJob } = require("./publish-job-guard.cjs");
 const { parseEvalJsonValue } = require("./parse-eval-json-array.cjs");
-const { PAGE_JS, WITH_THOUGHTS_LABEL, approvedRepost } = require("./linkedin-repost-page.cjs");
+const { OPENS_MENU, PAGE_JS, WITH_THOUGHTS_LABEL, approvedRepost } = require("./linkedin-repost-page.cjs");
 
 const SESSION = process.env.SIGNALS_PUBLISH_AB_SESSION || "signals-publish";
 const AB_BIN = process.env.AGENT_BROWSER_BIN || "agent-browser";
@@ -581,7 +581,7 @@ function sourcePageUrl() {
 
 /**
  * Opens the approved post and its "Repost with your thoughts". The entry "Repost" next to it posts at
- * once and is never clicked. Nor is a "Repost" button that doesn't say that it opens a menu.
+ * once and is never clicked. Nor is a "Repost" button that doesn't say itself that it opens a menu.
  */
 async function openRepostComposer(approved, handle, payload, dryRun) {
   requireAb(["open", approved.url], "open the post to repost", "source_unavailable");
@@ -596,10 +596,18 @@ async function openRepostComposer(approved, handle, payload, dryRun) {
   if (source?.problem !== null) throw unavailable(source?.problem ?? "The post to repost can't be read.");
 
   await takeJob(payload, dryRun);
+  // Signals can take its time to answer, so the page is read once more right before the click.
+  try {
+    source = read();
+    if (source?.problem !== null) throw unavailable(source?.problem ?? "The post to repost can't be read.");
+  } catch (error) {
+    if (dryRun) unlinkSync(dryRunMark(payload));
+    throw error;
+  }
   logPhase('clicking Repost to open its menu; without a menu the repost may be out');
   submittedAs = handle;
   submittedWith = "Repost";
-  requireAb(["click", '[data-signals-button="repost"]'], "open LinkedIn's repost menu");
+  requireAb(["click", `[data-signals-button="repost"]${OPENS_MENU}`], "open LinkedIn's repost menu");
   const menu = readPageUntil("readMenu", { withThoughtsLabel: WITH_THOUGHTS_LABEL }, "read LinkedIn's repost menu", (answer) => answer?.entries > 0);
   if (!(menu?.entries > 0)) throw { message: 'no menu with "Repost with your thoughts" opened' };
   // The menu is open, so that click has posted nothing.

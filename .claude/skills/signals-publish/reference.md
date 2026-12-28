@@ -115,7 +115,7 @@ Inline replies are for Social Intent Patrol / agent-browser outbound comments. T
 
 How it compares: white space and emoji don't count, and a text ends at "…more" or at its first link, because LinkedIn shortens both. First words shorter than 30 characters (without spaces) must be the whole text. When in doubt it stops.
 
-No page of LinkedIn's repost was recorded for this script. It relies on: one button "Repost" on the post's page that says it opens a menu; one entry that starts with "Repost with your thoughts"; a window with one text field, the post below it and a "Post" button. If one of them is different, it stops before Post; only a click on Repost that opens no menu ends as `verify_uncertain`. Start with `--dry-run`. It opens the post, fills in the text and checks the window, but it doesn't ask Signals for the job and doesn't click Post.
+No page of LinkedIn's repost was recorded for this script. It relies on: one button "Repost" on the post's page that says itself that it opens a menu (`aria-haspopup` is `menu` or `true`; without `aria-haspopup`, `aria-expanded` is `true` or `false`); one entry that starts with "Repost with your thoughts"; a window with one text field, the post below it and a "Post" button. If one of them is different, it stops before Post. Right before the click on Repost it reads the page once more. After that click the result is `verify_uncertain` unless it finds an entry that starts with "Repost with your thoughts". Start with `--dry-run`. It opens the post, fills in the text and checks the window, but it doesn't ask Signals for the job and doesn't click Post.
 
 ## Verification invariant (P6a port) (owned status ids + max snowflake) **before** compose.
 2. Post via compose UI.

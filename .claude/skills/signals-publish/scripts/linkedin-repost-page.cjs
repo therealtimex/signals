@@ -13,6 +13,13 @@ const REPOST_LABEL = "Repost";
 const WITH_THOUGHTS_LABEL = "Repost with your thoughts";
 
 /**
+ * What the button "Repost" must say of itself, for the check and for the click. `aria-haspopup` names the
+ * kind of popup, and "true" means a menu. Without it, `aria-expanded` says only that the button opens or
+ * closes something; that is taken for the menu.
+ */
+const OPENS_MENU = ':is([aria-haspopup="menu"],[aria-haspopup="true"],[aria-expanded="true"]:not([aria-haspopup]),[aria-expanded="false"]:not([aria-haspopup]))';
+
+/**
  * Text as it can be compared: LinkedIn shows emoji and keycaps as pictures and breaks lines in its own way,
  * and quotation marks and marks that nobody sees differ between two copies of a text.
  */
@@ -85,7 +92,7 @@ function menuEntries(document, label) {
 }
 
 /** Checks that the page shows the approved post, and marks its Repost button. */
-function readSource(document, { key, author, opening, pageUrl, repostLabel, withThoughtsLabel }) {
+function readSource(document, { key, author, opening, pageUrl, repostLabel, withThoughtsLabel, opensMenu }) {
   const problem = (text) => ({ problem: text });
   const main = document.querySelector("main") || document.body;
   const buttons = Array.from(main.querySelectorAll('button, [role="button"]'))
@@ -111,9 +118,7 @@ function readSource(document, { key, author, opening, pageUrl, repostLabel, with
   if (opening ? !hasText : !showsNumber) {
     return problem(opening ? "The post on the page doesn't begin with the approved first words." : "The page doesn't prove that it shows the approved post, which has no text.");
   }
-  const opensMenu = [button, button.parentElement].some((element) =>
-    element.hasAttribute("aria-expanded") || (element.getAttribute("aria-haspopup") || "false") !== "false");
-  if (!opensMenu) return problem("LinkedIn's Repost button doesn't say that it opens a menu, so a click could repost without the text.");
+  if (!button.matches(opensMenu)) return problem("LinkedIn's Repost button doesn't say that it opens a menu, so a click could repost without the text.");
   if (menuEntries(document, withThoughtsLabel).length > 0) return problem("LinkedIn's repost menu is already in the page.");
   document.querySelectorAll('[data-signals-button="repost"]').forEach((element) => element.removeAttribute("data-signals-button"));
   button.setAttribute("data-signals-button", "repost");
@@ -186,8 +191,8 @@ function approvedRepost(payload) {
   }
   return {
     id, url: payload.sourcePostUrl, key: postKey(payload.sourcePostUrl), author, opening,
-    repostLabel: REPOST_LABEL, withThoughtsLabel: WITH_THOUGHTS_LABEL,
+    repostLabel: REPOST_LABEL, withThoughtsLabel: WITH_THOUGHTS_LABEL, opensMenu: OPENS_MENU,
   };
 }
 
-module.exports = { PAGE_JS, WITH_THOUGHTS_LABEL, approvedRepost, comparable, isAuthorName, isSameText, postKey };
+module.exports = { OPENS_MENU, PAGE_JS, WITH_THOUGHTS_LABEL, approvedRepost, comparable, isAuthorName, isSameText, postKey };

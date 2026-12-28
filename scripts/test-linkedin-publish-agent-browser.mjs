@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Window } from "happy-dom";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = join(root, ".claude/skills/signals-publish/scripts/linkedin-publish.cjs");
@@ -274,7 +275,7 @@ const cases = {
   },
 };
 
-const { isAuthorName, isSameText } = createRequire(import.meta.url)("../.claude/skills/signals-publish/scripts/linkedin-repost-page.cjs");
+const { OPENS_MENU, isAuthorName, isSameText } = createRequire(import.meta.url)("../.claude/skills/signals-publish/scripts/linkedin-repost-page.cjs");
 const SOURCE = "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/";
 const REPOST = { kind: "quote", sourcePostUrl: SOURCE, sourcePost: { author: "Alex Example", opening: "Most teams measure the wrong thing. Here is" } };
 const repost = ({ site, payload, ...rest } = {}) => publish({ site, payload: { ...REPOST, ...payload }, ...rest });
@@ -326,9 +327,43 @@ Object.assign(cases, {
     assert.ok(state.html.includes("Second"));
   },
   "never clicks the entry that reposts at once, nor a button that may do so": async () => {
-    for (const popup of [undefined, "false"]) await stopsBeforePost({ plainButton: true, popup }, "source_unavailable", /doesn't say that it opens a menu/);
-    assert.deepEqual((await repost({ site: { plainButton: true, popup: "true" } })).state.clicks, REPOST_CLICKS);
+    const aroundButton = 'aria-expanded="false" aria-haspopup="menu"';
+    for (const site of [
+      { plainButton: true }, { plainButton: true, aroundButton }, { plainButton: true, popup: "false", aroundButton },
+      { popup: "false" }, { popup: "dialog", aroundButton },
+    ]) {
+      const [{ out, state }] = await Promise.all([
+        repost({ site, dryRun: true }), stopsBeforePost(site, "source_unavailable", /doesn't say that it opens a menu/),
+      ]);
+      assert.deepEqual([out.success, out.errorCode, state.clicks], [false, "source_unavailable", []], JSON.stringify(site));
+    }
+    for (const site of [{ popup: "true" }, { popup: "menu", aroundButton: 'aria-haspopup="false"' }]) {
+      assert.deepEqual((await repost({ site: { plainButton: true, ...site } })).state.clicks, REPOST_CLICKS, JSON.stringify(site));
+    }
     await stopsBeforePost({ entries: 2 }, "unknown", /2 times/, ["repost"]);
+  },
+  "a button opens a menu only by its own aria-haspopup, or by its aria-expanded without one": () => {
+    const { document } = new Window();
+    const values = [null, "", "true", "false", "menu", "dialog", "listbox", "tree", "grid", "MENU", " menu", "undefined"];
+    const opening = values.flatMap((popup) => values.map((expanded) => {
+      const button = document.createElement("button");
+      button.innerHTML = '<span aria-haspopup="menu" aria-expanded="false">Repost</span>';
+      if (popup !== null) button.setAttribute("aria-haspopup", popup);
+      if (expanded !== null) button.setAttribute("aria-expanded", expanded);
+      return button.matches(OPENS_MENU) ? [popup, expanded] : null;
+    })).filter(Boolean);
+    assert.deepEqual(opening, [[null, "true"], [null, "false"], ...["true", "menu"].flatMap((popup) => values.map((expanded) => [popup, expanded]))]);
+  },
+  "doesn't click Repost when the button has changed since the first look": async () => {
+    const site = { menuGoneAfter: 1 };
+    const [run, dry] = await Promise.all([repost({ site }), repost({ site, dryRun: true })]);
+    for (const { out, state } of [run, dry]) {
+      assert.deepEqual([out.success, out.postSubmitted, out.errorCode, state.clicks], [false, undefined, "source_unavailable", []]);
+      assert.match(out.error, /doesn't say that it opens a menu.*Nothing was posted/);
+    }
+    assert.deepEqual([run.asked, run.isTaken, dry.marks], [["take", "give_back"], false, []]);
+    const last = await staysUncertain({ site: { menuGoneAfter: 2 } }, /./);
+    assert.deepEqual(last.state.clicks, []);
   },
   "without a menu after the click on Repost the result is uncertain": async () => {
     for (const site of [{ noMenu: true }, { entries: 0 }]) {
