@@ -825,6 +825,21 @@ describe("Snowball LinkedIn identity evidence", () => {
       templateId: first.template.id,
     }) as { id: string; identityEvidenceReplay: boolean };
     expect(replay).toMatchObject({ id: created.id, identityEvidenceReplay: true });
+    expect(replay).not.toHaveProperty("avatarNotSaved");
+    expect(await invokeAgentTool("create_contact", {
+      name: "Jane Doe",
+      company: "Acme Inc.",
+      title: "Founder",
+      platform: "linkedin",
+      avatarUrl: "https:///a.png",
+      identityEvidenceToken: evidence.identityEvidenceToken,
+      workflowRunId: first.run.id,
+      templateId: first.template.id,
+    })).toMatchObject({
+      identityEvidenceReplay: true,
+      avatarNotSaved: { avatarUrl: "https:///a.png" },
+      message: expect.stringMatching(/with a host\. A person can upload a picture on the contact's page\.$/),
+    });
     const ledger = JSON.parse(getWorkflowRun(first.run.id)?.result ?? "{}")[
       SNOWBALL_IDENTITY_EVIDENCE_RESULT_KEY
     ];
@@ -988,6 +1003,36 @@ describe("Snowball LinkedIn identity evidence", () => {
     expect(contact.identities[0].avatarUrl).toBe(JANE_TOP_CARD);
   });
 
+  function expectNotTaken(answer: unknown) {
+    const reason = "it is one of LinkedIn's small pictures (50 or 100 pixels) or the picture of the signed-in account";
+    expect(answer).toMatchObject({
+      avatarNotSaved: { reason },
+      message: expect.stringMatching(/the picture of the signed-in account\. A person can upload a picture on the contact's page\.$/),
+    });
+  }
+
+  it.each([["a new", false], ["a known", true]])(
+    "names only the upload when an invalid address came with evidence for %s contact", async (_who, isExisting) => {
+      if (isExisting) createContact({ name: "Jane Doe", company: "Acme Inc.", title: "Founder" });
+      const { template, run, scopeToken } = createSnowballRun();
+      const evidence = await attest(scopeToken, { avatarUrl: VIEWER_TOP_CARD, sessionViewerAvatarUrl: VIEWER_NAV_THUMB });
+      const sent = {
+        name: "Jane Doe", company: "Acme Inc.", title: "Founder", platform: "linkedin",
+        identityEvidenceToken: evidence.identityEvidenceToken, workflowRunId: run.id, templateId: template.id,
+      };
+      const answer = await invokeAgentTool("create_contact", { ...sent, avatarUrl: "https:///a.png" }) as { id: string };
+      expect(answer).toMatchObject({
+        isExisting,
+        avatarNotSaved: { avatarUrl: "https:///a.png" },
+        message: expect.stringMatching(/with a host\. A person can upload a picture on the contact's page\.$/),
+      });
+      // Why no call is named: the evidence is used up, so the same call with a good address adds no picture.
+      expect(await invokeAgentTool("create_contact", { ...sent, avatarUrl: "https://example.test/jane.png" }))
+        .toMatchObject({ id: answer.id, identityEvidenceReplay: true });
+      expect(getContactById(answer.id)!.identities[0].avatarUrl).toBeNull();
+    },
+  );
+
   it("drops an attested CDN photo that collides with the session viewer's asset", async () => {
     const { template, run, scopeToken } = createSnowballRun();
     const evidence = await attest(scopeToken, {
@@ -1009,6 +1054,7 @@ describe("Snowball LinkedIn identity evidence", () => {
 
     const contact = getContactById(created.id)!;
     expect(contact.identities[0].avatarUrl).toBeNull();
+    expectNotTaken(created);
   });
 
   it("drops a navbar thumbnail when attestation did not bind a top-card photo", async () => {
@@ -1032,6 +1078,7 @@ describe("Snowball LinkedIn identity evidence", () => {
 
     const contact = getContactById(created.id)!;
     expect(contact.identities[0].avatarUrl).toBeNull();
+    expectNotTaken(created);
   });
 
   it.each(["create_contact", "upsert_contact_identity"] as const)(

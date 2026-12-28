@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact, handleGetContact } from "@/lib/agent-tools/handlers";
-import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 
 it.each(["handler", "REST", "contacts REST"])("retains profile details through %s", async (mode) => {
@@ -197,4 +197,92 @@ it.each([
   expect(JSON.parse(getContactById(first.id)!.metadata!).contactProfile).toEqual({
     avatarUrl: expected ?? stored, bio: "Original bio",
   });
+});
+
+describe("the answer about a picture address that was not kept (#561)", () => {
+  const person = { name: "Synthetic Person", email: "picture@example.test", location: "Test City" };
+  const account = { platform: "x" as const, platformUserId: "synthetic_1", platformHandle: "synthetic_1" };
+
+  it.each([
+    ["a new contact", "file:///private/photo.png", {}, false],
+    ["a new contact", "HTTPS://", {}, false],
+    ["a new contact", "https://example.com:99999/a.png", {}, false],
+    ["a new contact", "https://exa mple.test/a.png", {}, false],
+    ["a new contact with an account", "https:///a.png", account, false],
+    ["a known contact", "ftp://example.test/a.png", {}, true],
+    ["a known contact with an account", "https://", account, true],
+  ])("names it for %s (%s)", async (_who, avatarUrl, identity, isExisting) => {
+    resetCoreTables();
+    if (isExisting) await handleCreateContact(person);
+    const answer = await handleCreateContact({ ...person, ...identity, avatarUrl });
+    expect(answer).toMatchObject({
+      isExisting,
+      avatarNotSaved: { avatarUrl, reason: "a picture address must be a valid http:// or https:// address with a host" },
+    });
+    expect(answer.message).toContain(`The picture address "${avatarUrl}" was not kept`);
+    expect(answer.message).toContain("upsert_contact_identity");
+    expect(await handleGetContact({ contactId: answer.id })).toMatchObject({
+      location: "Test City", resolvedAvatarUrl: null,
+    });
+  });
+
+  it.each([
+    ["the email", { email: "picture@example.test" }],
+    ["the company", { company: "Synthetic Works" }],
+  ])("gives advice that works: the same call with %s and a public address", async (_what, known) => {
+    resetCoreTables();
+    const sent = { name: "Synthetic Person", ...known };
+    const first = await handleCreateContact({ ...sent, avatarUrl: "https://" });
+    expect(first.message).toContain("call create_contact again with the same details and a public address");
+    const second = await handleCreateContact({ ...sent, avatarUrl: "https://example.test/ada.png" });
+    expect(second).toMatchObject({ id: first.id, isExisting: true });
+    expect(second).not.toHaveProperty("avatarNotSaved");
+    expect(await handleGetContact({ contactId: first.id })).toMatchObject({ resolvedAvatarUrl: "https://example.test/ada.png" });
+  });
+
+  it.each([
+    ["its account", account],
+    ["its email", { email: "picture@example.test" }],
+  ])("gives advice that adds no contact when %s found it and another one has its name and company", async (_what, known) => {
+    resetCoreTables();
+    const sent = { name: "Synthetic Person", company: "Synthetic Works", ...known };
+    const { id } = await handleCreateContact(sent);
+    createContact({ name: "Synthetic Person", company: "Synthetic Works" });
+    const answer = await handleCreateContact({ ...sent, avatarUrl: "https://" });
+    expect(answer).toMatchObject({ id, isExisting: true, avatarNotSaved: { avatarUrl: "https://" } });
+    expect(answer.message).toContain("call create_contact again with the same details and a public address");
+    expect(await handleCreateContact({ ...sent, avatarUrl: "https://example.test/ada.png" })).toMatchObject({ id, isExisting: true });
+    expect(await handleGetContact({ contactId: id })).toMatchObject({ resolvedAvatarUrl: "https://example.test/ada.png" });
+    expect(listContacts({ pageSize: 100 }).data).toHaveLength(2);
+  });
+
+  it("doesn't advise the same call when it would add one more contact of that name at the company", async () => {
+    resetCoreTables();
+    const sent = { name: "Synthetic Person", company: "Synthetic Works" };
+    for (const _ of [1, 2]) createContact(sent);
+    const answer = await handleCreateContact({ ...sent, avatarUrl: "https://" });
+    expect(answer).toMatchObject({ isExisting: false, possibleDuplicates: [{}, {}], avatarNotSaved: { avatarUrl: "https://" } });
+    expect(answer.message).not.toContain("create_contact");
+    expect(answer.message).toMatch(/upsert_contact_identity\. A person can upload a picture on the contact's page\.$/);
+  });
+
+  it("cuts a long address", async () => {
+    resetCoreTables();
+    const answer = await handleCreateContact({ ...person, avatarUrl: `data:image/png;base64,${"A".repeat(5_000)}` });
+    expect(answer).toMatchObject({ avatarNotSaved: { avatarUrl: expect.stringMatching(/^data:image\/png.{100,110}…$/) } });
+    expect(answer.message.length).toBeLessThan(700);
+  });
+
+  it.each([undefined, "", "   ", "https://example.test/ada.png", "auto"])(
+    "says nothing when there was nothing to keep, or it was kept (%s)",
+    async (avatarUrl) => {
+      resetCoreTables();
+      for (const isExisting of [false, true]) {
+        const answer = await handleCreateContact({ ...person, avatarUrl });
+        expect(answer.isExisting).toBe(isExisting);
+        expect(answer).not.toHaveProperty("avatarNotSaved");
+        expect(answer.message).not.toContain("picture address");
+      }
+    },
+  );
 });

@@ -216,7 +216,10 @@ contact matches both. Two people can share an email address: when nobody with th
 this person, a new contact is created and `emailAlreadyKnown: {reason: "other_name" | "several_fit",
 contacts: [{id, name, company}]}` (at most 5) says who has it. A new contact whose name other contacts already have returns
 `possibleDuplicates: [{id, name, company}]`; nothing is merged, so check them and use
-`merge_contacts` if one is the same person.
+`merge_contacts` if one is the same person. When a picture address you sent is skipped, the contact is
+saved without it and the answer has `avatarNotSaved: {avatarUrl, reason}`: it isn't a valid web address,
+or a Network Snowball run doesn't take it, because it is one of LinkedIn's small pictures or the picture
+of the signed-in account. With an account in the call, an address that isn't http(s) is refused instead.
 
 **upsert_contact_identity**
 ```json
