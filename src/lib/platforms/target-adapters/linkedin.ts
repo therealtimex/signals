@@ -5,6 +5,7 @@ import {
   isSameLinkedInMember,
   readLinkedInMember,
 } from "@/lib/platforms/linkedin-member";
+import { getBrowserConnectionById } from "@/lib/db/queries/platform-targets";
 import { targetLabel } from "@/lib/platforms/target-adapters/shared";
 import type { PlatformTargetAdapter } from "@/lib/platforms/target-adapters/types";
 
@@ -51,9 +52,12 @@ export const linkedinTargetAdapter: PlatformTargetAdapter = {
         { targetId: target.id, expectedHandle: null, detectedHandle }
       );
     }
+    const connection = getBrowserConnectionById(target.connectionId);
     throw new PlatformTargetError(
       "TARGET_ACTIVATION_UNSUPPORTED",
-      `LinkedIn is signed in as ${detectedHandle}, not as ${expected}. Signals doesn't switch LinkedIn accounts in a shared browser session. Sign in as ${expected} there, or use a dedicated connection for it.`,
+      connection?.kind === "dedicated"
+        ? `LinkedIn is signed in as ${detectedHandle}, not as ${expected}. Signals doesn't switch LinkedIn accounts. This account has a browser session of its own ("${connection.sessionName}"): sign in as ${expected} there.`
+        : `LinkedIn is signed in as ${detectedHandle}, not as ${expected}. Signals doesn't switch LinkedIn accounts in a shared browser session. Sign in as ${expected} there, or use a dedicated connection for it.`,
       { targetId: target.id, expectedHandle: target.handle, detectedHandle }
     );
   },

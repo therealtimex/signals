@@ -178,7 +178,7 @@ tools included, with `403` and a `code`:
 | `record_simulation_results` | graph | Batch per-agent simulation outcomes on a running run |
 | `complete_simulation_run` | graph | Complete/fail/cancel a run and project variant predictions. Default `status` is `completed`, which requires `predictedScore`, `predictionConfidence`, and `predictedMetrics` (engagement_metrics keyspace). `failed` requires `error`. |
 | `get_publish_job` | content | Load a publish job payload + targets for the agent lane. The text to publish is always there; `contentItem.title` of an item of a private launch only with `includeLocalOnly: true` |
-| `update_publish_job` | content | Mark job/target in-flight (`publishing`) |
+| `update_publish_job` | content | Mark job/target in-flight (`publishing`). A LinkedIn repost needs `adapter` and `leaseId` for it; see "Writing content tools" |
 | `complete_publish` | content | Record per-platform publish result; creates `content_posts` on success, or takes over the copy when a sync imported the post first. The copy must be a post that the connected X user wrote, under the name reported as `handle`, which must also be the one the job expects, and be imported by a sync of a version that stores this (an earlier one didn't, and the import of an X archive doesn't), have the job's text (for a long post that X cuts short, its beginning) and not be more than five minutes older than the job. Any other imported post is refused, and nothing changes, except for a repost job, which may name it. A post already reported for another target of the item is refused too when both targets belong to the same account in Signals, except for a repost. So is, for a new job, a post the item already has from an earlier job or from more than five minutes before the job was created; a repost job may name it. A refusal answers with HTTP 200 and the reason in `result.error`, so read that before you treat the report as done |
 | `check_published_post` | content | Read one X post that Signals published, once, and compare it with what was sent |
 | `list_platform_targets` | platforms | List named acting targets and browser connections |
@@ -1146,9 +1146,44 @@ for context, and when the launch no longer has it, `get_writing_context` and `ge
 `repostOf: null` with `repostOfRedacted: true`. `includeLocalOnly` doesn't change that. When the source
 was private while the draft was stored, only the person's approval of the source opens `repostOf`: calling
 the source public doesn't. Once the source isn't private any more, read the post again and store the draft
-with a new `repostOf`. The surface is
-`draft_only`. A Signals version from before it can't read a launch that names this surface: there, no draft
-of that launch with `metadata.writing` can be stored or approved, also none for another surface.
+with a new `repostOf`. A Signals version from before it can't
+read a launch that names this surface: there, no draft of that launch with `metadata.writing` can be stored or approved, also none
+for another surface.
+
+**The publish job of a LinkedIn repost (`beta`, #563).** `send_content_to_agent` and
+`POST /api/content/send-to-agent` take the approved item with its target. Signals sets `kind: "quote"`,
+`sourcePostUrl` and `sourcePost: { author, opening }` from the item, and refuses another kind, another source
+or media with `invalid_request`. Any other quote or repost job for LinkedIn stays refused.
+
+- **The post in the answers.** The agent that publishes gets the post with the job: `get_publish_job` has
+  `payload.sourcePost`. The answers of `send_content_to_agent` and `POST /api/content/send-to-agent` leave out
+  `sourcePost` and `sourcePostUrl` while the source is hidden from agents, and say `sourcePostRedacted: true`.
+- **The start.** `update_publish_job` with `status: "publishing"` needs `adapter: "linkedin-quote"`, which the
+  publish skill sends when it can do this, and the current `leaseId` of the job's target, prepared with intent
+  `publish`. Otherwise the answer has an `error` with `code` `PUBLISH_SKILL_OUTDATED`, `LEASE_REQUIRED`,
+  `REPOST_MAY_BE_OUT` or `PUBLISH_JOB_ENDED`, and nothing changes.
+- **One run.** Before its first click that may post, the publish script takes the job, except in a dry run,
+  with
+  `POST /api/content/publish-jobs/:id` and `{ action: "take", run, adapter, targetId }`; `run` is a random value of
+  its own. Only one run at a time gets a job, only while it is `publishing` and not stale, and only when no other
+  job of the item has `repostRun` or was published. The target then has `repostRun: { id, takenAt }`, where `id` is a hash of
+  that value. `{ action: "give_back", run }` ends it, when the run knows that nothing was posted. A refusal has
+  status `409` and a `code`. An invalid request gets `400`.
+  `GET /api/content/publish-jobs/:id` answers for a LinkedIn repost only with `?adapter=linkedin-quote`.
+- **The result.** While the target has `repostRun`, the repost may be out: a failure with any code then counts as not
+  confirmed. Without it, nothing was posted by a real run. `complete_publish` takes two more codes.
+  `source_unavailable`: the post couldn't be opened, isn't visible to the profile or isn't the approved one.
+  `verify_uncertain`: no proof that the repost is out. A success needs `repostRun`, `platformUrl` with
+  the address of the new post and its number as `platformPostId`; the reposted post itself is refused. A repost that
+  wasn't confirmed and turns up later can be reported once more with `success: true` and the `handle` of the job's
+  profile; the target then has the first result in `earlierResult`.
+- **No second repost.** The same item isn't sent again while a job of it has `repostRun`, or after it was published.
+  Without a new approval it is refused like every writing item that isn't approved. With one, the answer is a
+  conflict with `repost_may_be_out`. Another try then needs a new variant, not a change of the same
+  one, and a new approval.
+- **The approved item.** `PUT /api/content/:id` refuses `body`, `status`, `contentType` and `platformTarget`, and
+  `POST /api/platforms/linkedin/compose` and `POST /api/platforms/x/compose` refuse its ID as `draftId`, with status
+  `409` and `writing_content_locked`.
 
 Writing launches persist a validated, hash-stamped evidence spine in `launches.metadata.writing`.
 For `generationMetadata.kind: "signals-writing"`, `upsert_variant` requires the complete writing
@@ -1369,7 +1404,7 @@ Each `variants[]` entry there has `textJudgement`, computed on read, or `null` i
   nobody has measured, not a limit; `null` where there is none); and `repeated`, facts whose exact words
   stand in the text more than once (`null` when the draft was written from another version of the spine).
 
-The packaged `signals-writing` skill declares version 1.6.0 (LinkedIn reposts, #563); 1.5.0 covers texts of the launch that are hidden from the agent (#8); 1.4.0 added the judgement of the text (#552); 1.3.0 added the needed facts (#551); 1.2.0 added the
+The packaged `signals-writing` skill declares version 1.7.0 (publishing LinkedIn reposts, #563); 1.6.0 added their drafts; 1.5.0 covers texts of the launch that are hidden from the agent (#8); 1.4.0 added the judgement of the text (#552); 1.3.0 added the needed facts (#551); 1.2.0 added the
 account objective and ask (#549); 1.1.0 shipped with plugin 0.2.4 and introduced the Personality selector. Personality-aware `signals-writing` clients (version 1.1.0 and later) submit only
 `metadata.writing.personality: { "bindingId": "pb_..." }`. The server resolves that selector
 under the Personality and voice locks and replaces it with the complete binding, whole-file,

@@ -21,6 +21,7 @@ export function getContentStatusPresentation(
     published: { tone: "success", label: "Published" },
     imported: { tone: "neutral", label: "Imported" },
     failed: { tone: "danger", label: "Failed", icon: "alert" },
+    unconfirmed: { tone: "danger", label: "Not confirmed", icon: "alert" },
   };
 
   return presentations[resolvedStatus] ?? null;

@@ -100,10 +100,11 @@ export const WRITING_SURFACE_CAPABILITIES: Record<SurfaceId, SurfaceCapabilities
     "unsupported",
     "Shared connections are verify-only; use a dedicated connection for multiple members.",
   ),
-  "linkedin/quote": {
-    ...supportedPublish("beta", "unsupported", "Repost with your own words. Draft, audit and approval only: Signals has no publisher for it yet."),
-    publish: "draft_only",
-  },
+  "linkedin/quote": supportedPublish(
+    "beta",
+    "unsupported",
+    "Repost with your own words. Shared connections are verify-only; use a dedicated connection for multiple members.",
+  ),
   "linkedin/comment": assistOnlySurface("Draft/audit only; comment submission has no adapter."),
   "linkedin/direct_message": assistOnlySurface(
     "Draft/audit only; message and InMail sending have no adapter.",

@@ -14,6 +14,7 @@ import {
   PUBLISH_JOB_KINDS,
   PUBLISH_PLATFORM_TARGETS,
 } from "@/lib/publish/payload";
+import { withoutHiddenRepost } from "@/lib/publish/linkedin-repost";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import type { PublishPlatformTarget } from "@/lib/publish/types";
 import { isProfilePublishTemplateConfig, readProfilePublishConfig } from "@/lib/workflows/profile-publish";
@@ -160,7 +161,7 @@ export async function handleSendContentToAgent(
       : "EXECUTION_ERROR";
     throw new AgentToolError(code, result.error, { errorCode: result.errorCode });
   }
-  if (!listPrivateLaunchItemIds([item.id]).has(item.id)) return result;
-  const { title: _title, ...payload } = result.payload;
-  return { ...result, payload };
+  const payload: Partial<typeof result.payload> = { ...result.payload };
+  if (listPrivateLaunchItemIds([item.id]).has(item.id)) delete payload.title;
+  return { ...result, payload: withoutHiddenRepost(payload, item.id) };
 }

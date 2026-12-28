@@ -54,6 +54,7 @@ import {
   resolveContentPostUrl,
   resolveEngagementSnapshot,
 } from "@/lib/platforms/content-platform";
+import { shownStatus } from "@/lib/publish/job-state";
 import type { PublishJobTarget } from "@/lib/publish/types";
 import { cn } from "@/lib/utils";
 import {
@@ -328,7 +329,7 @@ function ContentListInner({
     };
 
     return getContentRowActionKinds({
-      status: item.status,
+      status: shownStatus(item.status, job?.targets),
       hasRetryPayload: Boolean(job?.payload),
       hasThread: Boolean(job?.rtxThreadSlug && job.id),
       hasPlatformUrl: Boolean(platformUrl),
@@ -505,7 +506,7 @@ function ContentListInner({
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">
                       <div className="space-y-1.5">
-                        <ContentStatusBadge status={item.status} activeView={activeOrigin} stale={job?.stale} />
+                        <ContentStatusBadge status={shownStatus(item.status, job?.targets)} activeView={activeOrigin} stale={job?.stale} />
                         {job?.targets && job.targets.length > 1 ? (
                           <div className="flex flex-wrap gap-1">
                             {job.targets.map((target) => <TargetStatusBadge key={`${target.platform}-${target.targetId ?? "default"}`} target={target} />)}

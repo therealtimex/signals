@@ -33,6 +33,8 @@ import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 import { normalizePublishJobKind, resolveSourcePostUrl } from "@/lib/publish/payload";
 import { PUBLISH_PLATFORM_TARGETS } from "@/lib/publish/payload";
+import { isUnconfirmedRepost } from "@/lib/publish/job-state";
+import { isLinkedInRepost, REPOST_ADAPTER, whyNotNewRepost, whyNotStarted } from "@/lib/publish/linkedin-repost";
 import type { PublishJobStatus, PublishJobTarget, PublishPlatformTarget } from "@/lib/publish/types";
 import type { PublishErrorCode } from "@/lib/browser/publishers/types";
 import {
@@ -62,6 +64,9 @@ export const updatePublishJobSchema = z.object({
   errorCode: z.string().optional(),
   targetId: z.string().min(1).optional(),
   leaseId: z.string().min(1).optional(),
+  adapter: z.enum([REPOST_ADAPTER]).optional().describe(
+    "What the publish skill can do, as that skill says it. Send it only when the skill you follow tells you to.",
+  ),
 });
 
 export const completePublishSchema = z.object({
@@ -81,6 +86,8 @@ export const completePublishSchema = z.object({
       "upload_failed",
       "timeout",
       "wrong_account",
+      "source_unavailable",
+      "verify_uncertain",
       "unknown",
     ])
     .optional(),
@@ -208,6 +215,7 @@ export async function handleGetPublishJob(input: z.infer<typeof getPublishJobSch
             }),
           }
         : {}),
+      ...(job.payloadParsed.sourcePost ? { sourcePost: job.payloadParsed.sourcePost } : {}),
     },
     targets: job.targetsParsed,
     prepareRequired: true,
@@ -221,6 +229,11 @@ export async function handleUpdatePublishJob(input: z.infer<typeof updatePublish
   const job = getPublishJobById(input.jobId);
   if (!job) {
     return { error: `Publish job not found: ${input.jobId}` };
+  }
+
+  if (input.status === "publishing" && isLinkedInRepost(job.payloadParsed)) {
+    const refusal = whyNotStarted(job, input);
+    if (refusal) return refusal;
   }
 
   if (input.leaseId) {
@@ -304,7 +317,11 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     };
   }
 
-  if (isTerminalTarget(existingTarget.status)) {
+  const isRepost = isLinkedInRepost(job.payloadParsed);
+  // A repost without proof can turn up later on the profile. Then, once, the result is put right.
+  const isFoundLater = isRepost && normalized.success
+    && isUnconfirmedRepost(existingTarget);
+  if (isTerminalTarget(existingTarget.status) && !isFoundLater) {
     if (targetMatchesResult(existingTarget, normalized)) {
       return {
         jobId: job.id,
@@ -329,6 +346,8 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
     if (!normalized.handle?.trim() || !normalized.platformPostId?.trim()) {
       return { error: "handle and platformPostId are required on success" };
     }
+    const repostProblem = isRepost ? whyNotNewRepost(job.payloadParsed, existingTarget, normalized) : null;
+    if (repostProblem) return { error: repostProblem, ...(leaseStale ? { leaseStale: true } : {}) };
 
     if (!recordOnly) {
       const { platform, platformPostId, handle } = normalized;
@@ -414,6 +433,18 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
               buildPlatformPostUrl(normalized.platform, normalized.platformPostId) ||
               undefined,
             completedAt: now,
+            ...(isFoundLater
+              ? {
+                  error: undefined,
+                  errorCode: undefined,
+                  earlierResult: {
+                    status: "failed" as const,
+                    error: target.error,
+                    errorCode: target.errorCode,
+                    completedAt: target.completedAt,
+                  },
+                }
+              : {}),
           }
         : target
     );

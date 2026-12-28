@@ -113,6 +113,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 |----------|------|
 | `POST /api/content/send-to-agent` | Queue publish job + launch agent |
 | `GET /api/content/publish-jobs` | Poll job status from Content list |
+| `GET`, `POST /api/content/publish-jobs/:id` | What the publish scripts ask: the job, and for a LinkedIn repost the one run that may post |
 | `POST /api/content/publish-jobs/:id/open-thread` | Focus RTX on job thread |
 | `POST /api/content/publish` | **410 Gone** — use send-to-agent |
 
@@ -125,7 +126,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 - `check_published_post` — after a successful X publish, read the post once and compare it with what was sent
 - `release_platform_target` — release the lease in a finally/cleanup step
 
-X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. LinkedIn preparation has four ways to fail, each with its own code: `LOGIN_REQUIRED`, `TARGET_IDENTITY_UNREADABLE`, `TARGET_ACTIVATION_UNSUPPORTED` (another member is signed in, or the stored target has no member name to compare) and `TARGET_PAGE_UNAVAILABLE`. Facebook profile/Page targets support original-post publish on the agent lane; repost/quote jobs remain X-only in v1. When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.
+X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. LinkedIn preparation has four ways to fail, each with its own code: `LOGIN_REQUIRED`, `TARGET_IDENTITY_UNREADABLE`, `TARGET_ACTIVATION_UNSUPPORTED` (another member is signed in, or the stored target has no member name to compare) and `TARGET_PAGE_UNAVAILABLE`. Facebook profile/Page targets support original-post publish on the agent lane; repost and quote jobs are X-only, except for a LinkedIn repost with own words from an approved `linkedin/quote` draft (beta, see "The publish job of a LinkedIn repost" in `docs/agent-tools.md`). When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.
 
 See `docs/agent-tools.md` and `.claude/skills/signals-publish/SKILL.md`.
 

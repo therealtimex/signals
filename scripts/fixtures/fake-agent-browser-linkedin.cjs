@@ -19,6 +19,17 @@
  * messages are read before the one about the post is there),
  * linksFail (messages can't be read before the click), failAfterPost (command that fails once the
  * post is out), newPost (its link), feedPostAfter (somebody's new post appears in the feed).
+ *
+ * The page of a post, for reposts with own words. It is made up from what the script expects, not
+ * recorded: author, text (of the post), postUrl (where its address ends), urn, gone (no post), related (another post
+ * with a Repost button), buttonLabel (its aria-label), plainButton (the button has no aria-expanded), popup (its aria-haspopup), aroundButton (attributes of the element around it),
+ * menuGoneAfter (after so many readings of the page the button says that it opens no menu), noMenu (the click opens none),
+ * entries (how many "Repost with your thoughts"), commentDraft (words in the page's comment field),
+ * above (HTML above the text field of the window), cardAuthor and cardText (what the repost window shows), noCard, cardLink (its address), repostText and repostAuthor
+ * (what the new post's page shows), repostGone (that page shows nothing), repostHeader (the name above the text there),
+ * repostUrl (where its address ends), noUrlAfterPost (the tab's address can't be read), comment and commenter (below the button), noReactions (nobody named above it), reactedBy (who is),
+ * noAuthorLink (no name above the button), menuInPage (the menu is there from the start), fields (text fields in windows),
+ * killAt (the click that ends the script at once, as a time limit does).
  */
 "use strict";
 
@@ -64,9 +75,41 @@ function composer() {
   const post = site.oldMarkup
     ? `<button class="share-actions__primary-action" data-fake="post" ${disabled}>Publish</button>`
     : `<button class="x2f" data-fake="post" ${disabled}> Post </button>`;
-  return `<div role="dialog"><button data-fake="settings">Post settings</button>
+  return `<div role="dialog">${site.above || ""}<button data-fake="settings">Post settings</button>
     <div class="tiptap ProseMirror" contenteditable="true" data-fake="editor">${site.draft ? `<p>${site.draft}</p>` : ""}</div>
     ${site.noPhoto ? "" : '<img alt="Member photo">'}${site.mediaInFeed ? "" : '<button aria-label="Add a photo" data-fake="media">+</button>'}<input type="file" multiple>${post}</div>`;
+}
+
+const post = { author: "Alex Example", text: "Most teams measure the wrong thing. Here is what we changed.", ...site };
+
+function sourcePage() {
+  const button = `<button data-fake="repost" ${site.plainButton ? "" : 'aria-expanded="false"'} ${site.popup === undefined ? "" : `aria-haspopup="${site.popup}"`} ${site.buttonLabel ? `aria-label="${site.buttonLabel}"` : ""}><span>Repost</span></button>`;
+  if (site.gone) return "<main><p>This post cannot be displayed.</p></main>";
+  return `<main><div data-urn="${site.urn || ""}"><button aria-expanded="false" data-fake="post-menu">Open control menu</button>${site.noAuthorLink ? "" : `<div><a href="/in/alex/"><span aria-hidden="true">${post.author}</span><span>${post.author}</span> • 2nd</a></div>`}
+    <div><span dir="ltr">${post.text}</span></div>
+    ${site.noReactions ? "" : `<div><a href="/in/somebody-else/">${site.reactedBy || "Kim Other"}</a> and 12 others <span>3 reposts</span></div>`}
+    <div ${site.aroundButton || ""}><button>Like</button>${button}<button>Send</button></div>
+    <div class="ql-editor" contenteditable="true" data-fake="comment">${site.commentDraft || ""}</div>
+    <div><a href="/in/commenter/">${site.commenter || "Sam Commenter"}</a> <span>${site.comment || "I agree"}</span></div></div>
+    ${site.menuInPage ? repostMenu() : ""}
+    ${site.related ? "<div><a href='/in/x/'>Someone</a><button>Repost</button></div>" : ""}</main>`;
+}
+
+function repostMenu() {
+  const entry = '<li role="menuitem" data-fake="with-thoughts"><span>Repost with your thoughts</span><span>Create a new post with this one attached</span></li>';
+  return `<ul id="menu"><li role="menuitem" data-fake="instant"><span>Repost</span><span>Instantly bring this post to others' feeds</span></li>${entry.repeat(site.entries ?? 1)}</ul>`;
+}
+
+function repostComposer() {
+  const card = `<div class="card"><a href="${site.cardLink || state.source}"><span>${site.cardAuthor || post.author}</span></a><p>${site.cardText ?? post.text}</p></div>`;
+  const second = site.fields === 2 ? '<div role="dialog"><div class="tiptap ProseMirror" contenteditable="true"></div></div>' : "";
+  return second + composer().replace('<input type="file" multiple>', site.noCard ? "" : card);
+}
+
+function repostPage() {
+  if (site.repostGone) return "<main></main>";
+  return `<main><a href="/in/${site.self}/">${site.repostHeader || "Session Owner"}</a><div><p>${site.repostText ?? state.typed}</p></div>
+    <div><a href="/in/alex/">${site.repostAuthor || post.author}</a><p>${post.text}</p></div></main>`;
 }
 
 function showToast(document) {
@@ -106,11 +149,18 @@ switch (cmd) {
     else if (sub === "https://www.linkedin.com/in/me/") {
       state.url = site.selfUrl || `https://www.linkedin.com/in/${site.self}/?isSelfProfile=true`;
     } else state.url = sub;
-    state.html = state.url.includes("/feed/") ? feed() : "";
+    state.opened = [...(state.opened || []), sub];
+    if (site.self && sub.includes("/feed/update/")) {
+      if (!state.posted) state.source = sub;
+      state.html = state.posted && sub !== state.source ? repostPage() : sourcePage();
+      if (!state.posted && site.postUrl) state.url = site.postUrl;
+      if (state.posted && site.repostUrl) state.url = site.repostUrl;
+    } else state.html = state.url.includes("/feed/") ? feed() : "";
     done();
     break;
   }
   case "get": {
+    if (sub === "url" && state.posted && site.noUrlAfterPost) done("✗ Target closed", 1);
     if (sub === "url") done(state.url);
     if (sub === "count") done(String(find(page(), more[0]).length));
     done(`unexpected get ${sub}`, 1);
@@ -129,6 +179,11 @@ switch (cmd) {
     const action = element.getAttribute("data-fake");
     state.clicks.push(action);
     if (action === "start") document.body.insertAdjacentHTML("beforeend", composer());
+    if (action === "repost" && !site.noMenu) document.body.insertAdjacentHTML("beforeend", repostMenu());
+    if (action === "with-thoughts") {
+      document.querySelector("#menu").remove();
+      document.body.insertAdjacentHTML("beforeend", repostComposer());
+    }
     if (action === "next") {
       document.querySelector("#crop").remove();
       const previews = '<img alt="Preview">'.repeat(site.attached ?? state.uploaded);
@@ -136,6 +191,7 @@ switch (cmd) {
     }
     if (action === "post") {
       state.posted = true;
+      state.posts = (state.posts || 0) + 1;
       document.querySelectorAll('[role="dialog"]').forEach((dialog) => dialog.remove());
       if (!site.toastAfter) showToast(document);
       if (site.feedPostAfter) {
@@ -143,12 +199,19 @@ switch (cmd) {
       }
     }
     state.html = document.body.innerHTML;
+    if (site.killAt === action) {
+      // The test reads the state as soon as the script has ended, so nothing is written after that.
+      fs.writeFileSync(stateFile, JSON.stringify(state));
+      process.kill(process.ppid, "SIGKILL");
+      process.exit();
+    }
     if (action === "post" && site.failAfterPost === "click") done("✗ Target closed", 1);
     done();
     break;
   }
   case "keyboard": {
     const document = page();
+    state.typed = site.typed ?? more.join(" ");
     for (const line of (site.typed ?? more.join(" ")).split("\n").filter(Boolean)) {
       const paragraph = document.createElement("p");
       paragraph.textContent = line;
@@ -191,6 +254,10 @@ switch (cmd) {
     if (preview && !state.dropped && site.dropAt === "messages" && sub.includes("artdeco-toast-item")) {
       preview.remove();
       state.dropped = true;
+    }
+    if (sub.includes("return readSource(")) {
+      state.sourceReads = (state.sourceReads || 0) + 1;
+      if (state.sourceReads === site.menuGoneAfter) document.querySelector('[data-fake="repost"]').setAttribute("aria-haspopup", "false");
     }
     state.html = document.body.innerHTML;
     done(JSON.stringify(value ?? null));

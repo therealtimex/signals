@@ -485,7 +485,7 @@ describe("signals-writing skill package", () => {
       "unit_blank", "left_out", "not_approved", "claim_text_not_marked_as_used",
       "could_be_better", "not_sure", "not_judged", "other_version", "no_text",
       "text_not_judged", "text_judgement_unreadable", "text_judgement_of_another_draft",
-      "launch_text_hidden", "selection_entry_unknown",
+      "launch_text_hidden", "selection_entry_unknown", "repost_may_be_out",
     ]);
     const mentioned = new Set<string>();
     const unsupported: string[] = [];

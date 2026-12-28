@@ -47,7 +47,9 @@ import {
 } from "@/lib/writing/capabilities";
 import { isAssistOnlyIntent } from "@/lib/writing/writing-intent";
 import { readContentWritingState } from "@/lib/writing/content-writing";
-import { surfaceForDraft } from "@/lib/writing/surfaces";
+import { REPOST_SURFACE, surfaceForDraft } from "@/lib/writing/surfaces";
+import { readRepostOf } from "@/lib/writing/repost-source";
+import { whyNotApprovedRepost, whyNotSentAgain } from "@/lib/publish/linkedin-repost";
 import {
   evaluateWritingPublishGate,
   WRITING_APPROVAL_REQUIRED,
@@ -255,9 +257,12 @@ export async function sendContentToAgent(
       httpStatus: 400,
     };
   }
+  const repostOf = readRepostOf(writing);
   if (writing) {
     const itemSurface =
-      item.platformTarget &&
+      writing.surface === REPOST_SURFACE && item.platformTarget === "linkedin" && item.contentType === "post"
+        ? REPOST_SURFACE
+        : item.platformTarget &&
       isPlatform(item.platformTarget) &&
       (item.contentType === "post" || item.contentType === "thread")
         ? surfaceForDraft(item.platformTarget, item.contentType)
@@ -271,7 +276,11 @@ export async function sendContentToAgent(
       };
     }
   }
-  if (writing && input.kind && input.kind !== "original") {
+  const repostProblem = repostOf ? whyNotApprovedRepost(input, repostOf) : null;
+  if (repostProblem) {
+    return { success: false, error: repostProblem, errorCode: "invalid_request", httpStatus: 400 };
+  }
+  if (writing && !repostOf && input.kind && input.kind !== "original") {
     return {
       success: false,
       error: "Writing items support original publish jobs only",
@@ -404,6 +413,7 @@ export async function sendContentToAgent(
     kind: input.kind,
     sourcePostUrl: input.sourcePostUrl,
     sourcePostId: input.sourcePostId,
+    approvedRepost: repostOf ?? undefined,
     composedAt: Math.floor(Date.now() / 1000),
   });
   if (!payloadResult.ok) {
@@ -519,12 +529,15 @@ export async function sendContentToAgent(
         platforms,
         title: freshItem.title ?? undefined,
         kind: "original",
+        approvedRepost: readRepostOf(freshWriting) ?? undefined,
         composedAt: payload.composedAt,
       });
       if (!freshPayload.ok) {
         throw new Error(freshPayload.error);
       }
       payload = freshPayload.payload;
+      const refusal = payload.sourcePost ? whyNotSentAgain(input.contentItemId) : null;
+      if (refusal) return { ok: false as const, refusal };
     }
 
     supersedeActiveJobsForContentItem(input.contentItemId);
@@ -543,7 +556,11 @@ export async function sendContentToAgent(
         { env, fetchImpl },
       )
     : db.transaction((tx) => queueOperation(undefined, tx));
-  if (!transactionResult.ok) return gateFailure(transactionResult.gate);
+  if (!transactionResult.ok) {
+    return transactionResult.refusal !== undefined
+      ? { success: false, error: transactionResult.refusal, errorCode: "repost_may_be_out", httpStatus: 409 }
+      : gateFailure(transactionResult.gate);
+  }
   const job = transactionResult.job;
 
   try {
@@ -568,6 +585,7 @@ export async function sendContentToAgent(
       title: item.title,
       platforms,
       signalsBaseUrl,
+      repostOf: payload.sourcePost && payload.sourcePostUrl ? { ...payload.sourcePost, url: payload.sourcePostUrl } : undefined,
     });
 
     const briefPath = publishJobBriefRelativePath(job.id);

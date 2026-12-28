@@ -17,6 +17,7 @@ describe("getContentRowActionKinds", () => {
     ["published", { ...base, hasThread: true, hasPlatformUrl: true }, ["open-thread", "open-platform"]],
     ["imported", { ...base, hasPlatformUrl: true }, ["open-platform"]],
     ["failed", { ...base, hasRetryPayload: true, hasThread: true, hasJob: true }, ["retry", "open-thread", "mark-failed"]],
+    ["unconfirmed", { ...base, hasRetryPayload: true, hasThread: true, hasJob: true }, ["open-thread"]],
     ["published", { ...base, stale: true, hasJob: true }, ["mark-failed"]],
   ])("returns the %s action contract", (status, options, expected) => {
     expect(getContentRowActionKinds({ status, ...options })).toEqual(expected);

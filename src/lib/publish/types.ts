@@ -29,6 +29,8 @@ export interface PublishJobPayload {
   sourcePostUrl?: string;
   /** Platform-native post id; resolved to a URL per platform when sourcePostUrl is absent. */
   sourcePostId?: string;
+  /** The reposted LinkedIn post as the person approved it. Set by Signals alone. */
+  sourcePost?: { author: string; opening: string };
   title?: string;
   composedAt: number;
 }
@@ -46,6 +48,10 @@ export interface PublishJobTarget {
   errorCode?: string;
   startedAt?: number;
   completedAt?: number;
+  /** The one run of the script that may post a LinkedIn repost. While it is here, the repost may be out. */
+  repostRun?: { id: string; takenAt: number };
+  /** What was reported before the post was found (LinkedIn reposts). */
+  earlierResult?: { status: "failed"; error?: string; errorCode?: string; completedAt?: number };
 }
 
 export type PublishLaunchErrorCode =

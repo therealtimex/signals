@@ -15,13 +15,17 @@ const statusIcons = {
   alert: AlertCircle,
 };
 
+/** The status column of a phone is one word wide: a label of two words takes two lines there. */
+const twoLinesOnPhone =
+  "max-sm:rounded-md max-sm:text-center max-sm:whitespace-normal max-sm:[&>svg]:hidden";
+
 export function ContentStatusBadge({ status, activeView, stale }: ContentStatusBadgeProps) {
   const presentation = getContentStatusPresentation(status, { activeView });
 
   return (
     <div className="flex flex-wrap items-center gap-1">
       {presentation && (
-        <Badge variant={presentation.tone}>
+        <Badge variant={presentation.tone} className={presentation.label.includes(" ") ? twoLinesOnPhone : undefined}>
           {presentation.icon && (() => {
             const Icon = statusIcons[presentation.icon];
             return <Icon className={presentation.icon === "loader" ? "animate-spin motion-reduce:animate-none" : undefined} />;
