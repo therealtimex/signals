@@ -20,7 +20,7 @@ import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { getGoalTacticEvidence } from "@/lib/db/queries/goal-tactic-evidence";
 import { getActivePersona } from "@/lib/db/queries/personas";
-import { listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
+import { getPlatformTargetById, listPlatformTargets, resolveDefaultTarget } from "@/lib/db/queries/platform-targets";
 import { createTask, getTaskById } from "@/lib/db/queries/tasks";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { seedTemplates } from "@/lib/db/seed-templates";
@@ -28,6 +28,9 @@ import {
   getPersonalityBindingView,
   type PersonalityStatusDependencies,
 } from "@/lib/personality/status";
+import { REPLACE_IDENTITY_STEPS, describePersonalityProblem } from "@/lib/personality/describe-problem";
+import { probeHostCapabilities } from "@/lib/rtx/capabilities";
+import { compareRepresentedIdentity } from "@/lib/writing/personality-guard";
 import {
   fallbackGoalTacticIdentities,
   selectGoalTacticIdentity,
@@ -47,6 +50,8 @@ import { listVoiceProfiles } from "@/lib/writing/voice-profile-store";
 import {
   CONTACT_RELATIONSHIP_NURTURE_TEMPLATE_NAME,
   clampContactNurtureSlider,
+  isContactNurtureTemplateConfig,
+  readContactNurtureConfig,
 } from "@/lib/workflows/contact-relationship-nurture";
 import {
   claimRelationshipGoalForDispatch,
@@ -194,26 +199,22 @@ function preflightPersonality(
 ): DispatchPreflightReason | null {
   const hostCapability = status.host.capability;
   const personalityStatus = status.status;
-  const unboundWithoutTargetCheck = personalityStatus === "unbound" && !hasTargetCheck;
-  if (
-    hostCapability === "available"
-    && personalityStatus !== "drifted"
-    && personalityStatus !== "unavailable"
-    && !unboundWithoutTargetCheck
-  ) {
-    return null;
-  }
-  const cause = hostCapability !== "available"
-    ? `the RealTimeX host capability is ${hostCapability}`
-    : `the workspace Personality is ${personalityStatus}`;
-  const fix = hostCapability === "available" && personalityStatus === "unbound"
-    ? "bind the workspace Personality first; get_personality_binding shows its state."
-    : "Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.";
+  const problem = describePersonalityProblem(status);
+  if (!problem) return null;
+  const isUnbound = hostCapability === "available" && personalityStatus === "unbound";
+  if (isUnbound && hasTargetCheck) return null;
+  // The states' names are for the agent, which finds them in get_personality_binding.
+  const cause = isUnbound
+    ? "the workspace Personality is unbound"
+    : `${problem.cause} (${hostCapability === "available" ? "" : `host capability is ${hostCapability}, `}Personality status is ${personalityStatus})`;
+  const fix = isUnbound
+    ? "Bind the workspace Personality first; get_personality_binding shows its state."
+    : `${problem.wayOut} Check get_personality_binding and resolve it with the user before dispatching; never repair drift by editing Personality files.`;
   return {
     code: "personality_not_ready",
     hostCapability,
     personalityStatus,
-    message: `The run would refuse to write: ${cause} (Personality status ${personalityStatus}). ${fix.charAt(0).toUpperCase()}${fix.slice(1)}`,
+    message: `The run would refuse to write: ${cause}. ${fix}`,
   };
 }
 
@@ -309,6 +310,79 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
     source: connection.source,
     message: `${contact.name} is already a 1st-degree LinkedIn connection${seenBy}, so the connect goal is met: ${fix}`,
   };
+}
+
+export type StartWarning = { code: "personality_not_ready" | "target_incompatible"; message: string };
+
+const START_CHECK_TIMEOUT_MS = 5_000;
+
+/**
+ * What would keep the agent from writing in a Contact Relationship Nurture run that starts as a template
+ * (#516). A goal tactic is refused for most of these reasons; here it is only said, and the run starts.
+ * Empty for any other template, when nothing is in the way, and when the check fails or takes too long.
+ * The kind of run is what the template says, as at the start itself; `runConfig` can choose the profile.
+ */
+export async function nurtureStartWarnings(
+  templateConfig: Record<string, unknown>,
+  runConfig: Record<string, unknown> = {},
+  timeoutMs = START_CHECK_TIMEOUT_MS,
+): Promise<StartWarning[]> {
+  if (!isContactNurtureTemplateConfig(templateConfig)) return [];
+  const { targetId } = readContactNurtureConfig({ ...templateConfig, ...runConfig });
+  // Asked anew: the person may just have changed in RealTimeX what the last warning named.
+  const check = getPersonalityBindingView({ probeCapability: () => probeHostCapabilities({ uncached: true }) })
+    .then(({ status }) => readStartWarnings(status, targetId))
+    .catch(() => []);
+  return warningsWithin(check, timeoutMs);
+}
+
+/** The warnings, or none when they take longer than this. */
+export async function warningsWithin(check: Promise<StartWarning[]>, timeoutMs: number): Promise<StartWarning[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Promise<StartWarning[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), timeoutMs);
+  });
+  return Promise.race([check, tooLate]).finally(() => clearTimeout(timer));
+}
+
+const IDENTITY_PROBLEMS = {
+  changed: `whom the Personality represents has changed since it was approved. In Settings → Personality, ${REPLACE_IDENTITY_STEPS}`,
+  unknown: "Signals can't read whom the Personality represents. Check your own contact, the represented organization and your voice in Settings → Personality.",
+};
+
+function readStartWarnings(status: PersonalityBindingStatus, targetId: string | null): StartWarning[] {
+  const warn = (code: StartWarning["code"], reason: string) =>
+    [{ code, message: `The agent of this run would refuse to write: ${reason}` }];
+  const problem = describePersonalityProblem(status);
+  if (problem) return warn("personality_not_ready", `${problem.cause}. ${problem.wayOut}`);
+  const identity = status.binding ? compareRepresentedIdentity(status.binding.identity) : "same";
+  if (identity !== "same") return warn("personality_not_ready", IDENTITY_PROBLEMS[identity]);
+
+  const compatibleIds = new Set(status.compatibleTargets);
+  if (!targetId) {
+    if (listPlatformTargets().length === 0) {
+      return warn("target_incompatible", "no acting profile is connected. Connect one in Settings → Platform connections.");
+    }
+    // The run finds a profile for each contact, and needs one that represents the Personality.
+    return compatibleIds.size > 0 ? [] : warn("target_incompatible",
+      "no acting profile represents the connected Personality. Choose whom each profile represents in Settings → Personality.");
+  }
+  if (compatibleIds.has(targetId)) return [];
+  const chosen = getPlatformTargetById(targetId);
+  if (!chosen) return warn("target_incompatible", "the chosen acting profile no longer exists. Choose another one.");
+  if (!isPlatformTargetPlatform(chosen.platform)) return [];
+  const name = (target: { name: string; handle: string | null }) =>
+    target.handle?.trim() ? `${target.name} (${target.handle.trim()})` : target.name;
+  const profile = `the ${PLATFORM_LABELS[chosen.platform]} profile ${name(chosen)}`;
+  if (chosen.status !== "active") {
+    return warn("target_incompatible", `${profile} is no longer an acting profile. Choose another one.`);
+  }
+  const others = listPlatformTargets({ platform: chosen.platform })
+    .flatMap((target) => compatibleIds.has(target.id) ? [name(target)] : []);
+  return warn("target_incompatible", `${profile} isn't compatible with the connected Personality. ` +
+    (others.length > 0
+      ? `Choose ${others.join(" or ")} instead.`
+      : "Settings → Personality shows whom each profile represents."));
 }
 
 type PreflightContact = {

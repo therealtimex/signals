@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivateDialog } from "@/app/dashboard/workflows/activate-dialog";
+import { NurtureStartWarning } from "@/app/dashboard/workflows/nurture-start-warning";
 import { buildContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { OBJECTIVE_BRIEF_TEMPLATE } from "@/lib/writing/objective-brief";
 
@@ -39,6 +40,7 @@ describe("ActivateDialog run objective (#549)", () => {
   let calls: Call[];
   let runResponse: () => Response;
   let putResponse: () => Response;
+  let warningsResponse: (url: string) => Response;
   let onClose: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -50,6 +52,7 @@ describe("ActivateDialog run objective (#549)", () => {
     onClose = vi.fn();
     runResponse = () => json({ workflowRunId: "run_1", threadPath: "realtimex/thread" }, 201);
     putResponse = () => json({ brief: { name: "x" } }, 201);
+    warningsResponse = () => json({ warnings: [] });
     vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -71,6 +74,7 @@ describe("ActivateDialog run objective (#549)", () => {
       if (url.startsWith("/api/objectives/") && method === "GET") return json({ text: "## Outcome\nBook a call.\n" });
       if (url.startsWith("/api/objectives/") && method === "PUT") return putResponse();
       if (url === "/api/workflows/templates/tpl_nurture/run") return runResponse();
+      if (url.startsWith("/api/workflows/templates/tpl_nurture/start-warnings")) return warningsResponse(url);
       return json({}, 404);
     }));
   });
@@ -129,6 +133,54 @@ describe("ActivateDialog run objective (#549)", () => {
     expect(radio("commercial").checked).toBe(false);
     expect(runButton().textContent).toContain("Choose what this run is for");
     expect(runButton().disabled).toBe(true);
+  });
+
+  const warning = () => document.querySelector('[data-testid="nurture-start-warning"]');
+
+  it("shows before the start what would keep the agent from writing, and still starts (#516)", async () => {
+    warningsResponse = () => json({ warnings: [{ code: "personality_not_ready", message: "Synthetic cause. Synthetic way out." }] });
+    await render();
+    expect(calls.map((call) => call.url)).toContain("/api/workflows/templates/tpl_nurture/start-warnings?targetId=target-1");
+    expect(warning()?.closest('[role="status"]')).not.toBeNull();
+    expect(warning()?.textContent).toContain("Synthetic cause. Synthetic way out.");
+    expect(warning()?.querySelector("a")?.getAttribute("href")).toBe("/dashboard/settings?tab=personality");
+    await click(radio("relationship_only"));
+    expect(runButton().disabled).toBe(false);
+    await click(runButton());
+    expect(runCalls()).toHaveLength(1);
+    expect(warning()).toBeNull();
+  });
+
+  it("drops the warning about a profile as soon as another one is chosen", async () => {
+    // The answer for the second profile fails, so only the first one's could still show.
+    warningsResponse = (url) => {
+      if (url.endsWith("target-1")) return json({ warnings: [{ code: "target_incompatible", message: "Synthetic" }] });
+      throw new Error("Synthetic");
+    };
+    const show = (targetId: string) =>
+      act(async () => root.render(createElement(NurtureStartWarning, { templateId: "tpl_nurture", targetId })));
+    await show("target-1");
+    await flush();
+    expect(warning()).not.toBeNull();
+    await act(async () => {
+      root.render(createElement(NurtureStartWarning, { templateId: "tpl_nurture", targetId: "target-2" }));
+      await Promise.resolve();
+    });
+    expect(warning()).toBeNull();
+  });
+
+  it.each([
+    ["nothing is in the way", () => json({ warnings: [] })],
+    ["the check fails", () => json({ error: "Synthetic" }, 500)],
+    ["the check can't be reached", () => { throw new Error("Synthetic"); }],
+  ])("shows no warning when %s", async (_name, answer) => {
+    warningsResponse = answer;
+    await render();
+    await click(radio("relationship_only"));
+    expect(warning()).toBeNull();
+    // Always there, so that a screen reader announces a warning that comes into it.
+    expect([...document.querySelectorAll('[role="status"]')].some((region) => region.textContent === "")).toBe(true);
+    expect(runButton().disabled).toBe(false);
   });
 
   it("sends a relationship-only objective and confirms it", async () => {

@@ -34,6 +34,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { OPEN_PERSONALITY_ONBOARDING_EVENT, type PersonalityOnboardingState } from "@/lib/personality/onboarding-contract";
+import { REPLACE_IDENTITY_STEPS, describeUnavailable } from "@/lib/personality/describe-problem";
 import type { PersonalityBindingView } from "@/lib/personality/status";
 import type { PersonalityProposal, PersonalityProposalRecord } from "@/lib/personality/contracts";
 
@@ -169,7 +170,8 @@ function statusDetail(binding: PersonalityBindingView): string {
   if (status.status === "unbound") {
     return "No approved Signals projection is connected to this workspace yet.";
   }
-  return status.detail?.unavailable ?? "The bound workspace or host is unavailable.";
+  const { cause } = describeUnavailable(status.detail);
+  return `${cause.charAt(0).toUpperCase()}${cause.slice(1)}.`;
 }
 
 function proposalTitle(proposal: PersonalityProposal): string {
@@ -463,6 +465,7 @@ export function PersonalityTab() {
 
   const { binding, onboarding, sources, organizations, statements, targets } = data;
   const active = binding.status.binding;
+  const isAnotherOrg = (orgId: string | null) => active !== null && orgId !== active.identity.representedOrgId;
   const recoverWorkspaceMismatch = binding.status.status === "unavailable"
     && binding.status.detail?.unavailable === "workspace_mismatch"
     && binding.status.detail.recoveryAvailable === true;
@@ -570,7 +573,9 @@ export function PersonalityTab() {
                           headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({ orgId: value === "self" ? null : value }),
                         }),
-                      "Represented identity updated. Create a new proposal to review it.",
+                      `Represented identity updated. ${isAnotherOrg(value === "self" ? null : value)
+                        ? `To use it, ${REPLACE_IDENTITY_STEPS}`
+                        : "Create a new proposal to review it."}`,
                     )
                   }
                 >
@@ -602,11 +607,15 @@ export function PersonalityTab() {
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <CardTitle className="flex items-center gap-2 text-base">
                 <ShieldCheck className="h-4 w-4 text-primary" /> Active projection
               </CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">{statusDetail(binding)}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {organizations && binding.status.status === "source_stale" && isAnotherOrg(organizations.selected?.id ?? null)
+                  ? `The connected Personality represents somebody else. To replace it, ${REPLACE_IDENTITY_STEPS}`
+                  : statusDetail(binding)}
+              </p>
             </div>
             <Badge variant={statusPresentation.variant}>{statusPresentation.label}</Badge>
           </div>

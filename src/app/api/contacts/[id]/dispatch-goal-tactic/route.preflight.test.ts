@@ -164,7 +164,7 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic preflight (#593)", () => 
       expect(body.preflight).toEqual([
         expect.objectContaining({ code: "personality_not_ready", hostCapability: capability }),
       ]);
-      expect(body.error).toContain(`host capability is ${capability}`);
+      expect(body.error).toContain(`(host capability is ${capability}, Personality status is bound)`);
       expect(state.rtxCalls).toHaveLength(0);
       expect(listTasks({ assignee: "agent" })).toHaveLength(0);
       expect(getContactById(contact.id)!.relationshipGoalStatus).toBeNull();
@@ -187,6 +187,33 @@ describe("POST /api/contacts/[id]/dispatch-goal-tactic preflight (#593)", () => 
     expect(body.error).toContain("get_personality_binding");
     expect(state.rtxCalls).toHaveLength(0);
     expect(listTasks({ assignee: "agent" })).toHaveLength(0);
+  });
+
+  it("says that the Personality was approved for another workspace, and how to recover it (#516)", async () => {
+    const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+    const workspace = personalityWorkspace(storageDir);
+    state.personality = {
+      ...state.personality,
+      resolveWorkspace: async () => ({ ...workspace, id: "other-id", key: "other-key" }),
+    };
+
+    const response = await dispatch(contact.id);
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.error).toContain("approved for another RealTimeX workspace");
+    expect(body.error).toContain("(Personality status is unavailable). Create a workspace recovery proposal");
+    expect(state.rtxCalls).toHaveLength(0);
+  });
+
+  it("names the acting profile, not the Personality, when an unbound one leaves none to choose", async () => {
+    const { contact } = await seed({ voice: "approved", defaultTarget: "verified" });
+    state.personality = {
+      ...state.personality,
+      resolveWorkspace: async () => ({ ...personalityWorkspace(storageDir), slug: "other-ws", id: "other-id", key: "other-key" }),
+    };
+    const body = await (await dispatch(contact.id)).json();
+    expect(body.preflight.map((reason: { code: string }) => reason.code)).toEqual(["default_target_incompatible"]);
   });
 
   // R4 (verify r32): the run's contract refuses an unbound Personality on every platform, and a

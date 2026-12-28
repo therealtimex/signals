@@ -4,12 +4,16 @@ import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { resolveSignalsBaseUrlFromRequest } from "@/lib/rtx/resolve-signals-base-url";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
+import { nurtureStartWarnings, warningsWithin } from "@/lib/workflows/dispatch-goal-tactic";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import {
   DEPLOY_ONLY_TEMPLATE_ERROR,
   DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
   resolveTemplateRunRoute,
 } from "@/lib/workflows/template-run-route";
+
+/** How long the answer waits for the warnings once the run has started. */
+const WARNINGS_GRACE_MS = 250;
 
 const runSchema = z.object({
   config: z.record(z.unknown()).optional(),
@@ -80,6 +84,8 @@ export async function POST(
       );
     }
 
+    // Beside the start, so that it isn't held up, and never a reason to refuse it (#516).
+    const pendingWarnings = nurtureStartWarnings(parseTemplateConfig(template.config), data.config);
     const result = await runTemplateViaRtx({
       templateId: id,
       config: data.config,
@@ -101,10 +107,12 @@ export async function POST(
       );
     }
 
+    const warnings = await warningsWithin(pendingWarnings, WARNINGS_GRACE_MS);
     return NextResponse.json(
       {
         workflowRunId: result.workflowRunId,
         workflowRun: result.workflowRun,
+        ...(warnings.length > 0 ? { warnings } : {}),
         workspaceSlug: result.workspaceSlug,
         threadSlug: result.threadSlug,
         threadPath: result.threadPath,

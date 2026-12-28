@@ -65,6 +65,7 @@ import {
   isNetworkSnowballTemplateConfig,
   readNetworkSnowballConfig,
 } from "@/lib/workflows/network-snowball";
+import { NurtureStartWarning } from "@/app/dashboard/workflows/nurture-start-warning";
 import { EventParticipantReport } from "@/components/event-participant-report";
 import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 import {
@@ -1291,6 +1292,9 @@ function ActivateDialogContent({
         )}
       </div>
 
+      {isContactNurture && !runLaunched && (
+        <NurtureStartWarning templateId={template.id} targetId={contactNurture.targetId} />
+      )}
       <div className="p-4 px-6 border-t shrink-0 bg-background/95 backdrop-blur flex justify-end gap-2">
         <Button variant="outline" onClick={onClose} disabled={running}>
           {runLaunched ? "Close" : "Cancel"}
