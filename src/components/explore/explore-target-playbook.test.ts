@@ -109,6 +109,17 @@ describe("ExploreTargetPlaybook", () => {
 
     expect(html).toContain("Connect is LinkedIn-only, and Özkan has no LinkedIn identity, so there is no connect tactic. Choose another goal, such as Follow Back.");
   });
+
+  it("names a contact whose first name may be the family name in full (#846)", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreTargetPlaybook, {
+        contact: { ...mockContact, name: "Nguyễn Văn Đức", firstName: "Nguyễn", lastName: "Văn Đức", relationshipGoal: "connect" },
+        persona: mockPersona,
+      }),
+    );
+
+    expect(html).toContain("this playbook is for Nguyễn Văn Đức&#x27;s X identity");
+  });
   // #610 review: with no connection note the card showed an empty quote and a Copy draft button
   // that copied nothing.
   it("leaves out the draft section when the tactic has no draft", () => {

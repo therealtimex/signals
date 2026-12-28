@@ -17,6 +17,7 @@ import {
 } from "@/lib/personas/goal-tactics";
 import { CONTACT_NURTURE_SLIDERS } from "@/lib/workflows/contact-relationship-nurture";
 import { selectGoalTacticIdentity } from "@/lib/contact-identity-selection";
+import { greetingName } from "@/lib/contacts/greeting-name";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PrerequisiteState } from "@/components/explore/explore-target-playbook-prerequisite";
 import { ExploreRunbookSection } from "@/components/explore/explore-runbook-section";
@@ -43,7 +44,7 @@ const PLAYBOOK_PLATFORM_LABELS: Record<string, string> = { x: "X", linkedin: "Li
  */
 function noTacticReason(contact: ContactGoalContext, goal: RelationshipGoal): string {
   if (goal !== "connect") return `There is no playbook for the ${RELATIONSHIP_GOAL_LABELS[goal] ?? goal} goal. Choose another goal.`;
-  const name = contact.firstName || contact.name || "This contact";
+  const name = greetingName(contact) ?? "This contact";
   const platform = contact.platform?.toLowerCase();
   const where = platform
     ? `this playbook is for ${name}'s ${PLAYBOOK_PLATFORM_LABELS[platform] ?? contact.platform} identity`
