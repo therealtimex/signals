@@ -25,6 +25,8 @@ if (testPath && inject("dbFreeUnitFiles")?.includes(normalize(testPath))) {
     expect(attempted || existsSync(databasePath), `DB access in DB-free unit file ${testPath}`).toBe(false);
   });
 } else {
-  await import("./setup-template-db");
-  await import("./setup");
+  const { startedFromTemplate } = await import("./setup-template-db");
+  // A copy of the template has every migration already, so the code that migrates is only needed
+  // without a copy.
+  if (!startedFromTemplate) await import("./setup");
 }

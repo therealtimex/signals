@@ -4,8 +4,10 @@
  * Vitest gives every test file its own `worker-<id>` dir, so that was one full migration per file.
  *
  * The template lives in the run's SIGNALS_DATA_DIR (on the test farm, under $TESTFARM_RUN_DIR),
- * or in a temp dir when none is set, and teardown removes it. Files still run `runMigrations` on
- * their copy, so anything newer than the template is applied as before.
+ * or in a temp dir when none is set, and teardown removes it. It has every migration of the checkout,
+ * so a file with a copy doesn't migrate again (setup-file-db.ts). It gets only what
+ * migrateWithForeignKeysOff does: a step that runMigrations does beside that, such as rows written
+ * in code, has to be added here too, or the tests don't see it.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -50,7 +52,7 @@ export function buildTemplateDb(dbPath: string, migrationsFolder = MIGRATIONS_DI
   if (existsSync(`${dbPath}-wal`)) throw new Error(`template ${dbPath} left a WAL file behind`);
 }
 
-export default function setup(project: TestProject): () => void {
+export default function setup(project: TestProject, migrationsFolder = MIGRATIONS_DIR): () => void {
   const base = process.env.SIGNALS_DATA_DIR?.replace(/^~/, homedir());
   const parent = base ?? tmpdir();
   // Whichever parent was chosen, a SIGNALS_DATA_DIR or the OS temp dir (TMPDIR, TEMP on Windows),
@@ -59,7 +61,20 @@ export default function setup(project: TestProject): () => void {
   if (base) mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(parent, `template-${project.name || "default"}-`));
   const dbPath = join(dir, "data.db");
-  buildTemplateDb(dbPath);
+  buildTemplateDb(dbPath, migrationsFolder);
   project.provide("signalsTemplateDb", dbPath);
+  // Watch mode: make the template anew, so that a migration that was added, edited or taken away since
+  // the last run counts. An error here would end Vitest, so with a broken migration there is no
+  // template, and each file migrates and shows the error.
+  project.onTestsRerun(() => {
+    let template = dbPath;
+    try {
+      rmSync(dbPath, { force: true });
+      buildTemplateDb(dbPath, migrationsFolder);
+    } catch {
+      template = "";
+    }
+    project.provide("signalsTemplateDb", template);
+  });
   return () => rmSync(dir, { recursive: true, force: true });
 }

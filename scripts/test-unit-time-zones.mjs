@@ -5,6 +5,8 @@
  * CI's quality gate runs on UTC runners, so a test or a piece of code that assumes UTC passes there
  * and fails for anyone east or west of it. This runs the same unit tests again in a zone ahead of
  * UTC without DST (Asia/Ho_Chi_Minh, UTC+7) and one behind it with DST (America/Los_Angeles).
+ * The `combinations` project isn't repeated: its setup refuses local time
+ * (limits in src/test/refuse-local-time.ts).
  *
  *   npm run test:time-zones                                        # both zones
  *   npm run test:time-zones -- --zones Europe/Berlin,Japan src/lib/db   # other zones

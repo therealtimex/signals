@@ -71,7 +71,7 @@ applies it in about a second (`SIGNALS_DATA_DIR=/tmp/copy npm run reseed` to reh
 | Tests, once | `npm run test:run` |
 | Tests, watch | `npm test` — interactive; avoid in agent sessions |
 | One test file | `npx vitest run src/lib/workflows/format-error.test.ts` |
-| One project | `npx vitest run --project unit` (also `latency`, `import-safety`, `embedded`; integration only through `npm run test:integration`, which sets `SIGNALS_INTEGRATION=1`) |
+| One project | `npx vitest run --project unit` (also `combinations`, `latency`, `import-safety`, `embedded`; integration only through `npm run test:integration`, which sets `SIGNALS_INTEGRATION=1`) |
 | Integration suite | `npm run test:integration` |
 | Coverage (gated) | `npm run test:coverage` |
 | Migrations | `npm run db:generate` → `npm run db:migrate` |
@@ -80,10 +80,10 @@ applies it in about a second (`SIGNALS_DATA_DIR=/tmp/copy npm run reseed` to reh
 
 `npm run check:all` = `check` → `check:build`, and is the same gate CI runs.
 
-- `check:fast` — typecheck, lint, and the whole unit project. Roughly 85 seconds against about
-  15 minutes for the full gate, and it catches everything a change under `src/` can break in those
-  three. Use it while iterating. Narrow it further by passing paths to `vitest run` directly:
-  `npx vitest run src/lib/orgs` is a few seconds.
+- `check:fast` — typecheck, lint, and the whole `unit` and `combinations` projects. Roughly 85
+  seconds against about 15 minutes for the full gate, and it catches everything a change under
+  `src/` can break in those three. Use it while iterating. Narrow it further by passing paths to
+  `vitest run` directly: `npx vitest run src/lib/orgs` is a few seconds.
 - `check` — the non-build gate: typecheck → lint → `check:agent-tools-openapi` → automation →
   writing corpus/skill → coverage → skill-package → signals-skill-resolver → provision-verifier →
   qa-local-app → `db:migrate`.
@@ -250,7 +250,8 @@ and follow the matching `SKILL.md` when the task fits.
 
 - ESM only (`"type": "module"`); standalone scripts are `.mjs`.
 - Path alias `@/` → `src/`. TypeScript is strict; `npm run lint` allows zero warnings.
-- Test file suffix selects the Vitest project: `*.test.ts` (unit), `*.latency.test.ts`,
+- Test file suffix selects the Vitest project: `*.test.ts` (unit, or `combinations` for the files
+  listed in `src/test/combination-files.ts`), `*.latency.test.ts`,
   `*.integration.test.ts`, `*.import-safety.test.ts`, `*.embedded.test.ts`,
   `*.isolation.test.ts` (only `npm run test:test-isolation` runs these).
 - A test file's data dir is new and empty, but every test in that file shares it, so a test that
