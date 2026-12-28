@@ -86,6 +86,8 @@ Use Lucide only. Controls use the icon sizes already encoded by `Button` (`icon-
 
 All new primitives must be valid in light and dark themes without component-level palette overrides. Prefer semantic tokens and alpha washes so surfaces inherit the current background. Never use a light-only color with a separate raw `dark:` palette patch.
 
+Which mode Signals shows, also inside RealTimeX, and why it keeps its own tokens instead of RealTimeX's theme contract (#14): [How Signals looks inside RealTimeX](../docs/realtimex-local-app.md#how-signals-looks-inside-realtimex).
+
 ## Shared component contracts
 
 | Component | Contract |

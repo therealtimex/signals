@@ -511,7 +511,7 @@ through the symlink, because Vite resolves the real path.
 
 Building in a fresh worktree, run migrations first — `npm run db:migrate && npm run build`. A bare
 `next build` against an unmigrated `SIGNALS_DATA_DIR` races page-data collection against schema
-creation and dies with `table \`contact_identities\` already exists`. `npm run check` already
+creation and dies with `table \`contact_identities\` already exists`. `npm run check:all` already
 orders these correctly.
 
 ## 12) Output protocol

@@ -14,7 +14,7 @@ npm run build
 npm run test:integration
 ```
 
-Uses port **3456** by default with an isolated SQLite database under `.ci/signals-e2e/`.
+Uses a free port and a database of its own under `.ci/signals-e2e/`, unless you set the variables below.
 
 ## Scripts
 
@@ -44,6 +44,9 @@ Uses port **3456** by default with an isolated SQLite database under `.ci/signal
 1. `GET /api/agent-tools` manifest
 2. `invoke` create + enrich contact
 3. Unknown tool → 404 `TOOL_NOT_FOUND`
+4. A caller that isn't on localhost: `401` with a wrong or missing token, on a server of its own that
+   has one
+5. The fields in the answers of the most used tools (see [agent-tools.md](../agent-tools.md))
 
 ### RTX Local App (optional)
 
@@ -53,22 +56,23 @@ When `RTX_APP_ID` is set, health reports embedded mode.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `E2E_PORT` | `3456` | Server port |
+| `E2E_PORT` | a free port | Server port. The run stops when something already listens on it |
 | `SIGNALS_DATA_DIR` | `.ci/signals-e2e` | Hermetic SQLite data |
-| `E2E_FRESH_DB` | `1` in CI | Wipe data dir before each run |
+| `E2E_FRESH_DB` | — (`1` in CI) | Set `1` to empty the data dir before the run |
 | `INTEGRATION_SERVER_LOG` | — | Set `1` to print server stdout/stderr |
 
 ## CI
 
 The **Quality gate** job in `.github/workflows/pr-ci.yml` runs:
 
-1. `npm run check` (including the production build)
-2. `npm run verify:fresh-import`
-3. `npm run test:integration`
+1. `npm run verify:node-runtime` and `npm run verify:marketplace-versions`
+2. `npm run check:all` (`npm run check`, then the production build)
+3. `npm run verify:fresh-import`
+4. `npm run test:integration`
 
 Keeping these steps in one job avoids a second dependency install and production
-build. `.github/workflows/release.yml` repeats the same gate before building
-release artifacts.
+build. For a new version, `.github/workflows/release.yml` repeats the same gate before
+building release artifacts.
 
 No Chromium or Playwright Test install step.
 

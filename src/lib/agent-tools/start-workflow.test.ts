@@ -23,6 +23,7 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
+import { shapeProblems, startWorkflowInRealTimeXAnswer } from "@/test/agent-tool-answers";
 import { resetCoreTables } from "@/test/db";
 
 describe("start_workflow handler", () => {
@@ -50,14 +51,16 @@ describe("start_workflow handler", () => {
       workflowRun: { workflowType: "search" },
     });
 
-    await expect(handleStartWorkflow({
+    const answer = await handleStartWorkflow({
       templateId: template.id,
       workflowType: "search",
       config: { seedValue: "https://example.com/post", maxContacts: 12 },
       systemPrompt: "Use the supplied run constraints.",
       freshThread: true,
       targetContactIds: [contact.id],
-    })).resolves.toMatchObject({
+    });
+    expect(shapeProblems(startWorkflowInRealTimeXAnswer, answer)).toEqual([]);
+    expect(answer).toMatchObject({
       runId: "run-forwarded",
       status: "running",
       threadSlug: "thread-forwarded",
