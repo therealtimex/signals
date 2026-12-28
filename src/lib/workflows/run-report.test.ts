@@ -38,6 +38,9 @@ it("says how the run ended, and what waits for the person", () => {
   expect(buildRunReport(run)).toBe(report(run.id, ["1 person waits for a check in Signals."]));
   const pipeline = runWith({ pipeline: {} }, { result: JSON.stringify({ processed: 5, remainingBacklog: 12 }) });
   expect(buildRunReport(pipeline)).toBe(report(pipeline.id, ["Contacts: 5 processed, 12 left."]));
+  // The same fields in the result of an agent are the agent's words.
+  const agents = runWith({}, { result: JSON.stringify({ processed: 5, remainingBacklog: 12, continuation: { outcome: "stopped" } }) });
+  expect(buildRunReport(agents)).toBe(report(agents.id, []));
 });
 
 it("has the name of the workflow on one line, without formatting", () => {

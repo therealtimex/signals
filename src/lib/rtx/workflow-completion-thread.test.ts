@@ -129,6 +129,19 @@ describe("where the report goes", () => {
   });
 });
 
+it("never throws, also when the run can't be read", async () => {
+  const run = runWith({ ...own });
+  const queries = await import("@/lib/db/queries/workflows");
+  const { postWorkflowCompletionThreadMessage } = await import("@/lib/rtx/workflow-completion-thread");
+  vi.spyOn(queries, "getWorkflowRun").mockImplementation(() => { throw new Error("database is locked"); });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await expect(postWorkflowCompletionThreadMessage(run)).resolves.toEqual({
+    posted: false, error: "The report could not be sent.",
+  });
+  expect(warn).toHaveBeenCalledOnce();
+  expect(messages).toEqual([]);
+});
+
 describe("what the report says", () => {
   it("nothing of a contact, a private entry, an error or the agent", async () => {
     const contact = createContact({ name: "Lee Probe", email: "lee@example.com" });

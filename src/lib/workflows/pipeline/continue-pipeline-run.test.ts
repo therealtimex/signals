@@ -3,6 +3,9 @@
  * itself. The steps are simulated here; `x-archive-to-contacts.test.ts` runs
  * the real ones.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { handleStartWorkflow } from "@/lib/agent-tools/handlers";
@@ -26,6 +29,7 @@ import type {
   PipelineStepContext,
 } from "@/lib/workflows/pipeline/types";
 import { resetCoreTables } from "@/test/db";
+import { createRunThreadHost } from "@/test/run-thread-host";
 import {
   seedActiveIdentity,
   seedCachedAvatar,
@@ -517,6 +521,29 @@ describe("what the page of a run says at its end (#183)", () => {
     });
     expect(await press()).toMatchObject({ success: true });
     expect(personas).toEqual(contacts);
+  });
+
+  it("reports a next batch that can't start, once, like the batch before it (#556)", async () => {
+    seedContacts(5);
+    const storageDir = mkdtempSync(join(tmpdir(), "signals-next-batch-"));
+    vi.stubEnv("STORAGE_DIR", storageDir);
+    const host = createRunThreadHost();
+    db.run(sql`CREATE TRIGGER second_run_breaks BEFORE UPDATE OF total_runs ON workflow_templates
+      WHEN NEW.total_runs = 2 BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    try {
+      await runPipelineTemplate({
+        templateId, waitForCompletion: true, input: { batchSize: 2, filters: FILTERS, scheduleDrain: true },
+        env: { RTX_APP_ID: "app", RTX_API_BASE_URL: "http://127.0.0.1:3001", STORAGE_DIR: storageDir }, fetchImpl: host.fetchImpl,
+      });
+    } finally {
+      db.run(sql`DROP TRIGGER second_run_breaks`);
+      rmSync(storageDir, { recursive: true, force: true });
+    }
+    const [first, second] = runs();
+    expect(second.status).toBe("failed");
+    expect(host.state.sent.map(({ body }) => String(body.message).split("\n"))
+      .flatMap((lines) => lines.includes("This is a report from Signals. It asks for nothing.") ? lines.filter((line) => line.startsWith("Run ")) : []))
+      .toEqual([`Run \`${first.id}\`: Completed.`, `Run \`${second.id}\`: Failed. The reason is on the run page.`]);
   });
 
   it("says how many contacts are left when a run broke off", async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createWorkflowRun, getWorkflowRun, listWorkflowSteps, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { createWorkflowRun, createWorkflowStep, getWorkflowRun, listWorkflowSteps, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
 import { REPLY_THREAD_CONFIG_KEY, resolveReplyThread } from "@/lib/rtx/reply-thread";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
@@ -146,6 +146,30 @@ describe("the correction", () => {
       expect(later[0]!.text).toContain("**completed**");
       expect(later[0]!.text).not.toContain("Its agent didn't report back.");
     });
+
+  // 0.2.46 recorded one report, as sent to the named thread, also when that was the run's own.
+  const reportedBefore = (saidWatchdogFailed: boolean, state: string) => {
+    const run = nurtureRun({ [REPLY_THREAD_CONFIG_KEY]: { workspaceSlug: "signals", threadSlug: "own-thread" } });
+    updateWorkflowRun(run.id, { result: JSON.stringify(saidWatchdogFailed ? { watchdogReleaseOverruled: { code: "dispatch_lost" } } : {}) });
+    createWorkflowStep({
+      workflowRunId: run.id, stepIndex: 0, stepType: "tool_call", tool: "completion_card", durationMs: 0,
+      status: state === "refused" ? "failed" : "completed", output: JSON.stringify({ state }),
+      input: JSON.stringify({ kind: "report", thread: "reply_thread", saidWatchdogFailed, runStatus: saidWatchdogFailed ? "failed" : "completed" }),
+    });
+    return run;
+  };
+  it.each([
+    ["nothing after a report that arrived", false, "posted", []],
+    ["the report after one that was refused", false, "refused", ["report"]],
+    ["the correction after one that said the run had failed", true, "posted", ["corrected report"]],
+  ] as const)("knows a report of 0.2.46 to the run's own thread: %s", async (_name, saidFailed, state, expected) => {
+    const run = reportedBefore(saidFailed, state);
+    const { messages, impl } = rtx(json({ success: true }));
+    await post(run.id, impl);
+    await post(run.id, impl);
+    expect(messages.map(({ thread, text }) => [thread, text.split("\n")[0]])).toEqual(
+      expected.map((kind) => ["signals/own-thread", `**Contact Relationship Nurture: ${kind}**`]));
+  });
 
   it("doesn't follow a failure that the agent itself reported, and the run page tells of the change", async () => {
     const run = nurtureRun({}, "running");

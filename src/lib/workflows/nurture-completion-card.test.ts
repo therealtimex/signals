@@ -326,7 +326,7 @@ describe("the report of a nurture run", () => {
     expect(card.split("\n").slice(0, 3)).toEqual([
       "**Contact Relationship Nurture: corrected report**",
       "This is a report from Signals. It asks for nothing.",
-      "An earlier message about this run said that it had failed because its agent didn't report back. The agent has reported since, and this report replaces that message.",
+      "An earlier message about this run said that it had failed. Its agent has reported since, and this report replaces that message.",
     ]);
   });
 });

@@ -710,7 +710,7 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
 
       expect(outcome.released).toBe(true);
       expect(outcome.message).toContain("Browser session teardown issues: * (RTX did not answer within 25 ms).");
-      expect(outcome.message).toContain("Completion summary posted to thread.");
+      expect(outcome.message).toContain("Report posted to the run's thread.");
     });
 
     it("reports the browser teardown as clean when only the completion post hangs", async () => {
