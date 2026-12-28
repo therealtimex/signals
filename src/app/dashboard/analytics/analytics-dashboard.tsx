@@ -650,9 +650,9 @@ function SyncHealthSkeleton() {
 function StatusDot({ status }: { status: string }) {
   const color =
     status === "active"
-      ? "bg-green-500"
+      ? "bg-success"
       : status === "paused"
-        ? "bg-yellow-500"
-        : "bg-red-500";
+        ? "bg-warning"
+        : "bg-destructive";
   return <span className={`inline-block h-2.5 w-2.5 rounded-full ${color}`} />;
 }

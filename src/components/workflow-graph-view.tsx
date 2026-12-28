@@ -38,21 +38,21 @@ const STEP_TYPE_CONFIG: Record<
 > = {
   url_fetch: { label: "URL Fetch", icon: Globe, color: "text-blue-500" },
   browser_scrape: { label: "Browser Scrape", icon: Monitor, color: "text-purple-500" },
-  web_search: { label: "Web Search", icon: Search, color: "text-green-500" },
-  llm_extract: { label: "LLM Extract", icon: Brain, color: "text-amber-500" },
-  contact_merge: { label: "Contact Merge", icon: Users, color: "text-cyan-500" },
-  contact_create: { label: "Contact Create", icon: UserPlus, color: "text-emerald-500" },
-  contact_archive: { label: "Contact Archive", icon: Archive, color: "text-orange-500" },
+  web_search: { label: "Web Search", icon: Search, color: "text-green-700 dark:text-green-500" },
+  llm_extract: { label: "LLM Extract", icon: Brain, color: "text-amber-700 dark:text-amber-500" },
+  contact_merge: { label: "Contact Merge", icon: Users, color: "text-cyan-600 dark:text-cyan-500" },
+  contact_create: { label: "Contact Create", icon: UserPlus, color: "text-emerald-600 dark:text-emerald-500" },
+  contact_archive: { label: "Contact Archive", icon: Archive, color: "text-orange-600 dark:text-orange-500" },
   routing_decision: { label: "Routing", icon: GitBranch, color: "text-indigo-500" },
-  sync_page: { label: "Sync", icon: RefreshCw, color: "text-sky-500" },
+  sync_page: { label: "Sync", icon: RefreshCw, color: "text-sky-600 dark:text-sky-500" },
   error: { label: "Error", icon: AlertCircle, color: "text-destructive" },
-  thinking: { label: "Thinking", icon: Lightbulb, color: "text-yellow-500" },
+  thinking: { label: "Thinking", icon: Lightbulb, color: "text-yellow-700 dark:text-yellow-500" },
   tool_call: { label: "Tool Call", icon: Wrench, color: "text-violet-500" },
-  tool_result: { label: "Tool Result", icon: MessageSquare, color: "text-teal-500" },
+  tool_result: { label: "Tool Result", icon: MessageSquare, color: "text-teal-600 dark:text-teal-500" },
   decision: { label: "Decision", icon: Compass, color: "text-rose-500" },
   engagement_action: { label: "Engagement", icon: Heart, color: "text-pink-500" },
   // Phase 6 content step types
-  content_create: { label: "Content Create", icon: FilePlus, color: "text-teal-500" },
+  content_create: { label: "Content Create", icon: FilePlus, color: "text-teal-600 dark:text-teal-500" },
   content_publish: { label: "Content Publish", icon: Send, color: "text-blue-500" },
   post_engagement: { label: "Post Engagement", icon: Heart, color: "text-pink-500" },
 };
@@ -60,7 +60,7 @@ const STEP_TYPE_CONFIG: Record<
 const STATUS_BORDER: Record<string, string> = {
   pending: "border-muted-foreground",
   running: "border-blue-500",
-  completed: "border-green-500",
+  completed: "border-success",
   failed: "border-destructive",
   skipped: "border-muted-foreground",
 };
@@ -68,7 +68,7 @@ const STATUS_BORDER: Record<string, string> = {
 const STATUS_BG: Record<string, string> = {
   pending: "bg-muted",
   running: "bg-blue-500/10",
-  completed: "bg-green-500/10",
+  completed: "bg-success/10",
   failed: "bg-destructive/10",
   skipped: "bg-muted",
 };

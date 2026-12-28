@@ -533,7 +533,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
                   Checking
                 </Badge>
               ) : isConnected ? (
-                <Badge variant="default" className="bg-green-600 text-[10px]">
+                <Badge variant="success" className="text-[10px]">
                   {platform === "gmail" && (status?.mailAccountCount ?? 0) === 0
                     ? "Takeout ready"
                     : "Connected"}
@@ -580,7 +580,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
                           )}>
                             <IconComponent className={cn(
                               "h-3.5 w-3.5",
-                              restriction ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+                              restriction ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
                             )} />
                           </div>
                           <CardTitle className="text-sm">{action.label}</CardTitle>
@@ -635,7 +635,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
                       )}
 
                       {restriction && (
-                        <p className="text-xs text-amber-600 dark:text-amber-400">
+                        <p className="text-xs text-warning">
                           {restriction.reason}
                         </p>
                       )}

@@ -42,22 +42,22 @@ const STEP_TYPE_CONFIG: Record<
 > = {
   url_fetch: { label: "URL Fetch", icon: Globe, color: "text-blue-500" },
   browser_scrape: { label: "Browser Scrape", icon: Monitor, color: "text-purple-500" },
-  web_search: { label: "Web Search", icon: Search, color: "text-green-500" },
-  llm_extract: { label: "LLM Extract", icon: Brain, color: "text-amber-500" },
-  contact_merge: { label: "Contact Merge", icon: Users, color: "text-cyan-500" },
-  contact_create: { label: "Contact Create", icon: UserPlus, color: "text-emerald-500" },
-  contact_archive: { label: "Contact Archive", icon: Archive, color: "text-orange-500" },
+  web_search: { label: "Web Search", icon: Search, color: "text-green-700 dark:text-green-500" },
+  llm_extract: { label: "LLM Extract", icon: Brain, color: "text-amber-700 dark:text-amber-500" },
+  contact_merge: { label: "Contact Merge", icon: Users, color: "text-cyan-600 dark:text-cyan-500" },
+  contact_create: { label: "Contact Create", icon: UserPlus, color: "text-emerald-600 dark:text-emerald-500" },
+  contact_archive: { label: "Contact Archive", icon: Archive, color: "text-orange-600 dark:text-orange-500" },
   routing_decision: { label: "Routing Decision", icon: GitBranch, color: "text-indigo-500" },
-  sync_page: { label: "Sync", icon: RefreshCw, color: "text-sky-500" },
+  sync_page: { label: "Sync", icon: RefreshCw, color: "text-sky-600 dark:text-sky-500" },
   error: { label: "Error", icon: AlertCircle, color: "text-destructive" },
   // Agent step types
-  thinking: { label: "Thinking", icon: Lightbulb, color: "text-yellow-500" },
+  thinking: { label: "Thinking", icon: Lightbulb, color: "text-yellow-700 dark:text-yellow-500" },
   tool_call: { label: "Tool Call", icon: Wrench, color: "text-violet-500" },
-  tool_result: { label: "Tool Result", icon: MessageSquare, color: "text-teal-500" },
+  tool_result: { label: "Tool Result", icon: MessageSquare, color: "text-teal-600 dark:text-teal-500" },
   decision: { label: "Decision", icon: Compass, color: "text-rose-500" },
   engagement_action: { label: "Engagement", icon: Heart, color: "text-pink-500" },
   // Phase 6 content step types
-  content_create: { label: "Content Create", icon: FilePlus, color: "text-teal-500" },
+  content_create: { label: "Content Create", icon: FilePlus, color: "text-teal-600 dark:text-teal-500" },
   content_publish: { label: "Content Publish", icon: Send, color: "text-blue-500" },
   post_engagement: { label: "Post Engagement", icon: Heart, color: "text-pink-500" },
 };
@@ -199,11 +199,11 @@ export function WorkflowStepTimeline({
               <StatusIcon
                 className={`h-3.5 w-3.5 ${
                   step.status === "completed"
-                    ? "text-green-500"
+                    ? "text-success"
                     : step.status === "failed"
                       ? "text-destructive"
                       : step.status === "running"
-                        ? "text-blue-500 animate-spin"
+                        ? "text-info animate-spin"
                         : "text-muted-foreground"
                 }`}
               />

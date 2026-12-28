@@ -238,7 +238,7 @@ export function ContactNurtureFields({
                 <p className="text-sm font-medium">Approval before anything is sent</p>
                 <Badge
                   variant="outline"
-                  className="gap-1 border-primary/40 bg-primary/15 font-semibold text-primary"
+                  className="gap-1 border-primary/40 bg-primary/10 font-semibold text-primary"
                   data-testid="nurture-approval-state"
                 >
                   <Lock className="h-3 w-3" aria-hidden="true" />

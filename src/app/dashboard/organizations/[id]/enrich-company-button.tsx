@@ -78,7 +78,7 @@ export function EnrichCompanyButton({ orgId }: { orgId: string }) {
         </p>
       ) : null}
       {state.status === "partial" && state.unresolvedFields.length > 0 ? (
-        <p className="max-w-56 text-xs text-amber-700">
+        <p className="max-w-56 text-xs text-warning">
           Still missing: {state.unresolvedFields.join(", ")}
         </p>
       ) : null}

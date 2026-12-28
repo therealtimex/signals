@@ -33,7 +33,7 @@ function permissionStatus(
 
 function PermissionBadge({ status }: { status: "granted" | "denied" | "unknown" }) {
   if (status === "granted") {
-    return <Badge className="bg-green-600 hover:bg-green-600">Granted</Badge>;
+    return <Badge variant="success">Granted</Badge>;
   }
   if (status === "denied") {
     return <Badge variant="destructive">Denied</Badge>;

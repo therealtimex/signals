@@ -9,7 +9,7 @@ import type { WorkflowRunSubject } from "@/lib/workflows/workflow-run-subjects-s
 const COLUMNS = [
   { key: "pending", label: "Pending", color: "bg-muted-foreground" },
   { key: "running", label: "Running", color: "bg-blue-500" },
-  { key: "completed", label: "Completed", color: "bg-green-500" },
+  { key: "completed", label: "Completed", color: "bg-success" },
   { key: "failed", label: "Failed", color: "bg-destructive" },
 ] as const;
 

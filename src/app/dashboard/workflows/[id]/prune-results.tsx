@@ -135,8 +135,8 @@ export function PruneResults({
         </Card>
         <Card className="p-3 text-center">
           <p className="text-2xl font-semibold tabular-nums flex items-center justify-center gap-1.5">
-            <ShieldCheck className="h-4 w-4 text-green-500" />
-            <span className="text-green-500">{pruneResult.kept}</span>
+            <ShieldCheck className="h-4 w-4 text-success" />
+            <span className="text-success">{pruneResult.kept}</span>
           </p>
           <p className="text-xs text-muted-foreground">Kept</p>
         </Card>

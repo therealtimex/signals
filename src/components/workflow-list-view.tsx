@@ -192,7 +192,7 @@ function formatMetricValue(
 
   if (value > 0) {
     if (tone === "success") {
-      return <span className="text-green-600">{value}</span>;
+      return <span className="text-success">{value}</span>;
     }
     if (tone === "error") {
       return <span className="text-destructive">{value}</span>;

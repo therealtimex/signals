@@ -324,7 +324,7 @@ export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
                     </TableCell>
                     <TableCell>{p.value.toLocaleString()}</TableCell>
                     <TableCell>
-                      <span className={p.delta > 0 ? "text-green-600" : p.delta < 0 ? "text-red-600" : ""}>
+                      <span className={p.delta > 0 ? "text-success" : p.delta < 0 ? "text-destructive" : ""}>
                         {p.delta > 0 ? "+" : ""}{p.delta}
                       </span>
                     </TableCell>
