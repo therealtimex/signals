@@ -54,6 +54,44 @@ describe("resolveNurtureApprovalGate", () => {
     ]);
   });
 
+  it("names the missing publish adapter when no mandate locks the gate", () => {
+    const gate = resolveNurtureApprovalGate("x", (surface) => ({
+      ...getSurfaceCapabilities(surface),
+      publish: "draft_only",
+      mandate: null,
+    }));
+    expect(gate).toMatchObject({ mode: "locked_explicit", reason: "no_publish_adapter" });
+  });
+
+  it("reads a stored gate that leaves the choice to the operator", () => {
+    const gate = resolveNurtureApprovalGate("x", (surface) => ({
+      ...getSurfaceCapabilities(surface),
+      publish: "direct",
+      mandate: null,
+    }));
+    expect(gate.mode).toBe("operator_choice");
+    expect(readNurtureApprovalGate({ [NURTURE_APPROVAL_GATE_CONFIG_KEY]: gate })).toEqual(gate);
+  });
+
+  it.each([
+    ["null", null],
+    ["a text", "x/reply"],
+    ["without a name", { surface: undefined }],
+    ["without a publish capability", { publish: undefined }],
+    ["with an unknown mandate", { mandate: "autonomous" }],
+    ["with an unknown floor", { floor: "none" }],
+    ["with an unknown approval", { approval: "none" }],
+    ["without a reason", { reason: undefined }],
+  ])("reads no gate with a surface that is damaged: %s", (_name, damage) => {
+    const gate = resolveNurtureApprovalGate("x");
+    const [first, second] = gate.surfaces;
+    const damaged = damage && typeof damage === "object" ? { ...second, ...damage } : damage;
+    const read = () =>
+      readNurtureApprovalGate({ [NURTURE_APPROVAL_GATE_CONFIG_KEY]: { ...gate, surfaces: [first, damaged] } });
+    expect(read).not.toThrow();
+    expect(read()).toBeNull();
+  });
+
   it("round-trips only a server-stamped gate", () => {
     const gate = resolveNurtureApprovalGate("x");
     expect(readNurtureApprovalGate({ [NURTURE_APPROVAL_GATE_CONFIG_KEY]: gate })).toEqual(gate);

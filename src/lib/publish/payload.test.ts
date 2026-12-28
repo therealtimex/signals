@@ -117,4 +117,17 @@ describe("publish payload validation", () => {
     expect(empty.ok).toBe(true);
     if (empty.ok) expect(empty.payload).not.toHaveProperty("threadTexts");
   });
+
+  it("refuses a thread for X and another platform together", () => {
+    expect(
+      validatePublishJobPayload({ text: "A", threadTexts: ["B"], platforms: ["x", "linkedin"] }),
+    ).toMatchObject({ ok: false, error: "threadTexts is supported only for original X publish jobs" });
+  });
+
+  it("takes a thread text of 4,000 characters, and no longer one", () => {
+    const withText = (length: number) =>
+      validatePublishJobPayload({ text: "A", threadTexts: ["b".repeat(length)], platforms: ["x"] });
+    expect(withText(4_000)).toMatchObject({ ok: true });
+    expect(withText(4_001)).toMatchObject({ ok: false, errorCode: "invalid_request" });
+  });
 });

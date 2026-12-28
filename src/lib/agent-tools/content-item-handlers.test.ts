@@ -391,6 +391,43 @@ describe("writing content agent tools", () => {
     });
   });
 
+  it("leaves the pictures of other drafts and posts alone when one draft gets new ones", async () => {
+    const picture = (name: string) =>
+      createMediaAsset({ filename: `${name}.png`, storagePath: `${name}.png`, mimeType: "image/png", fileSize: 1 }).id;
+    const [old, kept, replacement] = [picture("old"), picture("kept"), picture("new")];
+    const draft = async (body: string, ...mediaAssetIds: string[]) => {
+      const created = await invoke("create_content_draft", {
+        idempotencyKey: body, platform: "x", contentType: "post", body, mediaAssetIds,
+      });
+      return created.contentItemId as string;
+    };
+    const [edited, other] = [await draft("edited", old, kept), await draft("other", kept)];
+    const { id: post } = createContentItem({ body: "post", contentType: "post", status: "published" });
+    linkMediaToContent(kept, post);
+
+    await invoke("update_content_draft", { contentItemId: edited, mediaAssetIds: [replacement] });
+
+    const picturesOf = async (contentItemId: string) =>
+      ((await invoke("get_content", { contentItemId })).media as Array<{ mediaAssetId: string }>).map((entry) => entry.mediaAssetId);
+    expect(await picturesOf(other)).toEqual([kept]);
+    expect(await picturesOf(post)).toEqual([kept]);
+    expect(await picturesOf(edited)).toEqual([replacement]);
+  });
+
+  it("shows the agent a launch's approval policy, and only runs with an ID and a start", async () => {
+    const started = { workflowRunId: "run-1", mode: "full", startedAt: 10 };
+    const launch = upsertLaunch({
+      name: "Launch with runs",
+      metadata: {
+        writing: { approvalPolicy: "auto_low_risk", runs: [started, { workflowRunId: "run-2" }, { startedAt: 20 }] },
+      },
+    });
+    const context = await invoke("get_writing_context", { launchId: launch.id });
+    const { writing } = context.launch as { writing: Record<string, unknown> };
+    expect(writing.approvalPolicy).toBe("auto_low_risk");
+    expect(writing.runs).toEqual([started]);
+  });
+
   it("returns uniformly privacy-filtered launch context and literal null voice", async () => {
     const sentinel = "CONTEXT-PRIVATE-SENTINEL";
     const sourceItem = createContentItem({
