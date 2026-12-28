@@ -78,7 +78,7 @@ describe("mergeContacts: profile values from creation", () => {
       const before = metadata(stays);
       await merge(stays, [await create()]);
       expect(shown(stays)).toEqual({ ...NOTHING, ...created });
-      expect(metadata(stays)).toEqual(before);
+      expect(metadata(stays)).toEqual({ ...before, contactMergedInAt: expect.any(Number) });
     });
 
     it.each([
@@ -212,7 +212,12 @@ describe("mergeContacts: profile values from creation", () => {
     const goes = await create(CREATED);
     updateContact(stays, { metadata: JSON.stringify({ notes: "Kept", custom: 42 }) });
     await merge(stays, [goes]);
-    expect(metadata(stays)).toEqual({ notes: "Kept", custom: 42, contactProfile: CREATED });
+    expect(metadata(stays)).toEqual({
+      notes: "Kept",
+      custom: 42,
+      contactProfile: CREATED,
+      contactMergedInAt: expect.any(Number),
+    });
     expect(metadata(goes)).toMatchObject({ mergedIntoContactId: stays, contactProfile: CREATED });
   });
 

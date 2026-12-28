@@ -35,6 +35,7 @@ import {
   type ContactDtoOptions,
 } from "@/lib/db/queries/contact-read-model";
 import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/dedupe/normalize";
+import { keepContactNotes } from "@/lib/contacts/contact-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 export { isContactArchived } from "@/lib/db/contact-archive";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
@@ -670,6 +671,9 @@ function applyContactUpdate(
 
   const rowUpdates = stripBirthFields(stripContactWriteExtras(data));
   const updates = { ...rowUpdates };
+  if (updates.metadata !== undefined) {
+    updates.metadata = keepContactNotes(existing.metadata, updates.metadata);
+  }
 
   if (data.firstName !== undefined || data.lastName !== undefined) {
     const fn = data.firstName ?? existing.firstName ?? "";

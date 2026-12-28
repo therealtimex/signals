@@ -20,6 +20,12 @@ import {
   employmentFoldUpdates,
   pickEmploymentFoldTarget,
 } from "@/lib/db/employment-fold";
+import {
+  CONTACT_MERGED_IN_KEY,
+  keepContactNotes,
+  LINKEDIN_ACCOUNT_LEFT_KEY,
+  noteOnContact,
+} from "@/lib/contacts/contact-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
@@ -454,8 +460,10 @@ function mergeEmailCandidates(
  * holds could not have been attached to the secondary in the first place. That
  * uniqueness is exactly the cross-claim blocker from #209 — the secondary is
  * usually the record left with zero identities.
+ *
+ * Answers whether a LinkedIn account was among them.
  */
-function mergeIdentities(primaryId: string, secondaryId: string, counters: Counters): void {
+function mergeIdentities(primaryId: string, secondaryId: string, counters: Counters): boolean {
   const primaryHasPrimaryIdentity =
     db
       .select({ id: contactIdentities.id })
@@ -464,11 +472,11 @@ function mergeIdentities(primaryId: string, secondaryId: string, counters: Count
       .get() !== undefined;
 
   const rows = db
-    .select({ id: contactIdentities.id })
+    .select({ id: contactIdentities.id, platform: contactIdentities.platform })
     .from(contactIdentities)
     .where(eq(contactIdentities.contactId, secondaryId))
     .all();
-  if (rows.length === 0) return;
+  if (rows.length === 0) return false;
 
   db.update(contactIdentities)
     .set({
@@ -481,6 +489,7 @@ function mergeIdentities(primaryId: string, secondaryId: string, counters: Count
     .where(eq(contactIdentities.contactId, secondaryId))
     .run();
   bump(counters.moved, "contactIdentities", rows.length);
+  return rows.some(({ platform }) => platform === "linkedin");
 }
 
 /**
@@ -881,7 +890,7 @@ function tombstone(
     ...(options.workflowRunId ? { mergeWorkflowRunId: options.workflowRunId } : {}),
   });
   db.update(contacts)
-    .set({ metadata, updatedAt: nowUnix() })
+    .set({ metadata: keepContactNotes(secondary.metadata, metadata), updatedAt: nowUnix() })
     .where(eq(contacts.id, secondary.id))
     .run();
 }
@@ -961,7 +970,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       // Read before the secondary's identities move: an avatar it brings must not replace a picture
       // the survivor already showed, from any source.
       const primaryShowsAvatar = getContactDtoById(primaryId)?.resolvedAvatarUrl != null;
-      mergeIdentities(primaryId, secondary.id, counters);
+      const lostLinkedIn = mergeIdentities(primaryId, secondary.id, counters);
       const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
       mergeEmployments(primaryId, secondary.id, counters);
@@ -987,9 +996,12 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       repointSimple(primaryId, secondary.id, counters);
       absorbContactFields(primary, secondary);
       tombstone(secondary, primaryId, options);
+      if (lostLinkedIn) noteOnContact(secondary.id, LINKEDIN_ACCOUNT_LEFT_KEY);
 
       merged.push({ contactId: secondary.id, name: secondary.name, status: "merged" });
     }
+    // After the loop: each contact that is merged in writes the metadata of the primary as a whole.
+    if (!dryRun && merged.some(({ status }) => status === "merged")) noteOnContact(primaryId, CONTACT_MERGED_IN_KEY);
     return primary;
   };
 
