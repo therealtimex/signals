@@ -201,7 +201,8 @@ function persistObservedSession(
   }));
 }
 
-function hasNonTerminalOwnerInThread(
+/** Whether another unfinished run, or its hand-off to the orchestrator, has the thread of this one. */
+export function hasNonTerminalOwnerInThread(
   runId: string,
   lifecycle: WorkflowTerminalLifecycle,
 ): boolean {

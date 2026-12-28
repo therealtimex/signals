@@ -25,6 +25,7 @@ import {
 import { WorkflowDetailSteps } from "./workflow-detail-steps";
 import { BlockedWebsiteCallouts } from "@/components/blocked-website-callout";
 import { WaitingRunCard } from "./waiting-run-card";
+import { AgentRunCancelCard } from "./agent-run-cancel-card";
 import { PipelineRunCard } from "./pipeline-run-card";
 import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
@@ -261,6 +262,7 @@ export function WorkflowRunLive({
       </div>
 
       <WaitingRunCard run={run} />
+      <AgentRunCancelCard run={run} steps={steps} draftsWaiting={proposalSummary?.pendingReview ?? 0} />
       <BlockedWebsiteCallouts denials={navigationDenials} />
 
       {pipelineCtx && (

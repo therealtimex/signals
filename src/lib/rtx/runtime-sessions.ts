@@ -295,7 +295,11 @@ function collectRuntimeSessionAliases(session: Record<string, unknown>): string[
   return [...new Set(aliases)];
 }
 
-const terminalThreadAdmissions = new Map<string, Promise<void>>();
+// On globalThis, because a built server can hold this module more than once: a run is sent by the
+// maintenance pass and cancelled by a route.
+const ADMISSIONS_KEY = Symbol.for("signals.rtx.terminal-thread-admissions");
+const admissionStore = globalThis as typeof globalThis & { [ADMISSIONS_KEY]?: Map<string, Promise<void>> };
+const terminalThreadAdmissions = (admissionStore[ADMISSIONS_KEY] ??= new Map());
 
 /** Serialize dispatch and guarded cleanup admission for one exact RTX thread. */
 export async function withTerminalThreadAdmission<T>(
