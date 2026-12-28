@@ -626,6 +626,10 @@ run, for example when an answer got lost or when a run that failed is completed 
   the run page, also when the run itself is completed. See "Workflow webhook egress" in
   [`local-app.md`](./local-app.md) for how a receiver tells the two apart.
 
+- **A cancelled run.** A report on a run that was cancelled changes nothing and starts no follow-on run,
+  whatever its status. The answer has `success: true` and `status: "cancelled"`, so there is nothing to
+  correct or send again.
+
 **Report of a run** (#553, #556). When an agent's run or a pipeline run ends, Signals normally
 puts one report into the run's own thread. If the start named another thread in `replyThread`, one goes there, too.
 The report has fixed wording: the name of the workflow, the run's id and state, the counts that Signals has
@@ -636,7 +640,7 @@ run whose start fails at once has no report: the caller gets the error. A run th
 cancelled while it waits reports to the named thread. A pipeline run that is cut off because
 Signals was closed or restarted is ended, and reports, at the next start of Signals. If Signals stops between
 the end of an agent's run and its report, the report comes only if the agent calls `complete_workflow_run`
-again, and not if Signals had already begun to send it. The report of a pipeline run isn't sent later then.
+again, and not if Signals had already begun to send it. For a cancelled run it doesn't come then. The report of a pipeline run isn't sent later then.
 
 The report of a Contact Relationship Nurture run has more: the step for each contact
 (at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
