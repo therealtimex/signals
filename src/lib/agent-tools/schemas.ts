@@ -832,6 +832,11 @@ export const completeWorkflowRunSchema = z.object({
       emailPagesVisited: z.array(z.string().catch("")).optional().catch(undefined).describe(
         "Contact Web Research: the pages opened to look for a business email. Signals works out the outcome itself and answers with emailDiscovery. An entry that is no web address is left out.",
       ),
+      peopleWithOnlyX: z.array(
+        z.object({ name: z.string().catch(""), xAccount: z.string().catch("") }).catch({ name: "", xAccount: "" }),
+      ).optional().catch(undefined).describe(
+        "Network Snowball through LinkedIn: the people found with an X account (handle or profile address) and no LinkedIn account, whom the run doesn't store. The run page names them; the answer has xOnlyPeople. An entry without a readable X account is left out. The first 500 entries are read, and at most 50 people are kept.",
+      ),
       blockedUrls: z.array(z.string().url()).max(20).optional(),
       serpCandidates: z
         .array(

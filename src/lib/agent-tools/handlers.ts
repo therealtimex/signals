@@ -172,7 +172,12 @@ import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
 import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
-import { describePrivateEntry, PRIVATE_LAUNCH_ITEM, PRIVATE_NICHE_MEMBERS_NOTE } from "@/lib/agent-tools/private-data";
+import {
+  describePrivateEntry,
+  PRIVATE_LAUNCH_ITEM,
+  PRIVATE_NICHE_MEMBERS_NOTE,
+  withoutAddressOrPhone,
+} from "@/lib/agent-tools/private-data";
 import { AgentToolError, type AgentToolContext, type AgentToolErrorCode } from "@/lib/agent-tools/types";
 import { baseSensitivity } from "@/lib/writing/source-sensitivity";
 import {
@@ -224,6 +229,8 @@ import {
   type ClaimedSnowballLinkedInEvidence,
 } from "@/lib/workflows/snowball-identity-evidence";
 import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
+import { X_ONLY_PEOPLE_RESULT_KEY, type XOnlyPerson } from "@/lib/workflows/snowball-x-only";
+import { PEOPLE_WITH_ONLY_X_RESULT_KEY, splitXOnlyPeople } from "@/lib/workflows/snowball-x-only-record";
 import {
   listSnowballCandidates,
   markMatchingSnowballCandidatesPromoted,
@@ -241,6 +248,7 @@ import {
 import { removeServerOwnedEventResult } from "@/lib/workflows/event-sources/service";
 import { removeServerOwnedSnowballSourceResult } from "@/lib/workflows/snowball-sources/service";
 import {
+  getNetworkSnowballTargetFromRunConfig,
   releaseNetworkSnowballTargetForRun,
 } from "@/lib/workflows/network-snowball-target";
 import { readTagsString } from "@/lib/agent-tools/update-contact-tags";
@@ -269,7 +277,7 @@ function snowballEvidenceToolError(
 function snowballEvidenceRequiredError(): AgentToolError {
   return new AgentToolError(
     "VALIDATION_ERROR",
-    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity. A running Network Snowball also blocks unattributed LinkedIn writes. For an unrelated manual request, query contacts first and reuse or create a contact without platform fields. Ask the operator to attach the supplied identity in Contacts → Add contact or Edit, or wait until the run finishes. Snowball candidates must remain in quarantine until attested.",
+    "Network Snowball cannot persist a LinkedIn-sourced candidate without a fresh identityEvidenceToken from attest_snowball_linkedin_identity. A running Network Snowball also blocks unattributed LinkedIn writes. For an unrelated manual request, query contacts first and reuse or create a contact without platform fields. Ask the operator to attach the supplied identity in Contacts → Add contact or Edit, or wait until the run finishes. Snowball candidates must remain in quarantine until attested. A Snowball run that uses LinkedIn doesn't store somebody who has only an X account: name them in complete_workflow_run as result.peopleWithOnlyX.",
     { reason: "linkedin_identity_evidence_required" },
   );
 }
@@ -760,11 +768,6 @@ type EmailAlreadyKnown = {
 type ExistingContact = { contact?: ContactDTO; isByEmail?: boolean; emailAlreadyKnown?: EmailAlreadyKnown; wasReused?: boolean };
 
 const EMAIL_ALREADY_KNOWN_LIMIT = 5;
-
-/** Null when an email address or a phone number is part of the text: that is another person's to give. */
-function withoutAddressOrPhone(text: string | null | undefined): string | null {
-  return text && !/[^\s@]@[^\s@]/.test(text) && !/\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){6}/u.test(text) ? text : null;
-}
 
 /**
  * What can be stored of the channels or employments of a new contact. The reuse of a contact by its
@@ -2714,6 +2717,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   removeServerOwnedSnowballSourceResult(callbackResult);
   removeWatchdogMarkersFromCallbackResult(callbackResult);
   delete callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY];
+  delete callbackResult[X_ONLY_PEOPLE_RESULT_KEY];
   let effectiveStatus = input.status;
   let normalizedErrors = uniqueStrings([
     ...(overruledWatchdog
@@ -2768,6 +2772,14 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   if (emailDiscovery) callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY] = emailDiscovery;
 
   const cohort = resolveRunCohort(run, input.createdContactIds);
+  let xOnlyPeople: XOnlyPerson[] = [];
+  if (isSnowball && getNetworkSnowballTargetFromRunConfig(run.config)?.platform === "linkedin") {
+    const split = splitXOnlyPeople(run, cohort.contactIds, callbackResult[PEOPLE_WITH_ONLY_X_RESULT_KEY], existingResult);
+    delete callbackResult[PEOPLE_WITH_ONLY_X_RESULT_KEY];
+    // Stored also when it is empty, so that nobody stays from an earlier report who no longer belongs there.
+    callbackResult[X_ONLY_PEOPLE_RESULT_KEY] = xOnlyPeople = split.people;
+    cohort.contactIds = split.contactIds;
+  }
   if (isSnowball && effectiveStatus === "completed") {
     const audit = auditSnowballLinkedInIdentityEvidence(run, cohort.contactIds);
     callbackResult.identityEvidenceAudit = {
@@ -2831,7 +2843,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...existingResult,
     ...callbackResult,
     ...(storedSummary ? { summary: storedSummary } : {}),
-    ...(cohort.contactIds.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
+    ...(cohort.contactIds.length > 0 || xOnlyPeople.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
   });
 
   const reportedContactIds = cohort.contactIds.length > 0 ? cohort.contactIds : undefined;
@@ -2921,6 +2933,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       ? { snowballCandidates: snowballCandidateOutcome }
       : {}),
     ...(emailDiscovery ? { emailDiscovery } : {}),
+    ...(xOnlyPeople.length > 0 ? { xOnlyPeople } : {}),
     cascadeResult: eventResult.cascadeResult,
     routingRecommendation: eventResult.routingRecommendation,
     terminalSessionTeardown: terminalSessionTeardown.sessionId

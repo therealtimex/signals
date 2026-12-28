@@ -41,6 +41,7 @@ import { isWaitingRun, readRunAhead } from "@/lib/rtx/waiting-run-record";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { resolveOutboundWorkflowWebhookUrl } from "@/lib/webhooks/rtx-webhook-url";
 import { resolveRunCohort } from "@/lib/workflows/run-cohort";
+import { readSkippedContactIds } from "@/lib/workflows/snowball-x-only";
 import { resolveContactWebResearchCascadeTarget } from "@/lib/workflows/contact-web-research";
 import { buildNurtureCompletionCard, isNurtureRun } from "@/lib/workflows/nurture-completion-card";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
@@ -394,7 +395,9 @@ function planRunEnd(run: WorkflowRun, reportedContactIds?: string[]) {
       }
     : configuredCascade;
 
-  const { contactIds: createdContactIds } = resolveRunCohort(run, reportedContactIds);
+  // A known contact that the run found with only an X account isn't passed on (#756).
+  const skipped = new Set(readSkippedContactIds(storedResult));
+  const createdContactIds = resolveRunCohort(run, reportedContactIds).contactIds.filter((id) => !skipped.has(id));
   return {
     cascadeConfig,
     createdContactIds,

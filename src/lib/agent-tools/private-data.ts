@@ -128,3 +128,8 @@ export function describeExecutionError(
   }
   return { message: error.message.trim() ? error.message : "Tool execution failed", details };
 }
+
+/** Null when an email address or a phone number is part of the text: that is another person's to give. */
+export function withoutAddressOrPhone(text: string | null | undefined): string | null {
+  return text && !/[^\s@]@[^\s@]/.test(text) && !/\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){6}/u.test(text) ? text : null;
+}

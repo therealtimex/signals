@@ -226,6 +226,11 @@ opened the LinkedIn profile; that path is dashboard-only, so never offer to prom
 yourself. Re-attestation still requires a fresh run-bound browser scope. Do not call
 `create_contact` as a quarantine fallback.
 
+In a Network Snowball run that uses LinkedIn, don't store a person for whom you found an X account and
+no LinkedIn account. Name them in `complete_workflow_run` as
+`result.peopleWithOnlyX: [{ "name": "…", "xAccount": "@handle" }]`, also when they are a contact
+already, and leave that contact as it is. They are no reason to report the run as failed.
+
 ## Contact avatars
 
 Signals resolves avatars in this order:

@@ -276,6 +276,20 @@ describe("buildNetworkSnowballBriefSection", () => {
     );
   });
 
+  it("says before the author is stored where somebody with only an X account goes, in a LinkedIn run (#756)", () => {
+    const briefFor = (target?: Omit<typeof browserTarget, "platform"> & { platform: "linkedin" | "x" }) => buildNetworkSnowballBriefSection({
+      workflowRunId: "run_x_only",
+      config: { networkSnowball: { version: 1 }, seedType: "source_url", seedValue: "https://x.com/acme/status/987" },
+      ...(target ? { snowballIdentityScopeToken: "run_x_only.scope-secret", browserTarget: target } : {}),
+    });
+    const brief = briefFor(browserTarget);
+    expect(brief).toContain("result.peopleWithOnlyX");
+    expect(brief.indexOf("Only an X account:")).toBeLessThan(brief.indexOf("Primary Contact:"));
+    for (const other of [briefFor(), briefFor({ ...browserTarget, platform: "x" })]) {
+      expect(other).not.toContain("peopleWithOnlyX");
+    }
+  });
+
   it("reuses a company-page orgId as hop0OrgId and skips graph writes when auto-link is off", () => {
     const brief = buildNetworkSnowballBriefSection({
       workflowRunId: "run_org_seed",

@@ -228,6 +228,12 @@ export const completeWorkflowRunAnswer = z.object({
   processedItems: z.number(),
   createdContactIds: z.array(z.string()),
   cohortSources: z.array(z.string()),
+  xOnlyPeople: z.array(z.object({
+    name: z.string(),
+    xHandle: z.string().optional(),
+    contactId: z.string().optional(),
+    matchedByRun: z.literal(true).optional(),
+  })).optional(),
   terminalSessionTeardown: z.object({ scheduled: z.boolean() }),
   completionThreadMessage: z.object({ posted: z.boolean() }),
   browserSessionTeardown: z.object({ stopped: z.array(z.string()), failed: z.array(z.unknown()) }),

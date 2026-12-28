@@ -133,6 +133,10 @@ A Contact Web Research run reports the pages it opened for a business email in
 `complete_workflow_run.result.emailPagesVisited`. Signals works out the outcome from its stored, shared
 data and answers with `emailDiscovery: {outcome, pages}`; an `emailDiscovery` you send is dropped.
 
+A Network Snowball run that uses LinkedIn names people with only an X account in
+`complete_workflow_run.result.peopleWithOnlyX`, a list of `{name, xAccount}`, and doesn't store them.
+Signals answers with `xOnlyPeople` when there is somebody to name; an `xOnlyPeople` you send is dropped.
+
 ## Wind Tunnel simulation flow
 
 1. `upsert_launch` + `upsert_variant` on a **shared** launch. To share a `local_only` launch, send
