@@ -152,6 +152,7 @@ describe("Signals Dev instance on the production build (ADR-541-5)", () => {
 
   it.each([
     ["POST", "/api/content/send-to-agent", { contentItemId: "missing", platforms: ["x"], text: "t" }, "publish.dispatch"],
+    ["POST", "/api/content/publish-jobs/missing/retry", undefined, "publish.dispatch"],
     ["POST", "/api/platforms/x/compose", { tweets: ["hello from a dev app"] }, "publish.x-api"],
     ["POST", "/api/platforms/x/engage", { action: "like", tweetId: "1" }, "engage.x-api"],
     ["GET", "/api/platforms/x/auth", undefined, "oauth.connect"],

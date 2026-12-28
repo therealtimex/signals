@@ -1,4 +1,4 @@
-import { eq, desc, and, inArray } from "drizzle-orm";
+import { eq, desc, and, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { publishJobs } from "@/lib/db/schema";
@@ -25,6 +25,8 @@ export type PublishJobView = PublishJob & {
 };
 
 const ACTIVE_JOB_STATUSES: PublishJobStatus[] = ["queued", "publishing"];
+/** `createdAt` has whole seconds, so the row order decides between two jobs of the same second. */
+const NEWEST_FIRST = [desc(publishJobs.createdAt), desc(sql`${publishJobs}.rowid`)];
 
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
@@ -92,7 +94,7 @@ export function listPublishJobsForContentItem(contentItemId: string): PublishJob
     .select()
     .from(publishJobs)
     .where(eq(publishJobs.contentItemId, contentItemId))
-    .orderBy(desc(publishJobs.createdAt))
+    .orderBy(...NEWEST_FIRST)
     .all()
     .map((row) => serializeJob(row));
 }
@@ -116,7 +118,7 @@ export function getActivePublishJobForContentItem(
         inArray(publishJobs.status, ACTIVE_JOB_STATUSES)
       )
     )
-    .orderBy(desc(publishJobs.createdAt))
+    .orderBy(...NEWEST_FIRST)
     .get();
   return row ? serializeJob(row) : null;
 }
@@ -139,7 +141,8 @@ export function updatePublishJobRtxRefs(
   refs: {
     rtxWorkspaceSlug: string;
     rtxThreadSlug: string;
-    rtxRuntimeSessionId: string;
+    /** Left out when RealTimeX didn't name it. */
+    rtxRuntimeSessionId?: string;
   }
 ): PublishJobView | null {
   const ts = nowSec();

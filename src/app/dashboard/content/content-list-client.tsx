@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/table";
 import { usePublishJobs } from "@/hooks/use-publish-jobs";
 import type { ContentItemWithPost } from "@/lib/db/types";
+import { MAY_BE_OUT, RETRY_UNANSWERED, retryErrorMessage } from "@/lib/publish/client-errors";
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
@@ -67,6 +68,8 @@ import {
 import {
   getContentRowActionKinds,
   getOpenPlatformLabel,
+  isFromWritingWorkflow,
+  isMoreThanText,
   type ContentRowActionKind,
 } from "./content-row-actions";
 
@@ -173,6 +176,7 @@ function ContentListInner({
   const [composeDraftId, setComposeDraftId] = useState<string | null>(null);
   const [sentBanner, setSentBanner] = useState<SentBanner | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [retryProblem, setRetryProblem] = useState<{ itemId: string; jobId: string; message: string } | null>(null);
 
   const contentIds = useMemo(() => content.map((item) => item.id), [content]);
   const { jobsByItemId, fetchJobs, checkTerminalTransitions } = usePublishJobs(contentIds);
@@ -228,32 +232,25 @@ function ContentListInner({
 
   async function retryPublish(itemId: string) {
     const job = jobsByItemId[itemId];
-    if (!job?.payload) return;
+    if (!job) return;
     setActionLoading(`retry-${itemId}`);
+    setRetryProblem(null);
     try {
-      const response = await fetch("/api/content/send-to-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contentItemId: itemId,
-          platforms: job.payload.platforms,
-          targets: job.targets
-            .filter((target) => target.targetId)
-            .map((target) => ({ targetId: target.targetId })),
-          text: job.payload.text,
-          mediaAssetIds: job.payload.mediaAssetIds?.length ? job.payload.mediaAssetIds : undefined,
-        }),
-      });
-      if (!response.ok) return;
-      const data = await response.json();
-      if (data.success) {
+      const response = await fetch(`/api/content/publish-jobs/${job.id}/retry`, { method: "POST" });
+      const data = response.ok ? await response.json() : await response.json().catch(() => ({}));
+      if (response.ok && data.success) {
         const threadPath = data.rtxWorkspaceSlug && data.rtxThreadSlug
           ? `/workspace/${data.rtxWorkspaceSlug}/t/${data.rtxThreadSlug}`
           : null;
         setSentBanner({ jobId: data.jobId, threadPath });
-        await fetchJobs();
-        router.refresh();
       }
+      const latest = (await fetchJobs())?.get(itemId) ?? job;
+      if (!response.ok || !data.success) {
+        setRetryProblem({ itemId, jobId: latest.id, message: retryErrorMessage(data) });
+      }
+      router.refresh();
+    } catch {
+      setRetryProblem({ itemId, jobId: job.id, message: RETRY_UNANSWERED });
     } finally {
       setActionLoading(null);
     }
@@ -261,6 +258,7 @@ function ContentListInner({
 
   async function markJobFailed(jobId: string) {
     setActionLoading(`fail-${jobId}`);
+    setRetryProblem(null);
     try {
       await fetch(`/api/content/publish-jobs/${jobId}/fail`, { method: "POST" });
       await fetchJobs();
@@ -288,7 +286,8 @@ function ContentListInner({
       edit: {
         label: "Edit",
         icon: Pencil,
-        disabled: loading,
+        // Until the jobs are read, nobody knows whether the editor has all of this draft.
+        disabled: loading || job === undefined,
         onSelect: () => {
           setComposeDraftId(item.id);
           setComposeOpen(true);
@@ -335,7 +334,26 @@ function ContentListInner({
       hasPlatformUrl: Boolean(platformUrl),
       stale: Boolean(job?.stale),
       hasJob: Boolean(job?.id),
+      editorLosesPart: job?.status === "failed" && isMoreThanText(job.payload),
+      fromWritingWorkflow: isFromWritingWorkflow(item.platformData),
     }).map((kind) => actionDefinitions[kind]);
+  }
+
+  /** Why Retry isn't offered on a failed post of the writing workflow, and what to do instead. */
+  function writingNote(item: ContentItemWithPost): string | null {
+    const job = jobsByItemId[item.id];
+    if (!job?.payload || !isFromWritingWorkflow(item.platformData)) return null;
+    const status = shownStatus(item.status, job.targets);
+    if (status === "unconfirmed") return retryErrorMessage({ errorCode: "repost_may_be_out" });
+    if (status !== "failed") return null;
+    if (job.publishedEverywhere) return retryErrorMessage({ errorCode: "retry_published" });
+    const advice = retryErrorMessage({ errorCode: "writing_artifact_stale" });
+    // Agents report a click without proof as "verify_uncertain" or "unknown", and a job that hung is a "timeout".
+    // The one quote of this workflow is the LinkedIn repost: when that may be out after a real run, it is
+    // "unconfirmed".
+    const unsure = job.payload.kind !== "quote"
+      && job.targets?.some(({ errorCode }) => ["verify_uncertain", "unknown", "timeout"].includes(errorCode ?? ""));
+    return unsure ? `${MAY_BE_OUT} ${advice}` : advice;
   }
 
   function navigateToItem(itemId: string) {
@@ -454,6 +472,13 @@ function ContentListInner({
               {content.map((item) => {
                 const job = jobsByItemId[item.id];
                 const threadCount = item.threadId ? threadCounts.get(item.threadId) ?? 0 : 0;
+                const actions = rowActions(item);
+                const note = writingNote(item);
+                // A message is about one attempt, and only while the post can still be sent again.
+                const problem =
+                  retryProblem?.itemId === item.id && retryProblem.jobId === job?.id && actions.some(({ label }) => label === "Retry")
+                    ? retryProblem.message
+                    : null;
                 return (
                   <TableRow
                     key={item.id}
@@ -502,6 +527,8 @@ function ContentListInner({
                             </button>
                           )}
                         </div>
+                        {problem && <p role="alert" className="text-sm break-words text-danger">{problem}</p>}
+                        {note && <p className="text-sm break-words text-muted-foreground">{note}</p>}
                       </div>
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">
@@ -519,7 +546,7 @@ function ContentListInner({
                       {formatDate(item.post?.publishedAt ?? item.createdAt)}
                     </TableCell>
                     <TableCell className="align-top text-right">
-                      <RowActionsMenu actions={rowActions(item)} />
+                      <RowActionsMenu actions={actions} />
                     </TableCell>
                   </TableRow>
                 );

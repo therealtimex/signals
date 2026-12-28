@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
+import { isPublishedEverywhere } from "@/lib/publish/reported-targets";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -11,7 +12,8 @@ export async function GET(req: Request) {
     );
   }
 
-  const jobs = listPublishJobsForContentItem(contentItemId).map((job) => ({
+  const all = listPublishJobsForContentItem(contentItemId);
+  const jobs = all.map((job) => ({
     id: job.id,
     contentItemId: job.contentItemId,
     status: job.status,
@@ -23,6 +25,8 @@ export async function GET(req: Request) {
     error: job.error,
     errorCode: job.errorCode,
     stale: job.stale ?? false,
+    /** An agent reported the post as published for every profile of this job, on this attempt or on another one. */
+    publishedEverywhere: isPublishedEverywhere(job, all),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     completedAt: job.completedAt,

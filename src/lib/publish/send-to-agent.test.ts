@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { NextRequest } from "next/server";
+import { POST as markFailed } from "@/app/api/content/publish-jobs/[id]/fail/route";
 import { POST as invoke } from "@/app/api/agent-tools/invoke/route";
 import { POST as uploadMultipart } from "@/app/api/media/route";
 import { createWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
@@ -19,7 +20,7 @@ import {
   registerPlatformTarget,
 } from "@/lib/db/queries/platform-targets";
 import { upsertVariant } from "@/lib/db/queries/variants";
-import { handleGetPublishJob } from "@/lib/agent-tools/publish-handlers";
+import { handleCompletePublish, handleGetPublishJob, handleUpdatePublishJob } from "@/lib/agent-tools/publish-handlers";
 import { sendContentToAgent } from "@/lib/publish/send-to-agent";
 import { NO_TERMINAL_AGENT_MESSAGE } from "@/lib/rtx/runtime-sessions";
 import terminalDispatchRequired from "@/lib/rtx/host-fixtures/send-message-terminal-dispatch-required.json";
@@ -61,6 +62,12 @@ function fakeRtxFetch(
       await beforeDispatch?.();
       if (dispatch === "failure") {
         return Response.json(terminalDispatchRequired, { status: 409 });
+      }
+      if (dispatch === "unknown") {
+        return Response.json(
+          { success: false, code: "SEND_MESSAGE_OUTCOME_UNKNOWN", status: "delivery_unknown", error: "not confirmed" },
+          { status: 409 },
+        );
       }
       return new Response(
         JSON.stringify({
@@ -455,6 +462,68 @@ describe("send-to-agent writing gates", () => {
     expect(JSON.parse(job.payload)).toMatchObject({
       text: "Personality-bound publish proof.",
       platforms: ["x"],
+    });
+  });
+
+  describe("when RealTimeX doesn't know whether the agent got the job (#823)", () => {
+    const jobOf = (contentItemId: string) =>
+      db.select().from(publishJobs).where(eq(publishJobs.contentItemId, contentItemId)).get()!;
+
+    async function sendWithReport(report?: (jobId: string) => Promise<unknown>, platforms: ("x" | "linkedin")[] = ["x"]) {
+      const item = createContentItem({ body: "Hello", contentType: "post", platformTarget: "x", status: "approved" });
+      const result = await sendContentToAgent(
+        { contentItemId: item.id, platforms, text: "Hello" },
+        env,
+        fakeRtxFetch("unknown", async () => { await report?.(jobOf(item.id).id); }),
+      );
+      return { result, itemId: item.id, job: getPublishJobById(jobOf(item.id).id)! };
+    }
+
+    it("keeps the agent's report that the post is out", async () => {
+      const { result, itemId, job } = await sendWithReport((jobId) => handleCompletePublish({
+        jobId, platform: "x", success: true, handle: "@me", platformPostId: "99", platformUrl: "https://x.com/me/status/99",
+      }));
+      expect(result).toMatchObject({ success: true, jobId: job.id, rtxThreadSlug: "publish-thread" });
+      expect(job).toMatchObject({ status: "completed", error: null, targetsParsed: [{ status: "published" }] });
+      expect(getContentItem(itemId)?.status).toBe("published");
+    });
+
+    it("keeps a job that the agent is posting, which can be marked failed after the usual time", async () => {
+      const { result, itemId, job } = await sendWithReport((jobId) =>
+        handleUpdatePublishJob({ jobId, platform: "x", status: "publishing" }));
+      expect(result).toMatchObject({ success: true, jobId: job.id });
+      expect(job).toMatchObject({ status: "publishing", error: null, rtxThreadSlug: "publish-thread" });
+      expect(getContentItem(itemId)?.status).toBe("publishing");
+
+      const press = () => markFailed(new Request("http://127.0.0.1/fail", { method: "POST" }), { params: Promise.resolve({ id: job.id }) });
+      expect((await press()).status).toBe(400);
+      db.update(publishJobs).set({ updatedAt: 100 }).where(eq(publishJobs.id, job.id)).run();
+      expect((await press()).status).toBe(200);
+      expect(getPublishJobById(job.id)?.status).toBe("failed");
+      expect(getContentItem(itemId)?.status).toBe("failed");
+    });
+
+    it("keeps the reason of an agent that has failed already", async () => {
+      const { result, itemId, job } = await sendWithReport((jobId) =>
+        handleCompletePublish({ jobId, platform: "x", success: false, error: "Signed out", errorCode: "session_expired" }));
+      expect(result).toMatchObject({ success: true, jobId: job.id });
+      expect(job).toMatchObject({ status: "failed", errorCode: null, targetsParsed: [{ status: "failed", errorCode: "session_expired" }] });
+      expect(getContentItem(itemId)?.status).toBe("failed");
+    });
+
+    it("keeps a report on one of two platforms", async () => {
+      const { result, itemId, job } = await sendWithReport(
+        (jobId) => handleUpdatePublishJob({ jobId, platform: "x", status: "publishing" }), ["x", "linkedin"]);
+      expect(result).toMatchObject({ success: true, jobId: job.id });
+      expect(job).toMatchObject({ status: "publishing", targetsParsed: [{ status: "publishing" }, { status: "pending" }] });
+      expect(getContentItem(itemId)?.status).toBe("publishing");
+    });
+
+    it("counts the job as failed when no agent has reported", async () => {
+      const { result, itemId, job } = await sendWithReport();
+      expect(result).toMatchObject({ success: false, errorCode: "launch_failed", httpStatus: 502 });
+      expect(job).toMatchObject({ status: "failed", errorCode: "launch_failed", targetsParsed: [{ status: "pending" }] });
+      expect(getContentItem(itemId)?.status).toBe("draft");
     });
   });
 

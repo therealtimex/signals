@@ -16,3 +16,61 @@ export function sendToAgentErrorMessage(
       return fallback;
   }
 }
+
+const LOOK_FIRST = "Reload the page and look at the status of this post before you press Retry again.";
+
+/** In front of any advice on a post whose last attempt ended without anybody knowing how. */
+export const MAY_BE_OUT = "Look at the profile first: the post may already be out.";
+
+/** Retry got no answer, so nobody knows whether it was sent. */
+export const RETRY_UNANSWERED = `Signals didn't answer. Check that it is running. ${LOOK_FIRST}`;
+
+/**
+ * Why "Retry" didn't send a failed post again, and what the person can do. Of the server's own reasons nothing is
+ * shown: they can hold an internal ID, the raw answer of another program or a parser's message.
+ */
+export function retryErrorMessage(answer: { errorCode?: string; code?: string; error?: string }): string {
+  // The guards in front of the route say in their own text what is wrong and what to do.
+  if (answer.code && answer.error) return answer.error;
+  switch (answer.errorCode) {
+    case "standalone":
+      return "Publishing works only when Signals runs inside RealTimeX. Open Signals there, then press Retry again.";
+    case "permission_required":
+      return `${sendToAgentErrorMessage(answer.errorCode, "")}. Then press Retry again.`;
+    case "terminal_dispatch_required":
+      return "No agent took this post. In RealTimeX, open the settings of the Signals workspace and check under Agent that a default agent is chosen. Then press Retry again.";
+    case "rtx_unavailable":
+    case "launch_failed":
+      return "RealTimeX didn't confirm that an agent took this post. Make sure that RealTimeX is running and that no agent there is working on this post, then press Retry again.";
+    case "invalid_target":
+    case "connection_unavailable":
+      return "Signals can't use the profile that this post was for. Check the profile under Settings → Platform connections, then press Retry again. If that profile is gone, ask your agent to write a new draft for another one.";
+    case "writing_approval_required":
+    case "writing_artifact_stale":
+      return "This post comes from the writing workflow. To publish it, ask your agent to prepare it again. It asks you when it needs a new approval.";
+    case "retry_text_changed":
+      return "The text or images of this draft aren't what was sent, so Retry doesn't send it. Ask your agent to write it as a new draft.";
+    case "retry_published":
+      return "An agent reported this post as published, so Signals doesn't send it again. Look at the profile before you publish it another way.";
+    case "repost_may_be_out":
+      return "This repost may be out, so Signals doesn't send it again. Look at the activity of your profile on LinkedIn: if the repost is there, give the agent its link; if not, ask for a new draft of it and approve that.";
+    case "retry_stalled":
+      return "The last attempt hasn't reported anything for a long time. Check in RealTimeX that no agent is working on this post. Then choose Mark failed here, and press Retry again.";
+    case "retry_in_progress":
+      return "This post is already being sent. Reload the page to see how it stands.";
+    case "retry_not_failed":
+      return "The last attempt didn't fail, so there is nothing to send again. Reload the page to see how it stands.";
+    case "retry_outdated":
+      return "This post was sent again after this attempt failed. Reload the page to see how it stands.";
+    case "invalid_status":
+      return "This post can't be sent as it stands now. Reload the page to see its status.";
+    case "not_found":
+      return "Signals can't find this post or its last attempt any more. Reload the page.";
+    case "capability_unsupported":
+      return "Signals can't publish this kind of post. You can post it yourself on the platform.";
+    case "invalid_request":
+      return "The failed attempt doesn't fit this post any more, so Retry can't send it. Ask your agent to write it as a new draft.";
+    default:
+      return `Signals couldn't send this post again. ${LOOK_FIRST}`;
+  }
+}

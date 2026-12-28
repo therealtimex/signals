@@ -13,8 +13,10 @@ import { getLaunchById } from "@/lib/db/queries/launches";
 import { getPublishJobById, listPublishJobsForContentItem, markStalePublishJobFailed } from "@/lib/db/queries/publish-jobs";
 import { browserConnections, browserSessionLeases, contentPosts, platformTargets, publishJobs } from "@/lib/db/schema";
 import { acquireSessionLease, releaseSessionLease } from "@/lib/leases/session-lease";
+import { retryErrorMessage } from "@/lib/publish/client-errors";
 import { shownStatus } from "@/lib/publish/job-state";
 import { validatePublishJobPayload } from "@/lib/publish/payload";
+import { retryPublishJob } from "@/lib/publish/retry-publish-job";
 import { sendContentToAgent, type SendToAgentInput } from "@/lib/publish/send-to-agent";
 import { formatPublishCompletionThreadMessage } from "@/lib/rtx/publish-completion-thread";
 import * as completionThread from "@/lib/rtx/publish-completion-thread";
@@ -500,6 +502,58 @@ describe("no second LinkedIn repost of one item (#563)", () => {
       db.update(publishJobs).set({ targets }).where(eq(publishJobs.id, held)).run();
     }
     expect(await send(contentItemId)).toMatchObject({ success: true });
+  });
+});
+
+describe("Retry on the job of a LinkedIn repost (#823)", () => {
+  const retry = (jobId: string) => retryPublishJob({ jobId }, env, rtxFetch);
+
+  it("sends a failed repost that no run holds again after a new approval, and it is posted at most once", async () => {
+    const { contentItemId, jobId } = await running();
+    await complete(jobId, { success: false, errorCode: "unknown" });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "writing_approval_required" });
+    await approveAgain(contentItemId);
+    const answers = await Promise.all([retry(jobId), retry(jobId)]);
+    expect(answers.filter(({ success }) => success)).toHaveLength(1);
+    const [again, ...others] = listPublishJobsForContentItem(contentItemId);
+    expect(others.map(({ id }) => id)).toEqual([jobId]);
+    expect(again).toMatchObject({
+      status: "queued", payloadParsed: { kind: "quote", text: OWN_WORDS, sourcePostUrl: ADDRESS, sourcePost: SOURCE_POST },
+      targetsParsed: [{ targetId: "target-1", status: "pending" }],
+    });
+
+    await start(again.id, { ...ADAPTER, leaseId: lease() });
+    const runs: Entry[] = [];
+    for (const id of [jobId, again.id, again.id, jobId]) runs.push(await ask(id, { run: `run-${runs.length}-of-the-publish-script` }));
+    expect(runs.map(({ success }) => success)).toEqual([false, true, false, false]);
+    expect(await retry(again.id)).toMatchObject({ success: false, errorCode: "retry_in_progress" });
+    expect(await complete(again.id, SUCCESS)).toMatchObject({ status: "completed" });
+    for (const id of [jobId, again.id]) expect(await retry(id)).toMatchObject({ success: false });
+    expect(db.select().from(contentPosts).all()).toHaveLength(1);
+    expect(listPublishJobsForContentItem(contentItemId)).toHaveLength(2);
+  });
+
+  it("sends nothing after a run that may have posted, with and without a new approval, and says what the thread says", async () => {
+    const { contentItemId, jobId } = await taken();
+    await complete(jobId, { ...UNCERTAIN, errorCode: "unknown" });
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "repost_may_be_out", httpStatus: 409 });
+    await approveAgain(contentItemId);
+    expect(await retry(jobId)).toMatchObject({ success: false, errorCode: "repost_may_be_out", httpStatus: 409 });
+    expect(listPublishJobsForContentItem(contentItemId)).toHaveLength(1);
+    const advice = /Look at the activity.*/.exec(retryErrorMessage({ errorCode: "repost_may_be_out" }))![0];
+    expect(formatPublishCompletionThreadMessage(getPublishJobById(jobId)!, "T")).toContain(advice);
+  });
+
+  it("looks at the earlier jobs too", async () => {
+    const { contentItemId, jobId } = await queued();
+    await complete(jobId, { success: false, errorCode: "captcha" });
+    await approveAgain(contentItemId);
+    const again = await retry(jobId);
+    if (!again.success) throw new Error(again.error);
+    await complete(again.jobId, { success: false, errorCode: "captcha" });
+    const first = getPublishJobById(jobId)!.targetsParsed[0];
+    db.update(publishJobs).set({ targets: JSON.stringify([{ ...first, repostRun: { id: "x", takenAt: 1 } }]) }).where(eq(publishJobs.id, jobId)).run();
+    expect(await retry(again.jobId)).toMatchObject({ success: false, errorCode: "repost_may_be_out" });
   });
 });
 
