@@ -77,6 +77,16 @@ describe("browser session leases", () => {
     expect(renewed.expiresAt).toBe(lease.expiresAt + 60);
   });
 
+  it.each([29, 60.5, 1_801])("refuses a lease time of %d seconds", (ttlSeconds) => {
+    const connection = ensureBrowserConnection({ sessionName: "shared" });
+    expect(() => acquireSessionLease(connection.id, { holder: "agent-a", ttlSeconds })).toThrow(RangeError);
+    expect(getSessionLease(connection.id)).toBeUndefined();
+
+    const { leaseId, expiresAt } = acquireSessionLease(connection.id, { holder: "agent-a" });
+    expect(() => renewSessionLease(leaseId, ttlSeconds)).toThrow(RangeError);
+    expect(getSessionLease(connection.id)?.expiresAt).toBe(expiresAt);
+  });
+
   it("allows concurrent leases on independent dedicated connections", () => {
     const first = ensureBrowserConnection({ sessionName: "dedicated-a", kind: "dedicated" });
     const second = ensureBrowserConnection({ sessionName: "dedicated-b", kind: "dedicated" });

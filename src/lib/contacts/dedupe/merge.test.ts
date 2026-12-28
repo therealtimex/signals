@@ -642,6 +642,16 @@ describe("mergeContacts", () => {
     );
   });
 
+  it.each([null, "", " "])("takes the secondary's tags when the primary's column is empty: %j", (empty) => {
+    const primary = createContact({ name: "Ada" });
+    const secondary = createContact({ name: "Ada", tags: JSON.stringify(["a", "b"]) });
+    db.update(contacts).set({ tags: empty }).where(eq(contacts.id, primary.id)).run();
+
+    mergeContacts({ primaryContactId: primary.id, secondaryContactIds: [secondary.id] });
+
+    expect(db.select().from(contacts).where(eq(contacts.id, primary.id)).get()?.tags).toBe('["a","b"]');
+  });
+
   it("unions tags across every secondary in an N-way merge", () => {
     const primary = createContact({ name: "Ada", tags: JSON.stringify(["a"]) });
     const first = createContact({ name: "Ada", tags: JSON.stringify(["b"]) });
