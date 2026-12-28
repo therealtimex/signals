@@ -84,6 +84,7 @@ import {
   queueContactAvatar,
 } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { enrichContactSync } from "@/lib/agents/tools/enrich-contact";
+import { listFieldEvidence } from "@/lib/contacts/field-evidence";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
@@ -646,6 +647,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
     ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
+    ...(input.includeEvidence ? { evidence: listFieldEvidence(contact) } : {}),
     ...nurtureNextStepFor(input.runId, contact),
   };
 }

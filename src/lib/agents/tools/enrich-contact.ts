@@ -5,7 +5,13 @@ import {
 } from "@/lib/db/queries/contacts";
 import { db } from "@/lib/db/client";
 import { resolveProfileValues } from "@/lib/db/identity-profile-values";
-import { profileValueOrNull } from "@/lib/db/queries/resolve-contact-profile";
+import {
+  dropContactProfileMetadata,
+  keepContactProfileFields,
+  parseContactMetadata,
+  profileValueOrNull,
+  readContactProfile,
+} from "@/lib/db/queries/resolve-contact-profile";
 import { getIdentityById } from "@/lib/db/queries/identities";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -44,6 +50,8 @@ import {
 } from "@/lib/agents/tools/enrich-outcomes";
 import type { EnrichContactResult, EnrichFieldResult } from "@/lib/agents/types";
 import { CONTACT_ALIASES_MAX, mergeContactAliases } from "@/lib/contact-aliases";
+import { FIELD_EVIDENCE_KEY, storeFieldEvidence, type FieldSource, type SourcedField } from "@/lib/contacts/field-evidence";
+import { isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import type { ContactEmployment, Org } from "@/lib/db/types";
 
 export const TITLE_NOT_STORED_WARNING =
@@ -92,6 +100,9 @@ export type EnrichOptions = {
   createEmployerOrgs?: boolean;
   /** False: private values are left out of the answer. */
   showPrivate?: boolean;
+  /** These fields are written only with evidence (#847). */
+  requireEvidence?: (SourcedField | "employmentObservations")[];
+  fieldSources?: { [field in SourcedField]?: FieldSource };
 };
 
 function parseMetadata(value: string | null): Record<string, unknown> {
@@ -311,11 +322,23 @@ function writeEnrichment(
   const shownChannel = (result: EnrichFieldResult) =>
     showPrivate ? result : hidePrivateChannel(result, getContactById(contactId)!);
   const mayCreateOrgs = options.createEmployerOrgs !== false;
+  const sourceOf = (field: string) => options.fieldSources?.[field as SourcedField];
+  const isEvidenceRequired = (field: string) => options.requireEvidence?.some((name) => name === field) ?? false;
+  const hasReadableMetadata = parseContactMetadata(contact.metadata) !== undefined;
+  // Asked before anything else that a field may need, so that a missing title gives the same answer with
+  // and without a private job.
+  const lacksEvidence = (field: SourcedField): boolean => {
+    const canKeep = field === "company" || field === "title" || hasReadableMetadata;
+    if (!isEvidenceRequired(field) || (sourceOf(field) && canKeep)) return false;
+    missing.set(field, "evidence");
+    warnings.push(noEvidenceWarning(field));
+    return true;
+  };
 
   // Fill gaps — only set if the contact field is currently empty
   const isCompanySent = !isBlank(data.company);
   const companyOrg = data.company !== undefined && isCompanySent ? findOrgByName(data.company) : undefined;
-  if (!contact.company && isCompanySent) {
+  if (!contact.company && isCompanySent && !lacksEvidence("company")) {
     if (companyOrg || mayCreateOrgs) {
       updates.company = data.company;
       fieldsUpdated.push("company");
@@ -324,7 +347,7 @@ function writeEnrichment(
       warnings.push(orgNotCreatedWarning("company", data.company!));
     }
   }
-  if (!contact.title && !isBlank(data.title)) {
+  if (!contact.title && !isBlank(data.title) && !lacksEvidence("title")) {
     // get_contact reads title from the current employment, and an employment needs an org
     // (#573). A title lands there only alongside a company or on an existing current employment;
     // otherwise updateContact would drop it or write it onto a past row. A title that comes with a
@@ -339,7 +362,7 @@ function writeEnrichment(
       updates.title = data.title;
       fieldsUpdated.push("title");
     } else if (missing.has("company")) {
-      missing.set("title", "organization");
+      missing.set("title", missing.get("company") === "evidence" ? "company" : "organization");
       warnings.push("title not stored: the company sent with it wasn't stored");
     } else {
       missing.set("title", "company");
@@ -362,6 +385,7 @@ function writeEnrichment(
   ] as const;
   for (const [field, column, current, incoming] of profileFields) {
     if (current || !incoming || profileValueOrNull(incoming) === null) continue;
+    if ((field === "headline" || field === "bio") && lacksEvidence(field)) continue;
     if (primaryIdentity) {
       identityPatch[column] = incoming;
       fieldsUpdated.push(field);
@@ -370,6 +394,13 @@ function writeEnrichment(
       missing.set(field, "platform_identity");
     }
   }
+  // The profile in metadata is shown where no account has the value. A field that needs evidence isn't taken from there.
+  const profileInMetadata = readContactProfile(JSON.stringify(data.metadata ?? {}));
+  const profileWithEvidence = (["headline", "bio"] as const).filter(isEvidenceRequired);
+  const onlyInMetadata = profileWithEvidence.filter(
+    (field) => data[field] === undefined && !contact.profile[field] && profileInMetadata[field],
+  );
+  for (const field of onlyInMetadata) warnings.push(noEvidenceWarning(field));
   if (profileNotStored.length > 0) {
     warnings.push(
       `${profileNotStored.join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
@@ -398,14 +429,16 @@ function writeEnrichment(
   }
 
   // Merge metadata additively
-  if (data.metadata && Object.keys(data.metadata).length > 0) {
+  const { [FIELD_EVIDENCE_KEY]: _notTheirs, ...sentMetadata } = data.metadata ?? {};
+  const metadata = keepContactProfileFields(sentMetadata, contact.metadata, profileWithEvidence);
+  if (Object.keys(metadata).length > 0) {
     const existingMeta: Record<string, unknown> = JSON.parse(contact.metadata ?? "{}");
     updates.metadata = JSON.stringify({
       ...existingMeta,
-      ...data.metadata,
+      ...metadata,
       agentEnrichment: {
         ...(existingMeta.agentEnrichment as Record<string, unknown> ?? {}),
-        ...data.metadata,
+        ...metadata,
         enrichedAt: Math.floor(Date.now() / 1000),
       },
     });
@@ -446,7 +479,7 @@ function writeEnrichment(
       jobId: contact.company && jobAtOrg ? jobAtOrg.id : jobId,
     });
     if (updates.company !== undefined) orgLog.add(data.company, companyOrg, after.currentEmployment?.orgId);
-    else if (missing.has("company")) orgLog.add(data.company, undefined, undefined);
+    else if (missing.get("company") === "organization") orgLog.add(data.company, undefined, undefined);
   }
   if (data.title !== undefined) {
     fields.push({
@@ -460,10 +493,25 @@ function writeEnrichment(
     if (incoming === undefined) continue;
     fields.push(textOutcome(field, incoming, current, after.profile[field], { missing: missing.get(field) }));
   }
+  for (const field of onlyInMetadata) fields.push({ field, outcome: "missing_dependency", missing: "evidence" });
   if (data.tags) fields.push(tagsOutcome(data.tags, readEveryTag(contact.tags), readEveryTag(after.tags)));
   if (data.aliases) fields.push(aliasOutcome(data.aliases, contact, after));
-  if (data.metadata) fields.push(metadataOutcome(data.metadata, after.metadata));
+  if (data.metadata) {
+    // Compared without the fields that this call doesn't take, so that the answer doesn't tell what is stored of them.
+    const compared = dropContactProfileMetadata(after.metadata, profileWithEvidence) ?? after.metadata;
+    fields.push(metadataOutcome(data.metadata, compared, metadata));
+  }
 
+  for (const result of fields) {
+    const source = sourceOf(result.field);
+    if (!source) continue;
+    const isStored = result.outcome === "written" && result.stored !== undefined &&
+      storeFieldEvidence({ contactId, jobId: result.jobId }, result.field as SourcedField, result.stored, source);
+    result.evidence = isStored ? "stored" : "not_stored";
+  }
+
+  // An observed job can also set the company and the title that the contact shows.
+  const needsObservedPage = ["employmentObservations", "company", "title"].some(isEvidenceRequired);
   let emailsObserved = 0;
   let experiencesUpserted = 0;
   let emailEvidenceUpdated = false;
@@ -475,6 +523,11 @@ function writeEnrichment(
     fields.push(shownChannel(observedEmailOutcome(index, before, findEmailChannel(contactId, observation.address))));
   }
   for (const [index, observation] of (data.employmentObservations ?? []).entries()) {
+    if (needsObservedPage && !isEvidenceAddress(observation.evidenceUrl.trim())) {
+      warnings.push(noEvidenceWarning(`employmentObservations[${index}]`));
+      fields.push({ field: "employmentObservations", index, outcome: "missing_dependency", missing: "evidence" });
+      continue;
+    }
     const known = findOrgByName(observation.orgName);
     if (!known && !mayCreateOrgs) {
       orgLog.add(observation.orgName, undefined, undefined);
@@ -540,6 +593,10 @@ function writeEnrichment(
 /** Two organizations can have one name, for example when an email scan adds the second; the caller sends only the name. */
 function isAtCompany(job: { orgId: string; orgName: string }, company: string, companyOrg: Org | undefined): boolean {
   return job.orgId === companyOrg?.id || isSameCompanyName(job.orgName, company);
+}
+
+function noEvidenceWarning(field: string): string {
+  return `${field} not stored: requireEvidence asks for evidence, and there is none that can be stored with it`;
 }
 
 function orgNotCreatedWarning(field: string, name: string): string {
