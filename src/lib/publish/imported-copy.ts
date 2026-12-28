@@ -3,6 +3,7 @@ import { listPublishJobsForContentItem } from "@/lib/db/queries/publish-jobs";
 import type { XLinkEntity } from "@/lib/platforms/x/client";
 import { hasSentText } from "@/lib/platforms/x/post-compare";
 import { plainHandle, sentByJob, xUserOf } from "@/lib/publish/check-published-post";
+import { isSameContent } from "@/lib/publish/job-content";
 import type { PublishJobPayload } from "@/lib/publish/types";
 
 /** How far the clocks of X and of this computer may be apart, in seconds. */
@@ -10,18 +11,21 @@ const CLOCK_ALLOWANCE = 5 * 60;
 
 /**
  * Why a post the content item already has can't be the one this job published, or null. A job that
- * was interrupted after its post was saved reports that post again, and that is fine.
+ * was interrupted after its post was saved reports that post again, and that is fine. `isLate`: the
+ * job had failed, so it can name the post that another attempt with the same content has reported.
  */
 export function whyPublishedEarlier(
   post: ContentPost,
-  job: { id: string; createdAt: number }
+  job: { id: string; createdAt: number; payloadParsed: PublishJobPayload },
+  isLate = false
 ): string | null {
-  const reported = listPublishJobsForContentItem(post.contentItemId).some(
+  const reports = listPublishJobsForContentItem(post.contentItemId).filter(
     ({ id, targetsParsed }) =>
       id !== job.id &&
       targetsParsed.some((target) => target.status === "published" && target.platformPostId === post.platformPostId)
   );
-  if (reported) return "An earlier publish job of this content already reported it.";
+  if (isLate && reports.length > 0 && reports.every((other) => isSameContent(other.payloadParsed, job.payloadParsed))) return null;
+  if (reports.length > 0) return "An earlier publish job of this content already reported it.";
   return post.publishedAt !== null && post.publishedAt < job.createdAt - CLOCK_ALLOWANCE
     ? "It was published before this publish job was created."
     : null;

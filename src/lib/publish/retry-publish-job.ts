@@ -1,16 +1,15 @@
 import { getContentItem, updateContentItem } from "@/lib/db/queries/content";
-import { listAttachmentsForParent } from "@/lib/db/queries/media-attachments";
 import {
   getPublishJobById,
   listPublishJobsForContentItem,
   type PublishJobView,
 } from "@/lib/db/queries/publish-jobs";
 import { assertExternalEffectAllowed } from "@/lib/instance/guard";
+import { differsFromJob } from "@/lib/publish/job-content";
 import { isLinkedInRepost, whyNotSentAgain } from "@/lib/publish/linkedin-repost";
 import { isPublishedEverywhere, targetsNotPublished } from "@/lib/publish/reported-targets";
 import { sendContentToAgent, type SendToAgentResult } from "@/lib/publish/send-to-agent";
-import { parseTemplateConfig } from "@/lib/workflows/template-config";
-import { deriveWritingPublishText, readContentWritingState } from "@/lib/writing/content-writing";
+import { readContentWritingState } from "@/lib/writing/content-writing";
 
 function refused(error: string, errorCode: string, httpStatus = 409): SendToAgentResult {
   return { success: false, error, errorCode, httpStatus };
@@ -22,7 +21,7 @@ function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
   const running = jobs.find(({ status }) => status === "queued" || status === "publishing");
   if (running) {
     return running.stale
-      ? refused("The last attempt hasn't reported anything for a long time.", "retry_stalled")
+      ? refused("An attempt of this post hasn't reported anything for a long time.", "retry_stalled")
       : refused("This post is already being sent.", "retry_in_progress");
   }
   if (job.status !== "failed") {
@@ -37,31 +36,6 @@ function whyNotThisJob(job: PublishJobView): SendToAgentResult | null {
   return jobs[0].id === job.id
     ? null
     : refused("This post was sent again after this publish job failed.", "retry_outdated");
-}
-
-const sameParts = (one: unknown[], other: unknown[]) =>
-  JSON.stringify(one.map((part) => String(part).trim())) === JSON.stringify(other.map((part) => String(part).trim()));
-
-/**
- * Whether the post is something else than the job had. A failed post is sent as the job has it. A draft can be
- * worked on, so it goes out only while it is the same.
- */
-function differsFromJob(job: PublishJobView): boolean {
-  const item = getContentItem(job.contentItemId);
-  const state = item ? readContentWritingState(item) : null;
-  if (!item || item.status === "failed" || state?.kind === "invalid") return false;
-  const { text, threadTexts = [], mediaAssetIds = [] } = job.payloadParsed;
-  if (state?.kind === "valid") {
-    const now = deriveWritingPublishText(state.writing, item);
-    return !sameParts([now.text, ...(now.threadTexts ?? [])], [text, ...threadTexts])
-      || !sameParts(state.writing.media?.assetIds ?? [], mediaAssetIds);
-  }
-  // Not every other draft stores its further posts and its images. What it doesn't store can't be compared.
-  const stored = parseTemplateConfig(item.platformData).threadTexts;
-  const images = listAttachmentsForParent("content_item", item.id)
-    .flatMap(({ role, mediaAssetId }) => (role === "attachment" ? [mediaAssetId] : []));
-  return !sameParts([item.body ?? "", ...(Array.isArray(stored) ? stored : threadTexts)], [text, ...threadTexts])
-    || (images.length > 0 && !sameParts(images, mediaAssetIds));
 }
 
 /**
@@ -103,6 +77,7 @@ export async function retryPublishJob(
       sourcePostUrl: payload.sourcePostUrl,
       sourcePostId: payload.sourcePostId,
       signalsBaseUrl: input.signalsBaseUrl,
+      isRetry: true,
     },
     env,
     fetchImpl,

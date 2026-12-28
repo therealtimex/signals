@@ -400,17 +400,21 @@ describe("the result of a LinkedIn repost (#563)", () => {
     expect(db.select().from(contentPosts).all()).toHaveLength(1);
   });
 
-  it("stays as it is when nothing was posted, and for every other kind of job", async () => {
+  it("stays as it is when nothing was posted", async () => {
     const { jobId } = await running();
     await complete(jobId, UNCERTAIN);
     expect(await complete(jobId, SUCCESS)).toMatchObject({ error: expect.stringContaining("already terminal") });
+  });
 
+  it("needs a run of the script only for a LinkedIn repost (#832)", async () => {
+    const { jobId } = await running();
+    await complete(jobId, UNCERTAIN);
     const { payloadParsed, targetsParsed } = getPublishJobById(jobId)!;
     for (const over of [{ kind: "original" }, { platforms: ["x"] }]) {
       db.update(publishJobs).set({
-        payload: JSON.stringify({ ...payloadParsed, ...over }), targets: JSON.stringify([{ ...targetsParsed[0], repostRun: { id: "x", takenAt: 1 } }]),
+        payload: JSON.stringify({ ...payloadParsed, ...over }), targets: JSON.stringify(targetsParsed), status: "failed",
       }).where(eq(publishJobs.id, jobId)).run();
-      expect(await complete(jobId, SUCCESS), JSON.stringify(over)).toMatchObject({ error: expect.stringContaining("already terminal") });
+      expect(await complete(jobId, SUCCESS), JSON.stringify(over)).toMatchObject({ status: "completed", targets: [{ status: "published" }] });
     }
   });
 

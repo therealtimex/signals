@@ -219,11 +219,11 @@ describe("retryPublishJob (#823)", () => {
       await invokeAgentTool("complete_publish", {
         jobId: second.jobId, platform: "x", success: false, error: "The page didn't load", errorCode: "timeout",
       });
-      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(getContentItem(itemId)?.status).toBe("published");
       rtx.mockClear();
       expect(await retry(second.jobId)).toMatchObject({ success: false, errorCode: "retry_published", httpStatus: 409 });
       expect(listPublishJobsForContentItem(itemId)).toHaveLength(2);
-      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(getContentItem(itemId)?.status).toBe("published");
       expect(rtx).not.toHaveBeenCalled();
     });
 

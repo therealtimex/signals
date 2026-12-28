@@ -26,6 +26,14 @@ export function recomputeJobStatus(targets: PublishJobTarget[]): PublishJobStatu
   return "completed";
 }
 
+/** Signals ended this target itself: another attempt's post is recorded for its profile. */
+export const ALREADY_PUBLISHED = "already_published";
+
+/** Whether Signals ended a target and its agent hasn't reported on it since. */
+export function isEndedBySignals(target: PublishJobTarget): boolean {
+  return target.status === "failed" && target.errorCode === ALREADY_PUBLISHED && target.alreadyPublished !== undefined;
+}
+
 /** A LinkedIn repost that ended without proof: a run took the job and never gave it back. */
 export function isUnconfirmedRepost(target: PublishJobTarget): boolean {
   return target.status === "failed" && target.repostRun !== undefined;

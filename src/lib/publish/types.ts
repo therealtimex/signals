@@ -50,7 +50,9 @@ export interface PublishJobTarget {
   completedAt?: number;
   /** The one run of the script that may post a LinkedIn repost. While it is here, the repost may be out. */
   repostRun?: { id: string; takenAt: number };
-  /** What was reported before the post was found (LinkedIn reposts). */
+  /** Another attempt whose post is recorded for this profile. Signals ended this target then. */
+  alreadyPublished?: { jobId: string; platformUrl?: string; /** This target's job had another text or other media. */ otherContent?: true };
+  /** The first result, when the post was reported as published after this target had failed. */
   earlierResult?: { status: "failed"; error?: string; errorCode?: string; completedAt?: number };
 }
 

@@ -11,7 +11,9 @@ import { publishVariantForContentItem } from "@/lib/db/queries/variants";
 import {
   applyPublishJobTargets,
   getPublishJobById,
+  listPublishJobsForContentItem,
   recordPublishJobTargets,
+  syncItemStatusFromJob,
 } from "@/lib/db/queries/publish-jobs";
 import { resolveMediaPaths } from "@/lib/browser/publishers/publish-utils";
 import { ensureSessionPlatformAccount } from "@/lib/publish/ensure-platform-account";
@@ -33,7 +35,9 @@ import { buildPlatformPostUrl } from "@/lib/platforms/content-platform";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 import { normalizePublishJobKind, resolveSourcePostUrl } from "@/lib/publish/payload";
 import { PUBLISH_PLATFORM_TARGETS } from "@/lib/publish/payload";
-import { isUnconfirmedRepost } from "@/lib/publish/job-state";
+import { hasMovedOn, isAnotherPost } from "@/lib/publish/item-status";
+import { isEndedBySignals, isUnconfirmedRepost } from "@/lib/publish/job-state";
+import { endOtherAttempts } from "@/lib/publish/other-attempts";
 import { isLinkedInRepost, REPOST_ADAPTER, whyNotNewRepost, whyNotStarted } from "@/lib/publish/linkedin-repost";
 import type { PublishJobStatus, PublishJobTarget, PublishPlatformTarget } from "@/lib/publish/types";
 import type { PublishErrorCode } from "@/lib/browser/publishers/types";
@@ -318,10 +322,16 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
   }
 
   const isRepost = isLinkedInRepost(job.payloadParsed);
-  // A repost without proof can turn up later on the profile. Then, once, the result is put right.
-  const isFoundLater = isRepost && normalized.success
-    && isUnconfirmedRepost(existingTarget);
-  if (isTerminalTarget(existingTarget.status) && !isFoundLater) {
+  // A report that the post is published counts also after the target had failed (#832). For a LinkedIn
+  // repost, the job needs a recorded run of the publish script (#563).
+  const isLate = normalized.success
+    && (isRepost ? isUnconfirmedRepost(existingTarget) : existingTarget.status === "failed");
+  // Signals ended this target, not its agent, so the agent's own report is the first one.
+  const isFirstReport = isEndedBySignals(existingTarget);
+  // Without a targetId such a report doesn't name one of two profiles of a platform.
+  const isNamed = !!normalized.targetId
+    || job.targetsParsed.filter(({ platform }) => platform === normalized.platform).length === 1;
+  if (isTerminalTarget(existingTarget.status) && !(isNamed && (isLate || isFirstReport))) {
     if (targetMatchesResult(existingTarget, normalized)) {
       return {
         jobId: job.id,
@@ -333,14 +343,15 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
       };
     }
     return {
-      error: `Target for ${normalized.platform} is already terminal with a different result`,
+      error: `Target for ${normalized.platform} is already terminal with a different result` +
+        (isNamed ? "" : ". This job has several targets of that platform: send the targetId of the one you mean"),
       ...(leaseStale ? { leaseStale: true } : {}),
     };
   }
 
   const now = Math.floor(Date.now() / 1000);
   let targets: PublishJobTarget[];
-  let recordPost: (() => void) | undefined;
+  let recordPost: (() => string) | undefined;
 
   if (normalized.success) {
     if (!normalized.handle?.trim() || !normalized.platformPostId?.trim()) {
@@ -413,10 +424,10 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
                 post, item, { createdAt: job.createdAt, payload: job.payloadParsed },
                 [handle, existingTarget.expectedHandle]
               ),
-            (post) => whyPublishedEarlier(post, job)
+            (post) => whyPublishedEarlier(post, job, isLate)
           );
         }
-        publishVariantForContentItem(job.contentItemId, { platform, publishedAt: now, targetId });
+        return targetId;
       };
     }
 
@@ -433,10 +444,11 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
               buildPlatformPostUrl(normalized.platform, normalized.platformPostId) ||
               undefined,
             completedAt: now,
-            ...(isFoundLater
+            ...(isLate
               ? {
                   error: undefined,
                   errorCode: undefined,
+                  alreadyPublished: undefined,
                   earlierResult: {
                     status: "failed" as const,
                     error: target.error,
@@ -466,8 +478,31 @@ export async function handleCompletePublish(input: z.infer<typeof completePublis
   let updated: ReturnType<typeof persistJobTargets>;
   try {
     updated = db.transaction(() => {
-      recordPost?.();
-      return persistJobTargets(job.id, targets, recordOnly);
+      const postedAs = recordPost?.();
+      const changed = recordOnly
+        ? recordPublishJobTargets(job.id, targets)
+        : applyPublishJobTargets(job.id, targets, { driveItemStatus: false });
+      if (!changed) return null;
+      const published = changed.targetsParsed[job.targetsParsed.indexOf(existingTarget)];
+      const ended = normalized.success
+        ? endOtherAttempts(changed, { ...published, targetId: published.targetId ?? postedAs })
+        : [];
+      if (recordOnly) {
+        // A replaced attempt says nothing about the post itself, only the attempts that it ended do.
+        if (ended.length > 0) syncItemStatusFromJob(ended[0]);
+        return changed;
+      }
+      if (postedAs !== undefined) {
+        const item = getContentItem(job.contentItemId);
+        const jobs = listPublishJobsForContentItem(job.contentItemId);
+        // A variant whose text or profile was changed since isn't the one that was published.
+        const isOther = isLate || ended.length > 0 ? !!item && isAnotherPost(item, changed, jobs) : hasMovedOn(changed, jobs);
+        if (!isOther) {
+          publishVariantForContentItem(job.contentItemId, { platform: normalized.platform, publishedAt: now, targetId: postedAs });
+        }
+      }
+      syncItemStatusFromJob(changed);
+      return changed;
     });
   } catch (error) {
     if (!(error instanceof PublishedPostRefusedError)) throw error;

@@ -3,10 +3,8 @@ import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { publishJobs } from "@/lib/db/schema";
 import { updateContentItem } from "@/lib/db/queries/content";
-import {
-  deriveItemStatusFromJob,
-  recomputeJobStatus,
-} from "@/lib/publish/job-state";
+import { itemStatusAfter } from "@/lib/publish/item-status";
+import { isTerminalTarget, recomputeJobStatus } from "@/lib/publish/job-state";
 import type {
   PublishJobPayload,
   PublishJobStatus,
@@ -203,10 +201,7 @@ export function applyPublishJobTargets(
   if (!updated) return null;
 
   if (options?.driveItemStatus !== false && existing.status !== "superseded") {
-    const itemStatus = deriveItemStatusFromJob(updated.status as PublishJobStatus, targets);
-    if (itemStatus) {
-      updateContentItem(updated.contentItemId, { status: itemStatus });
-    }
+    syncItemStatusFromJob(updated);
   }
 
   return updated;
@@ -232,12 +227,28 @@ export function recordPublishJobTargets(
   return getPublishJobById(jobId);
 }
 
+/**
+ * Ends targets of a job because another attempt's post is recorded. That is no news of its own agent, so the time of
+ * its last news stays. A job that has ended, or that no agent has begun, keeps its status while a target is open.
+ */
+export function endPublishJobTargets(jobId: string, targets: PublishJobTarget[]): PublishJobView | null {
+  const existing = getPublishJobById(jobId);
+  if (!existing) return null;
+  const isOpen = targets.some(({ status }) => !isTerminalTarget(status));
+  const hasEnded = !isOpen && ACTIVE_JOB_STATUSES.includes(existing.status as PublishJobStatus);
+  db.update(publishJobs)
+    .set({
+      targets: JSON.stringify(targets),
+      ...(hasEnded ? { status: recomputeJobStatus(targets), completedAt: nowSec() } : {}),
+    })
+    .where(eq(publishJobs.id, jobId))
+    .run();
+  return getPublishJobById(jobId);
+}
+
 export function syncItemStatusFromJob(job: PublishJobView): void {
   if (job.status === "superseded") return;
-  const itemStatus = deriveItemStatusFromJob(
-    job.status as PublishJobStatus,
-    job.targetsParsed
-  );
+  const itemStatus = itemStatusAfter(job, listPublishJobsForContentItem(job.contentItemId));
   if (itemStatus) {
     updateContentItem(job.contentItemId, { status: itemStatus });
   }
