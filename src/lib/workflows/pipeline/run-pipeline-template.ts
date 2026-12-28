@@ -1152,6 +1152,7 @@ async function startNextBatch(
     result: withContinuation(nextRun.result, stoppedBecause(reason, contacts)),
     errorItems: 1,
   });
+  await postWorkflowCompletionThreadMessage(nextRun, input.env, input.fetchImpl);
 }
 
 function summarizeStepReport(report: PipelineStepReport): Record<string, number> {

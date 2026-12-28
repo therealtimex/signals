@@ -32,16 +32,20 @@ function workflowName(run: WorkflowRun): string {
   return [...plain].slice(0, MAX_NAME_LENGTH).join("").trim() || "Workflow";
 }
 
+/** Only a pipeline's result is Signals' own; any other one is what the agent sent. */
+const isPipelineRun = (run: WorkflowRun) => parseTemplateConfig(run.config).pipeline !== undefined;
+
 /** A pipeline that gave up before all contacts were done (#183). */
-const isStoppedEarly = (continuation: unknown) =>
-  typeof continuation === "object" && continuation !== null && "outcome" in continuation && continuation.outcome === "stopped";
+const isStoppedEarly = (run: WorkflowRun, continuation: unknown) =>
+  isPipelineRun(run) && typeof continuation === "object" && continuation !== null
+  && "outcome" in continuation && continuation.outcome === "stopped";
 
 function stateText(run: WorkflowRun): string {
   const result = parseTemplateConfig(run.result);
   switch (run.status) {
     case "completed":
       if (result.partial === true) return "Completed, but the result is incomplete.";
-      return isStoppedEarly(result.continuation)
+      return isStoppedEarly(run, result.continuation)
         ? "Completed, but it stopped early. The reason is on the run page."
         : "Completed.";
     case "failed":
@@ -62,13 +66,11 @@ const drafts = (count: number) => (count === 1 ? "1 draft waits" : `${count} dra
 
 function countLines(run: WorkflowRun): string[] {
   const { processed, remainingBacklog } = parseTemplateConfig(run.result);
-  // Signals' own counts: an agent's run has no `pipeline`, and what its agent counted stays on the run page.
-  const isPipeline = parseTemplateConfig(run.config).pipeline !== undefined
-    && typeof processed === "number" && typeof remainingBacklog === "number";
+  const hasCounts = isPipelineRun(run) && typeof processed === "number" && typeof remainingBacklog === "number";
   const forApproval = countSharedProposals(run.id).get("awaiting_review") ?? 0;
   const forCheck = summarizeSnowballCandidates(run.id).awaitingVerification;
   return [
-    ...(isPipeline ? [`Contacts: ${processed} processed, ${remainingBacklog} left.`] : []),
+    ...(hasCounts ? [`Contacts: ${processed} processed, ${remainingBacklog} left.`] : []),
     ...(forApproval > 0 ? [`${drafts(forApproval)} for approval in Signals.`] : []),
     ...(forCheck > 0 ? [`${people(forCheck)} for a check in Signals.`] : []),
   ];

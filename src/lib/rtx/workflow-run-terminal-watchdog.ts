@@ -216,7 +216,7 @@ async function endTerminalRun(
     message: [
       summary,
       teardownNote.trim(),
-      completionThreadMessage.posted ? "Completion summary posted to thread." : "",
+      completionThreadMessage.posted ? "Report posted to the run's thread." : "",
     ]
       .filter(Boolean)
       .join(" "),
@@ -590,7 +590,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
       ownedBrowserTeardown && ownedBrowserTeardown.stopped.length > 0
         ? `Stopped browser session(s) created from the run's thread: ${ownedBrowserTeardown.stopped.join(", ")}.`
         : "",
-      completionThreadMessage.posted ? "Completion summary posted to thread." : "",
+      completionThreadMessage.posted ? "Report posted to the run's thread." : "",
     ]
       .filter(Boolean)
       .join(" "),

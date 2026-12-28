@@ -575,15 +575,17 @@ run, for example when an answer got lost or when a run that failed is completed 
   the run page, also when the run itself is completed. See "Workflow webhook egress" in
   [`local-app.md`](./local-app.md) for how a receiver tells the two apart.
 
-**Report of a run** (#553, #556). When an agent's run or a pipeline run ends, Signals puts one report
-into the run's own thread. If the start named another thread in `replyThread`, one goes there, too.
+**Report of a run** (#553, #556). When an agent's run or a pipeline run ends, Signals normally
+puts one report into the run's own thread. If the start named another thread in `replyThread`, one goes there, too.
 The report has fixed wording: the name of the workflow, the run's id and state, the counts that Signals has
 itself (contacts of a pipeline, drafts that wait for approval, people who wait for a check) and
 where the run page is. Names of contacts, errors and the agent's `summary` are never in it; `summary` is on the
 run page and, except for a nurture run, in the webhook. Drafts of a private launch aren't counted. A
 run whose start fails at once has no report: the caller gets the error. A run that fails or is
-cancelled while it waits reports to the named thread. If Signals stops between the end of a run and its
-report, the report isn't sent later.
+cancelled while it waits reports to the named thread. A pipeline run that is cut off because
+Signals was closed or restarted is ended, and reports, at the next start of Signals. If Signals stops between
+the end of an agent's run and its report, the report comes only if the agent calls `complete_workflow_run`
+again, and not if Signals had already begun to send it. The report of a pipeline run isn't sent later then.
 
 The report of a Contact Relationship Nurture run has more: the step for each contact
 (at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
@@ -604,10 +606,12 @@ on the run page. The orchestrator brief and `workflow.completed` webhooks carry 
 - **Once in each thread.** Calling `complete_workflow_run` again sends no second report. Both are sent at the
   same time, and the call waits at most ten seconds for them. If RealTimeX certainly
   refused it, a later call tries again; if the outcome isn't known, it doesn't. The page of a nurture run
-  shows whether it arrived; for other runs it is the step `completion_card`. When the report said that the run had failed because its agent didn't report
-  back, and the agent does so later, one corrected report follows in each thread that got it. Nothing follows when the agent
-  itself reported a failure and then reports the run as completed: the run page says that the state
-  has changed since the report.
+  shows whether it arrived; for other runs it is the step `completion_card`. When Signals itself ended the run as failed, one
+  corrected report can follow in each thread, unless RealTimeX certainly refused the first one there. It follows
+  when the agent hadn't reported back in time and does so later, and when nobody had confirmed that the agent got a
+  run that had waited, and the run is completed after all. Nothing follows when the agent itself reported a
+  failure and then reports the run as completed. The page of a nurture run then says that the state has changed
+  since the report.
 - **"Approved and saved as content"** counts only while the approval stands and the saved content
   still has the approved text. With another text, the report says that the saved text is a different
   one. An approval that was withdrawn counts as withdrawn, also when the content is still there.

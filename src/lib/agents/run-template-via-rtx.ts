@@ -497,8 +497,11 @@ export async function runTemplateViaRtx(
   delete mergedConfig[CONTACT_RUNBOOK_CONFIG_KEY];
   // And the thread its report goes to (#553), which is checked below, or was when the run began to wait.
   delete mergedConfig[REPLY_THREAD_CONFIG_KEY];
-  // Signals chooses the thread, and a run doesn't inherit another one's (#556).
+  // Signals chooses the thread, and a run doesn't inherit another one's (#556). It is written below, once
+  // the run has one: until then no report may go anywhere but to the thread that was checked.
   delete mergedConfig[RUN_THREAD_CONFIG_KEY];
+  delete mergedConfig.rtxWorkspaceSlug;
+  delete mergedConfig.rtxThreadSlug;
   // A record of waiting comes from Signals, too. A run that is sent now keeps its own, so that it can
   // wait again if Signals stops before the hand-off.
   delete mergedConfig[WAITING_RUN_CONFIG_KEY];

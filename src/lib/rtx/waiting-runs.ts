@@ -153,7 +153,9 @@ async function send(
     } catch (settleError) {
       console.warn(`[waiting-runs] could not undo the dispatch of run ${run.id}:`, settleError);
     }
-    if (ended?.status === "failed") void postWorkflowCompletionThreadMessage(run, env, fetchImpl);
+    if (ended?.status === "failed") {
+      void postWorkflowCompletionThreadMessage({ id: run.id, agentMayHaveIt: handOver !== "failed" }, env, fetchImpl);
+    }
     return "failed";
   }
 }

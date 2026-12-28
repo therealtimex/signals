@@ -29,7 +29,7 @@ import { listWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 /** The lines that every report of a run has (`run-report.ts`). */
 export const REPORT_NOTE = "This is a report from Signals. It asks for nothing.";
 export const CORRECTION_NOTE =
-  "An earlier message about this run said that it had failed because its agent didn't report back. The agent has reported since, and this report replaces that message.";
+  "An earlier message about this run said that it had failed. Its agent has reported since, and this report replaces that message.";
 export const runPageNote = (runId: string) =>
   `Details are in Signals under \`/dashboard/workflows/${runId}\`. This report never says anything about private entries, whether there are any or not.`;
 
