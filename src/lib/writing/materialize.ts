@@ -18,7 +18,8 @@ import {
   variantGenerationSchema,
   variantWritingSchema,
 } from "@/lib/writing/contracts";
-import { computeAuditInputHash } from "@/lib/writing/hash";
+import { canonicalJson, computeAuditInputHash } from "@/lib/writing/hash";
+import { readRepostOf } from "@/lib/writing/repost-source";
 import {
   personalityGateFailure,
   type PersonalityWritingGuard,
@@ -75,7 +76,8 @@ function snapshotMatches(item: typeof contentItems.$inferSelect, writing: Return
     stored.materialization?.approvalAt === approval.at &&
     stored.materialization?.approvalBy === approval.by &&
     JSON.stringify(stored.personality ?? null) === JSON.stringify(writing.personality ?? null) &&
-    JSON.stringify(stored.intent ?? null) === JSON.stringify(writing.intent ?? null),
+    JSON.stringify(stored.intent ?? null) === JSON.stringify(writing.intent ?? null) &&
+    canonicalJson(readRepostOf(stored)) === canonicalJson(readRepostOf(writing)),
   );
 }
 
@@ -203,6 +205,8 @@ export function materializeVariantWithRunner(
       ...(writing.media ? { media: writing.media } : {}),
       ...(writing.personality !== undefined ? { personality: writing.personality } : {}),
       ...(writing.intent !== undefined ? { intent: writing.intent } : {}),
+      // Always named: an item that was a repost before must not keep the reposted post.
+      repostOf: readRepostOf(writing) ?? undefined,
       materialization: { auditId: writing.audit!.id, inputHash: writing.audit!.inputHash, approvalAt: approval.at!, approvalBy: approval.by! },
       origin: priorWriting?.origin ?? { launchId: variant.launchId, variantId: variant.id },
       ...(priorWriting?.idempotencyKey ? { idempotencyKey: priorWriting.idempotencyKey } : {}),

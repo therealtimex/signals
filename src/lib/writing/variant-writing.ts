@@ -6,7 +6,7 @@ import type { Variant } from "@/lib/db/types";
 import { resolveTargetById } from "@/lib/db/queries/platform-targets";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { deriveAuditVerdict, deriveRiskTier, validateAuditFindingSemantics } from "@/lib/writing/audit";
-import { getSurfaceCapabilities, isAssistOnlySurface } from "@/lib/writing/capabilities";
+import { getSurfaceCapabilities, needsExplicitApproval } from "@/lib/writing/capabilities";
 import { isAssistOnlyIntent } from "@/lib/writing/writing-intent";
 import { assertWritingIntentAuthority } from "@/lib/writing/writing-intent-authority";
 import { xReplySourceId } from "@/lib/writing/x-reply-source";
@@ -25,6 +25,8 @@ import {
 import { canonicalJson, computeAuditInputHash } from "@/lib/writing/hash";
 import { newWritingId } from "@/lib/writing/ids";
 import { syncVariantLineageEdges, type LineageEdgeSummary } from "@/lib/writing/lineage";
+import { resolveRepostOf } from "@/lib/writing/repost-source";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 import { recordPrivateEntries } from "@/lib/writing/text-judgement-record";
 import { resolveVoiceProfile } from "@/lib/writing/voice-profile-store";
 import type { WritingAuditPersonality, VariantPersonalitySnapshot } from "@/lib/writing/personality-lineage";
@@ -142,13 +144,13 @@ function approvalFor(input: {
   unchanged: boolean;
   now: number;
   staleReason?: ApprovalState["revokedReason"];
-  /** True when the artifact was composed under an `assist_only` writing intent (#410). */
-  assistOnly: boolean;
+  /** True for a draft composed under an `assist_only` writing intent (#410), and for a repost (#563). */
+  onlyByUser: boolean;
 }): ApprovalState {
   const riskTier = input.audit ? deriveRiskTier(input.audit, input.spine, input.targetKind) : "low";
   // An assist-only proposal pins `explicit`: a workspace-wide `auto_low_risk` policy must not
   // approve a touchpoint on the operator's behalf (#377).
-  const policy: ApprovalState["policy"] = input.assistOnly ? "explicit" : input.launch.approvalPolicy;
+  const policy: ApprovalState["policy"] = input.onlyByUser ? "explicit" : input.launch.approvalPolicy;
   if (input.unchanged && input.existing?.approval && input.existing.audit?.id === input.audit?.id) {
     return { ...input.existing.approval, riskTier, policy };
   }
@@ -302,6 +304,11 @@ export function persistWritingVariant(
     workflowRunId: generationResult.data.agent.workflowRunId,
   });
   const { spine, targetKind } = validateCrossDocuments({ variantId, body: input.body, writing: authoritativeWriting, generation: generationResult.data, launch: launchResult.data }, runner);
+  if (authoritativeWriting.surface === REPOST_SURFACE) {
+    authoritativeWriting.repostOf = resolveRepostOf(authoritativeWriting, spine.sources, launchRow);
+    // The mark belongs to a view and is never stored.
+    delete authoritativeWriting.repostOfRedacted;
+  }
   const now = Math.floor(Date.now() / 1000);
   const inputHash = computeAuditInputHash(authoritativeWriting.units.texts[0], authoritativeWriting);
   let audit: VariantWriting["audit"] = null;
@@ -345,15 +352,15 @@ export function persistWritingVariant(
   const unchanged = Boolean(previous?.audit && audit && previous.audit.inputHash === inputHash && previous.audit.id === audit.id);
   // Surface first: the mandate survives a wrong or forged run pointer because it is a property of
   // the artifact, not of the request that created it.
-  const assistOnly = Boolean(launchComposition)
-    || isAssistOnlySurface(authoritativeWriting.surface)
+  const onlyByUser = Boolean(launchComposition)
+    || needsExplicitApproval(authoritativeWriting.surface)
     || isAssistOnlyIntent(authoritativeWriting.intent);
   const approval = input.status === "rejected"
     ? {
         schemaVersion: 1 as const,
         state: "rejected" as const,
         riskTier: audit ? deriveRiskTier(audit, spine, targetKind) : "low" as const,
-        policy: assistOnly ? ("explicit" as const) : launchResult.data.approvalPolicy,
+        policy: onlyByUser ? ("explicit" as const) : launchResult.data.approvalPolicy,
         ...(audit ? { auditId: audit.id } : {}),
       }
     : approvalFor({
@@ -364,7 +371,7 @@ export function persistWritingVariant(
         existing: previous,
         unchanged,
         now,
-        assistOnly,
+        onlyByUser,
         ...(previous?.audit?.personality
           && audit?.personality
           && previous.audit.personality.currentSourceHash !== audit.personality.currentSourceHash

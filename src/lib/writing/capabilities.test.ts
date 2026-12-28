@@ -6,6 +6,7 @@ import {
   canReachPublishAdapter,
   getSurfaceCapabilities,
   isAssistOnlySurface,
+  needsExplicitApproval,
   publishCapabilityForPlatform,
 } from "@/lib/writing/capabilities";
 import { NURTURE_WRITING_SURFACES } from "@/lib/writing/writing-intent";
@@ -58,6 +59,11 @@ describe("writing capability registry", () => {
         expect(canReachPublishAdapter(getSurfaceCapabilities(surface).publish)).toBe(false);
       }
     }
+  });
+
+  it("drafts a LinkedIn repost with own words, which only a person approves and nothing posts (#563)", () => {
+    expect(getSurfaceCapabilities("linkedin/quote")).toMatchObject({ draft: "supported", audit: "supported", export: "supported", target: "supported", publish: "draft_only", mandate: null });
+    expect(SURFACE_IDS.filter((surface) => needsExplicitApproval(surface) && !isAssistOnlySurface(surface))).toEqual(["linkedin/quote"]);
   });
 
   it("keeps the nurture surfaces out of the publish-capable platform derivation", () => {

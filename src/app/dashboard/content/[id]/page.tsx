@@ -3,6 +3,8 @@ import Link from "next/link";
 import { getContentItem, getThreadItems } from "@/lib/db/queries/content";
 import { getContentGtmContext } from "@/lib/db/queries/content-gtm-context";
 import { getLatestPublishJobForContentItem } from "@/lib/db/queries/publish-jobs";
+import { RepostSourceCard } from "@/components/repost-source-card";
+import { readContentWriting } from "@/lib/writing/content-writing";
 import { WindTunnelSection } from "@/components/wind-tunnel-section";
 import { listEngagementsByContentPost } from "@/lib/db/queries/engagements";
 import {
@@ -172,6 +174,8 @@ export default async function ContentDetailPage({
           )}
         </CardContent>
       </Card>
+
+      <RepostSourceCard writing={readContentWriting(item)} />
 
       {checkablePosts.map(({ platformPostId: postId, handle }) => (
         <PostCheckPanel

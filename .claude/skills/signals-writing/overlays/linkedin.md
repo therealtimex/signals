@@ -2,16 +2,23 @@
 overlayId: overlay:linkedin
 version: 1
 platform: linkedin
-surfaces: [linkedin/post, linkedin/comment, linkedin/direct_message]
+surfaces: [linkedin/post, linkedin/quote, linkedin/comment, linkedin/direct_message]
 reviewedAt: 2026-08-29
 sources: [docs-dev/refs/manifest.json, src/lib/writing/variant-writing.ts]
 ---
 
 # LinkedIn overlay
 
-Use this overlay for `linkedin/post`, `linkedin/comment`, and `linkedin/direct_message`. Drafts are
+Use this overlay for `linkedin/post`, `linkedin/quote`, `linkedin/comment`, and `linkedin/direct_message`. Drafts are
 one ordered unit. Publishing is beta for `linkedin/post`, so the approval card must preserve that
 capability label.
+
+`linkedin/quote` is a repost with the person's own words above somebody else's post. A repost without own words
+isn't supported. Store the post as a `url` source with its own address (`/feed/update/…` or `/posts/…`, no
+`lnkd.in` link), name it in `lineage.sourceIds`, and add to the draft:
+`"repostOf":{"sourceId":"src_…","author":"<name as shown>","opening":"<first words as shown, at most 200 characters>"}`.
+Take both from the post itself, and stop `opening` before "…more" or a link; `""` only when the post has no text. If
+you couldn't read the post, ask the person; never guess. Only the person can approve a repost, and Signals can't post it yet.
 
 `linkedin/comment` and `linkedin/direct_message` are assist-only: draft, audit, and propose them
 like a post, but neither has a submit or send adapter. Their limits are 1 250 and 8 000 code units.
@@ -35,6 +42,16 @@ measure with `--relationship-goal connect`, audit with no claims (`total: 0`), c
     "applies":["linkedin/post"], "severity":"blocker",
     "source":[{"kind":"server","path":"src/lib/writing/variant-writing.ts#exactSurfaceUnits"}], "value":1,
     "enforcedBy":"server:exactSurfaceUnits", "status":"active"
+  },
+  {
+    "id":"linkedin/quote/hard/char-limit", "class":"hard", "statement":"The own words of a repost are at most 3000 UTF-16 code units.",
+    "applies":["linkedin/quote"], "severity":"blocker", "source":[{"kind":"server","path":"src/lib/writing/variant-writing.ts#hardLimit"}],
+    "value":3000, "enforcedBy":"server:hardLimit", "status":"active"
+  },
+  {
+    "id":"linkedin/quote/hard/single-unit", "class":"hard", "statement":"A repost contains exactly one ordered unit.",
+    "applies":["linkedin/quote"], "severity":"blocker", "source":[{"kind":"server","path":"src/lib/writing/variant-writing.ts#exactSurfaceUnits"}],
+    "value":1, "enforcedBy":"server:exactSurfaceUnits", "status":"active"
   },
   {
     "id":"linkedin/comment/hard/char-limit",
@@ -224,6 +241,13 @@ measure with `--relationship-goal connect`, audit with no claims (`total: 0`), c
     "reviewBy":"2027-02-28", "status":"active"
   },
   {
+    "id":"linkedin/quote/own-view@1", "surfaces":["linkedin/quote"], "goals":["replies","reposts","awareness"],
+    "shape":"Say in your own words why this post matters to your readers, and add one view or experience of your own; don't retell the post.",
+    "slots":[{"name":"own view","from":"message.core","required":true},{"name":"own experience","from":"spine.claim","required":false}],
+    "claimRules":["core/claim/no-invented-fact","core/claim/no-third-party-dunk"], "consent":false,
+    "source":[{"kind":"spec","path":"specs/signals-writing-system.md","observedAt":"2026-12-26"}], "confidence":"low", "reviewBy":"2027-02-28", "status":"active"
+  },
+  {
     "id":"linkedin/comment/specific-addition@1",
     "surfaces":["linkedin/comment"], "goals":["replies","follows"],
     "shape":"Extend the post with one preserved specific the author did not cover.", "slots":[{"name":"author point","from":"message.core","required":true},{"name":"preserved specific","from":"spine.claim","required":true}],
@@ -295,14 +319,14 @@ or ledger shapes for saves, and story/data shapes for awareness. Evidence fit ov
   {
     "id":"linkedin/post/heuristic/no-external-link-in-body",
     "class":"heuristic", "statement":"Prefer no external link in the body unless click intent requires it.",
-    "applies":["linkedin/post"], "severity":"warning",
+    "applies":["linkedin/post","linkedin/quote"], "severity":"warning",
     "source":[{"kind":"corpus","path":"docs-dev/refs/manifest.json","observedAt":"2026-07"}], "confidence":"low",
     "reviewBy":"2027-02-28", "status":"active"
   },
   {
     "id":"linkedin/post/heuristic/hashtags-0-2",
     "class":"heuristic", "statement":"Prefer zero to two relevant hashtags.",
-    "applies":["linkedin/post"], "severity":"warning",
+    "applies":["linkedin/post","linkedin/quote"], "severity":"warning",
     "source":[{"kind":"corpus","path":"docs-dev/refs/manifest.json","observedAt":"2026-07"}], "confidence":"low",
     "reviewBy":"2027-02-28", "status":"active"
   },
@@ -316,7 +340,7 @@ or ledger shapes for saves, and story/data shapes for awareness. Evidence fit ov
   {
     "id":"linkedin/post/heuristic/no-comment-gate",
     "class":"heuristic", "statement":"Do not gate useful material behind a request to comment.",
-    "applies":["linkedin/post"], "severity":"warning",
+    "applies":["linkedin/post","linkedin/quote"], "severity":"warning",
     "source":[{"kind":"spec","path":"specs/signals-writing-system.md","observedAt":"2026-08-29"}], "confidence":"high",
     "reviewBy":"2027-02-28", "status":"active"
   },

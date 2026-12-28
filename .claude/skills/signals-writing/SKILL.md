@@ -8,7 +8,7 @@ description: >-
   humanize, audit, or approve platform-native posts.
 author: RealtimeX
 license: Apache-2.0
-version: "1.5.0"
+version: "1.6.0"
 coreVersion: 1
 allowed-tools: Read Bash
 ---
@@ -143,6 +143,7 @@ Render every value from the persisted response and context:
 ```text
 Variant  <label>  ·  <platform/surface>  ·  target @handle (kind)  ·  formula <formulaId>
 Body     <full text, unit-numbered for threads; "No note" for a LinkedIn connection request with an empty note>
+Repost of  <author>  ·  "<opening>"|no text  ·  <address>  ·  author and first words are as the agent read them: open the post to check it
 Limits   <chars per unit> / <limit>  ·  hashtags n  ·  links n  ·  media n
 Facts    needed: "<text>" — <reason>[; …]|none, this message needs no fact  ·  also used: "<text>"[; …]|none  ·  seller proof: "<text>"[ (said to be from the offering, not found there)]|none used
 Claims   altered: <ids or none>  ·  missing: <ids or none>  ·  invented: <spans or none>
@@ -165,7 +166,7 @@ Next     approve <variantId> | revise <instruction> | reject
 The Facts line comes from `variants[].facts`, the Text and Length lines from `variants[].textJudgement`;
 map them with the tables in `core/approval.md`. The audit and the text judgement are two statements:
 neither one stands for the other, and only the audit counts for risk and approval.
-The Personality placeholders above are exact paths on the selected persisted
+The Repost of line appears only for `linkedin/quote`. The Personality placeholders above are exact paths on the selected persisted
 `get_writing_context.variants[]` entry; do not substitute names inferred from workspace files.
 The Objective, Fit, Ask, Next, Objective limits, and Sources lines appear on composed runs; map
 them with the table in `core/approval.md`. A launch from before run objectives renders
@@ -181,6 +182,7 @@ evidence. Copy the user's approval message verbatim into the evidence note.
 |---|---|---|
 | `x/post`, `x/thread` | supported | direct |
 | `linkedin/post` | supported | beta |
+| `linkedin/quote`: a repost with own words | supported | draft_only |
 | `facebook/post` | supported | direct |
 | `x/reply` | supported | draft_only for publishing, explicit standalone engagement via `x-reply.cjs` |
 | `x/direct_message` | supported | draft_only |
@@ -189,7 +191,8 @@ evidence. Copy the user's approval message verbatim into the evidence note.
 | all other surfaces | no writing overlay | draft/export boundary from context |
 
 For a standalone X reply follow core/approval.md. Supply the approved materialized contentItemId
-to x-reply.cjs. Composed X replies stay assist-only. All other `draft_only` rows are assist-only surfaces: full spine, voice, audit, approval card, and
+to x-reply.cjs. Composed X replies stay assist-only. A `linkedin/quote` draft needs its reposted post (`overlays/linkedin.md`)
+and the person's own approval; Signals can't post it yet. All other `draft_only` rows are assist-only surfaces: full spine, voice, audit, approval card, and
 materialization, but no publish adapter and no send. Never submit one to a publish job, and never
 describe it as publishable. A composed workflow reaches them through the writing-intent contract
 (`docs/composable-writing-intent.md`), which pins explicit approval — `auto_low_risk` does not

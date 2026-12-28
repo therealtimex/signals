@@ -133,9 +133,10 @@ describe("needed facts and their reasons (#551)", () => {
   it("takes a plain question that needs no fact on every surface that needs no composed run", async () => {
     const id = await launch({ core: "How do you get new engineers set up?", supporting: [], proofClaimIds: [] });
     const surfaces = (Object.keys(WRITING_SURFACE_CAPABILITIES) as SurfaceId[]).filter((surface) => WRITING_SURFACE_CAPABILITIES[surface].draft === "supported" && WRITING_SURFACE_CAPABILITIES[surface].mandate !== "assist_only");
-    expect(surfaces).toEqual(["x/post", "x/thread", "linkedin/post", "facebook/post"]);
+    expect(surfaces).toEqual(["x/post", "x/thread", "linkedin/post", "linkedin/quote", "facebook/post"]);
     const formulas = { "x/post": "one-liner-contrarian", "x/thread": "curiosity-gap-opener", "linkedin/post": "curiosity-gap", "facebook/post": "genuine-question" } as Record<SurfaceId, string>;
-    for (const surface of surfaces) {
+    // A repost needs the reposted post, too: src/lib/writing/linkedin-repost.test.ts.
+    for (const surface of surfaces.filter((entry) => entry !== "linkedin/quote")) {
       const formulaId = `${surface}/${formulas[surface]}@1`;
       expect(readFileSync(path.join(SKILL_DIR, `overlays/${surface.split("/")[0]}.md`), "utf8")).toContain(`"id":"${formulaId}"`);
       const texts = surface === "x/thread" ? ["How do you get new engineers set up?", "And who helps them?"] : [`How do you get new engineers set up? ${surface}`];

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { getPlatformAccountByPlatform } from "@/lib/db/queries/platform-accounts";
 import { createContentItem, updateContentItem, getContentItem } from "@/lib/db/queries/content";
 import { linkMediaToContent } from "@/lib/db/queries/media";
+import { readContentWriting } from "@/lib/writing/content-writing";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 
 const composeSchema = z.object({
   tweets: z.array(z.string().min(1).max(3000)).min(1).max(1),
@@ -29,6 +31,10 @@ export async function POST(req: NextRequest) {
     // LinkedIn only supports draft saving for now
     if (draftId) {
       const existing = getContentItem(draftId);
+      // The person approved a repost with exactly its text (#563).
+      if (existing && readContentWriting(existing)?.surface === REPOST_SURFACE) {
+        return NextResponse.json({ error: "Writing artifact body and lifecycle are tool-owned", code: "writing_content_locked" }, { status: 409 });
+      }
       if (existing) {
         const updated = updateContentItem(draftId, {
           body: tweets[0],

@@ -255,7 +255,7 @@ describe("signals-writing skill package", () => {
   });
 
   it("parses namespaced overlay records and the complete formula catalog", () => {
-    const expected = { x: 16, linkedin: 25, facebook: 15 };
+    const expected = { x: 16, linkedin: 26, facebook: 15 };
     const overlaySurfaces = new Set<string>();
     for (const [platform, formulaCount] of Object.entries(expected)) {
       const text = fs.readFileSync(path.join(skillDir, `overlays/${platform}.md`), "utf8");
@@ -375,7 +375,7 @@ describe("signals-writing skill package", () => {
     expect(approvalCard(skill)).toContain("missing: <ids or none>  ·  invented: <spans or none>");
     expect(approvalCard(skill)).not.toMatch(/preserved>|<total>/);
     const specCard = fs.readFileSync(path.join(root, "specs/signals-writing-system.md"), "utf8");
-    for (const line of approvalCard(skill)!.split("\n").filter((text) => /^(Facts|Claims|Voice|Audit|Text|Length) /.test(text))) {
+    for (const line of approvalCard(skill)!.split("\n").filter((text) => /^(Repost of|Facts|Claims|Voice|Audit|Text|Length) /.test(text))) {
       expect(specCard).toContain(line);
     }
     expect(approval).toContain("`F` is the selected variant's `variants[].facts`");
@@ -512,6 +512,7 @@ describe("signals-writing skill package", () => {
       "x/reply",
       "x/direct_message",
       "linkedin/post",
+      "linkedin/quote",
       "linkedin/comment",
       "linkedin/direct_message",
       "facebook/post",

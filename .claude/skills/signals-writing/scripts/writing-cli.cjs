@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const ID_PREFIXES = new Set(["spn", "clm", "src", "vs", "vp"]);
 const BLOCKER_CLASSES = new Set(["hard", "claim"]);
 const VOICE_SKIPPABLE_CLASSES = new Set(["voice", "heuristic", "aesthetic"]);
-const TARGETED_SURFACES = new Set(["x/post", "x/thread", "linkedin/post", "facebook/post"]);
+const TARGETED_SURFACES = new Set(["x/post", "x/thread", "linkedin/post", "linkedin/quote", "facebook/post"]);
 
 function newId(prefix) {
   if (!ID_PREFIXES.has(prefix)) throw new Error(`Unsupported id prefix: ${prefix}`);
@@ -435,6 +435,22 @@ function precheck(payload, spinePayload, launchPayload) {
       problem("lineage_source_unknown", ["metadata", "writing", "lineage", "sourceIds", index]);
     }
   });
+  if (writing.surface === "linkedin/quote") {
+    // Mirrors src/lib/writing/repost-source.ts; whether the address is a LinkedIn post stays with the server.
+    const { sourceId, url, author, opening, ...unknown } = writing.repostOf ?? {};
+    const length = (value) => value.replace(/\s+/g, " ").trim().length;
+    const path = ["metadata", "writing", "repostOf"];
+    if (![sourceId, author].every((value) => typeof value === "string" && value.trim()) ||
+        length(author) > 200 || typeof opening !== "string" || length(opening) > 200 ||
+        (url !== undefined && (typeof url !== "string" || !url)) || Object.keys(unknown).length > 0) {
+      problem("repost_source_required", path);
+    } else if (!sourceIds.has(sourceId)) {
+      problem("repost_source_unknown", [...path, "sourceId"]);
+    } else if (!writing.lineage?.sourceIds?.includes(sourceId)) {
+      problem("repost_source_not_in_lineage", ["metadata", "writing", "lineage", "sourceIds"]);
+    }
+    if (writing.media?.assetIds?.length) problem("repost_media_unsupported", ["metadata", "writing", "media"]);
+  }
   if (launch?.voiceProfile && !writing.voiceProfile) {
     problem("voice_profile_required", ["metadata", "writing", "voiceProfile"]);
   }

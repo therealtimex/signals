@@ -6,7 +6,9 @@ import {
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { readLaunchWriting } from "@/lib/writing/launch-writing";
-import { computeAuditInputHash } from "@/lib/writing/hash";
+import { canonicalJson, computeAuditInputHash } from "@/lib/writing/hash";
+import { readRepostOf } from "@/lib/writing/repost-source";
+import { REPOST_SURFACE } from "@/lib/writing/surfaces";
 import { hasExactPersonalitySourceStaleFinding } from "@/lib/writing/personality-lineage";
 
 export const WRITING_APPROVAL_REQUIRED = "WRITING_APPROVAL_REQUIRED";
@@ -86,6 +88,11 @@ export function evaluateWritingPublishGate(args: {
     writing.targetId !== projection.targetId
   ) {
     return stale("targetId mismatch");
+  }
+  // The approval was for these words above this post (#563).
+  if (writing.surface === REPOST_SURFACE || projection.surface === REPOST_SURFACE) {
+    const approved = readRepostOf(projection);
+    if (!approved || canonicalJson(readRepostOf(writing)) !== canonicalJson(approved)) return stale("reposted post mismatch");
   }
   if (JSON.stringify(writing.personality ?? null) !== JSON.stringify(projection.personality ?? null)) {
     return stale("Personality snapshot mismatch");

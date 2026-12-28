@@ -1,5 +1,5 @@
 import type { Platform } from "@/lib/db/platforms";
-import { SURFACE_IDS, type SurfaceId } from "@/lib/writing/surfaces";
+import { REPOST_SURFACE, SURFACE_IDS, type SurfaceId } from "@/lib/writing/surfaces";
 
 export type PublishCapability =
   | "direct"
@@ -100,6 +100,10 @@ export const WRITING_SURFACE_CAPABILITIES: Record<SurfaceId, SurfaceCapabilities
     "unsupported",
     "Shared connections are verify-only; use a dedicated connection for multiple members.",
   ),
+  "linkedin/quote": {
+    ...supportedPublish("beta", "unsupported", "Repost with your own words. Draft, audit and approval only: Signals has no publisher for it yet."),
+    publish: "draft_only",
+  },
   "linkedin/comment": assistOnlySurface("Draft/audit only; comment submission has no adapter."),
   "linkedin/direct_message": assistOnlySurface(
     "Draft/audit only; message and InMail sending have no adapter.",
@@ -151,6 +155,14 @@ export function canReachPublishAdapter(capability: PublishCapability): boolean {
  */
 export function isAssistOnlySurface(surface: SurfaceId): boolean {
   return WRITING_SURFACE_CAPABILITIES[surface].mandate === "assist_only";
+}
+
+/**
+ * Whether only a person can approve a draft of this surface, whatever policy the launch has. A repost
+ * puts the account's name next to somebody else's post (#563).
+ */
+export function needsExplicitApproval(surface: SurfaceId): boolean {
+  return isAssistOnlySurface(surface) || surface === REPOST_SURFACE;
 }
 
 export const ASSIST_ONLY_SURFACES: readonly SurfaceId[] = SURFACE_IDS.filter(isAssistOnlySurface);

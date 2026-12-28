@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Wind } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +28,8 @@ interface VariantDetailViewProps {
   runsPage: number;
   runsPageSize: number;
   projectionSourceRunId: string | null;
+  /** The post that this draft reposts, when it is a repost. */
+  repostSource?: ReactNode;
 }
 
 function parsePredictedMetrics(raw: string | null | undefined): Record<string, unknown> {
@@ -49,6 +52,7 @@ export function VariantDetailView({
   runsPage,
   runsPageSize,
   projectionSourceRunId,
+  repostSource,
 }: VariantDetailViewProps) {
   const predictedMetrics = parsePredictedMetrics(variant.predictedMetrics);
   const hasCompletedRunOnPage = projectionSourceRunId != null;
@@ -106,6 +110,8 @@ export function VariantDetailView({
           </div>
         </CardContent>
       </Card>
+
+      {repostSource}
 
       <Card>
         <CardHeader>
