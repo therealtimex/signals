@@ -2,6 +2,7 @@ import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { COMPANY_PROFILE_ENRICHMENT_TEMPLATE_NAME } from "@/lib/db/seed-templates";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
+import { hasStoredErrors } from "@/lib/workflows/stored-errors";
 
 export type OrgEnrichmentState = {
   status: "idle" | "pending" | "succeeded" | "partial" | "failed";
@@ -44,7 +45,7 @@ export function getOrgEnrichmentState(orgId: string): OrgEnrichmentState {
   const result = parseObject(run.result);
   const fieldsUpdated = stringArray(result.fieldsUpdated);
   const unresolvedFields = stringArray(result.unresolvedFields);
-  const errors = stringArray(result.errors).length > 0 || Boolean(run.errors);
+  const errors = stringArray(result.errors).length > 0 || hasStoredErrors(run.errors);
   let status: OrgEnrichmentState["status"];
   if (run.status === "pending" || run.status === "running" || run.status === "paused") {
     status = "pending";
