@@ -196,7 +196,7 @@ function isCarriedOverRestart(session: TerminalRuntimeSessionSnapshot): boolean 
 }
 
 /** Idle is only what RealTimeX reports as idle: no turn, no work in the background, nothing typed. */
-function isKnownIdle(session: TerminalRuntimeSessionSnapshot): boolean {
+export function isKnownIdle(session: TerminalRuntimeSessionSnapshot): boolean {
   return (
     session.chatLinkedTurnStateKnown === true &&
     session.untrackedInput === false &&

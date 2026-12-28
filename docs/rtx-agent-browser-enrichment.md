@@ -113,7 +113,9 @@ research lease and browser session.
   run row, a recorded step, or the dispatch settling), not from the `POST`, and it checks every 60 s
   and on each `GET` or `POST` of this endpoint. After 15 minutes without a heartbeat
   (`WORKFLOW_DISPATCH_LIVENESS_TIMEOUT_MS`), it asks RealTimeX what the run's terminal is doing:
-  - **idle**, or Signals has no RealTimeX API configured: the run fails;
+  - **idle**, or Signals has no RealTimeX API configured: the run fails. If RealTimeX says for certain
+    that the terminal is idle or closed, the running browser sessions that its agent created stop at the
+    same time, unless another unfinished run uses the thread (#388);
   - **busy**: the run is kept and checked again on the next pass. That holds for every run in the
     terminal, because RealTimeX doesn't say which runs its agent has in hand. So a run that was lost
     while another one works there fails once the terminal is idle, or at the timeout below;
@@ -128,6 +130,15 @@ research lease and browser session.
   research for at most 4 hours plus one pass after the run was sent. A run can normally wait for up to 24 hours
   before that. Passes start every 60 s; one that is still running
   when the next is due (RealTimeX slow to answer) delays it until it ends.
+- **A Company Profile Enrichment run ends earlier (#388)**: after 45 minutes without a sign of its agent, if
+  RealTimeX says for certain that every open terminal in its thread is idle, and that its own terminal is
+  one of them or was closed. The run fails with a message that says so, and the running browser sessions
+  that its agent created stop, unless another unfinished run uses the thread. A report that comes later still counts.
+  When the terminal is busy or isn't listed, or RealTimeX can't tell or doesn't answer, the terminal-run
+  timeout applies. It also applies alone when `WORKFLOW_TERMINAL_RUN_TIMEOUT_MS` is set
+  to a positive number. A sign is a heartbeat, a value that the run saved in the company's profile, or the end of a turn
+  in an open terminal of its thread. RealTimeX doesn't name the last turn of a closed terminal. An agent
+  that waits for a person's answer gives no sign either, so the 45 minutes count from its question while its terminal is open.
 - **A new `POST` is accepted once the run has failed**, and only then moves the template to a new
   thread. Poll for that instead of re-POSTing on a timer.
 

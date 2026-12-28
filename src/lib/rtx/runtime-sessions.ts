@@ -636,6 +636,24 @@ const BUSY_CHAT_LINKED_TURN_STATES = new Set([
 
 const ACTIVE_TERMINAL_SESSION_STATUSES = new Set(["running", "active", "started"]);
 
+/**
+ * What RealTimeX says of a terminal whose process has ended. After about an hour only its history has
+ * the terminal: `stopped` when it was closed, `completed` when the agent itself quit. `error` and
+ * `failed` aren't here, because an error can be reported for a terminal that runs on.
+ */
+const ENDED_TERMINAL_SESSION_STATUSES = new Set([
+  "closed",
+  "exited",
+  "stopped",
+  "ended",
+  "terminated",
+  "completed",
+]);
+
+export function hasTerminalSessionEnded(session: TerminalRuntimeSessionSnapshot): boolean {
+  return ENDED_TERMINAL_SESSION_STATUSES.has(session.status?.trim().toLowerCase() ?? "");
+}
+
 export type TerminalRuntimeSessionSnapshot = {
   id: string;
   aliases?: string[];

@@ -13,16 +13,20 @@ import {
   nextStepIndex,
 } from "@/lib/db/queries/workflows";
 import type { WorkflowRun } from "@/lib/db/types";
+import { getOrgValuesSavedAt } from "@/lib/db/queries/orgs";
 import type { EnvLike } from "@/lib/rtx/env";
 import {
   formatDeferredTerminalTeardownNote,
   type BrowserSessionTeardownResult,
 } from "@/lib/rtx/resource-teardown";
 import { stopRunOwnedBrowserSessions } from "@/lib/rtx/run-browser-teardown";
+import { isKnownIdle } from "@/lib/rtx/run-thread";
 import {
+  hasTerminalSessionEnded,
   inspectTerminalRuntimeSessions,
   isTerminalRuntimeSessionBusy,
   type TerminalRuntimeSessionInspection,
+  type TerminalRuntimeSessionSnapshot,
 } from "@/lib/rtx/runtime-sessions";
 import { requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
@@ -42,6 +46,8 @@ import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snow
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { WRITING_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/writing/writing-scope-token";
 import {
+  COMPANY_ENRICHMENT_SILENCE_MS,
+  COMPANY_ENRICHMENT_SILENT_SUMMARY,
   DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS,
   DISPATCH_LOST_ERROR_CODE,
   DISPATCH_LOST_SCOPED_SUMMARY,
@@ -140,7 +146,18 @@ export async function releaseTimedOutWorkflowTerminalRun(
   if (!isWorkflowRunTerminalTimeout(run, Date.now(), timeoutMs)) {
     return { released: false, runId, reason: "not_timed_out" };
   }
+  return endTerminalRun(run, { summary: TIMEOUT_SUMMARY }, env, fetchImpl);
+}
 
+/** Fail a run that nobody ended, and release its terminal and its agent's own browsers. */
+async function endTerminalRun(
+  run: WorkflowRun,
+  result: { summary: string; message?: string },
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+): Promise<{ released: boolean; runId: string; reason?: string; message?: string }> {
+  const runId = run.id;
+  const { summary } = result;
   const completedAt = Math.floor(Date.now() / 1000);
   // Only if the run is still as read: another release (another process, or the dispatch-liveness
   // sweep in the same pass) may have failed it, or the run may have finished, since.
@@ -148,8 +165,8 @@ export async function releaseTimedOutWorkflowTerminalRun(
   const revokedConfig = revokeUncertainDispatchScopes(run.config);
   const updated = failActiveWorkflowRunIfUnchanged(run.id, run.updatedAt, {
     completedAt,
-    errors: JSON.stringify([TIMEOUT_SUMMARY]),
-    result: JSON.stringify({ summary: TIMEOUT_SUMMARY, timedOut: true }),
+    errors: JSON.stringify([summary]),
+    result: JSON.stringify({ ...result, timedOut: true }),
     ...(revokedConfig !== undefined ? { config: revokedConfig } : {}),
   });
   if (!updated) {
@@ -181,7 +198,7 @@ export async function releaseTimedOutWorkflowTerminalRun(
       (boundedFetch) =>
         postWorkflowCompletionThreadMessage(
           updated,
-          { status: "failed", summary: TIMEOUT_SUMMARY },
+          { status: "failed", summary },
           env,
           boundedFetch,
         ),
@@ -202,7 +219,7 @@ export async function releaseTimedOutWorkflowTerminalRun(
     released: true,
     runId,
     message: [
-      TIMEOUT_SUMMARY,
+      summary,
       teardownNote.trim(),
       completionThreadMessage.posted ? "Completion summary posted to thread." : "",
     ]
@@ -230,6 +247,11 @@ export function isWorkflowRunDispatchLivenessExpired(
   const heartbeatMs = getWorkflowRunHeartbeatAtMs(run, latestStepCreatedAtSec);
   if (heartbeatMs <= 0) return false;
   return nowMs - heartbeatMs >= timeoutMs;
+}
+
+function hasConfigBlock(run: WorkflowRun, key: "companyEnrichment" | "contactWebResearch"): boolean {
+  const block = parseWorkflowRunConfig(run.config)[key];
+  return typeof block === "object" && block !== null;
 }
 
 type RunTerminalRef = {
@@ -302,11 +324,12 @@ function inspectThreadSessionsWithDeadline(
   ref: RunTerminalRef,
   env: EnvLike,
   fetchImpl: typeof fetch,
+  includeClosed = false,
 ): Promise<TerminalRuntimeSessionInspection> {
   return withRtxDeadline(
     (boundedFetch) =>
       inspectTerminalRuntimeSessions(
-        { workspaceSlug: ref.workspaceSlug, threadSlug: ref.threadSlug, includeClosed: false },
+        { workspaceSlug: ref.workspaceSlug, threadSlug: ref.threadSlug, includeClosed },
         env,
         boundedFetch,
       ),
@@ -320,6 +343,52 @@ function inspectThreadSessionsWithDeadline(
     env,
     fetchImpl,
   );
+}
+
+function inspectThreadOnce(
+  ref: RunTerminalRef,
+  cache: ThreadInspectionCache,
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+): Promise<TerminalRuntimeSessionInspection> {
+  const key = `${ref.workspaceSlug}\u0000${ref.threadSlug}`;
+  let inspection = cache.get(key);
+  if (!inspection) {
+    inspection = inspectThreadSessionsWithDeadline(ref, env, fetchImpl);
+    cache.set(key, inspection);
+  }
+  return inspection;
+}
+
+/**
+ * Whether RealTimeX says for certain that nobody works for this run (#388): every open terminal of its
+ * thread is idle, and its own terminal is one of them or is listed as ended. The list of open terminals
+ * leaves a closed one out just like one it doesn't know, so only the list with the closed ones tells
+ * them apart. No answer, an unknown state and a terminal that isn't listed at all are a no, and so is a
+ * turn that ended less than `quietMs` ago in one of the open terminals: its agent worked until then.
+ */
+async function isRunTerminalAtRest(
+  run: WorkflowRun,
+  cache: ThreadInspectionCache,
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+  quietMs = 0,
+): Promise<boolean> {
+  const ref = readRunTerminalRef(run);
+  if (!ref || ref.aliases.length === 0) return false;
+  const ownAliases = new Set(ref.aliases);
+  const isOwn = (session: TerminalRuntimeSessionSnapshot) =>
+    [session.id, ...(session.aliases ?? [])].some((alias) => ownAliases.has(alias));
+
+  const open = await inspectThreadOnce(ref, cache, env, fetchImpl);
+  if (!open.available || !open.sessions.every(isKnownIdle)) return false;
+  const quietSince = Date.now() - quietMs;
+  if (open.sessions.some((session) => (session.lastTurnCompleteAtMs ?? 0) > quietSince)) return false;
+  if (open.sessions.some(isOwn)) return true;
+
+  const all = await inspectThreadSessionsWithDeadline(ref, env, fetchImpl, true);
+  const own = all.sessions.filter(isOwn);
+  return own.length > 0 && own.every((session) => hasTerminalSessionEnded(session) || isKnownIdle(session));
 }
 
 /**
@@ -351,13 +420,7 @@ async function inspectRunTerminalActivity(
   // A run with no known session (an uncertain dispatch) can only be placed by its thread.
   const threadOnly = ownAliases.size === 0;
 
-  const key = `${ref.workspaceSlug}\u0000${ref.threadSlug}`;
-  let inspection = cache.get(key);
-  if (!inspection) {
-    inspection = inspectThreadSessionsWithDeadline(ref, env, fetchImpl);
-    cache.set(key, inspection);
-  }
-  const { available, sessions, unavailableReason } = await inspection;
+  const { available, sessions, unavailableReason } = await inspectThreadOnce(ref, cache, env, fetchImpl);
   if (!available) return unavailableReason === "not_configured" ? "idle" : "unknown";
   if (threadOnly) {
     return sessions.some((candidate) => isTerminalRuntimeSessionBusy(candidate)) ? "busy" : "idle";
@@ -386,16 +449,18 @@ export type LostWorkflowDispatchOutcome = {
  * #645: stop the browser sessions an agent created from a lost nurture run's thread, once, bounded
  * like the other RealTimeX calls in this pass. Nurture runs share their template's thread, so this
  * can include a session an earlier nurture run's agent made there, but stops nothing while another
- * run still uses the thread. Resolves to null for any other run. Never rejects: the run is already
- * failed.
+ * run still uses the thread. The same for web research, if its terminal is certainly idle or closed
+ * (#388); otherwise the late check stops them once they are quiet. Resolves to null for any other run.
+ * Never rejects: the run is already failed.
  */
-function ownedBrowserTeardownForLostNurtureRun(
+function ownedBrowserTeardownForLostRun(
   run: WorkflowRun,
+  isResearchAtRest: boolean,
   env: EnvLike,
   fetchImpl: typeof fetch,
 ): Promise<BrowserSessionTeardownResult | null> {
   const config = parseWorkflowRunConfig(run.config);
-  if (!isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
+  if (!isResearchAtRest && !isContactNurtureTemplateConfig(config)) return Promise.resolve(null);
   return withRtxDeadline(
     (boundedFetch) =>
       stopRunOwnedBrowserSessions(run, env, boundedFetch),
@@ -415,7 +480,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   env: EnvLike,
   fetchImpl: typeof fetch,
 ): Promise<LostWorkflowDispatchOutcome> {
-  const latestStepAt = getLatestWorkflowStepCreatedAt(run.id);
+  let latestStepAt = getLatestWorkflowStepCreatedAt(run.id);
   if (!isWorkflowRunDispatchLivenessExpired(run, latestStepAt, Date.now(), timeoutMs)) {
     return { released: false, runId: run.id, reason: "heartbeat_recent" };
   }
@@ -436,6 +501,16 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     )
   ) {
     return { released: false, runId: run.id, reason: "terminal_inspection_unavailable" };
+  }
+
+  // Asked before the run ends, because its terminal is released then.
+  const isResearchAtRest =
+    hasConfigBlock(run, "contactWebResearch") &&
+    (await isRunTerminalAtRest(run, cache, env, fetchImpl));
+  // A step that came in while RealTimeX was asked wins. A change of the run itself is noticed by the write below.
+  latestStepAt = getLatestWorkflowStepCreatedAt(run.id);
+  if (!isWorkflowRunDispatchLivenessExpired(run, latestStepAt, Date.now(), timeoutMs)) {
+    return { released: false, runId: run.id, reason: "heartbeat_recent" };
   }
 
   const lastHeartbeatAt = Math.floor(getWorkflowRunHeartbeatAtMs(run, latestStepAt) / 1000);
@@ -486,10 +561,10 @@ async function releaseLostWorkflowDispatchFromSnapshot(
 
   // Shared browser sessions are deliberately left alone: the research target is the shared,
   // signed-in `signals-publish` session, and a lost dispatch never owned it beyond the lease
-  // released here. A nurture run's agent may still have created a session of its own (#645): stop
+  // released here. The agent may still have created a session of its own (#645, #388): stop
   // only the running sessions RealTimeX records as created by an agent from this run's workspace
   // and thread (nurture runs share one thread, so possibly by an earlier run's agent), never `signals-publish`, and keep any session whose owner is not known.
-  const nurtureOwnedBrowserTeardown = ownedBrowserTeardownForLostNurtureRun(run, env, fetchImpl);
+  const pendingBrowserTeardown = ownedBrowserTeardownForLostRun(run, isResearchAtRest, env, fetchImpl);
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
     "workflow_dispatch_lost_resumable",
@@ -514,7 +589,7 @@ async function releaseLostWorkflowDispatchFromSnapshot(
     env,
     fetchImpl,
   ).catch(() => ({ posted: false }));
-  const ownedBrowserTeardown = await nurtureOwnedBrowserTeardown;
+  const ownedBrowserTeardown = await pendingBrowserTeardown;
 
   return {
     released: true,
@@ -593,6 +668,64 @@ export async function releaseLostWorkflowDispatches(
     else skipped.push({ runId: run.id, reason: outcome.reason ?? "skipped" });
   }
   return { scanned: activeRuns.length, released, skipped };
+}
+
+/** Signals has heard nothing of this company enrichment for 45 minutes, not even a value it saved. */
+function isSilentCompanyEnrichment(run: WorkflowRun): boolean {
+  if (run.status !== "running" || !hasConfigBlock(run, "companyEnrichment")) return false;
+  const { orgId } = parseWorkflowRunConfig(run.config);
+  const savedAt = typeof orgId === "string" ? getOrgValuesSavedAt(orgId, run.id) : 0;
+  const lastSignMs = Math.max(
+    getWorkflowRunHeartbeatAtMs(run, getLatestWorkflowStepCreatedAt(run.id)),
+    savedAt * 1000,
+  );
+  return Date.now() - lastSignMs >= COMPANY_ENRICHMENT_SILENCE_MS;
+}
+
+/**
+ * End the company enrichments that their agent has left (#388), so that its browser is given back within
+ * the hour and the company can be enriched again. A run ends only when nothing was heard of it for 45
+ * minutes, and RealTimeX says for certain that its terminal is idle or closed and names no turn that ended
+ * in that time; otherwise the general time limit ends it. A limit that somebody has set for all runs
+ * decides alone.
+ */
+export async function releaseSilentCompanyEnrichmentRuns(
+  env: EnvLike = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  if (Number.parseInt(env[WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV] ?? "", 10) > 0) return [];
+  const cache: ThreadInspectionCache = new Map();
+  const released: string[] = [];
+  for (const { id } of listRunningTerminalAgentWorkflowRuns().filter(isSilentCompanyEnrichment)) {
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one run at a time: ending one stops its browser sessions and writes several rows
+    if (await releaseIfLeft(id, cache, env, fetchImpl)) released.push(id);
+  }
+  return released;
+}
+
+async function releaseIfLeft(
+  runId: string,
+  cache: ThreadInspectionCache,
+  env: EnvLike,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  const readSilentRun = () => {
+    const run = getWorkflowRun(runId);
+    return run && isSilentCompanyEnrichment(run) ? run : null;
+  };
+  // The second look asks RealTimeX anew, and the run is read again after it: a turn or a report that
+  // came in the meantime wins.
+  for (const look of [cache, new Map()]) {
+    const run = readSilentRun();
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- the second look has to come after the first
+    const isLeft = run && await isRunTerminalAtRest(run, look, env, fetchImpl, COMPANY_ENRICHMENT_SILENCE_MS);
+    if (!isLeft) return false;
+  }
+  const run = readSilentRun();
+  if (!run) return false;
+  // The page of the company shows this message.
+  const summary = COMPANY_ENRICHMENT_SILENT_SUMMARY;
+  return (await endTerminalRun(run, { summary, message: summary }, env, fetchImpl)).released;
 }
 
 export async function releaseStaleWorkflowTerminalRuns(

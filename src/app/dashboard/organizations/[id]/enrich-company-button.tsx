@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { OrgEnrichmentState } from "@/lib/orgs/enrichment";
+import { COMPANY_ENRICHMENT_SILENT_SUMMARY } from "@/lib/rtx/workflow-run-watchdog-markers";
 import { RUN_WAITS_TEXT } from "@/lib/workflows/run-waits-text";
 
 const idle: OrgEnrichmentState = {
@@ -81,6 +82,10 @@ export function EnrichCompanyButton({ orgId }: { orgId: string }) {
         <p className="max-w-56 text-xs text-warning">
           Still missing: {state.unresolvedFields.join(", ")}
         </p>
+      ) : null}
+      {/* Only this message: other failed runs hold what RealTimeX answered or whatever the agent wrote. */}
+      {state.status === "failed" && !error && state.message === COMPANY_ENRICHMENT_SILENT_SUMMARY ? (
+        <p className="max-w-56 text-xs text-muted-foreground">{state.message}</p>
       ) : null}
       {error ? <p className="max-w-56 text-xs text-destructive" role="alert">{error}</p> : null}
     </div>

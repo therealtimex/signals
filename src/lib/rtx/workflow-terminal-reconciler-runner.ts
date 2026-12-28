@@ -8,6 +8,7 @@ import { sendWaitingRuns } from "@/lib/rtx/waiting-runs";
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   releaseLostWorkflowDispatches,
+  releaseSilentCompanyEnrichmentRuns,
   releaseStaleWorkflowTerminalRuns,
 } from "@/lib/rtx/workflow-run-terminal-watchdog";
 import { sweepRunbookJobs } from "@/lib/runbook/research-release";
@@ -42,6 +43,8 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  *    from `startedAt`), whatever their terminal reports. This used to run only from the scheduler,
  *    which installed Local Apps disable (`SIGNALS_SCHEDULER_ENABLED=0`), so a run whose terminal
  *    stayed busy had no upper bound there;
+ *    Company enrichments that their agent has left end earlier (#388), if RealTimeX says that their
+ *    terminal is idle or closed. That is a sweep of its own, because it has to ask;
  * 3. end overdue contact runbook jobs and close the sessions of ended ones (#733);
  * 4. replay durable terminal cleanup, which picks up the cleanup steps 1 and 2 just requested;
  * 5. send the runs that wait until the agent of their template is done (#556), after step 4 has closed
@@ -61,6 +64,7 @@ export async function runWorkflowTerminalMaintenancePass(
   deps: {
     releaseLostDispatches?: () => Promise<unknown>;
     releaseStaleRuns?: () => Promise<unknown>;
+    releaseSilentEnrichments?: () => Promise<unknown>;
     sweepRunbooks?: () => Promise<unknown>;
     reconcileCleanups?: () => Promise<unknown>;
     startFollowOns?: () => unknown;
@@ -69,9 +73,10 @@ export async function runWorkflowTerminalMaintenancePass(
     reportSweepFailure?: boolean;
   } = {},
 ): Promise<void> {
-  const [lostDispatches, staleRuns, runbooks] = await Promise.allSettled([
+  const [lostDispatches, staleRuns, silentEnrichments, runbooks] = await Promise.allSettled([
     Promise.resolve().then(deps.releaseLostDispatches ?? (() => releaseLostWorkflowDispatches())),
     Promise.resolve().then(deps.releaseStaleRuns ?? (() => releaseStaleWorkflowTerminalRuns())),
+    Promise.resolve().then(deps.releaseSilentEnrichments ?? (() => releaseSilentCompanyEnrichmentRuns())),
     Promise.resolve().then(deps.sweepRunbooks ?? (() => sweepRunbookJobs())),
   ]);
   if (lostDispatches.status === "rejected") {
@@ -79,6 +84,9 @@ export async function runWorkflowTerminalMaintenancePass(
   }
   if (staleRuns.status === "rejected") {
     console.warn("[workflow-terminal-cleanup] Stale terminal-run sweep failed:", staleRuns.reason);
+  }
+  if (silentEnrichments.status === "rejected") {
+    console.warn("[workflow-terminal-cleanup] Silent enrichment sweep failed:", silentEnrichments.reason);
   }
   if (runbooks.status === "rejected") {
     console.warn("[workflow-terminal-cleanup] Runbook job sweep failed:", runbooks.reason);
@@ -94,7 +102,7 @@ export async function runWorkflowTerminalMaintenancePass(
       .catch((error) => console.warn("[workflow-terminal-cleanup] Waiting runs were not sent:", error));
     await runLateBrowserCheck(deps.stopLateBrowsers ?? (() => stopLateAgentBrowserSessions()));
   }
-  if (deps.reportSweepFailure && [lostDispatches, staleRuns, runbooks].some((sweep) => sweep.status === "rejected")) {
+  if (deps.reportSweepFailure && [lostDispatches, staleRuns, silentEnrichments, runbooks].some((sweep) => sweep.status === "rejected")) {
     throw new Error("Startup workflow sweep failed");
   }
 }
