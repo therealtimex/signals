@@ -41,6 +41,8 @@ const APP = "http://127.0.0.1:3000";
 /** What the next retry meets instead of the real route. */
 let retryAnswer: (() => Response) | null = null;
 let agentTakesJob = true;
+/** What "Mark failed" meets instead of the real route. */
+let markAnswer: (() => Response) | null = null;
 /** What reading the jobs meets instead of the real route. */
 let readAnswer: (() => Response) | null = null;
 
@@ -50,6 +52,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const retried = /^\/api\/content\/publish-jobs\/([^/]+)\/retry$/.exec(url);
   if (retryAnswer && (retried || url === "/api/content/send-to-agent")) return retryAnswer();
   const failed = /^\/api\/content\/publish-jobs\/([^/]+)\/fail$/.exec(url);
+  if (failed && markAnswer) return markAnswer();
   if (failed) return markFailed(new Request(APP + url, init), { params: Promise.resolve({ id: failed[1] }) });
   if (retried) return retryJob(new Request(APP + url, init), { params: Promise.resolve({ id: retried[1] }) });
   if (url === "/api/content/send-to-agent") return sendToAgent(new Request(APP + url, init));
@@ -92,6 +95,7 @@ describe("Retry in the content list (#823)", () => {
     retryAnswer = null;
     agentTakesJob = true;
     readAnswer = null;
+    markAnswer = null;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     storageDir = mkdtempSync(join(tmpdir(), "signals-retry-list-tests-"));
     vi.stubEnv("STORAGE_DIR", storageDir);
@@ -332,19 +336,260 @@ describe("Retry in the content list (#823)", () => {
     await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
   });
 
-  it("says that the post was reported as published when an agent did so on an earlier attempt", async () => {
-    const { itemId, jobId } = await failedJob("post", { text: "Hello" });
-    const later = createPublishJob({
-      contentItemId: itemId, platforms: ["x"],
-      payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
-    });
-    markPublishJobLaunchFailed(later.id, "No", "launch_failed");
-    db.update(publishJobs).set({ status: "completed", targets: JSON.stringify([{ platform: "x", status: "published" }]) })
+  describe("Mark failed (#832)", () => {
+    const button = () => container.querySelector<HTMLButtonElement>('[data-action="Mark failed"]');
+    const hang = (jobId: string) => db.update(publishJobs)
+      .set({ status: "publishing", updatedAt: 100, targets: JSON.stringify([{ platform: "x", status: "publishing" }]) })
       .where(eq(publishJobs.id, jobId)).run();
+
+    async function pressMarkFailed() {
+      const found = await vi.waitFor(async () => {
+        await act(async () => {});
+        const entry = button();
+        if (!entry) throw new Error("no Mark failed entry");
+        return entry;
+      }, 5_000);
+      await act(async () => found.click());
+    }
+
+    it("ends an earlier attempt that hangs, and then the last one is sent again", async () => {
+      const { itemId, jobId: first } = await failedJob("post", { text: "Hello" });
+      const { id: last } = createPublishJob({
+        contentItemId: itemId, platforms: ["x"],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+      });
+      markPublishJobLaunchFailed(last, "No", "launch_failed");
+      hang(first);
+      await show(itemId);
+      await pressRetry();
+      expect(await problemShown()).toContain("choose Mark failed");
+      await pressMarkFailed();
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(listPublishJobsForContentItem(itemId).map(({ status }) => status)).toEqual(["failed", "failed"]);
+        expect(button()).toBeNull();
+        expect(alertShown()).toBeNull();
+      }, 5_000);
+      await pressRetry();
+      await vi.waitFor(() => expect(getContentItem(itemId)?.status).toBe("queued"), 5_000);
+    });
+
+    it("ends an earlier attempt that hangs, too, when the last one is published", async () => {
+      const { itemId, jobId: first } = await failedJob("post", { text: "Hello" });
+      const { id: last } = createPublishJob({
+        contentItemId: itemId, platforms: ["linkedin"], targets: [{ platform: "linkedin", status: "published" }],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["linkedin"], composedAt: 20 },
+      });
+      db.update(publishJobs).set({ status: "completed" }).where(eq(publishJobs.id, last)).run();
+      updateContentItem(itemId, { status: "published" });
+      hang(first);
+      await show(itemId);
+      await pressMarkFailed();
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(listPublishJobsForContentItem(itemId).map(({ status }) => status)).toEqual(["completed", "failed"]);
+        expect(button()).toBeNull();
+      }, 5_000);
+      expect(getContentItem(itemId)?.status).toBe("published");
+    });
+
+    it("notices when an earlier attempt ends after the last one", async () => {
+      const { itemId, jobId: first } = await failedJob("post", { text: "Hello" });
+      const { id: last } = createPublishJob({
+        contentItemId: itemId, platforms: ["x"],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+      });
+      markPublishJobLaunchFailed(last, "No", "launch_failed");
+      hang(first);
+      await show(itemId);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(button()).not.toBeNull();
+      }, 5_000);
+      router.refresh.mockClear();
+      await invokeAgentTool("complete_publish", { jobId: first, platform: "x", success: false, error: "The page didn't load", errorCode: "timeout" });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(button()).toBeNull();
+        expect(router.refresh).toHaveBeenCalled();
+      }, 15_000);
+    }, 30_000);
+
+    it("takes its message away when the post is published or has another attempt", async () => {
+      const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+      hang(jobId);
+      markAnswer = () => new Response(null, { status: 500 });
+      await show(itemId);
+      await pressMarkFailed();
+      await problemShown();
+      updateContentItem(itemId, { status: "published" });
+      await show(itemId);
+      expect(alertShown()).toBeNull();
+      updateContentItem(itemId, { status: "failed" });
+      await show(itemId);
+      expect(alertShown()).not.toBeNull();
+      const { id: later } = createPublishJob({
+        contentItemId: itemId, platforms: ["x"],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+      });
+      markPublishJobLaunchFailed(later, "No", "launch_failed");
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(alertShown()).toBeNull();
+      }, 15_000);
+    }, 30_000);
+
+    it("isn't offered on a failed post whose attempts have all ended", async () => {
+      const { itemId } = await failedJob("post", { text: "Hello" });
+      await show(itemId);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(container.querySelector('[data-action="Retry"]')).not.toBeNull();
+      }, 5_000);
+      expect(button()).toBeNull();
+    });
+
+    it("says why when the attempt has ended or has news since the page was read", async () => {
+      const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+      for (const [status, reason] of [["publishing", "had news in the last 30 minutes"], ["completed", "has ended already"]] as const) {
+        hang(jobId);
+        await act(async () => root.render(null));
+        await show(itemId);
+        await vi.waitFor(async () => {
+          await act(async () => {});
+          expect(button()).not.toBeNull();
+        }, 5_000);
+        db.update(publishJobs).set({ status, updatedAt: Math.floor(Date.now() / 1000) }).where(eq(publishJobs.id, jobId)).run();
+        await pressMarkFailed();
+        expect(await problemShown()).toContain(reason);
+        expect(button()).toBeNull();
+      }
+    });
+
+    it.each([
+      ["a server error", () => new Response(null, { status: 500 }), "Signals couldn't mark this attempt as failed"],
+      ["no connection", () => { throw new TypeError("Failed to fetch"); }, "Signals didn't answer"],
+    ])("says so when it meets %s", async (_name, answer, expected) => {
+      const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+      hang(jobId);
+      markAnswer = answer;
+      await show(itemId);
+      await pressMarkFailed();
+      expect(await problemShown()).toContain(expected);
+      expect(button()).not.toBeNull();
+    });
+  });
+
+  it("offers Edit and names the published post when a report ended the attempt of an edited text (#832)", async () => {
+    const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+    updateContentItem(itemId, { status: "draft", body: "Edited" });
+    await sendToAgent(new Request(`${APP}/api/content/send-to-agent`, {
+      method: "POST", body: JSON.stringify({ contentItemId: itemId, platforms: ["x"], text: "Edited" }),
+    }));
+    await invokeAgentTool("complete_publish", { jobId, platform: "x", success: true, handle: "@me", platformPostId: "123" });
     await show(itemId);
-    await pressRetry();
-    expect(await problemShown()).toContain("An agent reported this post as published, so Signals doesn't send it again.");
-    expect(listPublishJobsForContentItem(itemId)).toHaveLength(2);
+    const link = await vi.waitFor(async () => {
+      await act(async () => {});
+      const found = container.querySelector<HTMLAnchorElement>("tbody a");
+      if (!found) throw new Error("no link in the list");
+      return found;
+    }, 5_000);
+    expect(link.href).toBe("https://x.com/i/status/123");
+    expect(container.querySelector("tbody")!.textContent).toContain("An agent reported this post as published with another text or other media.");
+    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
+    expect(container.querySelector('[data-action="Edit"]')).not.toBeNull();
+    expect(container.querySelector("tbody")!.textContent).toContain("choose Edit");
+
+    updateContentItem(itemId, { status: "approved" });
+    await show(itemId);
+    expect(container.querySelector('[data-action="Edit"]')).toBeNull();
+    expect(container.querySelector("tbody")!.textContent).toContain("To send what it has now, ask your agent.");
+  });
+
+  it("says of the same text only that it is published, when a replaced attempt reported it (#832)", async () => {
+    const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+    db.update(publishJobs).set({ status: "superseded" }).where(eq(publishJobs.id, jobId)).run();
+    await sendToAgent(new Request(`${APP}/api/content/send-to-agent`, {
+      method: "POST", body: JSON.stringify({ contentItemId: itemId, platforms: ["x"], text: "Hello" }),
+    }));
+    await invokeAgentTool("complete_publish", { jobId, platform: "x", success: true, handle: "@me", platformPostId: "123" });
+    await show(itemId);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector<HTMLAnchorElement>("tbody a")?.href).toBe("https://x.com/i/status/123");
+    }, 5_000);
+    const text = container.querySelector("tbody")!.textContent;
+    expect(text).toContain("An agent reported this post as published, so Retry doesn't send it.");
+    expect(text).not.toContain("another text");
+    expect(container.querySelector('[data-action="Retry"]')).toBeNull();
+  });
+
+  describe("a failed post for which a post is recorded (#832)", () => {
+    const actions = () => [...container.querySelectorAll<HTMLElement>("tbody [data-action]")].map(({ dataset }) => dataset.action);
+    const rowText = () => container.querySelector("tbody")!.textContent!;
+    const report = (jobId: string) => invokeAgentTool("complete_publish", { jobId, platform: "x", success: true, handle: "@me", platformPostId: "123" });
+    /** Shows the post once its job is read. */
+    async function shows(itemId: string, text: string) {
+      const content = [getContentItem(itemId)!];
+      await act(async () => {
+        root.render(createElement(ContentListClient, { content, total: 1, page: 1, pageSize: 25 }));
+      });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(rowText()).toContain(text);
+      }, 5_000);
+      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(actions()).not.toContain("Retry");
+      expect(container.querySelector<HTMLAnchorElement>("tbody a")?.href).toBe("https://x.com/i/status/123");
+    }
+    const OTHER = "An agent reported this post as published with another text or other media.";
+
+    it("has Edit and the note when its text was changed since", async () => {
+      const { itemId, jobId } = await failedJob("post", { text: "Hello" });
+      updateContentItem(itemId, { body: "Changed" });
+      await report(jobId);
+      await shows(itemId, `${OTHER} To send what it has now, choose Edit`);
+      expect(actions()).toContain("Edit");
+    });
+
+    it("has Edit and the note when the attempt with the changed text had failed by itself", async () => {
+      const { itemId, jobId: first } = await failedJob("post", { text: "Hello" });
+      updateContentItem(itemId, { status: "draft", body: "Edited" });
+      const second = await sendToAgent(new Request(`${APP}/api/content/send-to-agent`, {
+        method: "POST", body: JSON.stringify({ contentItemId: itemId, platforms: ["x"], text: "Edited" }),
+      }));
+      const { jobId } = await second.json();
+      await invokeAgentTool("complete_publish", { jobId, platform: "x", success: false, error: "The page didn't load", errorCode: "timeout" });
+      await report(first);
+      await shows(itemId, `${OTHER} To send what it has now, choose Edit`);
+      expect(actions()).toContain("Edit");
+    });
+
+    it("doesn't speak of another text when a replaced attempt had the same", async () => {
+      const { itemId, jobId: first } = await failedJob("post", { text: "Hello" });
+      db.update(publishJobs).set({ status: "superseded" }).where(eq(publishJobs.id, first)).run();
+      const later = createPublishJob({
+        contentItemId: itemId, platforms: ["x"], targets: [{ platform: "x", status: "failed", errorCode: "timeout" }],
+        payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms: ["x"], composedAt: 20 },
+      });
+      db.update(publishJobs).set({ status: "failed" }).where(eq(publishJobs.id, later.id)).run();
+      await report(first);
+      await show(itemId);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(rowText()).toContain("An agent reported this post as published, so Retry doesn't send it.");
+      }, 5_000);
+      expect(rowText()).not.toContain("another text");
+      expect(actions()).not.toContain("Retry");
+    });
+
+    it("names the agent on a quote, which the editor would send as an ordinary post", async () => {
+      const { itemId, jobId } = await failedJob("post", { text: "Worth reading", kind: "quote", sourcePostUrl: SOURCE });
+      updateContentItem(itemId, { body: "Changed" });
+      await report(jobId);
+      await shows(itemId, `${OTHER} To send what it has now, ask your agent.`);
+      expect(actions()).not.toContain("Edit");
+    });
   });
 
   describe("on a failed post of the writing workflow", () => {

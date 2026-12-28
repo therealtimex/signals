@@ -111,10 +111,11 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 
 | Endpoint | Role |
 |----------|------|
-| `POST /api/content/send-to-agent` | Queue publish job + launch agent |
+| `POST /api/content/send-to-agent` | Queue publish job + launch agent. `alreadyPublished` in the answer names posts of this item that are recorded for the job's profiles |
 | `GET /api/content/publish-jobs` | Poll job status from Content list |
 | `GET`, `POST /api/content/publish-jobs/:id` | What the publish scripts ask: the job, and for a LinkedIn repost the one run that may post |
 | `POST /api/content/publish-jobs/:id/open-thread` | Focus RTX on job thread |
+| `POST /api/content/publish-jobs/:id/fail` | "Mark failed": ends a job that is queued or publishing and had no news for 30 minutes, also when it isn't the last one of the post. Otherwise `errorCode` says why not: `job_not_stale`, `job_ended` or `not_found` |
 | `POST /api/content/publish-jobs/:id/retry` | Send a failed job again as a new job. No body: text, kind, source post, further posts, media and targets come from the failed job. Refused, for example, while a job of the post is running and when Signals has already recorded an agent's report that the post is published for every target of that job, also on an earlier attempt. If that holds for only some targets, the new job normally goes to the others |
 | `POST /api/content/publish` | **410 Gone** — use send-to-agent |
 
@@ -123,7 +124,7 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 - `get_publish_job` — payload snapshot + media paths
 - `prepare_platform_target` — acquire the session lease, switch when supported, and verify the live identity
 - `update_publish_job` — mark target in-flight and renew its lease
-- `complete_publish` — record success/failure and acting `targetId`; creates `content_posts`
+- `complete_publish` — record success/failure and acting `targetId`; creates `content_posts`. A success is stored also after the target had failed
 - `check_published_post` — after a successful X publish, read the post once and compare it with what was sent
 - `release_platform_target` — release the lease in a finally/cleanup step
 
