@@ -12,6 +12,10 @@ export type FakeSession = {
   /** RealTimeX's id for this start of the terminal, and the end of the last turn it saw end. */
   attemptId?: string;
   lastTurnCompleteAtMs?: number;
+  /** `running` unless given. The list of open sessions leaves out one that is closed. */
+  status?: string;
+  /** RealTimeX names another thread for it than the one that was asked for. */
+  namedThread?: string;
 };
 
 export type RunThreadHost = ReturnType<typeof createRunThreadHost>;
@@ -30,6 +34,12 @@ export function createRunThreadHost() {
     workspace: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out" | "hang",
     /** What the call that makes a thread answers. Except for "refused", the thread is there then. */
     creation: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out",
+    /** Ending a session. "unconfirmed": it ends, and the answer says it failed. */
+    ending: "ok" as "ok" | "unconfirmed" | "hang",
+    ended: [] as Array<{ id: string; body: Record<string, unknown> }>,
+    /** What this version of RealTimeX says that it can do. */
+    capabilities: {} as Record<string, unknown>,
+    whileListing: null as null | (() => void),
     whileSending: null as null | (() => void),
     /** The calls that can't take longer than their time limit. */
     limited: [] as string[],
@@ -76,13 +86,16 @@ export function createRunThreadHost() {
       state.asked.push(threadSlug);
       if (state.listing === "hang") return new Promise<Response>(() => {});
       if (state.listing === "fails") return json({ success: false, error: "relay" }, 503);
-      const session = state.sessions.get(threadSlug);
+      state.whileListing?.();
+      const stored = state.sessions.get(threadSlug);
+      const isLeftOut = url.searchParams.get("includeClosed") === "false" && stored?.status === "closed";
+      const session = isLeftOut ? undefined : stored;
       const sessions = session
           ? [{
               id: session.id ?? `cli-agent:${threadSlug}`,
-              status: "running",
+              status: session.status ?? "running",
               workspaceSlug: "signals",
-              threadSlug,
+              threadSlug: session.namedThread ?? threadSlug,
               ...(session.stateUnknown
                 ? {}
                 : {
@@ -105,6 +118,7 @@ export function createRunThreadHost() {
       // Grouped as the host does it.
       return json({
         success: true,
+        capabilities: state.capabilities,
         workspaces: sessions.length
           ? [{ workspaceSlug: "signals", totalCount: 1, threads: [{ threadSlug, totalCount: 1, sessions }] }]
           : [],
@@ -125,6 +139,18 @@ export function createRunThreadHost() {
         terminalDispatchAccepted: true,
         descriptor: { id: session.id ?? `cli-agent:${slug}` },
       });
+    }
+    if (url.pathname.startsWith("/cli/terminate-terminal-session/")) {
+      state.ended.push({ id: slug, body });
+      if (state.ending === "hang") return new Promise<Response>(() => {});
+      for (const [threadSlug, session] of state.sessions) {
+        if ((session.id ?? `cli-agent:${threadSlug}`) !== slug) continue;
+        // As RealTimeX does it: with a guard it ends no session whose turn is running.
+        if (body.guard && session.pending) return json({ success: false, code: "TERMINAL_SESSION_BUSY" }, 409);
+        session.status = "closed";
+        session.pending = null;
+      }
+      return state.ending === "ok" ? json({ success: true }) : json({ success: false, error: "relay" }, 503);
     }
     if (url.pathname.endsWith("/open-launcher")) return json({ success: true });
     return json({ error: `Unexpected request: ${url}` }, 500);

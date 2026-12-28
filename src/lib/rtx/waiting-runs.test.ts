@@ -921,6 +921,19 @@ describe("runs that wait in Signals (#556)", () => {
       });
     });
 
+    it("gives the goal back and blocks the task when a person cancels it at work (#850)", async () => {
+      const { contact, answer, freeThread } = await dispatchBehindAnother();
+      freeThread();
+      expect((await pass()).sent).toEqual([answer.workflowRunId]);
+      const response = await stopRun(
+        new Request("http://localhost/stop", { method: "POST", body: JSON.stringify({ endAgentSession: true }) }),
+        { params: Promise.resolve({ id: answer.workflowRunId }) },
+      );
+      expect(await response.json()).toMatchObject({ status: "cancelled", agent: "ended" });
+      expect(getContactById(contact.id)?.relationshipGoalStatus ?? null).toBeNull();
+      expect(getTaskById(answer.taskId)?.status).toBe("blocked");
+    });
+
     it("cancels and gives the goal back together, or neither", async () => {
       const { contact, answer } = await dispatchBehindAnother();
       db.run(sql`CREATE TEMP TRIGGER no_task_change BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'locked'); END`);
