@@ -210,10 +210,12 @@ describe("callers of a run that waits", () => {
         return String(input).includes("/cli/send-message/") ? new Response("{}", { status: 503 }) : taken;
       });
       await sendWaitingRuns();
-      expect(host.state.sent).toHaveLength(1);
+      // The run itself, once, and then the report of its end.
+      const isReport = () => host.state.sent.map(({ body }) => body.skipTerminalDispatch === true);
+      expect(isReport()).toEqual([false, true]);
       expect(getWorkflowRun(runId)!.status).toBe("failed");
       expect((await report()).cascadeResult.contactsNotPassedOn).toBeUndefined();
-      expect(host.state.sent).toHaveLength(1);
+      expect(isReport()).toEqual([false, true]);
     });
 
     it("one that a stop of Signals left behind goes out once, also when it has to wait first", async () => {

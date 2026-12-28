@@ -474,7 +474,7 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(result.success).toBe(true);
     expect(getWorkflowRun(run.id)!.status).toBe("completed");
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]![1].status).toBe("completed");
+    expect(getWorkflowRun(post.mock.calls[0]![0].id)!.status).toBe("completed");
   });
 
   it("posts the reported status to the thread when the write applies", async () => {
@@ -498,7 +498,7 @@ describe("complete_workflow_run terminal teardown", () => {
     await handleCompleteWorkflowRun({ runId: run.id, status: "failed" });
 
     expect(getWorkflowRun(run.id)!.status).toBe("failed");
-    expect(post.mock.calls[0]![1].status).toBe("failed");
+    expect(getWorkflowRun(post.mock.calls[0]![0].id)!.status).toBe("failed");
   });
 
   it("unions explicit, stored, and birth cohorts while leaving config as fallback only", async () => {

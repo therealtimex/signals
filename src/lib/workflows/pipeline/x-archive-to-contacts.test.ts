@@ -421,7 +421,7 @@ describe("from an X archive to contacts with names (#183)", () => {
     const { continuation } = JSON.parse(pipelineRuns()[1].result!) as PipelineRunResult;
     expect(continuation).toMatchObject({ outcome: "stopped", remaining: 20 });
     expect(continuation!.message).toContain("X limits profile lookups for now.");
-    expect(threadMessages.join("\n")).toContain(continuation!.message);
+    expect(threadMessages.at(-1)).toContain(": Completed, but it stopped early. The reason is on the run page.\nContacts: 50 processed, 20 left.\n");
   }, 60_000);
 
   /** Contacts with a picture and without an X account, before all others in the queue. */

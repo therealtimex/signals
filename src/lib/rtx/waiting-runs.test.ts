@@ -553,7 +553,11 @@ describe("runs that wait in Signals (#556)", () => {
       }
       expect(read(id).status).toBe("failed");
       expect((await pass()).sent).toEqual([]);
-      expect(host.state.sent).toHaveLength(1);
+      // It had its thread already, and that one gets the report of its end.
+      expect(host.state.sent).toHaveLength(2);
+      expect(host.state.sent[1].body).toMatchObject({
+        skipTerminalDispatch: true, message: expect.stringContaining(`Run \`${id}\`: Failed. The reason is on the run page.`),
+      });
     });
 
     it("a send that hangs doesn't hold up the pass, and isn't repeated", async () => {
@@ -715,6 +719,59 @@ describe("runs that wait in Signals (#556)", () => {
     });
   });
 
+  describe("the conversation that started a run", () => {
+    const replyThread = { threadSlug: "caller" };
+    const startFrom = (input: object = {}) =>
+      invokeAgentTool("start_workflow", { templateId, replyThread, ...input }) as Promise<{ runId: string; threadSlug: string; replyThread?: object }>;
+    const reports = () => host.state.sent.filter(({ body }) => String(body.message).includes("This is a report from Signals."))
+      .map(({ threadSlug, body }) => [threadSlug, String(body.message).split("\n").find((line) => line.startsWith("Run "))]);
+    beforeEach(() => void host.state.threads.set("caller", "Planning"));
+
+    it("gets the report of a run that has waited, as well as the run's own one", async () => {
+      const first = await startFrom();
+      expect(first).toMatchObject({ threadSlug: "thread-1", replyThread: { reportGoesTo: "reply_thread" } });
+      const second = await startFrom();
+      expect(second).toMatchObject({ waiting: { behindRunId: first.runId }, replyThread: { reportGoesTo: "reply_thread" } });
+      finish(first.runId);
+      idle(first.threadSlug);
+      expect((await pass()).sent).toEqual([second.runId]);
+      expect(lastBrief()).not.toContain("caller");
+      await invokeAgentTool("complete_workflow_run", { runId: second.runId, status: "completed" });
+      const text = `Run \`${second.runId}\`: Completed.`;
+      expect(reports()).toEqual([["thread-1", text], ["caller", text]]);
+    });
+
+    it("isn't used when RealTimeX doesn't find it, and the run starts all the same", async () => {
+      const run = await startFrom({ replyThread: { threadSlug: "gone" } });
+      expect(run).toMatchObject({ status: "running", replyThread: { reportGoesTo: "run_thread", ignored: "not_found" } });
+      expect(read(run.runId).config).not.toContain("_replyThread");
+      expect(await invokeAgentTool("start_workflow", { templateId, freshThread: true })).not.toHaveProperty("replyThread");
+    });
+
+    it("is told when a run is cancelled while it waits, by a person or after a day", async () => {
+      await startFrom();
+      const [second, third] = [await startFrom(), await startFrom()];
+      expect(cancelWaitingRun(second.runId)).toBe(true);
+      later(25 * HOUR);
+      expect((await pass()).cancelled).toEqual([third.runId]);
+      await vi.waitFor(() => expect(reports()).toEqual([second, third].map(({ runId }) =>
+        ["caller", `Run \`${runId}\`: Cancelled. No agent got it.`])));
+    });
+
+    it("is told when a run fails that has waited, without the reason", async () => {
+      const contact = createContact({ name: "Lee Probe" });
+      const first = await startFrom();
+      const second = await startFrom({ config: { targetContactId: contact.id } });
+      archiveContact(contact.id, "test");
+      finish(first.runId);
+      idle(first.threadSlug);
+      expect((await pass()).failed).toEqual([second.runId]);
+      await vi.waitFor(() => expect(reports()).toEqual([
+        ["caller", `Run \`${second.runId}\`: Failed. The reason is on the run page.`],
+      ]));
+    });
+  });
+
   describe("the maintenance pass", () => {
     const steps = (order: string[], failing: string[] = []) =>
       Object.fromEntries(
@@ -820,9 +877,7 @@ describe("runs that wait in Signals (#556)", () => {
     it("keeps the thread for its report, and uses it when it is sent", async () => {
       host.state.threads.set("thread-of-the-caller", "Planning");
       const { answer, freeThread } = await dispatchBehindAnother({ threadSlug: "thread-of-the-caller" });
-      expect(readWaitingRunRecord(read(answer.workflowRunId).config)?.start.replyThread).toEqual({
-        threadSlug: "thread-of-the-caller",
-      });
+      expect(answer).toMatchObject({ waiting: {}, replyThread: { reportGoesTo: "reply_thread" } });
       freeThread();
       await pass();
       expect(JSON.parse(read(answer.workflowRunId).config!)._replyThread).toMatchObject({

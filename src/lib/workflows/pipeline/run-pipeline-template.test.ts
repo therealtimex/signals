@@ -8,7 +8,7 @@ import {
   planProfilePipelineRun,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { createTemplate, getTemplate } from "@/lib/db/queries/workflow-templates";
-import { createWorkflowRun, getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
+import { createWorkflowRun, getWorkflowRun, listWorkflowSteps, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { getRtxRefsFromRunConfig } from "@/lib/agents/run-template-via-rtx";
 import { seedCachedAvatar } from "@/test/profile-pipeline-fixture";
 import { db } from "@/lib/db/client";
@@ -202,9 +202,11 @@ describe("runPipelineTemplate", () => {
       String(url).includes("/cli/send-message/"),
     );
     expect(refusedPosts).toHaveLength(2 + pipelineConfig.steps.length);
+    // The end is stored before its report goes out, so that one is a failed step instead.
     expect(JSON.parse(completed?.errors ?? "[]")).toEqual(
-      refusedPosts.map(() => refusal),
+      refusedPosts.slice(1).map(() => refusal),
     );
+    expect(completed?.steps.find((step) => step.tool === "completion_card")).toMatchObject({ status: "failed", error: refusal });
   });
 
   it("reuses the template's dedicated thread across runs", async () => {
@@ -271,16 +273,18 @@ describe("runPipelineTemplate", () => {
     await runPipelineTemplate(runOptions);
 
     const kickoffs = appended.filter((message) =>
-      message.includes("Contact profile pipeline"),
+      message.includes("backlog **"),
     );
     expect(kickoffs).toHaveLength(2);
     expect(kickoffs[0]).toMatch(/^Run #1 — /);
     expect(kickoffs[1]).toMatch(/^Run #2 — /);
     expect(kickoffs[0]).not.toBe(kickoffs[1]);
-    // Every message is labelled, not just the kickoff, so interleaved runs stay separable.
-    // Step summaries and the final line are labelled too, so interleaved runs stay separable.
-    expect(appended.length).toBeGreaterThan(kickoffs.length);
-    expect(appended.every((message) => /^Run #[12] — /.test(message))).toBe(true);
+    // Step summaries are labelled too, so interleaved runs stay separable. The report at the end names
+    // the run by its id, as the kickoff does.
+    const reports = appended.filter((message) => message.includes("This is a report from Signals."));
+    expect(reports).toHaveLength(2);
+    reports.forEach((report, index) => expect(kickoffs[index]).toContain(/^Run (`.+?`): Completed\.$/m.exec(report)![1]));
+    expect(appended.filter((message) => !reports.includes(message)).every((message) => /^Run #[12] — /.test(message))).toBe(true);
   });
 
   it("opens a throwaway thread when freshThread is set, leaving the pointer intact", async () => {
@@ -337,8 +341,7 @@ describe("runPipelineTemplate", () => {
   it("refuses concurrent non-explicit runs with PIPELINE_RUN_ACTIVE", async () => {
     const template = createPipelineTemplate();
 
-    const first = await runPipelineTemplate({ templateId: template.id });
-    expect(first.success).toBe(true);
+    createWorkflowRun({ templateId: template.id, workflowType: "enrich", status: "running" });
 
     const second = await runPipelineTemplate({ templateId: template.id });
     expect(second).toEqual({
@@ -385,6 +388,9 @@ describe("runPipelineTemplate", () => {
     });
     expect(started.success).toBe(true);
     if (!started.success) return;
+    updateWorkflowRun(started.workflowRunId, {
+      config: JSON.stringify({ templateName: template.name, rtxWorkspaceSlug: "signals", rtxThreadSlug: "thread-1" }),
+    });
 
     await executePipelineRun({
       workflowRunId: started.workflowRunId,

@@ -116,7 +116,7 @@ describe("the next steps on the run page", () => {
   it.each([
     ["reply_thread", "posted", "report", "Signals put a short report into the thread that this run was started from."],
     ["run_thread", "posted", "correction", "Signals put a short corrected report into the thread of this run."],
-    ["reply_thread", "refused", "report", "Signals couldn't put its report into the thread that this run was started from. It is in no other thread."],
+    ["reply_thread", "refused", "report", "Signals couldn't put its report into the thread that this run was started from."],
     ["run_thread", "unknown", "report", "It isn't known whether the report from Signals reached the thread of this run. Signals doesn't send it again."],
   ])("say what became of the report: %s, %s", (thread, state, kind, sentence) => {
     const run = nurtureRun("completed");
@@ -130,6 +130,17 @@ describe("the next steps on the run page", () => {
     expect(text(run.id).endsWith(state === "refused"
       ? sentence
       : `${sentence} The state of the run has changed since then, and no other report follows.`)).toBe(true);
+  });
+
+  it("say it for both threads when the run was started from another one", () => {
+    const run = nurtureRun("completed");
+    for (const [thread, state] of [["run_thread", "posted"], ["reply_thread", "refused"]]) {
+      createWorkflowStep({
+        workflowRunId: run.id, stepIndex: 1, stepType: "tool_call", status: "completed", tool: "completion_card", durationMs: 0,
+        input: JSON.stringify({ kind: "report", thread, saidWatchdogFailed: false, runStatus: "completed" }), output: JSON.stringify({ state }),
+      });
+    }
+    expect(text(run.id)).toContain("Signals put a short report into the thread of this run. Signals couldn't put its report into the thread that this run was started from.");
   });
 
   it("say that there was no report, and why when Signals knows it", () => {

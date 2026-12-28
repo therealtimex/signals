@@ -1,4 +1,4 @@
-/** The report of a nurture run goes to one thread, once (#553). */
+/** The report of a nurture run goes once to its thread and to the one that started it (#553). */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +38,7 @@ function nurtureRun(config: Record<string, unknown> = {}, status: WorkflowRun["s
   });
 }
 const post = (runId: string, impl: typeof fetch) =>
-  postWorkflowCompletionThreadMessage(getWorkflowRun(runId)!, { status: "completed", summary: "Lee Probe" }, env, impl);
+  postWorkflowCompletionThreadMessage(getWorkflowRun(runId)!, env, impl);
 const cards = (runId: string) => listWorkflowSteps(runId).flatMap((step) => readCompletionCardStep(step) ?? []);
 
 let storageDir = "";
@@ -66,13 +66,16 @@ describe("the report to a thread", () => {
     expect(cards(run.id)).toEqual([{ kind: "report", thread: "run_thread", saidWatchdogFailed: false, runStatus: "completed", state: "posted" }]);
   });
 
-  it("goes to the thread the run was started from, and to no other when that fails", async () => {
+  it("goes to the thread the run was started from, too", async () => {
     const run = nurtureRun({ [REPLY_THREAD_CONFIG_KEY]: { workspaceSlug: "signals", threadSlug: "starting-thread" } });
     const { messages, impl } = rtx(json({ success: false, error: "Thread not found" }, 404));
-    expect(await post(run.id, impl)).toMatchObject({ posted: false, state: "refused" });
-    expect(messages.map(({ thread }) => thread)).toEqual(["signals/starting-thread"]);
-    expect(buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.report)
-      .toMatchObject({ sent: true, step: { thread: "reply_thread", state: "refused" }, isRunChangedSince: false });
+    expect(await post(run.id, impl)).toMatchObject({ posted: false, state: "refused", replyThread: { state: "refused" } });
+    expect(messages.map(({ thread }) => thread)).toEqual(["signals/own-thread", "signals/starting-thread"]);
+    expect(messages[1]!.text).toBe(messages[0]!.text);
+    expect(buildNurtureNextStepsView(getWorkflowRun(run.id)!)!.report).toMatchObject({
+      sent: true, isRunChangedSince: false,
+      steps: [{ thread: "run_thread", state: "refused" }, { thread: "reply_thread", state: "refused" }],
+    });
   });
 
   it("is sent once when two ends of the run are reported together", async () => {
