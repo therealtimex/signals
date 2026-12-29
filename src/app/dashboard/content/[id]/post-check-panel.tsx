@@ -20,6 +20,8 @@ const NUMBER_LABELS: Record<PostNumber, string> = {
   views: "Views",
 };
 
+const READ_IN = { api: "through the X API", browser: "in the RealTimeX Browser" };
+
 const EARLIER_CHECKS = 5;
 
 function Finding({ label, finding }: { label: string; finding: CheckFinding }) {
@@ -62,7 +64,8 @@ function CheckResult({ check }: { check: PostCheck }) {
             <div key={name}>
               <dt className="text-muted-foreground">{NUMBER_LABELS[name]}</dt>
               <dd className={check.numbers![name] === null ? "text-muted-foreground" : "font-medium tabular-nums"}>
-                {check.numbers![name]?.toLocaleString("en-US") ?? "Not reported by X"}
+                {check.numbers![name]?.toLocaleString("en-US") ??
+                  (check.readIn === "browser" ? "Not read" : "Not reported by X")}
               </dd>
             </div>
           ))}
@@ -98,14 +101,18 @@ export function PostCheckPanel({
         <div className="space-y-1">
           <h3 className="text-sm font-medium">{title}</h3>
           <p className="text-sm text-muted-foreground">
-            Compares the post on X with what was sent and reads its numbers. Each check reads one post
-            with the connected X account.
+            Compares the post on X with what was sent and reads its numbers. Each check reads one post,
+            through the X API or, without API access, in the RealTimeX Browser.
           </p>
         </div>
         <CheckPostButton contentItemId={contentItemId} platformPostId={platformPostId} />
         {last ? (
           <div className="space-y-2 border-t pt-4">
-            <p className="text-xs text-muted-foreground">Checked {formatDate(last.checkedAt)}</p>
+            <p className="text-xs text-muted-foreground">
+              Checked {formatDate(last.checkedAt)}
+              {last.readIn && ` ${READ_IN[last.readIn]}`}
+              {last.readIn && last.askedAs && ` as ${last.askedAs}`}
+            </p>
             <CheckResult check={last} />
           </div>
         ) : (

@@ -53,7 +53,7 @@ function mayBeRunning(entry: RtxBrowserSessionEntry): boolean {
   return entry.running !== false;
 }
 
-function isPersonInControl(entry: RtxBrowserSessionEntry): boolean {
+export function isPersonInControl(entry: RtxBrowserSessionEntry): boolean {
   return entry.control?.mode === "person" || Boolean(entry.control?.person?.since);
 }
 

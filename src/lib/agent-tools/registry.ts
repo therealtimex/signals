@@ -1226,7 +1226,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   check_published_post: {
     name: "check_published_post",
     description:
-      "Read one X post that Signals published, once, with the connected X account that published it. Compares text, media and links with what was sent and stores the numbers X reports. Each finding is right, not_right or not_checked with the reason. Changes nothing on X and never retries by itself.",
+      "Read one X post that Signals published, once: with the connected X account that published it or, without a usable X API sign-in, in the browser session that published it (release your lease on it first). Compares text, media and links with what was sent and stores the numbers X shows. Each finding is right, not_right or not_checked with the reason. Changes nothing on X and never retries by itself.",
     category: "content",
     schema: checkPublishedPostSchema,
     parameters: zodToParameters(checkPublishedPostSchema),
