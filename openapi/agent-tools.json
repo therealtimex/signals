@@ -3507,6 +3507,80 @@
                               "type": "string"
                             },
                             "description": "Remove the goal's links to these contacts, private ones included, archived contacts too. A contact that isn't linked is skipped. At most 100 per call; an id in both contactIds and removeContactIds is VALIDATION_ERROR before any write."
+                          },
+                          "members": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "org",
+                                    "contact"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "role": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "What the member does for the goal, in your own words. Null removes it."
+                                },
+                                "status": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "Where things stand with this member, in your own words. query_goal_members counts equal texts together. Null removes it."
+                                },
+                                "scope": {
+                                  "type": "string",
+                                  "enum": [
+                                    "shared",
+                                    "local_only"
+                                  ],
+                                  "description": "Default for a new link: shared. A new link to a private company is always local_only; with includeLocalOnly: true, one that is there becomes local_only, too."
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "Add companies and people as members of the goal, for example the shortlist of firms for a tender, or change their role, status or scope; a role or status left out stays. Not the people the goal is about (contactIds): a member never moves the goal. A goal → org or goal → contact edge of any type but targets, written with upsert_edge, is a member already and is updated in place with its other properties kept. A missing, archived or merged-away one is NOT_FOUND before any write. The same one twice, or in members and removeMembers, is VALIDATION_ERROR."
+                          },
+                          "removeMembers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "org",
+                                    "contact"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "Take members off the goal. The company or person stays. removedMembers returns the links that were removed; notLinkedMembers names the others, private links included unless includeLocalOnly is true. Private properties of a removed link are deleted with it; only a call with includeLocalOnly: true returns them."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "For members, removeMembers and the links in the answer. Default false: a private link is changed only when it has no properties yet (kept names what was left), it isn't removed, and private links aren't listed. true: private links are changed, removed and listed like others."
                           }
                         },
                         "additionalProperties": false,

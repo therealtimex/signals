@@ -141,7 +141,7 @@ tools included, with `403` and a `code`:
 | `rollback_personality_projection` | content | Propose retained historical managed blocks over current unmanaged prose |
 | `unbind_personality_projection` | content | Propose removal of Signals-managed blocks while preserving unmanaged prose |
 | `query_goals` | goals | List goals, each with the dashboard's `progressPct` and its links (`nicheIds`, `eventIds`, `contactIds`, `launchIds`). Private links, and private niches and launches, are listed only with `includeLocalOnly: true` |
-| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event, any number of launches and any number of contacts (`contactIds` adds, `removeContactIds` removes, up to 100 each per call); write the absolute total with `currentValue` and mark achievement with `status`. See "Goals" below |
+| `upsert_goal` | goals | Create or update a goal. Retries land on the same goal (natural key), omitted fields are kept, and a goal can link to one niche, one event, any number of launches and any number of contacts (`contactIds` adds, `removeContactIds` removes, up to 100 each per call); write the absolute total with `currentValue` and mark achievement with `status`. `members` adds the companies and people that the goal works with, or changes their role and status; `removeMembers` takes them off. See "Goals" below |
 | `query_goal_members` | goals | The companies and people that belong to a goal, one row each with `role`, `status` and their `links`, and `counts` by role and status; filter by `memberType`, `role` or `status`; paged. Private links and companies only with `includeLocalOnly: true` |
 | `create_task` | tasks | Create a follow-up task |
 | `update_task` | tasks | Inside a goal-tactic dispatch run, move the task that dispatch created to `in_progress` or `done`. Requires `runId` and that dispatch's `taskId` (any other task is a `VALIDATION_ERROR`). Moves only forward: a `done` or `blocked` task is never reopened or flipped (`CONFLICT`), a task no longer linked to the dispatch's contact is refused (`CONFLICT`), and a run that failed, reported a refusal, or whose task settlement blocked is refused (`CONFLICT`). Repeating the current status returns `changed: false` |
@@ -1029,20 +1029,33 @@ event, contact and launch links go with it. `eventId` links one event the same w
   goal. The result says what happened: `created: true | false` and
   `matchedBy: "id" | "natural_key" | null`.
 - **Members** (#628) are the companies and people that a goal works with, such as the shortlist of
-  firms for a tender.
-  - **What counts as a member:** every goal → org or goal → contact edge except `targets`, as written
-    with `upsert_edge`. Archived contacts and merged-away companies aren't listed. A role or a status counts only as a text in `properties`, not in `propertiesPrivate`. `role` is the property `role`, else `proposedRole`; `status` is the property `status`.
-    With several links to the same one, role and status each come from the first link that has one: `has_member`
-    before other types, then the oldest. So a newer link of another type doesn't change them. To change one, write
-    the link it comes from again, with the same `edgeType` and all its properties, because `upsert_edge` replaces
-    them together; a private link needs `includeLocalOnly: true` for that.
+  firms for a tender. `upsert_goal.members` takes up to 100 `{ type: "org" | "contact", id, role?,
+  status?, scope? }`; a role or status left out stays, `null` removes it. `removeMembers` takes `{ type, id }`.
+  Naming the same one twice in `members`, or in both lists, is a `VALIDATION_ERROR`; a missing,
+  archived or merged-away one in `members` is `NOT_FOUND`, normally naming the survivor of a merge. Both come before any write.
+  - **What counts as a member:** every goal → org or goal → contact edge except `targets`; archived contacts and
+    merged-away companies aren't listed. New ones are
+    `has_member`; an edge that an agent wrote with `upsert_edge` under another type is a member already,
+    and is updated in place with its other properties kept (`role: null` removes `proposedRole`, too).
+    `role` is the property `role`, else `proposedRole`; `status` is the property `status`. Each counts only as a text in
+    `properties`, not in `propertiesPrivate`. With several links to the same one, role and status each come from the
+    first link that has one: `has_member` before other types, then the oldest. A value that `members` sends normally
+    goes to the first of these links, so it is the one that is read.
   - **Not the people the goal is about** (`contactIds`, `targets`): a member never counts as progress,
     never achieves the goal, and starts nothing.
   - **Reading.** `query_goal_members` lists each member once, with `counts` for the whole goal
     (`members`, `orgs`, `contacts`, `byRole`, `byStatus`; `null` counts those without one) and `total`
     for the filters.
-  - **Private.** Without `includeLocalOnly: true`, private links and private companies are in no list and
-    no count, and `query_graph` leaves out links from a goal to private companies, whatever their type and scope.
+  - **Taking off** leaves the company or person. `removedMembers` returns each removed link's type, scope,
+    weight, source and properties, so it can be written again with `upsert_edge`. Private properties go with
+    the link, too, and are returned only with `includeLocalOnly: true`; `notLinkedMembers` names the rest.
+  - **Private.** A link that `members` adds to a private company is always `local_only`, and a shared one that is
+    there becomes so when `members` names the company with `includeLocalOnly: true`. Without `includeLocalOnly: true`,
+    private links and private companies are in no list and no count, and `query_graph` leaves out links
+    from a goal to private companies, whatever their type and scope; `members` gives a private link, or one to
+    a private company, a role or a status only when that has no properties yet (`kept` names what was
+    left), and `removeMembers` leaves it and, when there is no other link, answers as for one that was
+    never linked.
   - **Merges, archives, deletes.** After a merge the survivor is the member; where both were linked by the
     same type, its own values stay (a proposed role counts as its role), what it lacks normally comes from the other
     (text that can't be read stays, and so does the link's `source`), and the link is private if either was. A link that moves away from a private company, or to one, is private. Archiving or

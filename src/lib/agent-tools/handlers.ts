@@ -26,6 +26,7 @@ import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
+import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import {
   createIdentity,
   getIdentityById,
@@ -68,7 +69,11 @@ import {
 import {
   countGoalMembers,
   listGoalMembers,
+  removeGoalMember,
+  setGoalMember,
+  type GoalMemberKey,
   type GoalMemberLink,
+  type RemovedGoalLink,
 } from "@/lib/db/queries/goal-members";
 import { listContactEvents } from "@/lib/db/queries/events";
 import { nodeExists } from "@/lib/db/queries/graph";
@@ -93,7 +98,7 @@ import { auditContactEvidence } from "@/lib/contacts/evidence-audit";
 import { listFieldEvidence } from "@/lib/contacts/field-evidence";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
-import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/contacts/dedupe/merge";
+import { MergeContactsError, mergeContacts, mergedIntoContactId, resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
@@ -193,6 +198,7 @@ import {
   describePrivateEntry,
   PRIVATE_LAUNCH_ITEM,
   PRIVATE_EVIDENCE_NOTE,
+  PRIVATE_GOAL_MEMBER_REMOVAL_NOTE,
   PRIVATE_GOAL_MEMBERS_NOTE,
   PRIVATE_MISSING_NOTE,
   PRIVATE_NICHE_MEMBERS_NOTE,
@@ -2653,20 +2659,8 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
   }
   // The contact lookup the other contact tools use (getContactById). An archived contact is refused
   // as well: archiving removes a contact's goal links, so a link to one would not hold.
-  for (const contactId of new Set(input.contactIds ?? [])) {
-    const contact = getContactById(contactId);
-    if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
-    if (isContactArchived(contact)) {
-      const into = mergedIntoContactId(contact.metadata);
-      throw new AgentToolError(
-        "NOT_FOUND",
-        into
-          ? `Contact ${contactId} was merged into ${into}; link ${into} instead.`
-          : `Contact ${contactId} is archived; restore it before linking it to a goal.`,
-        { contactId, archived: true, ...(into ? { mergedIntoContactId: into } : {}) },
-      );
-    }
-  }
+  for (const contactId of new Set(input.contactIds ?? [])) assertContactCanJoinGoal(contactId);
+  assertGoalMembers(input);
 
   return db.transaction(() => {
     let existing: ReturnType<typeof getGoalRow>;
@@ -2729,7 +2723,12 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     if (input.launchId) linkLaunchToGoal(goal.id, input.launchId);
     if (input.removeContactIds) removeGoalContacts(goal.id, input.removeContactIds);
     if (input.contactIds) addGoalContacts(goal.id, input.contactIds);
-    const links = listGoalLinks([goal.id], { named: [input.nicheId, input.launchId] }).get(goal.id)!;
+    const goalId = goal.id;
+    const includeLocalOnly = input.includeLocalOnly ?? false;
+    const removed = input.removeMembers && removeGoalMembers(goalId, input.removeMembers, includeLocalOnly);
+    const members = input.members?.map((member) => setGoalMember(goalId, member, { includeLocalOnly }));
+    if (input.removeMembers?.length && !includeLocalOnly) note = [note, PRIVATE_GOAL_MEMBER_REMOVAL_NOTE].filter(Boolean).join(" ");
+    const links = listGoalLinks([goal.id], { includeLocalOnly, named: [input.nicheId, input.launchId] }).get(goal.id)!;
 
     return {
       id: goal.id,
@@ -2746,12 +2745,53 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       eventIds: links.eventIds,
       contactIds: links.contactIds,
       launchIds: links.launchIds,
+      ...(members ? { members } : {}),
+      ...removed,
       created: !existing,
       matchedBy,
       ...(note ? { note } : {}),
       message: existing ? `Goal "${goal.name}" updated.` : `Goal "${goal.name}" created.`,
     };
   });
+}
+
+function assertContactCanJoinGoal(contactId: string): void {
+  const contact = getContactById(contactId);
+  if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);
+  if (!isContactArchived(contact)) return;
+  // The survivor may have been merged on: then the last one is named.
+  const into = mergedIntoContactId(contact.metadata) && resolveSurvivingContactId(contactId);
+  throw new AgentToolError(
+    "NOT_FOUND",
+    into
+      ? `Contact ${contactId} was merged into ${into}; link ${into} instead.`
+      : `Contact ${contactId} is archived; restore it before linking it to a goal.`,
+    { contactId, archived: true, ...(into ? { mergedIntoContactId: into } : {}) },
+  );
+}
+
+/** Checked before anything is written. An error names a company by its ID only: it can be private. */
+function assertGoalMembers({ members = [], removeMembers = [] }: z.infer<typeof upsertGoalSchema>): void {
+  const keyOf = ({ type, id }: { type: string; id: string }) => `${type} ${id}`;
+  const named = [...members.map(keyOf), ...new Set(removeMembers.map(keyOf))];
+  const twice = [...new Set(named.filter((key, index) => named.indexOf(key) !== index))];
+  if (twice.length > 0) {
+    throw new AgentToolError("VALIDATION_ERROR", `Named more than once in members and removeMembers: ${twice.join(", ")}.`);
+  }
+  for (const { type, id } of members) {
+    if (type === "contact") {
+      assertContactCanJoinGoal(id);
+      continue;
+    }
+    const org = getOrgById(id);
+    if (!org) throw new AgentToolError("NOT_FOUND", `Company not found: ${id}`);
+    if (mergedIntoOrgId(org.metadata)) {
+      const into = resolveSurvivingOrgId(id);
+      throw new AgentToolError("NOT_FOUND", `Company ${id} was merged into ${into}; link ${into} instead.`, {
+        orgId: id, mergedIntoOrgId: into,
+      });
+    }
+  }
 }
 
 function serializeGoalMemberLink(link: GoalMemberLink, includeLocalOnly: boolean) {
@@ -2763,6 +2803,26 @@ function serializeGoalMemberLink(link: GoalMemberLink, includeLocalOnly: boolean
       ? { propertiesPrivate: readPrivateEdgeProperties(link.propertiesPrivate) }
       : {}),
   };
+}
+
+function serializeRemovedLink(link: RemovedGoalLink, includeLocalOnly: boolean) {
+  return {
+    ...serializeGoalMemberLink(link, includeLocalOnly),
+    ...(link.weight === null ? {} : { weight: link.weight }),
+    ...(link.source === null ? {} : { source: link.source }),
+  };
+}
+
+/** The removed links are in the answer, so that they can be put back. One named twice counts once. */
+function removeGoalMembers(goalId: string, named: GoalMemberKey[], includeLocalOnly: boolean) {
+  const removedMembers: (GoalMemberKey & { links: ReturnType<typeof serializeRemovedLink>[] })[] = [];
+  const notLinkedMembers: GoalMemberKey[] = [];
+  for (const { type, id } of new Map(named.map((member) => [`${member.type} ${member.id}`, member])).values()) {
+    const links = removeGoalMember(goalId, { type, id }, { includeLocalOnly });
+    if (links.length === 0) notLinkedMembers.push({ type, id });
+    else removedMembers.push({ type, id, links: links.map((link) => serializeRemovedLink(link, includeLocalOnly)) });
+  }
+  return { removedMembers, notLinkedMembers };
 }
 
 export async function handleQueryGoalMembers(input: z.infer<typeof queryGoalMembersSchema>) {

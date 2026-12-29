@@ -2,14 +2,15 @@ import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { isContactArchived } from "@/lib/db/contact-archive";
 import { GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
-import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { fillPrivateEntry, listPrivateIds } from "@/lib/db/queries/private-entries";
 import { contacts, graphEdges, orgs } from "@/lib/db/schema";
 import type { GraphEdge } from "@/lib/db/types";
 
 /**
  * The members of a goal (#628): the companies and people it works with, such as the shortlist of
  * partner firms for a tender. A member is a goal → org or goal → contact edge of any type except
- * `targets`, so edges that an agent wrote with `upsert_edge` count, too. `has_member` is the type of Signals' own.
+ * `targets`, so edges that an agent wrote with `upsert_edge` count, too. New ones get `has_member`.
  *
  * `targets` stays apart on purpose: those are the people that the goal is about, and a goal with
  * exactly one of them is achieved when that person connects (`achieveSinglePersonGoals`). A member
@@ -78,8 +79,8 @@ function firstOf<T, V>(items: T[], read: (item: T) => V | null): V | null {
   return null;
 }
 
-/** All member edges of a goal, those of type `has_member` first. */
-function readMemberEdges(goalId: string): GraphEdge[] {
+/** All member edges of a goal, or those to one member. The first one is the one that is written to. */
+function readMemberEdges(goalId: string, member?: GoalMemberKey): GraphEdge[] {
   return db
     .select()
     .from(graphEdges)
@@ -88,7 +89,9 @@ function readMemberEdges(goalId: string): GraphEdge[] {
         eq(graphEdges.srcType, "goal"),
         eq(graphEdges.srcId, goalId),
         ne(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
-        inArray(graphEdges.dstType, ["contact", "org"]),
+        member
+          ? and(eq(graphEdges.dstType, member.type), eq(graphEdges.dstId, member.id))
+          : inArray(graphEdges.dstType, ["contact", "org"]),
       ),
     )
     .orderBy(sql`${graphEdges.edgeType} <> ${GOAL_MEMBER_EDGE_TYPE}`, graphEdges.createdAt, sql`rowid`)
@@ -104,6 +107,10 @@ function readNodes(table: typeof contacts | typeof orgs, ids: string[]) {
     .all()
     // Archived contacts and merged companies: what an edge written by hand still points at.
     .filter((row) => !isContactArchived(row.metadata));
+}
+
+function isPrivateOrg({ type, id }: GoalMemberKey): boolean {
+  return type === "org" && listPrivateIds("org", [id]).size > 0;
 }
 
 /**
@@ -160,6 +167,104 @@ export function countGoalMembers(members: GoalMember[]): GoalMemberCounts {
     byRole: group(members.map((member) => member.role)).map(([role, count]) => ({ role, count })),
     byStatus: group(members.map((member) => member.status)).map(([status, count]) => ({ status, count })),
   };
+}
+
+// --- Writes -----------------------------------------------------------------------------------
+
+export type GoalMemberInput = GoalMemberKey & {
+  /** Left out: the stored value stays. Null: it is removed. */
+  role?: string | null;
+  status?: string | null;
+  scope?: GraphEdge["scope"];
+};
+export type GoalMemberWrite = GoalMemberKey & {
+  created: boolean;
+  /** Sent values that were left as they were: the link or the company is private, or the stored text can't be read. */
+  kept?: string[];
+};
+
+function withValues(raw: string | null, { role, status }: Pick<GoalMemberInput, "role" | "status">): string {
+  if (raw && isUnreadable(raw)) return raw;
+  const properties = parseProperties(raw);
+  if (role === null) delete properties.proposedRole;
+  for (const [key, value] of Object.entries({ role, status })) {
+    if (value === null) delete properties[key];
+    else if (value !== undefined) properties[key] = value;
+  }
+  return JSON.stringify(properties);
+}
+
+function updateEdge(id: string, fields: Partial<Pick<GraphEdge, "properties" | "propertiesPrivate" | "scope">>): void {
+  const now = Math.floor(Date.now() / 1000);
+  db.update(graphEdges).set({ ...fields, lastSeenAt: now, updatedAt: now }).where(eq(graphEdges.id, id)).run();
+}
+
+/** The edges to a member that this caller may read. A private company hides them all. */
+function visibleEdges(edges: GraphEdge[], member: GoalMemberKey, { includeLocalOnly }: ReadOptions): GraphEdge[] {
+  if (includeLocalOnly) return edges;
+  if (isPrivateOrg(member)) return [];
+  return edges.filter((edge) => edge.scope === "shared");
+}
+
+/**
+ * Add a member, or change its role, status or scope. A member that is there under any edge type keeps
+ * that edge and its other properties. The caller checks that goal and member exist.
+ */
+export function setGoalMember(goalId: string, input: GoalMemberInput, opts: ReadOptions = {}): GoalMemberWrite {
+  const { type, id, role, status } = input;
+  const edges = readMemberEdges(goalId, input);
+  // The link to a private company is private with it, so that it stays so if the company moves.
+  const scope = isPrivateOrg(input) ? "local_only" : input.scope;
+  const kept = scope !== input.scope && input.scope !== undefined ? ["scope"] : [];
+  const keepValues = () => kept.push(...(["role", "status"] as const).filter((field) => input[field] !== undefined));
+  const answer = (created: boolean) => ({ type, id, created, ...(kept.length > 0 ? { kept } : {}) });
+
+  if (edges.length === 0) {
+    upsertGraphEdge({
+      srcType: "goal", srcId: goalId, dstType: type, dstId: id, edgeType: GOAL_MEMBER_EDGE_TYPE,
+      properties: withValues(null, { role, status }), scope, source: "agent",
+    });
+    return answer(true);
+  }
+
+  const visible = visibleEdges(edges, input, opts);
+  if (visible.length === 0) {
+    // Like upsert_edge: a caller who isn't shown a private link only fills it when it is empty. With
+    // several, one that has values decides, so that a new value never covers a hidden one.
+    const hidden = edges.find(({ properties: raw }) => isUnreadable(raw ?? "") || Object.keys(parseProperties(raw)).length > 0) ?? edges[0]!;
+    const sent = role === undefined && status === undefined ? undefined : withValues(null, { role, status });
+    const { fields, kept: full } = fillPrivateEntry<GraphEdge>(hidden, { properties: sent });
+    if (fields.properties) updateEdge(hidden.id, { properties: fields.properties });
+    if (full.length > 0) keepValues();
+    if (input.scope === "local_only") {
+      for (const edge of edges) if (edge.scope === "shared") updateEdge(edge.id, { scope: "local_only" });
+    }
+    if (input.scope === "shared" && !kept.includes("scope")) kept.push("scope");
+    return answer(false);
+  }
+
+  if (isUnreadable(visible[0]!.properties ?? "")) keepValues();
+  visible.forEach((edge, index) => {
+    // A new value goes to the first link, which is read first. A removed one must be gone from all.
+    const values = index === 0 ? { role, status } : { role: role === null ? null : undefined, status: status === null ? null : undefined };
+    const changes = Object.values(values).some((value) => value !== undefined);
+    if (changes || scope !== undefined) {
+      updateEdge(edge.id, { ...(changes ? { properties: withValues(edge.properties, values) } : {}), ...(scope ? { scope } : {}) });
+    }
+  });
+  return answer(false);
+}
+
+/** All that upsert_edge needs to write a removed link again. */
+export type RemovedGoalLink = GoalMemberLink & Pick<GraphEdge, "weight" | "source">;
+
+/** Take a member off the goal. Returns the links that were removed; none if this caller sees none. */
+export function removeGoalMember(goalId: string, member: GoalMemberKey, opts: ReadOptions = {}): RemovedGoalLink[] {
+  const edges = visibleEdges(readMemberEdges(goalId, member), member, opts);
+  for (const edge of edges) db.delete(graphEdges).where(eq(graphEdges.id, edge.id)).run();
+  return edges.map(({ edgeType, scope, weight, source, properties, propertiesPrivate }) => ({
+    edgeType, scope, weight, source, properties, propertiesPrivate,
+  }));
 }
 
 /** The stored values, and those of `others` that aren't there or are empty. */

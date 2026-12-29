@@ -638,6 +638,8 @@ export const updateSnowballCandidatesSchema = z.object({
 
 const goalTypeEnum = z.enum(["audience_growth", "lead_generation", "content_engagement", "pipeline_progression"]);
 
+const goalMemberKey = z.object({ type: z.enum(["org", "contact"]), id: z.string().min(1) });
+
 export const upsertGoalSchema = z
   .object({
     id: z.string().min(1).optional().describe(
@@ -669,6 +671,19 @@ export const upsertGoalSchema = z
     ),
     removeContactIds: z.array(z.string().min(1)).max(100).optional().describe(
       "Remove the goal's links to these contacts, private ones included, archived contacts too. A contact that isn't linked is skipped. At most 100 per call; an id in both contactIds and removeContactIds is VALIDATION_ERROR before any write.",
+    ),
+    members: z.array(goalMemberKey.extend({
+      role: z.string().trim().min(1).max(200).nullable().optional().describe("What the member does for the goal, in your own words. Null removes it."),
+      status: z.string().trim().min(1).max(200).nullable().optional().describe("Where things stand with this member, in your own words. query_goal_members counts equal texts together. Null removes it."),
+      scope: z.enum(["shared", "local_only"]).optional().describe("Default for a new link: shared. A new link to a private company is always local_only; with includeLocalOnly: true, one that is there becomes local_only, too."),
+    }).strict()).max(100).optional().describe(
+      "Add companies and people as members of the goal, for example the shortlist of firms for a tender, or change their role, status or scope; a role or status left out stays. Not the people the goal is about (contactIds): a member never moves the goal. A goal → org or goal → contact edge of any type but targets, written with upsert_edge, is a member already and is updated in place with its other properties kept. A missing, archived or merged-away one is NOT_FOUND before any write. The same one twice, or in members and removeMembers, is VALIDATION_ERROR.",
+    ),
+    removeMembers: z.array(goalMemberKey.strict()).max(100).optional().describe(
+      "Take members off the goal. The company or person stays. removedMembers returns the links that were removed; notLinkedMembers names the others, private links included unless includeLocalOnly is true. Private properties of a removed link are deleted with it; only a call with includeLocalOnly: true returns them.",
+    ),
+    includeLocalOnly: privateFlag(
+      "For members, removeMembers and the links in the answer. Default false: a private link is changed only when it has no properties yet (kept names what was left), it isn't removed, and private links aren't listed. true: private links are changed, removed and listed like others.",
     ),
   })
   .refine((data) => data.id || (data.name && data.goalType), {
