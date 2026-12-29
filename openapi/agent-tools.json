@@ -1291,7 +1291,7 @@
                               "name"
                             ],
                             "additionalProperties": false,
-                            "description": "Who this contact is. A contact without a name, or one called like its address, gets this name. With byAddress: true (the person was found by an email address or a gmail handle, and the name fits), a short name such as \"Hill\" is completed, too. A full name always stays. One that can't be read is ignored."
+                            "description": "Who this contact is. A contact without a name, or one called like its address, normally gets this name. With byAddress: true (the person was found by an email address or a gmail handle, and the name fits), a short name such as \"Hill\" is completed, too. A full name always stays. One that can't be read is ignored."
                           },
                           "company": {
                             "type": "string"

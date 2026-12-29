@@ -415,7 +415,7 @@ export const enrichContactSchema = z.object({
     "Workflow run responsible for the connection import. A settled run cannot write this signal; an unknown run is NOT_FOUND. Used only with linkedinConnection: true.",
   ),
   person: namedPerson.optional().catch(undefined).describe(
-    "Who this contact is. A contact without a name, or one called like its address, gets this name. With byAddress: true (the person was found by an email address or a gmail handle, and the name fits), a short name such as \"Hill\" is completed, too. A full name always stays. One that can't be read is ignored.",
+    "Who this contact is. A contact without a name, or one called like its address, normally gets this name. With byAddress: true (the person was found by an email address or a gmail handle, and the name fits), a short name such as \"Hill\" is completed, too. A full name always stays. One that can't be read is ignored.",
   ),
   company: z.string().optional(),
   title: z.string().optional(),

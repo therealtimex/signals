@@ -348,15 +348,18 @@ only missing in the result. Whoever has the address only as a private (`local_on
 `query_contacts` gets `includeLocalOnly: true`. The import doesn't send that: a preview can say `create` for such a row, and
 `create_contact` then finds the contact.
 
-**A contact without a full name** gets the name of the person who is put on it, or the next person with the address would be
-put there, too. `create_contact` does that itself. `enrich_contact` does it with `person: {name, byAddress?}`: a contact without a
-name, or one called like its address, gets this name, and with `byAddress: true` a short name such as "Hill" is completed. A full
-name stays, and a `person` that can't be read is ignored. `fields[]` then has an entry `name`. `query_contacts {contactId, person}`
+**A contact without a full name** normally gets the name of the person who is put on it, or the next person with the address
+could be put there, too. `create_contact` does that itself. `enrich_contact` does it with `person: {name, byAddress?}`: a contact
+without a name, or one called like its address, gets this name, and with `byAddress: true` a short name such as "Hill" is completed.
+A contact called like its address that has a first and a last name is shown by these instead. The name stays when the new one has more
+in it than a name, such as "Jane (Acme)", or can't belong to the contact: it doesn't fit the stored first or last name, or one of
+its other names, such as an alias or the name of a contact that was merged into this one. A full name stays, and a `person` that can't be read is ignored. `fields[]` then has an entry `name`. `query_contacts {contactId, person}`
 says beforehand which name that would be: `person: {takesName}` with `{name, nameKey, emails, handles}`, or `null` when the name
 stays. `emails` and `handles` are the addresses at which others are then compared with it, private ones only with
 `includeLocalOnly: true`. In a preview, `takes: [{name, byAddress?}]` of an entry in `planned` lists who gave that contact a name before.
-The import asks this for every row that matches a contact and sends the `person` when there is a name to take; `reason` of the
-row says so, also in a dry run and in `reconcile`. An older Signals doesn't answer, and the contact keeps its name.
+With `--dedupe`, the import asks this for every row with a name that matches a contact in use, unless Signals didn't compare the names. It
+sends the `person` when there is a name to take; `reason` of the row says so, also in a dry run and in `reconcile`. Signals 0.2.47 and
+older doesn't answer: the contact keeps its name, and `reason` names none.
 
 With `--dedupe`, the import sends `person` for the email address and for each "gmail" account of a row. A row whose name is only an address or "Unknown" goes by the address. An older Signals
 ignores `person`: an address then counts whatever the name, and `namesNotCompared` in the result of the import and of `reconcile`

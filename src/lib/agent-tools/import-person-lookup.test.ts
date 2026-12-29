@@ -190,6 +190,19 @@ describe("a contact whose name doesn't say who it is", () => {
   });
 });
 
+it.each<[string, () => string, string, string]>([
+  ["more than a name", () => WAYS.email.add(HOME), "Jane (Acme)", HOME],
+  ["a name that doesn't fit the stored first name", () => createContact({ name: HOME, firstName: "Alice", email: HOME }).id, "Bob Hill", HOME],
+  ["a name that doesn't fit an alias", () => createContact({ name: HOME, email: HOME, aliases: JSON.stringify(["Alice Hill"]) }).id, "Bob Hill", HOME],
+  ["a contact with a first and a last name", () => createContact({ name: HOME, firstName: "Alice", lastName: "Hill", email: HOME }).id, "A. Hill", "Alice Hill"],
+])("which name a contact called like its address gets: %s", async (_case, add, name, expected) => {
+  const id = add();
+  const person = { name, byAddress: true };
+  const { person: preview } = await call("query_contacts", { contactId: id, person });
+  await call("enrich_contact", { contactId: id, person });
+  expect([preview!.takesName?.name ?? HOME, getContactById(id)!.name]).toEqual([expected, expected]);
+});
+
 it("an address that is the handle of the contact's account with an ID of its own adds no second account", async () => {
   const id = WAYS.email.add("Alice Hill");
   createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: HOME });
