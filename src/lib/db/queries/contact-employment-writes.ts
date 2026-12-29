@@ -169,12 +169,36 @@ function updateEmploymentInPlace(
   });
 }
 
-export function applyEmploymentInputs(
+const isSameJob = (row: ContactEmployment, { orgId, title, startedAt }: EmploymentInput) =>
+  row.orgId === orgId && row.title === (title ?? null) && row.startedAt === (startedAt ?? null);
+
+/**
+ * The entries with the id of the job that each means: an entry without an id means one with the same company, title and start
+ * that no other entry means. A shared one comes before a private one, and of several the one that is current or ended as the
+ * entry says. With `keepPrivate` it is never a private one.
+ */
+function nameStoredJobs(entries: EmploymentInput[], existing: ContactEmployment[], keepPrivate: boolean): EmploymentInput[] {
+  const named = new Set(entries.map(({ id }) => id));
+  const free = existing.filter((row) => !named.has(row.id) && (!keepPrivate || isSharedEmployment(row)));
+  return entries.map((entry) => {
+    if (entry.id) return entry;
+    const { isCurrent = true, endedAt = isCurrent ? null : undefined } = entry;
+    const same = free.filter((row) => isSameJob(row, entry));
+    const shared = same.filter((row) => row.scope === "shared");
+    const meant = shared.length > 0 ? shared : same;
+    const job = meant.find((row) => row.isCurrent === isCurrent && (endedAt === undefined || row.endedAt === endedAt)) ?? meant[0];
+    if (!job) return entry;
+    free.splice(free.indexOf(job), 1);
+    return { ...entry, id: job.id, isCurrent, endedAt };
+  });
+}
+
+function applyEmploymentInputs(
   contactId: string,
   employments: EmploymentInput[],
   source: string,
-  provenance?: CreationProvenance,
-  keepPrivate = false,
+  provenance: CreationProvenance | undefined,
+  keepPrivate: boolean,
 ): void {
   for (const employment of employments) {
     if (employment.id) {
@@ -183,20 +207,13 @@ export function applyEmploymentInputs(
     }
 
     const orgId = resolveOrgId(employment, source, provenance);
-    const same = keepPrivate
-      ? findEmploymentByNaturalKey(contactId, orgId, employment.title ?? null, employment.startedAt ?? null)
-      : undefined;
-    if (same?.scope === "local_only") continue;
-    ensureContactEmployment({
-      contactId,
-      orgId,
-      title: employment.title ?? null,
-      startedAt: employment.startedAt ?? null,
-      endedAt: employment.endedAt ?? null,
-      isCurrent: employment.isCurrent ?? true,
-      scope: employment.scope,
-      source,
-    });
+    const { title = null, startedAt = null, endedAt = null, isCurrent = true, scope } = employment;
+    const job = { contactId, orgId, title, startedAt, endedAt, isCurrent, scope, source };
+    // With `keepPrivate`, only a shared job is changed here. At a private company every job is private, so an equal one stays.
+    const isAtPrivate = keepPrivate && listPrivateIds("org", [orgId]).size > 0;
+    const same = listContactEmployments(contactId).find((row) => isSameJob(row, job) && (!keepPrivate || isAtPrivate || row.scope === "shared"));
+    if (!same) createContactEmployment(job);
+    else if (!isAtPrivate) updateContactEmployment(same.id, { endedAt, isCurrent, source });
   }
 }
 
@@ -204,7 +221,7 @@ export function applyEmploymentInputs(
  * Replace the contact's employment set with the provided inputs (full sync). With `keepPrivate`, the
  * private jobs that the inputs don't name by id stay: private rows, and jobs at a private company.
  * An entry with the id of one, but without a company, is left out. A list with entries, none of which can be stored, changes
- * nothing.
+ * nothing. An entry without an id keeps the job that has the same company, title and start, with `keepPrivate` a shared one.
  */
 export function syncEmploymentInputs(
   contactId: string,
@@ -217,22 +234,23 @@ export function syncEmploymentInputs(
 
   const active = employments.filter((employment) => isStorable(contactId, employment, keepPrivate));
   if (employments.length > 0 && active.length === 0) return;
-  const incomingIds = new Set(
-    active.map((employment) => employment.id).filter((id): id is string => Boolean(id)),
-  );
   const existing = listContactEmployments(contactId);
   const privateOrgIds = keepPrivate ? listPrivateIds("org", existing.map((row) => row.orgId)) : new Set<string>();
   const isKept = (row: ContactEmployment) =>
     keepPrivate && (row.scope === "local_only" || privateOrgIds.has(row.orgId));
 
   db.transaction(() => {
+    const entries = nameStoredJobs(
+      active.map((entry) => (entry.id ? entry : { ...entry, orgId: resolveOrgId(entry, source, provenance) })),
+      existing,
+      keepPrivate,
+    );
+    const namedIds = new Set(entries.map(({ id }) => id));
     for (const row of existing) {
-      if (!incomingIds.has(row.id) && !isKept(row)) {
-        deleteContactEmployment(row.id);
-      }
+      if (!namedIds.has(row.id) && !isKept(row)) deleteContactEmployment(row.id);
     }
 
-    applyEmploymentInputs(contactId, active, source, provenance, keepPrivate);
+    applyEmploymentInputs(contactId, entries, source, provenance, keepPrivate);
   });
 }
 
