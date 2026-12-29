@@ -77,12 +77,12 @@ export default async function NichePage({ params }: { params: Promise<{ id: stri
             <Count key={tier} label={`Fit: ${FIT_TIER_LABELS[tier]}`} count={contacts.fit[tier]} href={people({ fitTier: tier })} />
           ))}
         </CountCard>
-        <CountCard title="What is missing" description="People for whom Signals has none of it. A private address or job counts as there.">
+        <CountCard title="What is missing" description="People without it, as on the Contacts page. A private address or job counts as there.">
           {CONTACT_GAPS.map((gap) => (
             <Count key={gap} label={`Missing: ${CONTACT_GAP_LABELS[gap]}`} count={contacts.missing[gap]} href={people({ missing: gap })} />
           ))}
         </CountCard>
-        <CountCard title="Companies" description="Members of the niche, and companies where a member works now. A company can be both. A private job doesn’t count here.">
+        <CountCard title="Companies" description="Members of the niche, and companies where a member has a current job stored in Signals. A company can be both. A private job doesn’t count here.">
           <Count label="All companies" count={companies.total} href={nicheCompaniesHref(id)} />
           {ORG_NICHE_LINKS.map((link) => (
             <Count key={link} label={ORG_NICHE_LINK_LABELS[link]} count={companies[link]} href={nicheCompaniesHref(id, { link })} />

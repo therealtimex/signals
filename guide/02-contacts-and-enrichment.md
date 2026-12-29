@@ -240,7 +240,7 @@ The page of a niche shows in numbers who belongs to it and what is missing. You 
 - **Tags and Evidence** — how many people have each tag, and how many statements about the people, such as their job titles, have a web page as evidence. Private statements are left out there.
 - **Where the memberships come from** — the source that is stored with each membership, for example an import.
 
-Archived contacts don't count, and neither do niches, memberships and companies marked as private. Under **What is missing**, a private address or job counts as there, because this page is for you; under **Companies** and **Evidence**, a private job doesn't count. An agent that asks for the same numbers without private entries can therefore count more people without an email address or a current job.
+Archived contacts don't count, and neither do niches, memberships and companies marked as private. Under **What is missing**, a private address or job counts as there, because this page is for you; under **Companies** and **Evidence**, a private job doesn't count. An agent that asks for the same numbers without private entries can therefore count more people without an email address or a current job. An address that is only the ID or handle of a Gmail account, or only predicted, doesn't count as an email address, on this page as in the agent's numbers.
 
 ## Multi-Platform Golden Record
 
