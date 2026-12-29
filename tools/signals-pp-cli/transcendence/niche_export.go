@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -43,8 +45,8 @@ func newNicheExportCmd(flags *rootFlags) *cobra.Command {
 		Long: `Write the people and companies of a niche to a CSV file, one row each, through the agent tool export_niche_members.
 Private entries are left out. The file is only there when all rows are in it.
 
-A ' stands before each =, +, - or @ with which a spreadsheet could start a formula, also in IDs and handles.
-Cells are separated by commas, and a job's start is a day in UTC.
+A ' stands before each =, +, - or @ with which a spreadsheet could start a formula, also in IDs and handles,
+if it separates the cells by commas, semicolons or tabs. The file has commas. A job's start is a day in UTC.
 To compare two exports, use the tool's own JSON.
 The file is not for importing: every import that reads it takes a company for a person.
 Put the niche ID last, after --, because an ID can start with a dash.`,
@@ -58,6 +60,9 @@ Put the niche ID last, after --, because an ID can start with a dash.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(file) == "" {
 				return usageErr(errors.New("--file needs the name of a file"))
+			}
+			if info, err := os.Stat(file); err == nil && info.IsDir() {
+				return usageErr(fmt.Errorf("%s is a folder: name a file in it", file))
 			}
 			if _, err := os.Lstat(file); err == nil && !overwrite {
 				return nameTaken(file)
@@ -90,6 +95,16 @@ func exportNiche(out io.Writer, nicheID, file string, overwrite bool, ask func(m
 	if niche == nil {
 		return notFoundErr(fmt.Errorf("no niche %s, or it is a private one", nicheID))
 	}
+	stop := make(chan os.Signal, 1)
+	for _, one := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(one) {
+			signal.Notify(stop, one)
+		}
+	}
+	defer func() {
+		signal.Stop(stop)
+		close(stop)
+	}()
 	part, err := os.CreateTemp(filepath.Dir(file), ".niche-export-*.csv")
 	if err != nil {
 		return usageErr(fmt.Errorf("can't write a file in %s: %w", filepath.Dir(file), errors.Unwrap(err)))
@@ -100,6 +115,7 @@ func exportNiche(out io.Writer, nicheID, file string, overwrite bool, ask func(m
 			os.Remove(part.Name())
 		}
 	}()
+	go removeWhenStopped(stop, part, os.Exit)
 	// With the byte-order mark, Excel reads the file as UTF-8.
 	if _, err = part.WriteString("\ufeff"); err != nil {
 		return err
@@ -144,8 +160,24 @@ func exportNiche(out io.Writer, nicheID, file string, overwrite bool, ask func(m
 		return err
 	}
 	return json.NewEncoder(out).Encode(map[string]any{
-		"file": file, "nicheId": nicheID, "name": niche["name"], "contacts": counts["contact"], "companies": counts["org"],
+		"file": file, "nicheId": nicheID, "name": niche["name"], "status": niche["status"],
+		"contacts": counts["contact"], "companies": counts["org"],
 	})
+}
+
+// removeWhenStopped removes the unfinished file at the first signal and ends the process with the exit code that a shell gives it.
+func removeWhenStopped(stop <-chan os.Signal, part *os.File, exit func(int)) {
+	got, stopped := <-stop
+	if !stopped {
+		return
+	}
+	part.Close()
+	os.Remove(part.Name())
+	code := 1
+	if number, ok := got.(syscall.Signal); ok {
+		code = 128 + int(number)
+	}
+	exit(code)
 }
 
 func nameTaken(file string) error {
@@ -188,8 +220,11 @@ func nicheExportRow(member map[string]any) []string {
 	}
 	properties := ""
 	if held, _ := membership["properties"].(map[string]any); len(held) > 0 {
-		encoded, _ := json.Marshal(held)
-		properties = string(encoded)
+		var encoded strings.Builder
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(held)
+		properties = strings.TrimSuffix(encoded.String(), "\n")
 	}
 	return []string{
 		cellOf(member["kind"]), cellOf(member["id"]), cellOf(member["name"]), cellOf(member["domain"]), cellOf(joined(member["tags"])),
