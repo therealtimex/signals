@@ -901,6 +901,16 @@ function accountWithHandle({ id, identities }: ContactDTO, address: string): str
   return accounts.find((one) => one.platformHandle === address)?.platformUserId;
 }
 
+const NOT_PROFILE_VALUES = ["isPrimary", "isActive"];
+
+/** Without the profile values that the account has already, for a call that names it only by its address. The stats in `platformData` count, too. */
+function onlyGaps<T extends Partial<Record<keyof ContactIdentity, unknown>>>(stored: ContactIdentity, sent: T): Partial<T> {
+  const has = (key: string) => ![undefined, null, "", "{}"].includes(stored[key as keyof ContactIdentity] as string | null | undefined);
+  const hasStats = ["followersCount", "followingCount", "postsCount", "listedCount"].some(has);
+  const isKept = (key: string) => !NOT_PROFILE_VALUES.includes(key) && (has(key) || (key === "platformData" && hasStats));
+  return Object.fromEntries(Object.entries(sent).filter(([key]) => !isKept(key))) as Partial<T>;
+}
+
 /** Where people are looked up by name for a "gmail" account: its address or handle, and the address that comes next to an ID. */
 export function gmailAddressesOf(input: SentAccount): Set<string> {
   const handle = input.platform === "gmail" ? bareAccount(input.platformHandle) : "";
@@ -1789,12 +1799,14 @@ function upsertContactIdentityWithEvidence(
     ? snowballEvidence.platformHandle
     : input.platformHandle ?? existingIdentity?.platformHandle;
   const sharedId = input.platformUserId ? sharedGmailId({ ...input, platform: identityPlatform }) : undefined;
-  // The address alone can also name the contact's account that has an ID of its own, with the address as its handle. That one isn't added again.
+  // The address alone can also name the contact's account that has an ID of its own, with the address as its handle. That one isn't
+  // added again, and only gets what it doesn't have: the call didn't name its ID.
   const isOnlyAddress = !!sharedId && !input.id && isGmailAddress(sharedId) && ["", sharedId].includes(bareAccount(input.platformHandle));
+  const idByHandle = isOnlyAddress ? accountWithHandle(contact, sharedId) : undefined;
   const suppliedPlatformUserId = snowballEvidence
     ? snowballEvidence.platformUserId
     : sharedId
-      ? (isOnlyAddress ? accountWithHandle(contact, sharedId) : undefined) ?? sharedAccountId(sharedId, input.contactId)
+      ? idByHandle ?? sharedAccountId(sharedId, input.contactId)
       : input.platformUserId;
 
   let avatarUrl: string | undefined;
@@ -1866,7 +1878,7 @@ function upsertContactIdentityWithEvidence(
     }
   }
 
-  const sharedFields = {
+  const sentFields = {
     platformHandle: snowballEvidence?.platformHandle ?? (input.platformHandle?.trim() || inPlace?.platformHandle ? input.platformHandle : plainId ?? input.platformHandle),
     platformUrl,
     platformData: snowballEvidence
@@ -1890,6 +1902,7 @@ function upsertContactIdentityWithEvidence(
     isActive: input.isActive === undefined ? undefined : input.isActive ? 1 : 0,
     lastSyncedAt: input.lastSyncedAt,
   };
+  const sharedFields = inPlace && idByHandle !== undefined ? onlyGaps(inPlace, sentFields) : sentFields;
 
   // What the attestation read on the LinkedIn page is the platform's; the rest the agent decided.
   const fromPlatform: ProfileValueColumn[] = snowballEvidence

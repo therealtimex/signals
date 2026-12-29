@@ -167,11 +167,13 @@ type takenName struct {
 
 // checkTakenName asks which name the matched contact gets from the row. An older Signals doesn't
 // answer, and the contact keeps its name.
-func checkTakenName(row contactRow, match *rowMatch, byAddress bool, invoke agentToolInvoker) error {
+func checkTakenName(row contactRow, match *rowMatch, invoke agentToolInvoker) error {
 	if strings.TrimSpace(row.Name) == "" {
 		return nil
 	}
-	person := map[string]any{"name": row.Name, "byAddress": byAddress}
+	// The user's own file says who the contact is, so a short name that fits is completed also when an
+	// account or the row's contactId found it. Otherwise the next person with the address would fit it.
+	person := map[string]any{"name": row.Name, "byAddress": true}
 	result, err := invoke("query_contacts", map[string]any{"contactId": match.ContactID, "pageSize": 1, "person": person})
 	if err != nil {
 		return err
@@ -345,8 +347,7 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		}
 		forcedArchived = forced.archived
 	}
-	byName := []string{}    // who was found by an address and the name
-	byAccount := []string{} // who has an account of the row, whatever the name
+	byName := []string{} // who was found by an address and the name
 	email := normalizeEmail(row.Email)
 	if email != "" {
 		// Exact normalized match, server-side. Trust the filter rather than re-checking
@@ -403,8 +404,6 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 				found = append(found, contactMatch{ID: id, notHeld: id != claimant.ID})
 			}
 			byName = append(byName, ids...)
-		} else {
-			byAccount = append(byAccount, claimant.ID)
 		}
 		for _, owner := range found {
 			if !owner.matched() {
@@ -506,9 +505,7 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		}
 	}
 	if match.Outcome == rowOutcomeMatch && !match.Archived && !match.NamesNotCompared {
-		// An account says who the contact is, not what it is called, so then a short name stays, as in create_contact.
-		byAddress := slices.Contains(byName, match.ContactID) && !slices.Contains(byAccount, match.ContactID)
-		if err := checkTakenName(row, &match, byAddress, invoke); err != nil {
+		if err := checkTakenName(row, &match, invoke); err != nil {
 			return rowMatch{}, err
 		}
 	}

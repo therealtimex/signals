@@ -10,7 +10,7 @@ import { signalsPpCliBinaryPath } from "../../../scripts/lib/signals-pp-cli-bina
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { createContact } from "@/lib/db/queries/contacts";
-import { createIdentity } from "@/lib/db/queries/identities";
+import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
 import { allNames, HOME, wholeState } from "@/test/shared-address";
 
@@ -32,18 +32,18 @@ const outcome = ({ outcome, action }: RowReport) => `${outcome} ${action}`;
 /** The words of a reason in any order: a conflict can list its contacts in another one. */
 const wordsOf = (reason = "") => reason.split(/[\s,;]+/).sort();
 
-let server: Server;
-let dir: string;
+let server: Server | undefined;
+let dir: string | undefined;
 let files = 0;
 
 /** Not the synchronous form: this process also has to answer the tool. */
 async function run(args: string[], rows: Row[]): Promise<Report> {
-  const file = join(dir, `rows-${files++}.json`);
+  const file = join(dir!, `rows-${files++}.json`);
   writeFileSync(file, JSON.stringify(rows));
   const env = {
     ...process.env,
-    SIGNALS_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    SIGNALS_PP_CLI_CONFIG: join(dir, "absent.toml"),
+    SIGNALS_BASE_URL: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`,
+    SIGNALS_PP_CLI_CONFIG: join(dir!, "absent.toml"),
   };
   const output = await new Promise<string>((resolve, reject) => {
     execFile(binary, [...args, "--file", file], { env, encoding: "utf8" }, (error, stdout, stderr) =>
@@ -94,13 +94,16 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
       }));
       response.writeHead(answer.status, { "content-type": "application/json" }).end(await answer.text());
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   });
   afterAll(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    rmSync(dir, { recursive: true, force: true });
-    // Windows can't remove the data dir while the database is open.
-    (await import("@/lib/db/client")).sqlite.close();
+    try {
+      if (server) await new Promise((resolve) => server!.close(resolve));
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    } finally {
+      // Windows can't remove the data dir while the database is open.
+      (await import("@/lib/db/client")).sqlite.close();
+    }
   });
   beforeEach(resetCoreTables);
 
@@ -143,19 +146,50 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
     expect(wholeState(id).accounts).toEqual(["gmail c101", "gmail hillfamily"]);
   });
 
-  it("an account names a contact that has no name, but doesn't complete a short one", async () => {
-    const add = (name: string, account: string, email: string) => {
-      const { id } = createContact({ name, email });
-      createIdentity({ contactId: id, platform: "x", platformUserId: account, platformHandle: account });
-    };
-    add(HOME, "alicehill", HOME);
-    add("Reed", "eve_reed", OTHER);
-    const { rows } = await importRows([
-      { name: "Alice Hill", platform: "x", platform_user_id: "alicehill" }, at("Bob Hill"),
-      { name: "Eve Reed", platform: "x", platform_user_id: "eve_reed" }, at("Eve Reed", OTHER, { platform: "x", platform_user_id: "eve_reed" }),
-    ]);
-    expect(rows.map(outcome)).toEqual(["match update", "new create", "match update", "match update"]);
-    expect(allNames()).toEqual(["Alice Hill", "Bob Hill", "Reed"]);
+  const X = { platform: "x", platform_user_id: "alicehill" };
+  const GOOGLE = { platform: "gmail", platform_user_id: "c101", platform_handle: HOME };
+  it.each<[string, string | undefined, (id?: string) => Row[]]>([
+    ["an account and the address", "Hill", () => [at("Alice Hill", HOME, X), at("Bob Hill")]],
+    ["an account alone", "Hill", () => [{ name: "Alice Hill", ...X }, at("Bob Hill")]],
+    ["an account alone, with the address in the next row", "Hill", () => [{ name: "Alice Hill", ...X }, at("Alice Hill"), at("Bob Hill")]],
+    ["an account of a contact without a name", HOME, () => [{ name: "Alice Hill", ...X }, at("Bob Hill")]],
+    ["the ID of a Google account", "Hill", () => [{ name: "Alice Hill", ...GOOGLE }, at("Bob Hill")]],
+    ["contactId", "Hill", (contactId) => [{ name: "Alice Hill", contactId }, at("Bob Hill")]],
+    ["contactId and a new account", "Hill", (contactId) => [{ name: "Alice Hill", contactId, platform: "x", platform_user_id: "alice2" }, at("Bob Hill")]],
+    ["contactId of a contact without a name", "Unknown", (contactId) => [{ name: "Alice Hill", contactId }, at("Bob Hill")]],
+    ["an account that the file brings", undefined, () => [at("Hill", HOME, X), at("Alice Hill", HOME, X), at("Bob Hill")]],
+  ])("a contact that is found by %s has the name of the row, and the next person with the address is somebody else", async (_what, name, rowsFor) => {
+    const id = name && createContact({ name, email: HOME }).id;
+    if (id) {
+      createIdentity({ contactId: id, platform: "x", platformUserId: "alicehill" });
+      createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: HOME });
+    }
+    await importRows(rowsFor(id));
+    expect(allNames()).toEqual(["Alice Hill", "Bob Hill"]);
+  });
+
+  it.each([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])("every order of the rows has the same preview and import: %i, %i, %i", async (...order) => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alicehill" });
+    const rows = [{ name: "Alice Hill", ...X }, at("Bob Hill"), at("Alice Hill")];
+    await importRows(order.map((index) => rows[index]!));
+    // Until a row says who "Hill" is, the first one that fits is.
+    expect(allNames()).toEqual(order[0] === 1 ? expect.arrayContaining(["Bob Hill"]) : ["Alice Hill", "Bob Hill"]);
+  });
+
+  it("a name that doesn't fit the short one leaves it, whatever found the contact", async () => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alicehill" });
+    await importRows([{ name: "Carl Moss", ...X }, { name: "Hill, Alice", contactId: id }]);
+    expect(allNames()).toEqual(["Hill"]);
+  });
+
+  it("a row that names a Google account by its address leaves its page and picture", async () => {
+    const { id } = createContact({ name: "Alice Hill" });
+    createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: HOME, platformUrl: "https://contacts.google.com/person/c101", avatarUrl: "https://pictures.example/one.jpg" });
+    await importRows([{ ...gmail("Alice Hill", HOME), profile_url: "https://alice.example/page", avatar_url: "https://pictures.example/two.jpg" }]);
+    expect(listIdentitiesByContact(id)).toMatchObject([{ platformUserId: "c101", platformUrl: "https://contacts.google.com/person/c101", avatarUrl: "https://pictures.example/one.jpg" }]);
+    expect(listIdentitiesByContact(id)).toHaveLength(1);
   });
 
   it("somebody who got a name comes before a contact without one", async () => {

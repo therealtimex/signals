@@ -195,12 +195,14 @@ it.each<[string, () => string, string, string]>([
   ["a name that doesn't fit the stored first name", () => createContact({ name: HOME, firstName: "Alice", email: HOME }).id, "Bob Hill", HOME],
   ["a name that doesn't fit an alias", () => createContact({ name: HOME, email: HOME, aliases: JSON.stringify(["Alice Hill"]) }).id, "Bob Hill", HOME],
   ["a contact with a first and a last name", () => createContact({ name: HOME, firstName: "Alice", lastName: "Hill", email: HOME }).id, "A. Hill", "Alice Hill"],
-])("which name a contact called like its address gets: %s", async (_case, add, name, expected) => {
+  ["a last name in front of a comma", () => WAYS.email.add("Hill"), "Hill, Alice", "Hill"],
+])("which name a contact without a full name gets: %s", async (_case, add, name, expected) => {
   const id = add();
   const person = { name, byAddress: true };
+  const stored = getContactById(id)!.name;
   const { person: preview } = await call("query_contacts", { contactId: id, person });
   await call("enrich_contact", { contactId: id, person });
-  expect([preview!.takesName?.name ?? HOME, getContactById(id)!.name]).toEqual([expected, expected]);
+  expect([preview!.takesName?.name ?? stored, getContactById(id)!.name]).toEqual([expected, expected]);
 });
 
 it("an address that is the handle of the contact's account with an ID of its own adds no second account", async () => {
@@ -212,6 +214,85 @@ it("an address that is the handle of the contact's account with an ID of its own
   }
   await call("upsert_contact_identity", { contactId: id, platform: "gmail", platformUserId: "other@hill.example" });
   expect(listIdentitiesByContact(id)).toHaveLength(2);
+});
+
+describe("an account that is named only by its address keeps what it has and gets what it doesn't have", () => {
+  const FIELDS: [string, string | number | boolean | object, string | number | boolean | object][] = [
+    ["platformUrl", "https://contacts.google.com/person/c101", "https://alice.example/page"], ["avatarUrl", "https://pictures.example/one.jpg", "https://pictures.example/two.jpg"],
+    ["displayName", "Alice Hill", "A. Hill"], ["headline", "Baker", "Cook"], ["bio", "Bakes bread", "Cooks soup"], ["location", "Huế", "Berlin"], ["websiteUrl", "https://hill.example", "https://soup.example"],
+    ["isVerified", false, true], ["followersCount", 0, 7], ["followingCount", 1, 7], ["postsCount", 2, 7], ["listedCount", 3, 7], ["platformCreatedAt", 1000, 2000], ["lastSyncedAt", 1000, 2000],
+    ["platformData", { from: "google" }, { from: "a file" }],
+  ];
+  const account = (id: string) => listIdentitiesByContact(id).map(({ updatedAt: _updatedAt, ...one }) => one);
+  const start = (more: object = {}) => {
+    const { id } = createContact({ name: "Alice Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: HOME, ...more });
+    return id;
+  };
+  const send = (contactId: string, more: object) => call("upsert_contact_identity", { contactId, platform: "gmail", platformUserId: HOME, platformHandle: HOME, ...more });
+
+  it.each(FIELDS)("%s", async (field, stored, sent) => {
+    const text = (value: unknown) => (field === "platformData" ? JSON.stringify(value) : value);
+    const [filled, empty] = [start({ [field]: text(stored) }), createContact({ name: "Bob Hill" }).id];
+    const before = account(filled);
+    await send(filled, { [field]: sent });
+    expect(account(filled)).toEqual(before);
+    createIdentity({ contactId: empty, platform: "gmail", platformUserId: "c102", platformHandle: "bob@hill.example" });
+    await call("upsert_contact_identity", { contactId: empty, platform: "gmail", platformUserId: "bob@hill.example", [field]: sent });
+    expect(account(empty)).toMatchObject([{ platformUserId: "c102", [field]: text(sent) }]);
+  });
+
+  it("what an import sends for a row", async () => {
+    const id = start({ platformUrl: "https://contacts.google.com/person/c101" });
+    await send(id, { platformUrl: "https://alice.example/page", avatarUrl: "https://pictures.example/two.jpg", provenance: { kind: "self_declared" } });
+    expect(account(id)).toMatchObject([{ platformUserId: "c101", platformUrl: "https://contacts.google.com/person/c101", avatarUrl: "https://pictures.example/two.jpg", provenanceKind: "self_declared" }]);
+  });
+
+  it("numbers that are stored stay when platformData brings others", async () => {
+    const id = start({ followersCount: 5 });
+    const before = account(id);
+    await send(id, { platformData: { public_metrics: { followers_count: 9 } } });
+    expect(account(id)).toEqual(before);
+  });
+
+  it("isPrimary and isActive are set, and a call with the account's ID replaces its values", async () => {
+    const id = start({ headline: "Baker" });
+    await send(id, { isPrimary: true, isActive: false });
+    expect(account(id)).toMatchObject([{ isPrimary: 1, isActive: 0, headline: "Baker" }]);
+    await call("upsert_contact_identity", { contactId: id, platform: "gmail", platformUserId: "c101", headline: "Cook" });
+    expect(account(id)).toMatchObject([{ platformUserId: "c101", headline: "Cook" }]);
+  });
+});
+
+it("the address names the account that has it as its ID, or the one that the call names by id, and another handle none of them", async () => {
+  const start = (...more: [string, string][]) => {
+    resetCoreTables();
+    const id = WAYS.email.add("Alice Hill");
+    for (const [platformUserId, platformHandle] of [["c101", HOME], ...more] as const) createIdentity({ contactId: id, platform: "gmail", platformUserId, platformHandle });
+    return id;
+  };
+  const accounts = (id: string) => listIdentitiesByContact(id).map((one) => [one.platformUserId, one.platformHandle, one.headline]).sort();
+  const send = (contactId: string, more: object) => call("upsert_contact_identity", { contactId, platform: "gmail", platformUserId: HOME, headline: "Baker", ...more });
+
+  const both = start([HOME, HOME]);
+  await send(both, {});
+  expect(accounts(both)).toEqual([["c101", HOME, null], [HOME, HOME, "Baker"]]);
+
+  const other = start();
+  await send(other, { platformHandle: "hills" });
+  expect(accounts(other)).toEqual([["c101", HOME, null], [HOME, "hills", "Baker"]]);
+
+  const named = start(["hills", "hills"]);
+  await send(named, { id: listIdentitiesByContact(named).find((one) => one.platformUserId === "hills")!.id });
+  expect(accounts(named)).toEqual([["c101", HOME, null], [HOME, "hills", "Baker"]]);
+});
+
+it("previousScore is the score from before the name was written", async () => {
+  const { id } = createContact({ name: HOME, email: HOME });
+  const before = getContactById(id)!.enrichmentScore;
+  const answer = await call("enrich_contact", { contactId: id, person: { name: "Alice Hill" } });
+  expect(getContactById(id)!.enrichmentScore).toBeGreaterThan(before);
+  expect(answer).toMatchObject({ fieldsUpdated: ["name"], previousScore: before });
 });
 
 it("an account whose stored ID starts with an @ is found by its handle", async () => {

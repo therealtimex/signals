@@ -351,14 +351,18 @@ only missing in the result. Whoever has the address only as a private (`local_on
 **A contact without a full name** normally gets the name of the person who is put on it, or the next person with the address
 could be put there, too. `create_contact` does that itself. `enrich_contact` does it with `person: {name, byAddress?}`: a contact
 without a name, or one called like its address, gets this name, and with `byAddress: true` a short name such as "Hill" is completed.
+Send that when an address found the person and the name fits, or when the user's own file says who the contact is.
 A contact called like its address that has a first and a last name is shown by these instead. The name stays when the new one has more
 in it than a name, such as "Jane (Acme)", or can't belong to the contact: it doesn't fit the stored first or last name, or one of
-its other names, such as an alias or the name of a contact that was merged into this one. A full name stays, and a `person` that can't be read is ignored. `fields[]` then has an entry `name`. `query_contacts {contactId, person}`
+its other names, such as an alias or the name of a contact that was merged into this one. A short name also stays when the new one
+has its words in another spelling, or has a comma in it, such as "Hill, Alice", unless only a suffix follows. A full name stays, and a
+`person` that can't be read is ignored. `fields[]` then has an entry `name`. `query_contacts {contactId, person}`
 says beforehand which name that would be: `person: {takesName}` with `{name, nameKey, emails, handles}`, or `null` when the name
-stays. `emails` and `handles` are the addresses at which others are then compared with it, private ones only with
-`includeLocalOnly: true`. In a preview, `takes: [{name, byAddress?}]` of an entry in `planned` lists who gave that contact a name before.
+stays. `emails` and `handles` are the addresses at which others are then compared with it. `emails` leaves out private ones unless
+`includeLocalOnly: true`; `handles` has the addresses of its "gmail" accounts, and a plain handle only when it is the account's
+ID, also when such an address is stored as a private channel, too. In a preview, `takes: [{name, byAddress?}]` of an entry in `planned` lists who gave that contact a name before.
 With `--dedupe`, the import asks this for every row with a name that matches a contact in use, unless Signals didn't compare the names. It
-sends the `person` when there is a name to take; `reason` of the row says so, also in a dry run and in `reconcile`. Signals 0.2.47 and
+sends the `person`, always with `byAddress: true`, when there is a name to take; `reason` of the row says so, also in a dry run and in `reconcile`. Signals 0.2.47 and
 older doesn't answer: the contact keeps its name, and `reason` names none.
 
 With `--dedupe`, the import sends `person` for the email address and for each "gmail" account of a row. A row whose name is only an address or "Unknown" goes by the address. An older Signals
@@ -440,6 +444,9 @@ When the call names the account only by its address and finds a contact that has
 and that one keeps its handle, page address and picture.
 `upsert_contact_identity` and `POST /api/contacts` store the address of a second contact in the same way, and
 `upsert_contact_identity` also a handle that comes as the ID and the handle, unless it is such an ID.
+When `upsert_contact_identity` gets only the address, and the contact already has it, written the same way, as the handle of a "gmail"
+account with another ID, that account is updated and no second one is added. It keeps the profile values it has, such as its page
+address and picture, and gets only those that it doesn't have.
 
 When an archived contact has the address or handle as its account ID, `create_contact` still finds a contact in use whose
 name fits. When it finds nobody, the call is a `CONFLICT`. The same goes for the account of a company, but then the contact
