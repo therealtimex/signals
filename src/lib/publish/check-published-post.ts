@@ -320,7 +320,7 @@ async function readPost(
     if (!isRtxEmbedded() || !handle || !/^\w+$/.test(handle) || !/^\d+$/.test(platformPostId)) {
       return unread(notChecked(why), null);
     }
-    const limitMs = CHECK_LIMIT_MS - TIME_TO_SAVE_MS - before.waitedMs;
+    const limitMs = Math.max(1000, CHECK_LIMIT_MS - TIME_TO_SAVE_MS - before.waitedMs);
     const seen = await readPostInBrowser({ handle, id: platformPostId }, post.targetId, limitMs);
     const askedAs = seen.account ? `@${seen.account}` : null;
     const notes: (string | false | undefined)[] = [base.note, reconnect && why];

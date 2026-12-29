@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContentDetailPage from "@/app/dashboard/content/[id]/page";
 import { handleCompletePublish } from "@/lib/agent-tools/publish-handlers";
 import { encrypt } from "@/lib/auth/crypto";
+import { sleep } from "@/lib/browser/anti-detection";
 import { db } from "@/lib/db/client";
 import { createContentItem } from "@/lib/db/queries/content";
 import { createMediaAsset } from "@/lib/db/queries/media";
@@ -53,6 +54,8 @@ interface Site {
   landsOn?: string;
   onLook?: (look: number, tab: { address: string }) => void;
   hangs?: boolean;
+  /** Seconds before a load or a blanking in the tab ends; a load then gives up. */
+  slow?: number;
 }
 
 /** Only what a reader needs. Anything else that is asked of a tab fails the test. */
@@ -72,6 +75,11 @@ function browser(site: Site) {
   const tabs: { address: string }[] = [];
   const pages: object[] = [];
   let looks = 0;
+  /** Everything in the tab happens under the check's lease. */
+  const noteUse = (what: string) => {
+    const lease = getSessionLease(connection().id);
+    if (!lease || lease.expiresAt * 1000 <= Date.now()) refused.push(`${what} without a lease`);
+  };
   const open = (address: string) => {
     const go = (url: string) => {
       if (url.startsWith("http")) loads.push(url);
@@ -84,8 +92,14 @@ function browser(site: Site) {
       url: () => tab.address,
       mainFrame: () => frame,
       on: () => undefined,
-      goto: async (url: string) => { tab.address = go(url); },
+      goto: async (url: string) => {
+        if (site.slow) await sleep(site.slow * 1000);
+        noteUse(url);
+        if (site.slow && url === POST) throw new Error("Timeout");
+        tab.address = go(url);
+      },
       content: async () => {
+        noteUse("a look");
         if (site.hangs) return new Promise<string>(() => undefined);
         looks += 1;
         site.onLook?.(looks, tab);
@@ -99,14 +113,18 @@ function browser(site: Site) {
   return { loads, tabs, open, looks: () => looks };
 }
 
-/** RealTimeX. `session`: what it says about the publishing session, or null for none. */
-function realTimeX(x: ReturnType<typeof browser>, session: () => object | null = () => ({})) {
+/** RealTimeX. `session`: what it says about the publishing session, or null for none. `opens`: how it opens a tab. */
+function realTimeX(
+  x: ReturnType<typeof browser>,
+  session: () => object | null = () => ({}),
+  opens: (url: string, stop?: AbortSignal | null) => unknown = x.open,
+) {
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const path = new URL(input).pathname;
     calls.push(path);
     const url = init?.body && JSON.parse(String(init.body)).url;
-    if (path.includes("/cli/start-browser-session/") && url) x.open(url);
+    if (path.includes("/cli/start-browser-session/") && url) await opens(url, init?.signal);
     const entry = session();
     return Response.json({
       success: true, sessions: entry ? [{ sessionName: "signals-publish", running: true, remoteDebugPort: 9223, ...entry }] : [],
@@ -203,12 +221,24 @@ describe("a post check without X API access", () => {
     expect(x.loads[1]).toBe(POST);
   });
 
-  it("asks the API and no browser when the account has API access", async () => {
+  it.each<[string, () => Response | Promise<Response>, string | undefined]>([
+    ["is down", () => Response.json({ title: "Down" }, { status: 503 }), "api"],
+    ["refuses the sign-in", () => Response.json({ title: "Unauthorized" }, { status: 401 }), "api"],
+    ["has reached its limit", () => Response.json({ title: "Too Many Requests" }, { status: 429, headers: {
+      "x-rate-limit-limit": "900", "x-rate-limit-remaining": "0", "x-rate-limit-reset": String(Math.floor(Date.now() / 1000) + 590),
+    } }), undefined],
+    ["stays silent", () => new Promise<Response>(() => undefined), undefined],
+  ])("opens no browser when the account has API access and X %s, also not for the next check", async (name, answer, next) => {
     const x = browser({});
-    connect();
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ title: "Down" }, { status: 503 })));
-    expect(await check(await publish())).toMatchObject({ readIn: "api", live: { state: "not_checked" } });
-    expect(x.loads).toEqual([]);
+    connect({ id: name });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(new URL(url).host); return answer(); }));
+    const id = await publish();
+    expect(await check(id)).toMatchObject({ readIn: "api", live: { state: "not_checked" } });
+    const again = await check(id);
+    expect([again.readIn, again.live.state]).toEqual([next, "not_checked"]);
+    expect(new Set(asked)).toEqual(new Set(["api.x.com"]));
+    expect(x.tabs).toEqual([]);
   });
 
   it.each([
@@ -230,6 +260,7 @@ describe("a post check without X API access", () => {
     ["somebody else's post has the ID", { html: html({ articles: article({ handle: "other" }) }) }, /didn't show the post/, null],
     ["another post quotes it", { html: html({ articles: article({ id: "5", quoted: `<a href="/brand/status/${ID}"><time>8:00</time></a>` }) }) }, /didn't show the post/, null],
     ["the page shows an error", { html: html({ body: "Something went wrong. Try reloading." }) }, /showed an error instead/, null],
+    ["the page can't be loaded", { onLook: (_, tab) => { tab.address = "chrome-error://chromewebdata/"; } }, /showed an error instead/, null],
     ["the tab can't be read", { onLook: () => { throw new Error("net::ERR_FAILED"); } }, /couldn't read the post in/, null],
     ["the message is in another language", { html: html({ lang: "vi", body: "Trang này không tồn tại." }) }, /didn't show the post/, null],
     ["a message is about another post", { html: html({ articles: `${article({ id: "5" })} This Post doesn't exist` }) }, /didn't show the post/, null],
@@ -272,9 +303,59 @@ describe("a post check without X API access", () => {
     expect(result.live.detail).toContain("A deleted post and one that X hides look the same.");
   });
 
+  it("reads a profile whose name begins like X's sign-in address", async () => {
+    const x = browser({ html: html({ account: "login_x", articles: article({ handle: "login_x" }) }) });
+    realTimeX(x);
+    const id = await publish();
+    db.run("update publish_jobs set targets = replace(targets, '@Brand', '@login_x')");
+    expect(await check(id)).toMatchObject({ read: true, askedAs: "@login_x" });
+  });
+
+  it("blanks a tab that opens although RealTimeX never answered", async () => {
+    const x = browser({});
+    const never = (_: string, stop?: AbortSignal | null) =>
+      new Promise((__, reject) => stop?.addEventListener("abort", () => reject(new Error("aborted"))));
+    realTimeX(x, undefined, (url, stop) => { x.open(url); return never(url, stop); });
+    const id = await publish();
+    expect((await check(id, 45_000)).live.detail).toMatch(/didn't answer within 45 seconds/);
+    await vi.advanceTimersByTimeAsync(5_000);
+    realTimeX(x);
+    expect((await check(id)).read).toBe(true);
+    expect(x.tabs.map((tab) => tab.address)).toEqual([BLANK]);
+  });
+
+  it("keeps the lease until it ends when the tab can still open", async () => {
+    const x = browser({});
+    realTimeX(x, undefined, () => { throw new Error("connection lost"); });
+    const id = await publish();
+    expect((await check(id)).live.detail).toContain("couldn't read the post");
+    expect((await check(id, 0)).live.detail).toMatch(/Another check is using/);
+    await vi.advanceTimersByTimeAsync(41_000);
+    realTimeX(x);
+    expect((await check(id)).read).toBe(true);
+  });
+
+  it("ends a load with the time, and blanks the tab while it has the lease", async () => {
+    const x = browser({ slow: 4.9 });
+    x.open(BLANK);
+    let isFirst = true;
+    realTimeX(x);
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (...call: Parameters<typeof fetch>) => {
+      if (isFirst) { isFirst = false; await sleep(40_000); }
+      return answer(...call);
+    });
+    await check(await publish(), 45_000);
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(x.tabs[0].address).toBe(BLANK);
+    expect(x.loads).toEqual([]);
+  });
+
   it.each<[string, Site]>([
     ["site", { onLook: (_, tab) => { tab.address = "https://example.com/"; } }],
     ["address", { onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/brand/status/5"; } }],
+    ["address, to another page of X while the post was loading,", { html: "<html></html>", onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/messages/42"; } }],
+    ["address, after the page had said that the post doesn't exist,", { html: html({ body: "This page doesn’t exist." }), onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/home"; } }],
     ["account", { html: (look) => html({ account: look === 1 ? "Brand" : "Other" }) }],
   ])("uses nothing when the %s changed before the second look, and leaves the tab alone", async (_, site) => {
     const { x, result } = await run(site);
@@ -317,6 +398,25 @@ describe("a post check without X API access", () => {
     expect(await check(id)).toMatchObject({ readIn: "browser", live: { detail: expect.stringContaining("A person has taken over") } });
   });
 
+  it("uses nothing and leaves the tab alone when a person takes over while the post is read", async () => {
+    const x = browser({});
+    realTimeX(x, () => ({ control: { mode: x.looks() ? "person" : "idle" } }));
+    expect(await check(await publish())).toMatchObject({ read: false, live: { detail: expect.stringContaining("A person has taken over") } });
+    expect(x.tabs[0].address).toContain(POST);
+    expect(db.select().from(engagementMetrics).all()).toEqual([]);
+  });
+
+  it("leaves a tab alone that somebody moved before the time was up", async () => {
+    const x = browser({ hangs: true });
+    realTimeX(x);
+    const result = checkPublishedPost({ contentItemId: await publish() }, "agent");
+    await vi.advanceTimersByTimeAsync(10_000);
+    x.tabs[0].address = "https://x.com/messages/42";
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect((await result).read).toBe(false);
+    expect(x.tabs[0].address).toBe("https://x.com/messages/42");
+  });
+
   it("opens nothing in a Dev app", async () => {
     vi.stubEnv("SIGNALS_INSTANCE", "dev");
     const { x, result } = await run({});
@@ -344,6 +444,15 @@ describe("a post check without X API access", () => {
     ["emoji and line breaks", { body: 'Hi <img alt="🚀">\nall' }, { text: "Hi 🚀\nall" }, { text: "right" }],
     ["another emoji", { body: "Hi all" }, { text: "Hi 🚀 all" }, { text: "not_checked" }],
     ["a long text cut short", { body: "word ".repeat(50) }, { text: "word ".repeat(80) }, { text: "not_checked" }],
+    ["a long text cut inside a price", { body: `${"word ".repeat(60)}costs $1.` }, { text: `${"word ".repeat(60)}costs $1.25 today` }, { text: "not_checked" }],
+    ["another price", { body: "It costs $1.52" }, { text: "It costs $1.25" }, { text: "not_right" }],
+    ["a Japanese text cut short", { body: "あいうえお".repeat(28) }, { text: "あいうえお".repeat(40) }, { text: "not_checked" }],
+    ["a Vietnamese text cut short", { body: "Chào buổi sáng ".repeat(14) }, { text: "Chào buổi sáng ".repeat(18) }, { text: "not_checked" }],
+    ["a name in X's own spelling", { body: 'Thanks <a href="/OpenAI">@OpenAI</a>' }, { text: "Thanks @openai" }, { text: "not_checked" }],
+    ["a hidden link right behind a word", { body: "Read this:" }, { text: "Read this:https://example.com/a" }, { text: "not_checked" }],
+    ["a hidden link without https:// between words", { body: "詳細はです" }, { text: "詳細はexample.com/aです" }, { text: "not_checked" }],
+    ["a translated text", { body: "Good morning", media: "Translated from Vietnamese" }, { text: "Chào buổi sáng" }, { text: "not_checked", links: "not_checked" }],
+    ["the sent text with an offer to translate it", { body: "Chào", media: "Show translation" }, { text: "Chào" }, { text: "right" }],
     ["no text at all", { body: "" }, {}, { text: "not_checked" }],
     ["the picture that was sent", { media: photo }, { mediaAssetIds: ["photo"] }, { media: "right" }],
     ["no picture", {}, { mediaAssetIds: ["photo"] }, { media: "not_checked" }],
@@ -353,6 +462,23 @@ describe("a post check without X API access", () => {
     const mediaAssetIds = payload.mediaAssetIds?.map((kind) => file(kind === "photo" ? "image/png" : "video/mp4")) ?? [];
     const { result } = await run({ html: html({ articles: article(shown) }) }, { ...payload, mediaAssetIds });
     for (const [part, state] of Object.entries(states)) expect(result[part as "text"], result[part as "text"].detail).toMatchObject({ state });
+  });
+
+  it("can't tell other words from a translation on a page in another language", async () => {
+    const { result } = await run({ html: html({ lang: "de", articles: article({ body: "Guten Morgen" }) }) });
+    expect(result.text).toEqual({ state: "not_checked", detail: expect.stringContaining("isn't in English") });
+  });
+
+  it.each([
+    ["not", "<span>https://</span>example.com/lau<span>…</span>", "not_checked", []],
+    ["not, up to a slash,", "<span>https://</span>example.com/<span>…</span>", "not_checked", []],
+    ["", "<span>https://</span>example.com/lau<span>nch/very/long</span><span>…</span>", "right", [{ url: "https://example.com/launch/very/long" }]],
+  ])("takes a shortened address only as a whole: it is %s in the page", async (_, shown, state, linkTargets) => {
+    const { result } = await run(
+      { html: html({ articles: article({ body: `New <a href="https://t.co/1">${shown}</a>` }) }) },
+      { text: "New https://example.com/launch/very/long" },
+    );
+    expect(result).toMatchObject({ links: { state }, linkTargets });
   });
 
   it.each<[string, Page, object, RegExp | null]>([

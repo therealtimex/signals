@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { extractXHandleFromProfileHref, isXLoggedOutUrl, urlMatchesPlatformHost } from "@/lib/platforms/browser-connection";
 import type { XMedia, XTweet } from "@/lib/platforms/x/client";
-import { comparePost, type CheckFinding, type PostComparison, type SentPost } from "@/lib/platforms/x/post-compare";
+import { comparePost, escapeRegExp, type CheckFinding, type PostComparison, type SentPost } from "@/lib/platforms/x/post-compare";
 import { X_PROFILE_HANDLE_SELECTORS, X_SELECTORS } from "@/lib/publish/x-browser/x-publish-selectors";
 
 /** The post a check is about: its ID and the profile that published it, without "@". */
@@ -19,6 +19,10 @@ export interface ShownPost {
   /** Counters the page shows only shortened, such as "likes (1.2K)". */
   rounded: string[];
   isEnglish: boolean;
+  /** The post has a label of X's translation, so its text can be a translated one. */
+  isTranslated: boolean;
+  /** The links, by their short address, whose address the page shows with "…" at its end. */
+  cutLinks: ReadonlySet<string>;
 }
 
 export type PostPage =
@@ -51,9 +55,19 @@ function signedInAccount($: cheerio.CheerioAPI): string | null {
 const isAddressOf = (path: string, { handle, id }: WantedPost) =>
   path.replace(/\/$/, "").toLowerCase() === `/${handle}/status/${id}`;
 
+/** Whose page an address is: the post's, one that X itself puts in front of it, or any other. */
+export function placeOf(address: string, wanted: WantedPost): "post" | "signed_out" | "challenge" | "elsewhere" {
+  const url = URL.parse(address);
+  if (!url || !urlMatchesPlatformHost(address, "x.com")) return "elsewhere";
+  if (isAddressOf(url.pathname, wanted)) return "post";
+  if (isXLoggedOutUrl(address)) return "signed_out";
+  return url.pathname.startsWith("/account/access") ? "challenge" : "elsewhere";
+}
+
 /** The text as X stores it: emoji are pictures on the page, and links have their short address. */
 function readText($: cheerio.CheerioAPI, node: Selection) {
   const urls: { url: string; expanded_url?: string }[] = [];
+  const cutLinks = new Set<string>();
   const read = (part: Selection): string =>
     part.contents().toArray().map((child) => {
       const item = $(child);
@@ -62,12 +76,14 @@ function readText($: cheerio.CheerioAPI, node: Selection) {
       if (item.is("br")) return "\n";
       const url = item.is("a") ? item.attr("href") : undefined;
       if (!url?.startsWith("https://t.co/")) return read(item);
-      // The page shows a long address cut short; the whole one starts with its "https://".
-      const shown = item.text().replace(/…$/, "").trim();
+      // With its "https://", the page has an address as a whole, unless "…" stands for a part of it.
+      const written = item.text().trim();
+      const shown = written.replace(/…$/, "");
+      if (shown !== written) cutLinks.add(url);
       urls.push({ url, ...(/^https?:\/\/\S+$/.test(shown) ? { expanded_url: shown } : {}) });
       return url;
     }).join("");
-  return { text: read(node), urls };
+  return { text: read(node), urls, cutLinks };
 }
 
 /** Only whole numbers count. "1.2K" isn't one, and two labels that disagree say nothing. */
@@ -99,14 +115,12 @@ function readMedia($: cheerio.CheerioAPI, article: Selection): XMedia[] {
 
 /**
  * What a page of X says about one post. The marks for the post, its text and the account are those the
- * publish scripts use. Those for pictures, links and numbers haven't been confirmed on a real page.
+ * publish scripts use. Those for pictures, links, numbers and a translation haven't been confirmed on a
+ * real page.
  */
 export function readPostPage(html: string, address: string, wanted: WantedPost): PostPage {
-  const url = URL.parse(address);
-  if (!url || !urlMatchesPlatformHost(address, "x.com")) return { state: "elsewhere" };
-  if (isXLoggedOutUrl(address)) return { state: "signed_out" };
-  if (url.pathname.startsWith("/account/access")) return { state: "challenge" };
-  if (!isAddressOf(url.pathname, wanted)) return { state: "elsewhere" };
+  const place = placeOf(address, wanted);
+  if (place !== "post") return { state: address.startsWith("chrome-error:") ? "error" : place };
 
   const $ = cheerio.load(html);
   $("script, style, noscript").remove();
@@ -130,41 +144,68 @@ export function readPostPage(html: string, address: string, wanted: WantedPost):
     return { state: /something went wrong/i.test(message) ? "error" : "loading" };
   }
   const textNode = own.find('[data-testid="tweetText"]').filter((_, node) => !$(node).closest(QUOTED).length).first();
-  const { text, urls } = readText($, textNode);
+  const { text, urls, cutLinks } = readText($, textNode);
+  const around = own.clone();
+  around.find(`[data-testid="tweetText"], ${QUOTED}`).remove();
+  const isTranslated = /translated (from|by)|show (original|translation)/i.test(around.text());
   const media = readMedia($, own);
   const { public_metrics, rounded } = isEnglish ? readNumbers($, own) : { public_metrics: {}, rounded: [] };
   return {
-    state: "post", account, media, rounded, isEnglish,
+    state: "post", account, media, rounded, isEnglish, isTranslated, cutLinks,
     tweet: {
       id: wanted.id, text, entities: { urls }, public_metrics, attachments: { media_keys: media.map((item) => item.media_key) },
     },
   };
 }
 
-/** Letters and digits only, without addresses: what is left has to be the same words. */
-const words = (text: string) =>
-  text.normalize("NFC").replace(/\S+\.\S{2,}/g, " ").replace(/[^\p{L}\p{N}]/gu, "");
+/**
+ * Two ways to leave the addresses out of a text, because the page can hide one that was sent. The first
+ * knows only those with "https://"; the second also those without, and lets go of the words next to them.
+ */
+const ADDRESSES = [
+  /https?:\/\/\S+/gi,
+  /(?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#][!-~]*)?/gi,
+];
+/** Letters and digits only: what is left has to be the same words. X can write a name in its own spelling. */
+const words = (text: string, addresses: RegExp) =>
+  text.normalize("NFC").replace(addresses, " ").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+
+/** X counts up to 2 for a character and 23 for an address. It can cut a post over 280 short on its page. */
+const canBeCut = (text: string) => [...text].length * 2 + (text.match(ADDRESSES[1])?.length ?? 0) * 23 > 280;
+
+/** Whether an address stands in the text up to its end, not only as the beginning of a longer one. */
+const hasWhole = (text: string, address: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}.-])${escapeRegExp(address.replace(/^https?:\/\//, ""))}(?=\\p{P}*(?:\\s|$))`, "iu").test(text);
 
 /**
  * Compare the page with what was sent. A page leaves things out and X changes it, so only other words
  * are wrong. Everything else that differs is unknown.
  */
 export function comparePostPage(page: ShownPost, sent: SentPost | null): PostComparison {
-  const compared = comparePost(page.tweet, page.media, sent);
+  const urls = page.tweet.entities?.urls?.map((link) =>
+    page.cutLinks.has(link.url) && !(sent && link.expanded_url && hasWhole(sent.text, link.expanded_url))
+      ? { url: link.url }
+      : link);
+  const compared = comparePost({ ...page.tweet, entities: { urls } }, page.media, sent);
   if (!sent) return compared;
-  const unsure = (finding: CheckFinding): CheckFinding =>
+  const notChecked = (detail: string): CheckFinding => ({ state: "not_checked", detail });
+  const unsure = (finding: CheckFinding) =>
     finding.state === "not_right"
-      ? { state: "not_checked", detail: `${finding.detail} X's page doesn't show everything, so this can still be right.` }
+      ? notChecked(`${finding.detail} X's page doesn't show everything, so this can still be right.`)
       : finding;
-  const [onPage, asSent] = [words(page.tweet.text), words(sent.text)];
-  // X can cut a long post short on its page.
-  const isUnsure = onPage === asSent || (sent.text.length > 280 && asSent.startsWith(onPage));
-  return {
-    ...compared,
-    text: !page.tweet.text.trim() && sent.text.trim()
-      ? { state: "not_checked", detail: "Signals found no text of the post on X's page." }
-      : isUnsure ? unsure(compared.text) : compared.text,
-    media: unsure(compared.media),
-    links: unsure(compared.links),
-  };
+  const media = unsure(compared.media);
+  if (page.isTranslated && compared.text.state !== "right") {
+    const why = (part: string) => notChecked(`X shows this post translated or offers to, so its ${part} can't be compared.`);
+    return { ...compared, text: why("text"), media, links: why("links") };
+  }
+  const hasSameWords = ADDRESSES.some((addresses) => {
+    const [onPage, asSent] = [words(page.tweet.text, addresses), words(sent.text, addresses)];
+    return onPage === asSent || (canBeCut(sent.text) && asSent.startsWith(onPage));
+  });
+  let text = hasSameWords ? unsure(compared.text) : compared.text;
+  if (!page.tweet.text.trim() && sent.text.trim()) text = notChecked("Signals found no text of the post on X's page.");
+  else if (text.state === "not_right" && !page.isEnglish) {
+    text = notChecked("The text differs, but X's page isn't in English, so Signals can't tell whether X translated it.");
+  }
+  return { ...compared, text, media, links: unsure(compared.links) };
 }

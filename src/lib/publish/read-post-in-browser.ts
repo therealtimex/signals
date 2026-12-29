@@ -8,9 +8,9 @@ import {
 import { sleep } from "@/lib/browser/anti-detection";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
 import { acquireSessionLease, releaseSessionLease } from "@/lib/leases/session-lease";
-import { urlMatchesPlatformHost, withPlatformBrowserPage } from "@/lib/platforms/browser-connection";
+import { untilStopped, urlMatchesPlatformHost, withPlatformBrowserPage } from "@/lib/platforms/browser-connection";
 import { PlatformTargetError } from "@/lib/platforms/target-errors";
-import { readPostPage, type PostPage, type ShownPost, type WantedPost } from "@/lib/platforms/x/post-page";
+import { placeOf, readPostPage, type PostPage, type ShownPost, type WantedPost } from "@/lib/platforms/x/post-page";
 import { RTX_PUBLISH_SESSION_NAME } from "@/lib/publish/constants";
 import { findRtxBrowserSession, listRtxBrowserSessions } from "@/lib/rtx/browser-sessions";
 import type { EnvLike } from "@/lib/rtx/env";
@@ -19,8 +19,11 @@ import { isPersonInControl } from "@/lib/rtx/resource-teardown";
 /** For the page alone, once its tab is there. */
 const PAGE_LIMIT_MS = 20_000;
 const LOOK_AGAIN_MS = 500;
-/** Longer than a read can use the tab. It ends by itself when Signals stops during a read. */
-const LEASE_SECONDS = 60;
+/**
+ * Longer than the tab can be in use: 45 seconds for the read, then 5 to look for a late tab and 5 to blank
+ * it. The lease ends by itself when Signals stops during a read, or when a tab can still open.
+ */
+const LEASE_SECONDS = 90;
 const HOLDER = "post-check:";
 
 export type BrowserRead =
@@ -39,24 +42,42 @@ const FINAL = new Set<PostPage["state"]>(["post", "missing", "other_account", "s
 const essence = (page: PostPage) =>
   JSON.stringify([page.state, "account" in page && page.account, page.state === "post" && [page.tweet.text, page.media]]);
 
+/**
+ * Whether the tab is still Signals' own. Once it has been at the post, only X's own sign-in and security
+ * pages can follow; any other address means that somebody uses it. X can also lead to another page at once.
+ */
+function watchTab(wanted: WantedPost) {
+  let wasAtPost = false;
+  let ledTo: string | null = null;
+  return (address: string): boolean => {
+    // The browser's own pages: blank, or the one it shows when a load fails.
+    if (/^(about:blank|chrome-error:)/.test(address)) return true;
+    const place = placeOf(address, wanted);
+    wasAtPost ||= place === "post";
+    if (place !== "elsewhere") return true;
+    if (wasAtPost || !urlMatchesPlatformHost(address, "x.com")) return false;
+    ledTo ??= address;
+    return address === ledTo;
+  };
+}
+
 /** Look until the page says the same twice. The second look also proves that nobody moved the tab meanwhile. */
-async function watchPage(page: ReadablePage, wanted: WantedPost, stop: AbortSignal): Promise<PostPage | "moved"> {
+async function watchPage(
+  page: ReadablePage, wanted: WantedPost, isOurs: (address: string) => boolean, stop: AbortSignal
+): Promise<PostPage | "moved"> {
   const end = Date.now() + PAGE_LIMIT_MS;
   let before: PostPage | null = null;
-  // A browser that hangs never answers. The read ends all the same, so that the tab can be left blank.
-  const stopped = new Promise<never>((_, reject) => stop.addEventListener("abort", () => reject(stop.reason)));
-  stopped.catch(() => undefined);
   for (;;) {
     stop.throwIfAborted();
     const address = page.url();
-    // X never leads to another site, so a person has opened that one.
-    if (/^https?:/.test(address) && !urlMatchesPlatformHost(address, "x.com")) return "moved";
-    const html = await Promise.race([stopped, page.content().catch((error: Error) => {
+    if (!isOurs(address)) return "moved";
+    const html = await untilStopped(stop, page.content().catch((error: Error) => {
       if (/navigating|changing the content/i.test(error.message)) return null;
       throw error;
-    })]);
+    }));
+    if (!isOurs(page.url())) return "moved";
     const seen: PostPage = html !== null && page.url() === address ? readPostPage(html, address, wanted) : { state: "loading" };
-    if (before?.state === "post" && !["post", "loading"].includes(seen.state)) return "moved";
+    if (before?.state === "post" && seen.state === "other_account") return "moved";
     if (FINAL.has(seen.state)) {
       if (before && essence(before) === essence(seen)) return seen;
       before = seen;
@@ -89,7 +110,6 @@ export async function readPostInBrowser(
   const connection = connectionOf(targetId);
   const session = `the browser session "${connection?.sessionName ?? RTX_PUBLISH_SESSION_NAME}"`;
   let isOpened = false;
-  let isMoved = false;
   const unread = (reason: string, account?: string): BrowserRead => ({ state: "unread", reason, isOpened, ...(account ? { account } : {}) });
   if (!connection || connection.status !== "active") return unread(`Signals no longer uses ${session}, which published the post.`);
 
@@ -98,6 +118,10 @@ export async function readPostInBrowser(
   // Nothing more goes to RealTimeX once the time is up.
   const ask: typeof fetch = (url, init) => fetchImpl(url, { ...init, signal: stop });
   const findSession = async () => findRtxBrowserSession(await listRtxBrowserSessions(env, ask), connection.sessionName);
+  const isWithPerson = async () => {
+    const entry = await findSession();
+    return !!entry && isPersonInControl(entry);
+  };
   const taken = `A person has taken over ${session}. Check the post again when they have handed it back.`;
 
   let leaseId: string;
@@ -111,18 +135,29 @@ export async function readPostInBrowser(
     return unread(`${user} is using ${session}. Try again when it is done.`);
   }
 
+  const couldNotRead = `Signals couldn't read the post in ${session}. Check that it opens, then try again.`;
   const read = async (): Promise<BrowserRead> => {
+    let canTabStillOpen = false;
     try {
       const entry = await findSession();
       if (!entry) return unread(`Signals has no X API access for @${wanted.handle}, and RealTimeX doesn't have ${session}. Connect X in Settings.`);
       if (isPersonInControl(entry)) return unread(taken);
       const url = `https://x.com/${wanted.handle}/status/${wanted.id}`;
+      const isOurs = watchTab(wanted);
+      let isLeftAlone = false;
       const seen = await withPlatformBrowserPage("x", connection.sessionName, async (page) => {
         isOpened = true;
-        const result = await watchPage(page, wanted, stop);
-        isMoved = result === "moved";
+        const result = await watchPage(page, wanted, isOurs, stop).catch(() => "unreadable" as const);
+        isLeftAlone = result === "moved";
+        // Asked again before anything is used: a person can have taken over during the read.
+        if (await isWithPerson()) {
+          isLeftAlone = true;
+          return "taken" as const;
+        }
         return result;
-      }, env, ask, { url, stop, isTaken: () => isMoved });
+      }, env, ask, { url, stop, isOurs: (address) => !isLeftAlone && isOurs(address) });
+      if (seen === "taken") return unread(taken);
+      if (seen === "unreadable") return unread(couldNotRead);
       if (seen === "moved") return unread("The tab showed something else before the check was done, so nothing from it was used.");
       switch (seen.state) {
         case "post":
@@ -143,11 +178,11 @@ export async function readPostInBrowser(
       }
     } catch (error) {
       if (error instanceof ExternalEffectDeniedError) return unread(`This is a Signals Dev app, which may not use ${session}.`);
-      const isTaken = await findSession().then((entry) => !!entry && isPersonInControl(entry), () => false);
-      return unread(isTaken ? taken : `Signals couldn't read the post in ${session}. Check that it opens, then try again.`);
+      canTabStillOpen = error instanceof PlatformTargetError && error.details?.canStillOpen === true;
+      return unread((await isWithPerson().catch(() => false)) ? taken : couldNotRead);
     } finally {
       try {
-        releaseSessionLease(leaseId);
+        if (!canTabStillOpen) releaseSessionLease(leaseId);
       } catch {
         // It ran out, so it is free already.
       }
