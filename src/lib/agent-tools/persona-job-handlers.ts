@@ -369,7 +369,7 @@ export async function handleCompletePersonaJob(
     embedErrors: derivatives.embedErrors,
   });
 
-  // The thread is shared with later persona jobs.
+  // The archetype is named for a shared persona only.
   const summaryParts = [persisted.scope === "shared" ? `Archetype: ${persisted.archetype}` : "Persona saved."];
   if (derivatives.embedded) summaryParts.push("Indexed for search.");
   if (derivatives.embedErrors.length > 0) {

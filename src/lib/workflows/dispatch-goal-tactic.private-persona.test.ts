@@ -381,13 +381,15 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
       const error = await viaTool(contactId, "connect", flag).then(() => null, (thrown: unknown) => thrown as AgentToolError);
       return JSON.stringify([error?.message, error?.details]);
     };
+    const namesSource = expect.stringContaining(`"source":"${SENTINEL}"`);
 
     it("counts a private connection for a caller who asks for private data, and from the contact's playbook", async () => {
       const contact = createDispatchContact("Lee Probe");
       connectOwner(contact.id, "local_only");
 
       expect(await refusal(contact.id, { includeLocalOnly: true })).toMatch(new RegExp(`already_connected.*${SENTINEL}|${SENTINEL}.*already_connected`));
-      expect((await viaRoute(contact.id, "connect")).text).toContain(SENTINEL);
+      expect(await refusal(contact.id, { includeLocalOnly: true })).toEqual(namesSource);
+      expect((await viaRoute(contact.id, "connect")).text).toEqual(namesSource);
       expect(getTasksByContact(contact.id)).toHaveLength(0);
     });
 
@@ -410,12 +412,13 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
     });
 
     it.each([
-      ["shared", []],
-      ["local_only", ["the run"]],
-    ] as const)("a run that waits is checked again against shared connections: %s", async (scope, sent) => {
+      ["shared", [], {}],
+      ["local_only", ["the run"], {}],
+      ["local_only", ["the run"], { includeLocalOnly: true }],
+    ] as const)("a run that waits is checked again against shared connections: %s, %j, started with %j", async (scope, sent, flag) => {
       const [ahead, contact] = [createDispatchContact("Contact Ahead"), createDispatchContact("Lee Probe")];
       await dispatch(ahead!.id, "connect");
-      const { text } = await dispatch(contact!.id, "connect", () => viaTool(contact!.id, "connect"));
+      const { text } = await dispatch(contact!.id, "connect", () => viaTool(contact!.id, "connect", flag));
       expect(JSON.parse(text)).toMatchObject({ waiting: { behindRunId: expect.any(String) } });
       connectOwner(contact!.id, scope);
       db.update(workflowRuns).set({ status: "completed" }).where(eq(workflowRuns.status, "running")).run();

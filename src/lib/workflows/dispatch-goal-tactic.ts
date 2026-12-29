@@ -673,7 +673,7 @@ export async function dispatchGoalTactic(
 /**
  * For a nurture run that waited (#556): the checks of its dispatch once more, and the prompt that
  * Signals wrote, made from what is known now. Throws the refusal, which then stands on the run's page
- * and in the task, so a private connection doesn't count here. An achieved goal does.
+ * and in the task. A private connection doesn't count here. An achieved goal does.
  */
 export async function renewGoalTacticStart(
   input: {

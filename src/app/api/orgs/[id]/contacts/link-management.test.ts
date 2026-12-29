@@ -83,7 +83,7 @@ describe("company people link management", () => {
       for (const scope of entries) {
         createContactChannel({ contactId, channelType: "email", value: `${scope}@example.com`, scope, isVerified: scope === "local_only", source: "test" });
         logInteraction({
-          contactId, interactionType: "comment", direction: "inbound", platform: "linkedin", scope,
+          contactId, interactionType: "dm", direction: "inbound", platform: "linkedin", scope,
           occurredAt: scope === "shared" ? SHARED_AT : PRIVATE_AT,
         });
       }
@@ -104,7 +104,8 @@ describe("company people link management", () => {
       expect(both).toMatchObject({ emailStatus: { status: "unverified", address: "shared@example.com" }, lastInteractionAt: SHARED_AT });
 
       const onlyShared = await edit(seedPerson(jobScope, ["shared"]), { title: "VP" });
-      expect(both.strength).toEqual(onlyShared.strength);
+      expect(both.strength.components).toEqual(onlyShared.strength.components);
+      expect(both.strength.components).not.toEqual([]);
 
       const none = await edit(seedPerson(jobScope, ["local_only"]), { title: "VP" });
       expect(none).toMatchObject({ emailStatus: { status: "none", address: null }, lastInteractionAt: null });
