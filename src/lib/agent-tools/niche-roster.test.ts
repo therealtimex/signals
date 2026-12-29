@@ -1,0 +1,230 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { db, sqlite } from "@/lib/db/client";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
+import { archiveContact, createContact } from "@/lib/db/queries/contacts";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { upsertNiche } from "@/lib/db/queries/niches";
+import { createOrg } from "@/lib/db/queries/orgs";
+import { contactEmployments, orgIdentities } from "@/lib/db/schema";
+import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
+import { resetCoreTables } from "@/test/db";
+
+type Input = Record<string, unknown>;
+type Answer = { niche: { id: string } | null; counts: Record<string, number>; rows: (Input & { row: number; outcome: string })[]; note?: string };
+type Scope = "shared" | "local_only";
+
+let nicheId: string;
+let jobs = 0;
+const compare = (rows: Input[], more: Input = {}) => invokeAgentTool("query_cohort_reconciliation", { nicheId, rows, ...more }) as Promise<Answer>;
+const one = async (row: Input, more?: Input) => (await compare([{ kind: "contact", ...row }], more)).rows[0]!;
+const org = async (row: Input, more?: Input) => (await compare([{ kind: "org", ...row }], more)).rows[0]!;
+const join = (srcType: "contact" | "org", srcId: string, scope?: Scope) =>
+  upsertGraphEdge({ srcType, srcId, dstType: "niche", dstId: nicheId, edgeType: "belongs_to_niche", scope });
+const mail = (contactId: string, value: string, scope: Scope = "shared") =>
+  createContactChannel({ contactId, channelType: "email", value, scope, source: "test" });
+const job = (contactId: string, orgId: string, more: { scope?: Scope; isCurrent?: boolean } = {}) =>
+  db.insert(contactEmployments).values({ id: `job${jobs += 1}`, contactId, orgId, isCurrent: true, source: "test", ...more }).run();
+const person = (name: string) => createContact({ name }).id;
+const hide = (table: "orgs" | "niches", id: string) => sqlite.prepare(`update ${table} set scope = 'local_only' where id = ?`).run(id);
+
+describe("query_cohort_reconciliation (#748)", () => {
+  beforeEach(() => {
+    resetCoreTables();
+    nicheId = upsertNiche({ name: "Tea fair" }).id;
+  });
+
+  describe("people", () => {
+    it("finds a member by account, by address and name, and by name and company, and says what is missing", async () => {
+      const ann = person("Ann Hill");
+      createIdentity({ contactId: ann, platform: "x", platformUserId: "annhill" });
+      mail(ann, "ann@example.com");
+      job(ann, createOrg({ name: "Acme Ltd" }).id);
+      join("contact", ann);
+      const found = { outcome: "member", contactId: ann, name: "Ann Hill", missing: ["profile", "fit_score", "tags"] };
+      const rows = [
+        [{ platform: "x", platformHandle: "@annhill", name: "Somebody" }, ["account"]], [{ email: "ANN@example.com", name: "Ann Hill" }, ["address"]],
+        [{ name: "Hill Ann", company: "ACME" }, null], [{ name: "Ann Hill", company: "acme" }, ["company"]], [{ contactId: ann }, ["id"]],
+        [{ contactId: ann, platform: "x", platformUserId: "annhill", email: "ann@example.com", name: "Ann Hill" }, ["id", "account", "address"]],
+      ] as const;
+      for (const [row, foundBy] of rows) {
+        if (foundBy) expect(await one({ key: "17", ...row }), JSON.stringify(row)).toEqual({ row: 0, key: "17", ...found, foundBy });
+        else expect((await one(row)).contactId ?? (await one(row)).possibleDuplicates).toBeDefined();
+      }
+    });
+
+    it("finds nobody by an address or a name alone", async () => {
+      const ann = person("Ann Hill");
+      mail(ann, "ann@example.com");
+      expect(await one({ email: "ann@example.com", name: "Bob Reed" })).toEqual({ row: 0, outcome: "not_found" });
+      expect(await one({ email: "other@example.com", name: "ann hill" })).toEqual({ row: 0, outcome: "not_found", possibleDuplicates: [ann] });
+      expect(await one({ email: "ann@example.com" })).toMatchObject({ outcome: "invalid", problem: expect.stringContaining("or a name") });
+    });
+
+    it("names everybody who fits when nobody is clearly the one", async () => {
+      const [first, second, other] = [person("Ann Hill"), person("Ann Hill"), person("Bob Reed")];
+      const acme = createOrg({ name: "Acme" }).id;
+      for (const id of [first, second]) job(id, acme);
+      expect((await one({ name: "Ann Hill", company: "Acme" }))).toEqual({ row: 0, outcome: "several", contactIds: expect.arrayContaining([first, second]) });
+      createIdentity({ contactId: first, platform: "x", platformUserId: "ann" });
+      mail(other, "bob@example.com");
+      expect(await one({ platform: "x", platformUserId: "ann", name: "Bob Reed", email: "bob@example.com" })).toEqual({ row: 0, outcome: "several", contactIds: [first, other] });
+    });
+
+    it("answers for an archived and a merged contact, and prefers one in use", async () => {
+      const [ann, left, gone] = [person("Ann Hill"), person("Bob Reed"), person("Rob Reed")];
+      createIdentity({ contactId: ann, platform: "x", platformUserId: "ann" });
+      join("contact", ann);
+      archiveContact(ann, "test");
+      expect(await one({ platform: "x", platformUserId: "ann" })).toMatchObject({ outcome: "not_member", contactId: ann, archived: true });
+      mergeContacts({ primaryContactId: left, secondaryContactIds: [gone] });
+      expect(await one({ contactId: gone })).toMatchObject({ outcome: "not_member", contactId: gone, archived: true, mergedIntoContactId: left });
+      const again = person("Ann Hill");
+      mail(again, "ann@example.com");
+      expect(await one({ platform: "x", platformUserId: "ann", email: "ann@example.com", name: "Ann Hill" })).toMatchObject({ outcome: "not_member", contactId: again, foundBy: ["address"] });
+    });
+
+    it("compares names only by the rules there are", async () => {
+      const [ha, duc] = [person("Nguyễn Anh Hà"), person("Đinh Văn An")];
+      const acme = createOrg({ name: "Đông Á" }).id;
+      job(ha, acme);
+      job(duc, acme);
+      for (const name of ["Nguyễn Hà Anh", "Hà Nguyễn Anh", "Nguyen Anh Ha", "Anh Hà Nguyễn", "Dinh Van An", "DinhVanAn", "An Đinh Văn"]) {
+        const row = { name, company: "Dong A" };
+        const seen = await one(row);
+        const made = await invokeAgentTool("create_contact", row) as { id?: string; contactId?: string; created?: boolean };
+        const id = made.contactId ?? made.id;
+        expect([name, seen.outcome === "not_found"]).toEqual([name, id !== ha && id !== duc]);
+        if (seen.outcome !== "not_found") expect(seen.contactId).toBe(id);
+        else archiveContact(id!, "test");
+      }
+    });
+  });
+
+  it("finds companies by domain and name, and what is left of a merged one", async () => {
+    const [acme, other, gone] = [createOrg({ name: "Acme", domain: "acme.example" }).id, createOrg({ name: "Other" }).id, createOrg({ name: "Old Acme" }).id];
+    join("org", acme);
+    mergeOrgs({ primaryOrgId: acme, secondaryOrgIds: [gone] });
+    expect(await org({ domain: "https://www.acme.example/about", name: "ACME" })).toEqual({ row: 0, outcome: "member", orgId: acme, foundBy: ["domain", "name"], name: "Acme", missing: [] });
+    for (const row of [{ orgId: gone }, { name: "old  acme" }]) expect(await org(row)).toMatchObject({ outcome: "member", orgId: acme });
+    expect(await org({ name: "Other" })).toMatchObject({ outcome: "not_member", orgId: other, missing: ["domain"] });
+    expect(await org({ domain: "acme.example", name: "Other" })).toEqual({ row: 0, outcome: "several", orgIds: [acme, other] });
+    expect(await org({ domain: "no domain", name: "Other" })).toMatchObject({ outcome: "not_member", problem: expect.stringContaining("domain") });
+    expect(await org({ name: "Nobody" })).toEqual({ row: 0, outcome: "not_found" });
+  });
+
+  it("answers each row for itself and counts rows", async () => {
+    const ann = person("Ann Hill");
+    join("contact", ann);
+    const { rows, counts } = await compare([
+      { kind: "contact", contactId: ann }, { kind: "contact", contactId: ann }, { kind: "robot", name: "Ann Hill" }, { kind: "contact" }, { kind: "org", name: " " },
+      { kind: "contact", platform: "myspace", platformUserId: "ann" }, { kind: "contact", platform: "myspace", name: "Bob Reed" }, { kind: "contact", contactId: "none", name: null },
+    ]);
+    expect(rows.map(({ row, outcome, problem }) => [row, outcome, typeof problem])).toEqual([
+      [0, "member", "undefined"], [1, "member", "undefined"], [2, "invalid", "string"], [3, "invalid", "string"], [4, "invalid", "string"],
+      [5, "invalid", "string"], [6, "not_found", "string"], [7, "not_found", "undefined"],
+    ]);
+    expect(counts).toEqual({ member: 2, not_member: 0, several: 0, not_found: 2, invalid: 4 });
+  });
+
+  it.each([[{ rows: [] }], [{ rows: Array.from({ length: 501 }, () => ({ kind: "org", name: "A" })) }], [{ rows: [{ kind: "contact", mail: "a@example.com" }] }]])("refuses a call with %o", async (more) => {
+    await expect(compare([], more)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("counts the members that the report counts", async () => {
+    const ids = Array.from({ length: 12 }, (_, n) => person(`Person ${n}`));
+    ids.forEach((id, n) => { if (n % 3) join("contact", id, n % 4 ? "shared" : "local_only"); });
+    archiveContact(ids[1]!, "test");
+    sqlite.prepare("update contacts set metadata = ? where id = ?").run('{"platformActor":1}', ids[2]);
+    for (const flag of [{}, { includeLocalOnly: true }]) {
+      const report = await invokeAgentTool("query_niche_report", { nicheId, ...flag }) as { contacts: { total: number } };
+      expect((await compare(ids.map((contactId) => ({ kind: "contact", contactId })), flag)).counts.member).toBe(report.contacts.total);
+    }
+  });
+
+  describe("private entries", () => {
+    /** The answers without the flag before and after a private entry is stored, and one with the flag. */
+    async function unchanged(rows: Input[], store: () => void) {
+      const before = JSON.stringify(await compare(rows));
+      store();
+      expect(JSON.stringify(await compare(rows))).toBe(before);
+      return (await compare(rows, { includeLocalOnly: true })).rows;
+    }
+
+    it("a private address finds nobody, and decides nothing between two people", async () => {
+      const [ann, bob] = [person("Ann Hill"), person("Ann B. Hill")];
+      const row = { kind: "contact", email: "ann@example.com", name: "Ann Hill" };
+      expect(await unchanged([row, { ...row, name: "Zed" }], () => mail(ann, "ann@example.com", "local_only"))).toMatchObject([{ outcome: "not_member", contactId: ann }, { outcome: "not_found" }]);
+      mail(bob, "both@example.com");
+      await unchanged([{ ...row, email: "both@example.com", name: "Ann B. Hill" }, { ...row, email: "both@example.com", name: "A. Hill" }], () => mail(ann, "both@example.com", "local_only"));
+    });
+
+    it("a private job, or a job at a private company, finds nobody", async () => {
+      const [ann, bob] = [person("Ann Hill"), person("Bob Reed")];
+      const [acme, quiet] = [createOrg({ name: "Acme" }).id, createOrg({ name: "Quiet" }).id];
+      hide("orgs", quiet);
+      const rows = [{ kind: "contact", name: "Hill Ann", company: "Acme" }, { kind: "contact", name: "Ann Hill", company: "Acme" }, { kind: "contact", name: "Bob Reed", company: "Quiet" }];
+      expect((await unchanged(rows, () => { job(ann, acme, { scope: "local_only" }); job(bob, quiet); }))[1]).toMatchObject({ contactId: ann, foundBy: ["company"] });
+    });
+
+    it("a private company is unknown by ID, domain, name and account, and hides no shared one", async () => {
+      const [first, left] = [createOrg({ name: "Acme", domain: "acme.example" }).id, createOrg({ name: "Left" }).id];
+      hide("orgs", first);
+      const rows = [{ kind: "org", orgId: first }, { kind: "org", domain: "acme.example" }, { kind: "org", name: "Acme" }];
+      const nobody = { outcome: "not_found" };
+      expect((await compare(rows)).rows).toMatchObject([nobody, nobody, nobody]);
+      expect((await compare(rows)).rows.map(({ row: _row, ...rest }) => rest)).toEqual([nobody, nobody, nobody]);
+      expect((await compare(rows, { includeLocalOnly: true })).rows.map(({ orgId }) => orgId)).toEqual([first, first, first]);
+      sqlite.prepare("insert into orgs (id, name) values ('shared-acme', 'Acme')").run();
+      expect(await org({ name: "Acme" })).toMatchObject({ outcome: "not_member", orgId: "shared-acme" });
+      const gone = createOrg({ name: "Gone" }).id;
+      mergeOrgs({ primaryOrgId: left, secondaryOrgIds: [gone] });
+      hide("orgs", left);
+      for (const row of [{ orgId: gone }, { name: "Gone" }]) expect(await org(row)).toEqual({ row: 0, ...nobody });
+      const row = { kind: "contact", platform: "x", platformUserId: "quiet" };
+      await unchanged([row], () => { db.insert(orgIdentities).values({ id: "oi", orgId: first, platform: "x", platformUserId: "quiet" }).run(); });
+    });
+
+    it("a private membership is none, and a private niche is an unknown one", async () => {
+      const [ann, acme] = [person("Ann Hill"), createOrg({ name: "Acme" }).id];
+      const rows = [{ kind: "contact", contactId: ann }, { kind: "org", orgId: acme }];
+      const seen = await unchanged(rows, () => { join("contact", ann, "local_only"); join("org", acme, "local_only"); });
+      expect(seen.map(({ outcome }) => outcome)).toEqual(["member", "member"]);
+      hide("niches", nicheId);
+      sqlite.prepare("update graph_edges set scope = 'shared'").run();
+      expect(await compare(rows)).toEqual(await compare(rows, { nicheId: "no-such-id" }));
+      expect((await compare(rows)).niche).toBeNull();
+      expect(await compare(rows, { includeLocalOnly: true })).toMatchObject({ niche: { id: nicheId, scope: "local_only" }, counts: { member: 2 } });
+    });
+
+    it("a private address or job is missing", async () => {
+      const ann = person("Ann Hill");
+      await unchanged([{ kind: "contact", contactId: ann }], () => { mail(ann, "ann@example.com", "local_only"); job(ann, createOrg({ name: "Acme" }).id, { scope: "local_only" }); });
+      expect((await one({ contactId: ann })).missing).toEqual(expect.arrayContaining(["email", "current_job"]));
+      expect((await one({ contactId: ann }, { includeLocalOnly: true })).missing).not.toEqual(expect.arrayContaining(["email"]));
+    });
+  });
+
+  it("goes through all people and companies once, however many rows there are", async () => {
+    const rows = (count: number) => Array.from({ length: count }, (_, n) => (n % 2
+      ? { kind: "org", name: `Company ${n}`, domain: `c${n}.example` }
+      : { kind: "contact", name: `Person ${n}`, email: `p${n}@example.com`, company: "Acme", platform: "x", platformUserId: `p${n}` }));
+    const ann = person("Person 2");
+    mail(ann, "p2@example.com");
+    const scans = async (count: number) => {
+      const prepare = vi.spyOn(sqlite, "prepare");
+      await compare(rows(count));
+      const texts = prepare.mock.calls.map(([text]) => text);
+      prepare.mockRestore();
+      return texts.filter((text) => /^\s*(select|with)/i.test(text)).filter((text) => {
+        const args = Array.from({ length: text.match(/\?/g)?.length ?? 0 }, () => "[]");
+        return (sqlite.prepare(`EXPLAIN QUERY PLAN ${text}`).all(...args) as { detail: string }[]).some(({ detail }) => /^SCAN (?!json_each|CONSTANT)/.test(detail));
+      }).length;
+    };
+    const few = await scans(4);
+    expect(await scans(40)).toBe(few);
+    expect(few).toBeLessThan(4);
+  });
+});
