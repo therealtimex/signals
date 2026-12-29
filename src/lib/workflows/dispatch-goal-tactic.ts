@@ -460,7 +460,7 @@ export type DispatchGoalTacticInput = {
   signalsBaseUrl?: string;
   /** The run's agent may use what is private about the contact: persona, seen posts, exchanges and runbook. */
   includeLocalOnly?: boolean;
-  /** The person starts the run on the contact's page. Of what is private, that start uses the runbook and, for connect, a connection. */
+  /** The person starts the run from the contact's playbook, on its page or on the map. Of what is private, that start uses the runbook and, for connect, a connection. */
   fromContactPage?: boolean;
 };
 
@@ -673,7 +673,7 @@ export async function dispatchGoalTactic(
 /**
  * For a nurture run that waited (#556): the checks of its dispatch once more, and the prompt that
  * Signals wrote, made from what is known now. Throws the refusal, which then stands on the run's page
- * and in the task, so only a shared connection counts here.
+ * and in the task, so a private connection doesn't count here. An achieved goal does.
  */
 export async function renewGoalTacticStart(
   input: {

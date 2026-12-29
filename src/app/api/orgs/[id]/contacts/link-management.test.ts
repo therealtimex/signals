@@ -124,7 +124,9 @@ describe("company people link management", () => {
       const person = seedPerson("local_only", ["shared"]);
       const answer = await edit(person, { isCurrent: false });
       expect(answer.employment).toEqual({ id: person.jobId, isCurrent: false, scope: "local_only", redacted: true });
-      expect(answer).toMatchObject({ contact: { id: person.contactId }, worksAtTitle: null });
+      expect(answer.contact.id).toBe(person.contactId);
+      expect(answer).not.toHaveProperty("worksAtTitle");
+      expect((await edit(person, { title: null })).worksAtTitle).toBeNull();
       expect((await edit(person, { title: "VP" })).worksAtTitle).toBe("VP");
       expect(db.select().from(contactEmployments).all()).toMatchObject([{ id: person.jobId, title: "VP", isCurrent: false, scope: "local_only" }]);
     });

@@ -54,7 +54,7 @@ export type ListOrgPeopleOptions = {
    * person their own data.
    */
   sharedEmailsOnly?: boolean;
-  /** The ID of a job that is listed whatever its scope. */
+  /** The ID of a job at this company that is listed even if it is private. The other filters still hold. */
   alsoJobId?: string;
 };
 

@@ -47,9 +47,10 @@ export async function PATCH(
     employment: "all", pageSize: Number.MAX_SAFE_INTEGER, includeLocalOnly, sharedEmailsOnly: true, alsoJobId: existing.id,
   }).data.find((row) => row.employment.id === existing.id);
   if (!person || includeLocalOnly || existing.scope === "shared") return NextResponse.json(person);
+  const { worksAtTitle: _stored, ...shown } = person;
   return NextResponse.json({
-    ...person,
-    worksAtTitle: sent.title ?? null,
+    ...shown,
+    ...(sent.title === undefined ? {} : { worksAtTitle: sent.title }),
     employment: { ...sent, id: existing.id, scope: existing.scope, redacted: true },
   });
 }
