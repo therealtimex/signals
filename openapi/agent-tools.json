@@ -5506,6 +5506,42 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "export_niche_members"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "nicheId": {
+                            "type": "string"
+                          },
+                          "limit": {
+                            "type": "number",
+                            "description": "Members on a page. Default 200, at most 500."
+                          },
+                          "cursor": {
+                            "type": "string",
+                            "description": "nextCursor of the page before, with the same other parameters."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include a private niche, and private memberships, companies and jobs, each with its scope. Default false."
+                          }
+                        },
+                        "required": [
+                          "nicheId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "upsert_niche"
                       },
                       "input": {
@@ -7278,6 +7314,7 @@
                       "log_seen_post",
                       "query_niches",
                       "query_niche_report",
+                      "export_niche_members",
                       "upsert_niche",
                       "upsert_event",
                       "query_events",
@@ -7454,6 +7491,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 117
+    "toolCount": 118
   }
 }

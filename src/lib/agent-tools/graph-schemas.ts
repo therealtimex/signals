@@ -51,6 +51,13 @@ export const queryOrgsSchema = z.object({
   missing: z.array(z.enum(ORG_GAPS)).min(1).optional().describe("Companies that lack every listed value."),
 }).refine((input) => !input.nicheLink || input.nicheId, { message: "nicheLink needs nicheId", path: ["nicheLink"] });
 
+export const exportNicheMembersSchema = z.object({
+  nicheId: z.string().min(1),
+  limit: z.number().int().min(1).max(500).optional().describe("Members on a page. Default 200, at most 500."),
+  cursor: z.string().regex(/^(contact|org):./).optional().describe("nextCursor of the page before, with the same other parameters."),
+  includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies and jobs, each with its scope. Default false."),
+}).strict();
+
 export const queryNicheReportSchema = z.object({
   nicheId: z.string().min(1),
   includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies, jobs and email addresses. Default false."),

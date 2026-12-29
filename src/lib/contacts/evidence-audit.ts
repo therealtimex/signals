@@ -104,7 +104,7 @@ export function* contactGroupsOf(input: EvidenceAuditInput): Generator<string[]>
   for (let start = 0; start < ids.length; start += GROUP) yield ids.slice(start, start + GROUP);
 }
 
-function byContact<T extends { contactId: string }>(rows: T[]): Map<string, T[]> {
+export function byContact<T extends { contactId: string }>(rows: T[]): Map<string, T[]> {
   const map = new Map<string, T[]>();
   for (const row of rows) {
     const list = map.get(row.contactId);

@@ -38,7 +38,9 @@ import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
+import { exportNicheMembers } from "@/lib/niches/niche-export";
 import { readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
+import { UNTRUSTED_TEXT_NOTICE } from "@/lib/runbook/research-brief";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
 import { getVariantById } from "@/lib/db/queries/variants";
@@ -77,6 +79,7 @@ import type {
   logSeenPostSchema,
   queryGraphSchema,
   queryLaunchesSchema,
+  exportNicheMembersSchema,
   queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -185,6 +188,15 @@ export async function handleQueryNicheReport({ nicheId, includeLocalOnly }: z.in
     ...(await reportNiche({ nicheId, includeLocalOnly })),
     evidenceNote: NOT_RECORDED_NOTE,
     ...(includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }),
+  };
+}
+
+/** The members of a niche, to compare two exports (#748). */
+export async function handleExportNicheMembers(input: z.infer<typeof exportNicheMembersSchema>) {
+  return {
+    ...(await exportNicheMembers(input)),
+    notice: UNTRUSTED_TEXT_NOTICE,
+    ...(input.includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }),
   };
 }
 

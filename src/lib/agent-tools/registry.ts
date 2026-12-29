@@ -48,6 +48,7 @@ import {
   listInteractionsSchema,
   logSeenPostSchema,
   queryGraphSchema,
+  exportNicheMembersSchema,
   queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -136,6 +137,7 @@ import {
   handleLogSeenPost,
   handleQueryGraph,
   handleQueryLaunches,
+  handleExportNicheMembers,
   handleQueryNicheReport,
   handleQueryNiches,
   handleQueryOrgIdentities,
@@ -1042,6 +1044,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: queryNicheReportSchema,
     parameters: zodToParameters(queryNicheReportSchema),
     execute: handleQueryNicheReport,
+  },
+  export_niche_members: {
+    name: "export_niche_members",
+    description:
+      "Read the members of a niche in a form that two exports can be compared in. members has people by ID (tags, fitScore, fitTier, missing, accounts with provenance, currentJob as in get_contact, membership with its properties), then companies by ID (domain, missing, inNiche, membership or null). The same data gives the same members byte for byte; times of saving, follower counts and email addresses are left out. The people and companies are those that query_niche_report counts. Go on with cursor until there is no nextCursor. A change between two pages can make the export a mix of before and after, so compare exports that nobody wrote to meanwhile.",
+    category: "graph",
+    schema: exportNicheMembersSchema,
+    parameters: zodToParameters(exportNicheMembersSchema),
+    execute: handleExportNicheMembers,
   },
   upsert_niche: {
     name: "upsert_niche",

@@ -30,7 +30,7 @@ import { resetCoreTables } from "@/test/db";
  * entry is added. A tool is a reading one when its name says so.
  */
 const READING_TOOLS = Object.keys(AGENT_TOOLS)
-  .filter((name) => /^(audit|get|list|query|find|resolve|semantic)_/.test(name))
+  .filter((name) => /^(audit|export|get|list|query|find|resolve|semantic)_/.test(name))
   .sort();
 const EXTRA: Record<string, ToolInput[]> = {
   query_contacts: [{ search: "secret" }, { email: "secret@example.com" }, { sort: "enrichmentScore" }, { minEnrichmentScore: 1 }],
