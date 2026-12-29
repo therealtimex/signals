@@ -28,6 +28,11 @@ const mail = (contactId: string, value: string, scope: Scope = "shared") =>
 const job = (contactId: string, orgId: string, more: { scope?: Scope; isCurrent?: boolean } = {}) =>
   db.insert(contactEmployments).values({ id: `job${jobs += 1}`, contactId, orgId, isCurrent: true, source: "test", ...more }).run();
 const person = (name: string) => createContact({ name }).id;
+/** `createOrg` gives the stored company back when the name is known: this stores another one with it. */
+const namesake = (id: string, name: string, domain: string | null = null) => {
+  sqlite.prepare("insert into orgs (id, name, domain) values (?, ?, ?)").run(id, name, domain);
+  return id;
+};
 const hide = (table: "orgs" | "niches", id: string) => sqlite.prepare(`update ${table} set scope = 'local_only' where id = ?`).run(id);
 
 describe("query_cohort_reconciliation (#748)", () => {
@@ -144,6 +149,38 @@ describe("query_cohort_reconciliation (#748)", () => {
     expect(await org({ name: "Nobody" })).toEqual({ row: 0, outcome: "not_found" });
   });
 
+  it("names every company with the name, unless the ID or the domain finds one of them", async () => {
+    const [other, first] = [createOrg({ name: "Other" }).id, createOrg({ name: "Tea House" }).id];
+    const [second, third] = [namesake("tea-2", " tea  house", "two.example"), namesake("tea-3", "TEA HOUSE")];
+    join("org", second);
+    expect((await compare([{ kind: "org", name: "Tea House" }])).counts).toMatchObject({ several: 1, not_member: 0 });
+    expect(await org({ name: "Tea House" })).toEqual({ row: 0, outcome: "several", orgIds: [first, second, third] });
+    expect(await org({ orgId: second, name: "Tea House" })).toMatchObject({ outcome: "member", orgId: second, foundBy: ["id", "name"] });
+    expect(await org({ domain: "two.example", name: "Tea House" })).toMatchObject({ outcome: "member", orgId: second, foundBy: ["domain", "name"] });
+    // The ID and the name, or the ID and the domain, lead to different companies.
+    expect(await org({ orgId: other, name: "Tea House" })).toEqual({ row: 0, outcome: "several", orgIds: [other, first, second, third] });
+    expect(await org({ orgId: first, domain: "two.example", name: "Tea House" })).toEqual({ row: 0, outcome: "several", orgIds: [first, second] });
+    // What is left of merged companies counts once.
+    mergeOrgs({ primaryOrgId: second, secondaryOrgIds: [third] });
+    expect(await org({ name: "Tea House" })).toEqual({ row: 0, outcome: "several", orgIds: [first, second] });
+    mergeOrgs({ primaryOrgId: second, secondaryOrgIds: [first] });
+    expect(await org({ name: "Tea House" })).toMatchObject({ outcome: "member", orgId: second, foundBy: ["name"] });
+  });
+
+  it("looks at the companies of one name once, however many rows have it", async () => {
+    createOrg({ name: "Tea House" });
+    namesake("tea-2", "Tea House");
+    const reads = async (count: number) => {
+      const prepare = vi.spyOn(sqlite, "prepare");
+      const { counts } = await compare(Array.from({ length: count }, () => ({ kind: "org", name: "Tea House" })));
+      const all = prepare.mock.calls.length;
+      prepare.mockRestore();
+      expect(counts.several).toBe(count);
+      return all;
+    };
+    expect(await reads(20)).toBe(await reads(1));
+  });
+
   it("answers each row for itself and counts rows", async () => {
     const ann = person("Ann Hill");
     join("contact", ann);
@@ -237,6 +274,26 @@ describe("query_cohort_reconciliation (#748)", () => {
       }
     });
 
+    it("a private company with the same name changes nothing, wherever it is stored", async () => {
+      const early = createOrg({ name: "Early" }).id;
+      const first = createOrg({ name: "Tea House" }).id;
+      join("org", first);
+      const rows = [{ kind: "org", name: "Tea House" }, { kind: "org", orgId: first, name: "Tea House" }, { kind: "org", domain: "quiet.example", name: "Tea House" }];
+      const quiet = (id: string) => {
+        namesake(id, "Tea House", `${id}.example`);
+        hide("orgs", id);
+      };
+      const seen = await unchanged(rows, () => {
+        hide("orgs", early);
+        sqlite.prepare("update orgs set name = 'Tea House' where id = ?").run(early);
+        quiet("quiet");
+      });
+      expect(seen.map(({ outcome, orgId, orgIds }) => [outcome, orgId ?? orgIds])).toEqual([["several", [early, first, "quiet"]], ["member", first], ["not_member", "quiet"]]);
+      namesake("tea-2", "Tea House");
+      expect(await org({ name: "Tea House" })).toEqual({ row: 0, outcome: "several", orgIds: [first, "tea-2"] });
+      await unchanged(rows, () => quiet("quiet-2"));
+    });
+
     it("a company that becomes private while the rows are read is unknown", async () => {
       const acme = createOrg({ name: "Acme" }).id;
       const prepare = sqlite.prepare.bind(sqlite);
@@ -245,10 +302,13 @@ describe("query_cohort_reconciliation (#748)", () => {
         if (/^select "metadata" from "orgs"/.test(text) && change.mock.calls.length === 0) setImmediate(change);
         return prepare(text);
       });
-      const row = await org({ orgId: acme });
+      const other = namesake("acme-2", "Acme");
+      const { rows: [row, named] } = await compare([{ kind: "org", orgId: acme }, { kind: "org", name: "Acme" }]);
       spy.mockRestore();
       expect(change).toHaveBeenCalled();
       expect(row).toEqual({ row: 0, outcome: "not_found" });
+      expect(named).toEqual({ ...(await org({ name: "Acme" })), row: 1 });
+      expect(named).toMatchObject({ orgId: other, foundBy: ["name"] });
     });
 
     it("a private membership is none, and a private niche is an unknown one", async () => {
