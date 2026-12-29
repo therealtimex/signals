@@ -126,7 +126,7 @@ export function listOrgs(opts?: {
   stage?: Org["accountStage"];
   owner?: string;
   followed?: boolean;
-  /** Carries this tag; outer spaces of a stored tag don't count. */
+  /** Carries this tag; outer spaces don't count, neither in it nor in a stored tag. A text of only spaces is no filter. */
   tag?: string;
   /** Carries every one of these tags, compared in the same way (#864). */
   tags?: string[];
@@ -160,7 +160,7 @@ export function listOrgs(opts?: {
   if (opts?.owner) conditions.push(eq(orgs.ownerContactId, opts.owner));
   if (opts?.followed === true) conditions.push(isNotNull(orgs.followedAt));
   if (opts?.followed === false) conditions.push(isNull(orgs.followedAt));
-  for (const tag of new Set([...(opts?.tag ? [opts.tag] : []), ...(opts?.tags ?? [])])) conditions.push(carriesTag(orgTagsSql, tag));
+  for (const tag of new Set([...(opts?.tag?.trim() ? [opts.tag] : []), ...(opts?.tags ?? [])])) conditions.push(carriesTag(orgTagsSql, tag));
   if (opts?.excludeTags?.length) conditions.push(carriesNoTagOf(orgTagsSql, opts.excludeTags));
 
   if (opts?.source === "import") {
