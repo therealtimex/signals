@@ -29,7 +29,7 @@ type Found = { ids: string[]; foundBy?: string[]; possibleDuplicates?: string[];
 type Named = { id: string; name: string; firstName: string | null; lastName: string | null; isSelf: number; createdAt: number };
 
 const READ_AT_ONCE = 1_000;
-const ROWS_AT_ONCE = 10;
+const MS_AT_ONCE = 20;
 
 const text = (value: string | null | undefined) => value?.trim() || undefined;
 const addTo = <T>(map: Map<string, T[]>, key: string, value: T) => {
@@ -177,8 +177,12 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
     people: await readPeopleByName(), companies: await readCompaniesByName(scope.includeLocalOnly), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
   };
   const found: Found[] = [];
-  for (const [index, row] of rows.entries()) {
-    if (index % ROWS_AT_ONCE === 0) await giveWay();
+  let since = performance.now();
+  for (const row of rows) {
+    if (performance.now() - since > MS_AT_ONCE) {
+      await giveWay();
+      since = performance.now();
+    }
     found.push(row.kind === "contact" ? findPerson(row, known) : row.kind === "org" ? findCompany(row, known) : { ids: [], isUnusable: true, problem: "kind must be contact or org." });
   }
   const idsOf = (kind: string) => [...new Set(found.flatMap(({ ids }, index) => (rows[index]!.kind === kind ? ids : [])))];

@@ -252,6 +252,12 @@ async function seed() {
   values = { fields, nodes };
   const at = { srcType: "contact", srcId: person.id };
   more = {
+    query_cohort_reconciliation: [niche.id, privateNiche.id].flatMap((nicheId) => [
+      { nicheId, rows: [person.id, owner.id, insider.id].map((contactId) => ({ kind: "contact", contactId })) },
+      { nicheId, rows: [org.id, privateOrg.id].map((orgId) => ({ kind: "org", orgId })) },
+      { nicheId, rows: [{ kind: "contact", name: "Jordan Lee", email: `${word("channel")}@example.com`, company: word("org-name") }] },
+      { nicheId, rows: [{ kind: "org", domain: `${word("org-domain")}.example` }, { kind: "org", name: word("org-name") }] },
+    ]),
     upsert_contact_identity: [{ contactId: person.id, platform: "x", platformUserId: "jordan", headline: "Cook" }],
     remove_contact_identity: [{ contactId: person.id, identityId: identity.id }],
     create_contact: [{ name: "Jordan Lee", platform: "x", platformUserId: "jordan" }],
