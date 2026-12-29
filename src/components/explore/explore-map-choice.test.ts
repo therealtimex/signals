@@ -52,6 +52,7 @@ describe("choosing people on the map", () => {
     if (url === "/api/explore/map") return getMap(request());
     if (url === "/api/explore/audience") return countAudience(request());
     if (url === "/api/launches") return createLaunch(request());
+    if (url.endsWith("/explore")) return Response.json({}, { status: 404 });
     return Response.json({ total: 4 });
   });
 

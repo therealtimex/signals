@@ -83,6 +83,7 @@ const EDGES = [
 ];
 
 const LAYERS = { follows: true, niches: true };
+const NOBODY = new Map<string, string>();
 
 const props = () => graph.props as GraphProps;
 
@@ -134,7 +135,7 @@ describe("ExploreMapCanvas", () => {
           height: 600,
           highlightedNicheId: null,
           layers: LAYERS,
-          chosen: new Map(),
+          chosen: NOBODY,
           onContactClick,
           onAreaDrawn: null,
           onAreaCancel: () => {},
