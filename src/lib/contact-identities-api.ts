@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PLATFORM_ENUM } from "@/lib/db/platforms";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { recalcEnrichment } from "@/lib/db/queries/contacts";
+import { isGmailAddress, sharedAccountId } from "@/lib/platforms/gmail/find-known-contact";
 
 export const contactIdentityInputSchema = z.object({
   platform: z.enum(PLATFORM_ENUM),
@@ -25,11 +26,14 @@ export function createContactIdentities(
 
   for (let index = 0; index < valid.length; index++) {
     const item = valid[index]!;
+    const id = item.platformUserId.trim();
+    // Two people can have one email address, but not one account id.
+    const platformUserId = item.platform === "gmail" && isGmailAddress(id) ? sharedAccountId(id, contactId) : id;
     createIdentity({
       contactId,
       platform: item.platform,
-      platformUserId: item.platformUserId.trim(),
-      platformHandle: item.platformHandle,
+      platformUserId,
+      platformHandle: item.platformHandle?.trim() || (platformUserId === id ? undefined : id),
       platformUrl: item.platformUrl,
       isPrimary: index === primaryIndex ? 1 : 0,
     });

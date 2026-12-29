@@ -269,8 +269,12 @@ export const createContactSchema = z.object({
   location: z.string().optional().describe("Contact location, retained when no platform profile provides one."),
   website: z.string().optional(),
   platform: platform.optional(),
-  platformUserId: z.string().min(1).optional(),
-  platformHandle: z.string().optional(),
+  platformUserId: z.string().min(1).optional().describe(
+    "The account's ID. For gmail, an ID of its own, such as Google's c123, is one person's account: a contact in use that has it is reused, whatever the name. For an email address, or the same text as the handle, the name has to fit too, unless that text is digits, c with digits or takeout:…: these are IDs.",
+  ),
+  platformHandle: z.string().optional().describe(
+    "The account's handle. For gmail, the email address. When the call has no ID of one person's account, or a new one, a contact with this address is reused only when the name fits. Digits, c with digits and takeout:… count as such an ID here, too, when the call has no platformUserId or the same one.",
+  ),
   platformUrl: z.string().optional(),
   avatarUrl: z.string().optional().describe(
     "Pass auto to request an avatar; the tool returns without waiting for a download. Or pass a public https URL of the contact's profile photo. For LinkedIn Snowball, prefer the avatarUrl returned by attest_snowball_linkedin_identity. Navbar thumbs (shrink_100_100 / scale_100_100 / shrink_50_50) and the authenticated session viewer's photo are rejected. Derive any resolver slug only from a server-attested identity; never synthesize a profile slug. Must be http(s); file:// URLs and local paths are rejected.",

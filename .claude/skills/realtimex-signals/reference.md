@@ -219,7 +219,12 @@ Reuses an existing contact (`isExisting: true`) matched by identity, by email wh
 too, or by name and a current company (`company` or a current `employments` entry) when exactly one
 contact matches both. Two people can share an email address: when nobody with the address is clearly
 this person, a new contact is created and `emailAlreadyKnown: {reason: "other_name" | "several_fit",
-contacts: [{id, name, company}]}` (at most 5) says who has it. A new contact whose name other contacts already have returns
+contacts: [{id, name, company}]}` (at most 5) says who has it. With `platform: "gmail"`, the ID of
+one person's account comes first: a contact in use that has it is reused, whatever the name. Such an ID is
+neither an address nor the handle's text, like Google's; `c123`, digits and `takeout:…` are one also as the
+handle, sent alone or repeated as the ID. When the call has no such ID, or a new one, an address as the handle or the ID follows the rule for
+`email`, and so does any other handle that is sent alone or repeated as the ID. When another contact holds the address or handle as
+its account ID, the new account gets the ID `<address>#<contactId>`. A new contact whose name other contacts already have returns
 `possibleDuplicates: [{id, name, company}]`; nothing is merged, so check them and use
 `merge_contacts` if one is the same person. When a picture address you sent is skipped, the contact is
 saved without it and the answer has `avatarNotSaved: {avatarUrl, reason}`: it isn't a valid web address,
@@ -315,7 +320,8 @@ A merged contact is skipped with `mergedIntoContactId`; score the survivor.
 ```
 Returns `{"claimed": false}` or `{"claimed": true, "claimant": {...}}`. A `contact`
 claimant reports `archived`; an `org` claimant means the account belongs to an
-organization. Both block `upsert_contact_identity`, so resolve before creating a contact.
+organization. Both block `upsert_contact_identity`, so resolve before creating a contact. For `gmail` and an
+email address, a `contact` claimant doesn't block it: other people can have the address too, so compare the name.
 Add `"name": "Sam Altman"`: an unclaimed account then also lists same-name contacts in
 `possibleDuplicates: [{id, name, company}]` (e.g. one imported without identities). If one is
 the person, attach the identity to it with `upsert_contact_identity` instead of creating.
