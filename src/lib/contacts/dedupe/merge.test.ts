@@ -519,6 +519,18 @@ describe("mergeContacts", () => {
     ).toHaveLength(2);
   });
 
+  it.each([["shared", "local_only"], ["local_only", "shared"]] as const)("keeps a shared and a private job at one company apart (kept: %s, other: %s)", (kept, other) => {
+    const [primary, secondary] = [createContact({ name: "Ida" }).id, createContact({ name: "Ida" }).id];
+    const orgId = createOrg({ name: "Acme", source: "test" }).id;
+    createContactEmployment({ contactId: primary, orgId, title: null, scope: kept, source: "test" });
+    createContactEmployment({ contactId: secondary, orgId, title: "Cook", startedAt: 100, scope: other, source: "test" });
+
+    mergeContacts({ primaryContactId: primary, secondaryContactIds: [secondary] });
+
+    const jobs = db.select().from(contactEmployments).where(eq(contactEmployments.contactId, primary)).all();
+    expect(jobs.map(({ title, startedAt, scope }) => [title, startedAt, scope]).sort()).toEqual([["Cook", 100, other], [null, null, kept]].sort());
+  });
+
   it("keeps the survivor's current employer when the incoming stint cannot prove it is newer", () => {
     // The same two employers, named differently by each source, so they are two org rows and
     // the fold above cannot catch them.
