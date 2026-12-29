@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { signalsPpCliBinaryPath } from "../../../scripts/lib/signals-pp-cli-binary.mjs";
+import { GET } from "@/app/api/agent-tools/route";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
 import { allNames, HOME, wholeState } from "@/test/shared-address";
@@ -22,7 +23,7 @@ const binary = signalsPpCliBinaryPath(process.cwd());
 const isAsked = process.env.SIGNALS_PP_CLI_NAMES === "1";
 
 type Row = Record<string, unknown>;
-type RowReport = { row: number; outcome: string; action: string; contactId?: string; reason?: string };
+type RowReport = { row: number; outcome: string; action: string; contactId?: string; reason?: string; notes?: string };
 type Report = { rows: RowReport[]; created?: number; enriched?: number; skipped?: number; failed?: number };
 
 const OTHER = "office@hill-family.example";
@@ -64,9 +65,9 @@ async function importRows(rows: Row[]): Promise<Report> {
   const created = new Map(real.rows.map((row) => [`row:${row.row}`, row.contactId]));
   const inPreview = (row: RowReport) => {
     const contactId = created.get(row.contactId ?? "") ?? row.contactId ?? (row.action === "create" ? created.get(`row:${row.row}`) : undefined);
-    return [outcome(row), contactId, wordsOf(row.reason?.replace(/row:\d+/g, (id) => created.get(id) ?? id))];
+    return [outcome(row), contactId, wordsOf(row.reason?.replace(/row:\d+/g, (id) => created.get(id) ?? id)), row.notes];
   };
-  const done = real.rows.map((row) => [outcome(row), row.contactId, wordsOf(row.reason)]);
+  const done = real.rows.map((row) => [outcome(row), row.contactId, wordsOf(row.reason), row.notes]);
   expect(preview.rows.map(inPreview)).toEqual(done);
   expect(reconciled.rows.map(inPreview)).toEqual(done);
   expect([preview.created, preview.enriched, preview.skipped, preview.failed]).toEqual([real.created, real.enriched, real.skipped, 0]);
@@ -89,9 +90,10 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
     server = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
-      const answer = await POST(new NextRequest(`http://${request.headers.host}${request.url}`, {
-        method: "POST", headers: { host: request.headers.host!, "content-type": "application/json" }, body: Buffer.concat(chunks),
-      }));
+      const [url, headers] = [`http://${request.headers.host}${request.url}`, { host: request.headers.host!, "content-type": "application/json" }];
+      const answer = request.method === "GET"
+        ? await GET(new NextRequest(url, { headers }))
+        : await POST(new NextRequest(url, { method: "POST", headers, body: Buffer.concat(chunks) }));
       response.writeHead(answer.status, { "content-type": "application/json" }).end(await answer.text());
     });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
@@ -210,5 +212,27 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
     const { id } = createContact({ name: "Unknown", email: HOME });
     await importRows([{ name: "Alice Hill", contactId: id }, at("Bob Hill")]);
     expect(allNames()).toEqual(["Alice Hill", "Bob Hill"]);
+  });
+
+  const notesOf = (id = "") => (JSON.parse(getContactById(id)!.metadata ?? "{}") as Row).notes;
+
+  it("the notes of a row are stored on a new contact and on one that is there, once each (#119)", async () => {
+    const known = [undefined, "Met at the fair"].map((notes, index) => createContact({ name: `Known ${index}`, email: `known${index}@one.example`, metadata: JSON.stringify({ notes }) }).id);
+    const { rows } = await importRows([
+      at("Known 0", "known0@one.example", { notes: "Likes tea" }), at("Known 1", "known1@one.example", { notes: "Likes\r\ncoffee" }),
+      at("New One", "new@one.example", { notes: "First" }), at("New One", "new@one.example", { notes: "Second" }), at("Known 0", "known0@one.example"),
+    ]);
+    expect(rows.map((row) => `${outcome(row)} ${row.notes}`)).toEqual(["match update stored", "match update stored", "new create stored", "match update stored", "match update undefined"]);
+    expect(known.map(notesOf)).toEqual(["Likes tea", "Met at the fair\n\nLikes\ncoffee"]);
+    expect(notesOf(rows[2]!.contactId)).toBe("First\n\nSecond");
+  });
+
+  it("an import without --dedupe adds the notes to the contact that create_contact finds (#119)", async () => {
+    const { id } = createContact({ name: "Alice Hill", email: HOME, metadata: JSON.stringify({ notes: "Met at the fair" }) });
+    for (let round = 0; round < 2; round++) {
+      const { rows } = await run(["import", "contacts"], [at("Alice Hill", HOME, { notes: "Likes tea" })]);
+      expect(rows).toMatchObject([{ contactId: id, notes: "stored" }]);
+    }
+    expect(notesOf(id)).toBe("Met at the fair\n\nLikes tea");
   });
 });
