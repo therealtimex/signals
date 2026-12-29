@@ -905,6 +905,7 @@ export async function handleQueryNiches(input: z.infer<typeof queryNichesSchema>
       scope: niche.scope,
       memberCount: countNicheMembers({ nicheId: niche.id, includeLocalOnly: input.includeLocalOnly }),
     });
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each count blocks, and other requests get their turn before the next one
     await giveWay();
   }
   return { total: result.total, niches };
