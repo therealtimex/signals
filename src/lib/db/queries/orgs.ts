@@ -325,6 +325,14 @@ export function getOrgDTO(id: string): OrgDTO | undefined {
   });
 }
 
+/** When this run last saved a value of the company, in epoch seconds; 0 if none of its values is there. */
+export function getOrgValuesSavedAt(orgId: string, workflowRunId: string): number {
+  const { fieldProvenance } = parseOrgMetadata(getOrgById(orgId)?.metadata ?? null);
+  const saved = Object.values((fieldProvenance ?? {}) as Record<string, { at?: unknown; workflowRunId?: unknown } | null>);
+  return Math.max(0, ...saved.map((value) =>
+    value?.workflowRunId === workflowRunId && typeof value.at === "number" ? value.at : 0));
+}
+
 export function updateOrg(
   id: string,
   patch: OrgUpdateInput,

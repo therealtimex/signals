@@ -9,6 +9,9 @@
 export const DEFAULT_WORKFLOW_TERMINAL_RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const WORKFLOW_TERMINAL_RUN_TIMEOUT_ENV = "WORKFLOW_TERMINAL_RUN_TIMEOUT_MS";
 
+/** How long nothing may be heard of a company enrichment whose terminal is idle or closed (#388). */
+export const COMPANY_ENRICHMENT_SILENCE_MS = 45 * 60 * 1000;
+
 export function resolveWorkflowTerminalRunTimeoutMs(
   env: Record<string, string | undefined> = process.env,
 ): number {
@@ -31,6 +34,13 @@ export const TERMINAL_RUN_TIMEOUT_SUMMARY =
   "Workflow timed out waiting for complete_workflow_run. Signals released the linked terminal session.";
 
 /**
+ * Stored with the run and compared by the company's page and by a late report: keep the old sentence
+ * recognised when you change it. For a late report that holds for all in `WATCHDOG_SUMMARIES`.
+ */
+export const COMPANY_ENRICHMENT_SILENT_SUMMARY =
+  "Signals ended this enrichment: there was no sign from its agent for 45 minutes, and its terminal was idle or closed. If the agent still reports, its report counts. You can start the enrichment again.";
+
+/**
  * Run-config marker (#581): the run holds a writing or Snowball identity scope and was kept live
  * after an uncertain handoff. The watchdog that fails such a run revokes both scopes, but only while
  * the dispatch is still recorded as uncertain: a dispatch later recorded as accepted ends as an
@@ -48,6 +58,7 @@ const WATCHDOG_SUMMARIES = new Set([
   DISPATCH_LOST_SUMMARY,
   DISPATCH_LOST_SCOPED_SUMMARY,
   TERMINAL_RUN_TIMEOUT_SUMMARY,
+  COMPANY_ENRICHMENT_SILENT_SUMMARY,
 ]);
 
 /** Is this summary the sentence of a watchdog, and not what an agent reported? */
