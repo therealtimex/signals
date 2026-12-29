@@ -19,7 +19,7 @@ import { startAgentWorkflow } from "@/lib/agents/run-agent-workflow";
 import { runTemplateViaRtx, type RunTemplateViaRtxInput } from "@/lib/agents/run-template-via-rtx";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
-import { archiveContact, createContact, updateContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
@@ -391,6 +391,7 @@ describe("continuing a run", () => {
     await reportsComplete(old.id);
     second.free();
     expect((await sendWaitingRuns()).cancelled).toEqual([third]);
+    expect(read(third).errors).toContain("An earlier run has finished after all, so Signals cancelled this one.");
     expect(agentsTold()).toBe(2);
     expect(readContinuation(read(third)).offer).toMatchObject({ canContinue: false });
   });
@@ -403,9 +404,43 @@ describe("continuing a run", () => {
     expect(await sendWaitingRuns()).toMatchObject({ sent: [id], cancelled: [] });
   });
 
-  it("looks again after RealTimeX has answered, before it sends", async () => {
+  it.each<[string, "contactId" | "orgId", (id: string) => void, string]>([
+    ["contact that is you now", "contactId", (id) => void updateContact(id, { isSelf: true }), "This contact is you, so Signals cancelled"],
+    ["archived contact", "contactId", (id) => void archiveContact(id, "left"), "This contact was deleted, merged or archived, so"],
+    ["deleted contact", "contactId", (id) => void deleteContact(id), "This contact was deleted, merged or archived, so"],
+    ["merged company", "orgId", (id) => void db.run(sql`UPDATE orgs SET metadata = '{"mergedIntoOrgId":"kept"}' WHERE id = ${id}`),
+      "This company was deleted, merged or archived, so"],
+  ])("cancels a new run that waits for a %s", async (_what, key, lose, reason) => {
+    const id = key === "contactId" ? createContact({ name: "Example Contact" }).id : createOrg({ name: "Example Company" }).id;
+    const old = row(key === "contactId" ? "Top AI Influencers" : "Company Signal Scan", { [key]: id });
+    host.state.workspace = "unreachable";
+    const next = (await press(old.id)).body.workflowRunId;
+    expect(await sendWaitingRuns()).toMatchObject({ cancelled: [] });
+    lose(id);
+    host.state.workspace = "ok";
+    expect(await sendWaitingRuns()).toEqual({ sent: [], failed: [], cancelled: [next] });
+    expect(read(next).errors).toContain(reason);
+    expect(host.state.sent).toEqual([]);
+  });
+
+  it("leaves a waiting run that continues none as it is when its company is merged", async () => {
+    const templateId = template("Company Signal Scan").id;
+    const [one, two] = ["One", "Two"].map((name) => createOrg({ name: `Example ${name}` }).id);
+    const ahead = await start({ templateId, config: { orgId: one } });
+    const next = await start({ templateId, config: { orgId: two } });
+    expect(isWaitingRun(read(next.id))).toBe(true);
+    db.run(sql`UPDATE orgs SET metadata = '{"mergedIntoOrgId":"kept"}' WHERE id = ${two}`);
+    updateWorkflowRun(ahead.id, { status: "completed" });
+    idle(ahead.threadSlug);
+    expect(await sendWaitingRuns()).toMatchObject({ sent: [next.id], cancelled: [] });
+  });
+
+  it.each([
+    ["an earlier run has finished", (id: string) => void updateWorkflowRun(id, { status: "completed" })],
+    ["the workflow was changed", () => void updateTemplate(template().id, { config: JSON.stringify({ maxResults: 999 }) })],
+  ])("looks again after RealTimeX has answered, before it sends: %s", async (_what, change) => {
     const old = await ended("failed");
-    host.state.whileListing = () => void updateWorkflowRun(old.id, { status: "completed" });
+    host.state.whileListing = () => change(old.id);
     const id = (await press(old.id)).body.workflowRunId;
     expect(isWaitingRun(read(id))).toBe(true);
     host.state.whileListing = null;
@@ -544,7 +579,9 @@ describe("continuing a run", () => {
     const { id } = await waitingBehindAnother(old.id);
     cancelWaitingRun(id);
     expect(readContinuation(read(id)).offer).toEqual({ canContinue: true });
-    made(2, id);
+    made(1, id);
+    expect(readContinuation(read(id)).offer).toEqual({ canContinue: false, reason: "The limit of this run is used up." });
+    made(1, id);
     expect(readContinuation(read(id)).offer).toEqual({ canContinue: false, reason: "The limit of this run is used up." });
     expect(sectionOf("Top AI Influencers", id, { maxResults: "3" }))
       .toContain("created 4, so 0 are left. Nothing is left: do no more, and complete the run.");
