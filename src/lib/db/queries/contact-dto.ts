@@ -69,7 +69,7 @@ export type ContactDTO = {
   aliases: string[];
 };
 
-function pickPrimaryChannel(
+export function pickPrimaryChannel(
   channels: ContactChannel[],
   channelType: string,
 ): ContactChannel | undefined {

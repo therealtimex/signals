@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { ensureOrgByName } from "@/lib/db/queries/orgs";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
@@ -35,6 +35,7 @@ function putOn(contactId: string, account: string, source = "csv_import"): void 
 }
 
 beforeEach(resetCoreTables);
+afterEach(() => void vi.useRealTimers());
 
 const bringAsync = async (...people: Incoming[]) => bring(...people);
 describeSharedAddress("LinkedIn file", bringAsync);
@@ -262,6 +263,8 @@ describe("a LinkedIn account that Signals knows", () => {
   });
 
   it.each([["Alice", "Bob"], ["Bob", "Alice"]])("an earlier import of one file put both on one contact: the next one tells them apart, %s first", (...order) => {
+    // Of two current jobs, the one that was added in a later second is shown.
+    vi.setSystemTime(new Date());
     const [alice, bob] = [person("Alice", { company: "Acme" }), person("Bob", { company: "Globex" })];
     bring(alice);
     putOn(idOf("Alice Hill"), "bob-hill");

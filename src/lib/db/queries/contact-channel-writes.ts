@@ -11,6 +11,8 @@ import {
   type CreateContactChannelInput,
 } from "@/lib/db/queries/contact-channels";
 import { canReplace, importedFrom, noteOfSameValue } from "@/lib/db/import-notes";
+import { pickPrimaryChannel } from "@/lib/db/queries/contact-dto";
+import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { contactChannels } from "@/lib/db/schema";
 import type { ContactChannel } from "@/lib/db/types";
 
@@ -206,12 +208,22 @@ function removePrimaryChannel(contactId: string, channelType: string): void {
 }
 
 /**
+ * Whether a contact has a main address or number. The one that is shown because none is marked counts, and is marked from now
+ * on, for whoever brought it.
+ */
+function hasMain(contactId: string, channelType: "email" | "phone"): boolean {
+  if (listContactChannels(contactId).some((channel) => channel.channelType === channelType && channel.isPrimary)) return true;
+  const shown = pickPrimaryChannel(getContactDtoById(contactId, { sharedOnly: true })?.channels ?? [], channelType);
+  if (shown) updateContactChannel(shown.id, { isPrimary: true, source: shown.source });
+  return shown !== undefined;
+}
+
+/**
  * An address or a number that an import brings is added. It only becomes the main one when there is none: whether it takes
  * over is decided when all cards are there (`applyCardAddresses`).
  */
 function addImported(contactId: string, channelType: "email" | "phone", value: string, source: string): void {
-  const hasMain = listContactChannels(contactId).some((channel) => channel.channelType === channelType && channel.isPrimary);
-  ensureContactChannel({ contactId, channelType, value, source, ...(hasMain ? {} : { isPrimary: true }) });
+  ensureContactChannel({ contactId, channelType, value, source, ...(hasMain(contactId, channelType) ? {} : { isPrimary: true }) });
 }
 
 /** A page where an agent saw the address (`enrich_contact`). */

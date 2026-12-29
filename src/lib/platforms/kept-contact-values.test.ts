@@ -5,7 +5,7 @@ import { GET as getChannels, POST as postChannel } from "@/app/api/contacts/[id]
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db, sqlite } from "@/lib/db/client";
-import { createContactChannel, listContactChannels, updateContactChannel } from "@/lib/db/queries/contact-channels";
+import { createContactChannel, deleteContactChannel, listContactChannels, updateContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContactEmployment, deleteContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
@@ -451,6 +451,21 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     await scanMail("ida@birch.example");
     await bring({ ...B, emails: ["ida@birch.example"] });
     expect(jobs()).toEqual(["Elm, null *"]);
+    updateContactEmployment(current().id, { isCurrent: false });
+    await scanMail("ida@birch.example");
+    expect(jobs()).toEqual(["Elm, null"]);
+  });
+
+  it("a company that a mail scan made the current one again: an import can replace it", async () => {
+    const at = (one: GoogleCard) => ({ ...one, emails: ["ida@birch.example"] });
+    await bring(at(A));
+    await bring(at(card("Birch")));
+    addOrgDomainAlias(current().orgId, "birch.example");
+    updateContactEmployment(current().id, { isCurrent: false });
+    await scanMail("ida@birch.example");
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, null *"]);
+    await bring(at(A));
+    expect(jobs()).toEqual(["Alder, CEO *", "Birch, null"]);
   });
 
   it("a company that a mail scan finds, when the earlier company of the job became a part of it", async () => {
@@ -465,11 +480,12 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     expect(jobs()).toEqual(["Elm, CTO", "Elm, null *"]);
   });
 
-  it("a company that was typed without a title, also when a mail scan sees it", async () => {
+  it.each(["shared", "local_only"] as const)("a company that was typed without a title, also when a mail scan sees it (%s)", async (scope) => {
     const at = (one: GoogleCard) => ({ ...one, emails: ["ida@birch.example"] });
     await bring(at(A));
     updateContact(ida(), { company: "Birch" });
     addOrgDomainAlias(current().orgId, "birch.example");
+    updateContactEmployment(current().id, { scope });
     await scanMail("ida@birch.example");
     await bring(at(A));
     expect(jobs()).toEqual(["Alder, CEO", "Birch, null *"]);
@@ -510,6 +526,60 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     createContact({ name: "Ida Reed", email: HOME });
     await bring({ ...card(undefined, undefined, WORK, "ida-Alder") }, card(undefined, undefined, HOME, ""));
     expect(getContactById(id)).toMatchObject({ company: "Alder", email: HOME });
+  });
+
+  it("the address and number that are shown, when none is marked as the main one", async () => {
+    const channels = [["email", TYPED], ["email", WORK], ["phone", "+14155550199"], ["phone", "+14155550188"]].map(([channelType, value]) => ({ channelType: channelType!, value: value!, isPrimary: false }));
+    createContact({ name: "Ida Reed", channels });
+    await invokeAgentTool("upsert_contact_identity", { contactId: ida(), platform: "linkedin", platformUserId: "ida-reed", platformHandle: "ida-reed" });
+    const { email, phone } = getContactById(ida())!;
+    for (const first of [HOME, "ida.new@example.com", HOME]) {
+      await bring({ ...A, emails: [first, TYPED], phone: "+14155550100" });
+      expect(getContactById(ida())).toMatchObject({ email, phone, company: "Alder" });
+    }
+    expect(listContactChannels(ida()).filter((channel) => channel.isPrimary).map((channel) => channel.value).sort()).toEqual(hasPhone ? [phone, email] : [email]);
+  });
+
+  it("the address and number that are left, when those of the import were deleted", async () => {
+    const next = { ...A, phone: "+14155550100" };
+    await bring(next);
+    for (const [channelType, value] of [["email", TYPED], ["phone", "+14155550199"]] as const) createContactChannel({ contactId: ida(), channelType, value, isPrimary: false, source: "api:contact_channels" });
+    for (const { id, value } of listContactChannels(ida())) if ([HOME, next.phone].includes(value)) deleteContactChannel(id);
+    for (let round = 1; round <= 2; round++) {
+      await bring(next);
+      expect(getContactById(ida())).toMatchObject({ email: TYPED, phone: "+14155550199" });
+    }
+    expect(listContactChannels(ida()).map((channel) => channel.value)).toContain(HOME);
+  });
+
+  it("an address of the import that is left follows that import only", async () => {
+    const other = hasPhone ? linkedIn : sync;
+    const next = { ...A, emails: [WORK, HOME] };
+    await bring(A);
+    await other(A);
+    await bring(next);
+    deleteContactChannel(listContactChannels(ida()).find((channel) => channel.value === WORK)!.id);
+    await other(next);
+    expect(mail()).toBe(HOME);
+    await bring(next);
+    expect(mail()).toBe(WORK);
+  });
+
+  it("the same answers for an agent, whatever else is stored", async () => {
+    const answers = [];
+    for (const isMore of [false, true]) {
+      resetGoogleTables();
+      createContact({ name: "Ida Reed", channels: [
+        { channelType: "email", value: TYPED },
+        ...(isMore ? [{ channelType: "email", value: "ida.more@example.com", isVerified: true, scope: "local_only" as const }, { channelType: "phone", value: "+14155550177", scope: "local_only" as const }] : []),
+      ] });
+      await invokeAgentTool("upsert_contact_identity", { contactId: ida(), platform: "linkedin", platformUserId: "ida-reed", platformHandle: "ida-reed" });
+      await bring({ ...A, emails: [HOME, TYPED], phone: "+14155550100" });
+      const { primaryEmail, primaryPhone, channelCount, channels } = (await invokeAgentTool("get_contact", { contactId: ida() })) as { primaryEmail: string; primaryPhone: string | null; channelCount: number; channels: { value: string }[] };
+      answers.push({ primaryEmail, primaryPhone, channelCount, channels: channels.toSorted((a, b) => a.value.localeCompare(b.value)) });
+    }
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[0]).toMatchObject({ primaryEmail: TYPED, primaryPhone: hasPhone ? "+14155550100" : null });
   });
 
   it("the main address and number; those on the card are added", async () => {
