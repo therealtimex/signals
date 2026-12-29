@@ -4,6 +4,7 @@ import { graphEdges } from "@/lib/db/schema";
 import { markConnectGoalAchieved } from "@/lib/db/queries/connect-goal";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge, type UpsertGraphEdgeInput } from "@/lib/db/queries/graph";
+import { writeUnlessArchived } from "@/lib/db/write-unless-archived";
 
 /** Pipeline source tags for audience graph edges (surgical delete / re-sync). */
 export type AudienceEdgeSource =
@@ -16,7 +17,7 @@ function shouldSkipEdge(ownerId: string, contactId: string): boolean {
   return ownerId === contactId;
 }
 
-/** Owner follows contact (`follows`, owner → contact). */
+/** Owner follows contact (`follows`, owner → contact). An archived contact gets no link. */
 export function projectOwnerFollowsContact(
   contactId: string,
   source: AudienceEdgeSource,
@@ -24,7 +25,7 @@ export function projectOwnerFollowsContact(
   const ownerId = getOwnerContactId();
   if (!ownerId || shouldSkipEdge(ownerId, contactId)) return;
 
-  upsertGraphEdge({
+  writeUnlessArchived(contactId, () => upsertGraphEdge({
     srcType: "contact",
     srcId: ownerId,
     dstType: "contact",
@@ -32,10 +33,10 @@ export function projectOwnerFollowsContact(
     edgeType: "follows",
     scope: "shared",
     source,
-  });
+  }));
 }
 
-/** Contact follows owner (`follows`, contact → owner). */
+/** Contact follows owner (`follows`, contact → owner). An archived contact gets no link. */
 export function projectContactFollowsOwner(
   contactId: string,
   source: AudienceEdgeSource,
@@ -43,7 +44,7 @@ export function projectContactFollowsOwner(
   const ownerId = getOwnerContactId();
   if (!ownerId || shouldSkipEdge(ownerId, contactId)) return;
 
-  upsertGraphEdge({
+  writeUnlessArchived(contactId, () => upsertGraphEdge({
     srcType: "contact",
     srcId: contactId,
     dstType: "contact",
@@ -51,7 +52,7 @@ export function projectContactFollowsOwner(
     edgeType: "follows",
     scope: "shared",
     source,
-  });
+  }));
 }
 
 /** Symmetric contact connection. This writes evidence only; it never changes a goal. */
@@ -96,11 +97,15 @@ export function upsertContactConnection(
   return sqlite.inTransaction ? write() : db.transaction(() => write());
 }
 
-/** First-degree import/sync signal: default shared, retain private pairs, achieve connect goal. */
+/**
+ * First-degree import/sync signal: default shared, retain private pairs, achieve connect goal. An
+ * archived contact gets no link, and its goal stays as it is, except with `evenIfArchived`.
+ */
 export function projectOwnerConnectedTo(
   contactId: string,
   source: AudienceEdgeSource,
   scope: "shared" | "local_only" = "shared",
+  { evenIfArchived = false } = {},
 ) {
   const ownerId = getOwnerContactId();
   if (!ownerId || shouldSkipEdge(ownerId, contactId)) return;
@@ -113,6 +118,7 @@ export function projectOwnerConnectedTo(
     markConnectGoalAchieved(contactId, edge.lastSeenAt);
     return edge;
   };
+  if (!evenIfArchived) return writeUnlessArchived(contactId, write);
   return sqlite.inTransaction ? write() : db.transaction(() => write());
 }
 

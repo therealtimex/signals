@@ -721,6 +721,8 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
 - **`fields[]`** has one entry per field sent, and one per item (`index`) of `observedEmails` and
   `employmentObservations`. A named `headline` or `bio` that is only in `contactProfile` of `metadata` gets one, too,
   when the contact has no value for it yet. `linkedinConnection: false` asks for nothing and has none.
+- **An archived contact:** `linkedinConnection: true` still records the connection. Its link is removed at the
+  next start of Signals, like every link of an archived contact.
 
 | `outcome` | Meaning |
 |---|---|
@@ -940,7 +942,10 @@ given, at most 500). Go on with `nextCursor` as `cursor` until an answer has non
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`.
   Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
-  included, as it does niche memberships; unarchiving does not restore them.
+  included, as it does niche memberships; unarchiving does not restore them. The exceptions are the links
+  to the contact's employers, which come back at once, and those of a follow or a LinkedIn connection,
+  which come back with the next sync or import that brings the contact. While the contact is archived,
+  these write no link.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
   edge for every created or matched row (default `registered_for`).
 
@@ -1011,7 +1016,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
 - **A person's outcome lives on the contact.** Each person's outcome is the contact's own
   `relationshipGoal` and `relationshipGoalStatus`: `log_interaction` `connection_accepted`
   and, with an owner configured, `enrich_contact` with `linkedinConnection: true` or a connection seen
-  by a LinkedIn import or sync mark a `connect` goal `achieved` in the same write. The
+  by a LinkedIn import or sync mark a `connect` goal `achieved` in the same write. An import or a sync
+  leaves the goal of an archived contact as it is. The
   `signals-pp-cli` contact import of a LinkedIn Connections file takes the `enrich_contact`
   `linkedinConnection: true` path.
 - **A single-person goal is achieved when that person connects** (#620). A

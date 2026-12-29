@@ -8,6 +8,7 @@ import {
   type ContactEmploymentWithOrg,
 } from "@/lib/db/queries/contact-employments";
 import type { ContactEmployment } from "@/lib/db/types";
+import { writeUnlessArchived } from "@/lib/db/write-unless-archived";
 
 function pickLatestStint(stints: ContactEmployment[]): ContactEmployment | undefined {
   if (stints.length === 0) return undefined;
@@ -53,11 +54,18 @@ function stintsForEdgeScope(
 /** A reader picking "the" org for a contact orders by this first. */
 export { worksAtIsCurrentSql } from "@/lib/db/works-at-current";
 
-/** Project `works_at` edges from employment rows — employments are the source of truth (ADR-092-2). */
+/**
+ * Project `works_at` edges from employment rows — employments are the source of truth (ADR-092-2).
+ * An archived contact has none until it is restored.
+ */
 export function projectWorksAtFromEmployments(
   contactId: string,
   source = "projection:employments",
 ): void {
+  writeUnlessArchived(contactId, () => writeWorksAt(contactId, source));
+}
+
+function writeWorksAt(contactId: string, source: string): void {
   const employments = listContactEmployments(contactId);
   const byOrg = new Map<string, ContactEmployment[]>();
 
@@ -144,7 +152,7 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
     const rows = orgPage.all(contactId, orgCursor) as { orgId: string }[];
     if (!rows.length) break;
     const before = changes();
-    sqlite.transaction(() => {
+    const isWritten = writeUnlessArchived(contactId, () => {
       for (const row of rows) {
         const allStints = db.select().from(contactEmployments)
           .where(and(eq(contactEmployments.contactId, contactId), eq(contactEmployments.orgId, row.orgId)))
@@ -158,7 +166,9 @@ export async function projectWorksAtFromEmploymentsAtBoot(contactId: string, sou
           edgeType: "works_at", properties: JSON.stringify(properties), scope, source, backfill: true });
         orgCursor = row.orgId;
       }
-    })();
+      return true;
+    });
+    if (!isWritten) return changed;
     changed += changes() - before;
     await new Promise<void>(resolve => setImmediate(resolve));
   }

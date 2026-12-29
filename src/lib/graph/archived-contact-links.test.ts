@@ -106,7 +106,7 @@ describe("the links of an archived contact", () => {
 
   it.each([["a few jobs", 1], ["many jobs", 30]])("a start writes none to a contact with %s, and a restore brings all", async (_name, jobs) => {
     for (let i = 1; i < jobs; i++) {
-      createContactEmployment({ contactId: ada, orgId: createOrg({ name: `Example Company ${i}` }).id, title: "Advisor" });
+      createContactEmployment({ contactId: ada, orgId: createOrg({ name: `Example Company ${i}` }).id, title: "Advisor", source: "test" });
     }
     expect(links()).toHaveLength(jobs);
     archiveContact(ada, "not a fit");

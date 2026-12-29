@@ -38,6 +38,7 @@ import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/de
 import { keepFieldEvidence } from "@/lib/contacts/field-evidence";
 import { keepContactNotes } from "@/lib/contacts/contact-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
+import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 export { isContactArchived } from "@/lib/db/contact-archive";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
@@ -858,7 +859,9 @@ export function restoreContact(id: string): ContactDTO | undefined {
   delete existing.mergeWorkflowRunId;
   const metadata = JSON.stringify(existing);
 
-  return updateContact(id, { metadata });
+  const restored = updateContact(id, { metadata });
+  projectWorksAtFromEmployments(id);
+  return restored;
 }
 
 export function restoreContactsByWorkflowRun(workflowRunId: string): number {

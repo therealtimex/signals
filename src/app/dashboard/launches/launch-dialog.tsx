@@ -100,6 +100,7 @@ export function LaunchDialog({
 
     setSaving(true);
     setError(null);
+    let savedId: string;
     try {
       const body = {
         name: name.trim(),
@@ -118,18 +119,25 @@ export function LaunchDialog({
         body: JSON.stringify(body),
       });
 
-      if (res.ok) {
-        const saved = (await res.json()) as { id: string };
-        onOpenChange(false);
-        onSuccess(saved.id);
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(payload?.error ?? "Failed to save launch");
         return;
       }
-
-      const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-      setError(payload?.error ?? "Failed to save launch");
+      savedId = ((await res.json()) as { id: string }).id;
+    } catch {
+      // No answer, or none that can be read: the launch can be saved all the same.
+      setError(
+        editLaunch
+          ? "Signals didn’t answer, so your changes may not be saved. Try again."
+          : "Signals didn’t answer. Look in Launches before you try again: the launch may have been created."
+      );
+      return;
     } finally {
       setSaving(false);
     }
+    onOpenChange(false);
+    onSuccess(savedId);
   }
 
   return (
@@ -223,7 +231,7 @@ export function LaunchDialog({
             </Select>
           </div>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
 
         <DialogFooter>
