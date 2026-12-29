@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { WorkflowStep } from "@/lib/db/types";
 import { readRunThreadRecord } from "@/lib/rtx/run-thread-record";
+import { getRtxRuntimeSessionIdFromRunConfig } from "@/lib/rtx/workflow-run-refs";
 import { parseWorkflowRunConfig, readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 
 /** The error that a run cancelled at work has. */
@@ -40,11 +41,13 @@ export function wasCancelledAtWork(run: { status: string; errors: string | null 
 
 /** Null for a run that wasn't cancelled at work. Without a record, nobody knows. */
 export function readCancelledAgent(
-  run: { status: string; errors: string | null },
+  run: { status: string; errors: string | null; config: string | null },
   steps: Array<Pick<WorkflowStep, "tool" | "output">>,
 ): CancelledAgent | null {
   if (!wasCancelledAtWork(run)) return null;
   const last = steps.findLast((step) => step.tool === CANCEL_RUN_TOOL);
   const output = outputSchema.safeParse(parseWorkflowRunConfig(last?.output));
-  return output.success ? output.data.agent : "unknown";
+  const agent = output.success ? output.data.agent : "unknown";
+  // RealTimeX named the session after that try, so the next one can end it.
+  return agent === "no_session" && getRtxRuntimeSessionIdFromRunConfig(run.config) ? "unknown" : agent;
 }

@@ -26,6 +26,7 @@ import {
 } from "@/lib/db/queries/workflows";
 import { workflowRuns } from "@/lib/db/schema";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
+import { settleAfterStop } from "@/lib/rtx/interrupted-runs";
 import { isWaitingRun, readWaitingRunRecord, withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
 import { WAITED_TOO_LONG, cancelWaitingRun, sendWaitingRuns } from "@/lib/rtx/waiting-runs";
 import { cleanUpAfterRun } from "@/lib/rtx/workflow-terminal-reconciler";
@@ -919,6 +920,23 @@ describe("runs that wait in Signals (#556)", () => {
         status: "blocked",
         description: expect.stringContaining("ended cancelled"),
       });
+    });
+
+    it("gives the goal back together with the end of a run that an earlier start didn't hand over (#850)", async () => {
+      const { contact, answer } = await dispatchBehindAnother();
+      const id = answer.workflowRunId;
+      db.run(sql`UPDATE workflow_runs SET status = 'running',
+        config = json_set(json_remove(config, '$._waiting'), '$._startedIn', 'an earlier start') WHERE id = ${id}`);
+      db.run(sql`CREATE TEMP TRIGGER no_task_change BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'locked'); END`);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      settleAfterStop();
+      db.run(sql`DROP TRIGGER no_task_change`);
+      warn.mockRestore();
+      expect(read(id).status).toBe("running");
+      settleAfterStop();
+      expect(read(id).status).toBe("failed");
+      expect(getContactById(contact.id)?.relationshipGoalStatus ?? null).toBeNull();
+      expect(getTaskById(answer.taskId)?.status).toBe("blocked");
     });
 
     const cancelAtWork = (id: string) => stopRun(

@@ -4,6 +4,7 @@ import {
 } from "@/lib/rtx/run-browser-teardown";
 import type { BrowserSessionTeardownResult } from "@/lib/rtx/resource-teardown";
 import { returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
+import { sendMissedReports, settleAfterStop } from "@/lib/rtx/interrupted-runs";
 import { sendWaitingRuns } from "@/lib/rtx/waiting-runs";
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
@@ -50,7 +51,8 @@ function runCleanupPass(reconcile: CleanupReconcilePass): Promise<void> {
  * 5. send the runs that wait until the agent of their template is done (#556), after step 4 has closed
  *    the terminals of ended runs. It runs even if step 4 fails, and its own failure is logged. Before
  *    that, start the follow-on runs that a stop of Signals left behind (#812);
- * 6. stop browser sessions a late agent left open after its run was settled (#645). Last, because
+ * 6. send up to five reports that an earlier start of Signals owed (#850), one after the other;
+ * 7. stop browser sessions a late agent left open after its run was settled (#645). Last, because
  *    listing sessions can take RealTimeX many seconds. It runs even if step 4 fails; its own failure,
  *    or a session it could not stop, is logged and tried again later.
  *
@@ -69,6 +71,7 @@ export async function runWorkflowTerminalMaintenancePass(
     reconcileCleanups?: () => Promise<unknown>;
     startFollowOns?: () => unknown;
     sendWaiting?: () => Promise<unknown>;
+    sendReports?: () => Promise<unknown>;
     stopLateBrowsers?: () => Promise<BrowserSessionTeardownResult>;
     reportSweepFailure?: boolean;
   } = {},
@@ -100,6 +103,9 @@ export async function runWorkflowTerminalMaintenancePass(
     await Promise.resolve()
       .then(deps.sendWaiting ?? (() => sendWaitingRuns()))
       .catch((error) => console.warn("[workflow-terminal-cleanup] Waiting runs were not sent:", error));
+    await Promise.resolve()
+      .then(deps.sendReports ?? (() => sendMissedReports()))
+      .catch((error) => console.warn("[workflow-terminal-cleanup] Missed reports were not sent:", error));
     await runLateBrowserCheck(deps.stopLateBrowsers ?? (() => stopLateAgentBrowserSessions()));
   }
   if (deps.reportSweepFailure && [lostDispatches, staleRuns, silentEnrichments, runbooks].some((sweep) => sweep.status === "rejected")) {
@@ -151,6 +157,7 @@ export function initWorkflowTerminalCleanupReconciler(
 
   startupPass = runCleanupPass(options.reconcile ?? (() => {
     returnInterruptedSends();
+    settleAfterStop();
     return runWorkflowTerminalMaintenancePass({ reportSweepFailure: true });
   }));
   return startupPass;

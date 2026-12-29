@@ -9,7 +9,8 @@ import { runTemplateViaRtx, type RunTemplateViaRtxInput } from "@/lib/agents/run
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { db } from "@/lib/db/client";
 import { getLatestWorkflowStepCreatedAt, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { workflowSteps } from "@/lib/db/schema";
+import { workflowRuns, workflowSteps } from "@/lib/db/schema";
+import { readCancelledAgent } from "@/lib/rtx/cancelled-agent";
 import * as browserTeardown from "@/lib/rtx/run-browser-teardown";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import { getWorkflowRunHeartbeatAtMs } from "@/lib/rtx/workflow-run-heartbeat";
@@ -318,6 +319,30 @@ describe("cancelling a run that an agent works on (#850)", () => {
     updateWorkflowRun(run.id, { config: JSON.stringify(config) });
     expect((await cancel(run.id)).agent).toBe("no_session");
     expect(host.state.ended).toEqual([]);
+
+    // RealTimeX names the session after all.
+    updateWorkflowRun(run.id, { config: JSON.stringify({ ...config, rtxRuntimeSessionId: _id }) });
+    expect(readCancelledAgent(read(run.id), read(run.id).steps)).toBe("unknown");
+    expect((await cancel(run.id)).agent).toBe("ended");
+  });
+
+  it("isn't too late for a run whose message still waits for its turn in Signals", async () => {
+    const first = await start();
+    let free = () => {};
+    const busy = runtimeSessions.withTerminalThreadAdmission("signals", "thread-2", () =>
+      new Promise<void>((resolve) => { free = resolve; }));
+    const starting = runTemplateViaRtx({ templateId, freshThread: true }, process.env, host.fetchImpl);
+    const own = () => db.select().from(workflowRuns).all().find(({ id }) => id !== first.id);
+    await vi.waitFor(() => expect(readWorkflowTerminalLifecycle(own()?.config)?.dispatch.state).toBe("dispatching"));
+    later(11 * MINUTE);
+    expect((await cancel(own()!.id)).agent).toBe("no_session");
+    const told = host.state.sent.length;
+    free();
+    await busy;
+    expect(await starting).toMatchObject({ success: false });
+    expect(host.state.sent.slice(told).filter(({ body }) => !body.skipTerminalDispatch)).toEqual([]);
+    expect(own()!.status).toBe("cancelled");
+    expect(readWorkflowTerminalLifecycle(own()!.config)?.dispatch.state).toBe("failed");
   });
 
   it("leaves the session to another unfinished run in the conversation, and can try again later", async () => {

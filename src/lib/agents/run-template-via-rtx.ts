@@ -37,7 +37,7 @@ import {
   getSignalsRtxWorkspaceSlug,
 } from "@/lib/rtx/cli-provisioning";
 import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
-import { putWaitingRunBack } from "@/lib/db/queries/waiting-runs";
+import { THIS_START, putWaitingRunBack } from "@/lib/db/queries/waiting-runs";
 import { mintEventReportKey } from "@/lib/workflows/event-sources/access";
 import {
   takeRunThread,
@@ -49,6 +49,7 @@ import {
 import {
   CONTINUES_CONFIG_KEY,
   RUN_START_CONFIG_KEY,
+  STARTED_IN_CONFIG_KEY,
   WAITING_RUN_CONFIG_KEY,
   isWaitingRun,
   readContinuedRunId,
@@ -209,6 +210,8 @@ export type RunTemplateViaRtxInput = {
   /** Set by the pass that sends waiting runs only (#556). */
   waited?: { since: number; inspect: Inspect };
 };
+
+const ENDED_BEFORE_HAND_OVER = "The run ended before Signals handed it over, so no agent got it.";
 
 /** What a caller is told when RealTimeX could not confirm a handoff that stays live (#581). */
 export const UNCERTAIN_DISPATCH_MESSAGE =
@@ -519,6 +522,7 @@ export async function runTemplateViaRtx(
   if (checkedReplyThread) mergedConfig[REPLY_THREAD_CONFIG_KEY] = checkedReplyThread;
   // What this run was started with, and which run it continues (#850), are Signals' own records as well.
   mergedConfig = withoutContinuationRecords(mergedConfig);
+  mergedConfig[STARTED_IN_CONFIG_KEY] = THIS_START;
   const continuedRunId = input.existingRunId
     ? readContinuedRunId(getWorkflowRun(input.existingRunId)?.config)
     : null;
@@ -1328,7 +1332,11 @@ export async function runTemplateViaRtx(
         threadSlug,
         message: routingMessage,
         reason: `Run agent workflow template ${template.name} (${template.id})`,
-        ...(input.contactRunbook ? { beforeSend: settleRunbook } : {}),
+        beforeSend: async () => {
+          if (input.contactRunbook) await settleRunbook();
+          // The message can wait for its turn, and a person can cancel the run meanwhile.
+          if (getWorkflowRun(run.id)?.status !== "running") throw new Error(ENDED_BEFORE_HAND_OVER);
+        },
       },
       env,
       fetchImpl
@@ -1436,7 +1444,11 @@ export async function runTemplateViaRtx(
           error: errorMessage,
         },
       );
-      updateWorkflowRun(run.id, {
+      const settledConfig = writeWorkflowTerminalLifecycle(
+        getWorkflowRun(run.id)?.config,
+        settledLifecycle,
+      );
+      const ended = updateWorkflowRun(run.id, {
         status: "failed",
         completedAt: now,
         errors: JSON.stringify([errorMessage]),
@@ -1447,11 +1459,10 @@ export async function runTemplateViaRtx(
           errorCode,
           ...(errorCode !== launch.errorCode ? { rtxErrorCode: launch.errorCode } : {}),
         }),
-        config: writeWorkflowTerminalLifecycle(
-          getWorkflowRun(run.id)?.config,
-          settledLifecycle,
-        ),
+        config: settledConfig,
       });
+      // A run that was cancelled meanwhile stays cancelled, and its hand-over is settled all the same.
+      if (ended?.config !== settledConfig) updateWorkflowRun(run.id, { config: settledConfig });
       if (launch.dispatchState === "uncertain") {
         requestWorkflowTerminalCleanup(
           run.id,

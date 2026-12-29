@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates, contacts, contactIdentities } from "@/lib/db/schema";
 import {
+  PARENT_RUN_CANCELLED,
   dispatchWorkflowCascade,
   listStoredRunEndFollowOns,
   nameContactsNotPassedOn,
@@ -425,12 +426,12 @@ export function createRunEndFollowOns(
   ) {
     return undefined;
   }
-  // Its agent may report late. Whoever cancelled the run didn't ask for what comes after it.
+  // Its agent may report late.
   if (run.status === "cancelled") {
     return {
       triggered: false,
       followOnActions,
-      reason: "The run was cancelled, so no follow-on run was started.",
+      reason: PARENT_RUN_CANCELLED,
     };
   }
   // A run that failed with nothing leaves its follow-ons for the report that says it completed.

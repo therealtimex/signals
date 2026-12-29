@@ -97,7 +97,12 @@ import {
 } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
-import { dispatchWorkflowCascade, nameContactsNotPassedOn, type DispatchCascadeResult } from "@/lib/workflows/chaining";
+import {
+  PARENT_RUN_CANCELLED,
+  dispatchWorkflowCascade,
+  nameContactsNotPassedOn,
+  type DispatchCascadeResult,
+} from "@/lib/workflows/chaining";
 import { createRunEndFollowOns, emitWorkflowCompletedEvent, launchFollowOnOnce } from "@/lib/webhooks/workflow-events";
 import { runTemplateViaRtx, WAITING_RUN_MESSAGE } from "@/lib/agents/run-template-via-rtx";
 import { readRunAhead } from "@/lib/rtx/waiting-run-record";
@@ -2418,6 +2423,7 @@ export async function handleDispatchFollowOnWorkflow(
     createdContactIds: input.contactIds ?? [],
     overrideAction: input.followOnAction,
   });
+  const isParentCancelled = result.reason === PARENT_RUN_CANCELLED;
 
   const response: {
     success: boolean;
@@ -2433,11 +2439,14 @@ export async function handleDispatchFollowOnWorkflow(
     completionThreadMessage?: { posted: boolean; error?: string };
     message?: string;
   } = {
-    success: result.triggered,
+    success: result.triggered || isParentCancelled,
     childRunId: result.childRunId,
     targetTemplateName: result.targetTemplateName,
     followOnAction: result.followOnAction,
     reason: result.reason,
+    ...(isParentCancelled
+      ? { message: "This answer doesn't close your terminal and browser. Close them yourself when you are done." }
+      : {}),
   };
 
   const childRunIds = isRtxEmbedded() ? result.childRunIds ?? [] : [];

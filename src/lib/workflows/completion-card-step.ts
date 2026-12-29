@@ -17,6 +17,8 @@ const inputSchema = z.object({
   saidWatchdogFailed: z.boolean(),
   /** The state of the run that the report names. */
   runStatus: z.string().optional(),
+  /** How often a later start of Signals tried to send it. */
+  triesAfterStop: z.number().optional(),
 });
 const outputSchema = z.object({
   /** `refused`: certainly not delivered. `unknown`, and `sending` that stays: it may have arrived. */

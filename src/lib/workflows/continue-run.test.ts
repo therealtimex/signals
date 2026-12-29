@@ -22,7 +22,7 @@ import { db } from "@/lib/db/client";
 import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
+import { THIS_START, returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
 import { createTemplate, getSystemTemplateByName, updateTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { workflowRuns } from "@/lib/db/schema";
@@ -169,7 +169,7 @@ describe("continuing a run", () => {
     }],
   ])("leaves out a run with %s", async (_what, input) => {
     const old = await ended("failed", input());
-    expect(read(old.id).config).not.toContain("_start");
+    expect(read(old.id).config).not.toContain('"_start"');
     expect((await press(old.id)).body.error).toBe(LEFT_OUT);
     expect(countRuns()).toBe(1);
   });
@@ -622,10 +622,11 @@ describe("continuing a run", () => {
   });
 
   it("keeps what a run was started with inside Signals, and takes neither record from a caller", async () => {
-    const forged = { _start: { config: { note: "forged" } }, _continues: { runId: "forged" } };
+    const forged = { _start: { config: { note: "forged" } }, _continues: { runId: "forged" }, _startedIn: "forged" };
     const old = await start({ config: { note: "sentinel", ...forged } });
     expect(JSON.parse(read(old.id).config!)).toMatchObject({ _start: { config: { note: "sentinel" } } });
     expect(JSON.parse(read(old.id).config!)._continues).toBeUndefined();
+    expect(JSON.parse(read(old.id).config!)._startedIn).toBe(THIS_START);
     const answers = await Promise.all([
       runRoute(new Request("http://localhost"), params(old.id)),
       progressRoute(new Request("http://localhost"), params(old.id)),
@@ -662,7 +663,7 @@ describe("continuing a run", () => {
 
   it("takes no earlier run from the settings of a workflow or a calendar task", async () => {
     const old = await ended("failed");
-    const forged = { _continues: { runId: old.id }, _start: { config: { note: "forged" } } };
+    const forged = { _continues: { runId: old.id }, _start: { config: { note: "forged" } }, _startedIn: "forged" };
     const patrol = template("Social Intent Patrol");
     const patched = await templateRoute(new NextRequest("http://localhost", {
       method: "PATCH", body: JSON.stringify({ config: JSON.stringify({ ...JSON.parse(patrol.config!), ...forged }) }),
@@ -675,7 +676,7 @@ describe("continuing a run", () => {
       workflowRunConfig: { seedType: "source_url", seedValue: "", ...forged },
     }, "http://localhost:3010");
     for (const id of [childId, snowballCalendarWorkflowRunId(taskUuid)]) {
-      expect(read(id).config).not.toMatch(/_continues|_start"/);
+      expect(read(id).config).not.toMatch(/_continues|_start"|"_startedIn":"forged"/);
       expect(readContinuation(read(id)).earlier).toBeNull();
     }
   });

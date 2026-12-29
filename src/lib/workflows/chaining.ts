@@ -97,6 +97,9 @@ const STARTED_BY_KEY = "startedBy";
 /** In the same place: the run failed at its start, and certainly nobody works with its contacts. */
 const START_FAILED_KEY = "startFailed";
 
+/** Whoever cancelled a run didn't ask for what comes after it. */
+export const PARENT_RUN_CANCELLED = "The run was cancelled, so no follow-on run was started.";
+
 /** The `config` of a follow-on run whose start failed. Any other run keeps its own. */
 export function withFailedStart(config: string | null): string | null {
   const parsed = parseTemplateConfig(config);
@@ -123,6 +126,12 @@ function readCascadeRecord(run: WorkflowRun): Record<string, unknown> {
 const STORED_START_AFTER_S = 2 * 60;
 /** An older one stays: nobody expects it any more, and it can come from a time without RealTimeX. */
 const STORED_START_BEFORE_S = 24 * 60 * 60;
+
+/** Made at the end of a run, and still young enough to be started from there. */
+export function isRecentRunEndFollowOn(run: WorkflowRun, nowMs = Date.now()): boolean {
+  return readCascadeRecord(run)[STARTED_BY_KEY] === "run_end" &&
+    run.createdAt >= Math.floor(nowMs / 1000) - STORED_START_BEFORE_S;
+}
 
 /**
  * Follow-on runs that the end of a run stored and that nothing started, for example because Signals
@@ -240,6 +249,9 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
 
   if (!parentRun) {
     return { triggered: false, followOnActions: [], reason: "Parent workflow run not found" };
+  }
+  if (parentRun.status === "cancelled") {
+    return { triggered: false, followOnActions: [], reason: PARENT_RUN_CANCELLED };
   }
 
   const rawParentConfig = JSON.parse(parentRun.config ?? "{}") as Record<string, unknown>;

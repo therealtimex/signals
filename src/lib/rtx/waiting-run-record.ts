@@ -79,10 +79,20 @@ export function readRunAhead(
 export const RUN_START_CONFIG_KEY = "_start";
 /** The run that this one continues. */
 export const CONTINUES_CONFIG_KEY = "_continues";
+/**
+ * Which start of Signals began to hand this run to an agent. Such a run stores its hand-over before the
+ * message goes out, and a record of each report. No other run has the key.
+ */
+export const STARTED_IN_CONFIG_KEY = "_startedIn";
 
-/** Only Signals writes these two. */
+/** Only Signals writes these three, and no run takes them over from another one. */
 export function withoutContinuationRecords(config: Record<string, unknown>): Record<string, unknown> {
-  const { [RUN_START_CONFIG_KEY]: _start, [CONTINUES_CONFIG_KEY]: _continues, ...rest } = config;
+  const {
+    [RUN_START_CONFIG_KEY]: _start,
+    [CONTINUES_CONFIG_KEY]: _continues,
+    [STARTED_IN_CONFIG_KEY]: _startedIn,
+    ...rest
+  } = config;
   return rest;
 }
 
@@ -99,11 +109,13 @@ export function readContinuedRunId(config: unknown): string | null {
 
 /** The run for a page or an answer: what it was started with stays in Signals. */
 export function withoutWaitingStart<T extends { config: string | null }>(run: T): T {
-  if (!run.config?.includes(WAITING_RUN_CONFIG_KEY) && !run.config?.includes(RUN_START_CONFIG_KEY)) return run;
-  const { [RUN_START_CONFIG_KEY]: ownStart, ...config } = parseWorkflowRunConfig(run.config);
+  const hidden = [WAITING_RUN_CONFIG_KEY, RUN_START_CONFIG_KEY, STARTED_IN_CONFIG_KEY];
+  if (!hidden.some((key) => run.config?.includes(key))) return run;
+  const { [RUN_START_CONFIG_KEY]: ownStart, [STARTED_IN_CONFIG_KEY]: startedIn, ...config } =
+    parseWorkflowRunConfig(run.config);
   const record = config[WAITING_RUN_CONFIG_KEY];
   if (!record || typeof record !== "object") {
-    return ownStart === undefined ? run : { ...run, config: JSON.stringify(config) };
+    return ownStart === undefined && startedIn === undefined ? run : { ...run, config: JSON.stringify(config) };
   }
   const { start: _start, ...shown } = record as Record<string, unknown>;
   return { ...run, config: JSON.stringify({ ...config, [WAITING_RUN_CONFIG_KEY]: { ...shown, start: {} } }) };
