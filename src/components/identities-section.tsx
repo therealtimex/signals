@@ -27,7 +27,7 @@ import type { ContactIdentity } from "@/lib/db/types";
 import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
-import { isSignalsThere } from "@/lib/is-signals-there";
+import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
 import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
@@ -80,10 +80,12 @@ export function IdentitiesSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
         isUnanswered.current = false;
         if (isStillOpen()) handleOpenChange(false);
-        if (!isOpen.current) setForm(emptyForm);
+        // The account that was sent goes, not one that was typed since.
+        setForm((shown) => (shown === form ? emptyForm : shown));
         router.refresh();
       } else {
         const message = saveErrorMessage(await res.json().catch(() => null), "add the account");

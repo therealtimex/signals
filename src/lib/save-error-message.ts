@@ -1,5 +1,7 @@
 export const SIGNALS_UNREACHABLE = "Could not reach Signals. Check that it is running and try again.";
 
+export const NAME_MISSING = "Enter a first or last name.";
+
 /** What a form says when a route refused it. The route gives a sentence, or the list of values its schema refused. */
 export function saveErrorMessage(payload: unknown, action = "save the contact"): string {
   const error =

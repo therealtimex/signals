@@ -73,7 +73,7 @@ import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
-import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
+import { NAME_MISSING, SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const platformLabels: Record<string, string> = {
   x: "X / Twitter",
@@ -166,6 +166,11 @@ export function ContactDetailClient({
     const employments = employmentsData.current;
     const hasEmploymentChanges = employments !== null;
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
+    // Only a name that was changed is in there.
+    if (data.name === "") {
+      setSaveError(NAME_MISSING);
+      return;
+    }
 
     // Once the form was closed, the answer to this save must leave the next one alone.
     const savedForm = formNumber.current;

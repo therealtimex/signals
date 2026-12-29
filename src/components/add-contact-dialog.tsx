@@ -19,8 +19,8 @@ import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
-import { isSignalsThere } from "@/lib/is-signals-there";
-import { saveErrorMessage } from "@/lib/save-error-message";
+import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
+import { NAME_MISSING, saveErrorMessage } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
 
 /** The save got no answer, or none that can be read. The contact can be there all the same, and a second save would add another. */
@@ -36,6 +36,7 @@ async function sendContact(contact: object): Promise<{ id?: string; refusal?: st
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(contact),
     });
+    if (isGatewayError(res.status)) return {};
     if (!res.ok) return { refusal: saveErrorMessage(await res.json().catch(() => null)) };
     const created = (await res.json()) as { id?: unknown } | null;
     return typeof created?.id === "string" ? { id: created.id } : {};
@@ -79,7 +80,7 @@ export function AddContactDialog({
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
   const isOpen = useRef(false);
-  /** The page behind doesn't show a contact yet that was created, or that may have been: then Signals didn't answer. */
+  /** The page behind doesn't show a contact yet that was created. When "unsure", Signals is asked first whether it is there. */
   const news = useRef<"created" | "unsure" | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [displayName, setDisplayName] = useState("");
@@ -128,7 +129,10 @@ export function AddContactDialog({
 
   async function handleSave() {
     const data = formData.current;
-    if (!data.name) return;
+    if (!data.name) {
+      setError(NAME_MISSING);
+      return;
+    }
 
     const savedForm = formNumber.current;
     const pendingAvatar = avatarFile.current;
@@ -153,8 +157,8 @@ export function AddContactDialog({
     let pictureError: string | undefined;
     if (id !== undefined && pendingAvatar) {
       pictureError = await storePicture(id, pendingAvatar);
-      // Again, because the page can have been loaded without the picture meanwhile.
-      news.current = pictureError === NO_CONNECTION ? "unsure" : "created";
+      // Again, because the page can have been loaded without the picture meanwhile. A refusal stays open, and Signals can stop until it is closed.
+      news.current = pictureError === undefined ? "created" : "unsure";
     }
     if (formNumber.current !== savedForm) {
       void announceNews();
