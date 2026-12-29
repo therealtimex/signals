@@ -433,6 +433,48 @@ describe("a write that meets a private entry", () => {
     });
   });
 
+  describe.each(["private job", "job at a private company"] as const)("update_contact with company or title beside a current %s", (kind) => {
+    const place = () => {
+      const contactId = createContact({ name: "Ida" }).id;
+      const hidden = createOrg({ name: "Hidden" }).id;
+      if (kind === "job at a private company") makePrivate(hidden);
+      const own = createContactEmployment({ contactId, orgId: hidden, title: SECRET, isCurrent: true, scope: kind === "private job" ? "local_only" : "shared", source: "manual" });
+      const open = createContactEmployment({ contactId, orgId: createOrg({ name: "Acme" }).id, title: "Cook", isCurrent: true, source: "manual" }).id;
+      const others = () => listContactEmployments(contactId).filter(({ id }) => id !== own.id);
+      return { contactId, own, open, others, isLeft: () => expect(listContactEmployments(contactId).find(({ id }) => id === own.id)).toEqual(own) };
+    };
+
+    it("changes the shared jobs only", async () => {
+      const { contactId, own, open, others, isLeft } = place();
+      await invoke("update_contact", { contactId, title: "Chef" });
+      expect(others()).toMatchObject([{ id: open, title: "Chef", isCurrent: true }]);
+      isLeft();
+      expect(await invoke("update_contact", { contactId, company: "Birch", title: "Host" })).toMatchObject({ company: "Birch", title: "Host" });
+      expect(others().map(({ title, isCurrent }) => [title, isCurrent]).sort()).toEqual([["Chef", false], ["Host", true]]);
+      isLeft();
+      await invoke("update_contact", { contactId, company: "" });
+      expect(others().map(({ isCurrent }) => isCurrent)).toEqual([false, false]);
+      await invoke("update_contact", { contactId, title: "Boss" });
+      isLeft();
+
+      await invoke("update_contact", { contactId, title: "Boss", includeLocalOnly: true });
+      expect(listContactEmployments(contactId).find(({ id }) => id === own.id)).toMatchObject({ title: "Boss", isCurrent: true });
+      await invoke("update_contact", { contactId, company: "", includeLocalOnly: true });
+      expect(listContactEmployments(contactId).filter(({ isCurrent }) => isCurrent)).toEqual([]);
+    });
+
+    it("stores a shared job at the same company, but none at a private one", async () => {
+      const { contactId, own, open, others, isLeft } = place();
+      for (const title of ["Chef", "Host"]) await invoke("update_contact", { contactId, company: "Hidden", title });
+      isLeft();
+      const added = others().filter(({ id }) => id !== open);
+      expect(added).toMatchObject(kind === "private job" ? [{ orgId: own.orgId, title: "Host", scope: "shared", isCurrent: true }] : []);
+      expect(others().find(({ id }) => id === open)).toMatchObject({ isCurrent: false });
+      await invoke("update_contact", { contactId, company: "Hidden", title: "Boss", includeLocalOnly: true });
+      expect(others().filter(({ id }) => id !== open)).toHaveLength(added.length);
+    });
+  });
+
   it("update_contact leaves a private job as it is when the list has the same job", async () => {
     const person = createContact({ name: "Subject" });
     const org = createOrg({ name: "Acme" });
