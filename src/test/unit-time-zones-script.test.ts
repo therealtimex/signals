@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 
 // Runs scripts/test-unit-time-zones.mjs with a fake `npx` first on PATH, so no real Vitest starts:
 // each "run" prints the TZ it got and its arguments, one per line.

@@ -4,9 +4,9 @@
  * Skips when the native binary is not built for this host; fails instead when CI is set.
  */
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { exitIfBinaryMissing, signalsPpCliBinaryPath } from "./lib/signals-pp-cli-binary.mjs";
+import { execFileSync } from "./lib/child-with-limit.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");

@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const HOST_COMMIT = "6dbf8b5";
 const ROUTES_REL = "server/endpoints/sdk/personalityTransactions.js";

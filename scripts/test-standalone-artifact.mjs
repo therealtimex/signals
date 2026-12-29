@@ -5,7 +5,7 @@
  */
 import scoutScriptFiles from "../src/lib/rtx/scout-script-files.json" with { type: "json" };
 import { createHash } from "node:crypto";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -26,6 +26,7 @@ import {
   SIGNALS_NODE_VERSION,
   assertSignalsNodeRuntime,
 } from "./node-runtime-contract.mjs";
+import { execFileSync, spawnSync } from "./lib/child-with-limit.mjs";
 
 assertSignalsNodeRuntime({ label: "Standalone artifact smoke test" });
 

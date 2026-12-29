@@ -3,7 +3,6 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { db } from "@/lib/db/client";
 import { browserConnections, contentItems, platformTargets, variants } from "@/lib/db/schema";
@@ -56,6 +55,7 @@ import {
   personalityWorkspace,
 } from "@/test/personality-writing-fixture";
 import { extractTaggedBlocks, FORMULA_ID_RE, parseFrontmatter, RULE_ID_RE } from "../../../scripts/lib/signals-writing-skill-format.mjs";
+import { execFileSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 type Helper = {
   hardLimit(surface: string): number;
@@ -230,6 +230,9 @@ function variantInput(
     } },
   };
 }
+
+/** A program that ended by itself with an error: one that was killed at its time limit has no status. */
+const endedWith = (message: string | RegExp) => expect.objectContaining({ status: 1, message: expect.stringMatching(message) });
 
 describe("signals-writing skill package", () => {
   it("passes the standalone skill validator", () => {
@@ -572,13 +575,13 @@ describe("signals-writing skill package", () => {
       fs.writeFileSync(path.join(dir, "map.json"), JSON.stringify([inDraft("clm_need0001")]));
       const run = (...args: string[]) => execFileSync(process.execPath, [path.join(skillDir, "scripts/writing-cli.cjs"), "claims", "--spine", path.join(dir, "spine.json"), "--claim-map", path.join(dir, "map.json"), ...args], { encoding: "utf8", stdio: "pipe" });
       expect(JSON.parse(run("--altered", "clm_need0001"))).toMatchObject({ total: 4, preserved: 0, altered: ["clm_need0001"] });
-      expect(() => run("--altered", "clm_option01")).toThrow(/doesn't use: clm_option01/);
+      expect(() => run("--altered", "clm_option01")).toThrow(endedWith(/doesn't use: clm_option01/));
       // #551: the helper never guesses whether other words also mean something else.
       fs.writeFileSync(path.join(dir, "map.json"), JSON.stringify([inDraft("clm_need0001", { verbatim: false }), inDraft("clm_exact001", { verbatim: false })]));
-      expect(() => run()).toThrow(/under --altered if its meaning changed, or under --reworded if it didn't: clm_need0001, clm_exact001/);
-      expect(() => run("--reworded", "clm_need0001")).toThrow(/didn't: clm_exact001/);
-      expect(() => run("--reworded", "clm_need0001", "--reworded", "clm_exact001")).toThrow(/name them under --altered: clm_exact001/);
-      expect(() => run("--reworded", "clm_need0001", "--altered", "clm_need0001", "--altered", "clm_exact001")).toThrow(/not both: clm_need0001/);
+      expect(() => run()).toThrow(endedWith(/under --altered if its meaning changed, or under --reworded if it didn't: clm_need0001, clm_exact001/));
+      expect(() => run("--reworded", "clm_need0001")).toThrow(endedWith(/didn't: clm_exact001/));
+      expect(() => run("--reworded", "clm_need0001", "--reworded", "clm_exact001")).toThrow(endedWith(/name them under --altered: clm_exact001/));
+      expect(() => run("--reworded", "clm_need0001", "--altered", "clm_need0001", "--altered", "clm_exact001")).toThrow(endedWith(/not both: clm_need0001/));
       expect(JSON.parse(run("--reworded", "clm_need0001", "--altered", "clm_exact001"))).toMatchObject({ preserved: 1, altered: ["clm_exact001"] });
       expect(JSON.parse(run("--altered", "clm_need0001", "--altered", "clm_exact001"))).toMatchObject({ preserved: 0, altered: ["clm_need0001", "clm_exact001"] });
     } finally {
@@ -679,9 +682,9 @@ describe("signals-writing skill package", () => {
       const points = Object.fromEntries(["reader", "aim", "facts", "tone", "length", "repetition", "ask", "voice"].map((point) => [point, { mark: "good" }]));
       const judge = ["--points", file("points.json", points), "--purpose", "information"];
       expect(run("count", "--spine", file("spine.json", spine), "--purpose", "information")).toMatchObject({ lengthGuide: null, repeated: [] });
-      expect(() => run("judgement", ...judge)).toThrow("Give either --voice-file");
-      expect(() => run("judgement", ...judge, "--no-voice-file")).toThrow("leave out the point voice");
-      expect(() => run("judgement", ...judge, "--voice-file", file("EMPTY.md", "\n"))).toThrow("leave out the point voice");
+      expect(() => run("judgement", ...judge)).toThrow(endedWith("Give either --voice-file"));
+      expect(() => run("judgement", ...judge, "--no-voice-file")).toThrow(endedWith("leave out the point voice"));
+      expect(() => run("judgement", ...judge, "--voice-file", file("EMPTY.md", "\n"))).toThrow(endedWith("leave out the point voice"));
       const judgement = run("judgement", ...judge, "--voice-file", file("VOICE.md", "Warm."));
       expect(judgement).toMatchObject({ schemaVersion: 1, purpose: "information", voiceFile: "read", points });
 

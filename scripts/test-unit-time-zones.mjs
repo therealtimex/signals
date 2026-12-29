@@ -19,7 +19,7 @@
  * Every zone is checked before anything runs; an unknown one stops the run with exit code 2. Every
  * zone then runs even when an earlier one fails; the exit code is 1 when any failed.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const DEFAULT_ZONES = ["Asia/Ho_Chi_Minh", "America/Los_Angeles"];
 
@@ -91,6 +91,7 @@ for (const zone of zones) {
   const run = spawnSync("npx", ["vitest", "run", "--project", "unit", ...vitestArgs], {
     stdio: "inherit",
     env: { ...process.env, TZ: zone },
+    timeout: 60 * 60_000,
   });
   results.push({ zone, status: run.status ?? 1, seconds: Math.round((Date.now() - started) / 1000) });
 }

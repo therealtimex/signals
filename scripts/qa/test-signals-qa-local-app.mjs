@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import "./test-managed-signals-working-dir.mjs";
 import "./test-managed-signals-protection-platform.mjs";
-import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -63,6 +62,7 @@ import {
   slotReceiptForWorktree,
   worktreeHash,
 } from "./signals-dev-local-app.mjs";
+import { execFileSync, spawnSync } from "../lib/child-with-limit.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(dirname(scriptDir));

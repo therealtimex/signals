@@ -18,10 +18,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { composeGoProxy, GOPROXY_FALLBACK_DIR, readConfiguredGoProxy } from "./lib/goproxy-fallback.mjs";
 import { isCi } from "./lib/signals-pp-cli-binary.mjs";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TOOLS_ROOT = path.join(ROOT, "tools", "signals-pp-cli");
@@ -222,6 +222,7 @@ function main() {
     env,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
+    timeout: 20 * 60_000,
   });
   if (result.error) throw result.error;
   // With -json, go test (Go 1.24+) reports compiler errors as "build-output" events and test output

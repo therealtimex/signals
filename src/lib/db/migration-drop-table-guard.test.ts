@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +7,7 @@ import {
   findUnmarkedDropTables,
   SHIPPED_DROP_TABLE_MIGRATIONS,
 } from "../../../scripts/check-migration-drop-table.mjs";
+import { execFileSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../../../scripts/check-migration-drop-table.mjs", import.meta.url));
 const MIGRATIONS = fileURLToPath(new URL("./migrations", import.meta.url));
@@ -39,7 +39,9 @@ describe("check-migration-drop-table", () => {
   it("fails on a new drizzle-style table rebuild without a marker, and the script exits 1", () => {
     const dir = folder({ "0042_rebuild_contacts.sql": REBUILD, "0043_add_index.sql": "CREATE INDEX `x` ON `contacts` (`id`);" });
     expect(findUnmarkedDropTables(dir)).toEqual(["0042_rebuild_contacts.sql"]);
-    expect(() => execFileSync(process.execPath, [SCRIPT, dir], { stdio: "pipe" })).toThrow(/0042_rebuild_contacts\.sql/);
+    expect(() => execFileSync(process.execPath, [SCRIPT, dir], { stdio: "pipe" })).toThrow(
+      expect.objectContaining({ status: 1, message: expect.stringMatching(/0042_rebuild_contacts\.sql/) }),
+    );
   });
 
   it("accepts a drop with a marker that gives a reason, with any spacing", () => {

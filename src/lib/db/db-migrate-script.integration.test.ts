@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +11,7 @@ import {
   runMigrationsThrough,
   seedEveryTable,
 } from "@/test/migration-chain";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * `npm run db:migrate` feeds `check:build`, the integration and e2e servers and the release

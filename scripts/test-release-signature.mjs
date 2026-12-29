@@ -2,7 +2,6 @@
 // Release signing (sign-release-manifest.mjs) and verification against a pinned key
 // (verify-release-signature.mjs), with throwaway keys. Run by `npm run test:release-signature`.
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,6 +13,7 @@ import {
   pinnedPublicKeyPath,
   verifyReleaseSignature,
 } from "./verify-release-signature.mjs";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pinnedKeyDirectory = path.join(root, "marketplace", "release-signing");

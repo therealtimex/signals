@@ -2,12 +2,12 @@
 /**
  * Deterministic adapter tests for x-publish.cjs against a fake agent-browser CLI.
  */
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const require = createRequire(import.meta.url);
 const { parseEvalJsonArray, parseEvalJsonValue } = require(

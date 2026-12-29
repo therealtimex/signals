@@ -8,7 +8,7 @@
  * talking to a live host.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -42,6 +42,7 @@ import {
   isCanonicalSignalsDataDir,
   qaTemporaryRoot,
 } from "./signals-qa-local-app.mjs";
+import { execFileSync, spawnSync } from "../lib/child-with-limit.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const orchestrator = join(scriptDir, "qa-local-app.mjs");

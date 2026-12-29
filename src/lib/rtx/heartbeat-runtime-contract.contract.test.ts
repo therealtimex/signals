@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,6 +12,7 @@ import { findDoubtfulClose, isCronExpression, readHeartbeat } from "@/lib/rtx/he
 import { readSchedule } from "@/lib/rtx/heartbeat-scheduler";
 import { describeYaml, readYaml, YamlRejected, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
 import { ENTRY_FORMS, RARE_FORMS, generateCronTexts, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * Assert the emitted HEARTBEAT.md against RealTimeX's *real* task parser.

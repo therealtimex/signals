@@ -2,12 +2,12 @@
 // Checks the Native runtime smoke matrix plan: release PRs smoke two targets, every other PR
 // all six, the six stay in parity with release.yml, and the workflow consumes the plan.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_TARGETS, smokeMatrix } from "./native-smoke-matrix.mjs";
+import { execFileSync } from "../lib/child-with-limit.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");

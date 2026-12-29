@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * The Snowball Seed Scout runs on the customer's Mac through plain `python3`,

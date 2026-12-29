@@ -2,10 +2,10 @@
 /**
  * Regression: provision verifier must bootstrap without ENOENT on repo paths.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "scripts/qa/verify-signals-plugin-provision.mjs");

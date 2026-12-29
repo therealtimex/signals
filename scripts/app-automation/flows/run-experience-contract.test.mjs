@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +11,7 @@ import {
   parseArgs,
   runExperienceContract,
 } from "./run-experience-contract.mjs";
+import { spawnSync } from "../../lib/child-with-limit.mjs";
 
 test("parseArgs supports positional and named contract ids", () => {
   assert.equal(parseArgs(["issue-413-review-path"]).contractId, "issue-413-review-path");
