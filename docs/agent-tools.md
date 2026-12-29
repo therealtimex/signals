@@ -966,25 +966,32 @@ answers for each row, and only reads:
 | `not_member` | In Signals, but no such member | the same; an archived contact has `archived: true`, one that was merged also `mergedIntoContactId` |
 | `several` | More than one fits, or one without a clear name | `contactIds` or `orgIds` |
 | `not_found` | Nobody fits | `possibleDuplicates`: up to 25 people with only the same name, or with its words in another order at the same company |
-| `invalid` | The row has nothing to look for, or an unknown `kind` | `problem` |
+| `invalid` | The row has nothing that can be looked up, such as only an address, or an unknown `kind` | `problem` |
 
 - **People** are found as `create_contact` finds them: by their account (`platform` with `platformUserId` or
   `platformHandle`), by an email address with a name that fits, or by name and current company, if only one person fits.
   `contactId` finds a contact, too. `foundBy` says how: `id`, `account`, `address` or `company`. An address or a name alone
   finds nobody. But a name that names nobody, such as the address itself or "Unknown", fits everybody at the address, and
-  a contact that has only such a name fits every row with its address: compare the name. When the ID, the account and the
-  address lead to different people, the row is `several`. An archived contact is only found by its ID or account, and only
-  named when nobody in use fits.
+  a contact that has only such a name fits every row with its address: compare the name. A short stored name, such as
+  "Hill", fits both Alice Hill and Bob Hill there, because each row is compared with what is stored now; `create_contact`
+  completes it with the first of them, and then the other one is somebody new. When the ID, the account and the
+  address find different people in use, the row is `several`. An address where several fit doesn't count beside an ID or an
+  account that finds somebody in use. The address of a "gmail" account counts as an address and is looked up before `email`:
+  the first one that finds one person counts. An archived contact is only found by its ID or account, and only named when
+  nobody in use fits.
 - **Two people with exactly the same name at one address:** a row with exactly this name has the one that `create_contact`
-  would use, yourself first and then the newest, also when the other one is the member. With the name in other capitals or
-  in another order, the row is `several`. At one company, two such people are `several`.
+  would use, yourself first and then the newest, also when the other one is the member. With the name in other capitals, or
+  with the last name at the other end, the row is `several`, unless its ID, account or company finds one person. By name and
+  company alone, two such people are `several`.
 - **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
   `name`). When the ID, the domain and the name lead to different companies, the row is `several`. It also is when several
   companies have the name, unless the `orgId` or `domain` finds one of them; `create_org` takes the first stored one. For a
   merged company, the row has the one that is left; a private one leads there only with `includeLocalOnly: true`. A company
   where a member works, but which has no membership of its own, is `not_member`.
-- **`name` is the stored one.** Compare it with yours when a row was found by its account. An account is compared as it is
-  stored: the address of a profile page, or a LinkedIn handle in other capitals, finds nobody.
+- **`name` is the stored one.** Compare it with yours when a row was found by its account. An account is compared with
+  the stored account ID, letter by letter, without an "@" in front. A sync from X stores a number as the ID, so the handle of such an account finds
+  nobody: send the number as `platformUserId`. The address of a profile page, or a LinkedIn handle in other capitals, finds
+  nobody either, unless the ID is stored like that.
 - **`problem`** can also stand beside another outcome: a platform or domain that can't be read is left out of the search.
 - **No niche:** `niche` is `null` for an ID that isn't there, and for a private niche without `includeLocalOnly: true`.
   Then nobody is a `member`: look at `niche` first.
@@ -993,9 +1000,9 @@ answers for each row, and only reads:
   counts. A row with a field that isn't listed here, without `kind`, or with a value that is no text or too long is refused
   with `VALIDATION_ERROR`, and with it the whole call. `null` is the same as no value, except for `kind`.
   Fields of the other `kind` are ignored.
-- **Time:** 500 rows take less than a second with 20,000 contacts. Rows with an address that hundreds of people share take longer,
+- **Time:** 500 rows took less than a second in a test with 20,000 contacts. Rows with an address that hundreds of people share take longer,
   because each name is compared with all of theirs: about 0.2 seconds a row at an address of 300 people. Send at most 50 such rows in a call.
-- **Not in the answer:** members of the niche that no row names, and a comparison of single values. `export_niche_members` has both.
+- **Not in the answer:** members of the niche that no row names, and a comparison of single values. `export_niche_members` lists all members, with values that you can compare.
 - **Private entries:** without `includeLocalOnly: true`, a row that only a private address, job or company fits
   answers like a row that nothing fits. A private membership doesn't count, and `missing` means what it means in the report.
 - **An older Signals:** 0.2.47 and older don't have this tool.

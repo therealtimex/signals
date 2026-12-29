@@ -362,6 +362,7 @@ call, and add up `counts`:
   Compare `name` with yours; then `upsert_edge` with `belongs_to_niche` makes it a member, but not a contact with `archived: true`.
 - `several`: look at each with `get_contact` or `get_org`. Don't choose by the name alone. Companies can have the same name: a row
   with only the `orgId` of the right one gets its answer.
+- Rows with different names and the same `contactId`: a contact whose name is short or missing can fit them all. Compare `name`.
 - `not_found`: look at `possibleDuplicates` before you create anybody. Without `includeLocalOnly: true` it can also mean that only
   a private entry fits: ask again with it first.
 - `missing`: what the one that was found lacks, as in the report.

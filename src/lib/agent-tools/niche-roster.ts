@@ -30,6 +30,8 @@ type Named = { id: string; name: string; firstName: string | null; lastName: str
 
 const READ_AT_ONCE = 1_000;
 const MS_AT_ONCE = 20;
+/** Merges in a row that are followed for a company: more than come about, and an end for a circle. */
+const MERGES_IN_A_ROW = 1_000;
 
 const text = (value: string | null | undefined) => value?.trim() || undefined;
 const addTo = <T>(map: Map<string, T[]>, key: string, value: T) => {
@@ -82,7 +84,7 @@ function findAtCompany(name: string, company: string, { people, includeLocalOnly
       inArray(contactEmployments.contactId, named.map(({ id }) => id)), eq(contactEmployments.isCurrent, true),
       includeLocalOnly ? undefined : and(eq(contactEmployments.scope, "shared"), eq(orgs.scope, "shared")),
     )).all();
-  const there = new Set(jobs.filter(({ orgName }) => orgNameKey(orgName) === companyKey).map(({ contactId }) => contactId));
+  const there = new Set(jobs.flatMap(({ contactId, orgName }) => (orgNameKey(orgName) === companyKey ? [contactId] : [])));
   return named.filter(({ id }) => there.has(id));
 }
 
@@ -105,8 +107,8 @@ function findPerson(row: Row, known: Known): Found {
   const problem = sentPlatform && !platform ? `Unknown platform: ${sentPlatform}` : undefined;
   const accountId = platform ? bareAccount(account.platformUserId ?? account.platformHandle) : "";
   const contactId = text(row.contactId);
-  if (!contactId && !accountId && !name) {
-    return { ids: [], isUnusable: true, problem: problem ?? "A person needs a contactId, a platform with platformUserId or platformHandle, or a name." };
+  if (!contactId && !name && (!accountId || sharedGmailId(account))) {
+    return { ids: [], isUnusable: true, problem: problem ?? "A person needs a contactId, a platform with platformUserId or platformHandle, or a name. An address alone finds nobody." };
   }
 
   const [inUse, archived] = [new Map<string, string[]>(), new Map<string, string[]>()];
@@ -143,7 +145,7 @@ function findCompany(row: Row, { companies, companiesLeft, includeLocalOnly }: K
   const read = (id: string, condition: SQL | undefined) => db.select({ id: orgs.id }).from(orgs).where(and(eq(orgs.id, id), condition)).get()?.id;
   /** The company, or what is left of it after a merge, if the caller may see both. */
   const shown = (id: string | undefined) =>
-    id && read(id, includeLocalOnly ? undefined : eq(orgs.scope, "shared")) && read(resolveSurvivingOrgId(id), shownOrgs(includeLocalOnly));
+    id && read(id, includeLocalOnly ? undefined : eq(orgs.scope, "shared")) && read(resolveSurvivingOrgId(id, MERGES_IN_A_ROW), shownOrgs(includeLocalOnly));
   const found = new Map<string, string[]>();
   let problem: string | undefined;
   const add = (id: string | undefined, how: string) => id && addTo(found, id, how);
@@ -160,7 +162,7 @@ function findCompany(row: Row, { companies, companiesLeft, includeLocalOnly }: K
     companiesLeft.set(key, named);
     for (const id of named) add(id, "name");
   }
-  return { ids: [...found.keys()], foundBy: found, problem };
+  return { ids: [...found.keys()], foundBy: found, problem, isUnusable: Boolean(problem) && !orgId && !name };
 }
 
 /** What the answer says about the people and companies that were found, read at the end and by the conditions of the report. */
@@ -177,7 +179,7 @@ function readFound(kind: "contact" | "org", ids: string[], { nicheId, includeLoc
     const into = kind === "contact" ? mergedIntoContactId(metadata) : null;
     return [id, {
       member: member === 1, name, ...(kind === "contact" && isArchived(metadata) ? { archived: true } : {}), ...(into ? { mergedIntoContactId: into } : {}),
-      missing: gaps.map(([gap]) => gap as string).filter((gap) => lacks[`no_${gap}`] === 1),
+      missing: gaps.flatMap(([gap]) => (lacks[`no_${gap}`] === 1 ? [gap as string] : [])),
     }];
   }));
 }
@@ -219,7 +221,7 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
     counts[outcome] += 1;
     const id = kind === "org" ? "orgId" : "contactId";
     return {
-      row: index, ...(key ? { key } : {}), outcome, ...(problem ? { problem } : {}),
+      row: index, ...(typeof key === "string" ? { key } : {}), outcome, ...(problem ? { problem } : {}),
       ...(isSeveral ? { [`${id}s`]: ids } : ids.length === 1 ? { [id]: ids[0], foundBy: foundBy?.get(ids[0]!), ...values } : {}),
       ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
     };

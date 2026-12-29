@@ -159,6 +159,12 @@ describe("query_cohort_reconciliation (#748)", () => {
     expect(await org({ name: "Nobody" })).toEqual({ row: 0, outcome: "not_found" });
   });
 
+  it("names what is left of a company after many merges in a row", async () => {
+    const ids = Array.from({ length: 13 }, (_, n) => namesake(`merged-${n}`, `Merged ${n}`));
+    for (let n = 0; n < 12; n += 1) mergeOrgs({ primaryOrgId: ids[n + 1]!, secondaryOrgIds: [ids[n]!] });
+    for (const row of [{ orgId: ids[0] }, { name: "Merged 0" }]) expect(await org(row)).toMatchObject({ outcome: "not_member", orgId: ids[12] });
+  });
+
   it("names every company with the name, unless the ID or the domain finds one of them", async () => {
     const [other, first] = [createOrg({ name: "Other" }).id, createOrg({ name: "Tea House" }).id];
     const [second, third] = [namesake("tea-2", " tea  house", "two.example"), namesake("tea-3", "TEA HOUSE")];
@@ -213,6 +219,24 @@ describe("query_cohort_reconciliation (#748)", () => {
 
   it.each([[{ rows: [] }], [{ rows: Array.from({ length: 501 }, () => ({ kind: "org", name: "A" })) }], [{ rows: [{ kind: "contact", mail: "a@example.com" }] }]])("refuses a call with %o", async (more) => {
     await expect(compare([], more)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("repeats the key of a row, an empty one, too", async () => {
+    const { rows } = await compare([
+      { kind: "contact", name: "Ada", key: "" }, { kind: "contact", name: "Ada", key: "17" }, { kind: "contact", name: "Ada", key: " " },
+      { kind: "contact", name: "Ada", key: null }, { kind: "contact", name: "Ada" }, { kind: "org", name: "Hill Ltd", key: "" }, { kind: "robot", key: "" },
+    ]);
+    expect(rows.map((row) => ("key" in row ? row.key : "none"))).toEqual(["", "17", " ", "none", "none", "", ""]);
+  });
+
+  it("answers invalid when what was sent can't be looked up", async () => {
+    const invalid = { row: 0, outcome: "invalid", problem: expect.any(String) };
+    expect(await org({ domain: "no domain" })).toEqual({ ...invalid, problem: expect.stringContaining("domain") });
+    expect(await org({ domain: "no domain", name: "Nobody" })).toEqual({ row: 0, outcome: "not_found", problem: expect.stringContaining("domain") });
+    expect(await org({ domain: "unknown.example" })).toEqual({ row: 0, outcome: "not_found" });
+    expect(await one({ platform: "gmail", platformHandle: "ann@example.com" })).toEqual(invalid);
+    expect(await one({ platform: "gmail", platformHandle: "ann@example.com", name: "Ann Hill" })).toEqual({ row: 0, outcome: "not_found" });
+    expect(await one({ platform: "x", platformHandle: "ann" })).toEqual({ row: 0, outcome: "not_found" });
   });
 
   it("a member of another niche is none of this one", async () => {
