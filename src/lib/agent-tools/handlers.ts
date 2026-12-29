@@ -104,7 +104,7 @@ import { readRunAhead } from "@/lib/rtx/waiting-run-record";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import { readRunSummary } from "@/lib/workflows/run-summary";
-import { unionCohort } from "@/lib/workflows/run-cohort";
+import { REPORTED_ITEMS_RESULT_KEY, unionCohort } from "@/lib/workflows/run-cohort";
 import {
   DEPLOY_ONLY_TEMPLATE_ERROR,
   DEPLOY_ONLY_TEMPLATE_ERROR_CODE,
@@ -2897,6 +2897,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   removeWatchdogMarkersFromCallbackResult(callbackResult);
   delete callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY];
   delete callbackResult[X_ONLY_PEOPLE_RESULT_KEY];
+  delete callbackResult[REPORTED_ITEMS_RESULT_KEY];
   let effectiveStatus = input.status;
   let normalizedErrors = uniqueStrings([
     ...(overruledWatchdog
@@ -3023,6 +3024,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...callbackResult,
     ...(storedSummary ? { summary: storedSummary } : {}),
     ...(cohort.contactIds.length > 0 || xOnlyPeople.length > 0 ? { createdContactIds: cohort.contactIds } : {}),
+    ...(input.processedItems !== undefined ? { [REPORTED_ITEMS_RESULT_KEY]: input.processedItems } : {}),
   });
 
   const reportedContactIds = cohort.contactIds.length > 0 ? cohort.contactIds : undefined;

@@ -33,6 +33,7 @@ import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completi
 import { parseWorkflowRunConfig, readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import type { ContactRunbookRef } from "@/lib/runbook/hand-off";
 import { withFailedStart } from "@/lib/workflows/chaining";
+import { readReasonNotToSend } from "@/lib/workflows/continuation";
 import { renewGoalTacticStart } from "@/lib/workflows/dispatch-goal-tactic";
 import {
   readGoalTacticDispatchRecord,
@@ -166,7 +167,7 @@ async function send(
 }
 
 /**
- * End what has waited too long, and send the oldest run of each template if its agent is done. At most
+ * End what has waited too long or has nothing left to continue (#850), and send the oldest run of each template if its agent is done. At most
  * one run per template: the next one waits for that one. With a template, RealTimeX is asked only for
  * the runs of that one.
  */
@@ -179,9 +180,10 @@ export async function sendWaitingRuns(
   for (const run of listWaitingRuns()) {
     const record = readWaitingRunRecord(run.config);
     if (!record) continue;
-    if (Date.now() - record.since >= WAITING_LIMIT_MS) {
+    const reasonToEnd = Date.now() - record.since >= WAITING_LIMIT_MS ? WAITED_TOO_LONG : readReasonNotToSend(run);
+    if (reasonToEnd) {
       try {
-        if (cancelWaitingRun(run.id, WAITED_TOO_LONG, env, fetchImpl)) result.cancelled.push(run.id);
+        if (cancelWaitingRun(run.id, reasonToEnd, env, fetchImpl)) result.cancelled.push(run.id);
       } catch (error) {
         console.warn(`[waiting-runs] could not end run ${run.id}:`, error);
       }
@@ -213,6 +215,8 @@ export async function sendWaitingRuns(
         if (reason.behindRunId !== record.behindRunId) setRunAhead(run.id, reason.behindRunId);
         return;
       }
+      // Again: RealTimeX took a moment to answer. The next pass cancels it.
+      if (readReasonNotToSend(run)) return;
       const claimed = claimWaitingRun(run.id);
       if (!claimed) return;
       let timer: ReturnType<typeof setTimeout> | undefined;

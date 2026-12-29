@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import type { WorkflowStep } from "@/lib/db/types";
 import type { WorkflowRunProposalSummary } from "@/lib/writing/workflow-run-proposals";
 import type { WorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
+import type { Continuation } from "@/lib/workflows/continuation";
 import type { RunNavigationDenial } from "@/lib/browser/navigation-blocked";
 
 const POLL_INTERVAL_MS = 2000;
@@ -36,6 +37,8 @@ export interface ProgressData {
   proposalSummary: WorkflowRunProposalSummary | null;
   /** Websites the run was refused, resolved to their connection on the server (#547). */
   navigationDenials: RunNavigationDenial[];
+  /** The run before and after this one, and whether it can be continued (#850). */
+  continuation: Continuation;
 }
 
 export function useWorkflowPolling(runId: string, initialStatus: string) {

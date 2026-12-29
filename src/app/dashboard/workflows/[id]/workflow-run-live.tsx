@@ -26,6 +26,7 @@ import { WorkflowDetailSteps } from "./workflow-detail-steps";
 import { BlockedWebsiteCallouts } from "@/components/blocked-website-callout";
 import { WaitingRunCard } from "./waiting-run-card";
 import { AgentRunCancelCard } from "./agent-run-cancel-card";
+import { ContinueRunCard } from "./continue-run-card";
 import { PipelineRunCard } from "./pipeline-run-card";
 import { parsePipelineRunContext } from "./pipeline-run-context";
 import { PruneResults } from "./prune-results";
@@ -41,6 +42,7 @@ import type { WorkflowRunProposalSummary } from "@/lib/writing/workflow-run-prop
 import { WorkflowRunProposalsPanel } from "./workflow-run-proposals";
 import { WorkflowRunAgentThreadButton } from "./workflow-run-agent-thread-button";
 import type { WorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
+import type { Continuation } from "@/lib/workflows/continuation";
 import { getWorkflowOutcomeMetrics } from "@/lib/workflows/snowball-outcome";
 import { nurtureNextStepsStamp } from "@/lib/workflows/nurture-next-step";
 
@@ -155,6 +157,7 @@ export function WorkflowRunLive({
   orgsCreated = 0,
   initialProposalSummary = null,
   initialNavigationDenials = NO_NAVIGATION_DENIALS,
+  initialContinuation = null,
   nextSteps = null,
   nextStepsStamp = null,
   privateEntries,
@@ -167,6 +170,7 @@ export function WorkflowRunLive({
   orgsCreated?: number;
   initialProposalSummary?: WorkflowRunProposalSummary | null;
   initialNavigationDenials?: RunNavigationDenial[];
+  initialContinuation?: Continuation | null;
   /** The next-step decisions of a nurture run (#550), rendered on the server. */
   nextSteps?: ReactNode;
   /** What `nextSteps` was rendered from; null for a run without next steps. */
@@ -263,6 +267,7 @@ export function WorkflowRunLive({
 
       <WaitingRunCard run={run} />
       <AgentRunCancelCard run={run} steps={steps} draftsWaiting={proposalSummary?.pendingReview ?? 0} />
+      <ContinueRunCard runId={run.id} continuation={data?.continuation ?? initialContinuation} />
       <BlockedWebsiteCallouts denials={navigationDenials} />
 
       {pipelineCtx && (

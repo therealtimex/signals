@@ -19,6 +19,7 @@
  */
 import {
   getLatestWorkflowStepCreatedAt,
+  listEarlierRuns,
   listFurtherTemplateThreads,
   listRecentDispatchedTemplateRunsOnThread,
   listUnfinishedTemplateAgentRuns,
@@ -279,7 +280,7 @@ function chooseWithoutWaiting(occupied: PlacedOccupancy[]): Choice {
 
 function choose(
   occupied: PlacedOccupancy[],
-  input: { since: number; nowMs: number; quietLimitMs: number },
+  input: { since: number; nowMs: number; quietLimitMs: number; preferred: number | null },
 ): Choice {
   const isSilentSince = ({ run }: Occupancy, earliest: number) =>
     input.nowMs - Math.max(earliest, run ? lastSignOf(run) : 0) >= input.quietLimitMs;
@@ -293,6 +294,12 @@ function choose(
     occupied.find(({ state }) => state === "no_answer") ??
     occupied.find(holdsUp);
   if (reasonToWait) return { behindRunId: reasonToWait.run?.id ?? null };
+  // A run that continues another one (#850) goes to that conversation, also if it has to wait for it.
+  const own = occupied.find(({ number }) => number === input.preferred);
+  if (own && (own.state === "waits_for_person" || own.state === "busy_without_run")) {
+    return { behindRunId: own.run?.id ?? null };
+  }
+  if (own) return { number: own.number, unsure: own.state !== "free" };
   const unknown = occupied.find(({ state }) => state === "unknown");
   if (unknown) return { number: unknown.number, unsure: true };
   const number = lowestFree(occupied);
@@ -388,9 +395,11 @@ async function chooseThread(
         return { number, ...occupancy };
       }),
   );
-  return waitingSince === null
-    ? chooseWithoutWaiting(occupied)
-    : choose(occupied, { since: waitingSince, nowMs, quietLimitMs });
+  if (waitingSince === null) return chooseWithoutWaiting(occupied);
+  const preferred = listEarlierRuns(getWorkflowRun(runId)?.config)
+    .map((run) => readRunThreadRecord(run.config)?.number)
+    .find((number) => number !== undefined);
+  return choose(occupied, { since: waitingSince, nowMs, quietLimitMs, preferred: preferred ?? null });
 }
 
 function listTemplateThreads(template: WorkflowTemplate, workspaceSlug: string): Map<number, string> {

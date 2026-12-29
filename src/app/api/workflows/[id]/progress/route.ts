@@ -5,6 +5,7 @@ import { resolveWorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agen
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 import { withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
+import { readContinuation } from "@/lib/workflows/continuation";
 
 /**
  * GET /api/workflows/[id]/progress
@@ -50,5 +51,6 @@ export async function GET(
     totalSteps: run.steps.length,
     proposalSummary: summarizeWorkflowRunProposals(id),
     navigationDenials: resolveRunNavigationDenials(run),
+    continuation: readContinuation(run),
   });
 }

@@ -11,7 +11,7 @@ import {
 } from "@/lib/workflows/cascade-types";
 import { REPLY_THREAD_CONFIG_KEY } from "@/lib/rtx/reply-thread";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
-import { WAITING_RUN_CONFIG_KEY } from "@/lib/rtx/waiting-run-record";
+import { WAITING_RUN_CONFIG_KEY, withoutContinuationRecords } from "@/lib/rtx/waiting-run-record";
 import {
   RTX_ORCHESTRATOR_TERMINAL_LIFECYCLE_CONFIG_KEY,
   RTX_TERMINAL_LIFECYCLE_CONFIG_KEY,
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
       workflowType: mapTemplateTypeToWorkflowType(template.templateType),
       status: "pending",
       trigger: "template",
-      config: JSON.stringify(mergedConfig),
+      config: JSON.stringify(withoutContinuationRecords(mergedConfig)),
     });
 
     return NextResponse.json({

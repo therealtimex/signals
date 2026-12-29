@@ -13,7 +13,7 @@ export const templateLimitsSchema = z.object({
 
 export type TemplateLimits = z.infer<typeof templateLimitsSchema>;
 
-const LIMIT_CONFIG_KEYS = [
+export const LIMIT_CONFIG_KEYS = [
   "maxResults",
   "maxContacts",
   "maxEnrichmentScore",

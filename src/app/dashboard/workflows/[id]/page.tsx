@@ -24,6 +24,7 @@ import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-deni
 import { buildNurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 import { withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
+import { readContinuation } from "@/lib/workflows/continuation";
 import { WorkflowRunCandidates } from "./workflow-run-candidates";
 import { WorkflowRunNextSteps } from "./workflow-run-next-steps";
 import type { WorkflowRunWithSteps } from "@/lib/db/types";
@@ -141,6 +142,7 @@ export default async function WorkflowDetailPage({
         contactsCreated={countContactsByCreatedWorkflowRun(id)}
         orgsCreated={countOrgsByCreatedWorkflowRun(id)}
         initialProposalSummary={summarizeWorkflowRunProposals(id)}
+        initialContinuation={readContinuation(run)}
         initialNavigationDenials={resolveRunNavigationDenials(run)}
         nextSteps={nextSteps ? <WorkflowRunNextSteps view={nextSteps} /> : null}
         nextStepsStamp={nextSteps?.stamp ?? null}
