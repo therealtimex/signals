@@ -981,6 +981,8 @@ answers for each row, and only reads:
 - **`counts`** counts rows. Two rows of one person count twice, and both have the same `contactId`.
 - **Limits:** 1 to 500 rows in a call, and 500 characters in a field. Send the next rows in the next call and add up the
   counts. A row with a field that isn't listed here is refused with `VALIDATION_ERROR`, and with it the whole call; `null` is the same as no value.
+- **Time:** 500 rows take about half a second with 20,000 contacts. Rows with an address that hundreds of people share take longer,
+  because each name is compared with all of theirs: about 0.15 seconds a row at an address of 300 people. Send fewer of them at a time.
 - **Not in the answer:** members of the niche that no row names, and a comparison of single values. `export_niche_members` has both.
 - **Private entries:** without `includeLocalOnly: true`, a row that only a private address, job or company fits
   answers like a row that nothing fits. A private membership doesn't count, and `missing` means what it means in the report.
