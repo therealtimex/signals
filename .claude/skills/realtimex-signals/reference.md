@@ -81,6 +81,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `complete_runbook_job` | Only for the agent whose brief names the job: submit the runbook object, or `success: false` with an `error` |
 | `query_orgs` | Search company nodes; `nicheId` = the companies of a niche, `tags[]` = all must match, `excludeTags[]` = none may match, `missing: ["domain"]` = those without a primary domain. See `query_orgs` below |
 | `query_niche_report` | How complete is a niche? Counts of people and companies, and of what they lack. See "How complete is a niche?" below |
+| `query_cohort_reconciliation` | Which rows of a list are members of a niche, in Signals but no member, unclear or not there? See "Is everybody of the list in the niche?" below |
 | `export_niche_members` | All members of a niche in a fixed order, to compare with an export from another day. See "How complete is a niche?" below |
 | `get_org` | Read a company by `orgId` or normalized `domain`. A private company answers with its id and `redacted: true` without `includeLocalOnly: true`: it exists, so don't create it again |
 | `get_org_aroo` | Agent-readable AROO projection by `orgId`; supports `visibility`. A private company answers as in `get_org` |
@@ -348,6 +349,19 @@ To store a field only with evidence, name it and give the page that shows it:
    and one from after show which of the values in it changed: compare by `kind` and `id`. Use the same `includeLocalOnly` for both, and export
    again when somebody changed something in the niche during the export. A difference only in an account's
    `provenance.observedAt` can come from a repeated import.
+
+**Is everybody of the list in the niche?** After an import, send its rows to `query_cohort_reconciliation`, at most 500 in a
+call, and add up `counts`:
+```json
+{ "nicheId": "<nicheId>", "rows": [
+  { "kind": "contact", "key": "17", "name": "Sam Poe", "email": "sam@example.com", "company": "Acme" },
+  { "kind": "org", "key": "18", "name": "Acme", "domain": "acme.example" } ] }
+```
+- `not_member`: in Signals; `upsert_edge` with `belongs_to_niche` makes it a member. First compare `name` with yours.
+- `several`: look at each with `get_contact`. Don't choose by the name alone.
+- `not_found`: look at `possibleDuplicates` before you create anybody. Without `includeLocalOnly: true` it can also mean that only
+  a private entry fits: ask again with it first.
+- `missing`: what the one that was found lacks, as in the report.
 
 Before you pass an export on: the ID or handle of a Gmail account in `accounts` can be the person's email address,
 and `name`, `tags`, a job title or the `properties` of a membership can hold one.
