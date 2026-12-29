@@ -216,6 +216,16 @@ An event's page shows its details and link, the organizations that organized or 
 
 Events come in through your terminal agent: it creates them with `upsert_event` and links people and companies with their roles. To link a whole guest list, give your agent the CSV file and say which event it is for and what the people did there: registered, attended, spoke or judged. Without a role they are linked as registered. One import takes one role, so use a file per role.
 
+## Companies
+
+**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose:
+
+- **Tags** — companies that have every tag you tick
+- **Without tags** — companies that have none of the tags you tick, for example the ones that aren't tagged as contacted yet
+- **Any niche** — companies that belong to a niche, or where a member of it works now
+
+The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here.
+
 ## Multi-Platform Golden Record
 
 The real power of Signals's contact system is the unified view. A founder you follow on X, connected with on LinkedIn, and emailed through Gmail shows up as **one contact** with three identities. Agents can enrich from any platform and the score reflects the combined data.

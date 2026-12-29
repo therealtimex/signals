@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense, useCallback, useState } from "react";
-import { Building2 } from "lucide-react";
+import { Building2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -23,9 +24,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AddOrganizationDialog } from "@/components/add-organization-dialog";
+import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
+import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
 import type { OrgListRow } from "@/lib/db/queries/orgs";
 import { orgInitials, peopleSummary } from "@/lib/orgs/org-list-display";
+import {
+  describeOrgListFilterChips,
+  ORG_LIST_TAGS_MAX,
+  orgListHasFilters,
+  withOrgListFilter,
+  withoutOrgListFilters,
+  type OrgListFilterChip,
+  type OrgListFilters,
+} from "@/lib/orgs/org-list-filters";
 
 function formatUpdatedAt(updatedAt: number): string {
   const date = new Date(updatedAt * 1000);
@@ -38,10 +50,11 @@ interface OrganizationListClientProps {
   total: number;
   page: number;
   pageSize: number;
-  currentSearch?: string;
-  currentPeople?: string;
-  currentSource?: string;
-  currentSort?: string;
+  filters: OrgListFilters;
+  /** The name of the chosen niche, unless the page doesn't show it. */
+  nicheName?: string;
+  tagOptions: string[];
+  nicheOptions: { id: string; name: string }[];
 }
 
 export function OrganizationListClient(props: OrganizationListClientProps) {
@@ -57,28 +70,28 @@ function OrganizationListInner({
   total,
   page,
   pageSize,
-  currentSearch,
-  currentPeople,
-  currentSource,
-  currentSort,
+  filters,
+  nicheName,
+  tagOptions,
+  nicheOptions,
 }: OrganizationListClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState(currentSearch ?? "");
+  const [search, setSearch] = useState(filters.search ?? "");
 
   const updateParams = useCallback(
-    (key: string, value: string) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (value) {
-        params.set(key, value);
-      } else {
-        params.delete(key);
-      }
-      params.delete("page");
-      router.push(`/dashboard/organizations?${params.toString()}`);
-    },
+    (key: string, ...values: string[]) => router.push(withOrgListFilter(searchParams.toString(), key, values)),
     [router, searchParams],
   );
+
+  function clearFilters() {
+    setSearch("");
+    router.push(withoutOrgListFilters(searchParams.toString()));
+  }
+
+  function removeChip({ key, value }: OrgListFilterChip) {
+    updateParams(key, ...(key === "niche" ? [] : filters[key].filter((tag) => tag !== value)));
+  }
 
   const createPageUrl = useCallback(
     (nextPage: number) => {
@@ -98,7 +111,7 @@ function OrganizationListInner({
     updateParams("search", search.trim());
   }
 
-  if (orgs.length === 0 && !currentSearch) {
+  if (orgs.length === 0 && !orgListHasFilters(filters)) {
     return (
       <Card>
         <CardHeader>
@@ -130,7 +143,7 @@ function OrganizationListInner({
         </form>
 
         <Select
-          value={currentPeople ?? "any"}
+          value={filters.people ?? "any"}
           onValueChange={(value) => updateParams("people", value === "any" ? "" : value)}
         >
           <SelectTrigger className="w-44"><SelectValue placeholder="All companies" /></SelectTrigger>
@@ -142,7 +155,7 @@ function OrganizationListInner({
         </Select>
 
         <Select
-          value={currentSource ?? "any"}
+          value={filters.source ?? "any"}
           onValueChange={(value) => updateParams("source", value === "any" ? "" : value)}
         >
           <SelectTrigger className="w-40"><SelectValue placeholder="Any source" /></SelectTrigger>
@@ -153,8 +166,41 @@ function OrganizationListInner({
           </SelectContent>
         </Select>
 
+        {tagOptions.length > 0 ? (
+          <>
+            <TagFilterMenu
+              label="Tags"
+              options={tagOptions}
+              selected={filters.tags}
+              max={ORG_LIST_TAGS_MAX}
+              onApply={(tags) => updateParams("tags", ...tags)}
+            />
+            <TagFilterMenu
+              label="Without tags"
+              options={tagOptions.map((tag) => tag.trim())}
+              selected={filters.excludeTags}
+              max={ORG_LIST_TAGS_MAX}
+              onApply={(tags) => updateParams("excludeTags", ...tags)}
+            />
+          </>
+        ) : null}
+
+        {nicheOptions.length > 0 ? (
+          <Select
+            // Empty for a niche that isn't offered: the field then says "Another niche".
+            value={filters.nicheId ? (nicheOptions.find(({ id }) => id === filters.nicheId)?.id ?? "") : "any"}
+            onValueChange={(value) => updateParams("niche", value === "any" ? "" : value)}
+          >
+            <SelectTrigger className="w-44" aria-label="Niche"><SelectValue placeholder="Another niche" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">Any niche</SelectItem>
+              {nicheOptions.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        ) : null}
+
         <Select
-          value={currentSort ?? "updated"}
+          value={filters.sort ?? "updated"}
           onValueChange={(value) => updateParams("sort", value === "updated" ? "" : value)}
         >
           <SelectTrigger className="w-44"><SelectValue placeholder="Recently updated" /></SelectTrigger>
@@ -165,14 +211,23 @@ function OrganizationListInner({
           </SelectContent>
         </Select>
 
+        {orgListHasFilters(filters) ? (
+          <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5">
+            <X className="h-3.5 w-3.5" />
+            Clear filters
+          </Button>
+        ) : null}
+
         <AddOrganizationDialog />
       </div>
+
+      <ContactListFilterChips chips={describeOrgListFilterChips(filters, nicheName)} onRemove={removeChip} />
 
       {orgs.length === 0 ? (
         <Card>
           <CardContent className="pt-6">
             <p className="text-sm text-muted-foreground text-center">
-              No companies match your search.
+              No companies match your filters.
             </p>
           </CardContent>
         </Card>

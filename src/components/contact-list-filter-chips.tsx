@@ -1,14 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
-import type { ContactListFilterChip } from "@/lib/contacts/list-filter-state";
 
-type ContactListFilterChipsProps = {
-  chips: ContactListFilterChip[];
-  onRemove: (chip: ContactListFilterChip) => void;
+type ContactListFilterChipsProps<Chip> = {
+  chips: Chip[];
+  onRemove: (chip: Chip) => void;
 };
 
-export function ContactListFilterChips({ chips, onRemove }: ContactListFilterChipsProps) {
+/** The chips of a list's filters, of contacts or companies. */
+export function ContactListFilterChips<Chip extends { id: string; label: string }>({ chips, onRemove }: ContactListFilterChipsProps<Chip>) {
   if (chips.length === 0) return null;
 
   return (
