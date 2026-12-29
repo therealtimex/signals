@@ -87,9 +87,31 @@ export const employmentInputSchema = z.object({
 
 import { CREATED_SOURCES } from "@/lib/db/creation-sources";
 
+/**
+ * The person an import looks for at an address (#766). The lookups accept any other key too, so a value that can't be read
+ * doesn't refuse the call: it only leaves `person` out of the answer.
+ */
+const personAtAddress = (what: string) =>
+  z
+    .object({
+      name: z.string().trim().min(1),
+      platformUserId: z.string().optional(),
+      platformHandle: z.string().optional(),
+      planned: z.array(z.object({ id: z.string().min(1), name: z.string().optional() })).optional(),
+    })
+    .optional()
+    .catch(undefined)
+    .describe(what);
+
+const PLANNED_PEOPLE =
+  "planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact.";
+
 export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
+  person: personAtAddress(
+    `With email: who of the people with this address has a name that fits, as create_contact compares it. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. ${PLANNED_PEOPLE}`,
+  ),
   name: z
     .string()
     .trim()
@@ -230,6 +252,9 @@ export const resolvePlatformClaimSchema = z.object({
   platformUserId: z.string().min(1),
   name: z.string().optional().describe(
     "The person's name. When the account is unclaimed, the response lists existing contacts with the same name (as query_contacts name compares it) in possibleDuplicates, e.g. one imported without identities (#622).",
+  ),
+  person: personAtAddress(
+    `For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: "contact" | "several" | "none", contactIds}: who of the people with this address or handle has a name that fits. isAccount says that the ID is one person's account, so a claimant counts whatever the name. ${PLANNED_PEOPLE}`,
   ),
 });
 

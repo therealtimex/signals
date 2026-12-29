@@ -321,7 +321,8 @@ A merged contact is skipped with `mergedIntoContactId`; score the survivor.
 Returns `{"claimed": false}` or `{"claimed": true, "claimant": {...}}`. A `contact`
 claimant reports `archived`; an `org` claimant means the account belongs to an
 organization. Both block `upsert_contact_identity`, so resolve before creating a contact. For `gmail` and an
-email address, a `contact` claimant doesn't block it: other people can have the address too, so compare the name.
+email address, or a handle that is sent as the ID and the handle, a `contact` claimant doesn't block it: other people can have it too, so compare the name.
+Or send `person: {name, platformHandle}` to have it compared: `person.found` in the answer is `contact`, `several` or `none`.
 Add `"name": "Sam Altman"`: an unclaimed account then also lists same-name contacts in
 `possibleDuplicates: [{id, name, company}]` (e.g. one imported without identities). If one is
 the person, attach the identity to it with `upsert_contact_identity` instead of creating.

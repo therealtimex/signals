@@ -4,7 +4,7 @@ import type { ChannelType } from "@/lib/db/channel-types";
 import { listChannelsByNormalizedValue, listContactChannels } from "@/lib/db/queries/contact-channels";
 import { resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { takeAccountOffContact } from "@/lib/db/queries/contact-profile-writes";
-import { getContactById, getContactsByIds, isContactArchived } from "@/lib/db/queries/contacts";
+import { getContactById, getContactsByIds, isContactArchived, parseName } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
@@ -56,10 +56,10 @@ export const personAt = (name: PersonName, email: string | null | undefined): Ca
   phones: [],
 });
 
-/** Every contact that isn't archived and has one of these phone numbers or email addresses. */
-export function contactsWithChannel(type: ChannelType, values: string[]): KnownContact[] {
+/** Every contact that isn't archived and has one of these phone numbers or email addresses. With `sharedOnly`, a private one doesn't count. */
+export function contactsWithChannel(type: ChannelType, values: string[], sharedOnly = false): KnownContact[] {
   const ids = values.flatMap((value) =>
-    value.trim() ? listChannelsByNormalizedValue(type, value).map((channel) => channel.contactId) : [],
+    value.trim() ? listChannelsByNormalizedValue(type, value).flatMap(({ scope, contactId }) => (sharedOnly && scope !== "shared" ? [] : [contactId])) : [],
   );
   return getContactsByIds([...new Set(ids)]).filter((contact) => !isContactArchived(contact.metadata));
 }
@@ -107,6 +107,10 @@ export function holdersOfSharedId(id: string): KnownContact[] {
   const byHandle = isGmailAddress(id) ? db.select().from(contactIdentities).where(isHandle).all() : [];
   return getContactsByIds([...new Set([...rememberedByAddress(id), ...byHandle].map((one) => one.contactId))]);
 }
+
+/** Somebody whom a previewed import will create, as far as the names are compared: with the first and last name that it will store. */
+export const plannedContact = (id: string, name: string): KnownContact =>
+  ({ id, name, ...parseName(name), aliases: [], metadata: null, createdSourceDetail: "create_contact" }) as unknown as KnownContact;
 
 /** The id under which a contact has, or can get, the account with an address that several people can have. */
 export function sharedAccountId(id: string, contactId: string): string {
@@ -221,9 +225,10 @@ function rememberedNames(contactId: string): PersonName[] {
 /**
  * Finds the contacts that the cards of one import or sync belong to (#766). Two people can share an
  * email address, so an address alone never says who it is; the names have to fit too. `alsoThere` are more contacts with the
- * address of the card than the import itself looks at.
+ * address of the card than the import itself looks at, or people who will have it when a previewed import runs. With `sharedOnly`,
+ * whoever has the address only as a private one is left out.
  */
-export function createCardMatcher(merged: MergedNames = createMergedNames(), alsoThere: KnownContact[] = []) {
+export function createCardMatcher(merged: MergedNames = createMergedNames(), alsoThere: KnownContact[] = [], sharedOnly = false) {
   const cardsByAddress = new Map<string, CardOwner[]>();
   /** The cards that have gone to a contact so far. */
   const cardsByContact = new Map<string, CardOwner[]>();
@@ -358,7 +363,7 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
 
       const remembered = card.idIsAddress ? rememberedByAddress(card.id) : [];
       const holders = remembered.map((identity) => identity.contactId);
-      const withAddress = contactsWithChannel("email", card.emails);
+      const withAddress = contactsWithChannel("email", card.emails, sharedOnly);
       const candidates = new Map([...withAddress, ...getContactsByIds(holders), ...alsoThere].map((one) => [one.id, one]));
       const isInUse = (one: KnownContact) => !isContactArchived(one.metadata);
       const fitting = [...candidates.values()].filter((one) => fits(card.name, one) || staysHere(card, one));

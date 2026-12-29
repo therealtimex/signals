@@ -285,7 +285,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "carries its ICP fit fields. " +
       "To find out whether a platform account is already claimed, use " +
       "resolve_platform_claim instead — this tool excludes archived contacts and " +
-      "does not see org-held claims. For gmail and an email address, platformUserId finds only the contact whose account ID is exactly that.",
+      "does not see org-held claims. For gmail and an email address, platformUserId finds only the contact whose account ID is exactly that. " +
+      "Pass person with email to learn who with this address has a name that fits.",
     category: "contacts",
     schema: queryContactsSchema,
     parameters: zodToParameters(queryContactsSchema),
@@ -301,8 +302,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "claimant reports whether it is archived. Pass the person's name too: an unclaimed " +
       "account then also lists existing contacts with the same name in possibleDuplicates " +
       "[{id, name, company}], such as a contact imported without identities. " +
-      "For gmail and an email address, the claimant is only the contact whose account ID is exactly that, " +
-      "and upsert_contact_identity doesn't refuse another contact: other people can have the address too, so compare the name.",
+      "For gmail and an email address or a handle, the claimant is only the contact whose account ID is exactly that, " +
+      "and upsert_contact_identity doesn't refuse another contact (send a handle as platformUserId and platformHandle): other people can have it too, so compare the name, or pass person to have it compared.",
     category: "contacts",
     schema: resolvePlatformClaimSchema,
     parameters: zodToParameters(resolvePlatformClaimSchema),
@@ -397,7 +398,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   upsert_contact_identity: {
     name: "upsert_contact_identity",
     description:
-      "Create or update a platform identity for a contact. Set avatarUrl to auto to request a stored avatar and receive avatarOutcome: cached (one is stored already), queued (Signals looks for one after the answer, or leaves it to the avatar sweep or the contact profile pipeline) or not_found (this request starts no lookup). Another handle, ID or platform takes away the picture that was found for the old account, but not one that was set or uploaded. To correct an account, send the right ID and the right handle, and avatarUrl auto to look for the new picture. Cross-claim conflicts return a reassign error. A gmail platformUserId that is an email address can be held by several contacts: when another contact has it, it is stored as <address>#<contactId>. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity. Optional provenance {kind: self_declared|agent_verified|inferred, sourceUrl, observedAt} records where the identity came from; a weaker kind never overwrites a stronger stored one (provenanceWrite reports applied, kept_existing or not_provided).",
+      "Create or update a platform identity for a contact. Set avatarUrl to auto to request a stored avatar and receive avatarOutcome: cached (one is stored already), queued (Signals looks for one after the answer, or leaves it to the avatar sweep or the contact profile pipeline) or not_found (this request starts no lookup). Another handle, ID or platform takes away the picture that was found for the old account, but not one that was set or uploaded. To correct an account, send the right ID and the right handle, and avatarUrl auto to look for the new picture. Cross-claim conflicts return a reassign error. A gmail platformUserId that is an email address, or a handle that is also sent as platformHandle, can be held by several contacts: when another contact has it, it is stored as <platformUserId>#<contactId>. Network Snowball LinkedIn writes require a fresh identityEvidenceToken from attest_snowball_linkedin_identity. Optional provenance {kind: self_declared|agent_verified|inferred, sourceUrl, observedAt} records where the identity came from; a weaker kind never overwrites a stronger stored one (provenanceWrite reports applied, kept_existing or not_provided).",
     category: "contacts",
     schema: upsertContactIdentitySchema,
     parameters: zodToParameters(upsertContactIdentitySchema),

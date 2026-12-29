@@ -141,6 +141,43 @@
                           "email": {
                             "type": "string"
                           },
+                          "person": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "platformUserId": {
+                                "type": "string"
+                              },
+                              "platformHandle": {
+                                "type": "string"
+                              },
+                              "planned": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false,
+                            "description": "With email: who of the people with this address has a name that fits, as create_contact compares it. The response's person is {isAccount: false, found: \"contact\" | \"several\" | \"none\", contactIds}. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact."
+                          },
                           "name": {
                             "type": "string",
                             "description": "Contacts whose name is the same after normalization (case, accents, punctuation, honorifics and suffixes ignored). The response's nameKey is the key compared. Import uses it to flag possible duplicates."
@@ -316,6 +353,43 @@
                           "name": {
                             "type": "string",
                             "description": "The person's name. When the account is unclaimed, the response lists existing contacts with the same name (as query_contacts name compares it) in possibleDuplicates, e.g. one imported without identities (#622)."
+                          },
+                          "person": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "platformUserId": {
+                                "type": "string"
+                              },
+                              "platformHandle": {
+                                "type": "string"
+                              },
+                              "planned": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false,
+                            "description": "For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: \"contact\" | \"several\" | \"none\", contactIds}: who of the people with this address or handle has a name that fits. isAccount says that the ID is one person's account, so a claimant counts whatever the name. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact."
                           }
                         },
                         "required": [

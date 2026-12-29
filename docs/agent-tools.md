@@ -80,7 +80,7 @@ tools included, with `403` and a `code`:
 | Tool | Category | Description |
 |------|----------|-------------|
 | `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match (for "gmail" and an email address, only the contact whose account ID is exactly that). Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
-| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below). For "gmail" and an email address, the claimant is only the contact whose account ID is exactly that, and `upsert_contact_identity` doesn't refuse another contact: other people can have the address too, so compare the name |
+| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below). For "gmail" and an email address or a handle, the claimant is only the contact whose account ID is exactly that, and `upsert_contact_identity` doesn't refuse another contact (a handle has to come as the ID and the handle): other people can have it too, so compare the name, or send `person` to have it compared (see below) |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
 | `update_snowball_candidates` | contacts | Dismiss or reopen quarantined candidates by id, 1 to 100 per call, with one result per id. Never promotes |
@@ -268,20 +268,22 @@ fields are null for identities written before #571 or without provenance, which 
 **Import dedupe across every identity** (#568). `signals-pp-cli import contacts --dedupe`,
 `import contacts --dedupe --dry-run` and `reconcile` classify each row by its email
 (`query_contacts.email`) and **every** platform identity on it (`resolve_platform_claim`, the same
-resolution the `upsert_contact_identity` guard enforces, except for a "gmail" address, see "gmail"
-accounts below), not just the primary one:
+resolution the `upsert_contact_identity` guard enforces, except for a "gmail" address or handle, see "gmail"
+accounts below), not just the primary one. Two people can have one email address, so the email, and a "gmail" account
+that `create_contact` looks up by name, only count for a contact whose name fits (#766). Signals compares the names, see
+`person` below:
 
 | `rows[].outcome` | When | Import does |
 |---|---|---|
-| `new` | Nothing matches | Creates the contact (`action: create`) |
+| `new` | Nothing matches, or only people with another name have the address | Creates the contact (`action: create`) |
 | `match` | Exactly one existing contact, and every claimed identity and the email agree on it | Updates it and attaches the row's identities, each with its provenance (`action: update`); an archived owner is skipped (`action: skip`) |
-| `conflict` | Claimed identities point at two or more contacts, an identity and the email disagree, the email alone matches several contacts, or an org holds one of the accounts | Skips the row and never creates it (`action: skip`); counted in `conflicts` and explained in `notes` |
+| `conflict` | Claimed identities point at two or more contacts, an identity and the email disagree, the address and the name fit several contacts, or an org holds one of the accounts | Skips the row and never creates it (`action: skip`); counted in `conflicts` and explained in `notes` |
 | `possible_duplicate` | Nothing above matches, but an existing contact has the same name (`query_contacts.name`) (#582) | Skips the row (`action: skip`), unless `--allow-possible-duplicates` creates it (`action: create`); counted in `possibleDuplicates`, with the same-name contacts in `nameMatches[]` |
 
 **A row's own `contactId`** (#582), e.g. copied from an earlier run's `mapping`, forces the match:
 the row is a `match` on that contact (`matchedByContactId: true`; `action: skip` when it is
-archived), or a `conflict` when one of its identities or its email belongs to another contact. It
-is never `new`. A `contactId` that names no contact fails the row, and a dry run's `"row:<n>"` is a
+archived), or a `conflict` when another contact holds one of its accounts, or is the one whom the address and the name fit. When
+they fit several, the row's `contactId` decides. It is never `new`. A `contactId` that names no contact fails the row, and a dry run's `"row:<n>"` is a
 usage error. A `contactId` that names a contact merged into another is skipped (`match`, `action:
 skip`) with that contact in `mergedIntoContactId`; put it in the row instead. Restoring the merged
 contact would bring the duplicate back. `contactId` needs `--dedupe`. Rows with no identity, only junk identities, or only an
@@ -291,12 +293,27 @@ contactId lookups need a Signals with those `query_contacts` filters; against an
 fails, saying so, rather than being created unchecked.
 
 Each row reports `contactId`, `matchedBy[]` (`platform`, `platformUserId`, `primary`,
-`claimantKind`, `contactId` / `orgId`, `archived`) and `emailMatches[]`. `--dry-run` and
+`claimantKind`, `contactId` / `orgId`, `archived`) and `emailMatches[]`. When the address and the name chose the
+contact, `reason` says so. `--dry-run` and
 `reconcile` run the same read-only lookups and write nothing. They also account for the rows before
-each row: a row that repeats an earlier row's identity or email matches that row, reported as
+each row: a row that belongs to the person of an earlier row matches that row, reported as
 `contactId: "row:<n>"`, where a real run reports the ID of the contact row `<n>` created. A conflict
 is skipped, not failed, so it doesn't change the exit code; read `conflicts`. Merging the duplicates
 a conflict names is left to the merge flow (`reconcile --merge`, or the dedupe panel).
+
+**Who has an address** (#766). `query_contacts {email}` and `resolve_platform_claim {platform: "gmail"}` take an optional
+`person: {name, platformUserId?, platformHandle?, planned?}`, with the ID and the handle that `create_contact` would get. The
+result then also has `person: {isAccount, found, contactIds}`. `found` is `contact` for the one that `create_contact` finds by the
+address and the name, `several` when more than one name fits and none is clearly the one, or `none`. With `isAccount: true` the
+ID is one person's account, so a claimant counts whatever the name. `planned` is for a preview: people who will have the
+address by then, `{id, name}` for a new one and `{id}` for a contact. A `person` that can't be read doesn't refuse the call; it is
+only missing in the result. Whoever has the address only as a private (`local_only`) channel is left out, unless
+`query_contacts` gets `includeLocalOnly: true`. The import doesn't send that: a preview can say `create` for such a row, and
+`create_contact` then finds the contact.
+
+The import sends `person` for every row. A row whose name is only an address or "Unknown" goes by the address. An older Signals
+ignores `person`: an address then counts whatever the name, and `namesNotCompared` in the result of the import and of `reconcile`
+counts the rows whose name wasn't compared.
 
 **Possible duplicates on the agent path** (#622). A contact imported with a name but no platform
 identity is invisible to identity lookups, so the agent path also compares names, the way
@@ -371,7 +388,8 @@ Two contacts can't hold one account ID. When the call names the account by an ad
 account ID, the account gets `<address>#<contactId>`, with the plain address in `platformHandle` if the call names no other handle. An ID such as `c123` stays as it is. The `message` names this ID when a new contact gets it.
 When the call names the account only by its address and finds a contact that has it as the handle of an account with another ID, it adds no second account,
 and that one keeps its handle, page address and picture.
-`upsert_contact_identity` and `POST /api/contacts` store the address of a second contact in the same way.
+`upsert_contact_identity` and `POST /api/contacts` store the address of a second contact in the same way, and
+`upsert_contact_identity` also a handle that comes as the ID and the handle.
 
 When an archived contact has the address or handle as its account ID, `create_contact` still finds a contact in use whose
 name fits. When it finds nobody, the call is a `CONFLICT`. The same goes for the account of a company, but then the contact
