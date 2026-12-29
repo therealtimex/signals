@@ -873,7 +873,8 @@ read.
   with a shared membership, without companies. In `query_orgs` with `nicheId`, each row has `inNiche`: `["member"]`, `["employer"]` or both.
 - **`tags`** has the 50 most frequent with their number of people, and `tagCount` the number of all. Spaces around a stored
   tag don't count, and a text of only spaces is no tag. The export gives tags as they are stored.
-- **`memberships`** says where they come from. `contacts` and `companies` are `contacts.total` and `companies.member`. When
+  `query_contacts` with `tags` lists the people of a tag of at most 200 characters.
+- **`memberships`** says which source is stored with them. `contacts` and `companies` are `contacts.total` and `companies.member`. When
   somebody writes to the niche meanwhile, they can differ by what changed.
   `sources` has the 50 most frequent stored sources with their number of people and companies, `sourceCount` the number of
   all, and `withoutSource` those that name none. A source is a text: `import` from the import of the command-line tool, `agent` from
