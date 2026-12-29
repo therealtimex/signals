@@ -63,6 +63,34 @@ export function listExploreMapNiches(nodes: ExploreMapNode[]): ExploreMapNicheNo
     .sort((a, b) => b.memberCount - a.memberCount || a.label.localeCompare(b.label));
 }
 
+/** Chosen contacts by ID, with their names: one can be missing on the map after it was loaded again. */
+export type ChosenPeople = ReadonlyMap<string, string>;
+
+export type ExploreMapPerson = { id: string; name: string; nicheNames: string[] };
+
+/** Adds a person to the choice, or takes them back. */
+export function toggleChosen(chosen: ChosenPeople, { id, name }: ExploreMapPerson): ChosenPeople {
+  const next = new Map(chosen);
+  if (!next.delete(id)) next.set(id, name);
+  return next;
+}
+
+export function addChosen(chosen: ChosenPeople, people: ExploreMapPerson[]): ChosenPeople {
+  return new Map([...chosen, ...people.map(({ id, name }) => [id, name] as const)]);
+}
+
+/** Who can be chosen on the map, by name: everyone but the owner. */
+export function listExploreMapPeople(nodes: ExploreMapNode[]): ExploreMapPerson[] {
+  const nicheNames = new Map(listExploreMapNiches(nodes).map((niche) => [niche.entityId, niche.label]));
+  return nodes
+    .flatMap((node) =>
+      node.kind === "contact" && !node.isOwner
+        ? [{ id: node.entityId, name: node.label, nicheNames: node.nicheIds.flatMap((id) => nicheNames.get(id) ?? []) }]
+        : [],
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The nodes that stay bright while a niche is highlighted: the niche, its members and the owner. */
 export function highlightedNodeIds(
   nodes: ExploreMapNode[],

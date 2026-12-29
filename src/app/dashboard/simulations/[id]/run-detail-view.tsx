@@ -10,7 +10,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AudienceNiches } from "@/components/audience-niches";
-import type { NicheAudience } from "@/lib/db/queries/launch-audience";
+import type { AudienceInWords } from "@/lib/db/queries/launch-audience";
 import type { Launch, SimulationRun } from "@/lib/db/types";
 import type { Variant } from "@/lib/db/types";
 import type { serializeCalibration } from "@/lib/db/queries/calibrations";
@@ -82,7 +82,20 @@ function PopulationSpecSummary({ populationSpecRaw }: { populationSpecRaw: strin
   );
 }
 
-function RunAudience({ audience, agentCount }: { audience: NicheAudience; agentCount: number }) {
+function RunAudience({ audience, agentCount }: { audience: AudienceInWords; agentCount: number }) {
+  if (audience.namedCount !== null) {
+    return (
+      <div className="space-y-1">
+        <p>
+          Audience:{" "}
+          {agentCount < audience.namedCount
+            ? `${agentCount} of ${formatPeopleCount(audience.namedCount)} named one by one, chosen at random`
+            : `${formatPeopleCount(agentCount)}, named one by one`}
+        </p>
+        {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
+      </div>
+    );
+  }
   const several = audience.niches.length > 1;
   return (
     <div className="space-y-1">
@@ -180,7 +193,7 @@ function CalibrationPanel({
 interface RunDetailViewProps {
   run: SimulationRun;
   /** Set when the population can be said in words. */
-  audience?: NicheAudience | null;
+  audience?: AudienceInWords | null;
   agents: RunAgentRow[];
   calibrations: CalibrationDto[];
   variant?: Variant;

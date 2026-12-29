@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { createContact, updateContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { ensureNicheByName } from "@/lib/db/queries/niches";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
@@ -84,6 +84,16 @@ describe("getExploreMap", () => {
     );
     expect(audienceIds).not.toContain(unrelated.id);
     expect(map.meta.totalContacts).toBe(3);
+  });
+
+  it("leaves out an archived contact that a sync linked again", () => {
+    const owner = seedOwner();
+    const archived = createContact({ name: "Archived", platform: "x", platformUserId: nanoid() });
+    archiveContact(archived.id, "test");
+    upsertGraphEdge({ srcType: "contact", srcId: owner.id, dstType: "contact", dstId: archived.id, edgeType: "follows" });
+    const map = getExploreMap();
+    expect(map.nodes.map((node) => node.entityId)).toEqual([owner.id]);
+    expect(map.meta.totalContacts).toBe(0);
   });
 
   it("excludes local_only edges and niches", () => {

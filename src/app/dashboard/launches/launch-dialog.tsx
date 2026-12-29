@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   Dialog,
   DialogContent,
@@ -24,7 +24,7 @@ import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { PLATFORMS } from "@/lib/db/platforms";
 import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
-import { formatPeopleCount } from "@/lib/launches-display";
+import { DEFAULT_SAMPLE_SIZE, formatPeopleCount } from "@/lib/launches-display";
 
 interface LaunchDialogProps {
   open: boolean;
@@ -33,6 +33,8 @@ interface LaunchDialogProps {
   editLaunch?: Launch;
   /** Whom a new launch is for. */
   audience?: NewLaunchAudience;
+  /** Gets the focus when the dialog closes; without it nothing does, because the dialog has no trigger. */
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
 type LaunchForm = {
@@ -53,12 +55,33 @@ function initialForm(launch?: Launch): LaunchForm {
   };
 }
 
+function toAudienceSpec(audience: NewLaunchAudience) {
+  return "contactIds" in audience ? { contactIds: audience.contactIds } : { nicheIds: [audience.nicheId] };
+}
+
+function describeNewAudience(audience: NewLaunchAudience, scope: LaunchForm["scope"]): string {
+  if ("contactIds" in audience) {
+    const { length } = audience.contactIds;
+    return `For ${formatPeopleCount(length)} you chose on the map.${
+      length > DEFAULT_SAMPLE_SIZE && scope === "shared"
+        ? ` A simulation takes ${DEFAULT_SAMPLE_SIZE} of them, chosen at random, unless it is started with other settings.`
+        : ""
+    }`;
+  }
+  return `For the niche “${audience.name}”: ${
+    audience.peopleCount === 0
+      ? "it has no people now, so a simulation would have nobody to take."
+      : `${formatPeopleCount(audience.peopleCount)} now, including any the map doesn’t show.`
+  }`;
+}
+
 export function LaunchDialog({
   open,
   onOpenChange,
   onSuccess,
   editLaunch,
   audience,
+  returnFocusTo,
 }: LaunchDialogProps) {
   const [form, setForm] = useState(() => initialForm(editLaunch));
   const [saving, setSaving] = useState(false);
@@ -84,7 +107,7 @@ export function LaunchDialog({
         status,
         primaryPlatform: primaryPlatform === "none" ? null : primaryPlatform,
         scope,
-        ...(audience ? { audienceSpec: { nicheIds: [audience.nicheId] } } : {}),
+        ...(audience ? { audienceSpec: toAudienceSpec(audience) } : {}),
       };
 
       const url = editLaunch ? `/api/launches/${editLaunch.id}` : "/api/launches";
@@ -111,15 +134,19 @@ export function LaunchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusTo) return;
+          event.preventDefault();
+          returnFocusTo.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{editLaunch ? "Edit Launch" : "New Launch"}</DialogTitle>
           {audience && (
             <DialogDescription className="wrap-anywhere">
-              For the niche “{audience.name}”:{" "}
-              {audience.peopleCount === 0
-                ? "it has no people now, so a simulation would have nobody to take."
-                : `${formatPeopleCount(audience.peopleCount)} now, including any the map doesn’t show.`}
+              {describeNewAudience(audience, scope)}
             </DialogDescription>
           )}
         </DialogHeader>

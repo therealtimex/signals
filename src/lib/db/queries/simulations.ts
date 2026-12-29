@@ -19,6 +19,9 @@ import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
+import { DEFAULT_SAMPLE_SIZE } from "@/lib/launches-display";
+import { isContactArchived } from "@/lib/db/contact-archive";
+import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getVariantById } from "@/lib/db/queries/variants";
 import {
@@ -100,9 +103,6 @@ const TERMINAL_STATUSES = new Set<SimulationRun["status"]>([
   "cancelled",
 ]);
 
-/** The most people a simulation takes when nothing sets a sample size. */
-export const DEFAULT_SAMPLE_SIZE = 100;
-
 function nowUnix(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -119,13 +119,46 @@ function parseJsonRecord(value: string | null | undefined): Record<string, unkno
   }
 }
 
+export type NamedContact = { id: string; name: string; isArchived: boolean };
+
+/** Merges in a row that are followed for a named contact: more than come about, and an end for a circle. */
+const NAMED_CONTACT_MERGE_HOPS = 1_000;
+
+/**
+ * The contacts that a launch names one by one, as they are today: a merged one as the contact it was
+ * merged into, each once. `missing` counts those that aren't in Signals.
+ */
+export function findNamedContacts(contactIds: string[]): { contacts: NamedContact[]; missing: number } {
+  const ids = [...new Set(contactIds.map((id) => resolveSurvivingContactId(id, NAMED_CONTACT_MERGE_HOPS)))];
+  const found = ids.flatMap((id): NamedContact[] => {
+    const row = db
+      .select({ name: contacts.name, metadata: contacts.metadata })
+      .from(contacts)
+      .where(eq(contacts.id, id))
+      .get();
+    return row ? [{ id, name: row.name, isArchived: isContactArchived(row.metadata) }] : [];
+  });
+  return { contacts: found, missing: ids.length - found.length };
+}
+
+/** Whom a simulation takes of the contacts that a launch names. Anything but a list of IDs stays as it is. */
+function namedContactIds(stored: string[] | undefined): string[] | undefined {
+  if (!Array.isArray(stored) || !stored.every((id) => typeof id === "string")) return stored;
+  return findNamedContacts(stored).contacts.flatMap((contact) => (contact.isArchived ? [] : [contact.id]));
+}
+
+/** Everyone a launch's audience names, before the sample is taken. */
+export function listLaunchAudienceContactIds(audienceSpec: string | null | undefined): string[] {
+  return listPopulationContactIds(mergePopulationSpec(undefined, audienceSpec));
+}
+
 function mergePopulationSpec(
   explicit: PopulationSpec | undefined,
   launchAudienceSpec: string | null | undefined,
 ): PopulationSpec {
   const fromLaunch = parseJsonRecord(launchAudienceSpec) as PopulationSpec;
   return {
-    contactIds: explicit?.contactIds ?? fromLaunch.contactIds,
+    contactIds: explicit?.contactIds ?? namedContactIds(fromLaunch.contactIds),
     nicheIds: explicit?.nicheIds ?? fromLaunch.nicheIds,
     orgIds: explicit?.orgIds ?? fromLaunch.orgIds,
     sampleSize: explicit?.sampleSize ?? fromLaunch.sampleSize,

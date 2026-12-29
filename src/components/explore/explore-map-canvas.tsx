@@ -18,8 +18,10 @@ import {
   LABEL_FONT_PX,
   placeExploreMapLabels,
 } from "@/components/explore/explore-map-labels";
+import { ExploreMapArea, type MapArea } from "@/components/explore/explore-map-area";
 import {
   contactNodeVal,
+  exploreMapNodeRadius,
   highlightedNodeIds,
   isEdgeShown,
   nicheNodeVal,
@@ -51,7 +53,12 @@ type ExploreMapCanvasProps = {
   height: number;
   highlightedNicheId: string | null;
   layers: ExploreMapLayers;
+  /** Contacts with a ring. */
+  chosen: ReadonlyMap<string, string>;
   onContactClick: (contactId: string) => void;
+  /** While it is set, the next drag draws an area instead of moving the map. */
+  onAreaDrawn: ((contactIds: string[]) => void) | null;
+  onAreaCancel: () => void;
 };
 
 const FIT_PADDING_PX = 56;
@@ -113,7 +120,10 @@ export function ExploreMapCanvas({
   height,
   highlightedNicheId,
   layers,
+  chosen,
   onContactClick,
+  onAreaDrawn,
+  onAreaCancel,
 }: ExploreMapCanvasProps) {
   const theme = useExploreMapThemeColors();
   const graphRef = useRef<ForceGraphMethods<NodeObject<GraphNode>, GraphLink> | undefined>(
@@ -137,10 +147,15 @@ export function ExploreMapCanvas({
     [theme],
   );
 
+  const isChosen = useCallback(
+    (node: GraphNode) => node.kind === "contact" && chosen.has(node.entityId),
+    [chosen],
+  );
+  // The library draws a frame for another function here, but not for another `onRenderFramePost`.
   const nodeColor = useCallback(
     (node: NodeObject<GraphNode>) =>
-      highlighted === null || highlighted.has(node.id) ? node.color : node.dimmedColor,
-    [highlighted],
+      highlighted === null || highlighted.has(node.id) || isChosen(node) ? node.color : node.dimmedColor,
+    [highlighted, isChosen],
   );
   const linkColor = useCallback(
     (link: GraphLink) =>
@@ -150,6 +165,30 @@ export function ExploreMapCanvas({
     [highlighted, dimmedInk],
   );
   const linkVisibility = useCallback((link: GraphLink) => isEdgeShown(link.kind, layers), [layers]);
+
+  const drawRings = (ctx: CanvasRenderingContext2D, scale: number) => {
+    ctx.save();
+    ctx.lineWidth = 2.5 / scale;
+    ctx.strokeStyle = theme.foreground;
+    for (const node of graphData.nodes as NodeObject<GraphNode>[]) {
+      if (node.x === undefined || node.y === undefined || !isChosen(node)) continue;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, exploreMapNodeRadius(node.val) + 3 / scale, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const takeArea = ({ left, top, right, bottom }: MapArea) => {
+    const graph = graphRef.current;
+    if (!graph) return;
+    const inside = (graphData.nodes as NodeObject<GraphNode>[]).filter((node) => {
+      if (node.kind !== "contact" || node.x === undefined || node.y === undefined) return false;
+      const { x, y } = graph.graph2ScreenCoords(node.x, node.y);
+      return x >= left && x <= right && y >= top && y <= bottom;
+    });
+    onAreaDrawn?.(inside.map((node) => node.entityId));
+  };
 
   /** After the dots, so that none of them covers a label. */
   const drawLabels = (ctx: CanvasRenderingContext2D, scale: number) => {
@@ -199,27 +238,33 @@ export function ExploreMapCanvas({
   }, [graphData]);
 
   return (
-    <ForceGraph2D
-      ref={graphRef}
-      width={width}
-      height={height}
-      graphData={graphData}
-      warmupTicks={WARMUP_TICKS}
-      nodeId="id"
-      nodeLabel={nameTooltip}
-      nodeVal="val"
-      nodeColor={nodeColor}
-      linkColor={linkColor}
-      linkVisibility={linkVisibility}
-      linkWidth="lineWidth"
-      linkLineDash="lineDash"
-      onNodeClick={(node) => {
-        const graphNode = node as GraphNode;
-        if (graphNode.kind === "contact") {
-          onContactClick(graphNode.entityId);
-        }
-      }}
-      onRenderFramePost={drawLabels}
-    />
+    <>
+      <ForceGraph2D
+        ref={graphRef}
+        width={width}
+        height={height}
+        graphData={graphData}
+        warmupTicks={WARMUP_TICKS}
+        nodeId="id"
+        nodeLabel={nameTooltip}
+        nodeVal="val"
+        nodeColor={nodeColor}
+        linkColor={linkColor}
+        linkVisibility={linkVisibility}
+        linkWidth="lineWidth"
+        linkLineDash="lineDash"
+        onNodeClick={(node) => {
+          const graphNode = node as GraphNode;
+          if (graphNode.kind === "contact") {
+            onContactClick(graphNode.entityId);
+          }
+        }}
+        onRenderFramePost={(ctx, scale) => {
+          drawRings(ctx, scale);
+          drawLabels(ctx, scale);
+        }}
+      />
+      {onAreaDrawn ? <ExploreMapArea onDrawn={takeArea} onCancel={onAreaCancel} /> : null}
+    </>
   );
 }

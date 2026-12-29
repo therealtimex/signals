@@ -4,6 +4,7 @@ import { contacts, graphEdges, niches } from "@/lib/db/schema";
 import type { GraphEdge } from "@/lib/db/types";
 import { maxFollowersCountByContactIds } from "@/lib/db/queries/contact-explore";
 import { attachContactDtos } from "@/lib/db/queries/contact-read-model";
+import { isContactArchived } from "@/lib/db/contact-archive";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 
 export type ExploreMapContactNode = {
@@ -204,17 +205,20 @@ export function getExploreMap(opts?: { limit?: number }): ExploreMapResponse {
     }
   }
 
-  const audienceIds = [...audienceLastSeen.keys()];
-
+  const linkedIds = [...audienceLastSeen.keys()];
   const audienceNameRows =
-    audienceIds.length === 0
+    linkedIds.length === 0
       ? []
       : db
-          .select({ id: contacts.id, name: contacts.name })
+          .select({ id: contacts.id, name: contacts.name, metadata: contacts.metadata })
           .from(contacts)
-          .where(inArray(contacts.id, audienceIds))
+          .where(inArray(contacts.id, linkedIds))
           .all();
   const nameById = new Map(audienceNameRows.map((row) => [row.id, row.name]));
+
+  // A sync links an archived contact again when the account still follows.
+  const archivedIds = new Set(audienceNameRows.flatMap((row) => (isContactArchived(row.metadata) ? [row.id] : [])));
+  const audienceIds = linkedIds.filter((id) => !archivedIds.has(id));
 
   audienceIds.sort((a, b) => {
     const lastA = audienceLastSeen.get(a) ?? 0;

@@ -21,6 +21,7 @@ import {
 import { AudienceNiches } from "@/components/audience-niches";
 import type { LaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { LaunchWithDetails } from "@/lib/db/queries/launches";
+import type { NamedContact } from "@/lib/db/queries/simulations";
 import {
   formatLaunchDate,
   formatPeopleCount,
@@ -98,6 +99,67 @@ function simulationText({ peopleCount, sampleLimit }: LaunchAudience): string {
   if (peopleCount === 0) return "";
   const taken = peopleCount > sampleLimit ? `${sampleLimit} of them, chosen at random` : "all of them";
   return ` A simulation takes ${taken}, unless it is started with other settings.`;
+}
+
+/** How many named contacts the page shows at once; the others are one press away. */
+const NAMED_AT_ONCE = 10;
+
+function NamedContacts({ contacts }: { contacts: NamedContact[] }) {
+  return (
+    <ul className="space-y-1">
+      {contacts.map((contact) => (
+        <li key={contact.id} className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/dashboard/contacts/${contact.id}`}
+            className="min-w-0 font-medium wrap-anywhere underline-offset-4 hover:underline"
+          >
+            {contact.name.trim() || "Contact without a name"}
+          </Link>
+          {contact.isArchived && <Badge variant="outline">Archived</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NamedAudience({
+  audience,
+  named: { contacts, missing },
+  isPrivate,
+}: {
+  audience: LaunchAudience;
+  named: NonNullable<LaunchAudience["named"]>;
+  isPrivate: boolean;
+}) {
+  const others = contacts.slice(NAMED_AT_ONCE);
+  const isAnyoneOut = missing > 0 || contacts.some((contact) => contact.isArchived);
+  return (
+    <div className="space-y-2 text-sm">
+      <p>{formatPeopleCount(audience.peopleCount)}, named one by one</p>
+      <NamedContacts contacts={contacts.slice(0, NAMED_AT_ONCE)} />
+      {others.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">Show {others.length} more</summary>
+          <div className="mt-1">
+            <NamedContacts contacts={others} />
+          </div>
+        </details>
+      )}
+      {missing > 0 && (
+        <p>
+          {missing} of the named contacts {missing === 1 ? "isn’t" : "aren’t"} in Signals.
+        </p>
+      )}
+      {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
+      <p className="text-muted-foreground">
+        {isAnyoneOut && "Archived and deleted contacts don’t count."}
+        {(audience.namedCount ?? 0) > contacts.length + missing && " Merged contacts count once."}
+        {audience.peopleCount === 0 &&
+          (isPrivate ? " Nobody is left." : " Nobody is left, so a simulation would have nobody to take.")}
+        {!isPrivate && simulationText(audience)}
+      </p>
+    </div>
+  );
 }
 
 function NicheAudience({ audience, isPrivate }: { audience: LaunchAudience; isPrivate: boolean }) {
@@ -188,7 +250,13 @@ export function LaunchDetailView({
           <CardTitle className="text-base">Audience</CardTitle>
         </CardHeader>
         <CardContent>
-          {audience ? (
+          {audience?.named ? (
+            <NamedAudience
+              audience={audience}
+              named={audience.named}
+              isPrivate={launch.scope === "local_only"}
+            />
+          ) : audience ? (
             <NicheAudience audience={audience} isPrivate={launch.scope === "local_only"} />
           ) : (
             <AudienceSpecCard audienceSpecRaw={launch.audienceSpec} />
