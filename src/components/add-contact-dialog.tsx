@@ -105,7 +105,7 @@ export function AddContactDialog({
 
   /** The page behind can take the dialog away once it has the contact, so it hears of it when no form is open. */
   async function announceNews() {
-    if (isOpen.current || !news.current) return;
+    if (isOpen.current) return;
     if (news.current === "unsure" && !(await isSignalsThere())) return;
     // A form can have been opened meanwhile. It hears of it when it closes.
     if (isOpen.current || !news.current) return;

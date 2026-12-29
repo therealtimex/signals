@@ -286,7 +286,7 @@ describe("AddContactDialog", () => {
   const NO_ANSWERS: [string, () => unknown][] = [
     ["no answer", async () => { throw new TypeError("fetch failed"); }],
     ["an answer that can't be read", async () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError(); } })],
-    ["an answer without a contact", async () => answer(201, {})],
+    ["an answer without a contact", async () => answer(201, { id: null })],
   ];
 
   it.each(NO_ANSWERS)("%s: the form says that the contact may be there, keeps what was typed, and the page loads once it is closed and Signals is there", async (_what, reply) => {
@@ -356,6 +356,14 @@ describe("AddContactDialog", () => {
     const link = document.querySelector<HTMLAnchorElement>('a[href="/dashboard/contacts/contact-123"]')!;
     await act(async () => link.click());
     expect([onCreated.mock.calls.length, refresh.mock.calls.length, alertText()]).toEqual([1, 1, undefined]);
+  });
+
+  it("the page behind hears when the form opens and closes", async () => {
+    const onOpenChange = vi.fn();
+    await act(async () => root.render(createElement(AddContactDialog as ComponentType<{ onOpenChange: (open: boolean) => void }>, { onOpenChange })));
+    await clickButton("Add Contact");
+    await clickButton("Cancel");
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
   it("a sentence is gone when the form opens again", async () => {
