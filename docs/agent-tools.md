@@ -261,6 +261,11 @@ fields are null for identities written before #571 or without provenance, which 
   `provenance_source_url`, `provenance_observed_at`, or a JSON `provenance` object. CSV headers
   may also use the camelCase spellings (`provenanceKind`, `platformUserId`, `platformHandle`,
   `profileUrl`, `avatarUrl`, `identityEvidenceToken`, ...).
+- **With a page only.** With `requireIdentityEvidence: true`, both tools write `self_declared` and
+  `agent_verified` only with a `sourceUrl` that is an http(s) address without login data. Otherwise
+  the call fails with `MISSING_DEPENDENCY` (`details.missing: "evidence"`) and writes nothing.
+  `inferred`, and a call without `provenance`, go through. A version of Signals without this
+  parameter ignores it and **writes**, so check the tool's parameters first.
 - **Reads.** Every identity in `get_contact.identities[]` and `query_contacts.contacts[].identities[]`
   carries `provenance: {kind, sourceUrl, observedAt} | null`. The contacts REST payloads expose
   the raw columns `provenanceKind`, `provenanceSourceUrl` and `provenanceObservedAt`.
