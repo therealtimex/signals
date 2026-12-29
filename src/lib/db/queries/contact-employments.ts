@@ -177,9 +177,9 @@ export function updateContactEmployment(
   if (input.endedAt !== undefined) updates.endedAt = input.endedAt;
   if (input.isCurrent !== undefined) updates.isCurrent = input.isCurrent;
   if (input.scope !== undefined) updates.scope = input.scope;
-  const companyBefore = input.orgId === undefined || input.orgId === existing.orgId ? undefined : existing.orgId;
-  const isPicked = input.isCurrent === true || companyBefore !== undefined;
-  updates.metadata = noteAfterWrite(existing.metadata, input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, companyBefore }, input.source);
+  const company = input.orgId === undefined || input.orgId === existing.orgId ? undefined : { before: existing.orgId, after: input.orgId };
+  const isPicked = input.isCurrent === true || company !== undefined;
+  updates.metadata = noteAfterWrite(existing.metadata, input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, company }, input.source);
 
   db.update(contactEmployments).set(updates).where(eq(contactEmployments.id, id)).run();
   afterEmploymentMutation(existing.contactId);

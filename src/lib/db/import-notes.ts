@@ -60,11 +60,14 @@ export function withoutNote<T extends { metadata: string | null }>(row: T): T {
   return row.metadata?.includes(NOTE_KEY) ? { ...row, metadata: withNote(row.metadata, {}) } : row;
 }
 
-/**
- * What a write sets: the title, whether the row is made the current job or the main address (or was it), and the company
- * that a job had when it gets another one.
- */
-type Write = { title?: string | null; isPicked?: boolean; wasPicked?: boolean; companyBefore?: string };
+/** What a write sets: the title, whether the row is made the current job or the main address (or was it), and another company. */
+type Write = { title?: string | null; isPicked?: boolean; wasPicked?: boolean; company?: { before: string; after: string } };
+
+/** The companies that a job had, the first one first. Back at one of them, that one and those after it are none any more. */
+function earlierCompanies(was: string[] = [], { before, after }: { before: string; after: string }): string[] {
+  const all = [...was, before];
+  return all.includes(after) ? all.slice(0, all.indexOf(after)) : all;
+}
 
 export function noteOfNewRow(metadata: Record<string, unknown> | undefined, { title, isPicked }: Write, source: string): string {
   const writer = writerOf(source);
@@ -77,13 +80,13 @@ export function noteOfNewRow(metadata: Record<string, unknown> | undefined, { ti
 }
 
 /** The metadata of a stored row after a write. Metadata that is sent replaces the stored one, but never the note. */
-export function noteAfterWrite(stored: string | null, sent: Record<string, unknown> | undefined, { title, isPicked, wasPicked, companyBefore }: Write, source?: string): string | null {
+export function noteAfterWrite(stored: string | null, sent: Record<string, unknown> | undefined, { title, isPicked, wasPicked, company }: Write, source?: string): string | null {
   const from = importedFrom(source);
   const writer = writerOf(source);
   const note = readNote(stored);
   return withNote(sent ? JSON.stringify(sent) : stored, {
     ...note,
-    ...(companyBefore && !from ? { was: [...new Set([...(note.was ?? []), companyBefore])] } : {}),
+    ...(company ? { was: earlierCompanies(note.was, company) } : {}),
     ...(title === undefined ? {} : { title: from ? { from, value: title } : null }),
     // A scan that sees the current job again says nothing about it.
     ...(isPicked && !(writer === "scan" && wasPicked) ? { picked: writer } : {}),
@@ -109,14 +112,17 @@ export function canReplace(row: Row, from: ImportedFrom | undefined): boolean {
 export function hasFixedTitle(job: Row & { isCurrent: boolean }, from: ImportedFrom | undefined, hasPage: boolean): boolean {
   const { title, picked } = readNote(job.metadata);
   if (!job.isCurrent && picked === undefined && !importedFrom(job.source)) return false;
-  return title === null || hasPage || Boolean(job.title && title?.from && title.from !== from);
+  return title === null || hasPage || Boolean(title?.from && title.from !== from);
 }
 
-/** Whether an import can write the title: it is the one this source brought, or the job never had one. */
+/**
+ * Whether an import can write the title: it is the one this source brought, or the job never had one. A scan changes its job
+ * each time and gives it no title, so the job of one from an earlier version counts as never having had one.
+ */
 export function canImportTitle(job: Row & { title: string | null }, from: ImportedFrom | undefined): boolean {
   const { title } = readNote(job.metadata);
   if (title === null) return false;
-  if (!title) return isUntouched(job) && (!job.title || importedFrom(job.source) === from);
+  if (!title) return (isUntouched(job) || (SCANS.has(job.source) && job.title === null)) && (!job.title || importedFrom(job.source) === from);
   return (title.value ?? "") === (job.title ?? "") && (!job.title || title.from === from);
 }
 
@@ -136,7 +142,7 @@ export function noteOfSameValue(row: Row & { metadata: string | null }, { title,
 }
 
 /** Whether a job had this company before it was corrected here. */
-export const wasAtCompany = (job: Row, orgId: string) => readNote(job.metadata).was?.includes(orgId) ?? false;
+export const wasAtCompany = (job: Row & { orgId: string }, orgId: string) => job.orgId !== orgId && (readNote(job.metadata).was?.includes(orgId) ?? false);
 
 /** The metadata of a job that had company `before`, once that one became a part of `after`. */
 export function noteOfMergedCompany(metadata: string | null, before: string, after: string): string | null {

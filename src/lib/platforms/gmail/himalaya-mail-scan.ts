@@ -1,7 +1,9 @@
 import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { sqlite } from "@/lib/db/client";
 import { getContactById, isContactArchived, updateContact } from "@/lib/db/queries/contacts";
+import { wasAtCompany } from "@/lib/db/import-notes";
 import { ensureContactEmployment } from "@/lib/db/queries/contact-employment-writes";
+import { listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
   listHimalayaMailAccounts,
@@ -224,6 +226,8 @@ function applyOrgProjection(
   if (!domain || isFreemailDomain(domain)) return;
 
   const org = ensureOrgByDomain(domain, "email_domain", provenance);
+  // Somebody corrected this company: the job has another one now.
+  if (listContactEmployments(contactId).some((job) => wasAtCompany(job, org.id))) return;
   ensureContactEmployment({
     contactId,
     orgId: org.id,

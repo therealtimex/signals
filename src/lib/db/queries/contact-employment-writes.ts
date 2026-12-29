@@ -333,9 +333,12 @@ function isClosed(jobs: ContactEmployment[]): boolean {
 
 /**
  * Write the jobs on all cards of one contact, in the order of the cards. A job that the contact has, with the same company
- * and title, is used and not added again; a card without a title means any job at its company. Any card means the current job
- * there, or without one a former one, whose title was decided here or came from the other source (`hasFixedTitle`, #561). A
- * card with the company that a job had before somebody corrected it here means that job, and changes nothing on it.
+ * and title, is used and not added again; a card without a title means any job at its company. Any card means the current jobs
+ * there, or without one the former ones, whose title was decided here or came from the other source (`hasFixedTitle`, #561). When
+ * a shared job there is current, the private ones say nothing.
+ *
+ * A card with the company that a job had before somebody corrected it here means that job, and changes nothing on it, unless a
+ * job at the company of the card is current or has a title of the card.
  *
  * First it is decided which company is the current one. A company where the contact has no job yet takes over, the last one
  * of several, unless a later card has the company of a current job. Without such a new company, the current jobs stay when
@@ -343,7 +346,7 @@ function isClosed(jobs: ContactEmployment[]): boolean {
  * made one of them current, and when there is none. Otherwise the job on the last card whose job isn't private becomes
  * current, also with a new title. Of equal former jobs, the one stored last is used.
  *
- * Then the other cards: when none of the titles on them is stored for their company, the last one replaces the title of the
+ * Then the other cards: when none of the titles on them is stored for their company, the last one replaces the title of a
  * current job there if this source brought that one, or is added as a former job. That one has no end, because no card says
  * when it was.
  *
@@ -370,16 +373,20 @@ export function applyCardJobs(
     const stored = readEmploymentsAsStored([contactId]);
     const onCards = [...titlesByOrg].map(([orgId, titles]) => {
       const atCompany = stored.filter((job) => job.orgId === orgId);
-      const here = atCompany.length > 0 ? atCompany : stored.filter((job) => wasAtCompany(job, orgId));
-      const isCorrected = atCompany.length === 0 && here.length > 0;
       const names = new Set(titles.map(normalizeEmploymentTitle));
-      const exact = names.size > 0 ? here.filter((job) => names.has(normalizeEmploymentTitle(job.title))) : here;
-      const current = pickCurrentEmployment(here);
-      const fixed = (current ? [current] : here).filter((job) => hasFixedTitle(job, from, Boolean(readJobValuePage(job, "title"))));
+      const isOnCard = (job: ContactEmployment) => names.has(normalizeEmploymentTitle(job.title));
+      const corrected = atCompany.some((job) => job.isCurrent || isOnCard(job)) ? [] : stored.filter((job) => wasAtCompany(job, orgId));
+      const isCorrected = corrected.length > 0;
+      const here = isCorrected ? corrected : atCompany;
+      const shared = here.filter(isSharedEmployment);
+      const known = shared.some((job) => job.isCurrent) ? shared : here;
+      const current = pickCurrentEmployment(known);
+      const exact = names.size > 0 ? known.filter(isOnCard) : known;
+      const fixed = known.filter((job) => job.isCurrent === Boolean(current) && hasFixedTitle(job, from, Boolean(readJobValuePage(job, "title"))));
       const same = exact.length > 0 ? exact : isCorrected ? here : fixed;
       // Nothing is added beside a private job.
       const isMissing = same.length === 0 && here.every(isSharedEmployment);
-      return { orgId, title: titles.at(-1) ?? null, here, isCorrected, exact, same, isMissing, current };
+      return { orgId, title: titles.at(-1) ?? null, here, known, isCorrected, exact, same, isMissing, current };
     });
     const lastCurrent = onCards.findLastIndex(({ current }) => current);
     const present = stored.filter((job) => job.isCurrent);
@@ -390,12 +397,12 @@ export function applyCardJobs(
       (staysAsItIs ? undefined : onCards.findLast(({ same, isMissing, isCorrected }) => !isCorrected && (isMissing || same.some(canResume))));
 
     for (const card of onCards) {
-      if (card.current && !card.isCorrected) {
-        const isSameTitle = card.exact.includes(card.current) && card.title !== null;
-        setMetadata(card.current, noteOfSameValue(card.current, { title: isSameTitle ? card.current.title : null, isPicked: true }, source));
+      for (const job of card.isCorrected ? [] : card.known.filter((one) => one.isCurrent)) {
+        const isSameTitle = card.exact.includes(job) && card.title !== null;
+        setMetadata(job, noteOfSameValue(job, { title: isSameTitle ? job.title : null, isPicked: true }, source));
       }
       if (card === next || card.same.length > 0) continue;
-      if (card.current) importTitle(card.current, card.title, source);
+      if (card.current) importTitle(card.current, card.known, card.title, source);
       else if (card.isMissing) createContactEmployment({ contactId, orgId: card.orgId, title: card.title, isCurrent: false, source });
     }
     if (!next) return;
@@ -408,18 +415,27 @@ export function applyCardJobs(
   });
 }
 
-function importTitle(job: ContactEmployment, title: string | null, source: string): void {
-  if (canImportTitle(job, importedFrom(source)) && !readJobValuePage(job, "title")) updateContactEmployment(job.id, { title, source });
+/**
+ * Writes the title of a card on the current job that it is for. `beside` are the contact's jobs at the company of that one. A mail
+ * scan adds a current job without a title there, so a job with a title is meant before one without.
+ */
+function importTitle(current: ContactEmployment, beside: ContactEmployment[], title: string | null, source: string): void {
+  const titled = [current, ...beside].filter((job) => job.isCurrent && job.title);
+  const job = (titled.length > 0 ? titled : [current]).find((one) => canImportTitle(one, importedFrom(source)) && !readJobValuePage(one, "title"));
+  if (job) updateContactEmployment(job.id, { title, source });
 }
 
 /** Titles on cards without a company are those of the current job. The last one is written when none of them is there. */
 export function applyCardTitles(contactId: string, titles: string[], source: string): void {
   const names = new Set(titles.map(normalizeEmploymentTitle));
-  const same = listContactEmployments(contactId).filter((job) => job.isCurrent && names.has(normalizeEmploymentTitle(job.title)));
+  const jobs = listContactEmployments(contactId);
+  const same = jobs.filter((job) => job.isCurrent && names.has(normalizeEmploymentTitle(job.title)));
   for (const job of same) setMetadata(job, noteOfSameValue(job, { title: job.title }, source));
   const current = same.length > 0 ? undefined : resolveCurrentEmployment(contactId);
   const title = normalizeLegacyTitle(titles.at(-1));
-  if (current && title) importTitle(current, title, source);
+  if (!current || !title) return;
+  const beside = jobs.filter((job) => job.orgId === current.orgId && isSharedEmployment(job) === isSharedEmployment(current));
+  importTitle(current, beside, title, source);
 }
 
 export function applyLegacyCompanyTitle(
