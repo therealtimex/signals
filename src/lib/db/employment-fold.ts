@@ -14,6 +14,7 @@ export type FoldableEmployment = {
   startedAt: number | null;
   endedAt: number | null;
   isCurrent: boolean;
+  scope?: string;
   metadata?: string | null;
 };
 
@@ -37,13 +38,13 @@ function datesProveDistinctStints(a: FoldableEmployment, b: FoldableEmployment):
  * The row `incoming` should fold into, or `undefined` when it is a separate stint.
  *
  * Folds on an exact title match, or when either side is blank — a blank title means "same job,
- * less detail", not a second job. Two distinct non-blank titles are two jobs.
+ * less detail", not a second job. Two distinct non-blank titles are two jobs. So are a shared and a private one.
  */
 export function pickEmploymentFoldTarget<T extends FoldableEmployment>(
   incoming: T,
   candidates: T[],
 ): T | undefined {
-  const eligible = candidates.filter((candidate) => !datesProveDistinctStints(candidate, incoming));
+  const eligible = candidates.filter((candidate) => candidate.scope === incoming.scope && !datesProveDistinctStints(candidate, incoming));
   if (eligible.length === 0) return undefined;
 
   const incomingTitle = normalizeEmploymentTitle(incoming.title);

@@ -289,7 +289,8 @@ function mergeGraphEdges(
 
 /**
  * Employment collisions fold by the shared rule (ADR-445-2). `works_at` edges are derived, so the
- * projection is rebuilt after the transaction rather than patched here.
+ * projection is rebuilt after the transaction rather than patched here. A job that moves from a private company to a shared
+ * one becomes private.
  */
 function mergeOrgEmployments(
   primaryId: string,
@@ -317,8 +318,11 @@ function mergeOrgEmployments(
 
   const folded: string[] = [];
   const movable: string[] = [];
+  const privateOrgIds = listPrivateIds("org", [primaryId, secondaryId]);
+  const becomesPrivate = privateOrgIds.has(secondaryId) && !privateOrgIds.has(primaryId);
 
-  for (const row of incoming) {
+  for (const stored of incoming) {
+    const row = becomesPrivate ? { ...stored, scope: "local_only" as const } : stored;
     touchedContacts.add(row.contactId);
     const survivorRows = db
       .select()
@@ -350,7 +354,7 @@ function mergeOrgEmployments(
   }
   if (movable.length > 0) {
     db.update(contactEmployments)
-      .set({ orgId: primaryId })
+      .set({ orgId: primaryId, ...(becomesPrivate ? { scope: "local_only" as const } : {}) })
       .where(inArray(contactEmployments.id, movable))
       .run();
     bump(moved, "contactEmployments", movable.length);
