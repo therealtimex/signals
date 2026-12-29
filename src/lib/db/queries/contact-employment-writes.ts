@@ -172,25 +172,50 @@ function updateEmploymentInPlace(
 const isSameJob = (row: ContactEmployment, { orgId, title, startedAt }: EmploymentInput) =>
   row.orgId === orgId && row.title === (title ?? null) && row.startedAt === (startedAt ?? null);
 
+/** Current entries first, then by the end that they send, those without one last. */
+function compareEntries(a: EmploymentInput, b: EmploymentInput): number {
+  const [endA, endB] = [a, b].map(({ endedAt }) => (endedAt === undefined ? Infinity : (endedAt ?? -Infinity)));
+  return Number(b.isCurrent) - Number(a.isCurrent) || (endA === endB ? 0 : endA! < endB! ? -1 : 1);
+}
+
+const hasPage = (job: ContactEmployment) => Boolean(readJobValuePage(job, "company") ?? readJobValuePage(job, "title"));
+
 /**
- * The entries with the id of the job that each means: an entry without an id means one with the same company, title and start
- * that no other entry means. A shared one comes before a private one, and of several the one that is current or ended as the
- * entry says. With `keepPrivate` it is never a private one.
+ * The entries in the order in which they are stored, with the id of the job that each means. Those that name a job come first.
+ * An entry without an id means one with the same company, title and start that no other entry means: one that is current or
+ * ended as it says, then, when it sends no end, one with its state, then any. Each step goes over all entries, in an order of
+ * their own, so the order of the list makes no difference. A shared job comes before a private one, then one with evidence,
+ * then the older one. With `keepPrivate` it is never a private one.
  */
 function nameStoredJobs(entries: EmploymentInput[], existing: ContactEmployment[], keepPrivate: boolean): EmploymentInput[] {
   const named = new Set(entries.map(({ id }) => id));
-  const free = existing.filter((row) => !named.has(row.id) && (!keepPrivate || isSharedEmployment(row)));
-  return entries.map((entry) => {
-    if (entry.id) return entry;
-    const { isCurrent = true, endedAt = isCurrent ? null : undefined } = entry;
-    const same = free.filter((row) => isSameJob(row, entry));
-    const shared = same.filter((row) => row.scope === "shared");
-    const meant = shared.length > 0 ? shared : same;
-    const job = meant.find((row) => row.isCurrent === isCurrent && (endedAt === undefined || row.endedAt === endedAt)) ?? meant[0];
-    if (!job) return entry;
-    free.splice(free.indexOf(job), 1);
-    return { ...entry, id: job.id, isCurrent, endedAt };
-  });
+  const free = existing
+    .filter((row) => !named.has(row.id) && (!keepPrivate || isSharedEmployment(row)))
+    .sort((a, b) => Number(b.scope === "shared") - Number(a.scope === "shared") || Number(hasPage(b)) - Number(hasPage(a)) || a.createdAt - b.createdAt);
+  const unnamed = entries
+    .filter(({ id }) => !id)
+    .map((entry) => {
+      const { isCurrent = true, endedAt = isCurrent ? null : undefined } = entry;
+      return { ...entry, isCurrent, endedAt };
+    })
+    .sort(compareEntries);
+  const steps: ((row: ContactEmployment, entry: EmploymentInput) => boolean)[] = [
+    (row, { isCurrent, endedAt }) => row.isCurrent === isCurrent && row.endedAt === endedAt,
+    (row, { isCurrent, endedAt }) => row.isCurrent === isCurrent && endedAt === undefined,
+    () => true,
+  ];
+  const ids = new Map<EmploymentInput, string>();
+  for (const fits of steps) {
+    for (const entry of unnamed) {
+      if (ids.has(entry)) continue;
+      const same = free.filter((row) => isSameJob(row, entry));
+      const job = same.find((row) => row.scope === same[0]!.scope && fits(row, entry));
+      if (!job) continue;
+      free.splice(free.indexOf(job), 1);
+      ids.set(entry, job.id);
+    }
+  }
+  return [...entries.filter(({ id }) => id), ...unnamed.map((entry) => ({ ...entry, id: ids.get(entry) }))];
 }
 
 function applyEmploymentInputs(
@@ -207,13 +232,13 @@ function applyEmploymentInputs(
     }
 
     const orgId = resolveOrgId(employment, source, provenance);
-    const { title = null, startedAt = null, endedAt = null, isCurrent = true, scope } = employment;
+    const { title, startedAt, endedAt, isCurrent, scope } = employment;
     const job = { contactId, orgId, title, startedAt, endedAt, isCurrent, scope, source };
-    // With `keepPrivate`, only a shared job is changed here. At a private company every job is private, so an equal one stays.
-    const isAtPrivate = keepPrivate && listPrivateIds("org", [orgId]).size > 0;
-    const same = listContactEmployments(contactId).find((row) => isSameJob(row, job) && (!keepPrivate || isAtPrivate || row.scope === "shared"));
-    if (!same) createContactEmployment(job);
-    else if (!isAtPrivate) updateContactEmployment(same.id, { endedAt, isCurrent, source });
+    // An entry without an id is left here when no job is free for it. One that equals a job of the list changes nothing. With
+    // `keepPrivate`, a private job counts only at a private company, where every job is private.
+    const isAnyScope = !keepPrivate || listPrivateIds("org", [orgId]).size > 0;
+    const isStored = listContactEmployments(contactId).some((row) => isSameJob(row, job) && (isAnyScope || row.scope === "shared"));
+    if (!isStored) createContactEmployment(job);
   }
 }
 

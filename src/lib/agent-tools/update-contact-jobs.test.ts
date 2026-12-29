@@ -7,7 +7,7 @@ import { db } from "@/lib/db/client";
 import { createContactEmployment, getContactEmploymentById, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { orgs } from "@/lib/db/schema";
+import { contactEmployments, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 type Answer = { warnings?: string[]; notStored?: unknown[]; message?: string };
@@ -189,9 +189,9 @@ describe.each([[false], [true]])("an entry without an id (beside a job of anothe
 
   it("adds no second job when the list has it twice", async () => {
     await send([same, { ...same, isCurrent: false, endedAt: 200 }]);
-    expect(shared()).toMatchObject([{ id: chief, isCurrent: false, endedAt: 200 }]);
-    await update([{ orgName: "Acme", title: "Chair" }, { orgName: "Acme", title: "Chair", isCurrent: false }]);
-    expect(shared()).toMatchObject([{ title: "Chair", isCurrent: false }]);
+    expect(shared()).toMatchObject([{ id: chief, isCurrent: true, endedAt: null }]);
+    await update([{ orgName: "Acme", title: "Chair", isCurrent: false }, { orgName: "Acme", title: "Chair" }]);
+    expect(shared()).toMatchObject([{ title: "Chair", isCurrent: true }]);
   });
 
   it("means the shared job for a caller who asks for private entries, too", async () => {
@@ -200,10 +200,80 @@ describe.each([[false], [true]])("an entry without an id (beside a job of anothe
     expect(listContactEmployments(contactId)).toMatchObject([{ id: chief, scope: "shared" }]);
   });
 
-  it("changes a job that the list has by id, too, whatever its scope, for a caller who asks for private entries", async () => {
+  it("leaves a job as the entry with its id has it, whatever its scope, for a caller who asks for private entries", async () => {
     if (isBeside) updateContactEmployment(chief, { scope: "local_only" });
     await update([{ id: chief }, { ...same, isCurrent: false, endedAt: 200 }], { includeLocalOnly: true });
-    expect(listContactEmployments(contactId)).toMatchObject([{ id: chief, isCurrent: false, endedAt: 200 }]);
+    expect(listContactEmployments(contactId)).toMatchObject([{ id: chief, isCurrent: true, endedAt: null }]);
+  });
+});
+
+describe("a list with equal entries or equal jobs (#561)", () => {
+  type Stored = { isCurrent: boolean; endedAt: number | null; metadata?: Record<string, unknown>; scope?: "local_only" };
+  const CURRENT: Stored = { isCurrent: true, endedAt: null };
+  const same = { orgName: "Acme", title: "Chief", startedAt: 100 };
+  const former = { ...same, isCurrent: false };
+  const ended = (endedAt: number) => ({ ...former, endedAt });
+  const endedJob = (endedAt: number): Stored => ({ isCurrent: false, endedAt });
+  const page = { metadata: { contactWebResearch: { observations: [{ evidenceUrl: "https://example.com/ida", observedAt: 5 }] } } };
+
+  function listOrders<T>(list: T[]): T[][] {
+    if (list.length < 2) return [list];
+    return list.flatMap((entry, index) => listOrders(list.toSpliced(index, 1)).map((rest) => [entry, ...rest]));
+  }
+  /** The jobs after the list was sent, and sent again: a stored one by its place, a new one as "new". `at` is the id of a stored one. */
+  async function send(stored: Stored[], list: object[], flag: object = {}) {
+    const orgId = getContactEmploymentById(chief)!.orgId;
+    contactId = createContact({ name: "Ida" }).id;
+    const ids = stored.map((values, index) => {
+      const { id } = createContactEmployment({ contactId, orgId, title: "Chief", startedAt: 100, source: "test", ...values });
+      db.update(contactEmployments).set({ createdAt: 1000 + index }).where(eq(contactEmployments.id, id)).run();
+      return id;
+    });
+    const read = () =>
+      listContactEmployments(contactId).map(({ id, title, isCurrent, endedAt }) => `${ids.includes(id) ? ids.indexOf(id) : "new"} ${title} ${isCurrent ? "current" : endedAt}`).sort();
+    const entries = list.map((entry) => ("at" in entry ? { ...entry, at: undefined, id: ids[Number(entry.at)] } : entry));
+    await update(entries, flag);
+    const once = read();
+    await update(entries, flag);
+    expect(read(), `sent again: ${JSON.stringify(list)}`).toEqual(once);
+    return once;
+  }
+
+  it.each<[string, Stored[], object[], string[]]>([
+    ["a job that another entry renames", [CURRENT], [same, { at: 0, title: "Boss" }], ["0 Boss current", "new Chief current"]],
+    ["a job that gets the title of another entry", [CURRENT], [{ at: 0, title: "Boss" }, { ...same, title: "Boss" }, same], ["0 Boss current", "new Chief current"]],
+    ["a job by its id, and that it ended", [CURRENT], [ended(200), { at: 0 }], ["0 Chief current"]],
+    ["a former job by its id, and once more without its end", [endedJob(200)], [former, { at: 0 }], ["0 Chief 200"]],
+    ["two jobs by their ids, and another end", [CURRENT, endedJob(200)], [ended(300), { at: 0 }, { at: 1 }], ["0 Chief current", "1 Chief 200"]],
+    ["a former job twice without its end", [endedJob(200)], [former, former], ["0 Chief 200"]],
+    ["a former job with its end and with another one", [endedJob(300)], [ended(200), ended(300)], ["0 Chief 300"]],
+    ["two former jobs, one without its end", [endedJob(200), endedJob(300)], [former, ended(200)], ["0 Chief 200", "1 Chief 300"]],
+    ["two former jobs, one with another end", [endedJob(200), endedJob(300)], [ended(400), ended(300)], ["0 Chief 400", "1 Chief 300"]],
+    ["two jobs that both get another end", [endedJob(200), endedJob(300)], [ended(500), ended(400)], ["0 Chief 400", "1 Chief 500"]],
+    ["three jobs, one with another end", [CURRENT, endedJob(200), endedJob(300)], [same, former, ended(400)], ["0 Chief current", "1 Chief 200", "2 Chief 400"]],
+    ["a new job with its end and without", [], [former, ended(200)], ["new Chief 200"]],
+    ["a new job that is current and ended", [], [ended(200), same], ["new Chief current"]],
+    ["one of two equal jobs, the older one", [CURRENT, CURRENT], [same], ["0 Chief current"]],
+    ["one of two equal jobs, the one with evidence", [CURRENT, { ...CURRENT, ...page }], [same], ["1 Chief current"]],
+    ["one of two jobs, the one that ended so, before the one with evidence", [endedJob(200), { ...endedJob(300), ...page }], [ended(200)], ["0 Chief 200"]],
+  ])("comes out the same in every order: %s", async (_what, stored, list, expected) => {
+    for (const flag of [{}, { includeLocalOnly: true }]) {
+      for (const order of listOrders(list)) expect(await send(stored, order, flag), JSON.stringify(order)).toEqual(expected);
+    }
+  });
+
+  it("comes out the same in every order of every list of up to three of these entries", async () => {
+    const entries = [same, { ...same, endedAt: 300 }, former, ended(200), ended(400), { at: 0, title: "Boss" }, { at: 1 }];
+    const lists = entries.flatMap((a, i) => entries.slice(i).flatMap((b, j) => entries.slice(i + j).map((c) => [a, b, c])));
+    for (const stored of [[], [CURRENT, endedJob(200)], [endedJob(200), { ...endedJob(300), scope: "local_only" }]] satisfies Stored[][]) {
+      for (const list of lists) {
+        // The later one of two entries with the same id counts, so a list has each id once.
+        const once = list.filter((entry, index) => !("at" in entry) || (stored.length > 0 && list.indexOf(entry) === index));
+        const outcomes = [];
+        for (const order of listOrders(once)) outcomes.push(await send(stored, order, { includeLocalOnly: true }));
+        for (const outcome of outcomes) expect(outcome, JSON.stringify(once)).toEqual(outcomes[0]);
+      }
+    }
   });
 });
 
