@@ -16,15 +16,26 @@ export type FakeSession = {
   status?: string;
   /** RealTimeX names another thread for it than the one that was asked for. */
   namedThread?: string;
+  /** The card of the session that it continues; its own unless given. */
+  activityCardId?: string;
+  lineageKey?: string;
+  ptySessionId?: string;
 };
 
 export type RunThreadHost = ReturnType<typeof createRunThreadHost>;
 
-/** Threads and their one session each, behind the calls a start makes. */
+const withoutPrefix = (id: string) => id.replace(/^cli-agent:/, "");
+const idIn = (threadSlug: string, session: FakeSession) => session.id ?? `cli-agent:${threadSlug}`;
+const cardIn = (threadSlug: string, session: FakeSession) =>
+  session.activityCardId ?? `terminal-card:${idIn(threadSlug, session)}`;
+
+/** Threads and the session of each, behind the calls a start makes. */
 export function createRunThreadHost() {
   const state = {
     threads: new Map<string, string>(),
     sessions: new Map<string, FakeSession>(),
+    /** Further sessions of a thread, such as one that continues a closed one. */
+    others: new Map<string, FakeSession[]>(),
     sent: [] as Array<{ threadSlug: string; body: Record<string, unknown> }>,
     asked: [] as string[],
     renamed: [] as string[],
@@ -34,8 +45,10 @@ export function createRunThreadHost() {
     workspace: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out" | "hang",
     /** What the call that makes a thread answers. Except for "refused", the thread is there then. */
     creation: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out",
-    /** Ending a session. "unconfirmed": it ends, and the answer says it failed. */
+    /** Ending a session. "unconfirmed": it ends, and the answer says it failed. "hang": no answer until the caller gives up. */
     ending: "ok" as "ok" | "unconfirmed" | "hang",
+    /** Lets an end that hangs fail, so that a test can go on. */
+    giveUpEnding: () => {},
     ended: [] as Array<{ id: string; body: Record<string, unknown> }>,
     /** What this version of RealTimeX says that it can do. */
     capabilities: {} as Record<string, unknown>,
@@ -87,12 +100,20 @@ export function createRunThreadHost() {
       if (state.listing === "hang") return new Promise<Response>(() => {});
       if (state.listing === "fails") return json({ success: false, error: "relay" }, 503);
       state.whileListing?.();
-      const stored = state.sessions.get(threadSlug);
-      const isLeftOut = url.searchParams.get("includeClosed") === "false" && stored?.status === "closed";
-      const session = isLeftOut ? undefined : stored;
-      const sessions = session
-          ? [{
-              id: session.id ?? `cli-agent:${threadSlug}`,
+      const stored = [state.sessions.get(threadSlug) ?? [], state.others.get(threadSlug) ?? []].flat();
+      const isOpen = (session: FakeSession) => session.status !== "closed";
+      // RealTimeX leaves a closed session out when exactly one open session continues its card.
+      const continuing = (closed: FakeSession) => stored.filter((session) =>
+        isOpen(session) && cardIn(threadSlug, session) === cardIn(threadSlug, closed)).length;
+      const listed = stored.filter((session) => isOpen(session)
+        || (url.searchParams.get("includeClosed") !== "false" && continuing(session) !== 1));
+      const sessions = listed.map((session) => ({
+              id: idIn(threadSlug, session),
+              sessionId: idIn(threadSlug, session),
+              latestSessionId: idIn(threadSlug, session),
+              activityCardId: cardIn(threadSlug, session),
+              ...(session.lineageKey ? { lineageKey: session.lineageKey } : {}),
+              ptySessionId: session.ptySessionId ?? withoutPrefix(idIn(threadSlug, session)),
               status: session.status ?? "running",
               workspaceSlug: "signals",
               threadSlug: session.namedThread ?? threadSlug,
@@ -113,8 +134,7 @@ export function createRunThreadHost() {
                       lastTurnCompleteAtMs: session.lastTurnCompleteAtMs ?? null,
                     },
                   }),
-            }]
-          : [];
+            }));
       // Grouped as the host does it.
       return json({
         success: true,
@@ -137,14 +157,29 @@ export function createRunThreadHost() {
       return json({
         success: true,
         terminalDispatchAccepted: true,
-        descriptor: { id: session.id ?? `cli-agent:${slug}` },
+        descriptor: {
+          id: idIn(slug, session),
+          metadata: {
+            activityCardId: cardIn(slug, session),
+            ...(session.lineageKey ? { lineageKey: session.lineageKey } : {}),
+          },
+        },
       });
     }
     if (url.pathname.startsWith("/cli/terminate-terminal-session/")) {
       state.ended.push({ id: slug, body });
-      if (state.ending === "hang") return new Promise<Response>(() => {});
-      for (const [threadSlug, session] of state.sessions) {
-        if ((session.id ?? `cli-agent:${threadSlug}`) !== slug) continue;
+      if (state.ending === "hang") {
+        return new Promise<Response>((_resolve, reject) => {
+          state.giveUpEnding = () => reject(new DOMException("The operation was aborted", "AbortError"));
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+        });
+      }
+      const known = [
+        ...state.sessions,
+        ...[...state.others].flatMap(([threadSlug, others]) => others.map((session) => [threadSlug, session] as const)),
+      ];
+      for (const [threadSlug, session] of known) {
+        if (idIn(threadSlug, session) !== slug) continue;
         // As RealTimeX does it: with a guard it ends no session whose turn is running.
         if (body.guard && session.pending) return json({ success: false, code: "TERMINAL_SESSION_BUSY" }, 409);
         session.status = "closed";

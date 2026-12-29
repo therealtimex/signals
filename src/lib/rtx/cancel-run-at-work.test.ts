@@ -2,11 +2,14 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as stopRun } from "@/app/api/workflows/[id]/stop/route";
 import { runTemplateViaRtx, type RunTemplateViaRtxInput } from "@/lib/agents/run-template-via-rtx";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { db } from "@/lib/db/client";
+import { getLatestWorkflowStepCreatedAt, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { workflowSteps } from "@/lib/db/schema";
 import * as browserTeardown from "@/lib/rtx/run-browser-teardown";
 import * as runtimeSessions from "@/lib/rtx/runtime-sessions";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
@@ -16,6 +19,7 @@ import {
   type WorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import * as researchTarget from "@/lib/workflows/contact-web-research-target";
 import * as snowballTarget from "@/lib/workflows/network-snowball-target";
 import { resetCoreTables } from "@/test/db";
 import { createRunThreadHost, type RunThreadHost } from "@/test/run-thread-host";
@@ -73,6 +77,9 @@ describe("cancelling a run that an agent works on (#850)", () => {
     updateWorkflowRun(id, { config: writeWorkflowTerminalLifecycle(read(id).config, lifecycle) });
   };
 
+  const storedOutcomes = (id: string) =>
+    read(id).steps.filter(({ tool }) => tool === "cancel_run").map(({ output }) => JSON.parse(output!).agent);
+
   it("stores the end and ends the session, also while its turn is running", async () => {
     const run = await start();
     expect(host.state.sessions.get(run.threadSlug)?.pending).toBeTruthy();
@@ -82,8 +89,7 @@ describe("cancelling a run that an agent works on (#850)", () => {
     });
     expect(read(run.id)).toMatchObject({ status: "cancelled", completedAt: expect.any(Number) });
     expect(host.state.ended.map(({ id }) => id)).toEqual([`cli-agent:${run.threadSlug}`]);
-    expect(read(run.id).steps.filter(({ tool }) => tool === "cancel_run").map(({ output }) => JSON.parse(output!)))
-      .toEqual([{ agent: "ended" }]);
+    expect(storedOutcomes(run.id)).toEqual(["ended"]);
     // Ended is ended: another click asks for nothing.
     expect((await cancel(run.id)).agent).toBe("ended");
     expect(host.state.ended).toHaveLength(1);
@@ -108,6 +114,93 @@ describe("cancelling a run that an agent works on (#850)", () => {
     expect(host.state.ended).toEqual([]);
   });
 
+  describe("when a session continues the recorded one", () => {
+    // RealTimeX resumes in a new process, which keeps the activity card.
+    const resumed = (threadSlug: string, more = {}) =>
+      ({ id: "cli-agent:resumed", activityCardId: `terminal-card:cli-agent:${threadSlug}`, pending: "turn-9", ...more });
+
+    it.each(["Cancel run", "Try again"])("leaves it alone at \"%s\"", async (click) => {
+      const run = await start();
+      const continues = () => void host.state.sessions.set(run.threadSlug, resumed(run.threadSlug));
+      if (click === "Try again") {
+        host.state.listing = "fails";
+        await cancel(run.id);
+        host.state.listing = "ok";
+        // The usual clean-up finds the new session by its card and records it.
+        continues();
+        host.state.capabilities = { guardedTermination: 1 };
+        later(5 * MINUTE);
+        await runWorkflowTerminalMaintenancePass();
+        expect(readWorkflowTerminalLifecycle(read(run.id).config)?.dispatch.session?.id).toBe("cli-agent:resumed");
+        host.state.ended = [];
+      }
+      continues();
+      expect((await cancel(run.id)).agent).toBe("unknown");
+      expect(host.state.ended).toEqual([]);
+    });
+
+    it.each([
+      ["has its lineage", [{ activityCardId: "terminal-card:other", lineageKey: "lineage-1" }]],
+      ["names it as its lineage", [{ activityCardId: "terminal-card:other", lineageKey: "cli-agent:thread-1" }]],
+      ["is one of two with its card", [{}, { id: "cli-agent:resumed-too" }]],
+    ])("doesn't know when the recorded one is listed as closed and the other %s", async (_case, others) => {
+      const run = await start();
+      host.state.sessions.set(run.threadSlug, { status: "closed", lineageKey: "lineage-1" });
+      host.state.others.set(run.threadSlug, others.map((more) => resumed(run.threadSlug, more)));
+      expect((await cancel(run.id)).agent).toBe("unknown");
+      expect(host.state.ended).toEqual([]);
+      // Once the others are closed, too, nobody goes on.
+      for (const other of host.state.others.get(run.threadSlug)!) other.status = "closed";
+      expect((await cancel(run.id)).agent).toBe("ended");
+    });
+
+    it("ends only the recorded one when both are open, and doesn't say that the agent has stopped", async () => {
+      const run = await start();
+      host.state.others.set(run.threadSlug, [resumed(run.threadSlug)]);
+      expect((await cancel(run.id)).agent).toBe("unknown");
+      expect(host.state.ended.map(({ id }) => id)).toEqual([`cli-agent:${run.threadSlug}`]);
+    });
+  });
+
+  it("isn't kept from it by another session that continues nothing", async () => {
+    const run = await start();
+    host.state.others.set(run.threadSlug, [{ id: "cli-agent:of-a-person", pending: "turn-9" }]);
+    expect((await cancel(run.id)).agent).toBe("ended");
+    expect(host.state.ended.map(({ id }) => id)).toEqual([`cli-agent:${run.threadSlug}`]);
+  });
+
+  it("ends none when two open sessions have the recorded id", async () => {
+    const run = await start();
+    host.state.others.set(run.threadSlug, [{ id: "cli-agent:twin", ptySessionId: run.threadSlug, pending: "turn-9" }]);
+    expect((await cancel(run.id)).agent).toBe("unknown");
+    expect(host.state.ended).toEqual([]);
+  });
+
+  it("finds its session closed when RealTimeX lists it without the prefix", async () => {
+    const run = await start();
+    host.state.sessions.set(run.threadSlug, { id: run.threadSlug, status: "closed" });
+    expect((await cancel(run.id)).agent).toBe("ended");
+  });
+
+  it("keeps \"ended\" when two tries run at once and the later one can't tell", async () => {
+    const run = await start();
+    host.state.whileListing = () => { host.state.listing = "fails"; };
+    const answers = await Promise.all([cancel(run.id), cancel(run.id)]);
+    expect(answers.map(({ agent }) => agent)).toEqual(["ended", "ended"]);
+    expect(storedOutcomes(run.id)).toEqual(["ended"]);
+    expect(host.state.ended).toHaveLength(1);
+  });
+
+  it("isn't a sign of the agent", async () => {
+    const run = await start();
+    host.state.listing = "fails";
+    await cancel(run.id);
+    const muchLater = 4_000_000_000;
+    db.update(workflowSteps).set({ createdAt: muchLater }).where(eq(workflowSteps.tool, "cancel_run")).run();
+    expect(read(run.id).steps.map(({ createdAt }) => createdAt)).toContain(muchLater);
+    expect(getLatestWorkflowStepCreatedAt(run.id)).not.toBe(muchLater);
+  });
+
   it("doesn't end its session when RealTimeX names another thread for it", async () => {
     const run = await start();
     host.state.sessions.set(run.threadSlug, { pending: "turn-9", namedThread: "another-thread" });
@@ -116,14 +209,16 @@ describe("cancelling a run that an agent works on (#850)", () => {
   });
 
   it.each([["ok", "ended", 1], ["fails", "unknown", 0]] as const)(
-    "with a list that answers %s, the agent is %s and the reserved browser is released %i times", async (listing, agent, times) => {
+    "with a list that answers %s, the agent is %s and a reserved browser is released %i times", async (listing, agent, times) => {
       const release = vi.spyOn(snowballTarget, "releaseNetworkSnowballTargetForRun");
+      const releaseResearch = vi.spyOn(researchTarget, "releaseContactWebResearchTargetFromRunConfig");
       const stopBrowsers = vi.spyOn(browserTeardown, "stopRunOwnedBrowserSessions");
       const run = await start();
       const messages = host.state.sent.length;
       host.state.listing = listing;
       expect((await cancel(run.id)).agent).toBe(agent);
       expect(release).toHaveBeenCalledTimes(times);
+      expect(releaseResearch).toHaveBeenCalledTimes(times);
       expect(stopBrowsers).toHaveBeenCalledTimes(1);
       await vi.waitFor(() => expect(host.state.sent).toHaveLength(messages + 1));
       expect(host.state.sent.at(-1)!.body).toMatchObject({
@@ -201,6 +296,33 @@ describe("cancelling a run that an agent works on (#850)", () => {
     expect(host.state.ended).toEqual([]);
   });
 
+  it("gives up a call that hangs after ten seconds, and the conversation is free again", async () => {
+    const run = await start();
+    host.state.ending = "hang";
+    vi.useFakeTimers();
+    // Node's own timer for this doesn't follow the clock of the test.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("The operation timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    let answer: Record<string, unknown> | null = null;
+    let isFree = false;
+    void cancel(run.id).then((given) => { answer = given; });
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(host.state.ended).toHaveLength(1);
+    const next = runtimeSessions.withTerminalThreadAdmission("signals", run.threadSlug, async () => { isFree = true; });
+    const wasFreeBefore = isFree;
+    await vi.advanceTimersByTimeAsync(2_000);
+    const [answerInTime, wasFreeInTime] = [answer, isFree];
+    // Before any check, so that a failure here doesn't hold up the tests that follow.
+    host.state.giveUpEnding();
+    await next;
+    expect(wasFreeBefore).toBe(false);
+    expect(answerInTime).toMatchObject({ status: "cancelled", agent: "unknown" });
+    expect(wasFreeInTime).toBe(true);
+  });
+
   it("only a click cuts off a turn: the clean-up of ended runs doesn't", async () => {
     const run = await start();
     host.state.listing = "fails";
@@ -213,11 +335,12 @@ describe("cancelling a run that an agent works on (#850)", () => {
     expect(host.state.ended.filter(({ body }) => !body.guard)).toEqual([]);
   });
 
-  it("is called by the route of the click, and by nothing else", () => {
+  it("is loaded by the route of the click, and by nothing else", () => {
     const callers = readdirSync("src", { recursive: true, encoding: "utf8" })
       .map((file) => file.replaceAll("\\", "/"))
       .filter((file) => /\.tsx?$/.test(file) && !file.endsWith(".test.ts"))
-      .filter((file) => readFileSync(join("src", file), "utf8").includes("rtx/cancel-run-at-work"));
+      // Any way to load it has this name: a path of its neighbours and a dynamic import, too.
+      .filter((file) => readFileSync(join("src", file), "utf8").includes("cancel-run-at-work"));
     expect(callers).toEqual(["app/api/workflows/[id]/stop/route.ts"]);
   });
 

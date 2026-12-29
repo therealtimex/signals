@@ -11,6 +11,17 @@ import { WorkflowRunLive } from "./workflow-run-live";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 const AT_WORK = { _runThread: { number: 1, claimedAt: 1 }, rtxWorkspaceSlug: "signals", rtxThreadSlug: "thread-1" };
+const handedOver = (state: string) => ({
+  ...AT_WORK,
+  rtxTerminalLifecycle: {
+    version: 1,
+    dispatch: {
+      generation: 1, attempt: 1, state, startedAt: 1,
+      routing: { runId: "run-1", workspaceSlug: "signals", threadSlug: "thread-1", briefPath: "brief.md", message: "" },
+    },
+    cleanup: { requested: false, state: "not_requested", reason: "workflow_completed_resumable", attempt: 0 },
+  },
+});
 const CANCELLED = ["Cancelled after the run was handed to an agent."];
 
 describe("the page of a run that an agent works on", () => {
@@ -83,6 +94,39 @@ describe("the page of a run that an agent works on", () => {
     expect(button("Try again")).toBeUndefined();
   });
 
+  it.each([
+    ["RealTimeX took the run", handedOver("accepted"), "An agent has this run."],
+    ["Signals prepares it", AT_WORK, "Signals is handing this run to an agent, or doesn't know yet whether one has it."],
+    ["it is on its way", handedOver("dispatching"), "Signals is handing this run to an agent, or doesn't know yet whether one has it."],
+    ["RealTimeX didn't confirm it", handedOver("uncertain"), "Signals is handing this run to an agent, or doesn't know yet whether one has it."],
+  ])("says who has the run when %s", async (_case, config, text) => {
+    await show("running", { config });
+    expect(said()).toBe(text);
+    expect(button("Cancel run")).toBeDefined();
+  });
+
+  it("leaves a run that waits to the card of its own, also while it is being sent", async () => {
+    await show("pending", { config: { ...AT_WORK, _waiting: { since: 1, behindRunId: null, claimedAt: 2, start: {} } } });
+    expect(container.querySelector('[data-testid="waiting-run-card"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="agent-run-cancel-card"]')).toBeNull();
+  });
+
+  it("offers no other try when no session is recorded, because none could find it", async () => {
+    await show("cancelled", { errors: CANCELLED, agents: ["no_session"] });
+    expect(said()).toContain("wasn't told which session the agent has, so it ended none");
+    expect(said()).toContain("may still work on this run and store results");
+    expect(button("Try again")).toBeUndefined();
+  });
+
+  it.each([{ status: "cancelled" }, { status: "cancelled", agent: "gone" }])(
+    "doesn't say that the session was ended when the answer is %j", async (body) => {
+      answer = async () => new Response(JSON.stringify(body));
+      await show("running");
+      await click(button("Cancel run"));
+      await click(button("Cancel run", dialog()));
+      expect(said()).toContain("doesn't know whether the agent has stopped");
+    });
+
   it("shows why the run couldn't be cancelled", async () => {
     answer = async () => new Response(JSON.stringify({ error: "Try again in a moment" }), { status: 409 });
     await show("running");
@@ -96,7 +140,6 @@ describe("the page of a run that an agent works on", () => {
     ["nothing was recorded", [], "doesn't know whether the agent has stopped, so it may still work and store results"],
     ["the last try didn't tell", ["shared", "unknown"], "doesn't know whether the agent has stopped"],
     ["another run has the conversation", ["shared"], "another unfinished run uses the same conversation"],
-    ["the run recorded no session", ["no_session"], "has no record of the agent's session, so it ended none"],
   ])("says what isn't known when %s, and asks again before another try", async (_case, agents, text) => {
     await show("cancelled", { errors: CANCELLED, agents });
     expect(said()).toContain(text);

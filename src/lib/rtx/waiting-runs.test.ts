@@ -921,30 +921,45 @@ describe("runs that wait in Signals (#556)", () => {
       });
     });
 
+    const cancelAtWork = (id: string) => stopRun(
+      new Request("http://localhost/stop", { method: "POST", body: JSON.stringify({ endAgentSession: true }) }),
+      { params: Promise.resolve({ id }) },
+    );
+
     it("gives the goal back and blocks the task when a person cancels it at work (#850)", async () => {
       const { contact, answer, freeThread } = await dispatchBehindAnother();
       freeThread();
       expect((await pass()).sent).toEqual([answer.workflowRunId]);
-      const response = await stopRun(
-        new Request("http://localhost/stop", { method: "POST", body: JSON.stringify({ endAgentSession: true }) }),
-        { params: Promise.resolve({ id: answer.workflowRunId }) },
-      );
+      const response = await cancelAtWork(answer.workflowRunId);
       expect(await response.json()).toMatchObject({ status: "cancelled", agent: "ended" });
       expect(getContactById(contact.id)?.relationshipGoalStatus ?? null).toBeNull();
-      expect(getTaskById(answer.taskId)?.status).toBe("blocked");
+      const task = getTaskById(answer.taskId);
+      expect(task?.status).toBe("blocked");
+      expect(task?.description).toContain("was cancelled after it was handed to an agent, so this tactic may have been carried out in part");
+      expect(task?.description).not.toContain("was not carried out");
     });
 
-    it("cancels and gives the goal back together, or neither", async () => {
-      const { contact, answer } = await dispatchBehindAnother();
+    it.each(["waits", "is at work"])("cancels and gives the goal back together, or neither, for a run that %s", async (when) => {
+      const { contact, answer, freeThread } = await dispatchBehindAnother();
+      const isAtWork = when === "is at work";
+      if (isAtWork) {
+        freeThread();
+        await pass();
+      }
+      const cancelIt = async () => isAtWork
+        ? (await cancelAtWork(answer.workflowRunId)).ok
+        : cancelWaitingRun(answer.workflowRunId);
+      const { status } = read(answer.workflowRunId);
       db.run(sql`CREATE TEMP TRIGGER no_task_change BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'locked'); END`);
       try {
-        expect(() => cancelWaitingRun(answer.workflowRunId)).toThrow();
+        await expect(cancelIt()).rejects.toThrow();
       } finally {
         db.run(sql`DROP TRIGGER no_task_change`);
       }
-      expect(isWaitingRun(read(answer.workflowRunId))).toBe(true);
+      expect(read(answer.workflowRunId).status).toBe(status);
+      expect(isWaitingRun(read(answer.workflowRunId))).toBe(!isAtWork);
       expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("in_progress");
-      expect(cancelWaitingRun(answer.workflowRunId)).toBe(true);
+      expect(await cancelIt()).toBe(true);
     });
 
     it("blocks the task also when its contact was merged into another one", async () => {

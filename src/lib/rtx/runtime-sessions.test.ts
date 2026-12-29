@@ -807,6 +807,15 @@ describe("list-terminal-sessions parsing (captured host payload)", () => {
       );
     }) as unknown as typeof fetch;
 
+  it("tells a session's own ids from the activity card that a resumed one keeps", async () => {
+    const sessions = await listTerminalRuntimeSessions({}, env, liveHost());
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const { id, ownIds, aliases } of sessions) {
+      expect(ownIds).toEqual([id, id.replace("cli-agent:", "")]);
+      expect(aliases).toContain(`terminal-card:${id}`);
+    }
+  });
+
   it("sees every session the host reported", async () => {
     const expectedIds = liveTerminalSessionsPayload.workspaces.flatMap((workspace) =>
       workspace.threads.flatMap((thread) => thread.sessions.map((session) => session.id))
