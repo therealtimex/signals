@@ -988,7 +988,7 @@ also has companies where a member of the niche has a current job.
   promoted to it and its media attachments; for an org, also the snowball candidates promoted to
   it, its embeddings and its media attachments. Where both records hold the same row, the survivor keeps one: its
   own, except that an email candidate the secondary verified or found invalid replaces the
-  survivor's unverified guess for that address; its own embedding of the same kind and model.
+  survivor's unverified guess for that address; its own embedding of the same kind and model. For a goal's link, see **Members** below.
   A merged-away contact's stored avatar moves only when the contact kept shows no picture, from
   any source: an uploaded or cached avatar, a linked profile's picture, a supplied web avatar or a verified Gravatar.
   Otherwise it is dropped, so a merged-away contact's stored avatar never replaces the picture
@@ -1043,6 +1043,10 @@ event, contact and launch links go with it. `eventId` links one event the same w
     for the filters.
   - **Private.** Without `includeLocalOnly: true`, private links and private companies are in no list and
     no count, and `query_graph` leaves out links from a goal to private companies, whatever their type and scope.
+  - **Merges, archives, deletes.** After a merge the survivor is the member; where both were linked by the
+    same type, its own values stay (a proposed role counts as its role), what it lacks normally comes from the other
+    (text that can't be read stays, and so does the link's `source`), and the link is private if either was. A link that moves away from a private company, or to one, is private. Archiving or
+    deleting a contact, or deleting the goal, removes the links.
 - **A natural-key match keeps the stored name.** There the name is the key, so a retry spelled
   differently ("book 10 MEETINGS…") updates the goal without renaming it. Only an update by `id`
   renames a goal.

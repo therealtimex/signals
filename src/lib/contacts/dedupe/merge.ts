@@ -33,6 +33,7 @@ import { listKeptConnections } from "@/lib/db/private-owner-connection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { foldGoalLink } from "@/lib/db/queries/goal-members";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import { supersedeRunbookJobsForMergedContact } from "@/lib/db/queries/runbook-jobs";
 import {
@@ -656,8 +657,8 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
  * Graph edges are unique on (edgeType, srcType, srcId, dstType, dstId). Moving a
  * contact endpoint can therefore collide with an edge the primary already has,
  * and can also fold an edge between the two duplicates into a self-loop.
- * When both duplicates were a goal's `targets` (#620), the one link left keeps the
- * narrower scope: a private link on either side keeps the survivor's link private.
+ * When a goal was linked to both duplicates, by `targets` (#620) or as members (#628), the one
+ * link left keeps the narrower scope: a private link on either side keeps the survivor's private.
  * The numbers leave out `uncounted`: these links count neither as moved nor as dropped, and a link that
  * meets one of them counts as moved. From then on, the one that is left counts like any other.
  */
@@ -671,6 +672,9 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       srcId: graphEdges.srcId,
       dstType: graphEdges.dstType,
       dstId: graphEdges.dstId,
+      weight: graphEdges.weight,
+      properties: graphEdges.properties,
+      propertiesPrivate: graphEdges.propertiesPrivate,
     })
     .from(graphEdges)
     .where(
@@ -684,7 +688,6 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     db
       .select({
         id: graphEdges.id,
-        scope: graphEdges.scope,
         edgeType: graphEdges.edgeType,
         srcType: graphEdges.srcType,
         srcId: graphEdges.srcId,
@@ -699,7 +702,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       .all()
       .map((row) => [
         `${row.edgeType}|${row.srcType}|${row.srcId}|${row.dstType}|${row.dstId}`,
-        { id: row.id, scope: row.scope },
+        { id: row.id },
       ]),
   );
 
@@ -721,21 +724,14 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     const key = `${row.edgeType}|${row.srcType}|${srcId}|${row.dstType}|${dstId}`;
     const kept = existingByKey.get(key);
     if (kept) {
-      const goalContactLink = row.srcType === "goal" && row.edgeType === "targets" && row.dstType === "contact";
-      if (goalContactLink && row.scope === "local_only" && kept.scope !== "local_only") {
-        db.update(graphEdges)
-          .set({ scope: "local_only", updatedAt: nowUnix() })
-          .where(eq(graphEdges.id, kept.id))
-          .run();
-        kept.scope = "local_only";
-      }
+      if (row.srcType === "goal") foldGoalLink(kept.id, row);
       drops.push(row.id);
       if (uncounted.has(row.id)) continue;
       if (uncounted.delete(kept.id)) moved += 1;
       else dropped += 1;
       continue;
     }
-    existingByKey.set(key, { id: row.id, scope: row.scope });
+    existingByKey.set(key, { id: row.id });
     db.update(graphEdges)
       .set({ srcId, dstId, updatedAt: nowUnix() })
       .where(eq(graphEdges.id, row.id))

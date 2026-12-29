@@ -8,7 +8,9 @@ import {
 import { noteOfMergedCompany } from "@/lib/db/import-notes";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { afterEmploymentMutation } from "@/lib/db/queries/contact-employments";
+import { foldGoalLink } from "@/lib/db/queries/goal-members";
 import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { describesDistinctEntities } from "@/lib/orgs/dedupe/detect";
 import {
@@ -235,7 +237,9 @@ function mergeGraphEdges(
   const identity = (edgeType: string, srcType: string, srcId: string, dstType: string, dstId: string) =>
     `${edgeType} ${srcType} ${srcId} ${dstType} ${dstId}`;
 
-  const survivorKeys = new Set(
+  // A goal's link to a private company is private: one that moves away from it, and one that moves to it.
+  const isPrivate = listPrivateIds("org", [primaryId, secondaryId]).size > 0;
+  const survivorKeys = new Map(
     db
       .select()
       .from(graphEdges)
@@ -244,11 +248,11 @@ function mergeGraphEdges(
             OR (${graphEdges.dstType} = 'org' AND ${graphEdges.dstId} = ${primaryId})`,
       )
       .all()
-      .map((row) => identity(row.edgeType, row.srcType, row.srcId, row.dstType, row.dstId)),
+      .map((row) => [identity(row.edgeType, row.srcType, row.srcId, row.dstType, row.dstId), row.id]),
   );
 
   const collisions: string[] = [];
-  const updates: { id: string; srcId: string; dstId: string }[] = [];
+  const updates: { id: string; srcId: string; dstId: string; scope: typeof rows[number]["scope"] }[] = [];
 
   for (const row of rows) {
     // Both endpoints are projected before the row is classified. Handling src and dst in separate
@@ -259,12 +263,15 @@ function mergeGraphEdges(
     const key = identity(row.edgeType, row.srcType, srcId, row.dstType, dstId);
 
     const selfLoop = row.srcType === "org" && row.dstType === "org" && srcId === dstId;
-    if (selfLoop || survivorKeys.has(key)) {
+    const scope = isPrivate && row.srcType === "goal" ? "local_only" : row.scope;
+    const keptId = survivorKeys.get(key);
+    if (selfLoop || keptId) {
+      if (keptId && row.srcType === "goal") foldGoalLink(keptId, { ...row, scope });
       collisions.push(row.id);
       continue;
     }
-    survivorKeys.add(key);
-    updates.push({ id: row.id, srcId, dstId });
+    survivorKeys.set(key, row.id);
+    updates.push({ id: row.id, srcId, dstId, scope });
   }
 
   if (collisions.length > 0) {
@@ -273,7 +280,7 @@ function mergeGraphEdges(
   }
   for (const update of updates) {
     db.update(graphEdges)
-      .set({ srcId: update.srcId, dstId: update.dstId })
+      .set({ srcId: update.srcId, dstId: update.dstId, scope: update.scope })
       .where(eq(graphEdges.id, update.id))
       .run();
   }
