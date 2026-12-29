@@ -1033,7 +1033,7 @@ event, contact and launch links go with it. `eventId` links one event the same w
   - **What counts as a member:** every goal → org or goal → contact edge except `targets`, as written
     with `upsert_edge`. Archived contacts and merged-away companies aren't listed. A role or a status counts only as a text in `properties`, not in `propertiesPrivate`. `role` is the property `role`, else `proposedRole`; `status` is the property `status`.
     With several links to the same one, role and status each come from the first link that has one: `has_member`
-    before other types, then the oldest. So a newer link of a type other than `has_member` only adds what the others lack. To change one, write
+    before other types, then the oldest. So a newer link of another type doesn't change them. To change one, write
     the link it comes from again, with the same `edgeType` and all its properties, because `upsert_edge` replaces
     them together; a private link needs `includeLocalOnly: true` for that.
   - **Not the people the goal is about** (`contactIds`, `targets`): a member never counts as progress,
