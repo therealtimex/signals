@@ -332,10 +332,12 @@ describe("a write that meets a private entry", () => {
     const org = createOrg({ name: "Acme" });
     createContactEmployment({ contactId: person.id, orgId: org.id, title: "Cook", scope: "local_only", source: "test" });
     const before = listContactEmployments(person.id);
-    const employments = [{ orgId: org.id, title: "Cook", isCurrent: false, endedAt: 1_700_000_000, scope: "shared" }];
+    const employments = [{ orgId: org.id, title: "Cook", isCurrent: false, endedAt: 1_700_000_000 }];
 
     await invoke("update_contact", { contactId: person.id, employments });
-    expect(listContactEmployments(person.id)).toEqual(before);
+    const after = listContactEmployments(person.id);
+    expect(after.filter(({ scope }) => scope === "local_only")).toEqual(before);
+    expect(after.filter(({ scope }) => scope === "shared")).toMatchObject([{ orgId: org.id, title: "Cook", isCurrent: false, endedAt: 1_700_000_000 }]);
 
     await invoke("update_contact", { contactId: person.id, employments, includeLocalOnly: true });
     expect(listContactEmployments(person.id)).toMatchObject([{ isCurrent: false, scope: "shared" }]);
