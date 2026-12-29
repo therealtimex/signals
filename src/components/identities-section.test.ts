@@ -43,6 +43,7 @@ async function type(value: string) {
 it.each<[string, () => unknown, string]>([
   ["refused", async () => ({ ok: false, json: async () => ({ error: TAKEN }) }), `Could not add the account: ${TAKEN}`],
   ["not sent", async () => { throw new TypeError("fetch failed"); }, "Could not reach Signals. Check that it is running and try again."],
+  ["answered with status 502", async () => ({ ok: false, status: 502, json: async () => null }), "Could not reach Signals. Check that it is running and try again."],
 ])("an account that was %s: the form says so and keeps what was typed", async (what, reply, message) => {
   await act(async () => root.render(createElement(IdentitiesSection, { contactId: "ida", identities: [] })));
   await click("Add identity");
@@ -61,11 +62,11 @@ it.each<[string, () => unknown, string]>([
   expect(alertText()).toBeUndefined();
   await act(async () => finish({ ok: true }));
   // After a request without an answer, the page also loads when the form is closed: the account can be there.
-  expect([alertText(), document.querySelector('[role="dialog"]'), refresh.mock.calls.length]).toEqual([undefined, null, what === "not sent" ? 2 : 1]);
+  expect([alertText(), document.querySelector('[role="dialog"]'), refresh.mock.calls.length]).toEqual([undefined, null, what === "refused" ? 1 : 2]);
   // The page has loaded after the answer, so the next form that closes loads nothing.
   await click("Add identity");
   await click("Close");
-  expect([refresh.mock.calls.length, health.mock.calls.length]).toEqual(what === "not sent" ? [2, 1] : [1, 0]);
+  expect([refresh.mock.calls.length, health.mock.calls.length]).toEqual(what === "refused" ? [1, 0] : [2, 1]);
 });
 
 it("an answer that comes after the form was closed leaves the next form alone", async () => {
@@ -137,4 +138,26 @@ it("an account that was added after the form was closed isn't in the next form",
   expect(refresh).toHaveBeenCalledTimes(1);
   await click("Add identity");
   expect(document.querySelector<HTMLInputElement>('input[placeholder="Platform user ID"]')!.value).toBe("");
+});
+
+it.each([
+  ["the same account: it goes", undefined, ""],
+  ["an account that was typed since: it stays", "ada-king", "ada-king"],
+])("an account that was added after its form was closed, and the form that was opened since has %s", async (_what, typed, shown) => {
+  await act(async () => root.render(createElement(IdentitiesSection, { contactId: "ida", identities: [] })));
+  let finish!: (value: unknown) => void;
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const field = () => document.querySelector<HTMLInputElement>('input[placeholder="Platform user ID"]')!.value;
+  await click("Add identity");
+  await type("ida-reed");
+  await click("Add Identity");
+  await click("Close");
+  await click("Add identity");
+  expect(field()).toBe("ida-reed");
+  if (typed) await type(typed);
+  // The form with another account is closed when the answer comes, and keeps its text for the next time.
+  if (typed) await click("Close");
+  await act(async () => finish({ ok: true }));
+  if (typed) await click("Add identity");
+  expect([field(), refresh.mock.calls.length]).toEqual([shown, 1]);
 });

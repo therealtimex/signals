@@ -7,7 +7,7 @@ import type { NextRequest } from "next/server";
 import { PUT } from "@/app/api/contacts/[id]/route";
 import { ContactDetailClient } from "@/app/dashboard/contacts/[id]/contact-detail-client";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
-import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
 
@@ -108,6 +108,42 @@ describe("editing a contact's profile fields (#754)", () => {
     expect(container.textContent).toContain("Typed bio");
     expect(container.textContent).toContain("Typed headline");
     expect(container.textContent).not.toContain("Old bio");
+  });
+
+  it.each<[string, { name: string; firstName?: string; lastName?: string }, [string, string][], Record<string, string> | null, string]>([
+    ["gets a last name and loses the first one", { name: "Ida", firstName: "Ida" }, [["lastName", "Reed"], ["firstName", ""]],
+      { name: "Reed", firstName: "", lastName: "Reed" }, "Reed"],
+    ["changes both", { name: "Ada King", firstName: "Ada", lastName: "King" }, [["firstName", "Ida"], ["lastName", "Reed"]],
+      { name: "Ida Reed", firstName: "Ida", lastName: "Reed" }, "Ida Reed"],
+    ["changes one, with spaces around it", { name: "Ida King", firstName: "Ida", lastName: "King" }, [["lastName", " Reed "]],
+      { name: "Ida Reed", lastName: "Reed" }, "Ida Reed"],
+    ["empties both", { name: "Ida Reed", firstName: "Ida", lastName: "Reed" }, [["firstName", ""], ["lastName", " "]], null, "Ida Reed"],
+    ["empties the only one, beside a stored space", { name: "Ida", firstName: "Ida", lastName: " " }, [["firstName", ""]], null, "Ida"],
+  ])("the name of a contact whose edit %s", async (_what, contact, typed, names, stored) => {
+    const { id } = createContact(contact);
+    await load(id);
+    await click("Edit");
+    for (const [name, value] of typed) await type(name, value);
+    await click("Save changes");
+    expect(sent).toEqual(names ? [names] : []);
+    expect(getContactById(id)!.name).toBe(stored);
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe(names ? undefined : "Enter a first or last name.");
+    if (names) return;
+    await type("firstName", "Ada");
+    await click("Save changes");
+    expect([getContactById(id)!.name.trim(), document.querySelector('[role="dialog"]')]).toEqual(["Ada", null]);
+  });
+
+  it("an edit that leaves the name alone sends none, also for a contact without first and last name", async () => {
+    const { id } = createContact({ name: "Birch" });
+    updateContact(id, { firstName: "", lastName: "" });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "form-x", isPrimary: 1 });
+    await load(id);
+    await click("Edit");
+    await type("headline", "Typed headline");
+    await click("Save changes");
+    expect(sent).toEqual([{ headline: "Typed headline" }]);
+    expect([getContactById(id)!.name, field("headline")]).toEqual(["Birch", null]);
   });
 
   it("stays open and says which fields were not saved when the contact has no account", async () => {
@@ -219,12 +255,14 @@ describe("editing a contact's profile fields (#754)", () => {
     const { id } = createContact({ name: "Solo" });
     await load(id);
     await click("Edit");
-    await type("firstName", "");
+    await type("firstName", "Solo B");
+    answer = json(400, { error: [{ message: "String must contain at least 1 character(s)", path: ["name"] }] });
     await click("Save changes");
     expect(alerts()).toEqual([
       "Could not save the contact: String must contain at least 1 character(s) (name)",
     ]);
 
+    answer = undefined;
     await type("firstName", "Sole");
     await click("Save changes");
     expect(alerts()).toEqual([]);

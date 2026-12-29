@@ -136,6 +136,8 @@ describe("contacts queries", () => {
 
     const updated = updateContact(created.id, { firstName: "New", lastName: "Person" });
     expect(updated?.name).toBe("New Person");
+    // The form for editing sends a name of its own as well. The two parts count.
+    expect(updateContact(created.id, { name: "New Reed", firstName: "Ida", lastName: "Reed" })?.name).toBe("Ida Reed");
   });
 
   it("archives and restores a contact", () => {

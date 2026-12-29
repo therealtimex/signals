@@ -261,7 +261,7 @@ describe("AddContactDialog", () => {
   it.each<[string, () => unknown, string]>([
     ["refused", async () => answer(413, { error: "The file is too large" }), "The file is too large"],
     ["not sent", async () => { throw new TypeError("fetch failed"); }, "Signals could not be reached"],
-  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (what, reply, reason) => {
+  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (_what, reply, reason) => {
     const onCreated = vi.fn();
     fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(reply as () => Promise<unknown>);
     await fillIn(onCreated, true);
@@ -270,14 +270,13 @@ describe("AddContactDialog", () => {
     expect(findButton("Save Contact")).toBeUndefined();
     expect(document.querySelector('a[href="/dashboard/contacts/contact-123"]')?.textContent).toBe("Open contact");
     expect(onCreated).not.toHaveBeenCalled();
-    if (what === "not sent") {
-      health.mockRejectedValueOnce(new TypeError("fetch failed"));
-      await clickButton("Close");
-      expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0]);
-      await clickButton("Add Contact");
-    }
-    await clickButton(what === "not sent" ? "Cancel" : "Close");
-    expect([alertText(), onCreated.mock.calls.length, health.mock.calls.length]).toEqual([undefined, 1, what === "not sent" ? 2 : 0]);
+    // Signals can have stopped since, so it is asked before the page loads.
+    health.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await clickButton("Close");
+    expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0]);
+    await clickButton("Add Contact");
+    await clickButton("Cancel");
+    expect([alertText(), onCreated.mock.calls.length, health.mock.calls.length]).toEqual([undefined, 1, 2]);
     await clickButton("Add Contact");
     expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
   });
@@ -287,6 +286,7 @@ describe("AddContactDialog", () => {
     ["no answer", async () => { throw new TypeError("fetch failed"); }],
     ["an answer that can't be read", async () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError(); } })],
     ["an answer without a contact", async () => answer(201, { id: null })],
+    ...[502, 503, 504].map((status): [string, () => unknown] => [`status ${status}`, async () => answer(status, null)]),
   ];
 
   it.each(NO_ANSWERS)("%s: the form says that the contact may be there, keeps what was typed, and the page loads once it is closed and Signals is there", async (_what, reply) => {
@@ -356,6 +356,54 @@ describe("AddContactDialog", () => {
     const link = document.querySelector<HTMLAnchorElement>('a[href="/dashboard/contacts/contact-123"]')!;
     await act(async () => link.click());
     expect([onCreated.mock.calls.length, refresh.mock.calls.length, alertText()]).toEqual([1, 1, undefined]);
+  });
+
+  const typeName = (field: "firstName" | "lastName", value: string) =>
+    act(async () => setInputValue(document.querySelector(`#${field}`) as HTMLInputElement, value));
+  const initials = () => document.querySelector('[role="dialog"] [data-slot="avatar-fallback"]')?.textContent;
+
+  it.each<[string, ["firstName" | "lastName", string][], string, string]>([
+    ["the first name first", [["firstName", "Ida"], ["lastName", "Reed"]], "Ida Reed", "IR"],
+    ["the last name first", [["lastName", "Reed"], ["firstName", "Ida"]], "Ida Reed", "IR"],
+    ["only a first name", [["firstName", "Ida"]], "Ida", "ID"],
+    ["only a last name", [["lastName", "Reed"]], "Reed", "RE"],
+    ["the last name taken out again", [["firstName", "Ida"], ["lastName", "Reed"], ["lastName", ""]], "Ida", "ID"],
+    ["the first name taken out again", [["firstName", "Ida"], ["lastName", "Reed"], ["firstName", ""]], "Reed", "RE"],
+    ["the first name changed last", [["firstName", "Ada"], ["lastName", "Reed"], ["firstName", "Ida"]], "Ida Reed", "IR"],
+    ["spaces around and instead of a name", [["firstName", " Ida "], ["lastName", "  "]], "Ida", "ID"],
+  ])("a contact gets the name that is in the form: %s", async (_what, typed, name, letters) => {
+    await act(async () => root.render(createElement(AddContactDialog)));
+    await clickButton("Add Contact");
+    for (const [field, value] of typed) await typeName(field, value);
+    expect(initials()).toBe(letters);
+    await clickButton("Save Contact");
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect([sent.name, [sent.firstName, sent.lastName].filter(Boolean).join(" ")]).toEqual([name, name]);
+  });
+
+  it.each<[string, ["firstName" | "lastName", string][]]>([
+    ["nothing typed", []],
+    ["spaces only", [["firstName", " "], ["lastName", "  "]]],
+    ["both names taken out again", [["firstName", "Ida"], ["lastName", "Reed"], ["lastName", ""], ["firstName", ""]]],
+  ])("a contact without a name isn't sent, and the form asks for one: %s", async (_what, typed) => {
+    await act(async () => root.render(createElement(AddContactDialog)));
+    await clickButton("Add Contact");
+    for (const [field, value] of typed) await typeName(field, value);
+    await clickButton("Save Contact");
+    expect([alertText(), fetchMock.mock.calls.length, findButton("Save Contact")!.disabled]).toEqual(["Enter a first or last name.", 0, false]);
+    await typeName("lastName", "Reed");
+    await clickButton("Save Contact");
+    expect([alertText(), fetchMock.mock.calls.length]).toEqual([undefined, 1]);
+  });
+
+  it("without a name after a refused save, the form asks for the name instead of repeating the refusal", async () => {
+    fetchMock.mockResolvedValueOnce(answer(409, { error: "Taken" }));
+    await fillIn(vi.fn());
+    await clickButton("Save Contact");
+    expect(alertText()).toBe("Could not save the contact: Taken");
+    await typeName("firstName", "");
+    await clickButton("Save Contact");
+    expect([alertText(), fetchMock.mock.calls.length]).toEqual(["Enter a first or last name.", 1]);
   });
 
   it("the page behind hears when the form opens and closes", async () => {
