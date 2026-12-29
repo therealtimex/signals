@@ -2,7 +2,7 @@ import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { carriesNoTagOf, carriesTag, orgLacks, orgTagsSql, type OrgGap } from "@/lib/db/missing-values";
+import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, type OrgGap } from "@/lib/db/missing-values";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
@@ -126,11 +126,11 @@ export function listOrgs(opts?: {
   stage?: Org["accountStage"];
   owner?: string;
   followed?: boolean;
-  /** Carries this tag, compared exactly. */
+  /** Carries this tag; outer spaces of a stored tag don't count. */
   tag?: string;
-  /** Carries every one of these tags, compared exactly (#864). */
+  /** Carries every one of these tags, compared in the same way (#864). */
   tags?: string[];
-  /** Carries none of these tags; outer spaces of a stored tag don't count (#864). */
+  /** Carries none of these tags, compared in the same way (#864). */
   excludeTags?: string[];
   people?: OrgListPeopleFilter;
   source?: OrgListSource;
@@ -207,12 +207,12 @@ export function listOrgs(opts?: {
   return { data, total };
 }
 
-/** Every tag of the companies that the Companies page lists, as it is stored, each once and by name. */
+/** Every tag of the companies that the Companies page lists, without its outer spaces, each once and by name. */
 export function listOrgTags(): string[] {
   return db.all<{ tag: string }>(sql`
-    SELECT DISTINCT stored.value AS tag FROM ${orgs}, json_each(${orgTagsSql}) AS stored
-    WHERE ${orgs.scope} = 'shared' AND json_extract(${orgs.metadata}, '$.archived') IS NOT 1 AND stored.type = 'text'`)
-    .flatMap(({ tag }) => (tag.trim() ? [tag] : [])).sort((a, b) => a.localeCompare(b, "en"));
+    SELECT DISTINCT ${storedTag} AS tag FROM ${orgs}, json_each(${orgTagsSql})
+    WHERE ${orgs.scope} = 'shared' AND json_extract(${orgs.metadata}, '$.archived') IS NOT 1 AND ${isTag}`)
+    .map(({ tag }) => tag).sort((a, b) => a.localeCompare(b, "en"));
 }
 
 const orgById = prepareOnce(() => db.select().from(orgs).where(eq(orgs.id, sql.placeholder("id"))).prepare());

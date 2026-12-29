@@ -1,13 +1,11 @@
 import { and, eq, or, desc, count, sql, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { graphEdges, niches } from "@/lib/db/schema";
+import { niches } from "@/lib/db/schema";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
-
-export type NicheWithMemberCount = Niche & { memberCount: number };
 
 /** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
 function escapeLikePattern(value: string): string {
@@ -21,7 +19,7 @@ export function listNiches(opts?: {
   page?: number;
   pageSize?: number;
   includeLocalOnly?: boolean;
-}): PaginatedResult<NicheWithMemberCount> {
+}): PaginatedResult<Niche> {
   const page = opts?.page ?? 1;
   const pageSize = opts?.pageSize ?? 20;
   const conditions: SQL[] = [];
@@ -59,7 +57,7 @@ export function listNiches(opts?: {
   const where = conditions.length ? and(...conditions) : undefined;
   const total = db.select({ value: count() }).from(niches).where(where).get()?.value ?? 0;
 
-  const rows = db
+  const data = db
     .select()
     .from(niches)
     .where(where)
@@ -67,13 +65,6 @@ export function listNiches(opts?: {
     .limit(pageSize)
     .offset((page - 1) * pageSize)
     .all();
-
-  const data = rows.map((niche) => ({
-    ...niche,
-    memberCount: countNicheMembers(niche.id, {
-      includeLocalOnly: opts?.includeLocalOnly,
-    }),
-  }));
 
   return { data, total };
 }
@@ -217,28 +208,4 @@ export function fillPrivateNicheByName(
       .run();
   }
   return { id: existing.id, kept };
-}
-
-/** Count belongs_to_niche edges pointing at this niche (shared scope by default). */
-export function countNicheMembers(
-  nicheId: string,
-  opts?: { includeLocalOnly?: boolean },
-): number {
-  const conditions: SQL[] = [
-    eq(graphEdges.edgeType, "belongs_to_niche"),
-    eq(graphEdges.dstType, "niche"),
-    eq(graphEdges.dstId, nicheId),
-  ];
-
-  if (!opts?.includeLocalOnly) {
-    conditions.push(eq(graphEdges.scope, "shared"));
-  }
-
-  return (
-    db
-      .select({ value: count() })
-      .from(graphEdges)
-      .where(and(...conditions))
-      .get()?.value ?? 0
-  );
 }

@@ -180,7 +180,7 @@ tools included, with `403` and a `code`:
 | `log_interaction` | graph | Append interaction event for a contact. Optional `url` (http(s), normalized with `URL.href`, never fetched) and `platform` (canonical platform name) record a manual action alongside `direction` and `summary`. Typed URL takes precedence over `metadata.url`; stored in the existing metadata column, with platform in the existing platform column. Repeated contact/type/link calls append distinct events. `connection_request` records a sent request only and does not achieve a connect goal. `interactionType` is one of `meeting`, `call`, `message`, `dm`, `email`, `reply`, `intro`, `like`, `comment`, `share`, `follow`, `quote`, `bookmark`, `restack`, `post`, `connection_request`, `connection_accepted`, `view`, `impression`, `click`, `open`, `note` (listed as an enum in the schema); any other value is a `VALIDATION_ERROR` naming them. `connection_accepted` records an accepted LinkedIn connection and, in the same transaction, marks the contact's `connect` goal achieved. For a `connection_accepted` interaction, include the workflow’s optional `runId`. A tagged goal write returns `CONFLICT` for a settled run or `NOT_FOUND` for an unknown run ID. Setting a non-null status through `update_contact` without a goal returns `VALIDATION_ERROR`. Optional `proposal: true` marks something that was only proposed: the entry stays on the timeline, and doesn't change the last-interaction time, the relationship strength, the open steps of a nurture run, activity counts or a goal. A wrong form of it counts as not set |
 | `list_interactions` | graph | Find a contact's logged actions with typed `url` and `platform`, `direction`, `summary`, type, time and scope. Requires `contactId` (surrounding whitespace is trimmed; whitespace-only is a `VALIDATION_ERROR`); optional `interactionType`, `page`, `pageSize` (1–100, default 25). Newest first; private records excluded unless `includeLocalOnly: true`. Seen-post observations are excluded from rows and counts; an explicit `post_seen` filter is a `VALIDATION_ERROR`. Unknown contact returns `NOT_FOUND`. A logged proposal has `proposal: true` |
 | `log_seen_post` | graph | Record a post seen on a contact: `url` (http(s) permalink), `excerpt` (at most 500 characters kept; longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged `excerptTruncated`), `seenAt` (Unix seconds, default now), `scope` (default `local_only`). Stored as a `post_seen` interaction, one per contact and URL (a repeat changes nothing: `created: false`, and the first record; if that is private, its ID, its scope and what the call sent, unless `includeLocalOnly: true`); it does not change the contact's last-interaction time. `log_interaction` does not accept `post_seen`. Seen posts are persona evidence: a private (`local_only`, the default) post makes the contact's next generated persona private, and `scope: "shared"` keeps it shared. `seenPost.platform` is read from the address, which Signals doesn't open: a LinkedIn short link (`https://lnkd.in/…`) counts as `linkedin`, also for a post that was stored before Signals knew these links; `null` means an unknown website. For the `url` of a LinkedIn post that is open in the RealTimeX Browser, the `realtimex-signals` skill has the script `linkedin-post-address.cjs` |
-| `query_niches` | graph | List/search niche clusters with member counts; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
+| `query_niches` | graph | List/search niche clusters; `memberCount` is `contacts.total` plus `companies.member` of `query_niche_report`, both with the same `includeLocalOnly`; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `query_niche_report` | graph | How complete a niche is, in counts: people and companies, accounts per platform, fit tiers, tags, missing values and evidence (see **How complete a niche is** below) |
 | `export_niche_members` | graph | All people and companies of a niche in a fixed order, page by page, to compare two exports (see **How complete a niche is** below) |
 | `upsert_niche` | graph | Create or update a niche cluster; without `id`, the niche with the same name is updated. For a private one, see "Private data: rules for skill authors" |
@@ -868,10 +868,17 @@ read.
   a list then have exactly as many rows as the report counts. With several values in `missing`, a contact must lack all of
   them. Signals 0.2.47 and older ignore `missing`, `missingPlatform` and the `nicheId` of `query_orgs` and list the rows without that filter.
 - **Who is counted:** the contacts that `query_contacts` lists. Archived contacts, those merged into another one and
-  platform actors are left out, and `memberCount` of `query_niches` counts the memberships of companies too, so it can be
-  higher than `contacts.total`. A company that was merged into another one
-  is left out too. In `query_orgs` with `nicheId`, each row has `inNiche`: `["member"]`, `["employer"]` or both.
-- **`tags`** has the 50 most frequent with their number of people, and `tagCount` the number of all.
+  platform actors are left out. A company that was merged into another one is left out too. `memberCount` of
+  `query_niches` is `contacts.total` plus `companies.member`. In `query_orgs` with `nicheId`, each row has `inNiche`: `["member"]`, `["employer"]` or both.
+- **`tags`** has the 50 most frequent with their number of people, and `tagCount` the number of all. Spaces around a stored
+  tag don't count, and a text of only spaces is no tag. The export gives tags as they are stored.
+- **`memberships`** says where they come from. `contacts` and `companies` are `contacts.total` and `companies.member`.
+  `sources` has the 50 most frequent stored sources with their number of people and companies, `sourceCount` the number of
+  all, and `withoutSource` those that name none. A source is a text: `import` from the import of the command-line tool, `agent` from
+  `upsert_edge` without a `source`, `persona:<run id>` from a persona, or another text that a caller sent. Signals stores no other
+  link to a run, and the report shows the text as it is. A later write can replace it, so it is the source of the last
+  write that gave one. Which member has which source: `membership.source` in `export_niche_members`. Signals 0.2.47 and
+  older answer without `memberships`.
 - **`evidence`** has the counts of `audit_contact_evidence` for the niche. `not_recorded` means that nothing is stored that counts as evidence for the value it has now, or that a filled field of a company has no page, not that the value is wrong.
 - **No niche:** `niche` is `null` and the counts are 0 for an ID that isn't there, and for a private niche without
   `includeLocalOnly: true`. An archived or merged niche answers with its `status`. With the flag, `niche` has its `scope`.
@@ -915,9 +922,8 @@ also has companies where a member of the niche has a current job.
 | `tags` | `query_orgs`, `query_contacts` | Companies or contacts with every listed tag |
 | `excludeTags` | `query_orgs`, `query_contacts` | Companies or contacts with none of the listed tags, those without any tag included |
 
-- **Comparing:** capital letters count in all three. Outer spaces of the tag that you send are removed. `tag` and `tags`
-  then need a stored tag that is exactly the same, so they don't find one that is stored with outer spaces.
-  `excludeTags` ignores the outer spaces of a stored tag, too, and leaves such a company or contact out.
+- **Comparing:** all three compare in the same way. Capital letters count. Outer spaces don't, neither in the tag that you
+  send nor in a stored one. In Signals 0.2.47 and older, `tag` and `tags` don't find a tag that is stored with outer spaces.
 - **Limits:** `tags` and `excludeTags` take 1 to 20 tags of at most 200 characters each. An empty list or an empty tag is
   a `VALIDATION_ERROR`.
 - **Tags that look the same:** any other difference in characters counts, also one that you can't see, such as an accent

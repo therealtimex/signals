@@ -177,7 +177,7 @@ function OrganizationListInner({
             />
             <TagFilterMenu
               label="Without tags"
-              options={tagOptions.map((tag) => tag.trim())}
+              options={tagOptions}
               selected={filters.excludeTags}
               max={ORG_LIST_TAGS_MAX}
               onApply={(tags) => updateParams("excludeTags", ...tags)}

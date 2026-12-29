@@ -11,6 +11,7 @@ import {
 import { db } from "@/lib/db/client";
 import { contactPersonas, graphEdges, niches } from "@/lib/db/schema";
 import { backfillNichesFromInterests } from "@/lib/db/backfills/niches-from-interests";
+import { countNicheMembers } from "@/lib/niches/niche-report";
 import { resetCoreTables } from "@/test/db";
 
 describe("niche queries", () => {
@@ -39,8 +40,7 @@ describe("niche queries", () => {
       source: "test",
     });
 
-    const result = listNiches();
-    expect(result.data[0]?.memberCount).toBe(1);
+    expect(countNicheMembers({ nicheId: listNiches().data[0]!.id })).toBe(1);
   });
 
   it("backfills persona interests into niches and edges", () => {
@@ -175,6 +175,8 @@ describe("niche queries", () => {
     expect(publicView.data).toHaveLength(0);
 
     const privateView = listNiches({ includeLocalOnly: true });
-    expect(privateView.data[0]?.memberCount).toBe(1);
+    expect(privateView.data).toHaveLength(1);
+    expect(countNicheMembers({ nicheId: niche.id })).toBe(0);
+    expect(countNicheMembers({ nicheId: niche.id, includeLocalOnly: true })).toBe(1);
   });
 });

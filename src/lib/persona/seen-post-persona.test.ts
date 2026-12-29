@@ -14,7 +14,8 @@ import { createIdentity } from "@/lib/db/queries/identities";
 import { PersonaScopeError } from "@/lib/db/queries/persona-errors";
 import { assemblePersonaEvidence } from "@/lib/db/queries/persona-evidence";
 import { createPersonaJob, markPersonaJobRunning } from "@/lib/db/queries/persona-jobs";
-import { countNicheMembers, ensureNicheByName } from "@/lib/db/queries/niches";
+import { ensureNicheByName } from "@/lib/db/queries/niches";
+import { countNicheMembers } from "@/lib/niches/niche-report";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
 import { assembleAgentGrounding, resolvePopulationContactIds } from "@/lib/db/queries/simulations";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
@@ -579,7 +580,7 @@ describe("seen posts as persona evidence (#593 decision 2, lead's option A)", ()
           contactEdges: fromContact.edges.filter((edge) => edge.dstId === nicheId).length,
           nicheMembers: intoNiche.edges.filter((edge) => edge.srcId === contactId).length,
           population: resolvePopulationContactIds({ nicheIds: [nicheId] }).includes(contactId),
-          memberCount: countNicheMembers(nicheId),
+          memberCount: countNicheMembers({ nicheId }),
         };
       }
       const notShared = { contactEdges: 0, nicheMembers: 0, population: false, memberCount: 0 };

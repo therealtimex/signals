@@ -24,18 +24,21 @@ export const orgTagsSql = readableTags(orgs.tags);
 /** For `excludeTags`; `tags` of contacts needs a JSON list (`contactTagsSql`). */
 export const readableContactTagsSql = readableTags(contacts.tags);
 
-export const carriesTag = (storedTags: SQL, tag: string) =>
-  sql`EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE json_each.value = ${tag})`;
-
 /** The spaces that `trim()` takes off in JavaScript, so that a stored tag loses the same ones as a sent one. */
 const OUTER_SPACES = sql.raw(
   `char(9, 10, 11, 12, 13, 32, 160, 5760, ${Array.from({ length: 11 }, (_, index) => 8192 + index).join(", ")}, 8232, 8233, 8239, 8287, 12288, 65279)`,
 );
 
-/** None of these tags, whatever spaces are stored around one: leaving out one entry too many is the smaller mistake. */
+/** One entry of json_each over stored tags as it is compared, counted and offered: a text without its outer spaces. */
+export const storedTag = sql`CASE json_each.type WHEN 'text' THEN trim(json_each.value, ${OUTER_SPACES}) ELSE json_each.value END`;
+/** Whether that entry is a tag: other values than text aren't, and neither is a text of only spaces. */
+export const isTag = sql`(json_each.type = 'text' AND ${storedTag} <> '')`;
+
+export const carriesTag = (storedTags: SQL, tag: string) =>
+  sql`EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE ${storedTag} = ${tag})`;
 export const carriesNoTagOf = (storedTags: SQL, tags: string[]) =>
-  sql`NOT EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE json_each.type = 'text'
-    AND trim(json_each.value, ${OUTER_SPACES}) IN (SELECT value FROM json_each(${JSON.stringify(tags)})))`;
+  sql`NOT EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE ${isTag}
+    AND ${storedTag} IN (SELECT value FROM json_each(${JSON.stringify(tags)})))`;
 
 /** Text of only spaces, tabs or line ends is no value. */
 const isBlank = (value: SQL | typeof orgs.domain) =>
@@ -72,7 +75,7 @@ export function contactLacks(gap: ContactGap, sharedOnly: boolean | undefined): 
     case "fit_score":
       return sql`${contacts.fitScore} IS NULL`;
     case "tags":
-      return sql`NOT EXISTS (SELECT 1 FROM json_each(${contactTagsSql}) WHERE json_each.type = 'text')`;
+      return sql`NOT EXISTS (SELECT 1 FROM json_each(${contactTagsSql}) WHERE ${isTag})`;
   }
 }
 

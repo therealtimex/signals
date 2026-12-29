@@ -42,7 +42,7 @@ import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-ident
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
 import { exportNicheMembers } from "@/lib/niches/niche-export";
-import { readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
+import { countNicheMembers, readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
 import { UNTRUSTED_TEXT_NOTICE } from "@/lib/runbook/research-brief";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
@@ -903,7 +903,7 @@ export async function handleQueryNiches(input: z.infer<typeof queryNichesSchema>
       nicheType: niche.nicheType,
       status: niche.status,
       scope: niche.scope,
-      memberCount: niche.memberCount,
+      memberCount: countNicheMembers({ nicheId: niche.id, includeLocalOnly: input.includeLocalOnly }),
     })),
   };
 }
