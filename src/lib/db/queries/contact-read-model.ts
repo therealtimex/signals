@@ -1,15 +1,16 @@
-import { eq, inArray, and, sql, type Placeholder } from "drizzle-orm";
+import { eq, inArray, and, ne, or, sql, type Placeholder } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { calculateEnrichmentScore } from "@/lib/db/enrichment";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { withoutNote } from "@/lib/db/import-notes";
 import { publicIdentity } from "@/lib/db/identity-profile-values";
-import { contactChannels, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
+import { contactChannels, contactEmployments, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
 import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
 import { readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import type { Contact } from "@/lib/db/types";
 
 export type ContactDtoOptions = {
-  /** Leave out private channels and employments, and employments at a private company. */
+  /** Leave out private channels and employments, and employments at a private company, also from the enrichment score. */
   sharedOnly?: boolean;
 };
 
@@ -21,11 +22,7 @@ type Ids = (string | Placeholder)[];
 const identitiesOf = (ids: Ids) =>
   db.select().from(contactIdentities).where(inArray(contactIdentities.contactId, ids)).orderBy(sql`rowid`);
 
-const channelsOf = (ids: Ids, sharedOnly?: boolean) =>
-  db
-    .select()
-    .from(contactChannels)
-    .where(and(inArray(contactChannels.contactId, ids), sharedOnly ? eq(contactChannels.scope, "shared") : undefined));
+const channelsOf = (ids: Ids) => db.select().from(contactChannels).where(inArray(contactChannels.contactId, ids));
 
 const avatarsOf = (ids: Ids) =>
   db
@@ -54,7 +51,8 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
   const one = ids.length === 1 ? { id: ids[0] } : undefined;
 
   const allIdentities = (one ? identitiesOfOne().all(one) : identitiesOf(ids).all()).map(publicIdentity);
-  const allChannels = (one && !opts?.sharedOnly ? channelsOfOne().all(one) : channelsOf(ids, opts?.sharedOnly).all()).map(withoutNote);
+  const storedChannels = (one ? channelsOfOne().all(one) : channelsOf(ids).all()).map(withoutNote);
+  const allChannels = opts?.sharedOnly ? storedChannels.filter((channel) => channel.scope === "shared") : storedChannels;
 
   const storedEmployments = readEmploymentsAsStored(ids).map(withoutNote);
 
@@ -98,15 +96,50 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
     avatarAssetByContact.set(attachment.parentId, attachment.mediaAssetId);
   }
 
-  return rows.map((row) =>
-    assembleContactDto(
+  const shownRows = new Set<object>([...allChannels, ...allEmployments]);
+  const withPrivateRows = new Set(
+    [...storedChannels, ...storedEmployments].flatMap((stored) => (shownRows.has(stored) ? [] : [stored.contactId])),
+  );
+
+  return rows.map((row) => {
+    const contact = assembleContactDto(
       row,
       identityMap.get(row.id) ?? [],
       channelMap.get(row.id) ?? [],
       employmentMap.get(row.id) ?? [],
       avatarAssetByContact.get(row.id) ?? null,
-    ),
+    );
+    if (!withPrivateRows.has(row.id)) return contact;
+    const { identities, channels, currentEmployment, profile, resolvedAvatarUrl } = contact;
+    return {
+      ...contact,
+      enrichmentScore: calculateEnrichmentScore(row, identities, channels, currentEmployment, profile, resolvedAvatarUrl),
+    };
+  });
+}
+
+const SCORE_PAGE = 500;
+
+/** The enrichment scores from shared entries of those contacts that have a private channel or job; for the others it is the stored one. */
+export function readSharedScores(contactIds: string[]): Map<string, number> {
+  const withPrivateRows = new Set(
+    [
+      ...db.select({ contactId: contactChannels.contactId }).from(contactChannels).where(ne(contactChannels.scope, "shared")).all(),
+      ...db
+        .select({ contactId: contactEmployments.contactId })
+        .from(contactEmployments)
+        .innerJoin(orgs, eq(orgs.id, contactEmployments.orgId))
+        .where(or(ne(contactEmployments.scope, "shared"), eq(orgs.scope, "local_only")))
+        .all(),
+    ].map(({ contactId }) => contactId),
   );
+  const ids = contactIds.filter((contactId) => withPrivateRows.has(contactId));
+  const scores = new Map<string, number>();
+  for (let start = 0; start < ids.length; start += SCORE_PAGE) {
+    const rows = db.select().from(contacts).where(inArray(contacts.id, ids.slice(start, start + SCORE_PAGE))).all();
+    for (const { id: contactId, enrichmentScore } of attachContactDtos(rows, { sharedOnly: true })) scores.set(contactId, enrichmentScore);
+  }
+  return scores;
 }
 
 export function getContactDtoById(contactId: string, opts?: ContactDtoOptions): ContactDTO | undefined {

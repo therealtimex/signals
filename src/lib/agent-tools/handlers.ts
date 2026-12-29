@@ -8,6 +8,7 @@ import {
   recalcEnrichment,
 } from "@/lib/db/queries/contacts";
 import { loadContactAvatarUploadAssetId, type ContactDTO } from "@/lib/db/queries/contact-dto";
+import { readSharedScores } from "@/lib/db/queries/contact-read-model";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import {
   CONTACT_PROFILE_FIELDS,
@@ -99,7 +100,7 @@ import { auditContactEvidence } from "@/lib/contacts/evidence-audit";
 import { listFieldEvidence } from "@/lib/contacts/field-evidence";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
-import { MergeContactsError, mergeContacts, mergedIntoContactId, resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
+import { MergeContactsError, mergeContacts, mergedIntoContactId, resolveSurvivingContactId, withSharedScore } from "@/lib/contacts/dedupe/merge";
 import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
@@ -2184,6 +2185,8 @@ export async function handleFindDuplicateContacts(
     { ...options, sharedOnly: !includeLocalOnly },
     context?.signal,
   );
+  const memberIds = candidates.flatMap(({ members }) => members.map((member) => member.contactId));
+  const scores = includeLocalOnly ? undefined : readSharedScores(memberIds);
   return {
     candidates: candidates.map((candidate) => ({
       primaryContactId: candidate.primaryContactId,
@@ -2194,7 +2197,7 @@ export async function handleFindDuplicateContacts(
       contacts: candidate.members.map((member) => ({
         id: member.contactId,
         name: member.name,
-        enrichmentScore: member.enrichmentScore,
+        enrichmentScore: scores?.get(member.contactId) ?? member.enrichmentScore,
         identityCount: member.identityCount,
         // Surfaced so an agent overriding the suggested primary can see which
         // member is the workspace owner — merge_contacts refuses to archive it.
@@ -2212,7 +2215,8 @@ export async function handleFindDuplicateContacts(
 export async function handleMergeContacts(input: z.infer<typeof mergeContactsSchema>) {
   const { includeLocalOnly, options, ...contacts } = input;
   try {
-    return mergeContacts({ ...contacts, options: { ...options, sharedOnly: !includeLocalOnly } });
+    const result = mergeContacts({ ...contacts, options: { ...options, sharedOnly: !includeLocalOnly } });
+    return includeLocalOnly ? result : withSharedScore(result);
   } catch (error) {
     if (error instanceof MergeContactsError) {
       // invoke() turns a thrown Error into a 4xx/5xx envelope; keep the code

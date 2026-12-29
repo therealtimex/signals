@@ -314,7 +314,6 @@ function writeEnrichment(
     };
   }
 
-  const previousScore = contact.enrichmentScore;
   const fieldsUpdated: string[] = [];
   const warnings: string[] = [];
   const updates: Record<string, unknown> = {};
@@ -323,6 +322,8 @@ function writeEnrichment(
   const fields: FieldOnJob[] = [];
   const missing = new Map<string, EnrichFieldResult["missing"]>();
   const showPrivate = options.showPrivate !== false;
+  const readScore = () => getContactById(contactId, { sharedOnly: !showPrivate })?.enrichmentScore;
+  const previousScore = readScore() ?? contact.enrichmentScore;
   const orgLog = createOrgLog({ showPrivate });
   const shownChannel = (result: EnrichFieldResult) =>
     showPrivate ? result : hidePrivateChannel(result, getContactById(contactId)!);
@@ -483,13 +484,12 @@ function writeEnrichment(
       .run();
   }
   if (Object.keys(updates).length > 0) {
-    const updated = updateContact(contactId, updates);
-    newScore = updated?.enrichmentScore ?? previousScore;
+    updateContact(contactId, updates);
+    newScore = readScore() ?? previousScore;
   } else if (Object.keys(identityPatch).length > 0 || notes !== null) {
     // A note that is there already counts, too: score and time are those of the call.
     recalcEnrichment(contactId);
-    const updated = getContactById(contactId);
-    newScore = updated?.enrichmentScore ?? previousScore;
+    newScore = readScore() ?? previousScore;
   }
 
   const after = getContactById(contactId)!;
@@ -595,7 +595,7 @@ function writeEnrichment(
   if (experienceUpdated) fieldsUpdated.push("experience");
   if (emailEvidenceUpdated || experienceUpdated) {
     recalcEnrichment(contactId);
-    newScore = getContactById(contactId)?.enrichmentScore ?? newScore;
+    newScore = readScore() ?? newScore;
   }
 
   if (workflowRunId) {

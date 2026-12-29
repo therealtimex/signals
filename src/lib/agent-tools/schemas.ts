@@ -157,8 +157,8 @@ export const queryContactsSchema = z.object({
   createdSourceDetail: z.string().min(1).optional(),
   createdWorkflowRunId: z.string().min(1).optional(),
   createdTemplateId: z.string().min(1).optional(),
-  minEnrichmentScore: z.number().int().optional(),
-  maxEnrichmentScore: z.number().int().optional(),
+  minEnrichmentScore: z.number().int().optional().describe("Inclusive. The score counts private channels and employments only with includeLocalOnly: true."),
+  maxEnrichmentScore: z.number().int().optional().describe("Inclusive. Counted as for minEnrichmentScore."),
   tags: tagFilter("Contacts that carry every listed tag. Capital letters count; outer spaces don't, neither in a listed nor in a stored tag. Stored tags count only as a strict JSON list."),
   excludeTags: tagFilter("Contacts that carry none of the listed tags. Capital letters count; outer spaces don't, neither in a listed nor in a stored tag. Any other difference in characters counts, also one that can't be seen. Stored tags count in any form that can be read as JSON, also loose JSON such as ['tea']: a list, a single string or the values of an object. A contact with any other text there counts as without tags. Signals 0.2.47 and older ignore this field."),
   nicheId: z

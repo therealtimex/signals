@@ -38,7 +38,7 @@ export function enrichContactCall(input: EnrichContactInput): EnrichContactAnswe
     requireEvidence, fieldSources, person, ...data } = input;
 
   const write = (): EnrichContactAnswer => {
-    const named = person && takeName(contactId, person);
+    const named = person && takeName(contactId, person, includeLocalOnly);
     const result: EnrichContactAnswer = enrichContactSync(contactId, data, undefined, {
       createEmployerOrgs,
       showPrivate: includeLocalOnly ?? false,
@@ -98,13 +98,14 @@ function checkContactAndAliases(contactId: string, aliases: string[] | undefined
 }
 
 /** Give the contact the name of the person, by the rule of `create_contact` (#766). */
-function takeName(contactId: string, { name, byAddress }: NonNullable<EnrichContactInput["person"]>) {
+function takeName(contactId: string, { name, byAddress }: NonNullable<EnrichContactInput["person"]>, includeLocalOnly?: boolean) {
+  const previousScore = getContactById(contactId, { sharedOnly: !includeLocalOnly })!.enrichmentScore;
   const contact = getContactById(contactId)!;
   const isTaken = takeNameOf(contact, { name }, createCardMatcher().otherNames, { source: "agent:enrich_contact", completes: byAddress === true });
   const stored = getContactById(contactId)!.name;
   const outcome = isTaken ? "written" : stored === name ? "already_present" : "kept_existing";
   const field: EnrichFieldResult = { field: "name", outcome, stored };
-  return { field, previousScore: contact.enrichmentScore };
+  return { field, previousScore };
 }
 
 function recordConnection(contactId: string, includeLocalOnly?: boolean): { isProjected: boolean; field: EnrichFieldResult } {
