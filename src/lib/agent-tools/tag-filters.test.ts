@@ -1,4 +1,6 @@
+import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it } from "vitest";
+import { GET } from "@/app/api/orgs/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db, sqlite } from "@/lib/db/client";
 import { archiveContact, createContact } from "@/lib/db/queries/contacts";
@@ -62,6 +64,16 @@ describe("filters by tags (#864)", () => {
     const call = { nicheId, tags: ["status:checked"], excludeTags: ["contacted"] };
     expect(await names("query_orgs", { ...call, nicheLink: "member" })).toEqual(["Open"]);
     expect(await names("query_orgs", call)).toEqual(["Employer", "Open"]);
+  });
+
+  it("GET /api/orgs finds a tag with outer spaces, sent or stored", async () => {
+    both("tea", '["tea"]');
+    both("spaced", '[" tea "]');
+    both("capital", '["Tea"]');
+    for (const tag of ["tea", " tea ", "\ttea"]) {
+      const answer = await (await GET(new NextRequest(`http://localhost/api/orgs?tag=${encodeURIComponent(tag)}`))).json() as { data: { name: string }[]; total: number };
+      expect([tag, answer.total, answer.data.map(({ name }) => name).sort()]).toEqual([tag, 2, ["spaced", "tea"]]);
+    }
   });
 
   describe.each(TOOLS)("%s", (tool) => {

@@ -268,6 +268,18 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     expect(counts[1]).toBeGreaterThan(counts[0]!);
   });
 
+  it("query_niches lets other requests in after each niche", async () => {
+    for (const name of ["Coffee fair", "Milk fair", "Water fair"]) upsertNiche({ name });
+    let turns = 0;
+    let isDone = false;
+    const others = () => { turns += 1; if (!isDone) setImmediate(others); };
+    setImmediate(others);
+    const { niches } = await ask<{ niches: object[] }>("query_niches", {});
+    isDone = true;
+    expect(niches.length).toBeGreaterThanOrEqual(4);
+    expect(turns).toBeGreaterThanOrEqual(niches.length);
+  });
+
   describe("where memberships come from", () => {
     const from = (source: string | undefined, srcType: "contact" | "org", srcId: string, dstId = nicheId) =>
       upsertGraphEdge({ srcType, srcId, dstType: "niche", dstId, edgeType: "belongs_to_niche", source });
