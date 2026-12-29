@@ -20,8 +20,8 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
   const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
   // The launch as it was when the dialog opened: one that is loaded later doesn't replace what is typed.
   const [edited, setEdited] = useState<Launch>();
-  /** What the last save stored. The page can still be on its way with it. */
-  const lastSaved = useRef<Launch>(undefined);
+  /** What the last save stored, and the page it was made on: the next one can still be on its way. */
+  const lastSaved = useRef<{ saved: Launch; madeOn: Launch }>(undefined);
   const [variantDialogOpen, setVariantDialogOpen] = useState(false);
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
 
@@ -32,8 +32,9 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
         linkedGoals={linkedGoals}
         audience={audience}
         onEditLaunch={() => {
-          const saved = lastSaved.current;
-          setEdited(saved && saved.updatedAt >= launch.updatedAt ? saved : launch);
+          const last = lastSaved.current;
+          const isPageOlder = last && (last.madeOn === launch || last.saved.updatedAt > launch.updatedAt);
+          setEdited(isPageOlder ? last.saved : launch);
           setLaunchDialogOpen(true);
         }}
         onAddVariant={() => {
@@ -51,7 +52,7 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
         onOpenChange={setLaunchDialogOpen}
         editLaunch={edited ?? launch}
         onSuccess={(_id, saved) => {
-          lastSaved.current = saved;
+          lastSaved.current = { saved, madeOn: launch };
           router.refresh();
         }}
       />

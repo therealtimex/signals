@@ -56,7 +56,7 @@ export { worksAtIsCurrentSql } from "@/lib/db/works-at-current";
 
 /**
  * Project `works_at` edges from employment rows — employments are the source of truth (ADR-092-2).
- * An archived contact has none until it is restored.
+ * It writes none for an archived contact until that is restored.
  */
 export function projectWorksAtFromEmployments(
   contactId: string,

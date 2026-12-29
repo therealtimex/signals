@@ -216,7 +216,7 @@ export function getExploreMap(opts?: { limit?: number }): ExploreMapResponse {
           .all();
   const nameById = new Map(audienceNameRows.map((row) => [row.id, row.name]));
 
-  // A sync links an archived contact again when the account still follows.
+  // An archived contact can have a link again: enrich_contact stores a connection of one.
   const archivedIds = new Set(audienceNameRows.flatMap((row) => (isContactArchived(row.metadata) ? [row.id] : [])));
   const audienceIds = linkedIds.filter((id) => !archivedIds.has(id));
 

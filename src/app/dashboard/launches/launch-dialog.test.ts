@@ -182,18 +182,30 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     });
   });
 
-  it("starts the next change from what was just saved, and from the page once that is newer", async () => {
-    answer(async () => Response.json({ ...kept, name: "First", updatedAt: 2 }));
-    await act(async () => root.render(detail()));
-    await press("Edit launch");
-    await type("name", "First");
-    await press("Update");
-    await press("Edit launch");
-    expect(field("name").value).toBe("First");
-    await press("Cancel");
-    await act(async () => root.render(detail("Autumn", 3)));
-    await press("Edit launch");
-    expect(field("name").value).toBe("Autumn");
+  describe("the change after one that was saved", () => {
+    beforeEach(async () => {
+      answer(async () => Response.json({ ...kept, name: "First", updatedAt: 2 }));
+      // Saved in the second in which the launch on the page was stored.
+      await act(async () => root.render(detail(kept.name, 2)));
+      await press("Edit launch");
+      await type("name", "First");
+      await press("Update");
+    });
+
+    it("starts from what was saved while the page is loading", async () => {
+      await press("Edit launch");
+      expect(field("name").value).toBe("First");
+    });
+
+    it.each([
+      ["what was saved, when the page is older", "Spring", 1, "First"],
+      ["the page, when that holds another change of the same second", "Autumn", 2, "Autumn"],
+      ["the page, when that is newer", "Autumn", 3, "Autumn"],
+    ])("starts from %s", async (_from, name, updatedAt, expected) => {
+      await act(async () => root.render(detail(name, updatedAt)));
+      await press("Edit launch");
+      expect(field("name").value).toBe(expected);
+    });
   });
 
   describe("a page of a launch that arrives late", () => {
