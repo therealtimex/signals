@@ -2,7 +2,7 @@ import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
-import { orgLacks, type OrgGap } from "@/lib/db/missing-values";
+import { carriesNoTagOf, carriesTag, orgLacks, orgTagsSql, type OrgGap } from "@/lib/db/missing-values";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
@@ -126,7 +126,12 @@ export function listOrgs(opts?: {
   stage?: Org["accountStage"];
   owner?: string;
   followed?: boolean;
+  /** Carries this tag, compared exactly. */
   tag?: string;
+  /** Carries every one of these tags, compared exactly (#864). */
+  tags?: string[];
+  /** Carries none of these tags; outer spaces of a stored tag don't count (#864). */
+  excludeTags?: string[];
   people?: OrgListPeopleFilter;
   source?: OrgListSource;
   sort?: OrgListSort;
@@ -155,12 +160,8 @@ export function listOrgs(opts?: {
   if (opts?.owner) conditions.push(eq(orgs.ownerContactId, opts.owner));
   if (opts?.followed === true) conditions.push(isNotNull(orgs.followedAt));
   if (opts?.followed === false) conditions.push(isNull(orgs.followedAt));
-  if (opts?.tag) {
-    conditions.push(sql`EXISTS (
-      SELECT 1 FROM json_each(COALESCE(${orgs.tags}, '[]'))
-      WHERE json_each.value = ${opts.tag}
-    )`);
-  }
+  for (const tag of new Set([...(opts?.tag ? [opts.tag] : []), ...(opts?.tags ?? [])])) conditions.push(carriesTag(orgTagsSql, tag));
+  if (opts?.excludeTags?.length) conditions.push(carriesNoTagOf(orgTagsSql, opts.excludeTags));
 
   if (opts?.source === "import") {
     conditions.push(sql`${orgs.createdSourceDetail} LIKE 'import:%'`);
@@ -190,7 +191,7 @@ export function listOrgs(opts?: {
     if (opts?.sort === "name") return [asc(orgs.name)];
     if (opts?.sort === "people") return [desc(linkedCount), desc(orgs.updatedAt)];
     // The ID makes these lists come in one order on every page.
-    if (opts?.ids || opts?.missing) return [desc(orgs.updatedAt), asc(orgs.id)];
+    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) return [desc(orgs.updatedAt), asc(orgs.id)];
     return [desc(orgs.updatedAt)];
   })();
 

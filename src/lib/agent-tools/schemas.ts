@@ -112,6 +112,10 @@ const personAtAddress = (what: string) =>
 const PLANNED_PEOPLE =
   "planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact.";
 
+/** A filter by tags in query_contacts and query_orgs. */
+export const tagFilter = (description: string) =>
+  z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH)).min(1).max(20).optional().describe(description);
+
 export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
@@ -152,12 +156,8 @@ export const queryContactsSchema = z.object({
   createdTemplateId: z.string().min(1).optional(),
   minEnrichmentScore: z.number().int().optional(),
   maxEnrichmentScore: z.number().int().optional(),
-  tags: z
-    .array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH))
-    .min(1)
-    .max(20)
-    .optional()
-    .describe("Contacts carrying every listed tag (exact, case-sensitive match)."),
+  tags: tagFilter("Contacts that carry every listed tag. Outer spaces of a listed tag are removed; then it must equal a stored tag exactly, capital letters included. Stored tags count only as a strict JSON list."),
+  excludeTags: tagFilter("Contacts that carry none of the listed tags. Capital letters count; outer spaces don't, neither in a listed nor in a stored tag. Any other difference in characters counts, also one that can't be seen. Stored tags count in any form that can be read as JSON, also loose JSON such as ['tea']: a list, a single string or the values of an object. A contact with any other text there counts as without tags. Signals 0.2.47 and older ignore this field."),
   nicheId: z
     .string()
     .min(1)

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
+import { tagFilter } from "@/lib/agent-tools/schemas";
 import { ORG_GAPS } from "@/lib/db/missing-values";
 import { PLATFORMS } from "@/lib/db/platforms";
 import { NICHE_LINKS } from "@/lib/niches/links";
@@ -43,7 +44,9 @@ export const queryOrgsSchema = z.object({
   stage: accountStageSchema.optional(),
   owner: z.string().min(1).optional(),
   followed: z.boolean().optional(),
-  tag: z.string().trim().min(1).optional(),
+  tag: z.string().trim().min(1).optional().describe("Companies that carry this tag. Outer spaces of it are removed; then it must equal a stored tag exactly, capital letters included. Stored tags count in any form that can be read as JSON, also loose JSON such as ['tea']: a list, a single string or the values of an object. With tags and excludeTags, all must hold."),
+  tags: tagFilter("Companies that carry every listed tag. Outer spaces of a listed tag are removed; then it must equal a stored tag exactly, capital letters included. Stored tags count in any form that can be read as JSON, also loose JSON such as ['tea']: a list, a single string or the values of an object. Signals 0.2.47 and older ignore this field."),
+  excludeTags: tagFilter("Companies that carry none of the listed tags. Capital letters count; outer spaces don't, neither in a listed nor in a stored tag. Any other difference in characters counts, also one that can't be seen. Stored tags count in any form that can be read as JSON, also loose JSON such as ['tea']: a list, a single string or the values of an object. A company with any other text there counts as without tags. Signals 0.2.47 and older ignore this field."),
   nicheId: z.string().min(1).optional().describe(
     "Companies of this niche. Each row's inNiche says how: member (a belongs_to_niche membership of its own), employer (a member of the niche has a current job there), or both. A private niche has none without includeLocalOnly.",
   ),

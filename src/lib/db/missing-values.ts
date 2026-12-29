@@ -15,6 +15,28 @@ export type OrgGap = (typeof ORG_GAPS)[number];
 export const contactTagsSql = sql`CASE WHEN json_valid(${contacts.tags}) AND json_type(${contacts.tags}) = 'array'
           THEN ${contacts.tags} ELSE '[]' END`;
 
+/**
+ * Stored tags in any form that json_each reads: a list, a single string or the values of an object, also as JSON5
+ * (the 2), such as `['tea']`. Other text counts as no tags.
+ */
+const readableTags = (tags: typeof orgs.tags | typeof contacts.tags) => sql`CASE WHEN json_valid(${tags}, 2) THEN ${tags} ELSE '[]' END`;
+export const orgTagsSql = readableTags(orgs.tags);
+/** For `excludeTags`; `tags` of contacts needs a JSON list (`contactTagsSql`). */
+export const readableContactTagsSql = readableTags(contacts.tags);
+
+export const carriesTag = (storedTags: SQL, tag: string) =>
+  sql`EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE json_each.value = ${tag})`;
+
+/** The spaces that `trim()` takes off in JavaScript, so that a stored tag loses the same ones as a sent one. */
+const OUTER_SPACES = sql.raw(
+  `char(9, 10, 11, 12, 13, 32, 160, 5760, ${Array.from({ length: 11 }, (_, index) => 8192 + index).join(", ")}, 8232, 8233, 8239, 8287, 12288, 65279)`,
+);
+
+/** None of these tags, whatever spaces are stored around one: leaving out one entry too many is the smaller mistake. */
+export const carriesNoTagOf = (storedTags: SQL, tags: string[]) =>
+  sql`NOT EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE json_each.type = 'text'
+    AND trim(json_each.value, ${OUTER_SPACES}) IN (SELECT value FROM json_each(${JSON.stringify(tags)})))`;
+
 /** Text of only spaces, tabs or line ends is no value. */
 const isBlank = (value: SQL | typeof orgs.domain) =>
   sql`trim(coalesce(${value}, ''), ' ' || char(9, 10, 11, 12, 13, 160)) = ''`;

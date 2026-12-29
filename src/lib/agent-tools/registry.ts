@@ -286,7 +286,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Pass name for contacts with the same name after normalization (the response's nameKey), " +
       "or contactId for that one contact, archived or not. Each row includes tags and archived, " +
       "and mergedIntoContactId when the contact was merged into another. " +
-      "Filter by tags (all must match), nicheId (belongs_to_niche membership; private ones only with includeLocalOnly), fitTier, " +
+      "Filter by tags (all must match), excludeTags (none may match), nicheId (belongs_to_niche membership; private ones only with includeLocalOnly), fitTier, " +
       "minFitScore, missing (no account, current job, email, profile, fitScore or tags) and missingPlatform, and sort by fitScore (best first, unscored last); each contact " +
       "carries its ICP fit fields. " +
       "To find out whether a platform account is already claimed, use " +
@@ -819,7 +819,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_orgs: {
     name: "query_orgs",
-    description: "Search organization nodes in the graph. nicheId lists the companies of a niche, and missing those without a primary domain.",
+    description: "Search organization nodes in the graph. nicheId lists the companies of a niche, tags those that carry every listed tag, excludeTags those that carry none, and missing those without a primary domain. All filters combine.",
     category: "graph",
     schema: queryOrgsSchema,
     parameters: zodToParameters(queryOrgsSchema),
