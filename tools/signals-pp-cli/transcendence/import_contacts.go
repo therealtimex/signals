@@ -146,6 +146,9 @@ type importContactsSummary struct {
 	// eventScope is the event's own scope from the preflight; a local_only event gets
 	// local_only role edges so the membership is as private as the event.
 	eventScope string
+	// NamesNotCompared counts rows whose email address or "gmail" account an older Signals
+	// looked up without comparing the name (#766).
+	NamesNotCompared int `json:"namesNotCompared,omitempty"`
 	// PossibleDuplicates counts rows whose name matches an existing contact when nothing else
 	// does (#582). They are a subset of Skipped unless --allow-possible-duplicates created them.
 	PossibleDuplicates int `json:"possibleDuplicates"`
@@ -217,6 +220,8 @@ type contactMatch struct {
 	Archived     bool
 	OrgID        string
 	CandidateIDs []string
+	// notHeld: see identityClaim.
+	notHeld bool
 }
 
 // matched reports whether the row resolved to an existing owner of any kind.
@@ -258,11 +263,21 @@ against existing contacts. A row is a match (one existing contact, which
 is updated), a conflict (the matches point at different contacts, or an org
 holds the account; skipped, never created) or new (created). The "rows"
 output lists each row's outcome, the matched contact and the identity that
-matched. --dry-run runs the same read-only lookups and reports the same
-classification, writing nothing; a row that repeats an earlier row's
-identity or email matches that row, named "row:<n>", as the real run would
-match the contact it creates. Conflicts are skipped, not failed: they do
-not change the exit code, so read "conflicts".
+matched.
+
+Two people can share an email address, so an email, and a gmail account
+named by an address or by a handle without an ID, normally only match a
+contact whose name fits. Digits, c with digits and takeout:… are IDs of one person's
+account, whatever the name. Signals compares the names. An older Signals doesn't: then an
+address counts whatever the name, and "namesNotCompared" counts the rows
+with an email address or a gmail account whose name it didn't compare. A row whose name is only an address or "Unknown"
+goes by the address.
+
+--dry-run runs the same read-only lookups and reports the same
+classification, writing nothing; a row that belongs to the person of an
+earlier row matches that row, named "row:<n>", as the real run would match
+the contact it creates. Conflicts are skipped, not failed: they do not
+change the exit code, so read "conflicts".
 
 A row nothing above matches, but whose name is the same as an existing
 contact's (case, accents, punctuation, honorifics and suffixes ignored), is
@@ -407,6 +422,12 @@ is used and a warning on stderr names the ignored header.`,
 			if summary.Failed > 0 {
 				summary.Success = false
 			}
+			if summary.NamesNotCompared > 0 {
+				summary.Notes = append(summary.Notes, fmt.Sprintf(
+					"%d row(s) with an email address or Gmail account: this Signals didn't compare the name, so an address counted whatever the name; update Signals to have names compared",
+					summary.NamesNotCompared,
+				))
+			}
 
 			payload, err := json.Marshal(summary)
 			if err != nil {
@@ -424,7 +445,7 @@ is used and a warning on stderr names the ignored header.`,
 	}
 
 	cmd.Flags().StringVar(&filePath, "file", "", "Path to contacts.csv or contacts.json")
-	cmd.Flags().BoolVar(&dedupe, "dedupe", false, "Match rows to existing contacts by email and every platform identity; skip conflicts")
+	cmd.Flags().BoolVar(&dedupe, "dedupe", false, "Match rows to existing contacts by email and name, and by every platform identity; skip conflicts")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview without mutating Signals (dedupe lookups still run)")
 	cmd.Flags().IntVar(&batchSize, "batch-size", defaultImportBatchSize, "Rows per invoke chunk (max 50)")
 	cmd.Flags().IntVar(&limit, "limit", 0, fmt.Sprintf("Max rows to process (default and hard cap %d)", maxImportRows))
@@ -1029,6 +1050,9 @@ func importRow(
 	}
 	if match.Outcome == rowOutcomePossibleDuplicate {
 		summary.PossibleDuplicates++
+	}
+	if match.NamesNotCompared {
+		summary.NamesNotCompared++
 	}
 	report := newRowReport(index, row, match, action)
 	if summary.plan != nil {
@@ -1635,7 +1659,7 @@ func writeSecondaryIdentities(
 ) (bool, error) {
 	held := map[string]struct{}{}
 	for _, claim := range match.Claims {
-		if claim.ContactID == contactID {
+		if claim.ContactID == contactID && !claim.notHeld {
 			held[strings.ToLower(claim.Platform)+"\x00"+claim.PlatformUserID] = struct{}{}
 		}
 	}

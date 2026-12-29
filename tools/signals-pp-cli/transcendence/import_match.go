@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +20,9 @@ import (
 // `upsert_contact_identity` enforces), so the CLI and the write guard always agree on what
 // "claimed" means. All three commands decide through classifyContactRow and plannedRowAction,
 // so a dry run reports exactly what a real run does.
+//
+// Two people can have one email address, so for an email and a "gmail" account the server also
+// compares the name, by the rule of create_contact (#766). The CLI only passes the name on.
 
 const (
 	rowOutcomeNew      = "new"
@@ -67,6 +72,19 @@ func (id rowIdentity) claimKey() string {
 	return strings.TrimPrefix(strings.TrimSpace(key), "@")
 }
 
+// person is what create_contact would get for this identity, so that the server decides whether
+// it names an account or an address that several people can have.
+func (id rowIdentity) person(name string) map[string]any {
+	person := map[string]any{"name": name}
+	if id.PlatformUserID != "" {
+		person["platformUserId"] = id.PlatformUserID
+	}
+	if id.PlatformHandle != "" {
+		person["platformHandle"] = id.PlatformHandle
+	}
+	return person
+}
+
 // identities returns every platform identity on the row, primary first, without repeats.
 // The primary comes from platform / platform_user_id / platform_handle (or identities[0]);
 // SecondaryIdentities holds the rest of `identities[]` (#567).
@@ -111,6 +129,8 @@ type identityClaim struct {
 	ContactID      string `json:"contactId,omitempty"`
 	OrgID          string `json:"orgId,omitempty"`
 	Archived       bool   `json:"archived,omitempty"`
+	// notHeld is a contact found by its address and name that may not have the account yet.
+	notHeld bool
 }
 
 // rowMatch is the classification of one row against existing contacts.
@@ -131,6 +151,48 @@ type rowMatch struct {
 	// MergedIntoContactID is set when the row's contactId names a contact that was merged into
 	// another one.
 	MergedIntoContactID string
+	// NamesNotCompared is set when Signals was asked to compare the row's name and didn't answer.
+	NamesNotCompared bool
+}
+
+// personAnswer is what the server says about the people with an email address or "gmail"
+// account: which of them have a name that fits the row's.
+type personAnswer struct {
+	// isAccount means that the ID is one person's account, so its holder counts, whatever the name.
+	isAccount bool
+	ids       []string
+}
+
+// readPersonAnswer returns nil when the names weren't compared: by an older Signals, or because
+// it couldn't read the request.
+func readPersonAnswer(result map[string]any) *personAnswer {
+	person, ok := result["person"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	isAccount, isBool := person["isAccount"].(bool)
+	list, isList := person["contactIds"].([]any)
+	if !isBool || !isList {
+		return nil
+	}
+	answer := &personAnswer{isAccount: isAccount}
+	for _, item := range list {
+		id, ok := nonEmptyString(item)
+		if !ok {
+			return nil
+		}
+		answer.ids = append(answer.ids, id)
+	}
+	return answer
+}
+
+// forRow is the contacts that count for a row. When several fit, its own contactId decides. When Signals
+// says that it is somebody else, the row is a conflict.
+func (answer *personAnswer) forRow(row contactRow) []string {
+	if row.ContactID != "" && slices.Contains(answer.ids, row.ContactID) {
+		return []string{row.ContactID}
+	}
+	return answer.ids
 }
 
 // rowReport is the per-row line of `import contacts --dedupe` (real and dry run) and
@@ -203,7 +265,8 @@ func plannedRowAction(match rowMatch, allowPossibleDuplicates bool) string {
 //
 //   - new: nothing matches.
 //   - match: exactly one existing contact matches, and every claimed identity and the email
-//     agree on it.
+//     agree on it. An email address, and a "gmail" account named by one, only match a contact
+//     whose name fits.
 //   - conflict: the matches point at two or more contacts (identities claimed by different
 //     contacts, or an identity and the email disagreeing), the email alone matches several
 //     contacts, or an org holds one of the row's accounts.
@@ -237,20 +300,25 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		}
 		forcedArchived = forced.archived
 	}
+	byName := []string{} // who was found by an address and the name
 	email := normalizeEmail(row.Email)
 	if email != "" {
 		// Exact normalized match, server-side. Trust the filter rather than re-checking
 		// payload fields the server may not send (#207).
-		result, err := invoke("query_contacts", map[string]any{
-			"email":    email,
-			"pageSize": 20,
-		})
+		input := map[string]any{"email": email, "pageSize": 20, "person": map[string]any{"name": row.Name}}
+		result, err := invoke("query_contacts", input)
 		if err != nil {
 			return rowMatch{}, err
 		}
 		candidateIDs, err := distinctContactIDs(result)
 		if err != nil {
 			return rowMatch{}, err
+		}
+		if person := readPersonAnswer(result); person != nil {
+			candidateIDs = person.forRow(row)
+			byName = append(byName, candidateIDs...)
+		} else {
+			match.NamesNotCompared = true
 		}
 		match.EmailMatches = candidateIDs
 	}
@@ -259,10 +327,15 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		// platformUserId is an exact identity-claim filter: free-text search does not cover
 		// contact_identities (#202), and resolve_platform_claim cannot disagree with the
 		// upsert_contact_identity guard the way a query_contacts reconstruction could (#206).
-		result, err := invoke("resolve_platform_claim", map[string]any{
+		input := map[string]any{
 			"platform":       identity.Platform,
 			"platformUserId": identity.claimKey(),
-		})
+		}
+		askName := strings.EqualFold(identity.Platform, "gmail")
+		if askName {
+			input["person"] = identity.person(row.Name)
+		}
+		result, err := invoke("resolve_platform_claim", input)
 		if err != nil {
 			return rowMatch{}, err
 		}
@@ -270,23 +343,40 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 		if err != nil {
 			return rowMatch{}, err
 		}
-		if !claimant.matched() {
-			continue
+		found := []contactMatch{claimant}
+		if person := readPersonAnswer(result); askName && person == nil {
+			match.NamesNotCompared = true
+		} else if askName && !(person.isAccount && claimant.matched()) {
+			// Whoever has the address and another name is somebody else. An archived contact still
+			// counts when nobody else is found, and an org always: Signals refuses its account.
+			ids := person.forRow(row)
+			if claimant.OrgID == "" && (len(ids) > 0 || !claimant.Archived) {
+				found = nil
+			}
+			for _, id := range ids {
+				found = append(found, contactMatch{ID: id, notHeld: id != claimant.ID})
+			}
+			byName = append(byName, ids...)
 		}
-		claim := identityClaim{
-			Platform:       identity.Platform,
-			PlatformUserID: identity.claimKey(),
-			Primary:        identity.primary,
-			ContactID:      claimant.ID,
-			OrgID:          claimant.OrgID,
-			Archived:       claimant.Archived,
+		for _, owner := range found {
+			if !owner.matched() {
+				continue
+			}
+			claim := identityClaim{
+				Platform:       identity.Platform,
+				PlatformUserID: identity.claimKey(),
+				Primary:        identity.primary,
+				ClaimantKind:   "contact",
+				ContactID:      owner.ID,
+				OrgID:          owner.OrgID,
+				Archived:       owner.Archived,
+				notHeld:        owner.notHeld,
+			}
+			if owner.OrgID != "" {
+				claim.ClaimantKind = "org"
+			}
+			match.Claims = append(match.Claims, claim)
 		}
-		if claimant.OrgID != "" {
-			claim.ClaimantKind = "org"
-		} else {
-			claim.ClaimantKind = "contact"
-		}
-		match.Claims = append(match.Claims, claim)
 	}
 
 	if len(match.EmailMatches) > 1 && match.ForcedContactID == "" {
@@ -358,6 +448,8 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 				"%s/%s is already claimed by archived contact %s; restore it to import this row",
 				claim.Platform, claim.PlatformUserID, match.ContactID,
 			)
+		} else if match.ForcedContactID == "" && slices.Contains(byName, match.ContactID) {
+			match.Reason = fmt.Sprintf("the address and the name fit contact %s", match.ContactID)
 		}
 	}
 	if match.Outcome == rowOutcomeNew {
@@ -525,10 +617,56 @@ type dryRunPlan struct {
 	claims map[string]string   // platform + "\x00" + claim key → owner
 	emails map[string]string   // normalized email → owner
 	names  map[string][]string // server nameKey → planned owners (#582)
+	// people has everybody who will have an address, for the server to compare the names (#766):
+	// the key is plannedClaimKey("email" or "gmail", address).
+	people  map[string][]map[string]any
+	created map[string]string // "row:<n>" → name
 }
 
 func newDryRunPlan() *dryRunPlan {
-	return &dryRunPlan{claims: map[string]string{}, emails: map[string]string{}, names: map[string][]string{}}
+	return &dryRunPlan{
+		claims: map[string]string{}, emails: map[string]string{}, names: map[string][]string{},
+		people: map[string][]map[string]any{}, created: map[string]string{},
+	}
+}
+
+// addPerson notes that owner will have the address: with a name when the file creates the
+// contact, and by its ID alone when Signals has it.
+func (p *dryRunPlan) addPerson(key, owner string) {
+	person := map[string]any{"id": owner}
+	if name, isNew := p.created[owner]; isNew {
+		person["name"] = name
+	}
+	if !slices.ContainsFunc(p.people[key], func(one map[string]any) bool { return one["id"] == owner }) {
+		p.people[key] = append(p.people[key], person)
+	}
+}
+
+// withPlanned adds the people whom the plan gives one of the addresses to a lookup's person.
+func (p *dryRunPlan) withPlanned(input map[string]any) map[string]any {
+	person, ok := input["person"].(map[string]any)
+	if !ok {
+		return input
+	}
+	planned := []map[string]any{}
+	for _, value := range []any{input["email"], input["platformUserId"], person["platformHandle"]} {
+		text, _ := value.(string)
+		address := strings.TrimPrefix(strings.TrimSpace(text), "@")
+		for _, key := range []string{plannedClaimKey("email", normalizeEmail(address)), plannedClaimKey("gmail", address)} {
+			for _, one := range p.people[key] {
+				if !slices.ContainsFunc(planned, func(other map[string]any) bool { return other["id"] == one["id"] }) {
+					planned = append(planned, one)
+				}
+			}
+		}
+	}
+	if len(planned) == 0 {
+		return input
+	}
+	out, asked := maps.Clone(input), maps.Clone(person)
+	asked["planned"] = planned
+	out["person"] = asked
+	return out
 }
 
 func plannedRowOwner(index int) string {
@@ -548,10 +686,12 @@ func (p *dryRunPlan) record(index int, row contactRow, match rowMatch, action st
 	switch action {
 	case rowActionCreate:
 		owner = plannedRowOwner(index)
+		p.created[owner] = row.Name
 		if email := normalizeEmail(row.Email); email != "" {
 			if _, exists := p.emails[email]; !exists {
 				p.emails[email] = owner
 			}
+			p.addPerson(plannedClaimKey("email", email), owner)
 		}
 		if match.NameKey != "" {
 			p.names[match.NameKey] = append(p.names[match.NameKey], owner)
@@ -566,6 +706,13 @@ func (p *dryRunPlan) record(index int, row contactRow, match rowMatch, action st
 		if _, exists := p.claims[key]; !exists {
 			p.claims[key] = owner
 		}
+		if strings.EqualFold(identity.Platform, "gmail") {
+			p.addPerson(plannedClaimKey("gmail", identity.claimKey()), owner)
+			// An address next to an ID of its own counts too, a plain handle there doesn't.
+			if handle := strings.TrimPrefix(strings.TrimSpace(identity.PlatformHandle), "@"); strings.Contains(handle, "@") {
+				p.addPerson(plannedClaimKey("gmail", handle), owner)
+			}
+		}
 	}
 }
 
@@ -573,7 +720,7 @@ func (p *dryRunPlan) record(index int, row contactRow, match rowMatch, action st
 // assigns reads as claimed by its planned owner, and a planned email joins query_contacts.
 func (p *dryRunPlan) invoker(next agentToolInvoker) agentToolInvoker {
 	return func(tool string, input map[string]any) (map[string]any, error) {
-		result, err := next(tool, input)
+		result, err := next(tool, p.withPlanned(input))
 		if err != nil {
 			return result, err
 		}
@@ -588,6 +735,7 @@ func (p *dryRunPlan) invoker(next agentToolInvoker) agentToolInvoker {
 					"claimant": map[string]any{
 						"kind": "contact", "contactId": owner, "identityId": "planned", "archived": false,
 					},
+					"person": result["person"],
 				}, nil
 			}
 		case "query_contacts":

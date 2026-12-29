@@ -23,6 +23,8 @@ type reconcileSummary struct {
 	// PossibleDuplicates counts rows only a same-name contact matches (#582); a subset of
 	// WouldSkip unless --allow-possible-duplicates.
 	PossibleDuplicates int `json:"possibleDuplicates"`
+	// NamesNotCompared counts rows whose name an older Signals didn't compare (#766).
+	NamesNotCompared int `json:"namesNotCompared,omitempty"`
 	// IdentitiesRejected counts identities dropped as import would drop them (#569).
 	IdentitiesRejected int         `json:"identitiesRejected,omitempty"`
 	Rows               []rowReport `json:"rows"`
@@ -118,6 +120,9 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				plan.record(index+1, row, match, action)
 				summary.Rows = append(summary.Rows, newRowReport(index+1, row, match, action))
 				summary.IdentitiesRejected += len(row.RejectedIdentities)
+				if match.NamesNotCompared {
+					summary.NamesNotCompared++
+				}
 				if match.Outcome == rowOutcomePossibleDuplicate {
 					summary.PossibleDuplicates++
 				}

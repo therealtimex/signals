@@ -624,6 +624,10 @@ func TestContactRowIdentitiesPrimaryFirstWithoutRepeats(t *testing.T) {
 // fakeSignalsServer serves /api/agent-tools/invoke from a fakeSignals, so the real cobra
 // commands, client and --dry-run short-circuit run end to end.
 func fakeSignalsServer(t *testing.T, f *fakeSignals) *httptest.Server {
+	return fakeSignalsServerFor(t, f.invoke)
+}
+
+func fakeSignalsServerFor(t *testing.T, invoke agentToolInvoker) *httptest.Server {
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/agent-tools/invoke" {
@@ -639,7 +643,7 @@ func fakeSignalsServer(t *testing.T, f *fakeSignals) *httptest.Server {
 			return
 		}
 		mu.Lock()
-		result, err := f.invoke(body.Tool, body.Input)
+		result, err := invoke(body.Tool, body.Input)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {

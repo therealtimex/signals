@@ -92,7 +92,7 @@ import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } fro
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
 import {
-  contactsWithChannel, createCardMatcher, holdersOfSharedId, isGmailAddress, personAt, sharedAccountId,
+  contactsWithChannel, createCardMatcher, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId,
 } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
@@ -479,6 +479,9 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
 
     return {
       total: result.total,
+      ...(input.person && input.email?.includes("@")
+        ? { person: { isAccount: false, ...findPersonAt(input.person, [input.email.trim()], !input.includeLocalOnly) } }
+        : {}),
       ...(nameKey === undefined ? {} : { nameKey }),
       ...(input.nicheId && !input.includeLocalOnly ? { note: PRIVATE_NICHE_MEMBERS_NOTE } : {}),
       contacts: result.data.map((c) => ({
@@ -519,12 +522,33 @@ export async function handleResolvePlatformClaim(
   input: z.infer<typeof resolvePlatformClaimSchema>,
 ) {
   const claim = resolvePlatformClaim(assertPlatform(input.platform), input.platformUserId);
+  const person = input.platform === "gmail" && input.person ? { person: findPersonWithGmail(input.person, input.platformUserId) } : {};
   if (!claim.claimed) {
     // An unclaimed account may still belong to a contact imported without identities (#622).
     const possibleDuplicates = possibleDuplicatesFor(input.name);
-    return possibleDuplicates.length > 0 ? { claimed: false, possibleDuplicates } : { claimed: false };
+    return { claimed: false, ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}), ...person };
   }
-  return { claimed: true, claimant: claim.claimant };
+  return { claimed: true, claimant: claim.claimant, ...person };
+}
+
+type SentPerson = NonNullable<z.infer<typeof resolvePlatformClaimSchema>["person"]>;
+
+/** Whom `create_contact` would find at these addresses by the name; with `sharedOnly`, without those who have it only as a private one. Only reads. */
+function findPersonAt({ name, planned }: SentPerson, addresses: Iterable<string>, sharedOnly: boolean) {
+  let several: string[] = [];
+  for (const address of addresses) {
+    const { contact, fitting = [] } = findContactByEmailAndName({ name: fullNameOf({ name }) || name }, address, { planned, sharedOnly });
+    if (contact) return { found: "contact", contactIds: [contact.id] };
+    if (several.length === 0) several = fitting;
+  }
+  return { found: several.length > 0 ? "several" : "none", contactIds: several };
+}
+
+/** The same for a "gmail" account, with its ID and handle as `create_contact` would get them. */
+function findPersonWithGmail(person: SentPerson, claimKey: string) {
+  const { platformHandle, platformUserId = platformHandle ? undefined : claimKey } = person;
+  const account = { platform: "gmail" as const, platformUserId, platformHandle };
+  return { isAccount: !sharedGmailId(account), ...findPersonAt(person, gmailAddressesOf(account), true) };
 }
 
 export async function handleAttestSnowballLinkedInIdentity(
@@ -743,9 +767,7 @@ function findMatchingExistingContact(
   let emailAlreadyKnown: EmailAlreadyKnown | undefined;
   let isHandleKnown = false;
   const email = input.email?.trim() || input.channels?.find((ch) => ch.channelType === "email")?.value?.trim();
-  const handle = input.platform === "gmail" ? bareAccount(input.platformHandle) : "";
-  const addresses = new Set(isGmailAddress(handle) ? [handle] : []);
-  if (sharedId) addresses.add(sharedId);
+  const addresses = gmailAddressesOf(input);
   for (const channel of input.channels ?? []) {
     const shared = sharedGmailIn(channel);
     if (shared) addresses.add(shared);
@@ -780,6 +802,8 @@ function findMatchingExistingContact(
 
 const bareAccount = (value: string | undefined) => (value ?? "").trim().replace(/^@/, "");
 
+type SentAccount = Pick<z.infer<typeof createContactSchema>, "platform" | "platformUserId" | "platformHandle">;
+
 /** Google's own ids and those of the import, also when they come as the handle. */
 const GOOGLE_ACCOUNT_ID = /^(?:c?\d+|takeout:.+)$/;
 
@@ -787,7 +811,7 @@ const GOOGLE_ACCOUNT_ID = /^(?:c?\d+|takeout:.+)$/;
  * What a call names a "gmail" account by, when several people can have it: an address, or a handle without an id or with the
  * same one, because Google has no handles of its own (#766). Undefined for an id, which one person has.
  */
-function sharedGmailId(input: Pick<z.infer<typeof createContactSchema>, "platform" | "platformUserId" | "platformHandle">): string | undefined {
+function sharedGmailId(input: SentAccount): string | undefined {
   if (input.platform !== "gmail") return undefined;
   const id = bareAccount(input.platformUserId || input.platformHandle);
   const isHandle = !input.platformUserId || id === bareAccount(input.platformHandle);
@@ -799,6 +823,13 @@ function sharedGmailId(input: Pick<z.infer<typeof createContactSchema>, "platfor
 const sharedGmailIn = (channel: { channelType: string; value: string }) =>
   channel.channelType === "gmail" ? sharedGmailId({ platform: "gmail", platformHandle: channel.value }) : undefined;
 
+/** Where people are looked up by name for a "gmail" account: its address or handle, and the address that comes next to an ID. */
+function gmailAddressesOf(input: SentAccount): Set<string> {
+  const handle = input.platform === "gmail" ? bareAccount(input.platformHandle) : "";
+  const sharedId = sharedGmailId(input);
+  return new Set([...(isGmailAddress(handle) ? [handle] : []), ...(sharedId ? [sharedId] : [])]);
+}
+
 /** Why a new contact was made although its email address was known, and who has that address. */
 type EmailAlreadyKnown = {
   reason: "other_name" | "several_fit";
@@ -808,6 +839,8 @@ type EmailAlreadyKnown = {
 /** `wasReused`: there is no contact now, but before names were compared (#766) the call was put on one. */
 type ExistingContact = {
   contact?: ContactDTO; isByEmail?: boolean; emailAlreadyKnown?: EmailAlreadyKnown; isHandleKnown?: boolean; wasReused?: boolean;
+  /** Everybody whose name fits, when nobody is clearly the one. */
+  fitting?: string[];
 };
 
 const EMAIL_ALREADY_KNOWN_LIMIT = 5;
@@ -837,23 +870,27 @@ function storable<T extends { id?: string }>(
 
 /**
  * The contact with this email address and a name that fits, by the same rule as for an imported card. Who has a "gmail" account
- * with the address, or with a handle that is none, counts as somebody with it.
+ * with the address, or with a handle that is none, counts as somebody with it. So does everybody in `planned`, for a preview.
  */
-function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, email: string): ExistingContact {
+function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, email: string, { planned = [], sharedOnly = false }: { planned?: SentPerson["planned"]; sharedOnly?: boolean } = {}): ExistingContact {
   const name = { name: input.name, firstName: input.firstName, lastName: input.lastName };
   // What an earlier call with the same name created, so that a repeated call never adds another one.
   const has = (sent: string | undefined, stored: string | null) => !sent || sent === (stored ?? "");
   // Hundreds of people can have the address, so everybody there is looked at, and not only the newest. That includes contacts that
   // aren't people (platform actors), which the list leaves out.
-  const listed = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data : []);
-  const holders = holdersOfSharedId(email);
+  const stored = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data : []);
+  const newPeople = planned.flatMap(({ id, name: sent }) => (sent === undefined ? [] : [plannedContact(id, fullNameOf({ name: sent }) || sent)]));
+  const isNew = new Set(newPeople.map(({ id }) => id));
+  const listed = (found: ContactDTO[]) => [...found.filter(({ id }) => isNew.has(id)), ...stored(found.filter(({ id }) => !isNew.has(id)))];
+  const plannedPeople = [...newPeople, ...getContactsByIds(planned.flatMap(({ id, name: sent }) => (sent === undefined ? [id] : [])))];
+  const holders = [...holdersOfSharedId(email), ...plannedPeople];
   // Self first, then newest, as listContacts orders them.
   const withEmail = listContacts({ email, pageSize: 100 }).data.filter((contact) => !isContactArchived(contact));
   withEmail.push(...listed(holders.filter(({ id }) => !withEmail.some((one) => one.id === id))));
   if (withEmail.length === 0) return {};
 
   const [same] = listed(
-    [...contactsWithChannel("email", [email]), ...holders].filter(
+    [...contactsWithChannel("email", [email], sharedOnly), ...holders].filter(
       (contact) =>
         contact.name === input.name &&
         (namesFit(name, contact) || (has(input.firstName, contact.firstName) && has(input.lastName, contact.lastName))),
@@ -861,7 +898,7 @@ function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, e
   );
   if (same) return { contact: same };
 
-  const matcher = createCardMatcher(undefined, holders);
+  const matcher = createCardMatcher(undefined, holders, sharedOnly);
   const found = matcher.find(personAt(name, email));
   if (found.kind === "known" && listed([found.contact]).length > 0) return { contact: found.contact };
   const fitting = found.kind === "unclear" ? listed(found.fitting) : [];
@@ -870,6 +907,7 @@ function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, e
   if (named.length === 1 && hasRealName(name)) return { contact: named[0] };
 
   return {
+    fitting: fitting.map((contact) => contact.id),
     emailAlreadyKnown: {
       reason: fitting.length > 0 ? "several_fit" : "other_name",
       contacts: (fitting.length > 0 ? fitting : withEmail).slice(0, EMAIL_ALREADY_KNOWN_LIMIT).map((contact) => ({
@@ -1649,10 +1687,11 @@ function upsertContactIdentityWithEvidence(
   const identityHandle = snowballEvidence
     ? snowballEvidence.platformHandle
     : input.platformHandle ?? existingIdentity?.platformHandle;
+  const sharedId = input.platformUserId ? sharedGmailId({ ...input, platform: identityPlatform }) : undefined;
   const suppliedPlatformUserId = snowballEvidence
     ? snowballEvidence.platformUserId
-    : identityPlatform === "gmail" && input.platformUserId && isGmailAddress(input.platformUserId)
-      ? sharedAccountId(input.platformUserId, input.contactId)
+    : sharedId
+      ? sharedAccountId(sharedId, input.contactId)
       : input.platformUserId;
 
   let avatarUrl: string | undefined;
