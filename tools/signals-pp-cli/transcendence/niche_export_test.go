@@ -9,10 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -93,14 +97,14 @@ func filesIn(t *testing.T, dir string) []string {
 const nichePerson = `{"kind":"contact","id":"-c1","name":"Trần Đức An","tags":["speaker","tea; cake"],"fitScore":72.5,"fitTier":"A","missing":["email"],
  "accounts":[{"platform":"linkedin","handle":"an-tran","platformUserId":"1"},{"platform":"x","handle":"@an","platformUserId":"2"},{"platform":"gmail","handle":null,"platformUserId":"an@example.com"}],
  "currentJob":{"orgId":"o1","orgName":"Tea \"House\", Ltd","title":"Head\nof Tea","startedAt":1700000000},
- "membership":{"source":"import","weight":-0.5,"properties":{"note":"a, b"}}}`
+ "membership":{"source":"import","weight":-0.5,"properties":{"note":"a, b & <c>"}}}`
 
 const nicheCompany = `{"kind":"org","id":"o1","name":"=1+1","domain":"tea.example","missing":[],"inNiche":["member","employer"],"membership":null}`
 
 func TestNicheExportWritesEveryPage(t *testing.T) {
 	inputs := nicheServer(t,
-		`{"niche":{"id":"n1","name":"Tea fair"},"members":[`+nichePerson+`],"nextCursor":"contact:-c1"}`,
-		`{"niche":{"id":"n1","name":"Tea fair"},"members":[`+nicheCompany+`]}`)
+		`{"niche":{"id":"n1","name":"Tea fair","status":"archived"},"members":[`+nichePerson+`],"nextCursor":"contact:-c1"}`,
+		`{"niche":{"id":"n1","name":"Tea fair","status":"archived"},"members":[`+nicheCompany+`]}`)
 	file := filepath.Join(t.TempDir(), "trà.csv")
 	out, err := runNicheExport(t, "--file", file, "--agent", "--", "-n1")
 	if err != nil {
@@ -116,7 +120,7 @@ func TestNicheExportWritesEveryPage(t *testing.T) {
 			"kind": "contact", "id": "'-c1", "name": "Trần Đức An", "domain": "", "tags": "speaker; tea; cake", "fitTier": "A", "fitScore": "72.5",
 			"missing": "email", "linkedin": "an-tran", "x": "'@an", "otherAccounts": "gmail: an@example.com", "jobTitle": "Head\nof Tea",
 			"company": `Tea "House", Ltd`, "companyId": "o1", "jobStartedAt": "2023-11-14", "inNiche": "", "membershipSource": "import",
-			"membershipWeight": "-0.5", "membershipProperties": `{"note":"a, b"}`,
+			"membershipWeight": "-0.5", "membershipProperties": `{"note":"a, b & <c>"}`,
 		},
 		{
 			"kind": "org", "id": "o1", "name": "'=1+1", "domain": "tea.example", "tags": "", "fitTier": "", "fitScore": "", "missing": "", "linkedin": "",
@@ -127,7 +131,7 @@ func TestNicheExportWritesEveryPage(t *testing.T) {
 		t.Fatalf("rows = %v\nwant %v", rows, want)
 	}
 	var said map[string]any
-	if err := json.Unmarshal([]byte(out), &said); err != nil || said["contacts"] != 1.0 || said["companies"] != 1.0 || said["name"] != "Tea fair" || said["file"] != file {
+	if err := json.Unmarshal([]byte(out), &said); err != nil || said["contacts"] != 1.0 || said["companies"] != 1.0 || said["name"] != "Tea fair" || said["status"] != "archived" || said["file"] != file {
 		t.Fatalf("output %q: %v", out, err)
 	}
 }
@@ -251,6 +255,80 @@ func TestNicheExportKeepsAFileThatComesDuringTheExport(t *testing.T) {
 					t.Errorf("a free name: err = %v, files = %v", err, filesIn(t, dir))
 				}
 			})
+		}
+	}
+}
+
+func TestNicheExportNamesAFolderBeforeItAsks(t *testing.T) {
+	inputs := nicheServer(t)
+	dir := t.TempDir()
+	for _, args := range [][]string{{"--file", dir, "--", "n1"}, {"--file", dir, "--overwrite", "--", "n1"}} {
+		if _, err := runNicheExport(t, args...); err == nil || !strings.Contains(err.Error(), dir+" is a folder") || len(*inputs) != 0 {
+			t.Errorf("%v: err = %v after %d requests", args, err, len(*inputs))
+		}
+	}
+}
+
+func TestNicheExportRemovesItsUnfinishedFileWhenItIsStopped(t *testing.T) {
+	if file := os.Getenv("NICHE_EXPORT_TO_STOP"); file != "" {
+		out, err := runNicheExport(t, "--file", file, "--", "n1")
+		t.Fatalf("not stopped: %v\n%s", err, out)
+	}
+	part, err := os.CreateTemp(t.TempDir(), "part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan os.Signal, 1)
+	stop <- os.Interrupt
+	code := 0
+	removeWhenStopped(stop, part, func(status int) { code = status })
+	if names := filesIn(t, filepath.Dir(part.Name())); code != 130 || len(names) != 0 {
+		t.Fatalf("exit code %d, left behind: %v", code, names)
+	}
+	if runtime.GOOS == "windows" {
+		return // One process can't send another a signal there.
+	}
+	for _, sent := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if signal.Ignored(sent) {
+			continue
+		}
+		asked := make(chan bool, 1)
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			if calls++; calls == 1 {
+				fmt.Fprint(w, `{"success":true,"tool":"export_niche_members","result":{"niche":{"id":"n1"},"members":[],"nextCursor":"contact:c1"}}`)
+				return
+			}
+			asked <- true
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+		pointCLIAt(t, server)
+		dir := t.TempDir()
+		command := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=30s")
+		command.Env = append(os.Environ(), "NICHE_EXPORT_TO_STOP="+filepath.Join(dir, "a.csv"))
+		var said strings.Builder
+		command.Stdout, command.Stderr = &said, &said
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- command.Wait() }()
+		select {
+		case <-asked:
+		case err := <-ended:
+			t.Fatalf("%v: ended before the second page: %v\n%s", sent, err, said.String())
+		}
+		if names := filesIn(t, dir); len(names) != 1 || !strings.HasPrefix(names[0], ".niche-export-") {
+			t.Errorf("%v: files during the export: %v", sent, names)
+		}
+		if err := command.Process.Signal(sent); err != nil {
+			t.Fatal(err)
+		}
+		<-ended
+		if names, code := filesIn(t, dir), command.ProcessState.ExitCode(); code != 128+int(sent) || len(names) != 0 {
+			t.Errorf("%v: exit code %d, left behind: %v\n%s", sent, code, names, said.String())
 		}
 	}
 }
