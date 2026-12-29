@@ -281,11 +281,10 @@ const CONNECTION_SOURCE_LABELS: Record<string, string> = {
 /**
  * A `connect` goal is met for a contact an existing signal already shows as a 1st-degree
  * connection, or whose connect goal is already achieved (a logged connection_accepted, #593).
+ * A private connection counts only with `showPrivateConnection`.
  */
 function preflightConnect(contact: PreflightContact): DispatchPreflightReason | null {
-  const found = findOwnerConnection(contact.id);
-  // Of a private connection an agent hears that the goal is met, not where it was seen.
-  const connection = found?.scope === "local_only" && !contact.showPrivateConnection ? { source: null } : found;
+  const connection = findOwnerConnection(contact.id, { sharedOnly: !contact.showPrivateConnection });
   if (!connection) {
     if (contact.relationshipGoal !== "connect" || contact.relationshipGoalStatus !== "achieved") return null;
     return {
@@ -295,9 +294,7 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
       message: `${contact.name}'s connect goal is already achieved, so there is nothing to dispatch: dispatch another goal.`,
     };
   }
-  const seenBy = connection === found
-    ? ` (seen by ${(connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import"})`
-    : "";
+  const seenBy = (connection.source && CONNECTION_SOURCE_LABELS[connection.source]) || connection.source || "an earlier import";
   // update_contact { relationshipGoalStatus } writes the contact's own goal, so the achieved fix is
   // offered only when that goal is connect and not yet achieved; on another goal it would mark that
   // one achieved (#610 review).
@@ -308,7 +305,7 @@ function preflightConnect(contact: PreflightContact): DispatchPreflightReason | 
     code: "already_connected",
     contactId: contact.id,
     source: connection.source,
-    message: `${contact.name} is already a 1st-degree LinkedIn connection${seenBy}, so the connect goal is met: ${fix}`,
+    message: `${contact.name} is already a 1st-degree LinkedIn connection (seen by ${seenBy}), so the connect goal is met: ${fix}`,
   };
 }
 
@@ -463,7 +460,7 @@ export type DispatchGoalTacticInput = {
   signalsBaseUrl?: string;
   /** The run's agent may use what is private about the contact: persona, seen posts, exchanges and runbook. */
   includeLocalOnly?: boolean;
-  /** The person starts the run on the contact's page. Of what is private, the page shows only the runbook. */
+  /** The person starts the run on the contact's page. Of what is private, that start uses the runbook and, for connect, a connection. */
   fromContactPage?: boolean;
 };
 
@@ -676,7 +673,7 @@ export async function dispatchGoalTactic(
 /**
  * For a nurture run that waited (#556): the checks of its dispatch once more, and the prompt that
  * Signals wrote, made from what is known now. Throws the refusal, which then stands on the run's page
- * and in the task, so it never says where a private connection was seen.
+ * and in the task, so only a shared connection counts here.
  */
 export async function renewGoalTacticStart(
   input: {

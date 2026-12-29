@@ -16,7 +16,7 @@ export const dispatchGoalTacticSchema = z.object({
     .optional()
     .describe("Replaces the generated tactic's agent prompt as the run's system prompt. A fresh contact runbook still reaches the run in its own section."),
   includeLocalOnly: privateFlag(
-    "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence.",
+    "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. It also makes a private connection count for goal connect. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence.",
   ),
   replyThread: replyThreadSchema.optional().catch(INVALID_REPLY_THREAD).describe(REPLY_THREAD_DESCRIPTION),
 });

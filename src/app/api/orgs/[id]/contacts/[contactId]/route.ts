@@ -30,6 +30,7 @@ function employments(orgId: string, contactId: string) {
     .all();
 }
 
+/** The person comes from shared entries, and a private job with what the call sent, unless `includeLocalOnly=true`. */
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string; contactId: string }> },
@@ -38,13 +39,19 @@ export async function PATCH(
   if (!getOrgById(id)) return NextResponse.json({ error: "Company not found" }, { status: 404 });
   const existing = employments(id, contactId).sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent))[0];
   if (!existing) return NextResponse.json({ error: "Employment not found" }, { status: 404 });
-  updateContactEmployment(existing.id, updateSchema.parse(await req.json()));
+  const sent = updateSchema.parse(await req.json());
+  updateContactEmployment(existing.id, sent);
   recalcOrgEnrichment(id);
-  const includeLocalOnly = existing.scope === "local_only";
-  const person = listOrgPeople(id, { employment: "all", pageSize: Number.MAX_SAFE_INTEGER, includeLocalOnly }).data.find(
-    (row) => row.employment.id === existing.id,
-  );
-  return NextResponse.json(person);
+  const includeLocalOnly = new URL(req.url).searchParams.get("includeLocalOnly") === "true";
+  const person = listOrgPeople(id, {
+    employment: "all", pageSize: Number.MAX_SAFE_INTEGER, includeLocalOnly, sharedEmailsOnly: true, alsoJobId: existing.id,
+  }).data.find((row) => row.employment.id === existing.id);
+  if (!person || includeLocalOnly || existing.scope === "shared") return NextResponse.json(person);
+  return NextResponse.json({
+    ...person,
+    worksAtTitle: sent.title ?? null,
+    employment: { ...sent, id: existing.id, scope: existing.scope, redacted: true },
+  });
 }
 
 export async function DELETE(
