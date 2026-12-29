@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getGoal, listGoalProgress } from "@/lib/db/queries/goals";
 import { GoalDetailClient } from "./goal-detail-client";
+import { GoalPeople } from "./goal-people";
 
 export default async function GoalDetailPage({
   params,
@@ -13,5 +14,9 @@ export default async function GoalDetailPage({
 
   const progress = listGoalProgress(id);
 
-  return <GoalDetailClient goal={goal} progress={progress} />;
+  return (
+    <GoalDetailClient goal={goal} progress={progress}>
+      <GoalPeople goalId={id} />
+    </GoalDetailClient>
+  );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -65,9 +65,11 @@ const GOAL_TYPE_ICONS: Record<string, typeof TrendingUp> = {
 interface GoalDetailClientProps {
   goal: GoalWithWorkflows;
   progress: GoalProgress[];
+  /** The goal's companies and people, rendered on the server. */
+  children?: ReactNode;
 }
 
-export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
+export function GoalDetailClient({ goal, progress, children }: GoalDetailClientProps) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -235,10 +237,12 @@ export function GoalDetailClient({ goal, progress }: GoalDetailClientProps) {
             </Button>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            An active goal linked to exactly one person is marked achieved when that person&apos;s LinkedIn connect goal is achieved by an accepted or imported connection. Otherwise the value changes only with Add Progress or your agent&apos;s updates.
+            An active goal about exactly one person, however many members it has, is marked achieved when that person&apos;s LinkedIn connect goal is achieved by an accepted or imported connection. Otherwise the value changes only with Add Progress or your agent&apos;s updates.
           </p>
         </CardContent>
       </Card>
+
+      {children}
 
       {/* Progress Chart */}
       <AreaChartCard

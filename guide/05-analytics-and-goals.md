@@ -110,12 +110,15 @@ Click into any goal to see its detail page.
 ![Goal detail — progress tracking with linked workflows](assets/goal-detail.png)
 *Goal detail for "Generate 100 new leads": 40/100 contacts at 40%, progress chart over time, and linked workflow section.*
 
-The detail page has three sections:
+The detail page has these sections:
 
 ### Progress Tracker
 - **Current value** — How much you've achieved so far
 - **Progress bar** — Visual percentage
 - **Manual adjustment** — Enter the change (the increment) in the number field, then click **Add Progress**
+
+### Members
+The companies and people that the goal works with, such as the shortlist of partner firms for a tender. Each has a link to its page and, when they are set, its role and status; above the lists, the page counts the members by status and by role, the ten most frequent of each, when at least one has a status or a role. The page shows the first 100 companies and the first 100 people. When the company, or a link between the goal and the member, is private, the member is marked **Private**: you see all of it here, and an agent sees what is private only when it asks for private data. The dashboard has no control to change members: ask your agent, and it calls `upsert_goal` with `members` or `removeMembers`. Members don't count as progress and don't achieve the goal.
 
 ### Progress Over Time
 The chart shows saved progress snapshots from the last 30 days. **Add Progress** adds the entered increment to the current value; `upsert_goal.currentValue` replaces it with the new absolute total. Neither creates snapshots, so the chart can remain empty or show older values after an adjustment. Use the current value and progress bar above it to check the latest recorded total.
@@ -131,7 +134,7 @@ The detail page toolbar includes:
 - **Delete** — Remove the goal entirely
 
 ### Linked Contacts
-A goal can also name the people it is about. The dashboard has no control for this: ask your agent to link them, and it calls `upsert_goal` with `contactIds`. When an active goal names exactly one person whose relationship goal is to connect on LinkedIn, it is marked achieved as soon as that connection is accepted or, with a configured owner, imported, and its value is raised to the target. The connection has to be recorded after the person is linked: linking someone whose connection Signals has already recorded doesn't mark the goal achieved, so ask your agent to mark it achieved with `upsert_goal`. A goal that names two or more people, or that is paused, missed or already achieved, never changes this way.
+A goal can also name the people it is about. The page lists the first 100 of them under **People this goal is about**, apart from the members. The dashboard has no control for this: ask your agent to link them, and it calls `upsert_goal` with `contactIds`. When an active goal names exactly one person whose relationship goal is to connect on LinkedIn, it is marked achieved as soon as that connection is accepted or, with a configured owner, imported, and its value is raised to the target. The connection has to be recorded after the person is linked: linking someone whose connection Signals has already recorded doesn't mark the goal achieved, so ask your agent to mark it achieved with `upsert_goal`. A goal that names two or more people, or that is paused, missed or already achieved, never changes this way.
 
 ## The Goal Workflow in Practice
 

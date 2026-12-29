@@ -169,6 +169,26 @@ export function countGoalMembers(members: GoalMember[]): GoalMemberCounts {
   };
 }
 
+/** The people that a goal is about (`targets`), by name, private links included: for the person at the screen. */
+export function listGoalTargetContacts(goalId: string): { id: string; name: string; scope: GraphEdge["scope"] }[] {
+  const edges = db
+    .select({ id: graphEdges.dstId, scope: graphEdges.scope })
+    .from(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.srcType, "goal"),
+        eq(graphEdges.srcId, goalId),
+        eq(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+        eq(graphEdges.dstType, "contact"),
+      ),
+    )
+    .all();
+  const scopes = new Map(edges.map((edge) => [edge.id, edge.scope]));
+  return readNodes(contacts, [...scopes.keys()])
+    .map(({ id, name }) => ({ id, name, scope: scopes.get(id)! }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 // --- Writes -----------------------------------------------------------------------------------
 
 export type GoalMemberInput = GoalMemberKey & {
