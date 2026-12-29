@@ -30,7 +30,7 @@ import { DEFAULT_SAMPLE_SIZE, formatPeopleCount } from "@/lib/launches-display";
 interface LaunchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess: (launchId: string) => void;
+  onSuccess: (launchId: string, saved: Launch) => void;
   editLaunch?: Launch;
   /** Whom a new launch is for. */
   audience?: NewLaunchAudience;
@@ -77,7 +77,7 @@ function describeNewAudience(audience: NewLaunchAudience, scope: LaunchForm["sco
 }
 
 /** Neither an ID nor a refusal: no answer came, or none that can be read, and the launch can be saved all the same. */
-async function sendLaunch(id: string | undefined, launch: object): Promise<{ savedId?: string; refusal?: string }> {
+async function sendLaunch(id: string | undefined, launch: object): Promise<{ saved?: Launch; refusal?: string }> {
   try {
     const res = await fetch(id ? `/api/launches/${id}` : "/api/launches", {
       method: id ? "PUT" : "POST",
@@ -88,8 +88,8 @@ async function sendLaunch(id: string | undefined, launch: object): Promise<{ sav
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;
       return { refusal: payload?.error ?? "Failed to save launch" };
     }
-    const saved = (await res.json()) as { id?: unknown } | null;
-    return typeof saved?.id === "string" ? { savedId: saved.id } : {};
+    const saved = (await res.json()) as Launch | null;
+    return typeof saved?.id === "string" ? { saved } : {};
   } catch {
     return {};
   }
@@ -152,7 +152,7 @@ export function LaunchDialog({
     const sentFrom = opening.current;
     setSaving(true);
     setError(null);
-    const { savedId, refusal } = await sendLaunch(editLaunch?.id, {
+    const { saved, refusal } = await sendLaunch(editLaunch?.id, {
       name: name.trim(),
       brief: brief.trim() ? brief.trim() : null,
       status,
@@ -168,10 +168,10 @@ export function LaunchDialog({
       return;
     }
     setSaving(false);
-    if (savedId !== undefined) {
+    if (saved) {
       needsReload.current = false;
       onOpenChange(false);
-      onSuccess(savedId);
+      onSuccess(saved.id, saved);
       return;
     }
     if (refusal === undefined) needsReload.current = true;

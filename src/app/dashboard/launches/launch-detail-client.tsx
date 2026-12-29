@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { LaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { LaunchWithDetails } from "@/lib/db/queries/launches";
+import type { Launch } from "@/lib/db/types";
 import { LaunchDetailView, type LinkedGoalChip } from "./launch-detail-view";
 import { LaunchDialog } from "./launch-dialog";
 import { VariantDialog } from "./variant-dialog";
@@ -18,7 +19,9 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
   const router = useRouter();
   const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
   // The launch as it was when the dialog opened: one that is loaded later doesn't replace what is typed.
-  const [edited, setEdited] = useState(launch);
+  const [edited, setEdited] = useState<Launch>();
+  /** What the last save stored. The page can still be on its way with it. */
+  const lastSaved = useRef<Launch>(undefined);
   const [variantDialogOpen, setVariantDialogOpen] = useState(false);
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
 
@@ -29,7 +32,8 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
         linkedGoals={linkedGoals}
         audience={audience}
         onEditLaunch={() => {
-          setEdited(launch);
+          const saved = lastSaved.current;
+          setEdited(saved && saved.updatedAt >= launch.updatedAt ? saved : launch);
           setLaunchDialogOpen(true);
         }}
         onAddVariant={() => {
@@ -45,8 +49,11 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
       <LaunchDialog
         open={launchDialogOpen}
         onOpenChange={setLaunchDialogOpen}
-        editLaunch={edited}
-        onSuccess={() => router.refresh()}
+        editLaunch={edited ?? launch}
+        onSuccess={(_id, saved) => {
+          lastSaved.current = saved;
+          router.refresh();
+        }}
       />
 
       <VariantDialog

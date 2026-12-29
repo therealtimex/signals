@@ -40,7 +40,7 @@ const list = (hasAnyLaunches: boolean) => createElement(LaunchesListClient, {
   launches: [], total: 0, page: 1, pageSize: 20, includeLocalOnly: false, hasAnyLaunches,
 });
 /** Each time it is loaded, the page brings the launch as another object. */
-const detail = (name = kept.name) => createElement(LaunchDetailClient, { launch: { ...kept, name } as never, linkedGoals: [], audience: null });
+const detail = (name = kept.name, updatedAt = 1) => createElement(LaunchDetailClient, { launch: { ...kept, name, updatedAt } as never, linkedGoals: [], audience: null });
 
 describe("a launch that is saved while Signals doesn't answer", () => {
   let container: HTMLDivElement;
@@ -95,7 +95,7 @@ describe("a launch that is saved while Signals doesn't answer", () => {
       expect(said()).toBeNull();
       await act(async () => reached(Response.json({ id: "launch-2" }, { status: 201 })));
       if (_dialog.endsWith("map")) expect(router.replace).toHaveBeenLastCalledWith("/dashboard/launches/launch-2");
-      else expect(onSuccess).toHaveBeenCalledExactlyOnceWith("launch-2");
+      else expect(onSuccess).toHaveBeenCalledExactlyOnceWith("launch-2", { id: "launch-2" });
       // The next page is the caller's: nothing loads the one behind over it.
       expect(router.refresh).not.toHaveBeenCalled();
     });
@@ -180,6 +180,20 @@ describe("a launch that is saved while Signals doesn't answer", () => {
       expect(ready).toHaveLength(2);
       expect(router.refresh).toHaveBeenCalledOnce();
     });
+  });
+
+  it("starts the next change from what was just saved, and from the page once that is newer", async () => {
+    answer(async () => Response.json({ ...kept, name: "First", updatedAt: 2 }));
+    await act(async () => root.render(detail()));
+    await press("Edit launch");
+    await type("name", "First");
+    await press("Update");
+    await press("Edit launch");
+    expect(field("name").value).toBe("First");
+    await press("Cancel");
+    await act(async () => root.render(detail("Autumn", 3)));
+    await press("Edit launch");
+    expect(field("name").value).toBe("Autumn");
   });
 
   describe("a page of a launch that arrives late", () => {
