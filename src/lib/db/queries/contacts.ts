@@ -860,7 +860,9 @@ export function restoreContact(id: string): ContactDTO | undefined {
   const metadata = JSON.stringify(existing);
 
   const restored = updateContact(id, { metadata });
-  projectWorksAtFromEmployments(id);
+  // Without a job, a link can be the only record of an employer. A start leaves such links alone, too.
+  const job = db.select({ id: contactEmployments.id }).from(contactEmployments).where(eq(contactEmployments.contactId, id)).get();
+  if (job) projectWorksAtFromEmployments(id);
   return restored;
 }
 

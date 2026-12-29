@@ -140,7 +140,7 @@ Archived contacts aren't deleted — they're flagged with metadata that records:
 - **Why** (the agent's reasoning)
 - **When** (timestamp)
 
-You can restore archived contacts individually from their detail page or in bulk from the workflow run detail page. The "Show Archived" toggle on the contacts list reveals them when you need to review the agent's decisions. Archiving takes away a contact's links to other contacts, companies and niches. While it is archived, a sync or an import doesn't write its links again. After you restore it, the links to its employers are back at once, and those for following on X and for a LinkedIn connection come back with the next sync or import that includes the contact.
+You can restore archived contacts individually from their detail page or in bulk from the workflow run detail page. The "Show Archived" toggle on the contacts list reveals them when you need to review the agent's decisions. Archiving takes away a contact's links to other contacts, companies and niches. While it is archived, a sync or an import doesn't write its links again. After you restore it, the links to the employers in its job history are back at once, and those for following on X and for a LinkedIn connection come back with the next sync or import that includes the contact.
 
 This is the AI equivalent of regularly cleaning your Rolodex, except the AI does the evaluation and you keep veto power.
 

@@ -119,6 +119,36 @@ describe("the links of an archived contact", () => {
     expect((await runGraphBackfillsAtBoot()).worksAt.upserted).toBe(0);
   });
 
+  it.each([["wasn't archived", false], ["was linked by hand while archived", true]])(
+    "a restore keeps the only record of an employer, when the contact %s",
+    async (_name, isArchived) => {
+      const { id } = createContact({ name: "Bea Example" });
+      if (isArchived) archiveContact(id, "not a fit");
+      await invokeAgentTool("upsert_edge", {
+        srcType: "contact", srcId: id, dstType: "org", dstId: createOrg({ name: "Example Labs" }).id, edgeType: "works_at",
+      });
+      expect(links(id)).toEqual(["works_at from"]);
+      restoreContact(id);
+      expect(links(id)).toEqual(["works_at from"]);
+    },
+  );
+
+  it("a job that an agent adds gets the same answer, and its link with the restore", async () => {
+    const orgId = createOrg({ name: "Example Labs" }).id;
+    const add = async (contactId: string) => {
+      const { employment, message } = (await invokeAgentTool("link_contact_to_org", { contactId, orgId, title: "Advisor" })) as {
+        employment: Record<string, unknown>; message: string;
+      };
+      return { message, title: employment.title, scope: employment.scope, fields: Object.keys(employment).sort() };
+    };
+    const { id } = createContact({ name: "Bea Example" });
+    archiveContact(id, "not a fit");
+    expect(await add(id)).toEqual(await add(createContact({ name: "Cy Example" }).id));
+    expect(links(id)).toEqual([]);
+    restoreContact(id);
+    expect(links(id)).toEqual(["works_at from"]);
+  });
+
   it("lets nobody archive the contact between the look and the link", async () => {
     const [, bring] = WAYS[0];
     const other = new Database(sqlite.name, { timeout: 0 });
