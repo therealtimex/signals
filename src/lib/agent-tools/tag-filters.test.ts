@@ -70,11 +70,13 @@ describe("filters by tags (#864)", () => {
     both("tea", '["tea"]');
     both("spaced", '[" tea "]');
     both("capital", '["Tea"]');
-    for (const tag of ["tea", " tea ", "\ttea"]) {
+    both("blank", '[" "]');
+    const all = ["blank", "capital", "spaced", "tea"];
+    for (const [tag, found] of [["tea", ["spaced", "tea"]], [" tea ", ["spaced", "tea"]], ["\ttea", ["spaced", "tea"]], ["", all], [" ", all]] as const) {
       const answer = await (await GET(new NextRequest(`http://localhost/api/orgs?tag=${encodeURIComponent(tag)}`))).json() as { data: { name: string }[]; total: number };
-      expect([tag, answer.total, answer.data.map(({ name }) => name).sort()]).toEqual([tag, 2, ["spaced", "tea"]]);
+      expect([tag, answer.total, answer.data.map(({ name }) => name).sort()]).toEqual([tag, found.length, found]);
     }
-    expect(listOrgs({ excludeTags: [" tea "] }).data.map(({ name }) => name)).toEqual(["capital"]);
+    expect(listOrgs({ excludeTags: [" tea "] }).data.map(({ name }) => name).sort()).toEqual(["blank", "capital"]);
   });
 
   describe.each(TOOLS)("%s", (tool) => {
