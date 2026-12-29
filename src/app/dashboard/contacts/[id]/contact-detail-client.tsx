@@ -93,6 +93,7 @@ interface ContactDetailClientProps {
   profilePipelineTemplateId?: string | null;
   agentProfile?: ArppPersonDocument;
   contactEvents?: { events: ContactEvent[]; total: number };
+  privateJobIds?: string[];
 }
 
 function MetaLink({ href, children }: { href: string; children: ReactNode }) {
@@ -117,6 +118,7 @@ export function ContactDetailClient({
   profilePipelineTemplateId = null,
   agentProfile,
   contactEvents,
+  privateJobIds,
 }: ContactDetailClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState("details");
@@ -545,6 +547,7 @@ export function ContactDetailClient({
           />
           <ContactProfileSection
             contact={contact}
+            privateJobIds={privateJobIds}
             onEdit={() => handleEditOpenChange(true)}
           />
           {contactEvents ? <ContactEventsSection events={contactEvents.events} total={contactEvents.total} /> : null}
