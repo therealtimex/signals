@@ -37,6 +37,8 @@ describe("describeRunScope (#556)", () => {
     [{ selectedContactIds: ["a", "b"] }, "2 contacts"],
     [{ contactId: "a" }, "1 contact"],
     [{ orgId: "o" }, "1 company"],
+    [{ organizationId: "o" }, "1 company"],
+    [{ orgId: " ", organizationId: " " }, null],
     [{ contactIds: [], contactName: "Jane Doe" }, null],
     [{}, null],
   ])("%j -> %s", (config, scope) => {

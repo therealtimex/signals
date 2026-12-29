@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { POST as markFailed } from "@/app/api/content/publish-jobs/[id]/fail/route";
 import { POST as invoke } from "@/app/api/agent-tools/invoke/route";
@@ -525,6 +525,24 @@ describe("send-to-agent writing gates", () => {
       expect(job).toMatchObject({ status: "failed", errorCode: "launch_failed", targetsParsed: [{ status: "pending" }] });
       expect(getContentItem(itemId)?.status).toBe("draft");
     });
+  });
+
+  it("sends no message and fails the job when the agent's brief can't be written", async () => {
+    // A file stands where the folder of the workspaces would be.
+    writeFileSync(join(storageDir, "working-data"), "");
+    const item = createContentItem({ body: "Hello", contentType: "post", platformTarget: "x", status: "approved" });
+    const rtx = fakeRtxFetch();
+    const result = await sendContentToAgent({ contentItemId: item.id, platforms: ["x"], text: "Hello" }, env, rtx);
+    // The thread is there: the brief is the step that failed.
+    const calls = vi.mocked(rtx).mock.calls.map(([url]) => String(url));
+    expect(calls.at(-1)).toContain("/create-thread/");
+    expect(calls.filter((url) => url.includes("/send-message/"))).toEqual([]);
+    expect(result).toMatchObject({ success: false, errorCode: "launch_failed" });
+    expect(db.select().from(publishJobs).where(eq(publishJobs.contentItemId, item.id)).get()).toMatchObject({
+      status: "failed",
+      errorCode: "launch_failed",
+    });
+    expect(getContentItem(item.id)?.status).toBe("draft");
   });
 
   it("preserves legacy caller text and restores legacy failures to draft", async () => {

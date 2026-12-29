@@ -336,6 +336,16 @@ describe("merge references: rows both records hold", () => {
     expect(rowsWhere("media_attachments", "parent_id", primaryId, ["role"])).toEqual([{ id: avatar, role: "avatar" }]);
   });
 
+  it("contact media attachments: the secondary's avatar moves when the survivor has only other attachments", () => {
+    const [primaryId, secondaryId] = newPair("contact");
+    const attach = (parentId: string, role: string) =>
+      insertRow("media_attachments", { media_asset_id: insertRow("media_assets"), parent_type: "contact", parent_id: parentId, role });
+    attach(primaryId, "attachment");
+    const avatar = attach(secondaryId, "avatar");
+    mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+    expect(rowsWhere("media_attachments", "parent_id", primaryId, ["role"])).toContainEqual({ id: avatar, role: "avatar" });
+  });
+
   it("org embeddings: the survivor's vector wins on the same kind and model, as for contacts", () => {
     const [primaryId, secondaryId] = newPair("org");
     const embedding = (orgId: string, kind: string) =>
@@ -376,6 +386,25 @@ describe("merge references: rows both records hold", () => {
     expect(rowsWhere("media_attachments", "parent_id", primaryId, [])).toEqual([]);
     expect(rowsWhere("media_attachments", "parent_id", secondaryId, [])).toEqual([]);
     expect(result.dropped.mediaAttachments).toBe(1);
+  });
+
+  it.each([
+    ["stays active when the survivor has none, though another contact has one", null],
+    ["stays active when the survivor has only a superseded one", "superseded"],
+    ["is superseded when the survivor has an active one", "active"],
+  ])("personas: the secondary's active persona %s", (_name, survivorStatus) => {
+    const [primaryId, secondaryId] = newPair("contact");
+    const persona = (contactId: string, status = "active") => insertRow("contact_personas", { contact_id: contactId, status });
+    persona(createContact({ name: "Another contact" }).id);
+    const survivors = survivorStatus ? persona(primaryId, survivorStatus) : null;
+    const secondarys = persona(secondaryId);
+    mergeContacts({ primaryContactId: primaryId, secondaryContactIds: [secondaryId] });
+    const staysActive = survivorStatus !== "active";
+    expect(getActivePersona(primaryId)?.id).toBe(staysActive ? secondarys : survivors);
+    expect(rowsWhere("contact_personas", "contact_id", primaryId, ["status"])).toContainEqual({
+      id: secondarys,
+      status: staysActive ? "active" : "superseded",
+    });
   });
 
   it("persona jobs: the secondary's jobs that could still complete end and stay with it, so none writes the survivor's persona", async () => {

@@ -825,6 +825,16 @@ describe("a writing item with a Personality (#832)", () => {
     expect(statusOf(itemId)).toBe(text === "Hello" ? "published" : "approved");
   });
 
+  it("makes no job and gives the reason when its text is blank once the Personality is read", async () => {
+    const { itemId, first, approve } = await failedWriting();
+    approve("Hello");
+    messages = 0;
+    duringPersonality = async () => approve("  ");
+    await expect(sendItem(itemId)).rejects.toThrow("text is required for original publish jobs");
+    expect(jobsOf(itemId).map(({ id }) => id)).toEqual([first]);
+    expect(messages).toBe(0);
+  });
+
   /** No agent takes the next attempt, and this happens before the post has its approval back. */
   async function sendWhile(itemId: string, change: () => Promise<unknown>) {
     agentTakesJob = false;
