@@ -1,20 +1,40 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GET as getChannels } from "@/app/api/contacts/[id]/channels/route";
+import { PATCH as patchChannel } from "@/app/api/contacts/[id]/channels/[channelId]/route";
+import { GET as getChannels, POST as postChannel } from "@/app/api/contacts/[id]/channels/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db, sqlite } from "@/lib/db/client";
-import { listContactChannels, updateContactChannel } from "@/lib/db/queries/contact-channels";
-import { createContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createContactChannel, listContactChannels, updateContactChannel } from "@/lib/db/queries/contact-channels";
+import { createContactEmployment, deleteContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
-import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
-import { contactChannels, contactEmployments } from "@/lib/db/schema";
+import { addOrgDomainAlias, ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
+import { contactChannels, contactEmployments, orgs, platformAccounts } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
+import { syncHimalayaMailScan } from "@/lib/platforms/gmail/himalaya-mail-scan";
 import { importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
 import { googleWays, resetGoogleTables, type GoogleCard } from "@/test/google-cards";
 
-const google = vi.hoisted(() => ({ people: [] as unknown[] }));
-vi.mock("@/lib/platforms/gmail/client", () => ({ getGoogleContacts: vi.fn(async () => ({ connections: google.people })) }));
+const google = vi.hoisted(() => ({ people: [] as unknown[], hasFailedPage: false }));
+vi.mock("@/lib/platforms/gmail/client", () => ({
+  getGoogleContacts: vi.fn(async (_account: string, { pageToken }: { pageToken?: string }) => {
+    if (pageToken) throw new Error("no answer");
+    return { connections: google.people, nextPageToken: google.hasFailedPage ? "2" : undefined };
+  }),
+}));
+
+const mailbox = vi.hoisted(() => ({ received: [] as unknown[] }));
+vi.mock("@/lib/mail/himalaya", async (original) => ({
+  ...(await original<typeof import("@/lib/mail/himalaya")>()),
+  listHimalayaEnvelopes: vi.fn(async (_alias: string, folder: string) => ({ envelopes: folder === "INBOX" ? mailbox.received : [], page: 1, pageSize: 50, hasMore: false })),
+}));
+/** The mail scan finds a message from Ida at this address, twice. */
+async function scanMail(addr: string): Promise<void> {
+  db.insert(platformAccounts).values({ id: "mail-account", platform: "gmail", displayName: "me@example.org", authType: "himalaya", metadata: JSON.stringify({ himalayaAlias: "me" }) }).onConflictDoNothing().run();
+  mailbox.received = [{ from: { name: "Ida Reed", addr }, date: new Date().toISOString() }];
+  for (let round = 1; round <= 2; round++) expect((await syncHimalayaMailScan("mail-account", { mode: "full" })).errors).toEqual([]);
+}
 
 type Bring = (...cards: GoogleCard[]) => Promise<unknown>;
 const linkedIn: Bring = async (...cards) =>
@@ -22,7 +42,7 @@ const linkedIn: Bring = async (...cards) =>
     firstName: "Ida", lastName: "Reed", url: "https://www.linkedin.com/in/ida-reed", email: emails[0] ?? "", company, position: title, connectedOn: "",
   })));
 const ways = googleWays(google);
-const sync: Bring = ways.at(-1)!.bring;
+const sync = ways.at(-1)!.bring;
 const WAYS: { way: string; bring: Bring; hasPhone: boolean }[] = [
   { way: "LinkedIn file", bring: linkedIn, hasPhone: false },
   ...ways.map(({ way, bring }) => ({ way: `Google, ${way}`, bring, hasPhone: true })),
@@ -49,7 +69,10 @@ function asBefore(isChanged: boolean): void {
 const storeWithPage = (title: string) =>
   invokeAgentTool("enrich_contact", { contactId: ida(), title, fieldSources: { title: { evidenceUrl: "https://example.com/team" } } });
 
-beforeEach(() => resetGoogleTables());
+beforeEach(() => {
+  resetGoogleTables();
+  google.hasFailedPage = false;
+});
 
 describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) => {
   it.each<[string, () => unknown, string | null]>([
@@ -138,6 +161,142 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     expect(jobs()).toEqual(["Alder, CEO", "Birch, CTO", "Cedar, Advisor"]);
   });
 
+  it("a company that was corrected in the job itself, also twice and back", async () => {
+    await bring(A);
+    await bring(B);
+    const { id } = current();
+    const correct = (company: string) => updateContact(ida(), {
+      employments: rows().map((job) => ({
+        id: job.id, title: job.title ?? undefined, isCurrent: job.isCurrent, ...(job.id === id ? { orgName: company } : { orgId: job.orgId }),
+      })),
+    });
+    correct("Elm");
+    for (const cards of [[B], [card("Birch", "Partner")], [card("Birch")], [A, B], [B, A], [A], [B]]) {
+      await bring(...cards);
+      expect(jobs()).toEqual(["Alder, CEO", "Elm, CTO *"]);
+    }
+    correct("Oak");
+    for (const cards of [[B], [card("Elm", "CTO")]]) {
+      await bring(...cards);
+      expect(jobs()).toEqual(["Alder, CEO", "Oak, CTO *"]);
+    }
+    // A new company still takes over, and the corrected job doesn't come back with its old company.
+    await bring(C);
+    for (let round = 1; round <= 2; round++) await bring(B);
+    expect(jobs()).toEqual(["Alder, CEO", "Cedar, Advisor *", "Oak, CTO"]);
+    updateContactEmployment(id, { orgId: ensureOrgByName("Birch", "test").id });
+    await bring(B);
+    await bring(card("Oak", "CTO"));
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, CTO *", "Cedar, Advisor"]);
+  });
+
+  it("a job whose company alone was corrected: the title follows the cards of the new company only", async () => {
+    await bring(B);
+    const { id, orgId } = current();
+    asBefore(false);
+    updateContactEmployment(id, { orgId: ensureOrgByName("Elm", "test").id });
+    for (const next of [B, card("Birch", "Partner"), card(undefined, "Partner")]) await bring(next);
+    expect(jobs()).toEqual(["Elm, CTO *"]);
+    for (const next of [card("Elm", "CTO"), B]) await bring(next);
+    expect(jobs()).toEqual(["Elm, CTO *"]);
+    updateContactEmployment(id, { orgId });
+    for (const next of [B, card("Birch", "Partner")]) await bring(next);
+    expect(jobs()).toEqual(["Birch, Partner *"]);
+  });
+
+  it.each<[string, () => unknown]>([
+    ["was entered as one", () => createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder").id, title: "Intern", isCurrent: false, source: "manual:link_contact_to_org" })],
+    ["is private", () => createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder").id, title: "Intern", isCurrent: false, scope: "local_only", source: "manual:link_contact_to_org" })],
+    ["an agent saw on a page", () => invokeAgentTool("enrich_contact", {
+      contactId: ida(), employmentObservations: [{ orgName: "Alder", title: "Intern", isCurrent: false, endedAt: 1_500_000_000, evidenceUrl: "https://example.com/ida" }],
+    })],
+    ["was the current one until somebody ended it", () => {
+      const { id } = createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder").id, title: "Intern", source: "manual:link_contact_to_org" });
+      updateContactEmployment(id, { isCurrent: false, endedAt: 1_500_000_000 });
+    }],
+  ])("a former job at the same company that %s doesn't hold the import back", async (how, enter) => {
+    await bring(A);
+    await enter();
+    for (const title of ["Partner", "Chair"]) await bring(card("Alder", title));
+    expect(jobs()).toEqual(["Alder, Chair *", "Alder, Intern"]);
+    resetGoogleTables();
+    await bring(card("Alder", "Intern"));
+    await bring(B);
+    deleteContactEmployment(rows().find((job) => !job.isCurrent)!.id);
+    await enter();
+    for (let round = 1; round <= 2; round++) await bring(A);
+    expect(jobs()).toEqual(["is private", "was the current one until somebody ended it"].includes(how) ? ["Alder, Intern", "Birch, CTO *"] : ["Alder, CEO *", "Alder, Intern", "Birch, CTO"]);
+  });
+
+  it("a mail scan decides nothing", async () => {
+    const at = (one: GoogleCard) => ({ ...one, emails: ["ida@birch.example"] });
+    await bring(at(A));
+    await bring(at(card("Birch")));
+    addOrgDomainAlias(current().orgId, "birch.example");
+    // The scan sees the current job again, and adds a second one at the company of another address.
+    await scanMail("ida@birch.example");
+    createContactChannel({ contactId: ida(), channelType: "email", value: "ida@fir.example", source: "test" });
+    await scanMail("ida@fir.example");
+    expect(rows().filter((job) => job.isCurrent)).toHaveLength(2);
+    await bring(at(A));
+    expect(jobs().filter((job) => job.endsWith("*"))).toEqual(["Alder, CEO *"]);
+    // As an earlier version left the job of the scan.
+    db.update(contactEmployments).set({ isCurrent: true, metadata: "{}", createdAt: 1000 }).where(eq(contactEmployments.source, "email_domain")).run();
+    await bring(at(B));
+    expect(jobs().filter((job) => job.endsWith("*"))).toEqual(["Birch, CTO *"]);
+    // Somebody here said so: now it stays.
+    updateContactEmployment(rows().find((job) => job.source === "email_domain")!.id, { isCurrent: true });
+    await bring(at(A));
+    expect(jobs().filter((job) => job.endsWith("*"))).toHaveLength(2);
+  });
+
+  it("a company that was typed without a title, also when a mail scan sees it", async () => {
+    const at = (one: GoogleCard) => ({ ...one, emails: ["ida@birch.example"] });
+    await bring(at(A));
+    updateContact(ida(), { company: "Birch" });
+    addOrgDomainAlias(current().orgId, "birch.example");
+    await scanMail("ida@birch.example");
+    await bring(at(A));
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, null *"]);
+  });
+
+  it("two current jobs, when only one is from the import", async () => {
+    await bring(A);
+    await bring(B);
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Fir").id, title: "Host", source: "manual:link_contact_to_org" });
+    await bring(A);
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, CTO *", "Fir, Host *"]);
+  });
+
+  it("nothing about the company, when the import alone says it changed back and forth", async () => {
+    for (const next of [A, B, A, B]) await bring(next);
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, CTO *"]);
+  });
+
+  it("an address and a number that were there and were made the main ones", async () => {
+    const next = { ...A, emails: [WORK, HOME], phone: "+14155550111" };
+    await bring({ ...A, phone: "+14155550100" });
+    await bring(next);
+    expect(mail()).toBe(WORK);
+    for (const { id, value } of listContactChannels(ida())) if ([HOME, "+14155550100"].includes(value)) updateContactChannel(id, { isPrimary: true });
+    for (let round = 1; round <= 2; round++) await bring(next);
+    expect(getContactById(ida())).toMatchObject({ email: HOME, ...(hasPhone ? { phone: "+14155550100" } : {}) });
+  });
+
+  it.runIf(hasPhone)("the main number follows the card that brought it", async () => {
+    for (const phone of ["+14155550100", "+14155550111"]) await bring({ ...A, phone });
+    await bring(A);
+    expect(getContactById(ida())!.phone).toBe("+14155550111");
+  });
+
+  it("an address, when a card with nothing else fits two contacts", async () => {
+    await bring(A);
+    const id = ida();
+    createContact({ name: "Ida Reed", email: HOME });
+    await bring({ ...card(undefined, undefined, WORK, "ida-Alder") }, card(undefined, undefined, HOME, ""));
+    expect(getContactById(id)).toMatchObject({ company: "Alder", email: HOME });
+  });
+
   it("the main address and number; those on the card are added", async () => {
     await bring({ ...A, phone: "+14155550100" });
     updateContact(ida(), { email: TYPED, phone: "+14155550199" });
@@ -199,11 +358,12 @@ describe("a LinkedIn file with a row that can't be placed", () => {
   const line = (company: string, position: string, account = "ida-reed", email = HOME) =>
     ({ firstName: "Ida", lastName: "Reed", url: account && `https://www.linkedin.com/in/${account}`, email, company, position, connectedOn: "" });
 
-  it.each<[string, () => void, ReturnType<typeof line>, object]>([
+  it.each<[string, () => void, ReturnType<typeof line>, object, string?]>([
     ["fits two contacts", () => void createContact({ name: "Ida Reed", email: HOME }), line("Birch", "CTO", ""), { updated: 1, skipped: 1, errors: [] }],
+    ["has only an address and fits two", () => void createContact({ name: "Ida Reed", email: HOME }), line("", "", ""), { updated: 1, skipped: 1, errors: [] }, "Alder"],
     ["fails", () => void sqlite.exec(`CREATE TEMP TRIGGER no_mail BEFORE INSERT ON contact_channels WHEN NEW.value = '${WORK}' BEGIN SELECT RAISE(ABORT, 'no room'); END`),
       line("Birch", "CTO", "ida-reed", WORK), { updated: 1, skipped: 0, errors: [expect.stringContaining("Ida Reed: no room")] }],
-  ])("keeps the current company and main address when it %s", async (_what, prepare, row, result) => {
+  ])("keeps the main address when it %s, and the current company if the row has one", async (_what, prepare, row, result, company = "Birch") => {
     importLinkedInCsv([line("Alder", "CEO"), line("Birch", "CTO")]);
     const id = ida();
     prepare();
@@ -212,7 +372,7 @@ describe("a LinkedIn file with a row that can't be placed", () => {
     } finally {
       sqlite.exec("DROP TRIGGER IF EXISTS no_mail");
     }
-    expect(getContactById(id)).toMatchObject({ company: "Birch", title: "CTO", email: HOME });
+    expect(getContactById(id)).toMatchObject({ company, email: HOME });
   });
 });
 
@@ -241,6 +401,17 @@ describe.each(ways)("a LinkedIn file and Google, $way, in turn", ({ bring }) => 
     expect(jobs()).toEqual(["Alder, Chair *"]);
   });
 
+  it("a title that isn't taken over is no job of its own later, whichever is first", async () => {
+    for (const [first, second] of [[linkedIn, bring], [bring, linkedIn]] as const) {
+      resetGoogleTables();
+      await first(C);
+      await second(card("Cedar", "CEO"));
+      await first(B);
+      for (let round = 1; round <= 2; round++) await second(card("Cedar", "CEO"));
+      expect(jobs()).toEqual(["Birch, CTO *", "Cedar, Advisor"]);
+    }
+  });
+
   it("a card with only the title that is there makes it follow, for a contact from an earlier version", async () => {
     await bring(A);
     asBefore(true);
@@ -262,9 +433,13 @@ describe("the note of an import", () => {
 
     const linked = await invokeAgentTool("link_contact_to_org", { contactId, orgId: ensureOrgByName("Cedar", "test").id, title: "Host" });
     const list = await getChannels(new Request("http://localhost") as never, { params: Promise.resolve({ id: contactId }) });
-    const answers = [getContactById(contactId), listContacts({}), linked, await invokeAgentTool("get_contact", { contactId }), await list.json()];
+    const send = (body: unknown) => new Request("http://localhost", { method: "POST", body: JSON.stringify(body) }) as never;
+    const posted = await postChannel(send({ channelType: "email", value: WORK, isPrimary: true }), { params: Promise.resolve({ id: contactId }) });
+    const patched = await patchChannel(send({ label: "Home", isPrimary: true }), { params: Promise.resolve({ id: contactId, channelId: channel.id }) });
+    expect([posted.status, patched.status]).toEqual([201, 200]);
+    const answers = [getContactById(contactId), listContacts({}), linked, await invokeAgentTool("get_contact", { contactId }), await list.json(), await posted.json(), await patched.json()];
     for (const answer of answers) expect(JSON.stringify(answer)).not.toContain(NOTE);
-    expect(getContactById(contactId)!.channels[0]!.metadata).toBe('{"kept":1}');
+    expect(getContactById(contactId)!.channels.find(({ id }) => id === channel.id)!.metadata).toBe('{"kept":1}');
   });
 
   it.each(["contacts", "companies"])("goes with the title when two %s become one", async (what) => {
@@ -284,4 +459,83 @@ describe("the note of an import", () => {
     await sync(card(name, "Partner"));
     expect(jobs()).toEqual([`${name}, Partner *`]);
   });
+
+  it.each(["the kept one", "the other one"])("when two contacts have the same, counts as decided here if it was on %s", async (which) => {
+    await sync({ ...A, emails: [HOME] });
+    await sync({ ...B, emails: [HOME] });
+    const imported = ida();
+    const typed = createContact({ name: "Ida Reed", email: HOME, company: "Birch", title: "CTO" }).id;
+    const [kept, other] = which === "the kept one" ? [typed, imported] : [imported, typed];
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [other] });
+    for (const next of [card("Birch", "Partner", WORK), card("Alder", "CEO", WORK)]) await sync(next);
+    expect([jobs(), mail()]).toEqual([["Alder, CEO", "Birch, CTO *"], HOME]);
+  });
+
+  it.each([true, false])("when two contacts become one, says who made the job current that is kept (the import: %s)", async (isImport) => {
+    await sync(A);
+    await sync(B);
+    const imported = ida();
+    const kept = createContact({ name: "Ida Reed", email: WORK }).id;
+    createContactEmployment({ contactId: kept, orgId: ensureOrgByName("Birch").id, title: "CTO", isCurrent: !isImport, source: "manual:link_contact_to_org" });
+    if (!isImport) updateContactEmployment(listContactEmployments(imported).find((job) => job.isCurrent)!.id, { isCurrent: false, source: "sync:gmail_contacts" });
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [imported] });
+    await sync(A);
+    expect(jobs()).toEqual(isImport ? ["Alder, CEO *", "Birch, CTO"] : ["Alder, CEO", "Birch, CTO *"]);
+  });
+
+  it.each<[string, () => unknown, string]>([
+    ["is private", () => db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.name, "Birch")).run(), "Birch"],
+    ["became part of another one", () => mergeOrgs({ primaryOrgId: ensureOrgByName("Fir", "test").id, secondaryOrgIds: [ensureOrgByName("Birch").id] }), "Fir"],
+    ["is on the other of two contacts", () => {
+      // It has the same job, so the two become one.
+      const kept = createContact({ name: "Ida Reed", email: WORK, company: "Elm", title: "CTO" }).id;
+      mergeContacts({ primaryContactId: kept, secondaryContactIds: [listContacts({}).data.find(({ id }) => id !== kept)!.id] });
+    }, "Birch"],
+  ])("keeps the company from before a correction when it %s", async (_what, change, name) => {
+    await sync(B);
+    updateContactEmployment(current().id, { orgId: ensureOrgByName("Elm", "test").id });
+    const before = ensureOrgByName("Birch").id;
+    change();
+    const { skipped, errors } = await sync(card(name, "Partner"));
+    expect([jobs(), skipped, errors]).toEqual([["Elm, CTO *"], 0, []]);
+    for (const answer of [getContactById(ida()), await invokeAgentTool("get_contact", { contactId: ida() })]) {
+      for (const hidden of [before, NOTE]) expect(JSON.stringify(answer)).not.toContain(hidden);
+    }
+  });
+});
+
+it("an address that the mail scan found follows a card that has another one first", async () => {
+  await scanMail(WORK);
+  await sync({ ...card(undefined, undefined, HOME, "ida-1"), emails: [HOME, WORK] });
+  expect(mail()).toBe(HOME);
+});
+
+it("an address that the mail scan found and an import brought too is that import's", async () => {
+  await scanMail(WORK);
+  await linkedIn(card(undefined, undefined, WORK));
+  await sync({ ...card(undefined, undefined, HOME, "ida-1"), emails: [HOME, WORK] });
+  expect(mail()).toBe(WORK);
+  await linkedIn(card(undefined, undefined, TYPED));
+  expect(mail()).toBe(TYPED);
+});
+
+it("values that Signals copied from before its tables stay until an import brings the same ones", async () => {
+  const contactId = createContact({ name: "Ida Reed" }).id;
+  createContactEmployment({ contactId, orgId: ensureOrgByName("Alder").id, title: "CEO", source: "backfill:contacts-company-title" });
+  createContactChannel({ contactId, channelType: "email", value: HOME, isPrimary: true, source: "backfill:contacts-scalars" });
+  const other = { ...card("Alder", "Partner"), emails: [WORK, HOME] };
+  await sync(other);
+  expect([jobs(), mail()]).toEqual([["Alder, CEO *"], HOME]);
+  for (const next of [card("Alder", "CEO"), other]) await sync({ ...next, id: other.id });
+  expect([jobs(), mail()]).toEqual([["Alder, Partner *"], WORK]);
+});
+
+it("a main address stays when Google didn't send every page, and one that is new is added", async () => {
+  await sync(A);
+  google.hasFailedPage = true;
+  await sync({ ...A, emails: [WORK] }).catch(() => undefined);
+  expect([mail(), listContactChannels(ida()).length]).toEqual([HOME, 2]);
+  google.hasFailedPage = false;
+  await sync({ ...A, emails: [WORK] });
+  expect(mail()).toBe(WORK);
 });
