@@ -1,15 +1,16 @@
-import { and, eq, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { contacts, graphEdges } from "@/lib/db/schema";
+import { graphEdges } from "@/lib/db/schema";
 import type { GraphEdge } from "@/lib/db/types";
 
-type Edge = Pick<GraphEdge, "edgeType" | "scope" | "srcId" | "dstId">;
+type Edge = Pick<GraphEdge, "edgeType" | "scope" | "srcType" | "dstType">;
 
-/** Archiving a contact removes its links, except a private connection with the owner. */
-export function isPrivateOwnerConnection({ edgeType, scope, srcId, dstId }: Edge): boolean {
-  if (edgeType !== "connected_to" || scope !== "local_only") return false;
-  return db.select({ id: contacts.id }).from(contacts)
-    .where(and(inArray(contacts.id, [srcId, dstId]), eq(contacts.isSelf, true))).get() !== undefined;
+/**
+ * Archiving a contact removes its links, except a private connection with a person. Whether that is the
+ * owner doesn't matter, because somebody else can be marked as the owner later.
+ */
+export function isPrivateConnection({ edgeType, scope, srcType, dstType }: Edge): boolean {
+  return edgeType === "connected_to" && scope === "local_only" && srcType === "contact" && dstType === "contact";
 }
 
 /**
@@ -24,9 +25,9 @@ export function isNotPrivateConnectionWithArchived(askedFor = ""): SQL {
       AND json_type(c.metadata, '$.archived') <> 'true' END))`;
 }
 
-/** The IDs of the private connections with the owner that a contact kept when it was archived. */
+/** The IDs of the private connections that a contact kept when it was archived. */
 export function listKeptConnections(contactId: string): string[] {
   return db.select().from(graphEdges)
     .where(and(not(isNotPrivateConnectionWithArchived()), or(eq(graphEdges.srcId, contactId), eq(graphEdges.dstId, contactId))))
-    .all().flatMap((edge) => (isPrivateOwnerConnection(edge) ? [edge.id] : []));
+    .all().flatMap((edge) => (isPrivateConnection(edge) ? [edge.id] : []));
 }

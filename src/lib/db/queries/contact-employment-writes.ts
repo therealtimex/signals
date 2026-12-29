@@ -13,7 +13,7 @@ import {
 } from "@/lib/db/queries/contact-employments";
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
-import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { fillPrivateEntry, listPrivateIds } from "@/lib/db/queries/private-entries";
 import { readJobValuePage } from "@/lib/contacts/field-evidence";
 import { canImportTitle, canReplace, hasFixedTitle, importedFrom, noteAfterWrite, noteOfSameValue, wasAtCompany } from "@/lib/db/import-notes";
 import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
@@ -236,6 +236,34 @@ function nameStoredJobs(entries: EmploymentInput[], existing: ContactEmployment[
   return [...entries.filter(({ id }) => id), ...unnamed.map((entry) => ({ ...entry, id: ids.get(entry) }))];
 }
 
+/** Private rows, and jobs at a private company. */
+function listPrivateJobIds(jobs: ContactEmployment[]): Set<string> {
+  const privateOrgIds = listPrivateIds("org", jobs.map((row) => row.orgId));
+  return new Set(jobs.flatMap((row) => (row.scope === "local_only" || privateOrgIds.has(row.orgId) ? [row.id] : [])));
+}
+
+/** A list fills an empty title or start of a private job. It leaves the company, the end and whether the job is current. */
+function fillPrivateJob(row: ContactEmployment, { orgId, orgName, title, startedAt, endedAt, isCurrent }: EmploymentInput) {
+  const { fields, kept } = fillPrivateEntry<ContactEmployment>(row, { title, startedAt });
+  if (orgId?.trim() || orgName?.trim()) kept.unshift("company");
+  if (endedAt !== undefined) kept.push("endedAt");
+  if (isCurrent !== undefined) kept.push("isCurrent");
+  return { fields, kept };
+}
+
+/** The entries that name a private job by id, each with what `syncEmploymentInputs` with `keepPrivate` leaves as it was. */
+export function findKeptJobValues(contactId: string, employments: EmploymentInput[]): { entry: number; kept: string[] }[] {
+  const jobs = listContactEmployments(contactId);
+  const privateIds = listPrivateJobIds(jobs);
+  return employments.flatMap((employment, entry) => {
+    const row = jobs.find(({ id }) => id === employment.id && privateIds.has(id));
+    if (!row || !hasCompany(employment)) return [];
+    const { fields, kept } = fillPrivateJob(row, employment);
+    Object.assign(row, fields);
+    return [{ entry, kept }];
+  });
+}
+
 function applyEmploymentInputs(
   contactId: string,
   employments: EmploymentInput[],
@@ -243,8 +271,15 @@ function applyEmploymentInputs(
   provenance: CreationProvenance | undefined,
   keepPrivate: boolean,
 ): void {
+  const privateIds = keepPrivate ? listPrivateJobIds(listContactEmployments(contactId)) : new Set<string>();
   for (const employment of employments) {
     if (employment.id) {
+      const known = privateIds.has(employment.id) ? getContactEmploymentById(employment.id) : undefined;
+      if (known) {
+        const { fields } = fillPrivateJob(known, employment);
+        if (Object.keys(fields).length > 0) updateContactEmployment(known.id, { title: fields.title, startedAt: fields.startedAt });
+        continue;
+      }
       updateEmploymentInPlace(contactId, employment, source, provenance);
       continue;
     }
@@ -262,9 +297,10 @@ function applyEmploymentInputs(
 
 /**
  * Replace the contact's employment set with the provided inputs (full sync). With `keepPrivate`, the
- * private jobs that the inputs don't name by id stay: private rows, and jobs at a private company.
- * An entry with the id of one, but without a company, is left out. A list with entries, none of which can be stored, changes
- * nothing. An entry without an id keeps the job that has the same company, title and start, with `keepPrivate` a shared one.
+ * private jobs stay: private rows, and jobs at a private company. One that an input names by id, with a company, gets what
+ * it lacks. An entry with the id of one, but without a company, is left out. A list with entries, none of which can be stored,
+ * changes nothing. An entry without an id keeps the job that has the same company, title and start, with `keepPrivate` a shared
+ * one.
  */
 export function syncEmploymentInputs(
   contactId: string,
@@ -278,9 +314,7 @@ export function syncEmploymentInputs(
   const active = employments.filter((employment) => isStorable(contactId, employment, keepPrivate));
   if (employments.length > 0 && active.length === 0) return;
   const existing = listContactEmployments(contactId);
-  const privateOrgIds = keepPrivate ? listPrivateIds("org", existing.map((row) => row.orgId)) : new Set<string>();
-  const isKept = (row: ContactEmployment) =>
-    keepPrivate && (row.scope === "local_only" || privateOrgIds.has(row.orgId));
+  const keptIds = keepPrivate ? listPrivateJobIds(existing) : new Set<string>();
 
   db.transaction(() => {
     const entries = nameStoredJobs(
@@ -290,7 +324,7 @@ export function syncEmploymentInputs(
     );
     const namedIds = new Set(entries.map(({ id }) => id));
     for (const row of existing) {
-      if (!namedIds.has(row.id) && !isKept(row)) deleteContactEmployment(row.id);
+      if (!namedIds.has(row.id) && !keptIds.has(row.id)) deleteContactEmployment(row.id);
     }
 
     applyEmploymentInputs(contactId, entries, source, provenance, keepPrivate);
@@ -418,7 +452,7 @@ function isClosed(jobs: ContactEmployment[]): boolean {
  * First it is decided which company is the current one. A company where the contact has no job yet takes over, the last one
  * of several, unless a later card has the company of a current job. Without such a new company, the current jobs stay when
  * any card has the company of one, or a job whose end was recorded. They also stay when anybody but this source or a mail scan
- * made one of them current, and when there is none. Otherwise the job on the last card whose job isn't private becomes
+ * made a shared one of them current, and when no shared one is current. Otherwise the job on the last card whose job isn't private becomes
  * current, also with a new title. Of equal former jobs, the one stored last is used.
  *
  * Then the other cards: when none of the titles on them is stored for their company, the last one replaces the title of a
@@ -467,7 +501,9 @@ export function applyCardJobs(
     });
     const lastCurrent = onCards.findLastIndex(({ current }) => current);
     const present = stored.filter((job) => job.isCurrent);
-    const isFromHere = present.length > 0 && present.every((job) => canReplace(job, from) && !readJobValuePage(job, "company"));
+    const sharedPresent = present.filter(isSharedEmployment);
+    const canEnd = (job: ContactEmployment) => canReplace(job, from) && !readJobValuePage(job, "company");
+    const isFromHere = sharedPresent.length > 0 && sharedPresent.every(canEnd);
     const staysAsItIs = isPartial || lastCurrent >= 0 || !isFromHere || onCards.some(({ same }) => isClosed(same));
     const next =
       onCards.findLast(({ here }, at) => here.length === 0 && at > lastCurrent) ??
@@ -485,7 +521,9 @@ export function applyCardJobs(
     if (!next) return;
 
     const now = Math.floor(Date.now() / 1000);
-    for (const job of present) endLegacyEmployment(job, now);
+    // A former job that comes back ends no private job that was decided here; a new company ends every current job.
+    const isNew = next.here.length === 0;
+    for (const job of present) if (isNew || isSharedEmployment(job) || canEnd(job)) endLegacyEmployment(job, now);
     const resumed = next.same.findLast(canResume);
     if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, source });
     else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });

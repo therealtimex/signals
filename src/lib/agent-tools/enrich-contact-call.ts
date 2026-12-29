@@ -51,7 +51,7 @@ export function enrichContactCall(input: EnrichContactInput): EnrichContactAnswe
       result.previousScore = named.previousScore;
     }
     if (linkedinConnection) {
-      const { isProjected, field } = recordConnection(contactId);
+      const { isProjected, field } = recordConnection(contactId, includeLocalOnly);
       result.fields?.push(field);
       result.connectionProjected = isProjected;
     }
@@ -107,9 +107,9 @@ function takeName(contactId: string, { name, byAddress }: NonNullable<EnrichCont
   return { field, previousScore: contact.enrichmentScore };
 }
 
-function recordConnection(contactId: string): { isProjected: boolean; field: EnrichFieldResult } {
+function recordConnection(contactId: string, includeLocalOnly?: boolean): { isProjected: boolean; field: EnrichFieldResult } {
   const field = "linkedinConnection";
-  const before = findOwnerConnection(contactId);
+  const before = findOwnerConnection(contactId, { sharedOnly: !includeLocalOnly });
   const isProjected = Boolean(projectOwnerConnectedTo(contactId, "import:linkedin_csv", "shared", { evenIfArchived: true }));
   const ownerId = getOwnerContactId();
   if (!ownerId) return { isProjected, field: { field, outcome: "missing_dependency", missing: "owner" } };

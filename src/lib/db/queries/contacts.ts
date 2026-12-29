@@ -815,7 +815,7 @@ export function countContactsWithEmail(): number {
   return result?.value ?? 0;
 }
 
-/** Marks the contact and removes its links, except a private connection with the owner, in one transaction. */
+/** Marks the contact and removes its links, except a private connection with a person, in one transaction. */
 export function archiveContact(
   id: string,
   reason: string,

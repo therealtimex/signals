@@ -24,6 +24,8 @@ export async function GET(
   }
 
   const search = new URL(req.url).searchParams;
+  const includeLocalOnly = search.get("includeLocalOnly") === "true";
+  if (org.scope === "local_only" && !includeLocalOnly) return NextResponse.json({ data: [], total: 0, redacted: true });
   const result = listOrgPeople(id, {
     q: search.get("q") ?? undefined,
     employment: (search.get("employment") as "current" | "former" | "all") ?? undefined,
@@ -32,7 +34,8 @@ export async function GET(
     dir: (search.get("dir") as "asc" | "desc") ?? undefined,
     page: Number(search.get("page") ?? 1),
     pageSize: Number(search.get("pageSize") ?? 25),
-    includeLocalOnly: search.get("includeLocalOnly") === "true",
+    includeLocalOnly,
+    sharedEmailsOnly: true,
   });
   return NextResponse.json(result);
 }

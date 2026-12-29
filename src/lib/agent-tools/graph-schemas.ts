@@ -263,7 +263,7 @@ export const upsertEdgeSchema = z.object({
   edgeType: z.string().min(1),
   weight: z.number().optional(),
   properties: z.record(z.unknown()).optional().describe(
-    "Replaces the stored properties; on a private edge only with includeLocalOnly: true, otherwise they stay as they are, unless none are stored. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it.",
+    "Replaces the stored properties. On a private edge, and on one that query_graph leaves out with a private niche, company or launch, only with includeLocalOnly: true; otherwise they stay as they are, unless none are stored. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it.",
   ),
   propertiesPrivate: z.record(z.unknown()).optional(),
   scope: z.enum(["shared", "local_only"]).optional().describe(
@@ -273,7 +273,7 @@ export const upsertEdgeSchema = z.object({
     "Contact connected_to and follows always store agent:upsert_edge, keeping agent evidence separate from import/sync sources. Accepted as given for other edge types.",
   ),
   includeLocalOnly: privateFlag(
-    "Default false: a private edge stays private, only its empty values are filled, and `kept` names the sent values that were left as they were. true: values and scope are stored as sent. A private relationship stays private either way.",
+    "Default false: a private edge stays private. Of a private edge, and of one that query_graph leaves out with a private niche, company or launch, only empty values are filled, and `kept` names the sent values that were left as they were; properties count as one value. true: values and scope are stored as sent. A private relationship stays private either way.",
   ),
 });
 

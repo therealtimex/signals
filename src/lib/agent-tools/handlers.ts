@@ -102,7 +102,7 @@ import { MergeContactsError, mergeContacts, mergedIntoContactId, resolveSurvivin
 import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
-import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
+import { findKeptJobValues, validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
 import {
   contactsWithChannel, createCardMatcher, createMergedNames, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId, type ContactsByHandle, type KnownContact, type MergedNames,
 } from "@/lib/platforms/gmail/find-known-contact";
@@ -1580,6 +1580,13 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
       continue;
     }
     updates[key] = value;
+  }
+
+  for (const { entry, kept } of includeLocalOnly ? [] : findKeptJobValues(contactId, fields.employments ?? [])) {
+    if (kept.length === 0) continue;
+    warnings.push(
+      `employments[${entry}] is a private job. The list left as it was: ${kept.join(", ")}. includeLocalOnly: true lets a call replace its values.`,
+    );
   }
 
   const writesGoal = fields.relationshipGoal !== undefined || fields.relationshipGoalStatus !== undefined;

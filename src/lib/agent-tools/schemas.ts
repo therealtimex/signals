@@ -390,7 +390,7 @@ export const updateContactSchema = z.object({
     ),
   is_self: z.boolean().optional(),
   includeLocalOnly: privateFlag(
-    "Default false: private channels and employments that are missing from channels[] and employments[] are kept. true: both lists replace everything, private rows included, and the answer shows private values.",
+    "Default false: private channels and employments that are missing from channels[] and employments[] are kept, and a private employment that the list names by id, with a company, gets from the list only the title and startedAt that it lacks; a warning names what the list left. An entry without an id leaves a private employment with the same company, title and start as it is. true: both lists replace everything, private rows included, and the answer shows private values.",
   ),
 });
 
@@ -497,7 +497,7 @@ export const enrichContactSchema = z.object({
     .max(50)
     .optional(),
   includeLocalOnly: privateFlag(
-    "Return private values that the contact has already. Default false: such a field answers kept_existing without the value.",
+    "Return private values that the contact has already. Default false: such a field answers kept_existing without the value, and a private connection written, as for a contact without one.",
   ),
 });
 
