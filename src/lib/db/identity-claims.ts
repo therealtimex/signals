@@ -167,6 +167,15 @@ export class PlatformAccountConflictError extends Error {
   }
 }
 
+/** What a contact route answers then, whoever has the account: it doesn't say who that is. */
+export const PLATFORM_ACCOUNT_TAKEN = "This platform account is already on a contact or company in Signals.";
+
+/** An organization has the account (the class above), or a contact (the unique index). */
+export function isPlatformAccountTaken(error: unknown): boolean {
+  return error instanceof PlatformAccountConflictError ||
+    (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "SQLITE_CONSTRAINT_UNIQUE");
+}
+
 /** Reject when the same platform account is claimed across contact and org identity tables. */
 export function assertPlatformAccountUnclaimed(
   platform: string,

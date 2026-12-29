@@ -3,7 +3,8 @@ import { z } from "zod";
 import { listContacts, createContact } from "@/lib/db/queries/contacts";
 import { fillContactProfileMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import { db } from "@/lib/db/client";
-import { PlatformAccountConflictError } from "@/lib/db/identity-claims";
+import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
+import { isPlatformAccountTaken, PLATFORM_ACCOUNT_TAKEN } from "@/lib/db/identity-claims";
 import { resolveContactCompanyFields } from "@/lib/contact-org-api";
 import {
   contactIdentityInputSchema,
@@ -23,15 +24,6 @@ import {
   enrichmentTierToScoreRange,
   parseContactListSort,
 } from "@/lib/contacts/list-filters";
-
-function isUniqueConstraintError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE"
-  );
-}
 
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -207,7 +199,12 @@ export async function POST(req: NextRequest) {
     // Re-fetch to include the newly created identity
     const { getContactById } = await import("@/lib/db/queries/contacts");
     const result = getContactById(contact.id);
-    return NextResponse.json(result, { status: 201 });
+    // A picture that wasn't stored is named, in the form that an edit has (`updateContactWithProfile`).
+    const notStored = [
+      ...(data.avatarUrl?.trim() && !usableAvatarUrl(data.avatarUrl) ? [{ field: "avatarUrl", reason: "invalid_address" }] : []),
+      ...(data.photoUrl?.trim() && data.photoUrl.trim() !== result?.photoUrl ? [{ field: "photoUrl", reason: "derived_field" }] : []),
+    ];
+    return NextResponse.json(notStored.length > 0 ? { ...result, notStored } : result, { status: 201 });
   } catch (error) {
     if (error instanceof ChannelWriteError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -218,14 +215,8 @@ export async function POST(req: NextRequest) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.errors }, { status: 400 });
     }
-    if (error instanceof PlatformAccountConflictError) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    }
-    if (isUniqueConstraintError(error)) {
-      return NextResponse.json(
-        { error: "A platform identity with this platform and user ID already exists" },
-        { status: 409 },
-      );
+    if (isPlatformAccountTaken(error)) {
+      return NextResponse.json({ error: PLATFORM_ACCOUNT_TAKEN }, { status: 409 });
     }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
