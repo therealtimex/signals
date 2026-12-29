@@ -78,7 +78,7 @@ Row click navigates to `/dashboard/simulations/[runId]` (whole-row link, list id
 1. **Header block:** back link `← {variant.label ?? "Untitled"}` → variant detail (§2 fallback: `← Launches`); title "Simulation run" + monospace short id; badges: run `status`, `source` (outline), `batchId` (outline, when set), **Private launch** when lineage launch is `local_only`. Lineage line under the title: `{launch.name} (link) · {variant.label} (link)` — with the back link this is the full launch → variant → run hierarchy (decision §5.2).
 2. **Error callout** — only when `status` is `failed` or `cancelled`: full-width destructive-muted bordered `div` (the #55 guard-callout pattern): **"Run {failed|cancelled}"** + `error` text (null → "No error message was recorded.").
 3. **In-progress note** — only when `pending`/`running`: muted line "This run is still in progress — results appear as the terminal agent records them."
-4. **Aggregates card** — definition rows: predicted score (+confidence), prediction model, agent count, `populationSpec` summary (`sampleSize` + any `nicheIds` count; raw keys in a small `<pre>` like #55's audience card), started/completed timestamps, `workflowRunId` when set (plain mono text — provenance, no route to link).
+4. **Aggregates card** — definition rows: predicted score (+confidence), prediction model, agent count, `populationSpec` summary (`sampleSize` + any `nicheIds` count; raw keys in a small `<pre>` like #55's audience card; since #86, one of only niches or only contacts in words: ui-4.6 §11, §12), started/completed timestamps, `workflowRunId` when set (plain mono text — provenance, no route to link).
 5. **Agent results card** — §3.4 client table.
 6. **Calibration card** — §3.3.
 

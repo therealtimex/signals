@@ -108,7 +108,6 @@ describe("the audience of a launch", () => {
     ["no niche", { nicheIds: [] }],
     ["single contacts too", { nicheIds: ["n"], contactIds: ["c"] }],
     ["an unknown field", { nicheIds: ["n"], region: "EU" }],
-    ["no contact", { contactIds: [] }],
     ["a contact that isn't text", { contactIds: ["c", 7] }],
     ["contacts and an unknown field", { contactIds: ["c"], seed: 7 }],
     ["a niche that isn't text", { nicheIds: ["n", 7] }],
@@ -163,6 +162,8 @@ describe("the audience of a launch", () => {
       const named = simulate(upsertLaunch({ name: "Named", audienceSpec: { contactIds: [ana, bo] } }));
       const empty = simulate(upsertLaunch({ name: "Niche", audienceSpec: { nicheIds: [upsertNiche({ name: "Empty" }).id] } }));
       for (const { run, agents } of [named, empty]) expect([run.status, run.agentCount, agents]).toEqual(["pending", 0, []]);
+      expect(describeAudience(named.run.populationSpec)?.namedCount).toBe(0);
+      expect(describeLaunchAudience(spec({ contactIds: [] }))).toBeNull();
     });
 
     it("leaves IDs that a caller sends for a run as they are", () => {

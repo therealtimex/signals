@@ -126,9 +126,11 @@ describe("choosing people on the map", () => {
     expect([...map().chosen.keys()]).toEqual([ids.Bo, ids.Ana]);
     expect(map().onAreaDrawn).toBeNull();
 
+    await press("Choose people");
     await press("Clear");
     expect(map().chosen.size).toBe(0);
     expect(announced()).toBe("0 people chosen.");
+    expect(document.activeElement!.textContent).toBe("Choose people");
   });
 
   it("the list finds people by name and niche and chooses all that it shows", async () => {

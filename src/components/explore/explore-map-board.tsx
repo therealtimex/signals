@@ -43,14 +43,16 @@ export function ExploreMapBoard({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [highlightedNicheId, setHighlightedNicheId] = useState<string | null>(null);
   const [layers, setLayers] = useState<ExploreMapLayers>({ follows: true, niches: true });
-  const [mode, setMode] = useState<ChoiceMode>("off");
+  // Null until choosing was on for the first time: then there is no number to announce yet.
+  const [mode, setMode] = useState<ChoiceMode | null>(null);
+  const isChoosing = mode === "choose" || mode === "area";
   const mapRef = useRef<HTMLDivElement>(null);
   const niches = useMemo(() => listExploreMapNiches(nodes), [nodes]);
   const people = useMemo(() => listExploreMapPeople(nodes), [nodes]);
   const highlighted = niches.find((niche) => niche.entityId === highlightedNicheId);
 
   const handleContactClick = (contactId: string) => {
-    if (mode === "off") return onContactClick(contactId);
+    if (!isChoosing) return onContactClick(contactId);
     const person = people.find(({ id }) => id === contactId);
     if (person) onChosenChange(toggleChosen(chosen, person));
   };
@@ -90,7 +92,7 @@ export function ExploreMapBoard({
         {children}
         {/* Over the map, so that the map keeps its size when a niche is highlighted or somebody chosen. */}
         <ExploreMapChoice
-          mode={mode}
+          mode={mode ?? "off"}
           onModeChange={setMode}
           people={people}
           chosen={chosen}
@@ -106,11 +108,13 @@ export function ExploreMapBoard({
           ) : null}
         </ExploreMapChoice>
         <p role="status" className="sr-only">
-          {mode !== "off" || chosen.size > 0
+          {isChoosing || chosen.size > 0
             ? `${formatPeopleCount(chosen.size)} chosen.`
             : highlighted
               ? `A link after the map’s controls starts a launch for ${highlighted.label}.`
-              : ""}
+              : mode === "off"
+                ? "0 people chosen."
+                : ""}
         </p>
         <div ref={mapRef} className="absolute inset-0 overflow-hidden rounded-b-xl">
           {size.width > 0 && size.height > 0 ? (

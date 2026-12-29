@@ -27,7 +27,8 @@ export function ExploreMapArea({ onDrawn, onCancel }: ExploreMapAreaProps) {
   const area = drag && areaBetween(drag.from, drag.to);
 
   const cancelOnEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Escape") onCancel();
+    // An open dialog has taken its Escape already.
+    if (event.key === "Escape" && !event.defaultPrevented) onCancel();
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => cancelOnEscape(event);
@@ -35,9 +36,13 @@ export function ExploreMapArea({ onDrawn, onCancel }: ExploreMapAreaProps) {
     return () => document.removeEventListener("keydown", listener);
   }, []);
 
+  // The pointer stays captured outside the map; the area ends at its edge.
   const pointIn = (event: PointerEvent<HTMLDivElement>): Point => {
     const box = event.currentTarget.getBoundingClientRect();
-    return { x: event.clientX - box.left, y: event.clientY - box.top };
+    return {
+      x: Math.min(Math.max(event.clientX - box.left, 0), box.width),
+      y: Math.min(Math.max(event.clientY - box.top, 0), box.height),
+    };
   };
 
   return (

@@ -43,11 +43,13 @@ export type NewLaunchAudience = NewNicheAudience | { contactIds: string[] };
 type StoredAudience = { kind: "nicheIds" | "contactIds"; ids: string[]; sampleSize: number | null };
 
 /** Only an audience of niches or of contacts, and nothing else, can be said in words; null for every other one. */
-function readAudience(raw: string | null | undefined): StoredAudience | null {
+function readAudience(raw: string | null | undefined, ofRun = false): StoredAudience | null {
   const { sampleSize = null, ...others } = parseAudienceSpec(raw);
   const [[kind, ids] = [], ...more] = Object.entries(others);
   if ((kind !== "nicheIds" && kind !== "contactIds") || more.length > 0) return null;
-  if (!Array.isArray(ids) || ids.length === 0) return null;
+  if (!Array.isArray(ids)) return null;
+  // A run stores no contacts when nobody was left of those that its launch names.
+  if (ids.length === 0 && !(ofRun && kind === "contactIds")) return null;
   if (!ids.every((id): id is string => typeof id === "string" && id !== "")) return null;
   if (sampleSize === null) return { kind, ids: [...new Set(ids)], sampleSize };
   if (typeof sampleSize !== "number" || !Number.isInteger(sampleSize) || sampleSize < 1) return null;
@@ -76,7 +78,7 @@ function inWords({ kind, ids, sampleSize }: StoredAudience): AudienceInWords {
 
 /** The stored audience of a run, its niches with the names they have today. */
 export function describeAudience(raw: string | null | undefined): AudienceInWords | null {
-  const audience = readAudience(raw);
+  const audience = readAudience(raw, true);
   return audience && inWords(audience);
 }
 

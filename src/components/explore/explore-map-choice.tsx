@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { Rocket } from "lucide-react";
 import { LaunchDialog } from "@/app/dashboard/launches/launch-dialog";
 import { getLaunchDetailHref } from "@/app/dashboard/launches/launches-list-utils";
@@ -17,7 +17,9 @@ export type ChoiceMode = "off" | "choose" | "area";
 /** Over the drawn map, a see-through button can't be read. */
 const OVER_MAP = "dark:bg-background dark:hover:bg-accent";
 
-function ModeButton({ isOn, ...props }: { isOn: boolean; onClick: () => void; children: string }) {
+type ModeButtonProps = { isOn: boolean; onClick: () => void; children: string; ref?: Ref<HTMLButtonElement> };
+
+function ModeButton({ isOn, ...props }: ModeButtonProps) {
   return (
     <Button variant={isOn ? "default" : "outline"} size="sm" className={cn(!isOn && OVER_MAP)} aria-pressed={isOn} {...props} />
   );
@@ -65,9 +67,15 @@ export function ExploreMapChoice({
   children,
 }: ExploreMapChoiceProps) {
   const isOn = mode !== "off";
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const clear = () => {
+    onChosenChange(new Map());
+    // The pressed button goes away with the choice.
+    toggleRef.current?.focus();
+  };
   return (
     <div className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex flex-wrap items-center gap-2 *:pointer-events-auto">
-      <ModeButton isOn={isOn} onClick={() => onModeChange(isOn ? "off" : "choose")}>
+      <ModeButton ref={toggleRef} isOn={isOn} onClick={() => onModeChange(isOn ? "off" : "choose")}>
         Choose people
       </ModeButton>
       {isOn ? (
@@ -89,7 +97,7 @@ export function ExploreMapChoice({
       ) : null}
       {chosen.size > 0 ? (
         <>
-          <Button variant="outline" size="sm" className={OVER_MAP} onClick={() => onChosenChange(new Map())}>
+          <Button variant="outline" size="sm" className={OVER_MAP} onClick={clear}>
             Clear
           </Button>
           <NewLaunchButton contactIds={[...chosen.keys()]} />

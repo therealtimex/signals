@@ -294,7 +294,7 @@ describe("ExploreMapCanvas", () => {
     expect(arc.mock.calls.map(([x, y]) => [x, y])).toEqual([[400, 0]]);
   });
 
-  it("takes the contacts inside a drawn area, from any corner, and Escape cancels it", async () => {
+  it("takes the contacts inside a drawn area of the map, from any corner, and Escape cancels it", async () => {
     const onAreaDrawn = vi.fn();
     const onAreaCancel = vi.fn();
     await render({ onAreaDrawn, onAreaCancel });
@@ -304,6 +304,8 @@ describe("ExploreMapCanvas", () => {
     // Else the page scrolls with the finger.
     expect(area.classList).toContain("touch-none");
     area.setPointerCapture = () => {};
+    // The map ends between Alice and Bruno.
+    area.getBoundingClientRect = () => new DOMRect(0, 0, 250, 600);
     const point = (type: string, clientX: number, clientY: number, isPrimary = true) =>
       act(async () => {
         area.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX, clientY, isPrimary }));
@@ -312,8 +314,12 @@ describe("ExploreMapCanvas", () => {
     await point("pointerdown", 0, 0, false);
     await point("pointermove", 200, 60);
     await point("pointerup", 150, 50);
-    expect(onAreaDrawn.mock.calls).toEqual([[["a", "b"]]]);
+    expect(onAreaDrawn.mock.calls).toEqual([[["a"]]]);
 
+    const takenByDialog = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    takenByDialog.preventDefault();
+    document.dispatchEvent(takenByDialog);
+    expect(onAreaCancel).not.toHaveBeenCalled();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(onAreaCancel).toHaveBeenCalledOnce();
   });
