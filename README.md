@@ -48,13 +48,13 @@ Import posts and mentions from X, LinkedIn, and Gmail. Filter by platform to foc
 Create, update, and track tasks with status and priority. Link tasks to contacts for relationship-aware workflows.
 
 ### Automation Hub
-Three-tab Automation page — **Agents** (gallery + builder), **Actions** (platform sync operations), **Runs** (execution history). Agent templates are configured in Signals; execution is driven by RealTimeX terminal agents via `/api/agent-tools`. Six workflow types: sync, enrich, search, prune, sequence, and agent. Agent gallery with 10 seed agents (3 search, 3 enrich, 2 prune, plus user-created), activation dialog for quick setup. User agent builder lets you clone any system agent and customize it. Actions tab consolidates all sync operations (X, LinkedIn, Gmail) with platform connection awareness. Four visualization modes (list, kanban, swimlane, graph) with run/step observability. Cron-based workflow scheduling with presets, custom expressions, and a 60-second background runner.
+Three-tab Automation page — **Agents** (gallery + builder), **Actions** (platform sync operations), **Runs** (execution history). Agent templates are configured in Signals; execution is driven by RealTimeX terminal agents via `/api/agent-tools`. Six workflow types: sync, enrich, search, prune, sequence, and agent. Agent gallery with 10 seed agents (3 search, 3 enrich, 2 prune, plus user-created), activation dialog for quick setup. User agent builder lets you clone any system agent and customize it. Actions tab consolidates all sync operations (X, LinkedIn, Gmail) with platform connection awareness. Four visualization modes (list, kanban, swimlane, graph) with run/step observability. Recurring runs are scheduled in RealTimeX.
 
 ### Prune & Archive
 Metadata-based contact archiving from prune workflows — contacts are soft-archived (restorable, not deleted). Archive and restore from workflow detail or individual contact pages. "Show Archived" toggle in the contacts list with visual indicators for archived rows.
 
 ### Workflow Scheduling
-Cron-based scheduling with common presets (hourly, daily, weekly) and custom cron expressions. Next-run preview and per-template config overrides. Auto-execution via a 60-second background runner initialized through Next.js instrumentation.
+Schedule a workflow in RealTimeX, as an Agent Flow or a calendar event. When it fires, the agent calls back into Signals, and the run shows up under **Runs**.
 
 ### Smart Search
 Dual search providers: Serper for broad discovery (Google results), Tavily for deep research. Intelligent routing by workflow type and query patterns with automatic failover. Combined free tiers across both providers.
@@ -192,15 +192,17 @@ src/
 npm run dev              # Next.js dev server (Turbopack)
 npm run check:all        # Full gate: typecheck, lint, tests, migrate, build (set SIGNALS_DATA_DIR first)
 npm run check            # The same without the build (set SIGNALS_DATA_DIR too)
-npm run build            # Production build
+npm run build            # Production build; migrates the database, too (set SIGNALS_DATA_DIR first)
 npm run build:cli        # Compile CLI entry point
 npm run db:generate      # Generate Drizzle migrations from schema
-npm run db:migrate       # Apply pending migrations
+npm run db:migrate       # Apply pending migrations (set SIGNALS_DATA_DIR first)
 npm run db:studio        # Open Drizzle Studio (DB browser)
 npm run test             # Run Vitest (watch mode)
 npm run test:run         # Run Vitest once (CI)
 npm run lint             # ESLint
 ```
+
+`check`, `check:all`, `build` and `db:migrate` migrate the database in `SIGNALS_DATA_DIR`. Unless you set it in the shell, that is normally your own one in `~/.signals`. To use a throwaway folder, run `export SIGNALS_DATA_DIR=$(mktemp -d)` first. In an empty folder, run `npm run db:migrate` before `npm run build`, or the build can fail; `npm run check:build` runs both.
 
 See [docs/qa/README.md](./docs/qa/README.md) for the quality gate and CI, the checklist before a release, regression areas and quality numbers.
 
