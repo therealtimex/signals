@@ -115,26 +115,30 @@ export function LaunchDialog({
 
   const router = useRouter();
   /** Another object each time the dialog opens or closes. */
-  const opening = useRef({});
-  const isUnanswered = useRef(false);
+  const opening = useRef({ isOpen: open });
+  /** A launch can be there that the page behind doesn't show yet. */
+  const needsReload = useRef(false);
 
   useEffect(() => {
     setForm(initialForm(editLaunch));
     setError(null);
     setSaving(false);
-    isUnanswered.current = false;
-    opening.current = {};
+    opening.current = { isOpen: open };
     return () => {
-      opening.current = {};
+      opening.current = { isOpen: false };
     };
   }, [editLaunch, open]);
 
   const { name, brief, status, primaryPlatform, scope } = form;
   const change = (fields: Partial<LaunchForm>) => setForm((current) => ({ ...current, ...fields }));
 
+  function reload() {
+    needsReload.current = false;
+    router.refresh();
+  }
+
   function handleOpenChange(next: boolean) {
-    // The launch can be there although no answer came.
-    if (!next && isUnanswered.current) router.refresh();
+    if (!next && needsReload.current) reload();
     onOpenChange(next);
   }
 
@@ -153,8 +157,10 @@ export function LaunchDialog({
       ...(audience ? { audienceSpec: toAudienceSpec(audience) } : {}),
     });
     if (opening.current !== sentFrom) {
-      // The dialog was closed meanwhile. What it shows now isn't about this launch.
-      router.refresh();
+      // The dialog was closed meanwhile. What it shows now isn't about this launch, and loading the
+      // page can take away what is typed in it.
+      if (opening.current.isOpen) needsReload.current = true;
+      else reload();
       return;
     }
     setSaving(false);
@@ -163,7 +169,7 @@ export function LaunchDialog({
       onSuccess(savedId);
       return;
     }
-    if (refusal === undefined) isUnanswered.current = true;
+    if (refusal === undefined) needsReload.current = true;
     setError(refusal ?? describeNoAnswer(!!editLaunch, scope));
   }
 

@@ -1,15 +1,20 @@
 // @vitest-environment happy-dom
 
-import { act, createElement, useState, type ReactElement } from "react";
+import { act, createElement, Fragment, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Launch } from "@/lib/db/types";
+import { LaunchDetailClient } from "./launch-detail-client";
 import { LaunchDialog } from "./launch-dialog";
 import { LaunchesListClient } from "./launches-list-client";
 import { NicheLaunchDialog } from "./niche-launch-dialog";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams() }));
+vi.mock("./launch-detail-view", () => ({
+  LaunchDetailView: ({ onEditLaunch }: { onEditLaunch: () => void }) => createElement("button", { onClick: onEditLaunch }, "Edit launch"),
+}));
+vi.mock("./variant-dialog", () => ({ VariantDialog: () => null }));
 
 const onOpenChange = vi.fn();
 const onSuccess = vi.fn();
@@ -25,12 +30,22 @@ const SILENCE: [string, () => Promise<Response>][] = [
   ["answers without the launch", async () => Response.json(null)],
   ["answers without its ID", async () => Response.json({}, { status: 201 })],
 ];
+const LATE: [string, (reach: (reply: Response) => void, fail: (error: Error) => void) => void][] = [
+  ["comes", (reach) => reach(Response.json({ id: "launch-1" }, { status: 201 }))],
+  ["doesn't come", (_reach, fail) => fail(new TypeError("Failed to fetch"))],
+];
+const list = (hasAnyLaunches: boolean) => createElement(LaunchesListClient, {
+  launches: [], total: 0, page: 1, pageSize: 20, includeLocalOnly: false, hasAnyLaunches,
+});
+/** Each time it is loaded, the page brings the launch as another object. */
+const detail = () => createElement(LaunchDetailClient, { launch: { ...kept } as never, linkedGoals: [], audience: null });
 
 describe("a launch that is saved while Signals doesn't answer", () => {
   let container: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.resetAllMocks();
     container = document.body.appendChild(document.createElement("div"));
     root = createRoot(container);
   });
@@ -78,14 +93,14 @@ describe("a launch that is saved while Signals doesn't answer", () => {
       await act(async () => reached(Response.json({ id: "launch-2" }, { status: 201 })));
       if (_dialog.endsWith("map")) expect(router.replace).toHaveBeenLastCalledWith("/dashboard/launches/launch-2");
       else expect(onSuccess).toHaveBeenCalledExactlyOnceWith("launch-2");
+      // The next page is the caller's: nothing loads the one behind over it.
+      expect(router.refresh).not.toHaveBeenCalled();
     });
   });
 
   it.each([["with launches", true], ["without any", false]])("loads the list %s again when the dialog closes", async (_name, hasAnyLaunches) => {
     answer(SILENCE[0][1]);
-    await act(async () => root.render(createElement(LaunchesListClient, {
-      launches: [], total: 0, page: 1, pageSize: 20, includeLocalOnly: false, hasAnyLaunches,
-    })));
+    await act(async () => root.render(list(hasAnyLaunches)));
     await press("New launch");
     await press("Cancel");
     expect(router.refresh).not.toHaveBeenCalled();
@@ -96,6 +111,20 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     expect(router.refresh).not.toHaveBeenCalled();
     await press("Cancel");
     expect(router.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("loads the list once when the second try succeeds", async () => {
+    router.refresh.mockImplementation(() => root.render(list(true)));
+    answer(SILENCE[0][1]);
+    await act(async () => root.render(list(false)));
+    await press("New launch");
+    await type("name", "Spring launch");
+    await press("Create");
+    answer(async () => Response.json({ id: "launch-2" }, { status: 201 }));
+    await press("Create");
+    expect(router.refresh).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+    expect(container.textContent).not.toContain("No launches yet");
   });
 
   it("says where a private launch would be", async () => {
@@ -114,12 +143,13 @@ describe("a launch that is saved while Signals doesn't answer", () => {
       createElement("button", { onClick: () => setOpen(true) }, "again"),
       createElement(LaunchDialog, { open, onOpenChange: setOpen, onSuccess }));
   }
-  it.each<[string, (reach: (reply: Response) => void, fail: (error: Error) => void) => void]>([
-    ["comes", (reach) => reach(Response.json({ id: "launch-1" }, { status: 201 }))],
-    ["doesn't come", (_reach, fail) => fail(new TypeError("Failed to fetch"))],
-  ])("leaves the next launch alone when the answer for a closed dialog %s", async (_how, settle) => {
+  const answerLate = (settle: (typeof LATE)[number][1]) => {
     let end = () => {};
     answer(() => new Promise((reach, fail) => { end = () => settle(reach, fail); }));
+    return () => act(async () => end());
+  };
+  it.each(LATE)("leaves the next launch alone when the answer for a closed dialog %s", async (_how, settle) => {
+    const end = answerLate(settle);
     await act(async () => root.render(createElement(Reopened)));
     await type("name", "First");
     await press("Create");
@@ -127,10 +157,49 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     await press("again");
     await type("name", "Second");
     expect(button("Create").disabled).toBe(false);
-    await act(async () => end());
+    await end();
     expect([said(), field("name").value]).toEqual([null, "Second"]);
     expect(onSuccess).not.toHaveBeenCalled();
+    // Loading the page now could take away what is typed.
+    expect(router.refresh).not.toHaveBeenCalled();
+    await press("Cancel");
     expect(router.refresh).toHaveBeenCalledOnce();
+  });
+
+  describe.each(LATE)("when the answer for a closed dialog %s and the page is loaded again", (_how, settle) => {
+    /** Opens a dialog again before the answer for the first one, and gives what is in it afterwards. */
+    async function typeBeforeTheAnswer(first: ReactElement, again: string, send: string, open?: string) {
+      const end = answerLate(settle);
+      await act(async () => root.render(first));
+      if (open) await press(open);
+      await type("name", "First");
+      await press(send);
+      await press("Cancel");
+      await press(again);
+      await type("name", "Second");
+      await end();
+      return field("name").value;
+    }
+
+    it("keeps the text of the next launch, also when the first one is there now", async () => {
+      router.refresh.mockImplementation(() => root.render(list(true)));
+      expect(await typeBeforeTheAnswer(list(false), "New launch", "Create", "New launch")).toBe("Second");
+    });
+
+    it("keeps the text of the next change", async () => {
+      router.refresh.mockImplementation(() => root.render(detail()));
+      expect(await typeBeforeTheAnswer(detail(), "Edit launch", "Update", "Edit launch")).toBe("Second");
+    });
+
+    it("keeps the text of a launch from the list after one from the map", async () => {
+      const page = (isFromMap: boolean, hasAnyLaunches: boolean) => createElement(Fragment, null,
+        isFromMap ? createElement(NicheLaunchDialog, { key: "map", audience: niche }) : null,
+        createElement(Fragment, { key: "list" }, list(hasAnyLaunches)));
+      router.replace.mockImplementation(() => root.render(page(false, false)));
+      router.refresh.mockImplementation(() => root.render(page(false, true)));
+      expect(await typeBeforeTheAnswer(page(true, false), "New launch", "Create")).toBe("Second");
+      expect(router.refresh).toHaveBeenCalledOnce();
+    });
   });
 
   it("says that a change may not be saved, and keeps it", async () => {
