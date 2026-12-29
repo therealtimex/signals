@@ -22,6 +22,24 @@ Errors return `success: false` with a `code`: `TOOL_NOT_FOUND`, `VALIDATION_ERRO
 on localhost is refused with `FORBIDDEN` when `SIGNALS_AGENT_TOOL_TOKEN` isn't set, and with
 `UNAUTHORIZED` when its bearer token is missing or wrong (see Authentication).
 
+### Keys that a tool ignored
+
+When a call has a key that the tool doesn't have, such as a mistyped filter, the tool either refuses the call with
+`VALIDATION_ERROR` or runs without that key. If it ran, `result` names the key in `ignoredKeys`:
+
+```json
+{ "success": true, "tool": "query_orgs", "result": { "ignoredKeys": ["excludedTags"], "orgs": [ ... ], "total": 240 } }
+```
+
+- **Stop and correct the call** when you see it. A list has everything that the mistyped filter should have left out.
+- **The call wasn't stopped.** What a tool does with the other keys, it has done: a tool that writes has written,
+  unless its answer says otherwise. Read what is stored before you repeat such a call.
+- The field is there only when a key was ignored. It names up to 20 keys, each cut at 100 characters, and no values.
+- **What it doesn't name:** a key inside another value, such as in an entry of `channels`, or one that stands beside
+  `input` instead of in it. An answer with `success: false` at the top doesn't have the field either, and a `result` that
+  isn't an object stays as it is. A `result` with an `error` in it, such as `Contact not found`, does have it.
+- Signals 0.2.47 and older ignore such keys without saying so. There, compare the call with the tool's `parameters` first.
+
 ## Contact avatars
 
 Pass `avatarUrl: "auto"` to `create_contact` or `upsert_contact_identity` to have Signals look for a

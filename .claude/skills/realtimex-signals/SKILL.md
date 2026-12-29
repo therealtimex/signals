@@ -130,6 +130,12 @@ Success: `{ "success": true, "tool": "...", "result": { ... } }`
 
 Errors: `{ "success": false, "code": "VALIDATION_ERROR|NOT_FOUND|CONFLICT|TOOL_NOT_FOUND|EXECUTION_ERROR", "details": ... }`
 
+**`ignoredKeys` in `result`:** the tool doesn't have these keys of your `input` and ran without them. Stop: a list then
+has everything that a mistyped filter should have left out, and a tool that writes has already written, unless
+its answer says otherwise. Compare the keys with the tool's `parameters` and correct the call; after a write, read what
+is stored before you repeat it. The field doesn't name keys inside other values or beside `input`. When you cut an
+answer with `jq` or `--select`, keep this field. Signals 0.2.47 and older ignore such keys without saying so.
+
 Auth: localhost-only by default. Remote calls need `SIGNALS_AGENT_TOOL_TOKEN` + `Authorization: Bearer ...`.
 
 PersonaAgentJob callbacks use the same local trust boundary as publish callbacks: the job ID is the
@@ -447,6 +453,7 @@ Ensure the Signals Local App is running (RTX **Settings → Local Apps**). See [
 | `Could not find a running Signals instance` | Start the Signals Local App; or set `SIGNALS_BASE_URL=http://localhost:{port}` |
 | `Skipping …: it is a Signals Dev app` | The probe found a Dev app, not the canonical Local App. Set `SIGNALS_BASE_URL` to that URL only if the task targets the Dev app |
 | `VALIDATION_ERROR` | Re-read manifest schema for that tool; fix `input` shape |
+| `ignoredKeys` in `result` | The tool ran without these keys. Correct them by the manifest; after a write, check what is stored first |
 | `403` / unauthorized | API called off-localhost — set `SIGNALS_AGENT_TOOL_TOKEN` |
 | Empty contacts | Expected on fresh DB — create first contact |
 | Avatar shows broken / `file://` in summary | Re-upload with `scripts/upload-avatar.sh`; do not set local paths on `avatarUrl` |

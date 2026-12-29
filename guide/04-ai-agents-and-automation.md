@@ -166,6 +166,8 @@ Agents should call `GET /api/agent-tools` for the manifest, then `POST /api/agen
 
 Signals exposes CRM and workflow tools over `POST /api/agent-tools/invoke`. Common tools include `query_contacts`, `enrich_contact`, `start_workflow`, `query_content`, `query_goals`, and graph/persona tools. Run `GET /api/agent-tools` at session start for the full manifest and JSON schemas.
 
+If an answer has `ignoredKeys`, the tool didn't know these parts of the call and ran without them. The agent should stop and correct the call: a list can have entries that a mistyped filter should have left out, and a change can already be saved.
+
 ## What's Next
 
 Agents generate data. Analytics help you understand it. Goals give it direction.
