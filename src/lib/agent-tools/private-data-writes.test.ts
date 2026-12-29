@@ -416,11 +416,11 @@ describe("a write that meets a private entry", () => {
       expect(stored()).toMatchObject({ orgId: own, title: "New", startedAt: 1_700_000_000, endedAt: null, isCurrent: true });
     });
 
-    it("fills nothing without a company: the id counts as unknown", async () => {
-      const { contactId, id, other, stored } = place(null, null);
-      const send = (named: string) => invoke("update_contact", { contactId, employments: [{ id: other }, { id: named, title: "New", startedAt: 1_700_000_000 }] });
+    it.each([[null, null], [SECRET, 1_600_000_000]])("changes nothing without a company: the id counts as unknown (%j, %j)", async (title, startedAt) => {
+      const { contactId, id, other, stored } = place(title, startedAt);
+      const send = (named: string) => invoke("update_contact", { contactId, employments: [{ id: other }, { id: named, title: "New", startedAt: 1_700_000_000, isCurrent: false }] });
       const answer = await send(id);
-      expect(stored()).toMatchObject({ title: null, startedAt: null, isCurrent: true });
+      expect(stored()).toMatchObject({ title, startedAt, isCurrent: true });
       expect(answer.warnings).toHaveLength(1);
       expect(answer.warnings).toEqual((await send("nope")).warnings);
     });
