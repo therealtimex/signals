@@ -10,6 +10,7 @@ import { PROPOSAL_METADATA_KEY, isProposedInteraction } from "@/lib/db/queries/i
 import { interactions, mediaAssets, mediaAttachments } from "@/lib/db/schema";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 import type { Interaction, NewInteraction } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 export class InteractionError extends Error {
   constructor(message: string) {
@@ -193,7 +194,7 @@ export function listInteractions(input: {
     total: db.select({ count: count() }).from(interactions).where(where).get()!.count,
     interactions: db.select().from(interactions).where(where)
       .orderBy(desc(interactions.occurredAt), desc(interactions.id))
-      .limit(pageSize).offset((page - 1) * pageSize).all(),
+      .limit(pageSize).offset(pageOffset(page, pageSize)).all(),
   };
 }
 

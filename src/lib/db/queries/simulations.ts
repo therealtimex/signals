@@ -42,6 +42,7 @@ import {
   SimulationScopeError,
 } from "@/lib/db/queries/simulation-errors";
 import type { PaginatedResult, SimulationAgent, SimulationRun, Variant } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 export type PopulationSpec = {
   contactIds?: string[];
@@ -620,7 +621,7 @@ export function listSimulationRuns(opts?: {
         .where(where)
         .orderBy(desc(simulationRuns.createdAt))
         .limit(pageSize)
-        .offset((page - 1) * pageSize)
+        .offset(pageOffset(page, pageSize))
         .all()
     : db
         .select()
@@ -628,7 +629,7 @@ export function listSimulationRuns(opts?: {
         .where(where)
         .orderBy(desc(simulationRuns.createdAt))
         .limit(pageSize)
-        .offset((page - 1) * pageSize)
+        .offset(pageOffset(page, pageSize))
         .all();
 
   const data = rows.map((row) => ("run" in row ? row.run : row) as SimulationRun);

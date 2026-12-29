@@ -1,5 +1,5 @@
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
-import { parsePaginationParams } from "@/lib/pagination";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { previewSnowballCandidatePromotions } from "@/lib/workflows/snowball-candidate-bulk";
 import {
   readCandidateFilterParams,
@@ -22,15 +22,10 @@ export default async function QuarantinePage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const params = await searchParams;
-  const { page: requestedPage, pageSize } = parsePaginationParams(params);
+  const { page: asked, pageSize } = parsePaginationParams(params);
   const filter = readCandidateFilterParams(params);
-  let page = requestedPage;
-  let result = listSnowballCandidates({ ...filter, page, pageSize });
-  if (result.data.length === 0 && result.total > 0) {
-    // A bulk action can empty the last page while someone is on it.
-    page = Math.ceil(result.total / pageSize);
-    result = listSnowballCandidates({ ...filter, page, pageSize });
-  }
+  // A bulk action can empty the last page while someone is on it.
+  const result = pageOrLast(asked, pageSize, (page) => listSnowballCandidates({ ...filter, page, pageSize }));
   const currentStatus = readCandidateStatusParam(params);
   // An empty list for decisions says so when the same filters match candidates nobody could check.
   const uncheckedMatches = currentStatus === "identity_unverified" && result.total === 0
@@ -54,7 +49,7 @@ export default async function QuarantinePage({
     <QuarantinePageClient
       candidates={candidates}
       total={result.total}
-      page={page}
+      page={result.page}
       pageSize={pageSize}
       stats={getSnowballCandidateStats()}
       selectableTotal={countSelectableSnowballCandidates(filter)}

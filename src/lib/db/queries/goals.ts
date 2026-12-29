@@ -18,6 +18,7 @@ import type {
   GoalProgress as GoalProgressType,
   PaginatedResult,
 } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 export const GOAL_TYPES = [
   "audience_growth",
@@ -131,7 +132,7 @@ export function listGoals(opts?: {
     .where(whereClause)
     .orderBy(desc(goals.createdAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

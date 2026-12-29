@@ -7,6 +7,7 @@ import { db } from "@/lib/db/client";
 import { createMediaAttachment, listAssetsForParent } from "@/lib/db/queries/media-attachments";
 import { mediaAssets, mediaAttachments } from "@/lib/db/schema";
 import type { MediaAsset, NewMediaAsset, PaginatedResult } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 const dataDir = process.env.SIGNALS_DATA_DIR?.replace("~", homedir()) ?? join(homedir(), ".signals");
 export const MEDIA_DIR = join(dataDir, "media");
@@ -53,7 +54,7 @@ export function listMediaAssets(opts?: {
     .from(mediaAssets)
     .orderBy(desc(mediaAssets.createdAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data: rows, total };

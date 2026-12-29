@@ -2,7 +2,7 @@ import { listNicheChoices } from "@/lib/db/queries/niches";
 import { listOrgsWithContactCounts, listOrgTags } from "@/lib/db/queries/orgs";
 import { readNicheCompanies, readShownNiche } from "@/lib/niches/niche-report";
 import { parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
-import { parsePaginationParams } from "@/lib/pagination";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { OrganizationListClient } from "./organization-list-client";
 
 export default async function OrganizationsPage({
@@ -17,18 +17,14 @@ export default async function OrganizationsPage({
   // The same companies as query_orgs lists for a niche. A private niche has none here, like an unknown one.
   const ids = nicheId ? [...(await readNicheCompanies({ nicheId })).keys()] : undefined;
 
-  const list = (page: number) => ({ page, ...listOrgsWithContactCounts({
+  const { page, data, total } = pageOrLast(asked, pageSize, (page) => listOrgsWithContactCounts({
     ...others,
     page,
     pageSize,
     ...(tags.length ? { tags } : {}),
     ...(excludeTags.length ? { excludeTags } : {}),
     ...(ids ? { ids } : {}),
-  }) });
-  const found = list(asked);
-  // The list can have become shorter since the address was made: then its last page is shown.
-  const last = Math.max(1, Math.ceil(found.total / pageSize));
-  const { page, data, total } = asked > last ? list(last) : found;
+  }));
 
   return (
     <div className="space-y-6">

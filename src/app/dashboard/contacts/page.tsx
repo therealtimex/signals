@@ -4,7 +4,7 @@ import {
   listContactProvenanceTemplates,
   listContactProvenanceWorkflowRuns,
 } from "@/lib/db/queries/contact-list-provenance";
-import { parsePaginationParams } from "@/lib/pagination";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import {
   enrichmentTierToScoreRange,
   parseContactListSort,
@@ -26,17 +26,18 @@ export default async function ContactsPage({
 }) {
   const params = await searchParams;
   const filters = parseContactListFilterState(params);
-  const { page, pageSize } = parsePaginationParams(params);
+  const { page: asked, pageSize } = parsePaginationParams(params);
   const includeArchived = filters.archived === true;
   const { sort, order } = parseContactListSort(filters.sort, filters.order);
   const tierRange = filters.enrichmentTier
     ? enrichmentTierToScoreRange(filters.enrichmentTier)
     : null;
 
+  let page;
   let data;
   let total;
   try {
-    const result = listContacts({
+    const result = pageOrLast(asked, pageSize, (page) => listContacts({
       search: filters.search,
       funnelStage: filters.funnelStage,
       platform: filters.platform,
@@ -64,7 +65,8 @@ export default async function ContactsPage({
       ...(tierRange?.maxEnrichmentScore !== undefined
         ? { maxEnrichmentScore: tierRange.maxEnrichmentScore }
         : {}),
-    });
+    }));
+    page = result.page;
     data = result.data;
     total = result.total;
   } catch (error) {

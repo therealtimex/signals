@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { listSimulationRuns } from "@/lib/db/queries/simulations";
 import { getVariantById } from "@/lib/db/queries/variants";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { findProjectionSourceRunId } from "@/lib/simulation-run-display";
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 import { RepostSourceCard } from "@/components/repost-source-card";
@@ -17,8 +18,7 @@ export default async function VariantDetailPage({
   searchParams: Promise<{ page?: string }>;
 }) {
   const { id, variantId } = await params;
-  const { page: pageRaw } = await searchParams;
-  const page = Math.max(1, Number.parseInt(pageRaw ?? "1", 10) || 1);
+  const { page: asked } = parsePaginationParams(await searchParams);
 
   const variant = getVariantById(variantId);
   if (!variant || variant.launchId !== id) {
@@ -30,11 +30,11 @@ export default async function VariantDetailPage({
     notFound();
   }
 
-  const { data: runs, total } = listSimulationRuns({
+  const { page, data: runs, total } = pageOrLast(asked, RUNS_PAGE_SIZE, (page) => listSimulationRuns({
     variantId: variant.id,
     page,
     pageSize: RUNS_PAGE_SIZE,
-  });
+  }));
 
   const projectionSourceRunId = findProjectionSourceRunId(runs);
 

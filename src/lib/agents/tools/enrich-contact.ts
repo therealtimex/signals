@@ -45,6 +45,7 @@ import {
   metadataOutcome,
   observedEmailOutcome,
   tagsOutcome,
+  trimTags,
   textOutcome,
   type FieldOnJob,
 } from "@/lib/agents/tools/enrich-outcomes";
@@ -410,14 +411,16 @@ function writeEnrichment(
     );
   }
 
-  // Merge tags additively
-  if (data.tags && data.tags.length > 0) {
-    const existingTags = parseStoredContactTags(contact.tags);
-    const mergedTags = [...new Set([...existingTags, ...data.tags])];
+  // Merge tags additively. Outer spaces of a tag don't count, as in the filters by tags (#864).
+  const sentTags = trimTags(data.tags ?? []);
+  if (sentTags.length > 0) {
+    const existingTags = readEveryTag(contact.tags);
+    const known = new Set(trimTags(existingTags));
+    const newTags = sentTags.filter((tag) => !known.has(tag));
     // Also rewrite when the stored value was not a JSON array, so legacy tags become one and
     // query_contacts' `tags` filter (JSON arrays only) can match them.
-    if (mergedTags.length > existingTags.length || !isJsonTagArray(contact.tags)) {
-      updates.tags = JSON.stringify(mergedTags);
+    if (newTags.length > 0 || !isJsonTagArray(contact.tags)) {
+      updates.tags = JSON.stringify([...existingTags, ...newTags]);
       fieldsUpdated.push("tags");
     }
   }

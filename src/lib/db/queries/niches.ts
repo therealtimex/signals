@@ -6,6 +6,7 @@ import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
 import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 /** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
 function escapeLikePattern(value: string): string {
@@ -63,7 +64,7 @@ export function listNiches(opts?: {
     .where(where)
     .orderBy(desc(niches.updatedAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

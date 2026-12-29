@@ -1,4 +1,5 @@
 import { listGoals } from "@/lib/db/queries/goals";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { GoalsListClient } from "./goals-list-client";
 
 export default async function GoalsPage({
@@ -7,14 +8,14 @@ export default async function GoalsPage({
   searchParams: Promise<{ status?: string; goalType?: string; page?: string }>;
 }) {
   const params = await searchParams;
-  const page = Math.max(1, parseInt(params.page ?? "1", 10) || 1);
+  const { page: asked, pageSize } = parsePaginationParams(params);
 
-  const { data, total } = listGoals({
+  const { page, data, total } = pageOrLast(asked, pageSize, (page) => listGoals({
     status: params.status,
     goalType: params.goalType,
     page,
-    pageSize: 25,
-  });
+    pageSize,
+  }));
 
   return (
     <div className="space-y-6">
