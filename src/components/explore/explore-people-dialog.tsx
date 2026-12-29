@@ -22,6 +22,10 @@ function fold(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
 }
 
+function isFound({ name, nicheNames }: ExploreMapPerson, wanted: string): boolean {
+  return fold([name, ...nicheNames].join("\n")).includes(wanted);
+}
+
 type ExplorePeopleDialogProps = {
   people: ExploreMapPerson[];
   chosen: ChosenPeople;
@@ -39,9 +43,7 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
     onMap.has(contactId) ? [] : [{ id: contactId, name, nicheNames: ["Not on the map now"] }],
   );
   const wanted = fold(search.trim());
-  const shown = [...notOnMap, ...people].filter((person) =>
-    [person.name, ...person.nicheNames].some((text) => fold(text).includes(wanted)),
-  );
+  const shown = [...notOnMap, ...people].filter((person) => isFound(person, wanted));
 
   return (
     <Dialog>

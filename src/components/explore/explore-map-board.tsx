@@ -55,7 +55,8 @@ export function ExploreMapBoard({
     if (person) onChosenChange(toggleChosen(chosen, person));
   };
   const addArea = (contactIds: string[]) => {
-    const inside = people.filter(({ id }) => contactIds.includes(id));
+    const inArea = new Set(contactIds);
+    const inside = people.filter(({ id }) => inArea.has(id));
     // With nobody in it, the next drag draws another one.
     if (inside.length === 0) return;
     onChosenChange(addChosen(chosen, inside));
