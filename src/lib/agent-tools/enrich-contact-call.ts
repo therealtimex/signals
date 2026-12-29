@@ -109,7 +109,7 @@ function takeName(contactId: string, { name, byAddress }: NonNullable<EnrichCont
 
 function recordConnection(contactId: string, includeLocalOnly?: boolean): { isProjected: boolean; field: EnrichFieldResult } {
   const field = "linkedinConnection";
-  const before = findOwnerConnection(contactId, { sharedOnly: !includeLocalOnly });
+  const before = findOwnerConnection(contactId, { sharedOnly: !includeLocalOnly, evenIfArchived: true });
   const isProjected = Boolean(projectOwnerConnectedTo(contactId, "import:linkedin_csv", "shared", { evenIfArchived: true }));
   const ownerId = getOwnerContactId();
   if (!ownerId) return { isProjected, field: { field, outcome: "missing_dependency", missing: "owner" } };

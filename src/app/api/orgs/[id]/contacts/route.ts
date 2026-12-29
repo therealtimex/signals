@@ -47,13 +47,15 @@ export async function POST(
   const { id } = await params;
   if (!getOrgById(id)) return NextResponse.json({ error: "Company not found" }, { status: 404 });
   const body = linkSchema.parse(await req.json());
+  // The company page asks for private addresses, too: it is the user's own screen.
+  const sharedEmailsOnly = new URL(req.url).searchParams.get("includeLocalOnly") !== "true";
   if (!getContactById(body.contactId)) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
   const current = listCurrentJobsAt(body.contactId, id);
   if (current.length > 0 && (body.isCurrent ?? true)) {
     const job = findRepeatedJob(current.filter(({ scope }) => scope === "shared"), body);
-    const row = job && listOrgPeople(id, { pageSize: Number.MAX_SAFE_INTEGER }).data
+    const row = job && listOrgPeople(id, { pageSize: Number.MAX_SAFE_INTEGER, sharedEmailsOnly }).data
       .find((person) => person.employment.id === job.id);
     if (row) return NextResponse.json(row);
     return NextResponse.json(
@@ -78,7 +80,7 @@ export async function POST(
     source: "manual:link_contact_to_org",
     dedupeKey: `contact_linked:${id}:${body.contactId}:${Date.now()}`,
   });
-  const person = listOrgPeople(id, { employment: "all", pageSize: Number.MAX_SAFE_INTEGER }).data.find(
+  const person = listOrgPeople(id, { employment: "all", pageSize: Number.MAX_SAFE_INTEGER, sharedEmailsOnly }).data.find(
     (row) => row.employment.id === created.id,
   );
   return NextResponse.json(person, { status: 201 });

@@ -55,18 +55,19 @@ function isOwnerConnection(ownerId: string, contactId: string) {
 /**
  * The source of the owner↔contact `connected_to` edge, or null when no signal shows a 1st-degree
  * connection. `sharedOnly` leaves out an edge that is private to this workspace, and with an archived
- * contact a private one is always left out.
+ * contact a private one is left out, too, except with `evenIfArchived`.
  */
 export function findOwnerConnection(
   contactId: string,
-  options: { sharedOnly?: boolean } = {},
+  options: { sharedOnly?: boolean; evenIfArchived?: boolean } = {},
 ): { source: string | null; scope: string } | null {
   const ownerId = getOwnerContactId();
   if (!ownerId || ownerId === contactId) return null;
+  const notWithArchived = options.evenIfArchived ? undefined : isNotPrivateConnectionWithArchived();
   const edge = db
     .select({ source: graphEdges.source, scope: graphEdges.scope })
     .from(graphEdges)
-    .where(and(isOwnerConnection(ownerId, contactId), options.sharedOnly ? eq(graphEdges.scope, "shared") : isNotPrivateConnectionWithArchived()))
+    .where(and(isOwnerConnection(ownerId, contactId), options.sharedOnly ? eq(graphEdges.scope, "shared") : notWithArchived))
     .get();
   return edge ?? null;
 }
