@@ -113,6 +113,7 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     await press("Create");
     // Not before: loading the list can take the dialog away, and what was typed with it.
     expect(router.refresh).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
     await press("Cancel");
     expect(router.refresh).toHaveBeenCalledOnce();
   });
@@ -249,6 +250,7 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     expect(onSuccess).not.toHaveBeenCalled();
     // Loading the page now could take away what is typed.
     expect(router.refresh).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
     await press("Cancel");
     expect(router.refresh).toHaveBeenCalledOnce();
   });
