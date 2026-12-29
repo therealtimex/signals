@@ -357,7 +357,9 @@ call, and add up `counts`:
   { "kind": "contact", "key": "17", "name": "Sam Poe", "email": "sam@example.com", "company": "Acme" },
   { "kind": "org", "key": "18", "name": "Acme", "domain": "acme.example" } ] }
 ```
-- `not_member`: in Signals; `upsert_edge` with `belongs_to_niche` makes it a member, unless the contact is archived or the membership is stored as a private one. First compare `name` with yours.
+- `niche: null`: no such niche, or a private one without `includeLocalOnly: true`. Then no row can be a `member`; add nobody.
+- `not_member`: in Signals. Without `includeLocalOnly: true` it can also be a private member: ask again with it first.
+  Compare `name` with yours; then `upsert_edge` with `belongs_to_niche` makes it a member, but not a contact with `archived: true`.
 - `several`: look at each with `get_contact` or `get_org`. Don't choose by the name alone. Companies can have the same name: a row
   with the `orgId` or the `domain` of the right one gets its answer.
 - `not_found`: look at `possibleDuplicates` before you create anybody. Without `includeLocalOnly: true` it can also mean that only

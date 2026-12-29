@@ -964,15 +964,19 @@ answers for each row, and only reads:
 |---|---|---|
 | `member` | A member that `query_niche_report` counts | `contactId` or `orgId`, `name`, `foundBy`, `missing` |
 | `not_member` | In Signals, but no such member | the same; an archived contact has `archived: true`, one that was merged also `mergedIntoContactId` |
-| `several` | More than one fits | `contactIds` or `orgIds` |
-| `not_found` | Nobody fits | `possibleDuplicates`: up to 25 people with only the same name, also those at the same company whose name has the same words in another order |
+| `several` | More than one fits, or one without a clear name | `contactIds` or `orgIds` |
+| `not_found` | Nobody fits | `possibleDuplicates`: up to 25 people with only the same name, or with its words in another order at the same company |
 | `invalid` | The row has nothing to look for, or an unknown `kind` | `problem` |
 
 - **People** are found as `create_contact` finds them: by their account (`platform` with `platformUserId` or
   `platformHandle`), by an email address with a name that fits, or by name and current company, if only one person fits.
   `contactId` finds a contact, too. `foundBy` says how: `id`, `account`, `address` or `company`. An address or a name alone
-  finds nobody. When the ID, the account and the address lead to different people, the row is `several`. An archived
-  contact is only named when nobody in use fits.
+  finds nobody. But a name that names nobody, such as the address itself or "Unknown", fits everybody at the address, and
+  a contact that has only such a name fits every row with its address: compare the name. When the ID, the account and the
+  address lead to different people, the row is `several`. An archived contact is only found by its ID or account, and only
+  named when nobody in use fits.
+- **Two people with exactly the same name at one address:** the row has the one that `create_contact` would use, yourself
+  first and then the newest, also when the other one is the member. At one company, two such people are `several`.
 - **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
   `name`). When several companies have the name, the row is `several`, unless its `orgId` or `domain` finds one of them;
   `create_org` takes the first stored one. For a merged company, the row has the one that is left; a private one leads there
@@ -980,12 +984,15 @@ answers for each row, and only reads:
 - **`name` is the stored one.** Compare it with yours when a row was found by its account. An account is compared as it is
   stored: the address of a profile page, or a LinkedIn handle in other capitals, finds nobody.
 - **`problem`** can also stand beside another outcome: a platform or domain that can't be read is left out of the search.
+- **No niche:** `niche` is `null` for an ID that isn't there, and for a private niche without `includeLocalOnly: true`.
+  Then nobody is a `member`: look at `niche` first.
 - **`counts`** counts rows. Two rows of one person count twice, and both have the same `contactId`.
 - **Limits:** 1 to 500 rows in a call, and 500 characters in a field. Send the next rows in the next call and add up the
   counts. A row with a field that isn't listed here, without `kind`, or with a value that is no text or too long is refused
   with `VALIDATION_ERROR`, and with it the whole call. `null` is the same as no value, except for `kind`.
+  Fields of the other `kind` are ignored.
 - **Time:** 500 rows take less than a second with 20,000 contacts. Rows with an address that hundreds of people share take longer,
-  because each name is compared with all of theirs: about 0.2 seconds a row at an address of 300 people. Send fewer of them at a time.
+  because each name is compared with all of theirs: about 0.2 seconds a row at an address of 300 people. Send at most 50 such rows in a call.
 - **Not in the answer:** members of the niche that no row names, and a comparison of single values. `export_niche_members` has both.
 - **Private entries:** without `includeLocalOnly: true`, a row that only a private address, job or company fits
   answers like a row that nothing fits. A private membership doesn't count, and `missing` means what it means in the report.
