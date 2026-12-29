@@ -1,15 +1,20 @@
 import type { NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PATCH, PUT } from "@/app/api/contacts/[id]/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createContactEmployment, getContactEmploymentById, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { db } from "@/lib/db/client";
+import { createContactEmployment, getContactEmploymentById, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createOrg } from "@/lib/db/queries/orgs";
+import { orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 type Answer = { warnings?: string[]; notStored?: unknown[]; message?: string };
 const warning = (...entries: number[]) =>
-  `${entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs, or orgId or orgName`;
+  `${entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs (of a private one only with includeLocalOnly: true), or orgId or orgName`;
+const NONE_DELETED = ". No job was deleted.";
+const REPLACES = ". The list replaces the contact's jobs: a shared job that it doesn't name is deleted.";
 
 let contactId: string;
 let chief: string;
@@ -51,6 +56,12 @@ describe("the list of jobs in update_contact (#561)", () => {
     expect(jobs()).toEqual([[chief, "Chair", 100], [advisor, "Advisor", 100], [own, "Founder", 100]].sort());
   });
 
+  it("keeps a former job that it names by id alone a former one", async () => {
+    updateContactEmployment(advisor, { isCurrent: false, endedAt: 200 });
+    await update([{ id: chief }, { id: advisor, title: "Mentor" }]);
+    expect(getContactEmploymentById(advisor)).toMatchObject({ title: "Mentor", isCurrent: false, endedAt: 200 });
+  });
+
   it.each([["", ""], [" ", " "]])("keeps the company of a job that comes with a blank one (%j)", async (_what, orgName) => {
     await update([{ id: chief, orgName, title: "Chair" }]);
     expect(jobs()).toEqual([[chief, "Chair", 100]]);
@@ -72,37 +83,64 @@ describe("the list of jobs in update_contact (#561)", () => {
     ["the id of somebody else's job", () => ({ id: foreign, title: "Chair" })],
   ])("deletes nothing and says so when it has nothing but %s", async (_what, entry) => {
     const answer = await update([entry()], { funnelStage: "engaged" });
-    expect(answer).toMatchObject({ funnelStage: "engaged", warnings: [`${warning(0)}. No job was deleted.`] });
+    expect(answer).toMatchObject({ funnelStage: "engaged", warnings: [`${warning(0)}${NONE_DELETED}`] });
     expect(jobs()).toEqual(both());
     expect(getContactEmploymentById(foreign)).toMatchObject({ title: "Editor" });
   });
 
   it("names the entries that it leaves out, beside one that it stores", async () => {
     const answer = await update([{ title: "Chair" }, { id: chief }, { id: "nope" }]);
-    expect(answer.warnings).toEqual([warning(0, 2)]);
+    expect(answer.warnings).toEqual([`${warning(0, 2)}${REPLACES}`]);
     expect(jobs()).toEqual([[chief, "Chief", 100]]);
+    const all = await update([{ title: "Chair" }, { id: chief }], { includeLocalOnly: true });
+    expect(all.warnings).toEqual([`${warning(0)}. The list replaces the contact's jobs: a job that it doesn't name is deleted.`]);
   });
 
   it("says it beside a profile field that isn't stored", async () => {
     const answer = await update([{ title: "Chair" }], { headline: "New" });
     expect(answer.warnings).toEqual([
       "headline not stored: contact has no platform identity; add one with upsert_contact_identity",
-      `${warning(0)}. No job was deleted.`,
+      `${warning(0)}${NONE_DELETED}`,
     ]);
     expect(jobs()).toEqual(both());
   });
 
-  it("still refuses an unknown id that comes with a company", async () => {
+  it("refuses an unknown id that comes with a company", async () => {
     await expect(update([{ id: "nope", orgName: "Acme" }])).rejects.toThrow("Employment not found: nope");
     expect(jobs()).toEqual(both());
   });
 
   it("leaves a private job as it is, unless the call asks for private entries", async () => {
     const own = job(contactId, "Dune", "Founder", "local_only");
-    await update([{ id: chief }, { id: own, title: "Chair" }]);
+    const named = await update([{ id: chief }, { id: own, title: "Chair" }]);
+    expect(named.warnings).toEqual([`${warning(1)}${REPLACES}`]);
     expect(jobs()).toEqual([[chief, "Chief", 100], [own, "Founder", 100]].sort());
     await update([{ id: chief }, { id: own, title: "Chair" }], { includeLocalOnly: true });
     expect(jobs()).toEqual([[chief, "Chief", 100], [own, "Chair", 100]].sort());
+  });
+});
+
+describe.each<[string, () => string]>([
+  ["a private job", () => job(contactId, "Dune", "Founder", "local_only")],
+  ["a job at a private company", () => {
+    const id = job(contactId, "Dune", "Founder");
+    db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, getContactEmploymentById(id)!.orgId)).run();
+    return id;
+  }],
+])("the id of %s, without a company (#561)", (_what, add) => {
+  it("counts as unknown, unless the call asks for private entries", async () => {
+    const own = add();
+    const stored = [...both(), [own, "Founder", 100]].sort();
+    expect((await update([{ id: own, title: "Chair" }])).warnings).toEqual([`${warning(0)}${NONE_DELETED}`]);
+    expect(jobs()).toEqual(stored);
+
+    const rest = [{ id: chief }, { id: advisor }];
+    const named = await update([{ id: own, title: "Chair" }, ...rest]);
+    expect(named.warnings).toEqual((await update([{ id: "nope", title: "Chair" }, ...rest])).warnings);
+    expect(jobs()).toEqual(stored);
+
+    expect(await update([{ id: own, title: "Chair" }, ...rest], { includeLocalOnly: true })).not.toHaveProperty("warnings");
+    expect(jobs()).toEqual([...both(), [own, "Chair", 100]].sort());
   });
 });
 
