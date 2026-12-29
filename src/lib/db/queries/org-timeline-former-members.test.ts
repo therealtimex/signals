@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { orgs } from "@/lib/db/schema";
+import { contactEmployments, orgs } from "@/lib/db/schema";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
@@ -13,8 +13,8 @@ import { resetCoreTables } from "@/test/db";
 
 /**
  * A former employee's interactions show on the old org's timeline only up to the stint's end
- * (`occurredAt <= endedAt`). A former row without `endedAt` (a legacy row) is unbounded, as is a
- * current employee. Interactions logged on the org itself always show.
+ * (`occurredAt <= endedAt`), or up to the row's last change when no end is known. A current
+ * employee is unbounded. Interactions logged on the org itself always show.
  */
 function note(contactId: string, occurredAt: number, summary: string, orgId?: string): void {
   logInteraction({
@@ -65,10 +65,11 @@ describe("org timeline bounds a former member by the stint's end", () => {
     expect(timelineSummaries(globex)).toEqual(["on the last day", "while there"]);
   });
 
-  it("leaves a former row without endedAt unbounded, as before", () => {
+  it("shows them up to the row's last change when it has no endedAt", () => {
     stint(pat, globex, { isCurrent: false, endedAt: null });
+    db.update(contactEmployments).set({ updatedAt: 2_000 }).run();
 
-    expect(timelineSummaries(globex)).toEqual(["after leaving", "on the last day", "while there"]);
+    expect(timelineSummaries(globex)).toEqual(["on the last day", "while there"]);
   });
 
   it("leaves a member who is current at the org unbounded, even with an ended earlier stint", () => {

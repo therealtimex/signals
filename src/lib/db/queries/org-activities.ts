@@ -97,6 +97,7 @@ export function listOrgTimeline(
     contactId: contactEmployments.contactId,
     isCurrent: contactEmployments.isCurrent,
     endedAt: contactEmployments.endedAt,
+    updatedAt: contactEmployments.updatedAt,
   }).from(contactEmployments)
     .where(and(
       eq(contactEmployments.orgId, orgId),
@@ -104,11 +105,11 @@ export function listOrgTimeline(
     )).all();
   const memberIds = [...new Set(employmentRows.map((row) => row.contactId))];
   const memberIdSet = new Set(memberIds);
-  // A former member's interactions show up to the end of their stint there. A current member, or
-  // a former row without endedAt (written before ends were recorded), is unbounded.
+  // A former member's interactions show up to the end of their stint there. When no end is known, as for a former
+  // job from a Google card, the job was over by the row's last change. A current member is unbounded.
   const memberUntil = new Map<string, number>();
   for (const row of employmentRows) {
-    const until = row.isCurrent || row.endedAt == null ? Number.POSITIVE_INFINITY : row.endedAt;
+    const until = row.isCurrent ? Number.POSITIVE_INFINITY : row.endedAt ?? row.updatedAt;
     memberUntil.set(row.contactId, Math.max(memberUntil.get(row.contactId) ?? -Infinity, until));
   }
   const people = memberIds.length

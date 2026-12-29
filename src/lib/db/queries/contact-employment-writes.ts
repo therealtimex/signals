@@ -5,6 +5,7 @@ import {
   deleteContactEmployment,
   findEmploymentByNaturalKey,
   getContactEmploymentById,
+  isSharedEmployment,
   listContactEmployments,
   resolveCurrentEmployment,
   updateContactEmployment,
@@ -13,6 +14,7 @@ import {
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
 import type { CreationProvenance } from "@/lib/db/creation-provenance-input";
@@ -296,6 +298,88 @@ function isAbsentLegacyTitle(title: string | null | undefined): boolean {
 function normalizeLegacyTitle(title: string | null | undefined): string | null | undefined {
   if (typeof title !== "string") return title;
   return title.trim() || null;
+}
+
+/** A job as a card of an address book writes it. */
+export type CardJob = { company: string; title?: string | null };
+
+/**
+ * Whether an import can make this former job the current one again: not a private one, and not one whose end was recorded.
+ * No end, or one within a minute before the row's last change, doesn't count as recorded: `endLegacyEmployment` ends a job
+ * with the time of the write, and so does "mark as former" by an agent. After any later edit of the row, its end counts as
+ * recorded.
+ */
+function canResume(job: ContactEmployment): boolean {
+  if (!isSharedEmployment(job)) return false;
+  return job.endedAt == null || (job.endedAt <= job.updatedAt && job.updatedAt - job.endedAt < 60);
+}
+
+/** Whether the end of these jobs was recorded. The shared one that was changed last says so; at equal times, a recorded end. */
+function isClosed(jobs: ContactEmployment[]): boolean {
+  const shared = jobs.filter(isSharedEmployment);
+  const changedAt = Math.max(...shared.map((job) => job.updatedAt));
+  return shared.some((job) => job.updatedAt === changedAt && !canResume(job));
+}
+
+/**
+ * Write the jobs on all cards of one contact, in the order of the cards. A job that the contact has, with the same company
+ * and title, is used and not added again; a card without a title means any job at its company.
+ *
+ * First it is decided which company is the current one. A company where the contact has no job yet takes over, the last one
+ * of several, unless a later card has the company of a current job. Without such a new company, the current jobs stay when
+ * any card has the company of one, or a job whose end was recorded. Otherwise the job on the last card whose job isn't
+ * private becomes current, also with a new title. Of equal former jobs, the one stored last is used.
+ *
+ * Then the other cards: when none of the titles on them is stored for their company, the last one replaces the title of the
+ * current job there, or is added as a former job. That one has no end, because no card says when it was.
+ *
+ * With `isPartial`, a card can be missing here: then no former job becomes current again.
+ */
+export function applyCardJobs(
+  contactId: string,
+  cards: CardJob[],
+  source: string,
+  provenance?: CreationProvenance,
+  isPartial = false,
+): void {
+  db.transaction(() => {
+    const titlesByOrg = new Map<string, string[]>();
+    for (const { company, title } of cards) {
+      const orgId = ensureOrgByName(company, source, provenance).id;
+      const titles = [...(titlesByOrg.get(orgId) ?? []), normalizeLegacyTitle(title) ?? ""].filter(Boolean);
+      // Taken out first, so that the company of the last card is the last one.
+      titlesByOrg.delete(orgId);
+      titlesByOrg.set(orgId, titles);
+    }
+
+    const stored = readEmploymentsAsStored([contactId]);
+    const onCards = [...titlesByOrg].map(([orgId, titles]) => {
+      const here = stored.filter((job) => job.orgId === orgId);
+      const names = new Set(titles.map(normalizeEmploymentTitle));
+      const same = names.size > 0 ? here.filter((job) => names.has(normalizeEmploymentTitle(job.title))) : here;
+      // Nothing is added beside a private job.
+      const isMissing = same.length === 0 && here.every(isSharedEmployment);
+      return { orgId, title: titles.at(-1) ?? null, here, same, isMissing, current: pickCurrentEmployment(here) };
+    });
+    const lastCurrent = onCards.findLastIndex(({ current }) => current);
+    const staysAsItIs = isPartial || lastCurrent >= 0 || onCards.some(({ same }) => isClosed(same));
+    const next =
+      onCards.findLast(({ here }, at) => here.length === 0 && at > lastCurrent) ??
+      (staysAsItIs ? undefined : onCards.findLast(({ same, isMissing }) => isMissing || same.some(canResume)));
+
+    for (const card of onCards) {
+      if (card === next || card.same.length > 0) continue;
+      if (card.current) updateContactEmployment(card.current.id, { title: card.title });
+      else if (card.isMissing) createContactEmployment({ contactId, orgId: card.orgId, title: card.title, isCurrent: false, source });
+    }
+    if (!next) return;
+
+    const now = Math.floor(Date.now() / 1000);
+    for (const job of stored) if (job.isCurrent) endLegacyEmployment(job, now);
+    const resumed = next.same.findLast(canResume);
+    if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null });
+    else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });
+  });
 }
 
 export function applyLegacyCompanyTitle(
