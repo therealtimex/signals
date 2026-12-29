@@ -191,7 +191,7 @@ function applyEmploymentWrites(
   if (extras.company !== undefined) legacy.company = extras.company;
   if (extras.title !== undefined) legacy.title = extras.title;
   if (Object.keys(legacy).length > 0) {
-    applyLegacyCompanyTitle(contactId, legacy, source, provenance);
+    applyLegacyCompanyTitle(contactId, legacy, source, provenance, extras.keepPrivateRows);
   }
 }
 

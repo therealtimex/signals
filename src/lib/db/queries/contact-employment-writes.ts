@@ -335,15 +335,17 @@ export function syncEmploymentInputs(
  * Point the contact's current employment at `orgId` without destroying history: a legacy
  * `company` write ends every other current employment (`isCurrent: false`) and never deletes or
  * otherwise edits a past row. A current row at the same org is reused; otherwise a new current
- * row is created, even when a past stint at that org exists.
+ * row is created, even when a past stint at that org exists. With `keepPrivate`, private jobs stay as they are.
  */
 function syncLegacySingleEmployment(
   contactId: string,
   orgId: string,
   title: string | null | undefined,
   source: string,
+  keepPrivate: boolean,
 ): void {
-  const current = readEmploymentsAsStored([contactId]).filter((employment) => employment.isCurrent);
+  const stored = readEmploymentsAsStored([contactId]).filter((employment) => employment.isCurrent);
+  const current = keepPrivate ? stored.filter(isSharedEmployment) : stored;
   // The others end below, so this is the job that `get_contact` shows afterwards.
   const currentAtOrg = pickCurrentEmployment(current.filter((employment) => employment.orgId === orgId));
 
@@ -354,6 +356,8 @@ function syncLegacySingleEmployment(
         endLegacyEmployment(employment, now);
       }
     }
+    // Every job at a private company is private: the current one there is meant, and stays as it is.
+    if (keepPrivate && listPrivateIds("org", [orgId]).size > 0 && stored.some((employment) => employment.orgId === orgId)) return;
 
     if (currentAtOrg) {
       // The same employer again: a title that wasn't sent (or is whitespace) leaves the current
@@ -383,8 +387,8 @@ function setMetadata(job: ContactEmployment, metadata: string | null): void {
 }
 
 /** Clearing a legacy `company` ends the current employments; past rows are kept as history. */
-function endCurrentLegacyEmployments(contactId: string): void {
-  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent);
+function endCurrentLegacyEmployments(contactId: string, keepPrivate: boolean): void {
+  const current = listContactEmployments(contactId).filter((employment) => employment.isCurrent && (!keepPrivate || isSharedEmployment(employment)));
   if (current.length === 0) return;
   const now = Math.floor(Date.now() / 1000);
   db.transaction(() => {
@@ -568,6 +572,7 @@ export function applyLegacyCompanyTitle(
   },
   source: string,
   provenance?: CreationProvenance,
+  keepPrivate = false,
 ): void {
   if (fields.company !== undefined || fields.orgId !== undefined) {
     const companyEmpty = fields.company === null || fields.company === "";
@@ -575,7 +580,7 @@ export function applyLegacyCompanyTitle(
       fields.orgId === undefined || fields.orgId === null || fields.orgId === "";
 
     if (companyEmpty && orgEmpty) {
-      endCurrentLegacyEmployments(contactId);
+      endCurrentLegacyEmployments(contactId, keepPrivate);
       return;
     }
 
@@ -591,7 +596,7 @@ export function applyLegacyCompanyTitle(
       }
     }
 
-    syncLegacySingleEmployment(contactId, orgId, fields.title, source);
+    syncLegacySingleEmployment(contactId, orgId, fields.title, source, keepPrivate);
     return;
   }
 
@@ -600,7 +605,7 @@ export function applyLegacyCompanyTitle(
 
   // A title alone only ever lands on the current employment. With none, there is nothing to
   // write it onto: a past row is history and is never edited by a legacy write.
-  const current = resolveCurrentEmployment(contactId);
+  const current = resolveCurrentEmployment(contactId, keepPrivate ? { visibility: "shared" } : undefined);
   if (current) {
     updateContactEmployment(current.id, { title });
   }
