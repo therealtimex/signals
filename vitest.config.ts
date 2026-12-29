@@ -65,6 +65,7 @@ export default defineConfig({
         test: {
           name: "unit",
           globalSetup: [TEMPLATE_DB_GLOBAL_SETUP, "./src/test/unit-db-global-setup.ts"],
+          setupFiles: ["./src/test/setup-no-network.ts"],
           ...TIMEOUTS,
           include: ["src/**/*.test.ts"],
           exclude: [
@@ -86,7 +87,7 @@ export default defineConfig({
           // Very many combinations against a real database: without coverage, and in one time zone.
           name: "combinations",
           globalSetup: [TEMPLATE_DB_GLOBAL_SETUP],
-          setupFiles: ["./src/test/setup-no-local-time.ts"],
+          setupFiles: ["./src/test/setup-no-local-time.ts", "./src/test/setup-no-network.ts"],
           ...TIMEOUTS,
           include: COMBINATION_FILES,
           exclude: ["**/node_modules/**"],

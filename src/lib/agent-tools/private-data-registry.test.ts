@@ -45,6 +45,13 @@ vi.mock("@/lib/rtx/llm", async (importActual) => ({
   rtxEmbed: async () => ({ success: true, embeddings: [new Float32Array([1, 0])], qualifiedModel: "test/embed", dimensions: 2 }),
 }));
 
+// Every company has a mail server, whose name holds the company's domain: so no name server is asked,
+// and a mail check that showed a private company would show its word.
+vi.mock("node:dns/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:dns/promises")>()),
+  resolveMx: async (domain: string) => [{ exchange: `mail.${domain}`, priority: 10 }],
+}));
+
 const names = (list: string) => list.trim().split(/\s+/);
 const because = (reason: string, list: string) => names(list).map((name) => [name, reason] as const);
 const NOT_CALLED: Record<string, string> = Object.fromEntries([

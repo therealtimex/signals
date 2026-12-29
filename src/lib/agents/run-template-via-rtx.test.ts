@@ -899,7 +899,8 @@ describe("runTemplateViaRtx health preflight", () => {
         STORAGE_DIR: storageDir,
       },
       fetchImpl,
-      undefined,
+      // The page can't be read: what a lookup of this name answers.
+      async () => { throw Object.assign(new Error("getaddrinfo ENOTFOUND events.example.test"), { code: "ENOTFOUND" }); },
       allowPublicSourceDestination,
     );
 

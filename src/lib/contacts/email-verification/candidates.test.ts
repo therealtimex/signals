@@ -84,6 +84,19 @@ describe("email candidate SMTP probing", () => {
     expect(result).toMatchObject({ status: "uncertain", verificationMethod: null });
   });
 
+  it.each([
+    ["has no mail server", "ENODATA", "invalid"],
+    ["can't be looked up", "ESERVFAIL", "uncertain"],
+    ["isn't looked up in time", "ETIMEOUT", "uncertain"],
+  ])("doesn't try the address when its domain %s (%s)", async (_case, code, status) => {
+    const { id } = setup();
+    const probe = vi.fn();
+    const mxResolver = async () => { throw Object.assign(new Error(`queryMx ${code} probe.example`), { code }); };
+    const result = await updateEmailCandidate(id, { action: "probe" }, { settings: enabled, mxResolver, probe });
+    expect(result).toMatchObject({ status, probeAttempts: 1 });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("re-infers the company pattern after verifying a candidate on a mail alias", async () => {
     vi.stubEnv("SIGNALS_EMAIL_REINFER_AFTER_VERIFY", "1");
     const org = createOrg({ name: "Alias Co", domain: "alias.example" });

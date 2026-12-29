@@ -47,6 +47,12 @@ vi.mock("@/lib/workflows/snowball-sources/service", async (importOriginal) => ({
   },
 }));
 
+// The start checks that the address of an event is a public one. Nothing is read from it here.
+vi.mock("node:dns/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:dns/promises")>()),
+  lookup: async () => [{ address: "8.8.8.8", family: 4 }],
+}));
+
 /** What each place that starts a run says when the run has to wait (#556). */
 describe("callers of a run that waits", () => {
   let storageDir = "";
