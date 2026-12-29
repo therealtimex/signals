@@ -997,6 +997,37 @@ function withoutBlankProfileFields<T extends Partial<Record<ContactProfileField,
   return kept;
 }
 
+const SHOWN_AVATAR_URL_LENGTH = 120;
+
+/** What the caller is told when no picture address was kept although one was sent (#561). */
+function describeSkippedAvatar(
+  sent: string | undefined,
+  kept: string | undefined,
+  { hasEvidence, isNameShared = false }: { hasEvidence: boolean; isNameShared?: boolean },
+) {
+  const address = sent?.trim();
+  if (!address || kept) return null;
+  const avatarUrl = address.length > SHOWN_AVATAR_URL_LENGTH
+    ? `${address.slice(0, SHOWN_AVATAR_URL_LENGTH)}…`
+    : address;
+  // A valid address is dropped only by a Network Snowball run.
+  const isValid = usableAvatarUrl(address) !== null;
+  const reason = isValid
+    ? "it is one of LinkedIn's small pictures (50 or 100 pixels) or the picture of the signed-in account"
+    : "a picture address must be a valid http:// or https:// address with a host";
+  // LinkedIn evidence is used up by this call, so while the run works no other call adds a picture.
+  const calls = isValid || hasEvidence
+    ? ""
+    : "If the contact has a platform account, send a public address with upsert_contact_identity. " +
+      // With several contacts of that name at the company, another call would add one more.
+      (isNameShared ? "" : "If it has an email address or a current company, you can also call create_contact " +
+        "again with the same details and a public address. ");
+  return {
+    fields: { avatarNotSaved: { avatarUrl, reason } },
+    message: ` The picture address "${avatarUrl}" was not kept: ${reason}. ${calls}A person can upload a picture on the contact's page.`,
+  };
+}
+
 function createContactWithResolvedEvidence(
   sentInput: z.infer<typeof createContactSchema>,
   suppliedIds: { workflowRunId: string | null; templateId: string | null },
@@ -1068,6 +1099,8 @@ function createContactWithResolvedEvidence(
     // No account was named, so an unusable picture address is skipped, not refused.
     rest.avatarUrl = usableAvatarUrl(rest.avatarUrl) ?? undefined;
   }
+  const hasEvidence = Boolean(snowballEvidence);
+  const skippedAvatar = describeSkippedAvatar(sentInput.avatarUrl, rest.avatarUrl, { hasEvidence });
 
   // Auto-deduplication check: enrich existing contact if found
   // The same-name-at-the-same-company lookup runs at most once: reuse reads it, and so does the
@@ -1106,7 +1139,10 @@ function createContactWithResolvedEvidence(
         enrichmentScore: replayed.enrichmentScore,
         isExisting: true,
         identityEvidenceReplay: true,
-        message: `Contact "${replayed.name}" already accepted this LinkedIn identity evidence.`,
+        ...skippedAvatar?.fields,
+        message:
+          `Contact "${replayed.name}" already accepted this LinkedIn identity evidence.` +
+          (skippedAvatar?.message ?? ""),
         ...serializeContactBirthFields(replayed),
       };
     }
@@ -1172,7 +1208,10 @@ function createContactWithResolvedEvidence(
       ...(identityResult && rest.provenance
         ? { identityProvenanceWrite: identityResult.provenanceWrite }
         : {}),
-      message: `Contact "${updated.name}" already exists (${updated.id}); enriched existing record.`,
+      ...skippedAvatar?.fields,
+      message:
+        `Contact "${updated.name}" already exists (${updated.id}); enriched existing record.` +
+        (skippedAvatar?.message ?? ""),
       ...serializeContactBirthFields(updated),
     };
   }
@@ -1240,6 +1279,10 @@ function createContactWithResolvedEvidence(
 
   recalcEnrichment(contact.id);
   const result = shownContact(contact);
+  const skippedForNew = describeSkippedAvatar(sentInput.avatarUrl, rest.avatarUrl, {
+    hasEvidence,
+    isNameShared: possibleDuplicates.length > 0,
+  });
 
   return {
     id: result.id,
@@ -1257,11 +1300,13 @@ function createContactWithResolvedEvidence(
       : {}),
     ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
     ...(emailAlreadyKnown ? { emailAlreadyKnown } : {}),
+    ...skippedForNew?.fields,
     message:
       `Contact "${result.name}" created successfully.` +
       (possibleDuplicates.length > 0 ? possibleDuplicateMessage(possibleDuplicates) : "") +
       (emailAlreadyKnown ? emailAlreadyKnownMessage(emailAlreadyKnown) : "") +
-      (notSaved.length > 0 ? ` Left out, because it can't be stored: ${notSaved.join("; ")}.` : ""),
+      (notSaved.length > 0 ? ` Left out, because it can't be stored: ${notSaved.join("; ")}.` : "") +
+      (skippedForNew?.message ?? ""),
     ...serializeContactBirthFields(result),
   };
 }
