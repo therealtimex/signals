@@ -34,6 +34,7 @@ describe("AddContactDialog", () => {
   let container: HTMLDivElement;
   let root: Root;
   const fetchMock = vi.fn();
+  const health = vi.fn();
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,7 +47,8 @@ describe("AddContactDialog", () => {
       ok: true,
       json: async () => ({ id: "contact-id" }),
     });
-    vi.stubGlobal("fetch", fetchMock);
+    health.mockReset().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/health" ? health() : fetchMock(url, init)));
   });
 
   afterEach(() => {
@@ -259,7 +261,7 @@ describe("AddContactDialog", () => {
   it.each<[string, () => unknown, string]>([
     ["refused", async () => answer(413, { error: "The file is too large" }), "The file is too large"],
     ["not sent", async () => { throw new TypeError("fetch failed"); }, "Signals could not be reached"],
-  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (_what, reply, reason) => {
+  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (what, reply, reason) => {
     const onCreated = vi.fn();
     fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(reply as () => Promise<unknown>);
     await fillIn(onCreated, true);
@@ -268,8 +270,14 @@ describe("AddContactDialog", () => {
     expect(findButton("Save Contact")).toBeUndefined();
     expect(document.querySelector('a[href="/dashboard/contacts/contact-123"]')?.textContent).toBe("Open contact");
     expect(onCreated).not.toHaveBeenCalled();
-    await clickButton("Close");
-    expect([alertText(), onCreated.mock.calls.length]).toEqual([undefined, 1]);
+    if (what === "not sent") {
+      health.mockRejectedValueOnce(new TypeError("fetch failed"));
+      await clickButton("Close");
+      expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0]);
+      await clickButton("Add Contact");
+    }
+    await clickButton(what === "not sent" ? "Cancel" : "Close");
+    expect([alertText(), onCreated.mock.calls.length, health.mock.calls.length]).toEqual([undefined, 1, what === "not sent" ? 2 : 0]);
     await clickButton("Add Contact");
     expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
   });
@@ -281,22 +289,53 @@ describe("AddContactDialog", () => {
     ["an answer without a contact", async () => answer(201, {})],
   ];
 
-  it.each(NO_ANSWERS)("%s: the form says that the contact may be there, keeps what was typed, and the page loads once it is closed", async (_what, reply) => {
+  it.each(NO_ANSWERS)("%s: the form says that the contact may be there, keeps what was typed, and the page loads once it is closed and Signals is there", async (_what, reply) => {
     const onCreated = vi.fn();
     fetchMock.mockImplementationOnce(reply as () => Promise<unknown>);
     await fillIn(onCreated);
     await clickButton("Save Contact");
     expect([alertText(), (document.querySelector("#firstName") as HTMLInputElement).value]).toEqual([NO_ANSWER, "Ida"]);
-    expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0]);
+    expect(health).not.toHaveBeenCalled();
+    // Without Signals the page stays as it is, and the next form that closes asks again.
+    for (const [there, loads] of [[null, 0], [{ ok: false }, 0], [{ ok: true }, 1], [{ ok: true }, 1]] as const) {
+      health.mockImplementationOnce(async () => { if (!there) throw new TypeError("fetch failed"); return there; });
+      await clickButton("Cancel");
+      expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([loads, loads]);
+      await clickButton("Add Contact");
+      expect(onCreated).toHaveBeenCalledTimes(loads);
+    }
+    expect(health).toHaveBeenCalledTimes(3);
+  });
+
+  it("a form that was opened while Signals was asked: the page waits for it", async () => {
+    const onCreated = vi.fn();
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await fillIn(onCreated);
+    await clickButton("Save Contact");
+    let finish!: (value: unknown) => void;
+    health.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await clickButton("Cancel");
+    await clickButton("Add Contact");
+    await act(async () => finish({ ok: true }));
+    expect(onCreated).not.toHaveBeenCalled();
     await clickButton("Cancel");
     expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1]);
-    await clickButton("Add Contact");
+  });
+
+  it("a picture that is stored after the form was closed: the page loads for the contact and again for its picture", async () => {
+    const onCreated = vi.fn();
+    let finish!: (value: unknown) => void;
+    fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await fillIn(onCreated, true);
+    await clickButton("Save Contact");
     await clickButton("Cancel");
     expect(onCreated).toHaveBeenCalledTimes(1);
+    await act(async () => finish(answer(201, { id: "asset-456" })));
+    expect([onCreated.mock.calls.length, health.mock.calls.length]).toEqual([2, 0]);
   });
 
   it.each([...NO_ANSWERS.slice(0, 1), ["a contact", async () => answer(201, { id: "contact-123" })] as [string, () => unknown]])(
-    "%s that comes when no form is open: the page loads at once", async (_what, reply) => {
+    "%s that comes when no form is open: the page loads at once", async (what, reply) => {
       const onCreated = vi.fn();
       let finish!: (value: unknown) => void;
       fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }).then(reply));
@@ -306,6 +345,7 @@ describe("AddContactDialog", () => {
       expect(onCreated).not.toHaveBeenCalled();
       await act(async () => finish(undefined));
       expect(onCreated).toHaveBeenCalledTimes(1);
+      expect(health).toHaveBeenCalledTimes(what === "a contact" ? 0 : 1);
     });
 
   it("the page behind also loads when the contact is opened from there", async () => {

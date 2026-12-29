@@ -10,10 +10,13 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 let root: Root;
 const fetchMock = vi.fn();
+const health = vi.fn();
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  vi.stubGlobal("fetch", fetchMock.mockReset());
+  fetchMock.mockReset();
+  health.mockReset().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/health" ? health() : fetchMock(url, init)));
   refresh.mockReset();
 });
 afterEach(() => {
@@ -58,7 +61,11 @@ it.each<[string, () => unknown, string]>([
   expect(alertText()).toBeUndefined();
   await act(async () => finish({ ok: true }));
   // After a request without an answer, the page also loads when the form is closed: the account can be there.
-  expect([alertText(), document.querySelector('[role="dialog"]'), refresh.mock.calls.length]).toEqual([undefined, null, what === "not sent" ? 3 : 1]);
+  expect([alertText(), document.querySelector('[role="dialog"]'), refresh.mock.calls.length]).toEqual([undefined, null, what === "not sent" ? 2 : 1]);
+  // The page has loaded after the answer, so the next form that closes loads nothing.
+  await click("Add identity");
+  await click("Close");
+  expect([refresh.mock.calls.length, health.mock.calls.length]).toEqual(what === "not sent" ? [2, 1] : [1, 0]);
 });
 
 it("an answer that comes after the form was closed leaves the next form alone", async () => {
@@ -82,6 +89,39 @@ it("an answer that comes after the form was closed leaves the next form alone", 
     expect([alertText(), input.isConnected, input.value]).toEqual([undefined, true, "ada-king"]);
     expect([...document.querySelectorAll("button")].find((button) => button.textContent === "Adding...")!.disabled).toBe(true);
     await click("Close");
+  }
+});
+
+it.each(["is open", "was closed"])("a request without an answer, when the form %s: the page loads once no form is open and Signals is there", async (when) => {
+  await act(async () => root.render(createElement(IdentitiesSection, { contactId: "ida", identities: [] })));
+  let fail!: (error: Error) => void;
+  fetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  health.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce({ ok: false });
+  await click("Add identity");
+  await type("ida-reed");
+  await click("Add Identity");
+  if (when === "was closed") await click("Close");
+  await act(async () => fail(new TypeError("fetch failed")));
+  if (when === "is open") {
+    expect(health).not.toHaveBeenCalled();
+    await click("Close");
+  }
+  expect([health.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 0]);
+  await click("Add identity");
+  await click("Close");
+  expect([health.mock.calls.length, refresh.mock.calls.length]).toEqual([2, 0]);
+  // A form that was opened while Signals was asked: the page waits for it.
+  let finish!: (value: unknown) => void;
+  health.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await click("Add identity");
+  await click("Close");
+  await click("Add identity");
+  await act(async () => finish({ ok: true }));
+  expect(refresh).not.toHaveBeenCalled();
+  for (let round = 1; round <= 2; round++) {
+    await click("Close");
+    expect([health.mock.calls.length, refresh.mock.calls.length]).toEqual([4, 1]);
+    await click("Add identity");
   }
 });
 
