@@ -380,7 +380,7 @@ describe("enrich_contact and organizations (#749)", () => {
     expect((await enrich({ ...send, includeLocalOnly: true })).fields[0]).toMatchObject({ outcome: "already_present", stored: "Secret Lab", job: { orgId: org.id } });
   });
 
-  it("answers a first import beside a private connection as for a contact without one, and keeps it private", async () => {
+  it("answers already_present for a shared connection only, and keeps a private one private", async () => {
     const ownerId = await owner();
     const contactId = await person();
     await call("upsert_edge", { srcType: "contact", srcId: ownerId, dstType: "contact", dstId: contactId, edgeType: "connected_to", scope: "local_only" });
@@ -391,6 +391,9 @@ describe("enrich_contact and organizations (#749)", () => {
     expect(Object.keys(answer)).toEqual(Object.keys(other));
     const links = (await call("query_graph", { nodeType: "contact", nodeId: contactId, includeLocalOnly: true })).edges as { scope: string }[];
     expect(links.map(({ scope }) => scope)).toEqual(["local_only"]);
+    expect((await enrich({ contactId, linkedinConnection: true, includeLocalOnly: true })).fields)
+      .toEqual([{ field: "linkedinConnection", outcome: "already_present" }]);
+    await call("archive_contact", { contactId, reason: "test" });
     expect((await enrich({ contactId, linkedinConnection: true, includeLocalOnly: true })).fields)
       .toEqual([{ field: "linkedinConnection", outcome: "already_present" }]);
   });

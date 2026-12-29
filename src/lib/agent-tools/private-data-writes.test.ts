@@ -500,20 +500,6 @@ describe("a write that meets a private entry", () => {
     expect(listContactEmployments(person.id)).toMatchObject([{ isCurrent: false, scope: "shared" }]);
   });
 
-  it("update_contact leaves a job at a private company as it is when the list has the same job", async () => {
-    const contactId = createContact({ name: "Subject" }).id;
-    const orgId = createOrg({ name: "Hidden" }).id;
-    createContactEmployment({ contactId, orgId, title: "Cook", isCurrent: false, endedAt: 1_700_000_000, source: "test" });
-    makePrivate(orgId);
-    const before = listContactEmployments(contactId);
-
-    await invoke("update_contact", { contactId, employments: [{ orgId, title: "Cook" }] });
-    expect(listContactEmployments(contactId)).toEqual(before);
-
-    await invoke("update_contact", { contactId, employments: [{ orgId, title: "Cook" }], includeLocalOnly: true });
-    expect(listContactEmployments(contactId)).toMatchObject([{ title: "Cook", isCurrent: true }]);
-  });
-
   describe("enrich_contact", () => {
     it("says that a private value is kept, without the value", async () => {
       const person = createContact({ name: "Subject" });

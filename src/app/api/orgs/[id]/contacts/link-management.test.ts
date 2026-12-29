@@ -94,6 +94,23 @@ describe("company people link management", () => {
     });
   });
 
+  it("answers a new link, and the same call again, with shared addresses, and with private ones for a caller who asks for them", async () => {
+    const orgId = createOrg({ name: "Link Co" }).id;
+    const link = async (contactId: string, query = "") => {
+      const response = await POST(
+        new NextRequest(`http://localhost/api/orgs/${orgId}/contacts${query}`, { method: "POST", body: JSON.stringify({ contactId, title: "CTO" }) }),
+        { params: Promise.resolve({ id: orgId }) },
+      );
+      return { status: response.status, emailStatus: (await response.json()).emailStatus };
+    };
+    for (const [query, emailStatus] of [["", { status: "none", address: null }], ["?includeLocalOnly=true", { status: "verified", address: "own@example.com" }]] as const) {
+      const contactId = createContact({ name: "Person" }).id;
+      createContactChannel({ contactId, channelType: "email", value: "own@example.com", scope: "local_only", isVerified: true, source: "test" });
+      expect(await link(contactId, query)).toMatchObject({ status: 201, emailStatus });
+      expect(await link(contactId, query)).toMatchObject({ status: 200, emailStatus });
+    }
+  });
+
   describe("the person in the answer to an edit", () => {
     const SHARED_AT = 1_780_000_000;
     const PRIVATE_AT = 1_790_000_000;
