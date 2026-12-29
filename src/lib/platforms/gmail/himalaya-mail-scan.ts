@@ -3,7 +3,7 @@ import { sqlite } from "@/lib/db/client";
 import { getContactById, isContactArchived, updateContact } from "@/lib/db/queries/contacts";
 import { wasAtCompany } from "@/lib/db/import-notes";
 import { ensureContactEmployment } from "@/lib/db/queries/contact-employment-writes";
-import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { listContactEmployments, resolveCurrentEmployment } from "@/lib/db/queries/contact-employments";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
   listHimalayaMailAccounts,
@@ -224,6 +224,9 @@ function applyOrgProjection(
 ): void {
   const domain = extractEmailDomain(email);
   if (!domain || isFreemailDomain(domain)) return;
+
+  // The address only suggests a company, so it is for a contact without a current job. Asked first: no company is made without people.
+  if (resolveCurrentEmployment(contactId, { visibility: "shared" })) return;
 
   const org = ensureOrgByDomain(domain, "email_domain", provenance);
   // Somebody corrected this company: the job has another one now.
