@@ -94,6 +94,28 @@ whether the run gets the runbook. One marked **Private** is shown only to you th
 When a source contradicts the profile, for example a new employer, the playbook lists the change with
 its old and new value. Nothing is chosen for you: tick what is right, then **Apply** it once.
 
+## The Explore Map
+
+**Explore** in the sidebar draws the people who follow you or are connected to you, with the niches they
+belong to. A click on a person opens their card; a niche's button above the map brings its members out.
+
+To make a launch for some of these people:
+
+1. Press **Choose people**. A click or tap on a person now chooses them, and a second one takes them back.
+   You can still move the map and zoom.
+2. To choose several at once, press **Draw an area** and drag over them. Or press **List**: search by name
+   or niche, tick people, or choose everyone the list shows. The list works with the keyboard alone.
+3. The map always shows how many people are chosen. **Clear** takes all of them back.
+4. Press **New launch for … people**, type a name, and press **Create**. Nothing is saved before that.
+
+You yourself can't be chosen. The choice stays while you look at the map, and is gone when you leave the
+page. The launch's page lists the people, with links. A contact that was merged later counts as the one it
+was merged into; archived and deleted ones don't count, and a simulation leaves them out. When there are
+more than 100 people, a simulation takes 100 of them at random.
+
+To launch for a whole niche instead, press the niche's button and then **New launch for** that niche. Such a
+launch follows the niche when people join or leave it.
+
 ## AI-Powered Enrichment (RTX)
 
 Signals no longer runs in-process enrichment agents. Use **RealTimeX terminal agents** with the Agent Tools API:
