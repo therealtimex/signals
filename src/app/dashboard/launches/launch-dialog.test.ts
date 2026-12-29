@@ -31,6 +31,7 @@ const SILENCE: [string, () => Promise<Response>][] = [
   ["answers with something else than JSON", async () => new Response("<html>")],
   ["answers without the launch", async () => Response.json(null)],
   ["answers without its ID", async () => Response.json({}, { status: 201 })],
+  ...[502, 503, 504].map((status): [string, () => Promise<Response>] => [`is behind something that answers with status ${status}`, async () => new Response("down", { status })]),
 ];
 const LATE: [string, (reach: (reply: Response) => void, fail: (error: Error) => void) => void][] = [
   ["comes", (reach) => reach(Response.json({ id: "launch-1" }, { status: 201 }))],
@@ -333,8 +334,10 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     await type("name", "x");
     await press("Create");
     expect(said()).toBe("A launch needs a name");
-    answer(async () => new Response("down", { status: 502 }));
-    await press("Create");
-    expect(said()).toBe("Failed to save launch");
+    for (const status of [500, 501, 505]) {
+      answer(async () => new Response("down", { status }));
+      await press("Create");
+      expect(said()).toBe("Failed to save launch");
+    }
   });
 });

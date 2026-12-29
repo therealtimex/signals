@@ -112,14 +112,14 @@ describe("editing a contact's profile fields (#754)", () => {
     expect(container.textContent).not.toContain("Old bio");
   });
 
-  it.each([["one of two", 1], ["both", 2]])("deletes a job whose company is cleared: %s", async (_what, cleared) => {
+  it.each([["one of two", 1], ["both", 2]])("deletes a job whose row is removed: %s", async (_what, cleared) => {
     const { id } = createContact({ name: "Test Person" });
     for (const [name, startedAt] of [["Acme", 200], ["Birch", 100]] as const)
       createContactEmployment({ contactId: id, orgId: createOrg({ name, source: "test" }).id, title: name, startedAt, source: "test" });
     const shown = getContactById(id)!.employments.map(({ title }) => title);
     await load(id);
     await click("Edit");
-    for (let row = 0; row < cleared; row += 1) await type(`employment-row-${row}-org`, "");
+    for (let row = 0; row < cleared; row += 1) await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove role 1"]')!.click());
     await click("Save changes");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(listContactEmployments(id).map(({ title }) => title)).toEqual(shown.slice(cleared));
@@ -234,8 +234,10 @@ describe("editing a contact's profile fields (#754)", () => {
       "Could not save the contact: Employment not found: e1"],
     ["a server fault (500)", json(500, { error: "Internal server error" }),
       "Could not save the contact: Internal server error"],
-    ["an answer without a message (502)", async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+    ["an answer without a message (500)", async () => new Response("<html>Error</html>", { status: 500 }),
       "Could not save the contact. Try again."],
+    ["a gateway's answer (502)", async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      "Could not reach Signals. Check that it is running and try again."],
     ["a lost connection", async () => { throw new TypeError("Failed to fetch"); },
       "Could not reach Signals. Check that it is running and try again."],
   ])("after %s shows why, keeps the text and can save again", async (_case, failure, message) => {
@@ -282,6 +284,27 @@ describe("editing a contact's profile fields (#754)", () => {
     await click("Save changes");
     expect(alerts()).toEqual([]);
     expect(getContactById(id)?.name).toBe("Sole");
+  });
+
+  it("a role without a company isn't left out without a word, and one whose company was taken out isn't deleted", async () => {
+    const { id } = createContact({ name: "Ida Reed", company: "Alder", title: "CEO" });
+    await load(id);
+    await click("Edit");
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear organization"]')!.click());
+    await click("Add Role");
+    await type("employment-row-1-title", "Chair");
+    await click("Save changes");
+    expect(alerts()).toEqual(["Choose a company for role 1 from its list, or remove that role. Choose a company for role 2 from its list, or remove that role."]);
+    expect([sent, getContactById(id)!.company]).toEqual([[], "Alder"]);
+    // The question goes once the rows have changed.
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove role 2"]')!.click());
+    expect(alerts()).toEqual([]);
+    // The next form starts with what is stored.
+    await click("Close");
+    await click("Edit");
+    await type("lastName", "King");
+    await click("Save changes");
+    expect([alerts(), getContactById(id)!.name, getContactById(id)!.company]).toEqual([[], "Ida King", "Alder"]);
   });
 
   it("drops the message while it saves again and when the form is closed", async () => {
