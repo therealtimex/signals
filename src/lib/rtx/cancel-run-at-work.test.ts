@@ -157,6 +157,36 @@ describe("cancelling a run that an agent works on (#850)", () => {
       expect((await cancel(run.id)).agent).toBe("ended");
     });
 
+    it.each([2, 3])("doesn't know, and keeps the browser reserved, when a new agent starts before list %i is read", async (list) => {
+      const release = vi.spyOn(snowballTarget, "releaseNetworkSnowballTargetForRun");
+      const releaseResearch = vi.spyOn(researchTarget, "releaseContactWebResearchTargetFromRunConfig");
+      const run = await start();
+      host.state.sessions.set(run.threadSlug, { status: "closed" });
+      let lists = 0;
+      host.state.whileListing = () => {
+        if (++lists === list) {
+          host.state.others.set(run.threadSlug, [resumed(run.threadSlug, { activityCardId: "terminal-card:cli-agent:resumed" })]);
+        }
+      };
+      expect((await cancel(run.id)).agent).toBe("unknown");
+      expect(host.state.ended).toEqual([]);
+      expect(release).not.toHaveBeenCalled();
+      expect(releaseResearch).not.toHaveBeenCalled();
+
+      host.state.others.get(run.threadSlug)![0]!.status = "closed";
+      expect((await cancel(run.id)).agent).toBe("ended");
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(releaseResearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't know when the last list can't be read", async () => {
+      const run = await start();
+      host.state.sessions.set(run.threadSlug, { status: "closed" });
+      let lists = 0;
+      host.state.whileListing = () => { if (++lists === 2) host.state.listing = "fails"; };
+      expect((await cancel(run.id)).agent).toBe("unknown");
+    });
+
     it.each([
       ["card", {}],
       ["lineage", { activityCardId: "terminal-card:other", lineageKey: "lineage-1" }],
@@ -188,6 +218,23 @@ describe("cancelling a run that an agent works on (#850)", () => {
     host.state.sessions.set(run.threadSlug, { status: "closed" });
     host.state.others.set(run.threadSlug, [{ id: "cli-agent:older", status: "error" }]);
     expect((await cancel(run.id)).agent).toBe("ended");
+  });
+
+  it("isn't kept from \"ended\" by an old session whose end RealTimeX never stored", async () => {
+    const run = await start();
+    host.state.sessions.set(run.threadSlug, { status: "closed" });
+    host.state.others.set(run.threadSlug, [{ id: "cli-agent:older", status: "resumed", history: true }]);
+    expect((await cancel(run.id)).agent).toBe("ended");
+  });
+
+  it.each([
+    ["an error, with which it may run on", { status: "error" }],
+    ["a status from RealTimeX's history that says no end", { status: "resumed", history: true }],
+  ])("doesn't know when the recorded session itself has %s", async (_what, session) => {
+    const run = await start();
+    host.state.sessions.set(run.threadSlug, session);
+    expect((await cancel(run.id)).agent).toBe("unknown");
+    expect(host.state.ended).toEqual([]);
   });
 
   it("finds its session closed when RealTimeX lists it without the prefix", async () => {

@@ -14,6 +14,8 @@ export type FakeSession = {
   lastTurnCompleteAtMs?: number;
   /** `running` unless given. The list of open sessions leaves out one that is closed or ended with an error. */
   status?: string;
+  /** Only RealTimeX's history has it, with the last status that was stored. The list of open sessions leaves it out. */
+  history?: boolean;
   /** RealTimeX names another thread for it than the one that was asked for. */
   namedThread?: string;
   /** The card of the session that it continues; its own unless given. */
@@ -102,7 +104,7 @@ export function createRunThreadHost() {
       if (state.listing === "fails") return json({ success: false, error: "relay" }, 503);
       state.whileListing?.();
       const stored = [state.sessions.get(threadSlug) ?? [], state.others.get(threadSlug) ?? []].flat();
-      const isOpen = (session: FakeSession) => !["closed", "error"].includes(session.status ?? "");
+      const isOpen = (session: FakeSession) => !session.history && !["closed", "error"].includes(session.status ?? "");
       // RealTimeX leaves a closed session out when exactly one open session continues its card.
       const continuing = (closed: FakeSession) => stored.filter((session) =>
         isOpen(session) && cardIn(threadSlug, session) === cardIn(threadSlug, closed)).length;
