@@ -41,7 +41,7 @@ export interface WebSearchResult {
 }
 
 /** What a field needs before `enrich_contact` can store it (#749). */
-export type EnrichDependency = "company" | "platform_identity" | "organization" | "owner";
+export type EnrichDependency = "company" | "platform_identity" | "organization" | "owner" | "evidence";
 
 /** A job of the contact, as `get_contact` shows it. */
 export interface EnrichedJob {
@@ -75,6 +75,8 @@ export interface EnrichFieldResult {
   changed?: string[];
   kept?: string[];
   job?: EnrichedJob;
+  /** Whether this call stored the evidence that was sent for the field (#847). */
+  evidence?: "stored" | "not_stored";
 }
 
 /** An organization that a job in the call needed. */

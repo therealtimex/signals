@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
+import { EVIDENCE_ADDRESS_MAX_LENGTH, isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
@@ -236,13 +237,16 @@ export const getContactSchema = z.object({
   includeLocalOnly: z.boolean().optional().describe(
     "Include the contact's private channels and employments, predicted addresses of a person whose job at that company is private, and local_only events and event roles in events and eventsTotal. Default false, as in query_events.",
   ),
+  includeEvidence: z.boolean().optional().describe(
+    "Add evidence[]: the pages stored for the headline and bio the contact has now, for the company and title of each job, past ones too, and for observed jobs (field, evidenceUrl, observedAt in unix seconds; for a job also orgId and isCurrent, and for the title also title). That of a private job only with includeLocalOnly.",
+  ),
   // Ignored before #550, so a value that names no nurture run still changes nothing.
   runId: z.string().optional().catch(undefined).describe(
     "The Contact Relationship Nurture run you work in. Adds nextStep: the facts for the contact's next step and which steps are open. Any other value is ignored.",
   ),
 });
 
-export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, runId: true }).extend({
+export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, includeEvidence: true, runId: true }).extend({
   includeLocalOnly: privateFlag(
     "Include the contact's private channels and employments in the internal document. Default false.",
   ),
@@ -325,6 +329,19 @@ export const updateContactSchema = z.object({
   ),
 });
 
+/** A page that shows the value of one field (#847). */
+const fieldSourceSchema = z.object({
+  // The description first: the parameters that agents see leave out the one of a refined string.
+  evidenceUrl: z.string().trim().max(EVIDENCE_ADDRESS_MAX_LENGTH).describe(
+    "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it.",
+  ).refine(isEvidenceAddress, {
+    message: "evidenceUrl must be an http(s) address without login data, and not a login or captcha page",
+  }),
+  observedAt: z.number().int().positive().max(IDENTITY_PROVENANCE_OBSERVED_AT_MAX, {
+    message: "observedAt is unix seconds, not milliseconds",
+  }).optional().describe("Unix seconds when you saw it there. Default: the time of the write."),
+});
+
 export const enrichContactSchema = z.object({
   contactId: z.string().min(1),
   linkedinConnection: z.boolean().optional().describe(
@@ -370,6 +387,17 @@ export const enrichContactSchema = z.object({
   ),
   createEmployerOrgs: z.boolean().optional().describe(
     "Default true. False: company and employmentObservations use only organizations that exist. A job at another one isn't stored, its evidence neither, and fields says missing: organization.",
+  ),
+  requireEvidence: z.array(z.enum(["company", "title", "headline", "bio", "employmentObservations"])).optional().describe(
+    "Write these fields only with evidence. A named field that has no value yet and comes without evidence in fieldSources isn't written: fields says missing: evidence, also when something else is missing too, and strict fails the call. A named headline or bio is taken only from its own field, not from metadata. When employmentObservations, company or title is named, each item of employmentObservations needs an evidenceUrl that fieldSources would take, because an observed job can also set the company and title. A version of Signals whose enrich_contact has no requireEvidence parameter ignores it and writes, so check the parameters first.",
+  ),
+  fieldSources: z.object({
+    company: fieldSourceSchema.optional(),
+    title: fieldSourceSchema.optional(),
+    headline: fieldSourceSchema.optional(),
+    bio: fieldSourceSchema.optional(),
+  }).strict().optional().describe(
+    "The evidence for a field, stored with the value when this call writes it. The field's result says evidence: stored or not_stored. Read it with get_contact includeEvidence.",
   ),
   employmentObservations: z
     .array(

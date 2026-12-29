@@ -59,6 +59,24 @@ export function readContactProfile(metadata?: string | null): ProfileValues {
   return profile;
 }
 
+/**
+ * Metadata that a caller sent, with `fields` of its `contactProfile` as they are stored, or without them when
+ * nothing is stored. When it has no other field, the stored profile stays as a whole.
+ */
+export function keepContactProfileFields(
+  sent: Record<string, unknown>,
+  metadata: string | null,
+  fields: readonly ContactProfileField[],
+): Record<string, unknown> {
+  if (fields.length === 0 || !Object.hasOwn(sent, "contactProfile")) return sent;
+  const isKept = ([key]: [string, unknown]) => fields.some((field) => field === key);
+  const { contactProfile, ...rest } = sent;
+  const others = Object.entries(object(contactProfile)).filter((entry) => !isKept(entry));
+  if (others.length === 0) return rest;
+  const kept = Object.entries(object(parseContactMetadata(metadata)?.contactProfile)).filter(isKept);
+  return { ...rest, contactProfile: Object.fromEntries([...others, ...kept]) };
+}
+
 export function fillContactProfileMetadata(
   root: Record<string, unknown>,
   incoming: ProfileValues,

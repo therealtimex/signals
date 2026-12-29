@@ -99,15 +99,20 @@ export function aliasOutcome(sent: string[], before: ContactDTO, after: ContactD
 /**
  * Only which of the sent keys are stored now. `get_contact` doesn't show a contact's metadata, so the
  * answer must not tell whether a key was there before, or whether a guessed value was right.
+ * A key that isn't in `taken` was left out by the call, so it counts as not stored without a comparison.
  */
-export function metadataOutcome(sent: Record<string, unknown>, after: string | null): EnrichFieldResult {
+export function metadataOutcome(
+  sent: Record<string, unknown>,
+  after: string | null,
+  taken: Record<string, unknown>,
+): EnrichFieldResult {
   const field = "metadata";
   const has = parseContactMetadata(after) ?? {};
   // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- not a copy: this is the form in which the values are stored
   const entries = Object.entries(JSON.parse(JSON.stringify(sent)) as Record<string, unknown>);
   if (entries.length === 0) return { field, outcome: "refused", reason: "blank" };
   const isStored = ([key, value]: [string, unknown]) =>
-    Object.hasOwn(has, key) && isDeepStrictEqual(has[key], value);
+    Object.hasOwn(taken, key) && Object.hasOwn(has, key) && isDeepStrictEqual(has[key], value);
   const keys = entries.filter(isStored).map(([key]) => key);
   const notStored = entries.filter((entry) => !isStored(entry)).map(([key]) => key);
   return {

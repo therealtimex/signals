@@ -43,3 +43,12 @@ export function classifyResearchPageUrl(value: string): ResearchPageState {
 export function isBlockedResearchUrl(url: string): boolean {
   return classifyResearchPageUrl(url) !== "content";
 }
+
+export const EVIDENCE_ADDRESS_MAX_LENGTH = 2_048;
+
+/** A web address that can be kept as evidence: http(s), without login data, and no login or captcha page (#847). */
+export function isEvidenceAddress(value: string): boolean {
+  if (value.length > EVIDENCE_ADDRESS_MAX_LENGTH || !/^https?:\/\/\S+$/i.test(value) || !URL.canParse(value)) return false;
+  const { username, password } = new URL(value);
+  return !username && !password && !isBlockedResearchUrl(value);
+}
