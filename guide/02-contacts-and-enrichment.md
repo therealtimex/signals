@@ -234,13 +234,13 @@ The filters work together with the search and with each other. These choices sho
 
 ## The Page of a Niche
 
-The page of a niche shows in numbers who belongs to it and what is missing. You get there from **Companies**, when you choose a niche and press **About this niche**, from the Explore map, and from **Niches** on a contact's page.
+The page of a niche shows in numbers who belongs to it and what is missing. You get there from **Companies**, when you choose a niche and press **About this niche**, from the Explore map, and from **Niches** under **Audience** on a contact's page, which leaves out a niche with the same name as one of the person's interests.
 
 - **People, What is missing, Companies and Accounts** — press a line with an arrow to see the people or companies it counts.
 - **Tags and Evidence** — how many people have each tag, and how many statements about the people, such as their job titles, have a web page as evidence. Private statements are left out there.
 - **Where the memberships come from** — the source that is stored with each membership, for example an import.
 
-Archived contacts don't count, and neither do niches, memberships and companies marked as private. A private address or job counts as there, because this page is for you. An agent that asks for the same numbers without private entries can therefore count more people without an email address or a current job.
+Archived contacts don't count, and neither do niches, memberships and companies marked as private. Under **What is missing**, a private address or job counts as there, because this page is for you; under **Companies** and **Evidence**, a private job doesn't count. An agent that asks for the same numbers without private entries can therefore count more people without an email address or a current job.
 
 ## Multi-Platform Golden Record
 
