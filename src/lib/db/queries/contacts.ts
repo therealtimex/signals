@@ -813,34 +813,37 @@ export function countContactsWithEmail(): number {
   return result?.value ?? 0;
 }
 
+/** Marks the contact and removes its links, except a private connection with the owner, in one transaction. */
 export function archiveContact(
   id: string,
   reason: string,
   workflowRunId?: string,
 ): ContactDTO | undefined {
-  const contact = getContactById(id);
-  if (!contact) return undefined;
+  return db.transaction(() => {
+    const contact = getContactById(id);
+    if (!contact) return undefined;
 
-  const existing: Record<string, unknown> = JSON.parse(contact.metadata ?? "{}");
-  const metadata = JSON.stringify({
-    ...existing,
-    archived: 1,
-    archivedAt: Math.floor(Date.now() / 1000),
-    archiveReason: reason,
-    ...(workflowRunId ? { archiveWorkflowRunId: workflowRunId } : {}),
-  });
+    const existing: Record<string, unknown> = JSON.parse(contact.metadata ?? "{}");
+    const metadata = JSON.stringify({
+      ...existing,
+      archived: 1,
+      archivedAt: Math.floor(Date.now() / 1000),
+      archiveReason: reason,
+      ...(workflowRunId ? { archiveWorkflowRunId: workflowRunId } : {}),
+    });
 
-  const updates: Partial<NewContact> = { metadata };
-  if (contact.isSelf) {
-    updates.isSelf = false;
-  }
+    const updates: Partial<NewContact> = { metadata };
+    if (contact.isSelf) {
+      updates.isSelf = false;
+    }
 
-  const updated = updateContact(id, updates);
-  if (updated) {
-    deleteEdgesTouchingContact(id);
-  }
+    const updated = updateContact(id, updates);
+    if (updated) {
+      deleteEdgesTouchingContact(id, { isArchiving: true });
+    }
 
-  return updated;
+    return updated;
+  }, { behavior: "immediate" });
 }
 
 export function restoreContact(id: string): ContactDTO | undefined {

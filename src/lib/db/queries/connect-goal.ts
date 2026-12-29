@@ -10,6 +10,7 @@
 import { and, between, eq, gte, isNull, lte, ne, or } from "drizzle-orm";
 import { db, type DbRunner } from "@/lib/db/client";
 import { contacts, graphEdges, interactions } from "@/lib/db/schema";
+import { isNotPrivateConnectionWithArchived } from "@/lib/db/private-owner-connection";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 import { achieveSinglePersonGoals } from "@/lib/db/queries/goals";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
@@ -53,7 +54,8 @@ function isOwnerConnection(ownerId: string, contactId: string) {
 
 /**
  * The source of the owner↔contact `connected_to` edge, or null when no signal shows a 1st-degree
- * connection. `sharedOnly` leaves out an edge that is private to this workspace.
+ * connection. `sharedOnly` leaves out an edge that is private to this workspace, and with an archived
+ * contact a private one is always left out.
  */
 export function findOwnerConnection(
   contactId: string,
@@ -64,7 +66,7 @@ export function findOwnerConnection(
   const edge = db
     .select({ source: graphEdges.source, scope: graphEdges.scope })
     .from(graphEdges)
-    .where(and(isOwnerConnection(ownerId, contactId), options.sharedOnly ? eq(graphEdges.scope, "shared") : undefined))
+    .where(and(isOwnerConnection(ownerId, contactId), options.sharedOnly ? eq(graphEdges.scope, "shared") : isNotPrivateConnectionWithArchived()))
     .get();
   return edge ?? null;
 }

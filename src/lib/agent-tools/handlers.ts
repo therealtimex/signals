@@ -2623,7 +2623,7 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
     );
   }
   // The contact lookup the other contact tools use (getContactById). An archived contact is refused
-  // as well: archiving deletes every edge touching a contact, so a link to one would not hold.
+  // as well: archiving removes a contact's goal links, so a link to one would not hold.
   for (const contactId of new Set(input.contactIds ?? [])) {
     const contact = getContactById(contactId);
     if (!contact) throw new AgentToolError("NOT_FOUND", `Contact not found: ${contactId}`);

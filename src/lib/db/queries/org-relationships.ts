@@ -11,6 +11,7 @@ import {
   orgDomains,
   orgs,
 } from "@/lib/db/schema";
+import { isNotPrivateConnectionWithArchived } from "@/lib/db/private-owner-connection";
 import { getOwnerContactId } from "@/lib/db/queries/contacts";
 import { INTERACTION_TYPE_GROUPS } from "@/lib/db/interaction-types";
 import {
@@ -52,7 +53,7 @@ function contactEdges(contactId: string, ownerId: string, options?: VisibilityOp
           and(eq(graphEdges.srcType, "contact"), eq(graphEdges.srcId, ownerId), eq(graphEdges.dstType, "contact"), eq(graphEdges.dstId, contactId)),
           and(eq(graphEdges.srcType, "contact"), eq(graphEdges.srcId, contactId), eq(graphEdges.dstType, "contact"), eq(graphEdges.dstId, ownerId)),
         ),
-        options?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared"),
+        options?.includeLocalOnly ? isNotPrivateConnectionWithArchived() : eq(graphEdges.scope, "shared"),
       ),
     )
     .all();
@@ -216,7 +217,7 @@ export function getOrgRelationshipSummary(orgId: string, options?: SummaryOption
     ? db.select({ contactId: contacts.id, name: contacts.name }).from(contacts).where(eq(contacts.id, ownerId)).get() ?? null
     : null;
   const visibleEdges = db.select().from(graphEdges).where(
-    options?.includeLocalOnly ? undefined : eq(graphEdges.scope, "shared"),
+    options?.includeLocalOnly ? isNotPrivateConnectionWithArchived() : eq(graphEdges.scope, "shared"),
   ).all();
   const ownerNeighbors: string[] = [];
   const ownerNeighborSet = new Set<string>();

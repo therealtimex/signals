@@ -721,8 +721,8 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
 - **`fields[]`** has one entry per field sent, and one per item (`index`) of `observedEmails` and
   `employmentObservations`. A named `headline` or `bio` that is only in `contactProfile` of `metadata` gets one, too,
   when the contact has no value for it yet. `linkedinConnection: false` asks for nothing and has none.
-- **An archived contact:** `linkedinConnection: true` still records the connection. Its link is removed at the
-  next start of Signals, like every link of an archived contact.
+- **An archived contact:** `linkedinConnection: true` still records the connection. At its next start, Signals
+  removes the links of an archived contact, except a private connection with the owner.
 
 | `outcome` | Meaning |
 |---|---|
@@ -941,9 +941,9 @@ given, at most 500). Go on with `nextCursor` as `cursor` until an answer has non
   runbooks move to the survivor (`moved.contactRunbooks`); where both have an active runbook for a
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`.
-  Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
-  included, as it does niche memberships; unarchiving does not restore them. The exception is the links
-  to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
+  Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact removes its edges, except a private
+  connection with the owner. Event roles and niche memberships go too. Unarchiving does not restore them,
+  except the links to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
   an import writes no link of it. After that, the next one from X that brings the contact writes new links for
   following, and the next one from LinkedIn writes the connection.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
@@ -1007,8 +1007,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
     `scope: "local_only"`. A goal → contact `targets` edge written that way is the same link and
     is listed too. A missing or archived contact is `NOT_FOUND` before anything is written; for
     a merged-away contact, `details.mergedIntoContactId` names the contact to link instead.
-    **Archiving a contact removes its goal links** (it deletes every graph edge touching the
-    contact), and restoring it doesn't bring them back. `removeContactIds` never looks the contact
+    **Archiving a contact removes its goal links** (it removes its edges, except a private connection
+    with the owner), and restoring it doesn't bring them back. `removeContactIds` never looks the contact
     up, so it works for any id. Merging contacts moves the link to the surviving contact; when
     both were linked, one link is left, private if either was.
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or

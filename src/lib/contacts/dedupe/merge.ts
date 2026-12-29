@@ -16,6 +16,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { mergeAvatarNotes, readAvatarEnrich } from "@/lib/avatars/avatar-search-notes";
 import { db } from "@/lib/db/client";
+import { isContactArchived } from "@/lib/db/contact-archive";
 import {
   employmentFoldUpdates,
   pickEmploymentFoldTarget,
@@ -29,6 +30,7 @@ import {
 import { noteOfFold } from "@/lib/db/import-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
+import { isPrivateOwnerConnection } from "@/lib/db/private-owner-connection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
@@ -657,8 +659,12 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
  * and can also fold an edge between the two duplicates into a self-loop.
  * When both duplicates were a goal's `targets` (#620), the one link left keeps the
  * narrower scope: a private link on either side keeps the survivor's link private.
+ * The answer doesn't count a private connection of an archived contact with the owner.
  */
-function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters): void {
+function mergeGraphEdges(primaryId: string, secondary: typeof contacts.$inferSelect, counters: Counters): void {
+  const secondaryId = secondary.id;
+  const isArchived = isContactArchived(secondary.metadata);
+  const isCounted = (row: Parameters<typeof isPrivateOwnerConnection>[0]) => !isArchived || !isPrivateOwnerConnection(row);
   const rows = db
     .select({
       id: graphEdges.id,
@@ -700,7 +706,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       ]),
   );
 
-  const drops: string[] = [];
+  const drops: typeof rows = [];
   let moved = 0;
   for (const row of rows) {
     const srcId = row.srcType === "contact" && row.srcId === secondaryId ? primaryId : row.srcId;
@@ -709,7 +715,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     // An edge that ran between the two duplicates is now a self-loop and carries
     // no information, so it goes rather than moves.
     if (row.srcType === "contact" && row.dstType === "contact" && srcId === dstId) {
-      drops.push(row.id);
+      drops.push(row);
       continue;
     }
 
@@ -724,7 +730,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
           .run();
         kept.scope = "local_only";
       }
-      drops.push(row.id);
+      drops.push(row);
       continue;
     }
     existingByKey.set(key, { id: row.id, scope: row.scope });
@@ -732,12 +738,12 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       .set({ srcId, dstId, updatedAt: nowUnix() })
       .where(eq(graphEdges.id, row.id))
       .run();
-    moved += 1;
+    if (isCounted(row)) moved += 1;
   }
 
   if (drops.length > 0) {
-    db.delete(graphEdges).where(inArray(graphEdges.id, drops)).run();
-    bump(counters.dropped, "graphEdges", drops.length);
+    db.delete(graphEdges).where(inArray(graphEdges.id, drops.map((row) => row.id))).run();
+    bump(counters.dropped, "graphEdges", drops.filter(isCounted).length);
   }
   bump(counters.moved, "graphEdges", moved);
 }
@@ -984,7 +990,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
       mergeRunbooks(primaryId, secondary.id, counters);
-      mergeGraphEdges(primaryId, secondary.id, counters);
+      mergeGraphEdges(primaryId, secondary, counters);
       mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
       mergeNodeAttachments(
         "contact",
