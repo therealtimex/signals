@@ -1897,7 +1897,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Name private companies in the answer. Default false: with one among them, the answer has only IDs and what happened to each."
+                            "description": "Name private companies in the answer, and count private rows in `moved`, `dropped` and `plan.employments`. Default false: these have shared rows only, and with a private company among them, the answer has only IDs and what happened to each."
                           }
                         },
                         "required": [
@@ -1947,6 +1947,10 @@
                               }
                             },
                             "additionalProperties": false
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Count private rows in `moved` and `dropped`, too. Default false: shared rows only."
                           }
                         },
                         "required": [

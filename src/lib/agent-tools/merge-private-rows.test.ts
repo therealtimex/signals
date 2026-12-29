@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { db } from "@/lib/db/client";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
+import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createContact } from "@/lib/db/queries/contacts";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { logInteraction } from "@/lib/db/queries/interactions";
+import { upsertNiche } from "@/lib/db/queries/niches";
+import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { createOrg } from "@/lib/db/queries/orgs";
+import { contactEmailCandidates, contactPersonas, contactRunbooks, orgs } from "@/lib/db/schema";
+import { resetCoreTables } from "@/test/db";
+
+type Scope = "shared" | "local_only";
+type Answer = Record<string, any>;
+const invoke = async (tool: string, input: object) => (await invokeAgentTool(tool, input)) as Answer;
+const SCOPES: Scope[] = ["shared", "local_only"];
+
+function company(name: string, scope: Scope = "shared"): string {
+  const { id } = createOrg({ name, source: "test" });
+  db.update(orgs).set({ scope }).where(eq(orgs.id, id)).run();
+  return id;
+}
+const person = (name: string) => createContact({ name }).id;
+const job = (contactId: string, orgId: string, title: string, scope: Scope = "shared") =>
+  createContactEmployment({ contactId, orgId, title, scope, source: "test" }).id;
+const email = (contactId: string, value: string, scope: Scope) =>
+  createContactChannel({ contactId, channelType: "email", value, scope, source: "test" });
+function candidate(contactId: string, orgId: string, address: string) {
+  db.insert(contactEmailCandidates).values({ id: nanoid(), contactId, orgId, address, addressNormalized: address, confidence: "low", source: "test" }).run();
+}
+
+beforeEach(() => resetCoreTables());
+
+describe("merge_contacts", () => {
+  /** Ida and her duplicate, who has a shared and a private row of each kind. */
+  function pair() {
+    const [kept, other] = [person("Ida"), person("Ida B")];
+    const [open, hidden] = [company("Acme"), company("Birch", "local_only")];
+    job(other, open, "Cook");
+    job(other, open, "Baker", "local_only");
+    job(other, hidden, "Chef");
+    candidate(other, company("Cedar"), "ida@cedar.example");
+    candidate(other, hidden, "ida@birch.example");
+    for (const [index, scope] of SCOPES.entries()) {
+      email(other, `${scope}@example.com`, scope);
+      logInteraction({ contactId: other, interactionType: "call", scope });
+      logOrgActivity({ orgId: open, contactId: other, activityType: "note", title: scope, source: "test", dedupeKey: scope, scope });
+      db.insert(contactPersonas).values({ id: nanoid(), contactId: other, status: index ? "superseded" : "active", scope }).run();
+      db.insert(contactRunbooks).values({
+        id: nanoid(), contactId: other, goal: "connect", status: index ? "superseded" : "active", scope, archetype: "warm_intro" as never,
+        recommendedChannel: "email", headline: "h", strategy: "s", confidence: 1, evidenceHash: "e", expiresAt: 0,
+      }).run();
+      db.update(orgs).set({ ownerContactId: other }).where(eq(orgs.id, index ? hidden : open)).run();
+      upsertGraphEdge({ srcType: "contact", srcId: other, dstType: "contact", dstId: person(`Friend ${scope}`), edgeType: "knows", scope });
+      const niche = upsertNiche({ name: `Tea ${scope}`, scope }).id;
+      upsertGraphEdge({ srcType: "contact", srcId: other, dstType: "niche", dstId: niche, edgeType: "belongs_to_niche" });
+    }
+    return { primaryContactId: kept, secondaryContactIds: [other] };
+  }
+  const SHARED = {
+    contactChannels: 1, contactEmailCandidates: 1, contactEmployments: 1, contactPersonas: 1, contactRunbooks: 1,
+    interactions: 1, orgActivities: 1, orgs: 1,
+  };
+  const ALL = { ...SHARED, contactChannels: 2, contactEmailCandidates: 2, contactEmployments: 3, contactPersonas: 2, contactRunbooks: 2, interactions: 2, orgActivities: 2, orgs: 2 };
+
+  it("counts shared rows only", async () => {
+    const { moved, dropped } = await invoke("merge_contacts", pair());
+    // The links are to a friend, a niche and the company of the shared job.
+    expect(moved).toEqual({ ...SHARED, graphEdges: 3 });
+    expect(dropped).toEqual({});
+  });
+
+  it("counts private rows, too, for a caller who asks for them, and on the page", async () => {
+    const asked = await invoke("merge_contacts", { ...pair(), includeLocalOnly: true });
+    expect(asked.moved).toMatchObject(ALL);
+    expect(asked.moved.graphEdges).toBeGreaterThan(3);
+    resetCoreTables();
+    expect(mergeContacts(pair()).moved).toEqual(asked.moved);
+  });
+
+  it.each(SCOPES)("counts an address that both have by the scopes of the two (kept: %s)", async (scope) => {
+    const ids = [person("Ida"), person("Ida B"), person("Ida C")];
+    email(ids[0]!, "ida@example.com", scope);
+    for (const id of ids.slice(1)) email(id, "ida@example.com", "shared");
+    const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: ids.slice(1) });
+    expect([merge.moved, merge.dropped]).toEqual(scope === "shared" ? [{}, { contactChannels: 2 }] : [{ contactChannels: 1 }, { contactChannels: 1 }]);
+  });
+
+  it("doesn't count a private address that goes because of an equal one", async () => {
+    const ids = [person("Ida"), person("Ida B")];
+    for (const [index, id] of ids.entries()) email(id, "ida@example.com", SCOPES[index]!);
+    const input = { primaryContactId: ids[0], secondaryContactIds: [ids[1]] };
+    const { moved, dropped } = await invoke("merge_contacts", input);
+    expect([moved, dropped]).toEqual([{}, {}]);
+  });
+
+  it("doesn't count jobs that become one when they are private", async () => {
+    const [kept, other, orgId] = [person("Ida"), person("Ida B"), company("Acme")];
+    for (const id of [kept, other]) for (const scope of SCOPES) job(id, orgId, "Cook", scope);
+    const { dropped } = await invoke("merge_contacts", { primaryContactId: kept, secondaryContactIds: [other] });
+    expect(dropped.contactEmployments).toBe(1);
+  });
+});
+
+describe("merge_orgs", () => {
+  /** Acme and its duplicate, which has a shared and a private row of each kind, one of them equal to a job at Acme. */
+  function pair() {
+    const [kept, other] = [company("Acme"), company("Acme Inc")];
+    const jobs = Object.fromEntries(SCOPES.map((scope) => {
+      const [ida, bo] = [person(`Ida ${scope}`), person(`Bo ${scope}`)];
+      job(ida, kept, "Cook", scope);
+      logInteraction({ contactId: ida, orgId: other, interactionType: "call", scope });
+      logOrgActivity({ orgId: other, activityType: "note", title: scope, source: "test", scope });
+      upsertGraphEdge({ srcType: "org", srcId: other, dstType: "org", dstId: company(`Partner ${scope}`), edgeType: "supplies", scope });
+      return [scope, { folded: job(ida, other, "Cook", scope), moved: job(bo, other, "Baker", scope) }];
+    }));
+    candidate(person("Cy"), other, "cy@acme.example");
+    return { input: { primaryOrgId: kept, secondaryOrgIds: [other], force: true }, jobs };
+  }
+  const plan = (answer: Answer) => answer.plan.employments.map((row: Answer) => row.foldedId ?? row.keptId).sort();
+
+  it.each([true, false])("counts and plans shared rows only (dry run: %s)", async (dryRun) => {
+    const { input, jobs } = pair();
+    const answer = await invoke("merge_orgs", { ...input, dryRun });
+    expect(answer.moved).toMatchObject({ contactEmployments: 1, interactions: 1, orgActivities: 1, contactEmailCandidates: 1 });
+    expect(answer.dropped).toMatchObject({ contactEmployments: 1 });
+    expect(plan(answer)).toEqual(Object.values(jobs.shared!).sort());
+    expect(answer.redacted).toBeUndefined();
+  });
+
+  it.each([true, false])("counts and plans private rows, too, for a caller who asks for them (dry run: %s)", async (dryRun) => {
+    const { input, jobs } = pair();
+    const answer = await invoke("merge_orgs", { ...input, dryRun, includeLocalOnly: true });
+    expect(answer.moved).toMatchObject({ contactEmployments: 2, interactions: 2, orgActivities: 2, contactEmailCandidates: 1 });
+    expect(answer.dropped).toMatchObject({ contactEmployments: 2 });
+    expect(plan(answer)).toEqual(SCOPES.flatMap((scope) => Object.values(jobs[scope]!)).sort());
+  });
+
+  it.each(SCOPES)("counts a link that both have by its scope at the company that is kept (%s)", async (scope) => {
+    const [kept, other, partner] = [company("Acme"), company("Acme Inc"), company("Partner")];
+    for (const [srcId, own] of [[kept, scope], [other, "shared"]] as const) {
+      upsertGraphEdge({ srcType: "org", srcId, dstType: "org", dstId: partner, edgeType: "supplies", scope: own });
+    }
+    const { moved, dropped } = await invoke("merge_orgs", { primaryOrgId: kept, secondaryOrgIds: [other], force: true });
+    expect([moved, dropped]).toEqual(scope === "shared" ? [{}, { graphEdges: 1 }] : [{ graphEdges: 1 }, {}]);
+  });
+});

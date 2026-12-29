@@ -31,6 +31,7 @@ import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { listKeptConnections } from "@/lib/db/private-owner-connection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import { listPrivateRows } from "@/lib/db/private-merge-rows";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
@@ -69,18 +70,19 @@ import {
  */
 const SIMPLE_REPOINTS: {
   label: string;
-  repoint: (primaryId: string, secondaryId: string) => number;
+  /** Answers how many rows moved, without those in `uncounted`. */
+  repoint: (primaryId: string, secondaryId: string, uncounted: Set<string>) => number;
 }[] = [
   {
     label: "interactions",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(interactions)
-          .set({ contactId: primaryId })
-          .where(eq(interactions.contactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(interactions)
+        .set({ contactId: primaryId })
+        .where(eq(interactions.contactId, secondaryId))
+        .returning({ id: interactions.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     label: "engagements",
@@ -150,26 +152,26 @@ const SIMPLE_REPOINTS: {
   },
   {
     label: "orgActivities",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(orgActivities)
-          .set({ contactId: primaryId })
-          .where(eq(orgActivities.contactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(orgActivities)
+        .set({ contactId: primaryId })
+        .where(eq(orgActivities.contactId, secondaryId))
+        .returning({ id: orgActivities.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     // Orgs the secondary owned. Its own `orgs` row is not a reference; only owner_contact_id is.
     label: "orgs",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(orgs)
-          .set({ ownerContactId: primaryId })
-          .where(eq(orgs.ownerContactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(orgs)
+        .set({ ownerContactId: primaryId })
+        .where(eq(orgs.ownerContactId, secondaryId))
+        .returning({ id: orgs.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     label: "snowballCandidates",
@@ -191,6 +193,8 @@ export interface MergeContactsOptions {
   autoRecalculateScore?: boolean;
   /** Validate and report without writing. */
   dryRun?: boolean;
+  /** Leaves private rows out of `moved` and `dropped`. */
+  sharedOnly?: boolean;
   reason?: string;
   workflowRunId?: string;
 }
@@ -298,11 +302,26 @@ function parseTags(raw: string | null | undefined): string[] {
   }
 }
 
-type Counters = { moved: Record<string, number>; dropped: Record<string, number> };
+type Counters = {
+  moved: Record<string, number>;
+  dropped: Record<string, number>;
+  /** The ids of rows that count neither as moved nor as dropped. */
+  uncounted: Set<string>;
+};
 
 function bump(counters: Record<string, number>, label: string, delta: number): void {
   if (delta <= 0) return;
   counters[label] = (counters[label] ?? 0) + delta;
+}
+
+function bumpRows(counters: Counters, kind: "moved" | "dropped", label: string, ids: string[]): void {
+  bump(counters[kind], label, ids.filter((id) => !counters.uncounted.has(id)).length);
+}
+
+/** Counts a row that goes because of an equal one. When that one is uncounted, the row counts as moved, and from then on the one that is left counts like any other. */
+function bumpDuplicate(counters: Counters, label: string, id: string, keptId: string): void {
+  if (counters.uncounted.has(id)) return;
+  bump(counters.uncounted.delete(keptId) ? counters.moved : counters.dropped, label, 1);
 }
 
 /**
@@ -359,6 +378,7 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
     if (kept) {
       duplicates.push(row.id);
       replacedBy.set(row.id, kept);
+      bumpDuplicate(counters, "contactChannels", row.id, kept);
       const same = primaryRows.find(({ id }) => id === kept);
       if (same?.isPrimary && row.isPrimary) {
         const metadata = noteOfFold(same.metadata, row.metadata, { same: { isPicked: true } });
@@ -378,14 +398,13 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
 
   if (duplicates.length > 0) {
     db.delete(contactChannels).where(inArray(contactChannels.id, duplicates)).run();
-    bump(counters.dropped, "contactChannels", duplicates.length);
   }
   if (movable.length > 0) {
     db.update(contactChannels)
       .set({ contactId: primaryId, updatedAt: nowUnix() })
       .where(inArray(contactChannels.id, movable))
       .run();
-    bump(counters.moved, "contactChannels", movable.length);
+    bumpRows(counters, "moved", "contactChannels", movable);
   }
   if (demoted.length > 0) {
     db.update(contactChannels)
@@ -444,9 +463,13 @@ function mergeEmailCandidates(
     const existing = kept.get(row.addressNormalized);
     if (existing && !(SETTLED_CANDIDATE_STATUSES.has(row.status) && !SETTLED_CANDIDATE_STATUSES.has(existing.status))) {
       drops.push(row.id);
+      bumpDuplicate(counters, "contactEmailCandidates", row.id, existing.id);
       continue;
     }
-    if (existing) drops.push(existing.id);
+    if (existing) {
+      drops.push(existing.id);
+      bumpRows(counters, "dropped", "contactEmailCandidates", [existing.id]);
+    }
     kept.set(row.addressNormalized, row);
     movable.push(row);
   }
@@ -454,7 +477,6 @@ function mergeEmailCandidates(
   // Drop first: a moved row takes an address whose survivor row may be among the drops.
   if (drops.length > 0) {
     db.delete(contactEmailCandidates).where(inArray(contactEmailCandidates.id, drops)).run();
-    bump(counters.dropped, "contactEmailCandidates", drops.length);
   }
   for (const row of movable) {
     const promotedChannelId = row.promotedChannelId
@@ -465,7 +487,7 @@ function mergeEmailCandidates(
       .where(eq(contactEmailCandidates.id, row.id))
       .run();
   }
-  bump(counters.moved, "contactEmailCandidates", movable.length);
+  bumpRows(counters, "moved", "contactEmailCandidates", movable.map(({ id }) => id));
 }
 
 /**
@@ -563,7 +585,7 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
 
   if (folded.length > 0) {
     db.delete(contactEmployments).where(inArray(contactEmployments.id, folded)).run();
-    bump(counters.dropped, "contactEmployments", folded.length);
+    bumpRows(counters, "dropped", "contactEmployments", folded);
   }
   if (movable.length === 0) return;
 
@@ -594,7 +616,7 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
       .where(inArray(contactEmployments.id, demoted))
       .run();
   }
-  bump(counters.moved, "contactEmployments", movable.length);
+  bumpRows(counters, "moved", "contactEmployments", [...moved, ...demoted]);
 }
 
 /** Personas are versioned; only one may stay `active` after the merge. */
@@ -621,7 +643,7 @@ function mergePersonas(primaryId: string, secondaryId: string, counters: Counter
     })
     .where(eq(contactPersonas.contactId, secondaryId))
     .run();
-  bump(counters.moved, "contactPersonas", rows.length);
+  bumpRows(counters, "moved", "contactPersonas", rows.map(({ id }) => id));
 }
 
 /**
@@ -648,13 +670,15 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
         inArray(contactRunbooks.goal, survivorGoals),
       ),
     )
-    .run().changes;
+    .returning({ id: contactRunbooks.id })
+    .all();
   const moved = db
     .update(contactRunbooks)
     .set({ contactId: primaryId, updatedAt: now })
     .where(eq(contactRunbooks.contactId, secondaryId))
-    .run().changes;
-  bump(counters.moved, "contactRunbooks", superseded + moved);
+    .returning({ id: contactRunbooks.id })
+    .all();
+  bumpRows(counters, "moved", "contactRunbooks", [...superseded, ...moved].map(({ id }) => id));
 }
 
 /**
@@ -663,10 +687,8 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
  * and can also fold an edge between the two duplicates into a self-loop.
  * When a goal was linked to both duplicates, by `targets` (#620) or as members (#628), the one
  * link left keeps the narrower scope: a private link on either side keeps the survivor's private.
- * The numbers leave out `uncounted`: these links count neither as moved nor as dropped, and a link that
- * meets one of them counts as moved. From then on, the one that is left counts like any other.
  */
-function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters, uncounted: Set<string>): void {
+function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters): void {
   const rows = db
     .select({
       id: graphEdges.id,
@@ -711,8 +733,6 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
   );
 
   const drops: string[] = [];
-  let moved = 0;
-  let dropped = 0;
   for (const row of rows) {
     const srcId = row.srcType === "contact" && row.srcId === secondaryId ? primaryId : row.srcId;
     const dstId = row.dstType === "contact" && row.dstId === secondaryId ? primaryId : row.dstId;
@@ -721,7 +741,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     // no information, so it goes rather than moves.
     if (row.srcType === "contact" && row.dstType === "contact" && srcId === dstId) {
       drops.push(row.id);
-      if (!uncounted.has(row.id)) dropped += 1;
+      bumpRows(counters, "dropped", "graphEdges", [row.id]);
       continue;
     }
 
@@ -730,9 +750,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     if (kept) {
       if (row.srcType === "goal") foldGoalLink(kept.id, row);
       drops.push(row.id);
-      if (uncounted.has(row.id)) continue;
-      if (uncounted.delete(kept.id)) moved += 1;
-      else dropped += 1;
+      bumpDuplicate(counters, "graphEdges", row.id, kept.id);
       continue;
     }
     existingByKey.set(key, { id: row.id });
@@ -740,19 +758,17 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       .set({ srcId, dstId, updatedAt: nowUnix() })
       .where(eq(graphEdges.id, row.id))
       .run();
-    if (!uncounted.has(row.id)) moved += 1;
+    bumpRows(counters, "moved", "graphEdges", [row.id]);
   }
 
   if (drops.length > 0) {
     db.delete(graphEdges).where(inArray(graphEdges.id, drops)).run();
-    bump(counters.dropped, "graphEdges", dropped);
   }
-  bump(counters.moved, "graphEdges", moved);
 }
 
 function repointSimple(primaryId: string, secondaryId: string, counters: Counters): void {
   for (const target of SIMPLE_REPOINTS) {
-    bump(counters.moved, target.label, target.repoint(primaryId, secondaryId));
+    bump(counters.moved, target.label, target.repoint(primaryId, secondaryId, counters.uncounted));
   }
 }
 
@@ -917,7 +933,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
   const dryRun = options.dryRun === true;
   const autoRecalculateScore = options.autoRecalculateScore !== false;
 
-  const counters: Counters = { moved: {}, dropped: {} };
+  const counters: Counters = { moved: {}, dropped: {}, uncounted: new Set() };
   const merged: MergedMember[] = [];
 
   const run = (): typeof contacts.$inferSelect => {
@@ -927,7 +943,8 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       throw new MergeContactsError("NOT_FOUND", `Primary contact not found: ${input.primaryContactId}`);
     }
     if (!dryRun) confirm?.();
-    const uncounted = new Set([primaryId, ...input.secondaryContactIds].flatMap((id) => listKeptConnections(id)));
+    const all = [primaryId, ...input.secondaryContactIds];
+    counters.uncounted = options.sharedOnly ? listPrivateRows("contact", all) : new Set(all.flatMap(listKeptConnections));
 
     // De-duplicated so a file listing the same secondary twice does not double-count.
     for (const rawSecondaryId of [...new Set(input.secondaryContactIds)]) {
@@ -993,7 +1010,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
       mergeRunbooks(primaryId, secondary.id, counters);
-      mergeGraphEdges(primaryId, secondary.id, counters, uncounted);
+      mergeGraphEdges(primaryId, secondary.id, counters);
       mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
       mergeNodeAttachments(
         "contact",

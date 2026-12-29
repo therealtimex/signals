@@ -212,10 +212,12 @@ describe("mergeOrgs", () => {
   describe("jobs of different scopes", () => {
     type Scope = "shared" | "local_only";
     /** Merges Goner into Keeper. Ida has a job at each; gives the jobs afterwards. */
+    let pair = 0;
     const merge = (kept: { org: Scope; job: Scope; title: string | null }, other: { org: Scope; job: Scope; title: string | null }) => {
+      pair += 1;
       const contactId = createContact({ name: "Ida" }).id;
       const [keeper, goner] = [["Keeper", kept], ["Goner", other]].map(([name, { org, job, title }]: any) => {
-        const id = createOrg({ name, source: "test" }).id;
+        const id = createOrg({ name: `${name} ${pair}`, source: "test" }).id;
         db.update(orgs).set({ scope: org }).where(eq(orgs.id, id)).run();
         employAt(contactId, id, title);
         db.update(contactEmployments).set({ scope: job }).where(eq(contactEmployments.orgId, id)).run();

@@ -542,7 +542,7 @@ export const mergeOrgsSchema = z.object({
   reason: z.string().optional(),
   workflowRunId: z.string().min(1).optional(),
   includeLocalOnly: privateFlag(
-    "Name private companies in the answer. Default false: with one among them, the answer has only IDs and what happened to each.",
+    "Name private companies in the answer, and count private rows in `moved`, `dropped` and `plan.employments`. Default false: these have shared rows only, and with a private company among them, the answer has only IDs and what happened to each.",
   ),
 });
 
@@ -557,6 +557,7 @@ export const mergeContactsSchema = z.object({
       workflowRunId: z.string().optional(),
     })
     .optional(),
+  includeLocalOnly: privateFlag("Count private rows in `moved` and `dropped`, too. Default false: shared rows only."),
 });
 
 export const upsertContactIdentitySchema = z
