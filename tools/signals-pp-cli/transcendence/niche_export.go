@@ -60,13 +60,13 @@ Put the niche ID last, after --, because an ID can start with a dash.`,
 				return usageErr(errors.New("--file needs the name of a file"))
 			}
 			if _, err := os.Lstat(file); err == nil && !overwrite {
-				return usageErr(fmt.Errorf("%s is there already: name another file, or add --overwrite", file))
+				return nameTaken(file)
 			}
 			c, err := flags.newClient()
 			if err != nil {
 				return err
 			}
-			return exportNiche(cmd.OutOrStdout(), args[0], file, func(input map[string]any) (map[string]any, error) {
+			return exportNiche(cmd.OutOrStdout(), args[0], file, overwrite, func(input map[string]any) (map[string]any, error) {
 				return invokeAgentTool(cmd, c, flags, "export_niche_members", input)
 			})
 		},
@@ -77,7 +77,7 @@ Put the niche ID last, after --, because an ID can start with a dash.`,
 }
 
 // exportNiche writes all pages to a file beside the wanted one, and gives it its name at the end.
-func exportNiche(out io.Writer, nicheID, file string, ask func(map[string]any) (map[string]any, error)) (err error) {
+func exportNiche(out io.Writer, nicheID, file string, overwrite bool, ask func(map[string]any) (map[string]any, error)) (err error) {
 	input := map[string]any{"nicheId": nicheID, "limit": nicheExportPage}
 	page, err := ask(input)
 	if err != nil {
@@ -140,12 +140,32 @@ func exportNiche(out io.Writer, nicheID, file string, ask func(map[string]any) (
 	if err = part.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(part.Name(), file); err != nil {
+	if err = giveName(part.Name(), file, overwrite); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(map[string]any{
 		"file": file, "nicheId": nicheID, "name": niche["name"], "contacts": counts["contact"], "companies": counts["org"],
 	})
+}
+
+func nameTaken(file string) error {
+	return usageErr(fmt.Errorf("%s is there already: name another file, or add --overwrite", file))
+}
+
+var hardLink = os.Link
+
+// giveName renames part to file. Without overwrite, a file that got this name during the export stays: a hard link fails then.
+// Where a folder has no hard links, it looks for the file right before.
+func giveName(part, file string, overwrite bool) error {
+	if !overwrite {
+		if hardLink(part, file) == nil {
+			return os.Remove(part)
+		}
+		if _, err := os.Lstat(file); err == nil {
+			return nameTaken(file)
+		}
+	}
+	return os.Rename(part, file)
 }
 
 func nicheExportRow(member map[string]any) []string {
@@ -175,7 +195,7 @@ func nicheExportRow(member map[string]any) []string {
 		cellOf(member["kind"]), cellOf(member["id"]), cellOf(member["name"]), cellOf(member["domain"]), cellOf(joined(member["tags"])),
 		cellOf(member["fitTier"]), cellOf(member["fitScore"]), cellOf(joined(member["missing"])),
 		cellOf(strings.Join(accounts["linkedin"], "; ")), cellOf(strings.Join(accounts["x"], "; ")), cellOf(strings.Join(accounts["other"], "; ")),
-		cellOf(job["title"]), cellOf(job["orgName"]), cellOf(job["orgId"]), dayOf(job["startedAt"]),
+		cellOf(job["title"]), cellOf(job["orgName"]), cellOf(job["orgId"]), cellOf(dayOf(job["startedAt"])),
 		cellOf(joined(member["inNiche"])), cellOf(membership["source"]), cellOf(membership["weight"]), cellOf(properties),
 	}
 }
