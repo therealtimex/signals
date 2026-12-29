@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
@@ -20,19 +20,20 @@ const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
 
 type CountProps = { label: string; count: number; href?: string };
 
-/** One count, as a link to the people or companies that it counts. */
+/** One count, with an arrow and as a link when there is a list of the people or companies that it counts. */
 function Count({ label, count, href }: CountProps) {
   const content = (
     <>
       <span className="min-w-0 break-words">{label}</span>
-      <span className="tabular-nums font-medium">{count.toLocaleString("en")}</span>
+      <span className="ml-auto tabular-nums font-medium">{count.toLocaleString("en")}</span>
+      {href ? <ChevronRight className={`size-4 shrink-0 text-muted-foreground ${count > 0 ? "" : "invisible"}`} aria-hidden /> : null}
     </>
   );
-  const row = "flex items-center justify-between gap-4 rounded-md px-2 py-1.5 text-sm";
+  const row = "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm";
   return href && count > 0 ? (
     <Link href={href} prefetch={false} data-count={label} className={`${row} underline-offset-4 hover:bg-muted hover:underline`}>{content}</Link>
   ) : (
-    <div data-count={label} className={`${row} text-muted-foreground`}>{content}</div>
+    <div data-count={label} className={count > 0 ? row : `${row} text-muted-foreground`}>{content}</div>
   );
 }
 
@@ -65,7 +66,7 @@ export default async function NichePage({ params }: { params: Promise<{ id: stri
         </Link>
         <h1 className="text-heading-1 break-words">{niche.name}</h1>
         <p className="text-muted-foreground">
-          Who belongs to this niche, and what is missing. Press a line with a link to see the list behind it. Niches, memberships and companies marked as private don’t count here.
+          Who belongs to this niche, and what is missing. Press a line with an arrow to see the list behind it. Niches, memberships and companies marked as private don’t count here.
         </p>
       </div>
 
