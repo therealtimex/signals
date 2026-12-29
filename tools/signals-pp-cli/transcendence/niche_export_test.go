@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -159,6 +161,11 @@ func TestDayOf(t *testing.T) {
 			t.Errorf("dayOf(%v) = %q, want %q", value, got, want)
 		}
 	}
+	// A day before the year 0 has a sign.
+	row := nicheExportRow(map[string]any{"currentJob": map[string]any{"startedAt": -99999999999.0}})
+	if day := row[slices.Index(nicheExportColumns, "jobStartedAt")]; day != "'-1199-02-15" {
+		t.Errorf("jobStartedAt = %q", day)
+	}
 }
 
 func TestNicheExportLeavesNoFileBehindWithoutAllRows(t *testing.T) {
@@ -209,6 +216,42 @@ func TestNicheExportReplacesAFileOnlyWhenAsked(t *testing.T) {
 	}
 	if rows := readExport(t, file); len(rows) != 1 || !reflect.DeepEqual(filesIn(t, dir), []string{"a.csv"}) {
 		t.Fatalf("rows = %v, files = %v", rows, filesIn(t, dir))
+	}
+}
+
+func TestNicheExportKeepsAFileThatComesDuringTheExport(t *testing.T) {
+	link := hardLink
+	t.Cleanup(func() { hardLink = link })
+	for name, one := range map[string]func(string, string) error{
+		"with hard links":    os.Link,
+		"without hard links": func(string, string) error { return errors.New("not supported") },
+	} {
+		for _, overwrite := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, overwrite %v", name, overwrite), func(t *testing.T) {
+				hardLink = one
+				dir := t.TempDir()
+				file := filepath.Join(dir, "a.csv")
+				err := exportNiche(io.Discard, "n1", file, overwrite, func(map[string]any) (map[string]any, error) {
+					return map[string]any{"niche": map[string]any{"id": "n1"}}, os.WriteFile(file, []byte("mine"), 0o600)
+				})
+				data, _ := os.ReadFile(file)
+				if kept := string(data) == "mine"; kept == overwrite || (err == nil) != overwrite {
+					t.Errorf("err = %v, file = %q", err, data)
+				}
+				if !overwrite && (err == nil || !strings.Contains(err.Error(), "--overwrite")) {
+					t.Errorf("err = %v, want a hint to --overwrite", err)
+				}
+				if names := filesIn(t, dir); !reflect.DeepEqual(names, []string{"a.csv"}) {
+					t.Errorf("files = %v", names)
+				}
+				other := filepath.Join(dir, "b.csv")
+				if err := exportNiche(io.Discard, "n1", other, overwrite, func(map[string]any) (map[string]any, error) {
+					return map[string]any{"niche": map[string]any{"id": "n1"}}, nil
+				}); err != nil || !reflect.DeepEqual(filesIn(t, dir), []string{"a.csv", "b.csv"}) {
+					t.Errorf("a free name: err = %v, files = %v", err, filesIn(t, dir))
+				}
+			})
+		}
 	}
 }
 
