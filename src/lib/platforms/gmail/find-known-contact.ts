@@ -109,10 +109,11 @@ export function contactsByGmailHandle(addresses: string[]): ContactsByHandle {
   const sent = addresses.filter(isGmailAddress);
   if (sent.length === 0) return found;
   const isSent = sql`${contactIdentities.platformHandle} IN (SELECT value FROM json_each(${JSON.stringify(sent)}))`;
-  for (const { contactId, handle } of db.select({ contactId: contactIdentities.contactId, handle: contactIdentities.platformHandle })
+  for (const { contactId, handle } of db.select({ contactId: contactIdentities.contactId, handle: sql<string>`${contactIdentities.platformHandle}` })
     .from(contactIdentities).where(and(eq(contactIdentities.platform, "gmail"), isSent)).all()) {
-    if (!found.has(handle!)) found.set(handle!, []);
-    found.get(handle!)!.push(contactId);
+    const holders = found.get(handle);
+    if (holders) holders.push(contactId);
+    else found.set(handle, [contactId]);
   }
   return found;
 }
