@@ -72,6 +72,25 @@ describe("query_cohort_reconciliation (#748)", () => {
       expect(await one({ platform: "x", platformUserId: "ann", name: "Bob Reed", email: "bob@example.com" })).toEqual({ row: 0, outcome: "several", contactIds: [first, other] });
     });
 
+    it("names everybody whose name fits at an address, and at a company only who works there now", async () => {
+      const [ann, alice] = [person("Ann Hill"), person("Alice Hill")];
+      for (const id of [ann, alice]) mail(id, "hill@example.com");
+      expect(await one({ name: "A. Hill", email: "hill@example.com" })).toEqual({ row: 0, outcome: "several", contactIds: expect.arrayContaining([ann, alice]) });
+      const [acme, other] = [createOrg({ name: "Acme" }).id, createOrg({ name: "Other" }).id];
+      job(ann, acme, { isCurrent: false });
+      job(ann, other);
+      expect(await one({ name: "Ann Hill", company: "Acme" })).toEqual({ row: 0, outcome: "not_found", possibleDuplicates: [ann] });
+      createIdentity({ contactId: ann, platform: "gmail", platformUserId: "ann@example.com" });
+      expect(await one({ name: "Bob Reed", platform: "gmail", platformUserId: "ann@example.com" })).toEqual({ row: 0, outcome: "not_found" });
+    });
+
+    it("names at most 25 people with the same name", async () => {
+      const ids = Array.from({ length: 26 }, () => person("Ann Hill"));
+      const { possibleDuplicates } = await one({ name: "Ann Hill" });
+      expect(possibleDuplicates).toHaveLength(25);
+      expect(ids).toEqual(expect.arrayContaining(possibleDuplicates as string[]));
+    });
+
     it("answers for an archived and a merged contact, and prefers one in use", async () => {
       const [ann, left, gone] = [person("Ann Hill"), person("Bob Reed"), person("Rob Reed")];
       createIdentity({ contactId: ann, platform: "x", platformUserId: "ann" });
@@ -83,6 +102,7 @@ describe("query_cohort_reconciliation (#748)", () => {
       const again = person("Ann Hill");
       mail(again, "ann@example.com");
       expect(await one({ platform: "x", platformUserId: "ann", email: "ann@example.com", name: "Ann Hill" })).toMatchObject({ outcome: "not_member", contactId: again, foundBy: ["address"] });
+      expect(await one({ contactId: ann, email: "ann@example.com", name: "Ann Hill" })).toMatchObject({ outcome: "not_member", contactId: again, foundBy: ["address"] });
     });
 
     it("compares names only by the rules there are", async () => {
@@ -130,6 +150,12 @@ describe("query_cohort_reconciliation (#748)", () => {
 
   it.each([[{ rows: [] }], [{ rows: Array.from({ length: 501 }, () => ({ kind: "org", name: "A" })) }], [{ rows: [{ kind: "contact", mail: "a@example.com" }] }]])("refuses a call with %o", async (more) => {
     await expect(compare([], more)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("a member of another niche is none of this one", async () => {
+    const ann = person("Ann Hill");
+    upsertGraphEdge({ srcType: "contact", srcId: ann, dstType: "niche", dstId: upsertNiche({ name: "Coffee fair" }).id, edgeType: "belongs_to_niche" });
+    expect(await one({ contactId: ann })).toMatchObject({ outcome: "not_member", contactId: ann });
   });
 
   it("counts the members that the report counts", async () => {
@@ -185,6 +211,32 @@ describe("query_cohort_reconciliation (#748)", () => {
       await unchanged([row], () => { db.insert(orgIdentities).values({ id: "oi", orgId: first, platform: "x", platformUserId: "quiet" }).run(); });
     });
 
+    it("a private company leads to no shared one, neither beside it nor after a merge", async () => {
+      const [left, gone, quiet] = [createOrg({ name: "Left" }).id, createOrg({ name: "Gone" }).id, createOrg({ name: "Quiet", domain: "quiet.example" }).id];
+      hide("orgs", quiet);
+      expect(await org({ domain: "quiet.example", name: "Left" })).toEqual(await org({ domain: "unknown.example", name: "Left" }));
+      hide("orgs", gone);
+      mergeOrgs({ primaryOrgId: left, secondaryOrgIds: [gone] });
+      for (const row of [{ orgId: gone }, { name: "Gone" }]) {
+        expect(await org(row)).toEqual({ row: 0, outcome: "not_found" });
+        expect(await org(row, { includeLocalOnly: true })).toMatchObject({ outcome: "not_member", orgId: left });
+      }
+    });
+
+    it("a company that becomes private while the rows are read is unknown", async () => {
+      const acme = createOrg({ name: "Acme" }).id;
+      const prepare = sqlite.prepare.bind(sqlite);
+      const change = vi.fn(() => hide("orgs", acme));
+      const spy = vi.spyOn(sqlite, "prepare").mockImplementation((text: string) => {
+        if (/^select "metadata" from "orgs"/.test(text) && change.mock.calls.length === 0) setImmediate(change);
+        return prepare(text);
+      });
+      const row = await org({ orgId: acme });
+      spy.mockRestore();
+      expect(change).toHaveBeenCalled();
+      expect(row).toEqual({ row: 0, outcome: "not_found" });
+    });
+
     it("a private membership is none, and a private niche is an unknown one", async () => {
       const [ann, acme] = [person("Ann Hill"), createOrg({ name: "Acme" }).id];
       const rows = [{ kind: "contact", contactId: ann }, { kind: "org", orgId: acme }];
@@ -208,9 +260,9 @@ describe("query_cohort_reconciliation (#748)", () => {
   it("goes through all people and companies once, however many rows there are", async () => {
     const rows = (count: number) => Array.from({ length: count }, (_, n) => (n % 2
       ? { kind: "org", name: `Company ${n}`, domain: `c${n}.example` }
-      : { kind: "contact", name: `Person ${n}`, email: `p${n}@example.com`, company: "Acme", platform: "x", platformUserId: `p${n}` }));
+      : { kind: "contact", name: `Person ${n}`, email: "all@example.com", company: "Acme", platform: "x", platformUserId: `p${n}` }));
     const ann = person("Person 2");
-    mail(ann, "p2@example.com");
+    mail(ann, "all@example.com");
     const scans = async (count: number) => {
       const prepare = vi.spyOn(sqlite, "prepare");
       await compare(rows(count));
