@@ -76,7 +76,8 @@ async function publish({ site = {}, payload = {}, dryRun = false, mark, taken = 
     const requests = existsSync(requestsFile) ? readFileSync(requestsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
     return { marks, isTaken: existsSync(runFile), asked: requests.flatMap(({ action }) => action ?? []), urls: requests.map(({ url }) => url), out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
   } finally {
-    if (!keep) rmSync(dir, { recursive: true, force: true });
+    // A command of a killed script can still write its last file here.
+    if (!keep) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
