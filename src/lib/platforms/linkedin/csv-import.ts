@@ -317,7 +317,7 @@ function processRow(
     if (found.kind === "unclear") {
       result.skipped++;
       (result.unclear ??= []).push(fullName);
-      if (row.company || row.position) jobs.miss(found.fitting.map(({ id }) => id));
+      jobs.miss(found.fitting.map(({ id }) => id), Boolean(row.company || row.position));
       return;
     }
 

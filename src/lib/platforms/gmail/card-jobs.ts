@@ -13,8 +13,9 @@ type Collected = { label: string; jobs: CardJob[]; titles: string[]; emails: str
  */
 export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
   const byContact = new Map<string, Collected>();
-  /** The contacts for which a card can be missing. */
-  const partial = new Set<string>();
+  /** The contacts for which a card can be missing, and those of them for which a card with a job can be. */
+  const missingCards = new Set<string>();
+  const missingJobs = new Set<string>();
   let isAllPartial = false;
   let placed: string | undefined;
 
@@ -24,10 +25,16 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
       placed = contactId;
     },
 
-    /** A card isn't written. It can be one of these contacts; without a list, of the contact it was placed on, or of any. */
-    miss(contactIds: string[] | undefined = placed ? [placed] : undefined): void {
-      if (contactIds) for (const id of contactIds) partial.add(id);
-      else isAllPartial = true;
+    /**
+     * A card isn't written. It can be one of these contacts; without a list, of the contact it was placed on, or of any. A
+     * card without a job says nothing about the current one, but it can have the main address.
+     */
+    miss(contactIds: string[] | undefined = placed ? [placed] : undefined, hasJob = true): void {
+      for (const id of contactIds ?? []) {
+        missingCards.add(id);
+        if (hasJob) missingJobs.add(id);
+      }
+      if (!contactIds) isAllPartial = true;
       placed = undefined;
     },
 
@@ -47,13 +54,13 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
     /** Write them. Without `isComplete`, there can be more cards than came. */
     write(result: SyncResult, isComplete = true): void {
       for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
-        const isMissed = isAllPartial || partial.has(contactId);
+        const isPartial = !isComplete || isAllPartial;
         try {
-          if (!isMissed) {
+          if (!isPartial && !missingCards.has(contactId)) {
             applyCardAddresses(contactId, "email", emails, tag);
             applyCardAddresses(contactId, "phone", phones, tag);
           }
-          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, !isComplete || isMissed);
+          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, isPartial || missingJobs.has(contactId));
           if (titles.length > 0 && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
         } catch (err) {
           result.errors.push(`Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`);

@@ -129,7 +129,7 @@ function processGooglePerson(
     const hasName = contactData.name !== "Unknown";
     result.skipped++;
     (result.unclear ??= []).push(hasName ? contactData.name : card.emails[0]!);
-    if (company || title) jobs.miss(found.fitting.map(({ id }) => id));
+    jobs.miss(found.fitting.map(({ id }) => id), Boolean(company || title));
     return;
   }
 

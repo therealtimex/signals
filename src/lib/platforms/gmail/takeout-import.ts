@@ -68,7 +68,7 @@ function processTakeoutRow(
   if (found.kind === "unclear") {
     result.skipped++;
     (result.unclear ??= []).push(row.displayName);
-    if (row.company || row.title) jobs.miss(found.fitting.map(({ id }) => id));
+    jobs.miss(found.fitting.map(({ id }) => id), Boolean(row.company || row.title));
     return;
   }
 
