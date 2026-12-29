@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 
@@ -214,5 +214,88 @@ describe("AddContactDialog", () => {
       parentId: "contact-123",
       role: "avatar",
     });
+  });
+
+  const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body });
+  const alertText = () => document.querySelector('[role="alert"]')?.textContent;
+
+  async function fillIn(onCreated: () => void, withPicture = false) {
+    await act(async () => root.render(createElement(AddContactDialog as ComponentType<{ onCreated: () => void }>, { onCreated })));
+    await clickButton("Add Contact");
+    await act(async () => setInputValue(document.querySelector("#firstName") as HTMLInputElement, "Ida"));
+    if (!withPicture) return;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [new File(["a"], "a.png", { type: "image/png" })] });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it.each<[string, () => unknown, string]>([
+    ["a sentence", async () => answer(409, { error: "This platform account is already on a contact or company in Signals." }),
+      "Could not save the contact: This platform account is already on a contact or company in Signals."],
+    ["the values that were refused", async () => answer(400, { error: [{ message: "Invalid email", path: ["email"] }] }),
+      "Could not save the contact: Invalid email (email)"],
+    ["no reason", async () => ({ ok: false, status: 500, json: async () => { throw new SyntaxError(); } }), "Could not save the contact. Try again."],
+    ["nothing", async () => { throw new TypeError("fetch failed"); }, "Could not reach Signals. Check that it is running and try again."],
+  ])("a save that fails with %s says so, keeps the form and can be repeated", async (_what, reply, message) => {
+    const onCreated = vi.fn();
+    fetchMock.mockImplementationOnce(reply as () => Promise<unknown>);
+    await fillIn(onCreated);
+    await clickButton("Save Contact");
+    expect(alertText()).toBe(message);
+    expect((document.querySelector("#firstName") as HTMLInputElement).value).toBe("Ida");
+    expect(onCreated).not.toHaveBeenCalled();
+    let finish!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await clickButton("Save Contact");
+    expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
+    await act(async () => finish(answer(201, { id: "contact-123" })));
+    expect([alertText(), document.querySelector("#firstName")]).toEqual([undefined, null]);
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => unknown, string]>([
+    ["refused", async () => answer(413, { error: "The file is too large" }), "The file is too large"],
+    ["not sent", async () => { throw new TypeError("fetch failed"); }, "Signals could not be reached"],
+  ])("a picture that was %s: the contact is saved, and can't be saved a second time", async (_what, reply, reason) => {
+    const onCreated = vi.fn();
+    fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(reply as () => Promise<unknown>);
+    await fillIn(onCreated, true);
+    await clickButton("Save Contact");
+    expect(alertText()).toBe(`The contact is saved, but the picture is not: ${reason}. You can add a picture on the contact's page.`);
+    expect(findButton("Save Contact")).toBeUndefined();
+    expect(document.querySelector('a[href="/dashboard/contacts/contact-123"]')?.textContent).toBe("Open contact");
+    expect(onCreated).not.toHaveBeenCalled();
+    await clickButton("Close");
+    expect([alertText(), onCreated.mock.calls.length]).toEqual([undefined, 1]);
+    await clickButton("Add Contact");
+    expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
+  });
+
+  it("a sentence is gone when the form opens again", async () => {
+    fetchMock.mockResolvedValueOnce(answer(409, { error: "Taken" }));
+    await fillIn(vi.fn());
+    await clickButton("Save Contact");
+    expect(alertText()).toBe("Could not save the contact: Taken");
+    await clickButton("Cancel");
+    await clickButton("Add Contact");
+    expect(alertText()).toBeUndefined();
+  });
+
+  it("an answer that comes after the form was closed leaves the next form alone", async () => {
+    const onCreated = vi.fn();
+    const replies: ((value: unknown) => void)[] = [];
+    fetchMock.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+    for (const [status, body] of [[409, { error: "Taken" }], [201, { id: "contact-123" }]] as const) {
+      await fillIn(onCreated);
+      await clickButton("Save Contact");
+      await clickButton("Cancel");
+      await clickButton("Add Contact");
+      await act(async () => replies.at(-1)!(answer(status, body)));
+      expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
+      await clickButton("Cancel");
+    }
+    expect(onCreated).toHaveBeenCalledTimes(1);
   });
 });

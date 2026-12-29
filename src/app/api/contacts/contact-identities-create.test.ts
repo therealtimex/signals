@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/contacts/route";
+import { POST as addIdentity } from "@/app/api/contacts/[id]/identities/route";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
+import { createOrgIdentity } from "@/lib/db/queries/org-identities";
+import { ensureOrgByName } from "@/lib/db/queries/orgs";
 import { db } from "@/lib/db/client";
-import { contactIdentities, contacts } from "@/lib/db/schema";
+import { contactIdentities, contacts, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 describe("POST /api/contacts identities[]", () => {
@@ -145,5 +148,59 @@ describe("POST /api/contacts identities[]", () => {
 
     expect(db.select().from(contacts).all()).toHaveLength(contactsBefore);
     expect(db.select().from(contactIdentities).all()).toHaveLength(identitiesBefore);
+  });
+});
+
+const post = (path: string, body: unknown) =>
+  new NextRequest(`http://localhost/api/contacts${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+describe("an account that is already in Signals", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+  const account = { platform: "x", platformUserId: "ida-reed" } as const;
+  const onContact = () => void createIdentity({ contactId: createContact({ name: "Ida Reed" }).id, ...account });
+  const onCompany = (scope: "shared" | "local_only") => () => {
+    const { id } = ensureOrgByName("Alder", "test");
+    createOrgIdentity({ orgId: id, ...account });
+    db.update(orgs).set({ scope }).run();
+  };
+
+  it.each<[string, () => void]>([
+    ["a contact", onContact],
+    ["a contact with a private address", () => void createIdentity({ contactId: createContact({ name: "Ida Reed", channels: [{ channelType: "email", value: "ida@example.com", scope: "local_only" }] }).id, ...account })],
+    ["a company", onCompany("shared")],
+    ["a private company", onCompany("local_only")],
+  ])("gets the same answer from both routes when %s has it", async (_who, hold) => {
+    hold();
+    const { id } = createContact({ name: "Ada King" });
+    const answers = [
+      await POST(post("", { name: "Ada Hill", identities: [account] })),
+      await addIdentity(post(`/${id}/identities`, account), { params: Promise.resolve({ id }) }),
+    ];
+    for (const answer of answers) {
+      expect([answer.status, await answer.json()]).toEqual([409, { error: "This platform account is already on a contact or company in Signals." }]);
+    }
+    expect(db.select().from(contactIdentities).all().filter(({ contactId }) => contactId === id)).toEqual([]);
+  });
+});
+
+describe("a picture address for a new contact", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+  const PICTURE = "https://img.example/ida.png";
+
+  it.each<[string, Record<string, string>, unknown]>([
+    ["that can't be used", { avatarUrl: "/tmp/ida.png" }, [{ field: "avatarUrl", reason: "invalid_address" }]],
+    ["without a host", { avatarUrl: "https:///ida.png" }, [{ field: "avatarUrl", reason: "invalid_address" }]],
+    ["in a field that isn't stored", { photoUrl: PICTURE }, [{ field: "photoUrl", reason: "derived_field" }]],
+    ["that is used", { avatarUrl: PICTURE, photoUrl: PICTURE }, undefined],
+    ["that is empty", { avatarUrl: " ", photoUrl: "" }, undefined],
+  ])("%s is named when it isn't stored, and the contact is there", async (_what, sent, notStored) => {
+    const res = await POST(post("", { name: "Ida Reed", ...sent }));
+    const body = await res.json();
+    expect([res.status, body.name, body.notStored]).toEqual([201, "Ida Reed", notStored]);
+    expect("notStored" in body).toBe(notStored !== undefined);
   });
 });
