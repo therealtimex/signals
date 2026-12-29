@@ -158,9 +158,7 @@ function findCompany(row: Row, { companies, companiesLeft, includeLocalOnly }: K
     const key = orgDedupeKey(name);
     const named = companiesLeft.get(key) ?? [...new Set((companies.get(key) ?? []).flatMap((id) => shown(id) || []))];
     companiesLeft.set(key, named);
-    // A name can belong to several companies: the ID or the domain says which one is meant.
-    const meant = named.filter((id) => found.has(id));
-    for (const id of meant.length > 0 ? meant : named) add(id, "name");
+    for (const id of named) add(id, "name");
   }
   return { ids: [...found.keys()], foundBy: found, problem };
 }
@@ -208,7 +206,12 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
   const answers = found.map(({ ids: all, foundBy, possibleDuplicates = [], problem, isUnusable, isUnclear }, index) => {
     const { kind, key } = rows[index]!;
     const of = kind === "org" ? stored.org : stored.contact;
-    const ids = all.filter((id) => of.has(id));
+    const shown = all.filter((id) => of.has(id));
+    const waysTo = (id: string) => foundBy?.get(id) ?? [];
+    // A name can belong to several companies: the ID or the domain says which one is meant, if the caller can still see it.
+    // The name is looked up last, so it stands behind them.
+    const isDecided = shown.some((id) => waysTo(id).length > 1 && waysTo(id).at(-1) === "name");
+    const ids = isDecided ? shown.filter((id) => waysTo(id)[0] !== "name") : shown;
     const { member, ...values } = of.get(ids[0] ?? "") ?? {};
     // Somebody else who fits can be no listed contact. Then one ID is left, and it is still unclear who is meant.
     const isSeveral = ids.length > 1 || (isUnclear && ids.length === 1);
