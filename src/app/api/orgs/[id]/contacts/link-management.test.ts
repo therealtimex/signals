@@ -8,7 +8,7 @@ import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { db } from "@/lib/db/client";
-import { contactEmployments, graphEdges } from "@/lib/db/schema";
+import { contactEmployments, graphEdges, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 describe("company people link management", () => {
@@ -129,6 +129,15 @@ describe("company people link management", () => {
       expect((await edit(person, { title: null })).worksAtTitle).toBeNull();
       expect((await edit(person, { title: "VP" })).worksAtTitle).toBe("VP");
       expect(db.select().from(contactEmployments).all()).toMatchObject([{ id: person.jobId, title: "VP", isCurrent: false, scope: "local_only" }]);
+    });
+
+    it("names of a job at a private company what the call sent", async () => {
+      const person = seedPerson("shared", ["shared"]);
+      db.update(orgs).set({ scope: "local_only" }).run();
+      const answer = await edit(person, { isCurrent: false });
+      expect(answer.employment).toEqual({ id: person.jobId, isCurrent: false, scope: "shared", redacted: true });
+      expect(answer).not.toHaveProperty("worksAtTitle");
+      expect((await edit(person, { title: "VP" }, "?includeLocalOnly=true")).employment).toMatchObject({ title: "VP", startedAt: 1_700_000_000 });
     });
 
     it("has the whole shared job", async () => {

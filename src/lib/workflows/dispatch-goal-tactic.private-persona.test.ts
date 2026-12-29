@@ -400,7 +400,7 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
         const { workflowRunId, taskId } = JSON.parse(text) as { workflowRunId: string; taskId: string };
         // The instructions: look at LinkedIn first, and propose nothing to somebody who is connected there.
         expect(text).toContain("already a 1st-degree connection, follow the existing-connection rule in nurture step N3 and stop");
-        expect(readBrief(text)).toMatch(/N3\. Observe only: [^\n]*Read, never interact\.\n[^]*first-degree connection[^]*\nN3a\./);
+        expect(readBrief(text)).toMatch(/N3\. Observe only: [^\n]*Read, never interact\.\n[^\n]*already shows a first-degree connection, mark the goal achieved with [^\n]*? and stop\. [^]*\nN3a\./);
         endRuns();
         return [contactId, workflowRunId, taskId]
           .reduce((rest, id) => rest.replaceAll(id, "ID"), text)
