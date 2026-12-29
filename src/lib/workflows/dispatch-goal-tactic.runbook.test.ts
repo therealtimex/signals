@@ -14,10 +14,12 @@ import { deleteContact, updateContact } from "@/lib/db/queries/contacts";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { completeRunbookJob, startRunbookJob } from "@/lib/db/queries/runbook-jobs";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
+import { updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { contactRunbooks, contacts, interactions, workflowRuns } from "@/lib/db/schema";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import type { RelationshipGoal } from "@/lib/relationship-goals";
 import { withTerminalThreadAdmission } from "@/lib/rtx/runtime-sessions";
+import * as briefFiles from "@/lib/rtx/workspace-brief-files";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
 import { createDispatchContact, seedDispatchFixture } from "@/test/dispatch-goal-fixture";
@@ -540,6 +542,33 @@ describe("a runbook that changes while the dispatch is on its way (#733)", () =>
     expect(lastBrief()).not.toContain(TAG);
     expect(lastBrief()).not.toContain(SENTINEL);
     expect(storedConfig(answer.workflowRunId)).not.toHaveProperty("_contactRunbookId");
+  });
+
+  it("isn't sent when the run is cancelled while the brief is written once more", async () => {
+    const first = await viaRoute(createDispatchContact("First Contact").id);
+    const threadSlug = first.threadPath!.split("/").at(-1)!;
+    endRuns();
+    const contact = createDispatchContact("Lee Probe");
+    research(contact.id);
+    let release!: () => void;
+    const held = withTerminalThreadAdmission("signals", threadSlug, () => new Promise<void>((resolve) => { release = resolve; }));
+    const write = briefFiles.writeRtxWorkspaceBriefFile;
+    const writes = vi.spyOn(briefFiles, "writeRtxWorkspaceBriefFile");
+    const pending = viaRoute(contact.id);
+    const own = () => db.select().from(workflowRuns).all().find(({ config }) =>
+      config!.includes(contact.id) && config!.includes('"dispatching"'));
+    await vi.waitFor(() => expect(own()).toBeDefined());
+    updateContact(contact.id, { name: "Lee Renamed" });
+    writes.mockImplementationOnce(async (...input) => {
+      updateWorkflowRun(own()!.id, { status: "cancelled" });
+      return write(...input);
+    });
+    release();
+    await held;
+    expect(await pending).toMatchObject({ rtxDispatched: false });
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(host.state.messages).toHaveLength(1);
+    writes.mockRestore();
   });
 
   it("never reaches a run whose contact is deleted meanwhile", async () => {

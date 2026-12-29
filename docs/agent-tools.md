@@ -630,7 +630,7 @@ run, for example when an answer got lost or when a run that failed is completed 
   starts it, too. While it is `pending`, don't start another one for the same contacts. If its start
   fails, the run is `failed`. A follow-on run that failed isn't started again. One whose
   start was cut off by a stop of Signals normally starts after the next start, if it was stored less than
-  24 hours ago.
+  24 hours ago. A run of the profile pipeline is the exception: once it has begun, the next start ends it.
 - **Webhook and orchestrator.** Each normally gets one message for each end: one for `failed`, and one
   more if the run is completed after that. If `completed` is stored before Signals has recorded that it
   sends the message for `failed` to one of the two, that one gets only the message for `completed`. A

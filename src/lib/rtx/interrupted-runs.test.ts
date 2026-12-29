@@ -226,6 +226,18 @@ describe("after Signals was closed", () => {
     expect(hasToken()).toBe(false);
   });
 
+  it("settles the other runs when one of them can't be settled", () => {
+    const [first, second] = [row(), row()];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(researchTarget, "releaseContactWebResearchTargetFromRunConfig").mockImplementationOnce(() => {
+      throw new Error("The lease can't be read");
+    });
+    settleAfterStop();
+    expect([first, second].map(({ id }) => read(id).status).sort()).toEqual(["failed", "running"]);
+    settleAfterStop();
+    expect([first, second].map(({ id }) => read(id).status)).toEqual(["failed", "failed"]);
+  });
+
   it("stores a follow-on run as not started, without its conversation, and ends one from before yesterday", () => {
     const config = { ...inThread("thread-a"), _runThread: { number: 1, claimedAt: 1 }, cascadeConfig: { startedBy: "run_end" } };
     const young = row(config);
@@ -283,8 +295,8 @@ describe("after Signals was closed", () => {
       expect(reports()).toHaveLength(count);
     });
 
-    it("can be corrected later when an agent may have the run", async () => {
-      const dispatch = { ...accepted.rtxTerminalLifecycle.dispatch, state: "uncertain" };
+    it.each(["dispatching", "uncertain"])("can be corrected later when an agent may have the run (%s)", async (state) => {
+      const dispatch = { ...accepted.rtxTerminalLifecycle.dispatch, state };
       const waited = { _waiting: { since: 1, behindRunId: null, start: {} } };
       const { id } = endedRow("thread-a", { ...waited, rtxTerminalLifecycle: { ...accepted.rtxTerminalLifecycle, dispatch } }, failed);
       settleAfterStop();
@@ -305,7 +317,8 @@ describe("after Signals was closed", () => {
 
     it("go out five at a time and twenty for one start, the oldest first", async () => {
       const slugs = Array.from({ length: 22 }, (_, n) => `thread-${n}`);
-      for (const [n, slug] of [...slugs.entries()].reverse()) endedRow(slug, {}, { completedAt: nowS() - 100 + n });
+      const now = nowS();
+      for (const [n, slug] of [...slugs.entries()].reverse()) endedRow(slug, {}, { completedAt: now - 100 + n });
       settleAfterStop();
       await sendMissedReports();
       expect(reports()).toEqual(slugs.slice(0, 5));
