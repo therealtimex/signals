@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import Database from "better-sqlite3";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import ContentDetailPage from "@/app/dashboard/content/[id]/page";
 import { ContentListClient } from "@/app/dashboard/content/content-list-client";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { encrypt } from "@/lib/auth/crypto";
-import { db } from "@/lib/db/client";
+import { db, dbPath } from "@/lib/db/client";
 import { getAverageEngagementMetrics, getTopPostsByEngagement } from "@/lib/db/queries/analytics";
 import { createContentItem, createContentPost, listContentItems, upsertEngagementMetrics } from "@/lib/db/queries/content";
 import { contentItems, contentPosts, engagementMetrics, platformAccounts } from "@/lib/db/schema";
@@ -145,7 +146,7 @@ describe("numbers whose time isn't known", () => {
     });
     onDay(TUESDAY);
     await sync({ like_count: 13 });
-    const mixed = `Numbers read ${said(TUESDAY)} · Replies, Retweets, Quotes read at a time that isn’t known`;
+    const mixed = `Numbers read ${said(TUESDAY)} · Replies, Retweets, Quotes: no time of reading known`;
     expect((await page()).reading).toBe(mixed);
 
     // Back to the earlier version for a while, and the update again.
@@ -197,6 +198,20 @@ describe("the numbers stored with a post", () => {
     await sync(ALL);
     db.$client.exec("DROP TRIGGER refuse");
     expect(db.select().from(engagementMetrics).all()).toEqual([]);
+  });
+
+  it("are read and written while no other process writes", () => {
+    const { id } = publish();
+    const other = new Database(dbPath, { timeout: 0 });
+    const write = () => {
+      try { return other.prepare("UPDATE content_posts SET status = status").run().changes; }
+      catch (error) { return (error as { code: string }).code; }
+    };
+    const tries: unknown[] = [];
+    upsertEngagementMetrics(id, { get likes() { tries.push(write()); return 5; } });
+    // The first one comes before the new row is written.
+    expect([tries[0], write()]).toEqual(["SQLITE_BUSY", 1]);
+    other.close();
   });
 
   it.each([[null], [""], ["{}"], [ZEROS]])("say that a published post with %s was never read", async (stored) => {
@@ -256,7 +271,7 @@ it("tells the numbers of several posts apart", async () => {
   expect(words(shown).numbers).toEqual([
     "Likes: 70", "Comments: 8", "Shares: not read", "Likes: 5", "Replies: 2", "Retweets: 3", "Quotes: 1",
   ]);
-  expect(shown).toMatch(/>LinkedIn<\/p>.*Likes: 70.*Numbers read .*>X<\/p>.*Likes: 5/s);
+  expect(shown).toMatch(/<a href="[^"]*update\/li-1"[^>]*>LinkedIn<\/a>.*Likes: 70.*Numbers read .*<a href="[^"]*status\/456"[^>]*>X<\/a>.*Likes: 5/s);
   expect(list()).toMatch(/<p>LinkedIn<\/p>.*Likes: 70.*Comments: 8/s);
   const { posts } = await tool();
   expect(posts).toMatchObject([
@@ -264,6 +279,26 @@ it("tells the numbers of several posts apart", async () => {
     { id: onX.id, platform: "x", platformPostId: "456", platformUrl: onX.platformUrl, latestMetrics: { likes: 5 } },
   ]);
   expect(Object.keys(posts[0]).sort()).toEqual(["id", "latestMetrics", "platform", "platformPostId", "platformUrl"]);
+});
+
+it("names the platform of a post without an address", async () => {
+  const { contentItemId } = publish();
+  const other = createContentPost({ contentItemId, platformAccountId: "linkedin-account", status: "published", publishedAt: TUESDAY });
+  upsertEngagementMetrics(other.id, { likes: 70 }, { readNow: true });
+  expect(await html()).toMatch(/<p [^>]*>LinkedIn<\/p>.*Likes: 70/s);
+});
+
+it.each([["earlier", MONDAY, "Likes: 5"], ["later", WEDNESDAY, "Likes: 70"]])("shows the post published last everywhere, when the one stored last is %s", async (_when, publishedAt, likes) => {
+  const first = publish();
+  db.update(contentPosts).set({ publishedAt: TUESDAY }).run();
+  upsertEngagementMetrics(first.id, { likes: 5 }, { readNow: true });
+  const second = createContentPost({
+    contentItemId: first.contentItemId, platformAccountId: "linkedin-account", platformPostId: "li-1", status: "published", publishedAt,
+  });
+  upsertEngagementMetrics(second.id, { likes: 70 }, { readNow: true });
+  const { latestMetrics, posts } = await tool();
+  expect([words(list()).numbers[0], (await page()).numbers[0], `Likes: ${latestMetrics!.likes}`, `Likes: ${posts[0].latestMetrics!.likes}`])
+    .toEqual([likes, likes, likes, likes]);
 });
 
 it("doesn't change what Analytics counts", async () => {

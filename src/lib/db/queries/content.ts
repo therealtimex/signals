@@ -61,10 +61,11 @@ export type ContentItemDetail = {
 function attachPostsAndMetrics(items: ContentItem[]): ContentItemWithPost[] {
   if (items.length === 0) return [];
 
-  // Fetch all posts for these content items
+  // Of several posts of an item, the last one published counts.
   const allPosts = db
     .select()
     .from(contentPosts)
+    .orderBy(contentPosts.publishedAt, contentPosts.id)
     .all();
 
   const postMap = new Map<string, ContentPost>();

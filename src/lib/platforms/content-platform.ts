@@ -358,6 +358,8 @@ export function getEngagementMetrics(
   return metrics;
 }
 
+const UNKNOWN_TIME = "no time of reading known";
+
 /**
  * Says when the shown counters were read, the ones that differ from the newest by name. Without a
  * time for any of them, it says when they were saved.
@@ -375,10 +377,12 @@ export function describeReading(
   if (timed[0].at === null) return `Numbers saved ${formatDate(row.snapshotAt)}`;
   const groups = new Map<string, string[]>();
   for (const { label, at } of timed) {
-    const when = at === null ? "at a time that isn’t known" : formatDate(at);
+    const when = at === null ? UNKNOWN_TIME : formatDate(at);
     groups.set(when, [...(groups.get(when) ?? []), label]);
   }
   return [...groups]
-    .map(([when, labels], index) => `${index === 0 ? "Numbers" : labels.join(", ")} read ${when}`)
+    .map(([when, labels], index) =>
+      when === UNKNOWN_TIME ? `${labels.join(", ")}: ${when}` : `${index === 0 ? "Numbers" : labels.join(", ")} read ${when}`
+    )
     .join(" · ");
 }

@@ -167,9 +167,17 @@ export default async function ContentDetailPage({
             const shown = getEngagementMetrics(postPlatform, snapshot, { views: true });
             const reading = describeReading(shown, metrics, formatDate);
             if (shown.length === 0) return null;
+            const label = getPlatformLabel(postPlatform);
+            const address = resolveContentPostUrl(postPlatform, post);
             return (
               <div key={post.id} className="space-y-2 border-t pt-2">
-                {posts.length > 1 && <p className="text-sm font-medium">{getPlatformLabel(postPlatform)}</p>}
+                {posts.length > 1 && (
+                  <p className="text-sm font-medium">
+                    {address ? (
+                      <a href={address} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">{label}</a>
+                    ) : label}
+                  </p>
+                )}
                 <EngagementMetrics snapshot={snapshot} platform={postPlatform} size="md" />
                 {reading && <p className="text-xs text-muted-foreground">{reading}</p>}
               </div>
