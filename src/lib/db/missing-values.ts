@@ -34,11 +34,12 @@ export const storedTag = sql`CASE json_each.type WHEN 'text' THEN trim(json_each
 /** Whether that entry is a tag: other values than text aren't, and neither is a text of only spaces. */
 export const isTag = sql`(json_each.type = 'text' AND ${storedTag} <> '')`;
 
+/** Whoever asks, outer spaces of the sent tag don't count either. */
 export const carriesTag = (storedTags: SQL, tag: string) =>
-  sql`EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE ${storedTag} = ${tag})`;
+  sql`EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE ${storedTag} = ${tag.trim()})`;
 export const carriesNoTagOf = (storedTags: SQL, tags: string[]) =>
   sql`NOT EXISTS (SELECT 1 FROM json_each(${storedTags}) WHERE ${isTag}
-    AND ${storedTag} IN (SELECT value FROM json_each(${JSON.stringify(tags)})))`;
+    AND ${storedTag} IN (SELECT value FROM json_each(${JSON.stringify(tags.map((tag) => tag.trim()))})))`;
 
 /** Text of only spaces, tabs or line ends is no value. */
 const isBlank = (value: SQL | typeof orgs.domain) =>

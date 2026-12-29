@@ -322,7 +322,7 @@ To store a field only with evidence, name it and give the page that shows it:
 
 **How complete is a niche?** Report, lists, correction, report, export:
 1. `query_niche_report` has the counts: people, companies, in `missing` how many lack a value, and in `memberships` how many
-   came from each stored `source` or name none. A source is a stored text, such as `import` or `persona:<run id>`.
+   name each stored `source` (the 50 most frequent) or none. A source is a stored text, such as `import` or `persona:<run id>`.
 ```json
 { "nicheId": "<id>" }
 ```

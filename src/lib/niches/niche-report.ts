@@ -79,7 +79,7 @@ const readSources = (kind: "contact" | "org", ids: string[], { nicheId, includeL
     SELECT ${graphEdges.source} AS source, count(*) AS members FROM ${graphEdges} CROSS JOIN ${niches} ON ${niches.id} = ${graphEdges.dstId}
     WHERE ${membershipsOf(kind, includeLocalOnly)} AND ${graphEdges.dstId} = ${nicheId} AND ${graphEdges.srcId} IN ${idsIn(ids)} GROUP BY 1`);
 
-/** Where the memberships come from, as far as it is stored: `source` is a text of the last write that gave one. */
+/** Where the memberships come from, as far as it is stored: `source` is a stored text, which not every later write replaces. */
 function createSourceCounts(scope: NicheScope) {
   const none = { contacts: 0, companies: 0 };
   const named = new Map<string, typeof none>();
