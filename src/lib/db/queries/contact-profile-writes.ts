@@ -56,7 +56,7 @@ export function updateContactWithProfile(
   const sendsProfile = [...CONTACT_PROFILE_FIELDS, ...DERIVED_FIELDS].some(
     (field) => data[field] !== undefined,
   );
-  const leftOut = findUnstorableEmployments(id, data.employments ?? []);
+  const leftOut = findUnstorableEmployments(id, data.employments ?? [], data.keepPrivateRows);
   const jobsNotStored: NotStoredField[] =
     leftOut.length > 0 ? [{ field: "employments", reason: "no_company", entries: leftOut }] : [];
   if (!sendsProfile) {

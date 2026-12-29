@@ -1516,7 +1516,7 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
     if (left.field !== "employments") continue;
     const nothingLeft = left.entries.length === fields.employments?.length;
     warnings.push(
-      `${left.entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs, or orgId or orgName${nothingLeft ? ". No job was deleted." : ""}`,
+      `${left.entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs (of a private one only with includeLocalOnly: true), or orgId or orgName. ${nothingLeft ? "No job was deleted" : `The list replaces the contact's jobs: ${includeLocalOnly ? "a job" : "a shared job"} that it doesn't name is deleted`}.`,
     );
   }
 
