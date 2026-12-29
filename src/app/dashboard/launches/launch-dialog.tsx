@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   Dialog,
   DialogContent,
@@ -75,6 +76,31 @@ function describeNewAudience(audience: NewLaunchAudience, scope: LaunchForm["sco
   }`;
 }
 
+/** Neither an ID nor a refusal: no answer came, or none that can be read, and the launch can be saved all the same. */
+async function sendLaunch(id: string | undefined, launch: object): Promise<{ savedId?: string; refusal?: string }> {
+  try {
+    const res = await fetch(id ? `/api/launches/${id}` : "/api/launches", {
+      method: id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(launch),
+    });
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+      return { refusal: payload?.error ?? "Failed to save launch" };
+    }
+    const saved = (await res.json()) as { id?: unknown } | null;
+    return typeof saved?.id === "string" ? { savedId: saved.id } : {};
+  } catch {
+    return {};
+  }
+}
+
+function describeNoAnswer(isEdit: boolean, scope: LaunchForm["scope"]): string {
+  if (isEdit) return "Signals didn’t answer, so your changes may not be saved. Try again.";
+  const where = scope === "local_only" ? "Launches, with “Include private” turned on," : "Launches";
+  return `Signals didn’t answer. Look in ${where} before you try again: the launch may have been created.`;
+}
+
 export function LaunchDialog({
   open,
   onOpenChange,
@@ -87,61 +113,62 @@ export function LaunchDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const router = useRouter();
+  /** Another object each time the dialog opens or closes. */
+  const opening = useRef({});
+  const isUnanswered = useRef(false);
+
   useEffect(() => {
     setForm(initialForm(editLaunch));
     setError(null);
+    setSaving(false);
+    isUnanswered.current = false;
+    opening.current = {};
+    return () => {
+      opening.current = {};
+    };
   }, [editLaunch, open]);
 
   const { name, brief, status, primaryPlatform, scope } = form;
   const change = (fields: Partial<LaunchForm>) => setForm((current) => ({ ...current, ...fields }));
 
+  function handleOpenChange(next: boolean) {
+    // The launch can be there although no answer came.
+    if (!next && isUnanswered.current) router.refresh();
+    onOpenChange(next);
+  }
+
   async function handleSubmit() {
     if (!name.trim()) return;
 
+    const sentFrom = opening.current;
     setSaving(true);
     setError(null);
-    let savedId: string;
-    try {
-      const body = {
-        name: name.trim(),
-        brief: brief.trim() ? brief.trim() : null,
-        status,
-        primaryPlatform: primaryPlatform === "none" ? null : primaryPlatform,
-        scope,
-        ...(audience ? { audienceSpec: toAudienceSpec(audience) } : {}),
-      };
-
-      const url = editLaunch ? `/api/launches/${editLaunch.id}` : "/api/launches";
-      const method = editLaunch ? "PUT" : "POST";
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(payload?.error ?? "Failed to save launch");
-        return;
-      }
-      savedId = ((await res.json()) as { id: string }).id;
-    } catch {
-      // No answer, or none that can be read: the launch can be saved all the same.
-      setError(
-        editLaunch
-          ? "Signals didn’t answer, so your changes may not be saved. Try again."
-          : "Signals didn’t answer. Look in Launches before you try again: the launch may have been created."
-      );
+    const { savedId, refusal } = await sendLaunch(editLaunch?.id, {
+      name: name.trim(),
+      brief: brief.trim() ? brief.trim() : null,
+      status,
+      primaryPlatform: primaryPlatform === "none" ? null : primaryPlatform,
+      scope,
+      ...(audience ? { audienceSpec: toAudienceSpec(audience) } : {}),
+    });
+    if (opening.current !== sentFrom) {
+      // The dialog was closed meanwhile. What it shows now isn't about this launch.
+      router.refresh();
       return;
-    } finally {
-      setSaving(false);
     }
-    onOpenChange(false);
-    onSuccess(savedId);
+    setSaving(false);
+    if (savedId !== undefined) {
+      onOpenChange(false);
+      onSuccess(savedId);
+      return;
+    }
+    if (refusal === undefined) isUnanswered.current = true;
+    setError(refusal ?? describeNoAnswer(!!editLaunch, scope));
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-md"
         onCloseAutoFocus={(event) => {
@@ -235,7 +262,7 @@ export function LaunchDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleSubmit} disabled={saving || !name.trim()}>

@@ -38,8 +38,9 @@ import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/de
 import { keepFieldEvidence } from "@/lib/contacts/field-evidence";
 import { keepContactNotes } from "@/lib/contacts/contact-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
+import { isContactArchived } from "@/lib/db/contact-archive";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
-export { isContactArchived } from "@/lib/db/contact-archive";
+export { isContactArchived };
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import type { Contact, NewContact, PaginatedResult, ContactIdentity } from "@/lib/db/types";
@@ -860,9 +861,10 @@ export function restoreContact(id: string): ContactDTO | undefined {
   const metadata = JSON.stringify(existing);
 
   const restored = updateContact(id, { metadata });
-  // Without a job, a link can be the only record of an employer. A start leaves such links alone, too.
+  // Archiving took the links away. Without a job, one that is here now can be the only record of an
+  // employer. A start leaves such links alone, too.
   const job = db.select({ id: contactEmployments.id }).from(contactEmployments).where(eq(contactEmployments.contactId, id)).get();
-  if (job) projectWorksAtFromEmployments(id);
+  if (job && isContactArchived(contact.metadata)) projectWorksAtFromEmployments(id);
   return restored;
 }
 

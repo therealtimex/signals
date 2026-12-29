@@ -8,10 +8,10 @@ import { runGraphBackfillsAtBoot } from "@/lib/db/backfills";
 import { db, sqlite } from "@/lib/db/client";
 import { runGraphIntegrityJobAtBoot } from "@/lib/db/graph-integrity";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
-import { archiveContact, createContact, getContactById, restoreContact, updateContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, getContactById, restoreContact, restoreContactsByWorkflowRun, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { contactIdentities, graphEdges, platformAccounts } from "@/lib/db/schema";
+import { contactIdentities, graphEdges, platformAccounts, workflowRuns } from "@/lib/db/schema";
 import { importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
 import { syncContactsFromPlatform } from "@/lib/platforms/sync-contacts";
 import { syncContactsFromLinkedIn } from "@/lib/platforms/sync-linkedin-contacts";
@@ -119,19 +119,32 @@ describe("the links of an archived contact", () => {
     expect((await runGraphBackfillsAtBoot()).worksAt.upserted).toBe(0);
   });
 
-  it.each([["wasn't archived", false], ["was linked by hand while archived", true]])(
+  it.each([
+    ["wasn't archived", false, undefined, []],
+    ["wasn't archived and has a job elsewhere", false, "Example Robotics", ["works_at from"]],
+    ["was linked by hand while archived", true, undefined, []],
+  ])(
     "a restore keeps the only record of an employer, when the contact %s",
-    async (_name, isArchived) => {
-      const { id } = createContact({ name: "Bea Example" });
+    async (_name, isArchived, company, others) => {
+      const { id } = createContact({ name: "Bea Example", company });
       if (isArchived) archiveContact(id, "not a fit");
       await invokeAgentTool("upsert_edge", {
         srcType: "contact", srcId: id, dstType: "org", dstId: createOrg({ name: "Example Labs" }).id, edgeType: "works_at",
       });
-      expect(links(id)).toEqual(["works_at from"]);
+      expect(links(id)).toEqual(["works_at from", ...others]);
       restoreContact(id);
-      expect(links(id)).toEqual(["works_at from"]);
+      expect(links(id)).toEqual(["works_at from", ...others]);
     },
   );
+
+  it("restoring everybody whom a run archived brings the links to their employers back", () => {
+    const run = db.insert(workflowRuns).values({ id: "prune", workflowType: "agent", status: "completed" }).returning().get();
+    const bea = createContact({ name: "Bea Example", company: "Example Labs" }).id;
+    for (const id of [ada, bea]) archiveContact(id, "not a fit", run.id);
+    expect([...links(), ...links(bea)]).toEqual([]);
+    expect(restoreContactsByWorkflowRun(run.id)).toBe(2);
+    expect([links(), links(bea)]).toEqual([["works_at from"], ["works_at from"]]);
+  });
 
   it("a job that an agent adds gets the same answer, and its link with the restore", async () => {
     const orgId = createOrg({ name: "Example Labs" }).id;
