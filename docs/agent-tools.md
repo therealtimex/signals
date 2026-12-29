@@ -871,9 +871,7 @@ read.
   platform actors are left out, and `memberCount` of `query_niches` counts the memberships of companies too, so it can be
   higher than `contacts.total`. A company that was merged into another one
   is left out too. In `query_orgs` with `nicheId`, each row has `inNiche`: `["member"]`, `["employer"]` or both.
-- **`tags`** has the 50 most frequent, as they are stored, with their number of people, and `tagCount` the number of all.
-  `query_contacts` with `tags` lists the people. It takes spaces off the ends of the tag it is asked for, so it doesn't
-  find a tag that is stored with them.
+- **`tags`** has the 50 most frequent with their number of people, and `tagCount` the number of all.
 - **`evidence`** has the counts of `audit_contact_evidence` for the niche. `not_recorded` means that nothing is stored that counts as evidence for the value it has now, or that a filled field of a company has no page, not that the value is wrong.
 - **No niche:** `niche` is `null` and the counts are 0 for an ID that isn't there, and for a private niche without
   `includeLocalOnly: true`. An archived or merged niche answers with its `status`. With the flag, `niche` has its `scope`.

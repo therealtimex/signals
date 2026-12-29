@@ -378,8 +378,8 @@ Checked companies of a niche without the tag `contacted`:
 { "nicheId": "<nicheId>", "nicheLink": "member", "tags": ["status:checked"], "excludeTags": ["contacted"], "pageSize": 100 }
 ```
 Without `nicheLink`, the list also has companies where a member of the niche has a current job. Capital letters count.
-Outer spaces of a stored tag count for `tags`, not for `excludeTags`. Any other difference in characters counts for both.
-An older Signals ignores `nicheId`, `nicheLink`, `tags` and `excludeTags` here **and lists the other companies, too**: check that the tool has them. Read all
+Outer spaces of a stored tag count for `tags`, not for `excludeTags`. An older Signals ignores `nicheId`, `nicheLink`,
+`tags` and `excludeTags` here **and lists the other companies, too**: check that the tool has them. Read all
 pages before you tag rows of the list: a tagged row can leave it or change its place, which moves the pages.
 
 **score_contact_fit**

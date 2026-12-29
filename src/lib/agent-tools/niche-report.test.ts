@@ -14,11 +14,13 @@ import { resetCoreTables } from "@/test/db";
 
 type Row = Record<string, unknown> & { id: string };
 type List = { total: number; contacts: Row[]; orgs: Row[]; note?: string };
+type Members = { contacts: number; companies: number };
 type Report = {
   niche: Row | null;
   contacts: { total: number; accounts: Record<string, number>; fit: Record<string, number>; missing: Record<string, number> };
   companies: { total: number; member: number; employer: number; missing: { domain: number } };
   tags: { tag: string; contacts: number }[]; tagCount: number;
+  memberships: { contacts: number; companies: number; sourceCount: number; withoutSource: Members; sources: ({ source: string } & Members)[] };
   evidence: Record<string, Record<string, { total: number; withPage: number }>>; evidenceNote: string; note?: string;
 };
 
@@ -235,6 +237,84 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     const answer = await report({ nicheId });
     expect(answer).toMatchObject({ tags: [{ tag: "tea", contacts: 1 }], tagCount: 1, companies: { missing: { domain: 1 } } });
     expect(await names({ nicheId, missing: ["domain"] })).toEqual([["Acme", ["member"]]]);
+  });
+
+  describe("where memberships come from", () => {
+    const from = (source: string | undefined, srcType: "contact" | "org", srcId: string, dstId = nicheId) =>
+      upsertGraphEdge({ srcType, srcId, dstType: "niche", dstId, edgeType: "belongs_to_niche", source });
+    const person = (source?: string) => from(source, "contact", createContact({ name: "Ann One" }).id).srcId;
+    const company = (source?: string) => from(source, "org", createOrg({ name: `Company ${source}` }).id).srcId;
+    const sources = async (flag: object = {}) => (await report({ nicheId, ...flag })).memberships;
+
+    it("counts people and companies for each stored source, and those without one", async () => {
+      for (const source of ["import", "import", "import", "agent", "persona:run-1", undefined, "", " \n"]) person(source);
+      company("agent");
+      company();
+      const answer = await report({ nicheId });
+      expect(answer.memberships).toEqual({
+        contacts: 8, companies: 2, sourceCount: 3, withoutSource: { contacts: 3, companies: 1 },
+        sources: [
+          { source: "import", contacts: 3, companies: 0 }, { source: "agent", contacts: 1, companies: 1 },
+          { source: "persona:run-1", contacts: 1, companies: 0 },
+        ],
+      });
+      expect(answer).toMatchObject({ contacts: { total: 8 }, companies: { member: 2 } });
+    });
+
+    it("counts only the membership of this niche, and no employer without one", async () => {
+      const ann = person("import");
+      from("other", "contact", ann, upsertNiche({ name: "Coffee fair" }).id);
+      const orgId = createOrg({ name: "Acme" }).id;
+      job(ann, orgId);
+      expect(await sources()).toMatchObject({ contacts: 1, companies: 0, sources: [{ source: "import", contacts: 1, companies: 0 }] });
+    });
+
+    it("counts the people and companies that the report counts", async () => {
+      const [archived, kept, merged] = [person("old"), createOrg({ name: "Kept" }).id, createOrg({ name: "Kept too" }).id];
+      archiveContact(archived, "test");
+      from("old", "contact", archived);
+      from("old", "contact", createContact({ name: "Actor", metadata: JSON.stringify({ platformActor: 1 }) }).id);
+      mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [merged] });
+      from("old", "org", merged);
+      expect(await sources()).toEqual({ contacts: 0, companies: 0, sourceCount: 0, withoutSource: { contacts: 0, companies: 0 }, sources: [] });
+    });
+
+    it("names the source that the last write gave", async () => {
+      const id = person("import");
+      await ask("upsert_edge", { srcType: "contact", srcId: id, dstType: "niche", dstId: nicheId, edgeType: "belongs_to_niche" });
+      expect(await sources()).toMatchObject({ sources: [{ source: "agent", contacts: 1, companies: 0 }] });
+    });
+
+    it("lists the 50 most frequent, those with equal counts by name, and counts all", async () => {
+      for (let n = 0; n < 60; n += 1) person(`run-${String(n).padStart(2, "0")}`);
+      person("run-59");
+      const answer = await sources();
+      expect(answer).toMatchObject({ contacts: 61, sourceCount: 60 });
+      expect(answer.sources.map(({ source }) => source)).toEqual(["run-59", ...Array.from({ length: 49 }, (_, n) => `run-${String(n).padStart(2, "0")}`)]);
+    });
+
+    it.each([{}, { includeLocalOnly: true }])("adds up to the members of the export, with %o", async (flag) => {
+      fillNiche();
+      sqlite.prepare("update graph_edges set source = case rowid % 4 when 0 then null when 1 then 'import' when 2 then 'agent' else 'persona:r' || (rowid % 5) end").run();
+      const answer = await report({ nicheId, ...flag });
+      const { contacts, companies: orgCount, withoutSource, sources: listed } = answer.memberships;
+      expect([contacts, orgCount]).toEqual([answer.contacts.total, answer.companies.member]);
+      const counts: Record<string, { contacts: number; companies: number }> = {};
+      for (let cursor: string | undefined; ;) {
+        const page = await ask<{ members: { kind: string; membership: { source: string | null } | null }[]; nextCursor?: string }>("export_niche_members", { nicheId, ...flag, cursor });
+        for (const { kind, membership } of page.members) {
+          if (!membership) continue;
+          const count = counts[membership.source ?? ""] ??= { contacts: 0, companies: 0 };
+          count[kind === "contact" ? "contacts" : "companies"] += 1;
+        }
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+      const { "": none, ...named } = counts;
+      expect(withoutSource).toEqual(none);
+      expect(Object.fromEntries(listed.map(({ source, ...count }) => [source, count]))).toEqual(named);
+      expect(listed.length).toBeGreaterThan(3);
+    });
   });
 
   describe("private entries", () => {
