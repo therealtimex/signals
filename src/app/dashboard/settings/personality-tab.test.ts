@@ -1,9 +1,19 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
+import { Fragment, act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PersonalityTab } from "@/app/dashboard/settings/personality-tab";
+
+// The Radix select can't be driven in happy-dom; a native one keeps the tab's own state and requests real.
+vi.mock("@/components/ui/select", () => ({
+  Select: ({ value, onValueChange, children }: { value: string; onValueChange: (value: string) => void; children: ReactNode }) =>
+    createElement("select", { value, onChange: (event: { target: { value: string } }) => onValueChange(event.target.value) }, children),
+  SelectContent: ({ children }: { children: ReactNode }) => createElement(Fragment, null, children),
+  SelectItem: ({ value }: { value: string }) => createElement("option", { value }, value),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+}));
 
 const onboarding = {
   success: true,
@@ -206,7 +216,59 @@ describe("PersonalityTab", () => {
       button.textContent?.includes("Create workspace recovery proposal"),
     );
     expect(create?.disabled).toBe(false);
+    expect(document.body.textContent).toContain("it was approved for another RealTimeX workspace");
+    expect(document.body.textContent).not.toContain("workspace_mismatch");
     await act(async () => create?.click());
     expect(requests).toEqual([{ recoverWorkspaceMismatch: true }]);
+  });
+
+  it.each([
+    ["another organization while a Personality is connected", "org-own", "org-other", true, true],
+    ["only the user while a Personality is connected", "org-own", "self", true, true],
+    ["the organization of the connected Personality again", "org-other", "org-own", true, false],
+    ["an organization while none is connected", "self", "org-own", false, false],
+  ])("says the way that works after choosing %s", async (_name, from, to, isConnected, needsDisconnect) => {
+    const originalFetch = globalThis.fetch;
+    let selected = from;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/personality/binding") {
+        return new Response(JSON.stringify({
+          ...binding,
+          status: {
+            ...binding.status,
+            binding: isConnected ? binding.status.binding : null,
+            status: isConnected ? "source_stale" : "unbound",
+            detail: isConnected ? { sourceStale: { org: true } } : undefined,
+          },
+          proposals: [],
+        }));
+      }
+      if (url === "/api/personality/represented-org") {
+        if (init?.method === "PUT") selected = JSON.parse(String(init.body)).orgId ?? "self";
+        return new Response(JSON.stringify({
+          selected: selected === "self" ? null : { id: selected, name: selected },
+          candidates: ["org-own", "org-other"].map((id) => ({ id, name: id })),
+        }));
+      }
+      return originalFetch(input, init);
+    }));
+    await act(async () => root.render(createElement(PersonalityTab)));
+    await flush();
+
+    const select = container.querySelector("select")!;
+    await act(async () => {
+      select.value = to;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    expect(selected).toBe(to);
+    const text = container.textContent!;
+    expect(text).toContain(needsDisconnect
+      ? "Represented identity updated. To use it, choose Propose disconnect and approve it, then create and approve a new proposal."
+      : "Represented identity updated. Create a new proposal to review it.");
+    expect(text.includes("The connected Personality represents somebody else. To replace it, choose Propose disconnect")).toBe(needsDisconnect);
+    expect(text.includes("Create a new proposal to review the update.")).toBe(isConnected && !needsDisconnect);
   });
 });

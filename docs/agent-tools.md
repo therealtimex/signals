@@ -1348,6 +1348,15 @@ the run dialog's preview use `GET /api/objectives`, `GET|PUT /api/objectives/[na
 `POST /api/objectives/preview` and `GET /api/objectives/mentions`; they are REST routes, not agent
 tools. Contract: `docs/composable-writing-intent.md`.
 
+**Before a nurture run starts (#516).** The answer of `POST /api/workflows/templates/[id]/run` has
+`warnings: [{ code, message }]` when something would keep the agent of a Contact Relationship Nurture run
+from writing: `personality_not_ready` for RealTimeX, the workspace Personality or whom it represents, and
+`target_incompatible` when the chosen acting profile doesn't fit, or when none is chosen and none fits. The
+message names the cause and the way out. The run starts all the same, and its answer waits at most 250 ms
+for the list. `GET /api/workflows/templates/[id]/start-warnings?targetId=` gives the list before the start:
+an empty `targetId` means that none is chosen, without it the template's profile counts. A check that fails
+or takes over 5 seconds gives no warning.
+
 **Needed facts and their reasons (#551).** `spine.message.proofClaimIds` names the few claims that the
 message needs, and may be empty. The optional `spine.message.selection` says why:
 `[{ "claimId": "clm_…", "reason": "…" }, { "sourceId": "src_…", "reason": "…" }]`. Signals stores it as

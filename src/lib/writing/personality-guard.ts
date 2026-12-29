@@ -75,6 +75,21 @@ function currentIdentity(
   }
 }
 
+/**
+ * Whether the user still represents whom the Personality was approved for. "unknown" when Signals can't
+ * read it. Anything but "same" keeps an agent from writing with this Personality.
+ */
+export function compareRepresentedIdentity(
+  approved: PersonalityBinding["identity"],
+  current: PersonalityBinding["identity"] | null = currentIdentity(loadPersonalitySourceBundle),
+): "same" | "changed" | "unknown" {
+  if (!current) return "unknown";
+  return current.selfContactId === approved.selfContactId
+    && current.representedOrgId === approved.representedOrgId
+    ? "same"
+    : "changed";
+}
+
 function buildGuard(input: {
   workspace: PersonalityWorkspace;
   index: Parameters<typeof computePersonalityStatus>[0]["index"];
@@ -172,13 +187,7 @@ function assertUsableBinding(
   if (guard.status === "drifted" || !guard.currentPersonalityHash) {
     return guardError("CONFLICT", "Personality files have drifted", "personality_drifted");
   }
-  if (!guard.currentIdentity) {
-    return guardError("CONFLICT", "Personality represented identity changed", "personality_identity_mismatch");
-  }
-  if (
-    guard.currentIdentity.selfContactId !== guard.binding.identity.selfContactId
-    || guard.currentIdentity.representedOrgId !== guard.binding.identity.representedOrgId
-  ) {
+  if (compareRepresentedIdentity(guard.binding.identity, guard.currentIdentity) !== "same") {
     return guardError("CONFLICT", "Personality represented identity changed", "personality_identity_mismatch");
   }
   return guard.binding;
