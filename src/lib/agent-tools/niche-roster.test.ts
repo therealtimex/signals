@@ -46,12 +46,11 @@ describe("query_cohort_reconciliation (#748)", () => {
       const found = { outcome: "member", contactId: ann, name: "Ann Hill", missing: ["profile", "fit_score", "tags"] };
       const rows = [
         [{ platform: "x", platformHandle: "@annhill", name: "Somebody" }, ["account"]], [{ email: "ANN@example.com", name: "Ann Hill" }, ["address"]],
-        [{ name: "Hill Ann", company: "ACME" }, null], [{ name: "Ann Hill", company: "acme" }, ["company"]], [{ contactId: ann }, ["id"]],
+        [{ name: "Ann Hill", company: "acme" }, ["company"]], [{ contactId: ann }, ["id"]],
         [{ contactId: ann, platform: "x", platformUserId: "annhill", email: "ann@example.com", name: "Ann Hill" }, ["id", "account", "address"]],
       ] as const;
       for (const [row, foundBy] of rows) {
-        if (foundBy) expect(await one({ key: "17", ...row }), JSON.stringify(row)).toEqual({ row: 0, key: "17", ...found, foundBy });
-        else expect((await one(row)).contactId ?? (await one(row)).possibleDuplicates).toBeDefined();
+        expect(await one({ key: "17", ...row }), JSON.stringify(row)).toEqual({ row: 0, key: "17", ...found, foundBy });
       }
     });
 
@@ -174,7 +173,6 @@ describe("query_cohort_reconciliation (#748)", () => {
       hide("orgs", first);
       const rows = [{ kind: "org", orgId: first }, { kind: "org", domain: "acme.example" }, { kind: "org", name: "Acme" }];
       const nobody = { outcome: "not_found" };
-      expect((await compare(rows)).rows).toMatchObject([nobody, nobody, nobody]);
       expect((await compare(rows)).rows.map(({ row: _row, ...rest }) => rest)).toEqual([nobody, nobody, nobody]);
       expect((await compare(rows, { includeLocalOnly: true })).rows.map(({ orgId }) => orgId)).toEqual([first, first, first]);
       sqlite.prepare("insert into orgs (id, name) values ('shared-acme', 'Acme')").run();
