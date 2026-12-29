@@ -10,15 +10,20 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { db } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
+import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, createWorkflowStep, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { workflowRuns } from "@/lib/db/schema";
 import { seedTemplates } from "@/lib/db/seed-templates";
+import { acquireSessionLease, getSessionLease } from "@/lib/leases/session-lease";
+import * as platformTargets from "@/lib/platforms/platform-target-service";
 import { STOPPED_BEFORE_HAND_OVER, sendMissedReports, settleAfterStop } from "@/lib/rtx/interrupted-runs";
 import {
   initWorkflowTerminalCleanupReconciler,
   stopWorkflowTerminalCleanupReconciler,
 } from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import * as briefFiles from "@/lib/rtx/workspace-brief-files";
 import { dispatchWorkflowCascade } from "@/lib/workflows/chaining";
 import * as researchTarget from "@/lib/workflows/contact-web-research-target";
 import { readContinuation } from "@/lib/workflows/continuation";
@@ -70,7 +75,8 @@ describe("after Signals was closed", () => {
     templateId: template().id, workflowType: "agent", status: "running", trigger: "template",
     config: JSON.stringify({ _startedIn: "an earlier start", ...config }), ...more,
   });
-  const inThread = (threadSlug: string) => ({ rtxWorkspaceSlug: "signals", rtxThreadSlug: threadSlug });
+  /** As a start stores it once the thread is chosen. */
+  const inThread = (threadSlug: string) => ({ rtxWorkspaceSlug: "signals", rtxThreadSlug: threadSlug, rtxRuntimeSessionId: null });
   const endedRow = (threadSlug: string, config: object = {}, more: object = {}) =>
     row({ ...inThread(threadSlug), ...config }, { status: "completed", completedAt: nowS(), ...more });
 
@@ -79,9 +85,9 @@ describe("after Signals was closed", () => {
     await initWorkflowTerminalCleanupReconciler();
   }
   /** Another Signals does this until the moment is reached, and is killed there. */
-  async function closeSignalsWhile(what: string, id: string, isReached: () => boolean) {
+  async function closeSignalsWhile(what: string, id: string, isReached: () => boolean, moment = "host") {
     const child = spawn(process.execPath, [
-      "node_modules/vite-node/vite-node.mjs", "--config", "vitest.config.ts", "src/test/stopped-run-child.ts", what, id,
+      "node_modules/vite-node/vite-node.mjs", "--config", "vitest.config.ts", "src/test/stopped-run-child.ts", what, id, moment,
     ], { env: process.env });
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (output += chunk));
@@ -100,18 +106,24 @@ describe("after Signals was closed", () => {
     return { id: result.workflowRunId, threadSlug: result.threadSlug! };
   }
   const runs = () => db.select().from(workflowRuns).all();
+  const hasThread = () => runs().some(({ status, config }) => status === "running" && JSON.parse(config!).rtxThreadSlug);
 
   describe("in a process that is killed", () => {
-    it("ends a run that wasn't handed over, and offers to continue it", async () => {
-      host.state.workspace = "hang";
-      await closeSignalsWhile("start", template().id, () => host.state.reachedWorkspace);
+    it.each([
+      ["before it had a thread", "host", 0],
+      ["when it had its thread", "brief", 1],
+    ])("ends a run that was stopped %s, and offers to continue it", async (_when, moment, count) => {
+      if (moment === "host") host.state.workspace = "hang";
+      await closeSignalsWhile("start", template().id, () => moment === "host" ? host.state.reachedWorkspace : hasThread(), moment);
       const [run] = runs();
       expect(run).toMatchObject({ status: "running" });
       host.state.workspace = "ok";
       await startSignals();
       expect(read(run!.id)).toMatchObject({ status: "failed", errors: JSON.stringify([STOPPED_BEFORE_HAND_OVER]) });
       expect(readContinuation(read(run!.id)).offer).toEqual({ canContinue: true });
+      await startSignals();
       expect(agentsTold()).toBe(0);
+      expect(reports()).toHaveLength(count);
     });
 
     it("leaves a run whose message went out, and sends it no second time", async () => {
@@ -123,18 +135,21 @@ describe("after Signals was closed", () => {
       expect(host.state.sent).toHaveLength(1);
     });
 
-    it("starts the follow-on run of a completed run, once", async () => {
+    it.each([
+      ["before it had a thread", "host"],
+      ["when it had its thread", "brief"],
+    ])("starts the follow-on run of a completed run that was stopped %s, once", async (_when, moment) => {
       const parent = createWorkflowRun({ workflowType: "search", status: "completed" });
       const id = dispatchWorkflowCascade({
         parentRunId: parent.id, createdContactIds: [], overrideAction: "social_patrol", atRunEnd: true,
       }).childRunId!;
       db.update(workflowRuns).set({ createdAt: nowS() - 180 }).where(eq(workflowRuns.id, id)).run();
-      host.state.workspace = "hang";
-      await closeSignalsWhile("follow", id, () => host.state.reachedWorkspace);
+      if (moment === "host") host.state.workspace = "hang";
+      await closeSignalsWhile("follow", id, () => moment === "host" ? host.state.reachedWorkspace : hasThread(), moment);
       expect(read(id).status).toBe("running");
       host.state.workspace = "ok";
       await startSignals();
-      await vi.waitFor(() => expect(read(id).config).toContain("rtxRuntimeSessionId"));
+      await vi.waitFor(() => expect(read(id).config).toContain('"rtxRuntimeSessionId":"cli-agent:'));
       await startSignals();
       expect(read(id).status).toBe("running");
       expect(agentsTold()).toBe(1);
@@ -179,6 +194,36 @@ describe("after Signals was closed", () => {
     expect(snowball).toHaveBeenCalledWith(run.id);
     await sendMissedReports();
     expect(reports()).toEqual(["thread-a"]);
+  });
+
+  it.each([
+    ["Network Snowball", () => ({ seedType: "topic_search", seedValue: "wooden toys" })],
+    ["Contact Web Research", () => ({ contactId: createContact({ name: "Ada Example" }).id })],
+  ])("gives back the browser that a %s run had really reserved, and its token", async (name, config) => {
+    const connection = ensureBrowserConnection({ sessionName: "signals-publish" });
+    const target = registerPlatformTarget({
+      connectionId: connection.id, platform: "linkedin", kind: "profile", name: "/in/operator", handle: "/in/operator",
+      capabilities: ["browse"], source: "test",
+    });
+    // Only the look at the browser is left out.
+    vi.spyOn(platformTargets, "prepareCurrentPlatformTarget").mockImplementation(async ({ holder, intent, leaseTtlSeconds }) => ({
+      targetId: target.id, platform: "linkedin", kind: "profile", sessionName: connection.sessionName,
+      startUrl: "https://www.linkedin.com/in/operator", expectedHandle: "/in/operator", verified: true,
+      verifiedHandle: "/in/operator", activation: { switched: false },
+      lease: acquireSessionLease(connection.id, { holder: holder!, targetId: target.id, intent, ttlSeconds: leaseTtlSeconds }),
+    }) as Awaited<ReturnType<typeof platformTargets.prepareCurrentPlatformTarget>>);
+    const writeBrief = vi.spyOn(briefFiles, "writeRtxWorkspaceBriefFile").mockReturnValue(new Promise(() => {}));
+    void runTemplateViaRtx({ templateId: template(name).id, config: config() });
+    await vi.waitFor(() => expect(writeBrief).toHaveBeenCalled());
+    const [run] = runs();
+    const hasToken = () => "_snowballIdentityScopeTokenHash" in JSON.parse(read(run!.id).config!);
+    expect(getSessionLease(connection.id)?.holder).toContain(run!.id);
+    expect(hasToken()).toBe(name === "Network Snowball");
+    db.run(sql`UPDATE workflow_runs SET config = json_set(config, '$._startedIn', 'an earlier start')`);
+    settleAfterStop();
+    expect(read(run!.id).status).toBe("failed");
+    expect(getSessionLease(connection.id)).toBeUndefined();
+    expect(hasToken()).toBe(false);
   });
 
   it("stores a follow-on run as not started, without its conversation, and ends one from before yesterday", () => {
@@ -286,6 +331,21 @@ describe("after Signals was closed", () => {
       await sendMissedReports();
       expect(reports()).toEqual(["thread-b"]);
       settleAfterStop();
+      await sendMissedReports();
+      expect(reports()).toEqual(["thread-b"]);
+    });
+
+    it("are tried again for the thread that started the run, while the run's own thread has its report", async () => {
+      const run = endedRow("thread-a", { _replyThread: { workspaceSlug: "signals", threadSlug: "thread-b" } });
+      createWorkflowStep({
+        workflowRunId: run.id, stepIndex: 0, stepType: "tool_call", status: "completed", tool: "completion_card",
+        input: JSON.stringify({ kind: "report", thread: "run_thread", saidWatchdogFailed: false }),
+        output: JSON.stringify({ state: "posted" }), durationMs: 0,
+      });
+      host.state.sending = "refused";
+      settleAfterStop();
+      await sendMissedReports();
+      host.state.sending = "ok";
       await sendMissedReports();
       expect(reports()).toEqual(["thread-b"]);
     });

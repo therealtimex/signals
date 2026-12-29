@@ -34,7 +34,8 @@ const REPORTS_PER_PASS = 5;
 
 const SCOPE_KEYS = new Set([WRITING_SCOPE_TOKEN_CONFIG_KEY, SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY]);
 const PREPARED_KEYS = new Set([
-  ...SCOPE_KEYS, STARTED_IN_CONFIG_KEY, RUN_THREAD_CONFIG_KEY, "rtxWorkspaceSlug", "rtxThreadSlug",
+  ...SCOPE_KEYS, STARTED_IN_CONFIG_KEY, RUN_THREAD_CONFIG_KEY,
+  "rtxWorkspaceSlug", "rtxThreadSlug", "rtxRuntimeSessionId",
 ]);
 
 function configWithout(run: WorkflowRun, keys: Set<string>): string {

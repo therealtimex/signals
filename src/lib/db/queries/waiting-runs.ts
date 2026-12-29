@@ -141,7 +141,8 @@ const isInterruptedStart = and(
   eq(workflowRuns.status, "running"),
   isOfEarlierStart,
   isNotHandedOver,
-  sql`json_type(${workflowRuns.config}, '$.rtxRuntimeSessionId') IS NULL`,
+  // A run with a thread and no session stores a JSON null here, whose json_type is the text 'null'.
+  sql`json_extract(${workflowRuns.config}, '$.rtxRuntimeSessionId') IS NULL`,
   sql`json_type(${workflowRuns.config}, ${`$.${WAITING_RUN_CONFIG_KEY}`}) IS NULL`,
 )!;
 
