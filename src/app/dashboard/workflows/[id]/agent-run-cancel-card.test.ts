@@ -113,7 +113,7 @@ describe("the page of a run that an agent works on", () => {
 
   it("offers no other try when no session is recorded, because none could find it", async () => {
     await show("cancelled", { errors: CANCELLED, agents: ["no_session"] });
-    expect(said()).toContain("wasn't told which session the agent has, so it ended none");
+    expect(said()).toContain("didn't know which session the agent has, so it ended none");
     expect(said()).toContain("may still work on this run and store results");
     expect(button("Try again")).toBeUndefined();
   });
@@ -139,7 +139,7 @@ describe("the page of a run that an agent works on", () => {
   it.each([
     ["nothing was recorded", [], "doesn't know whether the agent has stopped, so it may still work and store results"],
     ["the last try didn't tell", ["shared", "unknown"], "doesn't know whether the agent has stopped"],
-    ["another run has the conversation", ["shared"], "another unfinished run uses the same conversation"],
+    ["another run has the conversation", ["shared"], "Another unfinished run uses the same conversation, so Signals doesn't end the session there while that run goes on"],
   ])("says what isn't known when %s, and asks again before another try", async (_case, agents, text) => {
     await show("cancelled", { errors: CANCELLED, agents });
     expect(said()).toContain(text);

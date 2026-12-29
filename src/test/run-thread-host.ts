@@ -12,7 +12,7 @@ export type FakeSession = {
   /** RealTimeX's id for this start of the terminal, and the end of the last turn it saw end. */
   attemptId?: string;
   lastTurnCompleteAtMs?: number;
-  /** `running` unless given. The list of open sessions leaves out one that is closed. */
+  /** `running` unless given. The list of open sessions leaves out one that is closed or ended with an error. */
   status?: string;
   /** RealTimeX names another thread for it than the one that was asked for. */
   namedThread?: string;
@@ -53,6 +53,7 @@ export function createRunThreadHost() {
     /** What this version of RealTimeX says that it can do. */
     capabilities: {} as Record<string, unknown>,
     whileListing: null as null | (() => void),
+    whileEnding: null as null | (() => void),
     whileSending: null as null | (() => void),
     /** The calls that can't take longer than their time limit. */
     limited: [] as string[],
@@ -101,7 +102,7 @@ export function createRunThreadHost() {
       if (state.listing === "fails") return json({ success: false, error: "relay" }, 503);
       state.whileListing?.();
       const stored = [state.sessions.get(threadSlug) ?? [], state.others.get(threadSlug) ?? []].flat();
-      const isOpen = (session: FakeSession) => session.status !== "closed";
+      const isOpen = (session: FakeSession) => !["closed", "error"].includes(session.status ?? "");
       // RealTimeX leaves a closed session out when exactly one open session continues its card.
       const continuing = (closed: FakeSession) => stored.filter((session) =>
         isOpen(session) && cardIn(threadSlug, session) === cardIn(threadSlug, closed)).length;
@@ -168,6 +169,7 @@ export function createRunThreadHost() {
     }
     if (url.pathname.startsWith("/cli/terminate-terminal-session/")) {
       state.ended.push({ id: slug, body });
+      state.whileEnding?.();
       if (state.ending === "hang") {
         return new Promise<Response>((_resolve, reject) => {
           state.giveUpEnding = () => reject(new DOMException("The operation was aborted", "AbortError"));
