@@ -293,7 +293,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
   const input = join(dir, "in.json");
   const output = join(dir, "out.json");
   writeFileSync(input, JSON.stringify(contents));
-  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8" });
+  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8", timeout: 3 * 60_000 });
   if (result.status !== 0) {
     throw new Error(`RealTimeX reader failed: ${result.stderr || result.stdout}`);
   }
@@ -1056,7 +1056,7 @@ function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Arra
   const input = join(dir, "yaml-in.json");
   const output = join(dir, "yaml-out.json");
   writeFileSync(input, JSON.stringify(texts));
-  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8" });
+  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8", timeout: 3 * 60_000 });
   if (result.status !== 0) throw new Error(`js-yaml failed: ${result.stderr || result.stdout}`);
   return JSON.parse(readFileSync(output, "utf8")) as Array<string | number>;
 }
@@ -1285,7 +1285,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       `;
       const [input, output] = [join(dir, "in.json"), join(dir, "out.json")];
       writeFileSync(input, JSON.stringify(texts));
-      const result = spawnSync("node", ["-e", script, input, output], { cwd: appRepo as string, encoding: "utf8" });
+      const result = spawnSync("node", ["-e", script, input, output], { cwd: appRepo as string, encoding: "utf8", timeout: 3 * 60_000 });
       expect(result.status, result.stderr).toBe(0);
       const theirs = JSON.parse(readFileSync(output, "utf8")) as boolean[];
       const wrong = texts.filter((text, index) => isCronExpression(text) !== theirs[index]);

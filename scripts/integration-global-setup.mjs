@@ -207,8 +207,13 @@ export default async function setup() {
   const migrate = spawnSync("npm", ["run", "db:migrate"], {
     stdio: "inherit",
     env: { ...childEnv, SIGNALS_DATA_DIR: dataDir },
+    // Not the helper of the tests: it throws, and then the data dir stays. This ends npm; what npm
+    // started can go on for a while.
+    timeout: 120_000,
+    killSignal: "SIGKILL",
   });
   if (migrate.status !== 0) {
+    if (migrate.error) console.error(`npm run db:migrate: ${migrate.error.message}`);
     removeCreatedDataDir();
     process.exit(migrate.status ?? 1);
   }
