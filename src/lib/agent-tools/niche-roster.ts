@@ -2,7 +2,7 @@
  * Compares a list of people and companies with the members of a niche (#748). Only reads. Who a row is, the lookups of
  * `create_contact` and `create_org` say; here is only their order and what is read once for all rows.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { z } from "zod";
 import type { queryCohortReconciliationSchema } from "@/lib/agent-tools/graph-schemas";
 import { bareAccount, findPersonAt, gmailAddressesOf, hasMixedUpName, POSSIBLE_DUPLICATE_LIMIT, sharedGmailId, type SentAccount } from "@/lib/agent-tools/handlers";
@@ -55,12 +55,12 @@ async function readPeopleByName() {
   }
 }
 
-/** The companies that the caller may see, by name, in the order in which `create_org` looks at them. */
-async function readCompaniesByName(includeLocalOnly: boolean | undefined) {
+/** All companies by name, in the order in which `create_org` looks at them. `findCompany` says which of them the caller may see. */
+async function readCompaniesByName() {
   const byName = new Map<string, string[]>();
   for (let last = 0; ;) {
     const companies = db.all<{ place: number; id: string; name: string }>(sql`SELECT ${orgs}.rowid AS place, ${orgs.id} AS id, ${orgs.name} AS name FROM ${orgs}
-      WHERE ${orgs}.rowid > ${last} ${includeLocalOnly ? sql`` : sql`AND ${orgs.scope} = 'shared'`} ORDER BY ${orgs}.rowid LIMIT ${READ_AT_ONCE}`);
+      WHERE ${orgs}.rowid > ${last} ORDER BY ${orgs}.rowid LIMIT ${READ_AT_ONCE}`);
     for (const { id, name } of companies) addTo(byName, orgDedupeKey(name), id);
     if (companies.length < READ_AT_ONCE) return byName;
     last = companies.at(-1)!.place;
@@ -112,9 +112,8 @@ function findPerson(row: Row, known: Known): Found {
 
   const sameName = name && company ? findAtCompany(name, company, known) : [];
   const atCompany = sameName.filter((person) => !hasMixedUpName({ name }, person)).sort(inListOrder).map(({ id }) => id);
-  if (atCompany.length === 1) return { ids: atCompany, foundBy: ["company"], problem };
+  if (atCompany.length > 0) return { ids: atCompany, foundBy: ["company"], problem };
   if (there?.found === "several") return { ids: there.contactIds, problem };
-  if (atCompany.length > 1) return { ids: atCompany, problem };
   if (archived.size > 0) return one(archived);
   const alike = [...sameName.sort(inListOrder), ...[...(known.people.asWritten.get(exactPersonNameKey(name)) ?? [])].sort(inListOrder)];
   return { ids: [], possibleDuplicates: [...new Set(alike.map(({ id }) => id))].slice(0, POSSIBLE_DUPLICATE_LIMIT), problem };
@@ -131,9 +130,10 @@ const isArchived = (metadata: string | null) => {
 function findCompany(row: Row, { companies, includeLocalOnly }: Known): Found {
   const [orgId, domain, name] = [text(row.orgId), text(row.domain), text(row.name)];
   if (!orgId && !domain && !name) return { ids: [], isUnusable: true, problem: "A company needs an orgId, a domain or a name." };
-  /** What is left of a merged company, if the caller may see it. */
-  const shown = (id: string | undefined) => id && db.select({ id: orgs.id }).from(orgs)
-    .where(and(eq(orgs.id, resolveSurvivingOrgId(id)), shownOrgs(includeLocalOnly))).get()?.id;
+  const read = (id: string, condition: SQL | undefined) => db.select({ id: orgs.id }).from(orgs).where(and(eq(orgs.id, id), condition)).get()?.id;
+  /** The company, or what is left of it after a merge, if the caller may see both. */
+  const shown = (id: string | undefined) =>
+    id && read(id, includeLocalOnly ? undefined : eq(orgs.scope, "shared")) && read(resolveSurvivingOrgId(id), shownOrgs(includeLocalOnly));
   const found = new Map<string, string[]>();
   let problem: string | undefined;
   const add = (id: string | undefined, how: string) => id && addTo(found, id, how);
@@ -174,7 +174,7 @@ function readFound(kind: "contact" | "org", ids: string[], { nicheId, includeLoc
 
 export async function reconcileRoster({ rows, ...scope }: Input) {
   const known: Known = {
-    people: await readPeopleByName(), companies: await readCompaniesByName(scope.includeLocalOnly), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
+    people: await readPeopleByName(), companies: await readCompaniesByName(), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
   };
   const found: Found[] = [];
   let since = performance.now();

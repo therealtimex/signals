@@ -974,7 +974,7 @@ answers for each row, and only reads:
   finds nobody. When the ID, the account and the address lead to different people, the row is `several`. An archived
   contact is only named when nobody in use fits.
 - **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
-  `name`). For a merged company, the row has the one that is left. A company where a member works, but which has no
+  `name`). For a merged company, the row has the one that is left; a private one leads there only with `includeLocalOnly: true`. A company where a member works, but which has no
   membership of its own, is `not_member`.
 - **`name` is the stored one.** Compare it with yours when a row was found by its account.
 - **`problem`** can also stand beside another outcome: a platform or domain that can't be read is left out of the search.
