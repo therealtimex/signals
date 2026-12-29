@@ -975,8 +975,9 @@ answers for each row, and only reads:
   a contact that has only such a name fits every row with its address: compare the name. When the ID, the account and the
   address lead to different people, the row is `several`. An archived contact is only found by its ID or account, and only
   named when nobody in use fits.
-- **Two people with exactly the same name at one address:** the row has the one that `create_contact` would use, yourself
-  first and then the newest, also when the other one is the member. At one company, two such people are `several`.
+- **Two people with exactly the same name at one address:** a row with exactly this name has the one that `create_contact`
+  would use, yourself first and then the newest, also when the other one is the member. With the name in other capitals or
+  in another order, the row is `several`. At one company, two such people are `several`.
 - **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
   `name`). When several companies have the name, the row is `several`, unless its `orgId` or `domain` finds one of them;
   `create_org` takes the first stored one. For a merged company, the row has the one that is left; a private one leads there
