@@ -75,16 +75,18 @@ function strengthLabel(person: OrgPersonRow) {
   return `${person.strength.band} · ${person.strength.score}`;
 }
 
+type PeopleView = { employment: "current" | "former" | "all"; sort: "strength" | "name" | "title" | "lastInteraction" };
+type LinkForm = { contactId: string; contactQuery: string; contactResults: { id: string; name: string }[]; title: string };
+const EMPTY_LINK_FORM: LinkForm = { contactId: "", contactQuery: "", contactResults: [], title: "" };
+
 export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }: { orgId: string; companyName: string; people: OrgPersonRow[] }) {
   const [people, setPeople] = useState(initialPeople);
-  const [employment, setEmployment] = useState<"current" | "former" | "all">("all");
-  const [sort, setSort] = useState<"strength" | "name" | "title" | "lastInteraction">("strength");
-  const [contactId, setContactId] = useState("");
-  const [contactQuery, setContactQuery] = useState("");
-  const [contactResults, setContactResults] = useState<{ id: string; name: string }[]>([]);
-  const [title, setTitle] = useState("");
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [{ employment, sort }, setView] = useState<PeopleView>({ employment: "all", sort: "strength" });
+  const [{ contactId, contactQuery, contactResults, title }, setForm] = useState(EMPTY_LINK_FORM);
+  const [{ pending, message }, setStatus] = useState<{ pending: boolean; message: string | null }>({ pending: false, message: null });
+  const changeForm = (fields: Partial<LinkForm>) => setForm((form) => ({ ...form, ...fields }));
+  const setPending = (value: boolean) => setStatus((status) => ({ ...status, pending: value }));
+  const setMessage = (value: string | null) => setStatus((status) => ({ ...status, message: value }));
   const visible = people.filter((person) => employment === "all" || person.employment.isCurrent === (employment === "current"))
     .sort((a, b) => {
       if (sort === "name") return a.contact.name.localeCompare(b.contact.name);
@@ -100,7 +102,7 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
       const response = await fetch(`/api/contacts?search=${encodeURIComponent(contactQuery.trim())}&pageSize=8`);
       if (response.ok) {
         const body = await response.json() as { data?: { id: string; name: string }[] };
-        setContactResults((body.data ?? []).filter((contact) => !people.some((person) => person.contact.id === contact.id)));
+        changeForm({ contactResults: (body.data ?? []).filter((contact) => !people.some((person) => person.contact.id === contact.id)) });
       } else setMessage("Contacts could not be searched.");
     } catch {
       setMessage("Contacts could not be searched.");
@@ -120,7 +122,7 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
       if (response.ok) {
         const person = await response.json() as OrgPersonRow;
         setPeople((rows) => [...rows.filter((row) => row.employment.id !== person.employment.id), person]);
-        setContactId(""); setContactQuery(""); setContactResults([]); setTitle(""); setMessage("Person linked.");
+        setForm(EMPTY_LINK_FORM); setMessage(response.status === 200 ? "This person is linked already. Nothing was changed." : "Person linked.");
       } else {
         const body = await response.json().catch(() => ({}));
         setMessage(typeof body.error === "string" ? body.error : "Person could not be linked.");
@@ -152,15 +154,15 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
       <CardHeader><CardTitle>People at {companyName}</CardTitle></CardHeader>
       <CardContent>
         <div className="mb-4 grid gap-2 rounded-lg border p-3 md:grid-cols-[1fr_auto_1fr_auto]">
-          <Input aria-label="Search contacts" placeholder="Search existing contacts" value={contactQuery} onChange={(event) => { setContactQuery(event.target.value); setContactId(""); }} />
+          <Input aria-label="Search contacts" placeholder="Search existing contacts" value={contactQuery} onChange={(event) => changeForm({ contactQuery: event.target.value, contactId: "" })} />
           <Button size="sm" variant="outline" disabled={pending || !contactQuery.trim()} onClick={searchContacts}>Find</Button>
-          <Input aria-label="Employment title" placeholder="Title (optional)" value={title} onChange={(event) => setTitle(event.target.value)} />
+          <Input aria-label="Employment title" placeholder="Title (optional)" value={title} onChange={(event) => changeForm({ title: event.target.value })} />
           <Button size="sm" disabled={pending || !contactId.trim()} onClick={linkContact}><UserPlus className="size-3.5" />Link person</Button>
-          {contactResults.length ? <div className="flex flex-wrap gap-1 md:col-span-4" aria-label="Contact search results">{contactResults.map((contact) => <Button key={contact.id} size="sm" variant={contactId === contact.id ? "default" : "outline"} onClick={() => { setContactId(contact.id); setContactQuery(contact.name); }}>{contact.name}</Button>)}</div> : contactQuery && !pending ? <p className="text-xs text-muted-foreground md:col-span-4">Search and select a contact before linking.</p> : null}
+          {contactResults.length ? <div className="flex flex-wrap gap-1 md:col-span-4" aria-label="Contact search results">{contactResults.map((contact) => <Button key={contact.id} size="sm" variant={contactId === contact.id ? "default" : "outline"} onClick={() => changeForm({ contactId: contact.id, contactQuery: contact.name })}>{contact.name}</Button>)}</div> : contactQuery && !pending ? <p className="text-xs text-muted-foreground md:col-span-4">Search and select a contact before linking.</p> : null}
         </div>
         <div className="mb-4 flex flex-wrap gap-2">
-          <label className="text-xs text-muted-foreground">Employment <select aria-label="Employment filter" className="ml-1 rounded border bg-background px-2 py-1" value={employment} onChange={(event) => setEmployment(event.target.value as typeof employment)}><option value="all">All</option><option value="current">Current</option><option value="former">Former</option></select></label>
-          <label className="text-xs text-muted-foreground">Sort <select aria-label="People sort" className="ml-1 rounded border bg-background px-2 py-1" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="strength">Relationship strength</option><option value="name">Name</option><option value="title">Title</option><option value="lastInteraction">Last activity</option></select></label>
+          <label className="text-xs text-muted-foreground">Employment <select aria-label="Employment filter" className="ml-1 rounded border bg-background px-2 py-1" value={employment} onChange={(event) => setView({ employment: event.target.value as typeof employment, sort })}><option value="all">All</option><option value="current">Current</option><option value="former">Former</option></select></label>
+          <label className="text-xs text-muted-foreground">Sort <select aria-label="People sort" className="ml-1 rounded border bg-background px-2 py-1" value={sort} onChange={(event) => setView({ employment, sort: event.target.value as typeof sort })}><option value="strength">Relationship strength</option><option value="name">Name</option><option value="title">Title</option><option value="lastInteraction">Last activity</option></select></label>
         </div>
         {message ? <p className="mb-3 text-sm" role="status">{message}</p> : null}
         {visible.length === 0 ? (

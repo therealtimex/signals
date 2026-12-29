@@ -16,6 +16,8 @@ import { listOrgPeople } from "@/lib/db/queries/org-people";
 import {
   createContactEmployment,
   deleteContactEmployment,
+  findRepeatedJob,
+  listCurrentJobsAt,
   updateContactEmployment,
 } from "@/lib/db/queries/contact-employments";
 import { logOrgActivity, listOrgTimeline } from "@/lib/db/queries/org-activities";
@@ -74,6 +76,7 @@ import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getNodeDisplayLabel } from "@/lib/embeddings/node-labels";
 import { EmbeddingUnavailableError } from "@/lib/embeddings/embed-node";
 import { rtxEmbed } from "@/lib/rtx/llm";
+import type { ContactEmployment } from "@/lib/db/types";
 import type {
   logInteractionSchema,
   listInteractionsSchema,
@@ -240,16 +243,10 @@ export async function handleListOrgContacts(input: z.infer<typeof listOrgContact
 }
 
 export async function handleLinkContactToOrg(input: z.infer<typeof linkContactToOrgSchema>) {
-  requireOrg(input.orgId);
+  const org = requireOrg(input.orgId);
   if (!getContactById(input.contactId)) throw new AgentToolError("NOT_FOUND", "Contact not found");
-  const current = db.select().from(contactEmployments).where(and(
-    eq(contactEmployments.orgId, input.orgId),
-    eq(contactEmployments.contactId, input.contactId),
-    eq(contactEmployments.isCurrent, true),
-  )).get();
-  if (current && (input.isCurrent ?? true)) {
-    throw new AgentToolError("CONFLICT", "A current employment already exists");
-  }
+  const current = listCurrentJobsAt(input.contactId, input.orgId);
+  if (current.length > 0 && (input.isCurrent ?? true)) return answerStoredJob(current, org.scope, input);
   const employment = createContactEmployment({
     contactId: input.contactId,
     orgId: input.orgId,
@@ -267,7 +264,29 @@ export async function handleLinkContactToOrg(input: z.infer<typeof linkContactTo
     source: "agent:link_contact_to_org",
     dedupeKey: `contact_linked:${employment.id}`,
   });
-  return { employment: withoutNote(employment), message: "Contact linked to company." };
+  return { changed: true, employment: withoutNote(employment), message: "Contact linked to company." };
+}
+
+/**
+ * A link to a company where the contact has a current job already: nothing is written. The answer has
+ * the same form for a private job and no id of the job, and a title or start is compared only with
+ * shared ones, so that it tells nothing of a private job but that there is one.
+ */
+function answerStoredJob(
+  jobs: ContactEmployment[],
+  orgScope: string,
+  { orgId, contactId, title, startedAt }: z.infer<typeof linkContactToOrgSchema>,
+) {
+  const shared = orgScope === "local_only" ? [] : jobs.filter((job) => job.scope === "shared");
+  const isRepeated = shared.length > 0
+    ? findRepeatedJob(shared, { title, startedAt }) !== undefined
+    : !title && startedAt == null;
+  if (!isRepeated) throw new AgentToolError("CONFLICT", "A current employment already exists");
+  return {
+    changed: false,
+    employment: { contactId, orgId, isCurrent: true },
+    message: "The contact already has a current job at this company. Nothing was changed.",
+  };
 }
 
 export async function handleUnlinkContactFromOrg(

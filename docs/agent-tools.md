@@ -160,7 +160,7 @@ tools included, with `403` and a `code`:
 | `update_org` | graph | Update editable company fields with per-write provenance |
 | `get_org_relationships` | graph | Read company relationship coverage, strength bands, and introduction paths. Private rows neither show nor count without `includeLocalOnly: true`, and a private company answers as in `get_org` |
 | `list_org_contacts` | graph | List current/former company people with strength and email status. A private company lists nobody and answers as in `get_org` without `includeLocalOnly: true`. The email status shows private addresses, and predicted addresses of a person whose job at that company is private, only with it |
-| `link_contact_to_org` | graph | Link a contact through structured employment |
+| `link_contact_to_org` | graph | Link a contact through structured employment. Repeating a link to a current job normally succeeds with `changed: false`; the rules are below, at "Link people with `link_contact_to_org`" |
 | `unlink_contact_from_org` | graph | Remove an employment or mark it former |
 | `get_org_email_intelligence` | graph | Read domains, email patterns, and candidate counts. A private company answers as in `get_org`, and private addresses are shown and counted as verified only with `includeLocalOnly: true`; predicted addresses of a person whose job at that company is private are shown only with it, too |
 | `infer_org_email_pattern` | graph | Infer ranked patterns from verified/imported company samples |
@@ -1167,6 +1167,24 @@ and are excluded from outreach by default. `generate_org_email_candidates` uses 
 pattern and looks only at each person's shared jobs and shared addresses. Use `update_email_candidate` with explicit evidence to
 verify one. Verification promotes it to a sendable channel; catch-all or inconclusive probes never
 do. Link people with `link_contact_to_org` rather than writing `works_at` graph edges directly.
+
+`link_contact_to_org` answers `changed: true` with the new job (#628). If the contact has a current
+job at that company already, for example because `create_contact` got the company, a call without
+`title` and `startedAt` (null and a blank title count as left out), or with those of a stored
+current job there that isn't private, writes nothing and answers `changed: false` with `employment: {contactId, orgId, isCurrent}`. It has no
+id of the job; `list_org_contacts` shows that of a shared job as `employment.id`, for a private company
+only with `includeLocalOnly: true`.
+Another title or start is still `CONFLICT`: nothing is overwritten. With `isCurrent: false` nothing is
+compared: every call adds a past job. A `works_at` edge without a stored job, which `list_org_contacts`
+can show as a current one, doesn't count: the call adds a job, and its title and start, also empty ones, replace
+those of the edge. When every current job there is private, or when there
+is one and the company is private, a call without `title` and `startedAt` gets the same answer, and a
+call with one of them gets `CONFLICT`, also when they are the same. A current job at another company is
+no conflict: the contact then has two.
+`POST /api/orgs/:id/contacts` follows the same rule with two differences: it answers 409 to a call
+for a current job when the contact has only private current jobs there, and it treats a private company
+like any other. Status 201 with the person and the new job, 200 with the person as stored when nothing
+changed, 409 for the conflict.
 
 Failed Network Snowball LinkedIn attestations live only in `snowball_candidates`; they are not
 contacts, organizations, identities, employments, or graph edges. The attestation tool writes this

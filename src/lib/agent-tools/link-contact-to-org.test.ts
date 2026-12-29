@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/orgs/[id]/contacts/route";
@@ -162,7 +162,10 @@ describe("link_contact_to_org and private jobs", () => {
 });
 
 describe("POST /api/orgs/:id/contacts when the job is there already", () => {
+  afterEach(() => void vi.useRealTimers());
+
   it("answers 201 for a new link and 200 with the same person for the next one", async () => {
+    vi.setSystemTime(new Date()); // The strength has the time of its calculation.
     const first = await post({ title: "Founder" });
     expect(first.status).toBe(201);
     const person = await first.json();
@@ -187,6 +190,15 @@ describe("POST /api/orgs/:id/contacts when the job is there already", () => {
     }
   });
 
+  it("answers with the new job for somebody who has other jobs there", async () => {
+    addJob({ title: "Intern", isCurrent: false });
+    for (const [title, isCurrent] of [["Founder", true], ["Trainee", false]] as const) {
+      const response = await post({ title, isCurrent });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ contact: { id: contactId }, employment: { title, isCurrent } });
+    }
+  });
+
   it.each([{}, { title: "Secret title" }, { title: "Guess" }, { startedAt: 1_700_000_000 }])("stays a conflict for a private job, sent %o", async (sent) => {
     addJob({ title: "Secret title", startedAt: 1_700_000_000, scope: "local_only" });
     const before = stored();
@@ -197,6 +209,7 @@ describe("POST /api/orgs/:id/contacts when the job is there already", () => {
   });
 
   it("answers with the shared job beside a private one, as the page lists it", async () => {
+    vi.setSystemTime(new Date()); // The strength has the time of its calculation.
     const shared = addJob({ title: "Founder", startedAt: 1 });
     addJob({ title: "Secret title", startedAt: 1_700_000_000, scope: "local_only" });
     logInteraction({ contactId, orgId, interactionType: "call", summary: "Private call", occurredAt: 1_750_000_000, scope: "local_only" });
