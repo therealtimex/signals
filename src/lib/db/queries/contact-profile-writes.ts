@@ -28,10 +28,12 @@ const DERIVED_FIELDS = ["avatarUrl", "photoUrl", "profileUrl"] as const;
 /**
  * - `no_account`: the field is kept on one of the contact's accounts, and the contact has none.
  * - `derived_field`: the field is worked out from the sources above. Set it there.
+ * - `invalid_address`: a new contact takes a picture address, but this one can't be used (`POST /api/contacts`).
  */
 export type NotStoredField =
   | { field: ContactProfileField; reason: "no_account" }
-  | { field: (typeof DERIVED_FIELDS)[number]; reason: "derived_field" };
+  | { field: (typeof DERIVED_FIELDS)[number]; reason: "derived_field" }
+  | { field: "avatarUrl"; reason: "invalid_address" };
 
 export type ContactEditResult = { contact: ContactDTO; notStored: NotStoredField[] };
 

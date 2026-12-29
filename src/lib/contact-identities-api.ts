@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PLATFORM_ENUM } from "@/lib/db/platforms";
+import { findContactPlatformClaimant } from "@/lib/db/identity-claims";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { recalcEnrichment } from "@/lib/db/queries/contacts";
 import { isGmailAddress, sharedAccountId } from "@/lib/platforms/gmail/find-known-contact";
@@ -13,6 +14,14 @@ export const contactIdentityInputSchema = z.object({
 });
 
 export type ContactIdentityInput = z.infer<typeof contactIdentityInputSchema>;
+
+/** One request names an account twice for the same contact. */
+export class SameAccountTwiceError extends Error {
+  constructor() {
+    super("The same platform account is in this contact twice. Remove one of them.");
+    this.name = "SameAccountTwiceError";
+  }
+}
 
 export function createContactIdentities(
   contactId: string,
@@ -29,6 +38,7 @@ export function createContactIdentities(
     const id = item.platformUserId.trim();
     // Two people can have one email address, but not one account id.
     const platformUserId = item.platform === "gmail" && isGmailAddress(id) ? sharedAccountId(id, contactId) : id;
+    if (findContactPlatformClaimant(item.platform, platformUserId)?.contactId === contactId) throw new SameAccountTwiceError();
     createIdentity({
       contactId,
       platform: item.platform,

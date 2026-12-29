@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { listContacts, createContact } from "@/lib/db/queries/contacts";
+import type { NotStoredField } from "@/lib/db/queries/contact-profile-writes";
 import { fillContactProfileMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import { db } from "@/lib/db/client";
 import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
@@ -9,6 +10,7 @@ import { resolveContactCompanyFields } from "@/lib/contact-org-api";
 import {
   contactIdentityInputSchema,
   createContactIdentities,
+  SameAccountTwiceError,
 } from "@/lib/contact-identities-api";
 import { channelInputSchema, employmentInputSchema } from "@/lib/agent-tools/schemas";
 import {
@@ -200,10 +202,9 @@ export async function POST(req: NextRequest) {
     const { getContactById } = await import("@/lib/db/queries/contacts");
     const result = getContactById(contact.id);
     // A picture that wasn't stored is named, in the form that an edit has (`updateContactWithProfile`).
-    const notStored = [
-      ...(data.avatarUrl?.trim() && !usableAvatarUrl(data.avatarUrl) ? [{ field: "avatarUrl", reason: "invalid_address" }] : []),
-      ...(data.photoUrl?.trim() && data.photoUrl.trim() !== result?.photoUrl ? [{ field: "photoUrl", reason: "derived_field" }] : []),
-    ];
+    const notStored: NotStoredField[] = [];
+    if (data.avatarUrl?.trim() && !usableAvatarUrl(data.avatarUrl)) notStored.push({ field: "avatarUrl", reason: "invalid_address" });
+    if (data.photoUrl?.trim() && data.photoUrl.trim() !== result?.photoUrl) notStored.push({ field: "photoUrl", reason: "derived_field" });
     return NextResponse.json(notStored.length > 0 ? { ...result, notStored } : result, { status: 201 });
   } catch (error) {
     if (error instanceof ChannelWriteError) {
@@ -214,6 +215,9 @@ export async function POST(req: NextRequest) {
     }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.errors }, { status: 400 });
+    }
+    if (error instanceof SameAccountTwiceError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     if (isPlatformAccountTaken(error)) {
       return NextResponse.json({ error: PLATFORM_ACCOUNT_TAKEN }, { status: 409 });
